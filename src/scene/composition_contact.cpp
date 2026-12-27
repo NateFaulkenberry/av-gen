@@ -172,7 +172,16 @@ private:
 
 } // namespace
 
+void Composition::holdContacts(bool on) {
+    if (std::exchange(contactsHeld_, on) && !on) {
+        placeEditsRest_ = 1000; // what was moved meanwhile is looked at in the next frame
+    }
+}
+
 void Composition::prepareContacts() {
+    if (contactsHeld_ && contactsSettled_ && !contactsStale_ && contacts_ != nullptr) {
+        return; // a jump or a loop during a show: with the things where they were
+    }
     const AsAuthored authored(params_);
     if (contactsStale_) { // the scene was made again, which counts as edits and is no drag: the next edit is looked at at once
         placeEditsLast_ = placeEdits_->load(std::memory_order_relaxed);
@@ -220,10 +229,10 @@ bool Composition::placesEdited() {
     constexpr int kRest = 12; // frames: setting the contacts up is dear, and a fader's messages do not come in every frame
     const std::uint64_t edits = placeEdits_->load(std::memory_order_relaxed);
     if (std::exchange(placeEditsLast_, edits) != edits) {
-        return std::exchange(placeEditsRest_, 0) >= kRest && contactsMatter_;
+        return std::exchange(placeEditsRest_, 0) >= kRest && contactsMatter_ && !contactsHeld_;
     }
     placeEditsRest_ = std::min(placeEditsRest_ + 1, 1000);
-    return contactsMatter_ && edits != placeEditsSetUp_ && placeEditsRest_ >= kRest;
+    return contactsMatter_ && !contactsHeld_ && edits != placeEditsSetUp_ && placeEditsRest_ >= kRest;
 }
 
 const contact::Recorder* Composition::contacts() const { return contacts_.get(); }

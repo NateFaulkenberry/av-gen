@@ -692,6 +692,38 @@ TEST_CASE("what can be touched is looked over when a thing is moved, not when an
     CHECK(comp.contactSetUps() == before + 2);
 }
 
+TEST_CASE("in performance mode a moved thing is not looked for, and once when it is over", "[contact][seq][api][adr3251]") {
+    WallShow show(Wall{});
+    api::LocalHost host{show.engine};
+    show.playTo(0.5);
+    const scene::Composition& comp = *show.engine.composition();
+    params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+    REQUIRE(place != nullptr);
+    const std::uint64_t before = comp.contactSetUps();
+    host.setPerformanceMode(true);
+    for (int i = 0; i < 60; ++i) { // a fader that sets off and comes to rest
+        if (i < 20) {
+            place->setBaseComponent(2, place->baseComponent(2) + 0.015f);
+        }
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before);
+    show.seekTo(0.5); // the piece loops
+    show.playTo(3.0);
+    CHECK(comp.contactSetUps() == before);
+    CHECK(show.hand().state == contact::State::Touched); // where the wall was before the show
+    host.setPerformanceMode(false);
+    show.draw(show.next);
+    CHECK(comp.contactSetUps() == before + 1);
+    for (int i = 0; i < 40; ++i) {
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before + 1);
+    show.seekTo(3.0);
+    CHECK(show.hand().reason == contact::Reason::OutOfReach); // and where it is now
+    CHECK(std::abs(show.hand().gap - 0.3f) < 2e-3f);
+}
+
 TEST_CASE("contact.explain says how far a hand was from a thing", "[contact][api][tools][seq][adr3250]") {
     Wall w;
     w.past = 0.05;
