@@ -2,7 +2,9 @@
 // are in place, and every other writer waiting for it. Temporary folders only.
 
 #include "api/session.hpp"
+#include "app/ai_edit_sink.hpp"
 #include "app/autosaver.hpp"
+#include "app/edit_system.hpp"
 #include "app/engine.hpp"
 #include "core/time.hpp"
 #include "params/parameter_set.hpp"
@@ -10,6 +12,7 @@
 #include "world/hero.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>
 
 #include <chrono>
@@ -331,6 +334,7 @@ TEST_CASE("a Save off the frame started while notes are played writes the person
     params::IParameter* lens = rig.engine.params().find("camera/lens/focalLength");
     REQUIRE(lens != nullptr);
     FixedStepClock clock(60.0);
+    rig.engine.update(rig.engine.tick(clock)); // a first frame, as a running Studio has had
     rig.engine.setAgentWriter(true); // an agent works: the notes play over the project
     rig.engine.performance().keyDown(*lens);
     rig.engine.performance().write(*lens, 0, 87.25f);
@@ -393,4 +397,92 @@ TEST_CASE("a copy taken while a Save is being written holds what is being saved"
     REQUIRE(again.loadProject(recovered).has_value());
     REQUIRE(again.composition() != nullptr);
     CHECK(again.composition()->toJson().value("name", std::string()) == "renamed");
+}
+
+namespace {
+
+// Studio's one undo history over the rig's session.
+struct Undoable {
+    app::EditSystem edits;
+    std::unique_ptr<app::EditHistoryTransactionSink> sink;
+    Rig& rig;
+    explicit Undoable(Rig& r) : rig(r) {
+        edits.attach(&rig.engine);
+        sink = std::make_unique<app::EditHistoryTransactionSink>(rig.engine, edits, rig.s->transactionSink());
+        REQUIRE(rig.s->setTransactionSink(sink.get()).has_value());
+    }
+    ~Undoable() { (void)rig.s->setTransactionSink(nullptr); }
+    void undo() { REQUIRE(edits.execute(app::EditAction::Undo, rig.engine)); }
+    bool unsaved() const { return rig.engine.revisions().dirty(); }
+    bool differs() const { return rig.engine.compareWithSaved(app::UnrecordedChange::Report).differs; }
+    std::string files() const { return read(rig.project()) + read(rig.scene()); }
+};
+
+bool reopensWithTheLight(const Rig& rig) {
+    app::Engine fresh(app::EngineMode::Offline);
+    REQUIRE(fresh.loadProject(rig.project()).has_value());
+    return fresh.composition()->toJson().dump().find("zz_lantern") != std::string::npos;
+}
+
+void sceneEdit(Rig& rig) { rig.edit("zz_lantern"); }
+void knobEdit(Rig& rig) { rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}}); }
+void secondEdit(Rig& rig) { rig.ok("parameter.set", {{"path", "camera/fov"}, {"value", 63.5}}); }
+
+} // namespace
+
+TEST_CASE("undone to the old saved state while a save is written: the mark is right however it ends",
+          "[save-off-frame][engine][undo]") {
+    const bool fails = GENERATE(false, true);
+    const bool scene = GENERATE(false, true);
+    CAPTURE(fails, scene);
+    Rig rig(std::string("undo_old_") + (fails ? "f" : "s") + (scene ? "scene" : "knob"));
+    Undoable u(rig);
+    const std::string old = u.files();
+    scene ? sceneEdit(rig) : knobEdit(rig);
+    Held held(rig.engine, fails ? "the disk is full" : "");
+    REQUIRE(begin(rig) != nullptr);
+    u.undo(); // back to what was on disk when Cmd+S was pressed
+    held.release();
+    rig.engine.finishSave();
+    if (fails) {
+        CHECK(u.files() == old);
+        CHECK_FALSE(u.unsaved());
+        CHECK_FALSE(u.differs()); // Close must not ask
+    } else {
+        CHECK(u.files() != old);
+        CHECK(u.unsaved()); // the files hold the edit the person has since undone
+        CHECK(u.differs());
+        rig.engine.beforeSaveRenameForTest = nullptr;
+        REQUIRE(rig.engine.saveProject(rig.project()).has_value());
+        CHECK_FALSE(reopensWithTheLight(rig)); // the project records that it is gone
+        CHECK_FALSE(u.unsaved());
+    }
+}
+
+TEST_CASE("undone to the state being saved while it is written: the mark is right however it ends",
+          "[save-off-frame][engine][undo]") {
+    const bool fails = GENERATE(false, true);
+    const bool scene = GENERATE(false, true);
+    CAPTURE(fails, scene);
+    Rig rig(std::string("undo_new_") + (fails ? "f" : "s") + (scene ? "scene" : "knob"));
+    Undoable u(rig);
+    const std::string old = u.files();
+    scene ? sceneEdit(rig) : knobEdit(rig);
+    Held held(rig.engine, fails ? "the disk is full" : "");
+    REQUIRE(begin(rig) != nullptr);
+    secondEdit(rig);
+    u.undo(); // back to the state Cmd+S took
+    held.release();
+    rig.engine.finishSave();
+    if (fails) {
+        CHECK(u.files() == old);
+        CHECK(u.unsaved());
+        u.undo(); // and back to what is on disk
+        CHECK_FALSE(u.unsaved());
+        CHECK_FALSE(u.differs());
+    } else {
+        CHECK(u.files() != old);
+        CHECK_FALSE(u.unsaved());
+        CHECK_FALSE(u.differs());
+    }
 }
