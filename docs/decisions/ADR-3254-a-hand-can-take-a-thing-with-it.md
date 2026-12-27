@@ -49,6 +49,11 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
 - Whether a thing keyed to no size should touch anything is open. It does, as the speck it is drawn as.
 - An edit during a show is looked for when the show is over (ADR-3251), so a carry edited then is worked out again only afterwards.
 
+## Cost
+
+A frame's update, headless, median of seven passes, the same scene with and without `carry` (a busy machine): one character who picks a lantern up, 18 us against 12 us while it is
+held; one who walks with it, 40 us against 28 us. A jump into the scene: 0.75 ms against 0.42 ms, and 1.06 ms against 0.62 ms. A scene that carries nothing does none of this.
+
 ## Tests
 
 `[adr3254]`: `tests/unit/test_carrying.cpp` (place, seek, saves, every reader, refusals and notes, put-downs, hand to hand, a person's drag, marks, hips and backs),
