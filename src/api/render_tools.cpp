@@ -1052,7 +1052,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the "
         "project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, "
         "and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would "
-        "and names keys that answer only when hit hard or held. The open project, its history and every device are left "
+        "and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether "
+        "anything still moves afterwards. The open project, its history and every device are left "
         "alone. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: "
         "job.wait for the result's `rehearsal`.",
         schema::object({{"sweep", schema::boolean("Press every mapped key, one at a time (ignores `notes`)")},

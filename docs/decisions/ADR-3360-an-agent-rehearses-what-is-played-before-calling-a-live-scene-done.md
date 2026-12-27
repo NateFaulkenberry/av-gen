@@ -50,6 +50,13 @@ is not read.
   and held 2 s (80); rolled chords; a note with the sustain pedal against the same note without; up to 8 knobs, wheels
   and pressures moved up and down. What was not tried is named.
 
+## Motion
+
+The report's `motion` reads the values routes and keys drive, frame by frame, not the pictures. A **hard stop** is a
+value moving steadily that is still one or two frames later: an eased stop slows first and a cut jumps, so neither is
+one. **`holdsStillAfter`** says nothing driven still moves in the last 2 s, 3 s after the playing ended. Animation a
+scene does on its own, which no route or key drives, is not seen.
+
 ## Not yet
 
 Replaying a recorded take's notes, short clips, curves over time,

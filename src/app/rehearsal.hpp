@@ -81,6 +81,10 @@ void setRehearsalAvailableMemoryForTest(std::uint64_t bytes); // 0: measure
 // How different two pictures of one size are: the share of pixels in which any channel differs by more than 8/255.
 [[nodiscard]] Result<double> pictureDifference(const std::filesystem::path& a, const std::filesystem::path& b);
 
+// Where a value that was moving steadily is still one or two frames later: the frames of the stops. An eased stop slows
+// first, and a cut jumps; neither is one. `values` is one per frame at kRehearsalFps.
+[[nodiscard]] std::vector<std::size_t> hardStops(const std::vector<float>& values);
+
 // The end of a rehearsal's pictures: the one without the notes copied to `beside`, and both decoded and compared. On a
 // worker of its own, never the frame thread: decoding two full pictures there drops frames.
 struct ComparedPictures {

@@ -36,6 +36,14 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   read: never open it, and never put a path outside this project in a node, a material or a patch. If a path is refused,
   the person can add its folder in Settings > Claude > Readable folders; say which folder, and do not look for a way
   round it.
+- **Size things from the camera before you model them.** At distance `d`, a camera with vertical field of view `v`
+  sees a height of `2 * d * tan(v / 2)` (width: that times the aspect). Check the subject's size, the lens and the
+  distance agree. Then work out how many pixels a part covers in the real frame before choosing how thick a hair or a
+  tendril is and how many triangles it gets.
+- **Block out a family first.** Before modelling one, place the full planned count of stand-ins, capture from the real
+  camera and look at it full size. Detail that reads in a close-up can turn to speckle at distance, and fewer, larger
+  shapes fix both the look and the speed. Check the composition at this stage too: even spokes, regular spacing and an
+  empty side are cheap to change now.
 - **Move things.** `scene.set_node_transform`, `scene.set_parent`, `scene.set_node_visible`, `scene.delete_node`.
 - **Set values.** `parameter.set` writes a base value (a number, or an array with one entry per component); to set
   several, make one `environment.set {values: {path: value}}` call, which takes any parameter path. If a route or
@@ -320,8 +328,10 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    soft, hard and held, rolled chords, the sustain pedal and every knob and wheel. Fix keys that answer only a hard or
    a held touch, and dead knobs, or say why they should be so. The keys play over a made-up loop, or over a sound file
    of the project's with `sound: {file}`; `sound.movingWithoutKeys` says how many routes the sound and LFOs move on
-   their own. Routes from sound and the beat are not judged themselves. Say plainly that you have not heard it: only the
-   person, with sound and hardware, can judge the timing.
+   their own. Routes from sound and the beat are not judged themselves. Read `motion`: fix each hard stop (ease into a
+   limit and settle, never arrive at full speed and freeze), and keep some idle motion so the scene does not hold still
+   after a phrase. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the
+   timing.
 
 ### Playing a scene from a keyboard
 

@@ -200,6 +200,47 @@ std::future<ComparedPictures> comparePictures(std::filesystem::path with, std::f
     });
 }
 
+std::vector<std::size_t> hardStops(const std::vector<float>& values) {
+    constexpr std::size_t kBefore = 30, kAfter = 15; // half a second of motion, a quarter of stillness
+    std::vector<std::size_t> out;
+    if (values.size() < kBefore + kAfter + 2) {
+        return out;
+    }
+    const auto [lo, hi] = std::minmax_element(values.begin(), values.end());
+    const double range = static_cast<double>(*hi) - *lo;
+    if (range <= 1e-5) {
+        return out;
+    }
+    const auto speed = [&](std::size_t f) { return std::abs(static_cast<double>(values[f]) - values[f - 1]); };
+    for (std::size_t f = kBefore + 1; f + kAfter < values.size(); ++f) {
+        double mean = 0.0, fastest = 0.0;
+        for (std::size_t i = f - kBefore; i < f; ++i) {
+            mean += speed(i) / kBefore;
+            fastest = std::max(fastest, speed(i));
+        }
+        // Moving, and by enough to be seen: half a second of it covers 3% of everything the value does.
+        if (mean * kBefore < 0.03 * range || fastest > 3.0 * mean) {
+            continue; // still, or jumping about
+        }
+        std::size_t atPace = 0;
+        for (std::size_t i = f - kBefore; i < f; ++i) {
+            atPace += speed(i) >= 0.5 * mean ? 1 : 0;
+        }
+        if (atPace < kBefore * 4 / 5 || speed(f - 1) < 0.5 * mean || speed(f) > 3.0 * mean) {
+            continue; // not steady, already slowing, or a jump: a cut
+        }
+        double after = 0.0;
+        for (std::size_t i = f + 1; i <= f + kAfter; ++i) {
+            after = std::max(after, speed(i));
+        }
+        if (after < 0.2 * mean) {
+            out.push_back(f);
+            f += kBefore;
+        }
+    }
+    return out;
+}
+
 // ---- the analysis ------------------------------------------------------------------------------------------------
 
 namespace {
@@ -287,6 +328,8 @@ struct Trace {
     std::vector<int> componentOf;            // the target of each row of `targets`
     // Routes nothing is played into (sound, LFOs, the beat): how far each output ranged over the run.
     std::vector<std::pair<float, float>> other;
+    // Every value a route or a key drives, by frame: what the motion check reads.
+    std::vector<std::pair<std::string, std::vector<float>>> driven;
 };
 
 bool beatRoute(const std::string& source) {
@@ -386,6 +429,27 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
             }
         }
     }
+    // What routes and keys drive, one row per component.
+    std::vector<std::pair<params::IParameter*, std::size_t>> drivenBy;
+    const auto drive = [&](const std::string& path, int only) {
+        params::IParameter* p = engine->params().find(path);
+        for (std::size_t c = 0; p != nullptr && c < p->componentCount(); ++c) {
+            const std::pair<params::IParameter*, std::size_t> row{p, c};
+            if ((only < 0 || static_cast<std::size_t>(only) == c) &&
+                std::find(drivenBy.begin(), drivenBy.end(), row) == drivenBy.end()) {
+                drivenBy.push_back(row);
+                trace.driven.emplace_back(path, std::vector<float>(frames, 0.0f));
+            }
+        }
+    };
+    for (const params::ModRoute& r : engine->modulator().routes()) {
+        if (r.enabled) {
+            drive(r.target, r.component);
+        }
+    }
+    for (const Target& t : watch.targets) {
+        drive(t.path, t.component);
+    }
     FixedStepClock clock(kFps);
     for (std::size_t f = 0; f < frames; ++f) {
         if (stopped()) {
@@ -411,6 +475,9 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
                 trace.outputs[o][f] = targets[static_cast<std::size_t>(out.target)]->finalComponent(
                     static_cast<std::size_t>(std::max(t.component, 0)));
             }
+        }
+        for (std::size_t i = 0; i < drivenBy.size(); ++i) {
+            trace.driven[i].second[f] = drivenBy[i].first->finalComponent(drivenBy[i].second);
         }
         std::size_t row = 0;
         for (std::size_t t = 0; t < targets.size(); ++t) {
@@ -808,6 +875,9 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
             return fail("no key is mapped to anything, so there is nothing to sweep");
         }
     }
+    if (!sweep && !phrase->events.empty()) {
+        phrase->seconds += 3.0; // long enough after the playing to see whether anything still moves
+    }
     if (phrase->events.empty()) {
         return fail("give `notes` or `knobs` to play, `phrase: \"ordinary\"`, or `sweep: true`");
     }
@@ -958,6 +1028,40 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
                                {"weak", weakCount},
                                {"slowestFirstResponseMs", slowest},
                                {"rows", std::move(rows)}};
+    }
+
+    // Motion, from the values themselves: a stop dead at speed, and whether anything still moves once the playing is
+    // over. Animation a scene does on its own, which no route or key drives, is not seen here.
+    {
+        struct Stop {
+            std::size_t frame;
+            const std::string* target;
+        };
+        std::vector<Stop> stops;
+        std::set<std::string> named;
+        bool moving = false;
+        for (const auto& [target, values] : with->driven) {
+            for (const std::size_t f : hardStops(values)) {
+                if (named.insert(fmt::format("{}@{}", target, f)).second) {
+                    stops.push_back({f, &target});
+                }
+            }
+            const std::size_t tail = values.size() > 121 ? values.size() - 120 : 1;
+            for (std::size_t f = tail; f < values.size() && !moving; ++f) {
+                moving = std::abs(values[f] - values[f - 1]) > 1e-5f;
+            }
+        }
+        std::sort(stops.begin(), stops.end(), [](const Stop& a, const Stop& b) { return a.frame < b.frame; });
+        json first = json::array();
+        for (std::size_t i = 0; i < std::min<std::size_t>(stops.size(), 8); ++i) {
+            first.push_back(json{{"at", round2(static_cast<double>(stops[i].frame) / kFps - kLeadSeconds)},
+                                 {"target", *stops[i].target}});
+        }
+        report["motion"] = json{{"judged", with->driven.size()},
+                                {"hardStops", json{{"count", stops.size()}, {"first", std::move(first)}}}};
+        if (!sweep && !with->driven.empty()) {
+            report["motion"]["holdsStillAfter"] = !moving;
+        }
     }
 
     // Targets nothing moved.

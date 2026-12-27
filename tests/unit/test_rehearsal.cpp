@@ -361,3 +361,57 @@ TEST_CASE("ordinary playing works with knobs only and with pads only", "[rehears
         CHECK(report.at("ordinary").at("knobs").at("tried") == 0);
     }
 }
+
+// ---- motion: a value that stops dead -----------------------------------------------------------------------------
+
+TEST_CASE("a hard stop is found; an eased stop, a cut and noise are not", "[rehearsal]") {
+    const auto series = [](const auto& f) {
+        std::vector<float> v;
+        for (int i = 0; i < 240; ++i) {
+            v.push_back(static_cast<float>(f(static_cast<double>(i))));
+        }
+        return v;
+    };
+    const auto hard = app::hardStops(series([](double i) { return std::min(i, 90.0) * 0.01; }));
+    REQUIRE(hard.size() == 1);
+    CHECK(hard.front() >= 89);
+    CHECK(hard.front() <= 92);
+    // Eased: a steady rise that slows over a second.
+    CHECK(app::hardStops(series([](double i) {
+              const double t = std::min(std::max(i - 90.0, 0.0), 60.0);
+              return 0.01 * (std::min(i, 90.0) + t - t * t / 120.0);
+          })).empty());
+    CHECK(app::hardStops(series([](double i) { return 1.0 - std::exp(-i / 40.0); })).empty());
+    // A cut: the value jumps and then holds, or jumps and goes on.
+    CHECK(app::hardStops(series([](double i) { return i < 90 ? i * 0.01 : 2.0; })).empty());
+    CHECK(app::hardStops(series([](double i) { return i < 90 ? i * 0.01 : 0.95; })).empty());
+    CHECK(app::hardStops(series([](double i) { return i * 0.01 + (i >= 90 ? 1.0 : 0.0); })).empty());
+    // A step from rest, a wave, and something noisy.
+    CHECK(app::hardStops(series([](double i) { return i >= 90 ? 1.0 : 0.0; })).empty());
+    CHECK(app::hardStops(series([](double i) { return std::sin(i / 20.0); })).empty());
+    CHECK(app::hardStops(series([](double i) { return std::fmod(i * i * 0.137, 1.0); })).empty());
+}
+
+TEST_CASE("a phrase says when growth hits its limit dead, and when the scene then holds still", "[rehearsal]") {
+    Rig rig;
+    // A new project's own routes answer sound, which plays on after the keys: take them out, so only this moves.
+    while (!rig.engine.modulator().routes().empty()) {
+        rig.ok("modulation.remove", {{"index", 0}});
+    }
+    rig.keys({"grow"}, 60);
+    rig.route("macro.grow", kHaze, {{"integrate", true}, {"integrateMax", 2.0}});
+    const json request{{"notes", json::array({{{"note", 60}, {"velocity", 127}, {"length", 4.0}}})}};
+    json report = rig.rehearse(request);
+    INFO(report.dump(2));
+    const json& motion = report.at("motion");
+    CHECK(motion.at("hardStops").at("count") == 1);
+    REQUIRE_FALSE(motion.at("hardStops").at("first").empty());
+    CHECK(motion.at("hardStops").at("first").at(0).at("target") == kHaze);
+    CHECK(motion.at("holdsStillAfter") == true);
+    // Something that keeps idling is not a frozen scene.
+    rig.ok("signal.create_source", {{"kind", "lfo"}, {"name", "idle"}});
+    rig.route("lfo.idle", kFov);
+    report = rig.rehearse(request);
+    INFO(report.dump(2));
+    CHECK(report.at("motion").at("holdsStillAfter") == false);
+}
