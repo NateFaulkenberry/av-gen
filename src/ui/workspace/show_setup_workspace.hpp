@@ -33,6 +33,7 @@ struct ShowSetupHost {
     std::function<void()> drawMidi;
     std::function<void()> drawOsc;
     std::function<void()> drawOutputs;
+    std::function<void()> drawProjectionButton; // Start or Stop, in the fixed top row
     std::function<void()> drawProjection;
     std::function<void()> drawQuality;
     std::function<void()> drawFeel;

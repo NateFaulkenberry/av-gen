@@ -364,14 +364,16 @@ std::vector<contact::Plan> plannedContacts(const Sequence& sequence, std::span<c
                     if (from >= cue.timeSeconds) {
                         contact::Plan plan;
                         plan.who = {actor.nodeName(), c.joint, c.point};
-                        plan.with = {known ? with->nodeName() : c.withActor, c.withJoint, c.withPoint};
+                        const bool thing = !c.withNode.empty();
+                        plan.with = {thing ? c.withNode : known ? with->nodeName() : c.withActor, c.withJoint, c.withPoint};
+                        plan.thing = {thing, c.withPlace, c.withNormal, c.withInstance};
                         plan.part = c.part;
                         plan.from = from;
                         plan.to = std::min(origin + c.to / speed + k * round, cut);
                         if (known) {
                             plan.to = std::min(plan.to, nextAfter(*with, from));
                         }
-                        plan.exact = known && asMade(actor, from) && asMade(*with, from);
+                        plan.exact = thing ? asMade(actor, from) : known && asMade(actor, from) && asMade(*with, from);
                         out.push_back(std::move(plan));
                     }
                     if (!loops) {

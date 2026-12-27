@@ -7,6 +7,7 @@
 #include "app/contact_scan.hpp"
 #include "app/engine.hpp"
 #include "contact/recorder.hpp"
+#include "contact/rules.hpp"
 #include "core/time.hpp"
 #include "scene/composition.hpp"
 #include "seq/sequence.hpp"
@@ -16,7 +17,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cmath>
+#include <utility>
 #include <filesystem>
 #include <memory>
 
@@ -346,5 +349,419 @@ TEST_CASE("a cue's contacts: the file, and one that makes no sense", "[seq][adr3
         auto opened = seq::Sequence::fromJson(file); // a load says so and plays on
         REQUIRE(opened.has_value());
         CHECK(opened->actors.front().clips.front().contacts.empty());
+    }
+}
+
+// ---- a hand on a thing of the scene (ADR-3250) ----
+
+namespace {
+
+// The hand comes from +Z and turns back at `kMeet`; the wall's face is `past` metres past the furthest it goes.
+struct Wall {
+    double past = 0.0;
+    bool visible = true;
+    bool moves = false; // it comes along with a key track, and stands where it should at the meeting
+    bool there = true;
+    json with = {{"node", "wall"}};
+    std::string adjust = "final";
+    std::string tag = "solid";
+};
+
+json wallDoc(const Wall& w) {
+    Setup s;
+    s.other = false;
+    json out = doc(s);
+    const glm::vec3 hand = placesOf(stand(Stander{}))[biped::HandR];
+    if (w.there) {
+        const double z = static_cast<double>(hand.z) + 0.2 + w.past; // 0.4 deep
+        out["nodes"].push_back({{"name", "wall"}, {"kind", "procedural"}, {"tags", {w.tag}}, {"visible", w.visible}, {"position", {hand.x, 1.0, z}},
+                                {"procedural", {{"source", {{"kind", "box"}, {"size", {4.0, 3.0, 0.4}}}}, {"distribution", {{"kind", "single"}}}}}});
+    }
+    out["contacts"] = json::parse(R"({"rules": [{"name": "wakes", "when": {"kind": "hand", "with": "object"},
+        "do": [{"signal": {"name": "contact.hand"}}, {"pulse": {"parameter": "nodes/{other}/emissiveBoost", "amount": 2, "fade": 0.5}}]}]})");
+    return out;
+}
+
+seq::Sequence wallPiece(const Wall& w) {
+    Setup s;
+    s.other = false;
+    json saved = piece(s).toJson();
+    saved["actors"].erase(1);
+    json& cue = saved["actors"][0]["clips"][0];
+    cue["adjust"] = w.adjust;
+    cue["contacts"][0]["with"] = w.with;
+    if (w.moves) {
+        const json at = wallDoc(w)["nodes"][1]["position"];
+        const double when = s.start + kMeet;
+        json keys = json::array();
+        for (const double t : {0.0, when, 8.0}) {
+            keys.push_back({{"time", t}, {"position", {at[0], at[1], at[2].get<double>() + 0.3 * std::abs(when - t)}}, {"rotation", {0.0, 0.0, 0.0}}, {"interp", "linear"}});
+        }
+        saved["actors"].push_back({{"id", "W"}, {"node", "wall"}, {"keys", keys}});
+    }
+    auto made = seq::Sequence::fromJson(saved);
+    REQUIRE(made.has_value());
+    return *made;
+}
+
+struct WallShow : Show {
+    explicit WallShow(const Wall& w, double rate = 60.0) : Show(Setup{}, rate) {
+        REQUIRE(engine.setCompositionJson(wallDoc(w)).has_value());
+        REQUIRE(engine.setSequence(wallPiece(w)).has_value());
+        engine.composition()->setContactRecording(true);
+    }
+    [[nodiscard]] Record hand() {
+        const std::vector<Record> all = hands();
+        REQUIRE(all.size() == 1);
+        return all.front();
+    }
+};
+
+} // namespace
+
+TEST_CASE("a hand planned for a wall is measured to the wall", "[contact][seq][adr3250]") {
+    const double at = 0.5137 + kMeet;
+    struct Case {
+        double past;
+        bool touched;
+    };
+    for (const Case& c : {Case{0.0, true}, Case{0.05, false}, Case{-0.03, true}, Case{0.5, false}}) {
+        for (const double fps : {60.0, 24.0}) {
+            Wall w;
+            w.past = c.past;
+            WallShow show(w, fps);
+            show.playTo(3.0);
+            const Record r = show.hand();
+            INFO(c.past << " at " << fps << ": gap " << r.gap << " " << contact::reasonName(r.reason));
+            CHECK(r.begin == at);
+            CHECK((r.state == contact::State::Touched) == c.touched);
+            CHECK(r.reason == (c.touched ? contact::Reason::None : contact::Reason::OutOfReach));
+            CHECK(std::abs(r.gap - c.past) < 2e-3);
+            CHECK(r.normal.z < -0.99f);
+            CHECK(r.with == contact::With::Object);
+            CHECK(r.origin == contact::Origin::Authored);
+            CHECK(show.log().name(r.other) == "wall");
+            CHECK(r.surface != contact::kNoName);
+        }
+    }
+}
+
+TEST_CASE("a hand on a thing is the same played, sought and scrubbed, also when the thing moves", "[contact][seek][determinism][seq][adr3250]") {
+    for (const bool moves : {false, true}) {
+        for (const double fps : {60.0, 24.0}) {
+            INFO((moves ? "moving" : "still") << " at " << fps);
+            Wall w;
+            w.moves = moves;
+            WallShow play(w, fps);
+            WallShow seek(w, fps);
+            play.playTo(3.0);
+            seek.seekTo(3.0);
+            CHECK(play.hand().state == contact::State::Touched);
+            CHECK(play.log() == seek.log());
+            seek.seekTo(0.5);
+            seek.seekTo(3.0);
+            CHECK(play.log() == seek.log());
+        }
+    }
+}
+
+TEST_CASE("an edit forgets a hand on a thing that it changed, and no other", "[contact][seq][api][adr3250][adr3251]") {
+    for (const char* tag : {"solid", "plant"}) {
+        INFO("a " << tag);
+        Wall w;
+        w.tag = tag;
+        WallShow show(w);
+        api::LocalHost host{show.engine};
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+        auto session = api::Session::create(std::move(o), host);
+        REQUIRE(session.has_value());
+        (*session)->pump();
+        show.playTo(3.0);
+        const Record was = show.hand();
+        REQUIRE(was.state == contact::State::Touched);
+        REQUIRE((*session)->call("scene.create_node", json{{"kind", "group"}, {"name", "extra"}}).success);
+        show.playTo(3.1);
+        CHECK(show.hand() == was);
+        params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+        REQUIRE(place != nullptr);
+        place->setBaseComponent(1, place->baseComponent(1) + 0.4f);
+        show.playTo(3.2);
+        CHECK(show.hands().empty());
+        show.seekTo(3.2);
+        CHECK(show.hand().state == contact::State::Touched); // it is as tall and wide as the hand needs
+    }
+}
+
+TEST_CASE("one place on a thing: the hand may lie beside it, not off it", "[contact][seq][adr3250]") {
+    const auto gap = [](json point, json normal) {
+        Wall w;
+        w.with = {{"node", "wall"}, {"point", std::move(point)}};
+        if (!normal.is_null()) {
+            w.with["normal"] = std::move(normal);
+        }
+        WallShow show(w);
+        show.playTo(3.0);
+        return show.hand();
+    };
+    const glm::vec3 hand = placesOf(stand(Stander{}))[biped::HandR];
+    const double up = hand.y - 1.0;
+    CHECK(gap({0.0, up, -0.2}, nullptr).state == contact::State::Touched);
+    CHECK(gap({0.05, up, -0.2}, {0.0, 0.0, -1.0}).state == contact::State::Touched);
+    CHECK(gap({0.05, up, -0.2}, nullptr).reason == contact::Reason::OutOfReach);
+    CHECK(gap({1.0, up, -0.2}, {0.0, 0.0, -1.0}).reason == contact::Reason::OutOfReach);
+}
+
+TEST_CASE("a hand on a thing that is not there, or not measurable, says so", "[contact][seq][adr3250]") {
+    const auto why = [](const Wall& w) {
+        WallShow show(w);
+        show.playTo(3.0);
+        CHECK(show.hand().state == contact::State::AttemptFailed);
+        return show.hand().reason;
+    };
+    Wall hidden;
+    hidden.visible = false;
+    CHECK(why(hidden) == contact::Reason::NotThere);
+    Wall gone;
+    gone.there = false;
+    CHECK(why(gone) == contact::Reason::NotThere);
+    Wall fitted;
+    fitted.adjust = "fit";
+    CHECK(why(fitted) == contact::Reason::NotMeasured);
+}
+
+TEST_CASE("the wall answers the hand, and only a hand that touched", "[contact][seq][adr3250]") {
+    constexpr double kFade = 0.5; // of the rule in wallDoc(), which adds 2
+    const double rise = contact::riseOf(kFade);
+    CHECK(rise == 0.2);
+    for (const bool touches : {true, false}) {
+        INFO((touches ? "touches" : "misses"));
+        Wall w;
+        w.past = touches ? 0.0 : 0.2;
+        WallShow show(w);
+        params::IParameter* const glow = show.engine.params().find("nodes/wall/emissiveBoost");
+        REQUIRE(glow != nullptr);
+        const double at = 0.5137 + kMeet;
+        show.draw(0);
+        const float rest = glow->finalComponent(0);
+        float last = 0.0f;
+        while (show.next / show.fps < at + kFade + 0.1) {
+            show.draw(show.next);
+            const double age = static_cast<double>(show.next - 1) / show.fps - at;
+            const float lit = glow->finalComponent(0) - rest;
+            INFO(age << " s after the touch: " << lit);
+            if (!touches || age < 1.0 / show.fps || age > kFade) { // it is answered on the second frame
+                CHECK(lit == 0.0f);
+                continue;
+            }
+            CHECK(lit > 0.0f);
+            if (age < 0.4 * rise) {
+                CHECK(lit > last); // coming up
+            }
+            if (age > rise) {
+                CHECK(lit < last); // going
+            }
+            if (std::abs(age - rise) < 0.5 / show.fps) { // risen, for the faintest touch there is and one frame more of its fade
+                const auto left = static_cast<float>(1.0 - (rise + 2.0 / show.fps) / kFade);
+                CHECK(lit > 2.0f * 0.5f * left * left);
+            }
+            last = lit;
+        }
+    }
+}
+
+// Dragged in the viewport or typed in a panel, a thing's place is a parameter that is set, and nothing else is told.
+TEST_CASE("a wall moved in place is where the hand finds it, played on, scrubbed and rendered", "[contact][seq][seek][determinism][adr3250][adr3251]") {
+    const double at = 0.5137 + kMeet;
+    const auto placed = [](double past) {
+        Wall w;
+        w.past = past;
+        return w;
+    };
+    // Names are numbered as a log first meets them, and one that was edited has met others before.
+    const auto told = [](WallShow& show) {
+        Record r = show.hand();
+        std::array<std::string, 4> names;
+        std::size_t i = 0;
+        for (contact::NameId* id : {&r.entity, &r.part, &r.other, &r.surface}) {
+            names[i++] = show.log().name(*id);
+            *id = contact::kNoName;
+        }
+        return std::pair{r, names};
+    };
+    enum class How { Typed, Dragged, Stopped };
+    for (const bool away : {true, false}) {
+        const Wall before = placed(away ? 0.0 : 0.3);
+        const Wall after = placed(away ? 0.3 : 0.0);
+        const float to = wallDoc(after)["nodes"][1]["position"][2].get<float>();
+        WallShow rendered(after);
+        rendered.playTo(3.0);
+        const auto want = told(rendered);
+        REQUIRE((want.first.state == contact::State::Touched) == !away);
+        for (const How how : {How::Typed, How::Dragged, How::Stopped}) {
+            for (const double when : {at - 0.6, at + 0.5}) {
+                INFO((away ? "away" : "back") << ", way " << static_cast<int>(how) << ", at " << when << " s");
+                WallShow show(before);
+                params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+                REQUIRE(place != nullptr);
+                show.playTo(when);
+                const float from = place->baseComponent(2);
+                if (how == How::Dragged) {
+                    for (int i = 1; i <= 12; ++i) {
+                        place->setBaseComponent(2, from + (to - from) * static_cast<float>(i) / 12.0f);
+                        show.draw(show.next);
+                    }
+                }
+                place->setBaseComponent(2, to);
+                if (how == How::Stopped) {
+                    const long long stay = show.next - 1;
+                    show.draw(stay, true);
+                }
+                show.draw(show.next); // no more than this frame
+                if (when > at) {
+                    CHECK(show.hands().empty()); // what it touched is not there any more
+                }
+                show.playTo(3.0);
+                if (when < at) {
+                    CHECK((told(show) == want));
+                } else {
+                    CHECK(show.hands().empty()); // until a scrub plays it again
+                }
+                show.seekTo(3.0);
+                CHECK((told(show) == want));
+            }
+        }
+    }
+}
+
+// Its parameters are taken away and made again, and nothing else is told: a new wind body, and one taken off.
+TEST_CASE("a wall whose parameters were made again is still found where it is moved to", "[contact][seq][adr3251]") {
+    for (const bool removed : {false, true}) {
+        INFO((removed ? "another node removed" : "its parameters made again"));
+        WallShow show(Wall{});
+        scene::Composition& comp = *show.engine.composition();
+        REQUIRE(comp.addNode([] {
+            scene::CompositionNode n;
+            n.name = "spare";
+            n.kind = scene::NodeKind::Group;
+            return n;
+        }()).has_value());
+        show.playTo(0.5);
+        for (const bool on : {true, false, true}) {
+            REQUIRE(comp.setNodeWindBody("wall", on));
+            show.draw(show.next);
+        }
+        if (removed) {
+            REQUIRE(comp.removeNode("spare"));
+        }
+        params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+        params::IParameter* const glow = show.engine.params().find("nodes/wall/emissiveBoost");
+        REQUIRE((place != nullptr && glow != nullptr));
+        glow->setBaseComponent(0, 0.5f);
+        show.draw(show.next);
+        place->setBaseComponent(2, place->baseComponent(2) + 0.3f);
+        show.playTo(3.0);
+        CHECK(show.hand().reason == contact::Reason::OutOfReach);
+        CHECK(std::abs(show.hand().gap - 0.3f) < 2e-3f);
+    }
+}
+
+TEST_CASE("what can be touched is looked over when a thing is moved, not when anything else is", "[contact][seq][adr3251]") {
+    WallShow show(Wall{});
+    show.playTo(0.5);
+    const scene::Composition& comp = *show.engine.composition();
+    params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+    params::IParameter* const glow = show.engine.params().find("nodes/wall/emissiveBoost");
+    REQUIRE((place != nullptr && glow != nullptr));
+    const std::uint64_t before = comp.contactSetUps();
+    for (int i = 0; i < 20; ++i) { // a fader
+        glow->setBaseComponent(0, 0.01f * static_cast<float>(i + 1));
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before);
+    for (int i = 0; i < 60; ++i) { // a drag, or a fader whose messages come in every third frame
+        if (i < 30 || i % 3 == 0) {
+            place->setBaseComponent(2, place->baseComponent(2) + 0.005f);
+        }
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before + 1);
+    for (int i = 0; i < 30; ++i) {
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before + 2);
+}
+
+TEST_CASE("in performance mode a moved thing is not looked for, and once when it is over", "[contact][seq][api][adr3251]") {
+    WallShow show(Wall{});
+    api::LocalHost host{show.engine};
+    show.playTo(0.5);
+    const scene::Composition& comp = *show.engine.composition();
+    params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+    REQUIRE(place != nullptr);
+    const std::uint64_t before = comp.contactSetUps();
+    host.setPerformanceMode(true);
+    for (int i = 0; i < 60; ++i) { // a fader that sets off and comes to rest
+        if (i < 20) {
+            place->setBaseComponent(2, place->baseComponent(2) + 0.015f);
+        }
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before);
+    show.seekTo(0.5); // the piece loops
+    show.playTo(3.0);
+    CHECK(comp.contactSetUps() == before);
+    CHECK(show.hand().state == contact::State::Touched); // where the wall was before the show
+    host.setPerformanceMode(false);
+    show.draw(show.next);
+    CHECK(comp.contactSetUps() == before + 1);
+    for (int i = 0; i < 40; ++i) {
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before + 1);
+    show.seekTo(3.0);
+    CHECK(show.hand().reason == contact::Reason::OutOfReach); // and where it is now
+    CHECK(std::abs(show.hand().gap - 0.3f) < 2e-3f);
+}
+
+TEST_CASE("contact.explain says how far a hand was from a thing", "[contact][api][tools][seq][adr3250]") {
+    Wall w;
+    w.past = 0.05;
+    WallShow asked(w);
+    api::LocalHost host{asked.engine};
+    api::SessionOptions o;
+    o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+    auto session = api::Session::create(std::move(o), host);
+    REQUIRE(session.has_value());
+    (*session)->pump();
+    const json args{{"entity", "one"}, {"target", "wall"}, {"end", 3.0}};
+    auto r = (*session)->call("contact.explain", args);
+    REQUIRE(r.success);
+    if (r.result.value("state", std::string{}) == "scanning") {
+        REQUIRE((*session)->call("job.wait", json{{"id", r.result.at("job")}, {"timeoutMs", 120000}}).success);
+        r = (*session)->call("contact.explain", args);
+        REQUIRE(r.success);
+    }
+    INFO(r.result.dump(1));
+    CHECK(r.result.at("answer") == "attempted");
+    CHECK(r.result.at("reason") == "out_of_reach");
+    CHECK(r.result.at("detail").get<std::string>().find("5.0 cm from its surface") != std::string::npos);
+    CHECK(r.result.at("suggest").get<std::string>().find("nearer to the hand") != std::string::npos);
+}
+
+TEST_CASE("a cue's contact with a thing: the file, and one that makes no sense", "[seq][adr3250]") {
+    Wall w;
+    w.with = {{"node", "wall"}, {"point", {0.0, 0.5, -0.25}}, {"normal", {0.0, 0.0, -1.0}}, {"instance", 2}};
+    const json saved = wallPiece(w).toJson();
+    CHECK(saved["actors"][0]["clips"][0]["contacts"][0]["with"] == w.with);
+    auto again = seq::Sequence::fromJson(saved);
+    REQUIRE(again.has_value());
+    CHECK(again->toJson() == saved);
+    for (const json& bad : {json{{"node", ""}}, json{{"node", "wall"}, {"actor", "B"}}, json{{"node", "wall"}, {"normal", {0.0, 0.0, 1.0}}},
+                            json{{"node", "wall"}, {"point", {0.0, 0.0, 0.0}}, {"normal", {0.0, 0.0, 0.0}}}, json{{"node", "wall"}, {"instance", -1}}}) {
+        INFO(bad.dump());
+        json list = contactsOf(1.0);
+        list[0]["with"] = bad;
+        CHECK_FALSE(seq::plannedContactsFromJson(list).has_value());
     }
 }

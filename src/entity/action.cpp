@@ -1728,6 +1728,7 @@ Result<GaitSettings> gaitFromJson(const nlohmann::json& j) {
     // ADR-620. Either key means the author asked for a ramp; neither means they inherited one.
     gait.accelAuthored = j.contains("accel") || j.contains("decel");
     gait.blend = readFloat(j, "blend", gait.blend);
+    gait.firstStep = readBool(j, "firstStep", gait.firstStep);
     gait.matchRate = readBool(j, "matchRate", gait.matchRate);
     gait.rateMin = readFloat(j, "rateMin", gait.rateMin);
     gait.rateMax = readFloat(j, "rateMax", gait.rateMax);
@@ -1772,6 +1773,9 @@ nlohmann::json gaitToJson(const GaitSettings& gait) {
         j["decel"] = gait.decel;
     }
     j["blend"] = gait.blend;
+    if (gait.firstStep) {
+        j["firstStep"] = true;
+    }
     if (gait.matchRate) {
         j["matchRate"] = true;
         j["rateMin"] = gait.rateMin;

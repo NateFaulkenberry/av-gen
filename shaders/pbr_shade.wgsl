@@ -1116,6 +1116,16 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
         emissive = emissive + contactGlow(worldPos, n, baseColor.rgb, object.ids.w > 0.5);
     }
 
+    // ADR-3247: what contacts have left in the ground. Only the ground itself: not characters, plants or things that move.
+    var mark: GroundMark;
+    if (frame.contactMarks.w > 0.5 && object.ids.w < 0.5 && object.press.w < 0.5 && object.flags.z < 0.5 && alphaMode < 0.5) {
+        mark = contactMark(worldPos, geoNormal, v);
+        n = markedNormal(n, mark.slope);
+        let kept = baseColor.rgb * (1.0 - mark.stain.a) + mark.stain.rgb;
+        baseColor = vec4<f32>(kept * (1.0 - 0.5 * mark.wet) * (1.0 - 0.5 * mark.shade), baseColor.a);
+        programOcclusion = programOcclusion / (1.0 + 7.0 * mark.dent);
+    }
+
     if (object.flags.z > 0.5) { // unlit
         // ADR-207: additive, even here. An unlit surface is one the lighting does not reach, not one
         // the world cannot touch.
@@ -1262,6 +1272,9 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     }
     roughness = clamp(roughness * (1.0 - surfaceDetail().polish), 0.045, 1.0); // ADR-1149 (0 off the regions)
     metallic = clamp(metallic, 0.0, 1.0);
+    if (frame.contactMarks.w > 0.5) { // ADR-3247
+        roughness = mix(roughness, min(roughness, 0.14), mark.wet);
+    }
     var ao = programOcclusion; // ADR-036: the program's own occlusion channel
     if (hasOcclusion) {
         let occ = materialMap(occlusionTex, surfaceUv, marchDraw, parallax).r;
@@ -1280,6 +1293,9 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     }
     if (perturb) {
         n = normalize(tangentFrame * mapNormal);
+        if (frame.contactMarks.w > 0.5) { // ADR-3247: the print's shape over the surface's own
+            n = markedNormal(n, mark.slope);
+        }
     }
     let nDotV = max(dot(n, v), 1e-4);
 

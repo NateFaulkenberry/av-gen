@@ -74,6 +74,9 @@ std::vector<Window*>& liveWindows() {
 
 // The video subsystem is reference counted by SDL; windows and displays() share it.
 bool initVideo() {
+    // ADR-3353: SDL blocks the screen saver for as long as video is up unless told not to. A show blocks it
+    // (platform::PowerPolicy); editing does not.
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         log::warn("SDL video init failed: {}", SDL_GetError());
         return false;

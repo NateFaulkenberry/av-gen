@@ -66,6 +66,16 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
 }
 )";
 
+constexpr const char* kMist = R"(/*{
+  "DEPTH": true,
+  "INPUTS": [{"NAME": "metres", "TYPE": "float", "DEFAULT": 50.0, "MIN": 1.0, "MAX": 500.0}]
+}*/
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+    let scene = textureSampleLevel(inputImage, linearSampler, uv, 0.0).rgb;
+    return vec4<f32>(mix(vec3<f32>(0.5), scene, exp(-sceneDistance(uv) / inputs.metres)), 1.0);
+}
+)";
+
 constexpr const char* kTintV2 = R"(/*{
   "INPUTS": [
     {"NAME": "tint", "TYPE": "color", "DEFAULT": [0.2, 0.2, 1.0, 1.0]},
@@ -294,6 +304,30 @@ TEST_CASE("the skill's examples pass the static guard", "[shader-layer-tool][saf
     CHECK(text.find("ADR") == std::string::npos); // no development wording in agent-facing text
 }
 
+TEST_CASE("a layer that reads depth without asking for it is told what to add, at its line", "[shader-layer-tool][safety][adr3330]") {
+    const auto r = check(withBody("    let d = 1.0;\n    let far = d > sceneDistance(uv);"));
+    REQUIRE_FALSE(r.ok);
+    REQUIRE(r.diagnostics.size() == 1);
+    CHECK(r.diagnostics[0].line == 5);
+    CHECK(r.diagnostics[0].column == 19);
+    CHECK(mentions(r, "\"DEPTH\": true"));
+    CHECK(mentions(check(withBody("    let p = sceneCamera.position;")), "\"DEPTH\": true"));
+    CHECK(check(kMist).ok);
+    // Names of the author's own were always allowed, and still are.
+    const auto own = check("fn sceneDistance(p: vec2<f32>) -> f32 { return p.x; }\n" + withBody("    let d = sceneDistance(uv);"));
+    INFO(own.firstError());
+    CHECK(own.ok);
+    CHECK(check("fn f(sceneRay: f32) -> f32 { return sceneRay; }\n" + withBody("")).ok);
+    CHECK(check("/*{\"INPUTS\": [{\"NAME\": \"sceneHidden\", \"TYPE\": \"float\"}]}*/\n"
+                "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(inputs.sceneHidden); }\n").ok);
+    // With DEPTH a function of that name would be a second one.
+    const auto twice = check("/*{\"DEPTH\": true}*/\nfn sceneDistance(p: vec2<f32>) -> f32 { return p.x; }\n"
+                             "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }\n");
+    REQUIRE_FALSE(twice.ok);
+    CHECK(twice.diagnostics[0].line == 2);
+    CHECK(mentions(twice, "another name"));
+}
+
 // ---- the tools, with no GPU --------------------------------------------------------------------------------------------
 
 TEST_CASE("shader.check on a host with no GPU says so and queues nothing", "[shader-layer-tool][api]") {
@@ -443,6 +477,37 @@ TEST_CASE("each shader edit is one undo step, and undo of a removal brings the l
     CHECK(rig.layer("tint") != nullptr);
 }
 
+TEST_CASE("undo of an edit to a layer that reads depth gives back its source, stage and value",
+          "[shader-layer-tool][api][undo][adr3330]") {
+    Rig rig("undodepth");
+    ui::EditHistory history;
+    const auto step = [&](const char* label, const char* tool, const json& args) {
+        app::EditCapture capture;
+        capture.begin(rig.engine);
+        REQUIRE(rig.call(tool, args).success);
+        history.push(capture.finish(rig.engine, label));
+    };
+    const auto depth = [&] { return rig.layer("mist")->parsed.description.depth; };
+    step("Add layer", "shader.add", json{{"check", rig.passedCheck("mist", kMist)}});
+    REQUIRE(rig.call("parameter.set", json{{"path", "shader/mist/metres"}, {"value", 80.0}}).success);
+    step("Move layer", "shader.set", json{{"name", "mist"}, {"stage", "late"}});
+    step("Replace layer", "shader.add", json{{"check", rig.passedCheck("mist", kTint, "background")}});
+    REQUIRE(rig.layer("mist") != nullptr);
+    CHECK_FALSE(depth());
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Background);
+    REQUIRE(history.undo(rig.engine).ok()); // the replacement
+    CHECK(depth());
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Late);
+    CHECK(rig.layer("mist")->moduleSource.find("sceneDepthImage") != std::string::npos);
+    REQUIRE(rig.engine.params().find("shader/mist/metres") != nullptr);
+    CHECK(rig.engine.params().find("shader/mist/metres")->baseComponent(0) == Approx(80.0f));
+    REQUIRE(history.undo(rig.engine).ok()); // the move
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Post);
+    REQUIRE(history.redo(rig.engine).ok());
+    REQUIRE(history.redo(rig.engine).ok());
+    CHECK_FALSE(depth());
+}
+
 TEST_CASE("a rolled-back transaction takes the layer out and its new file with it", "[shader-layer-tool][api][undo]") {
     Rig rig("rollback");
     const auto begun = rig.call("transaction.begin", json{{"label", "look"}});
@@ -456,6 +521,25 @@ TEST_CASE("a rolled-back transaction takes the layer out and its new file with i
     REQUIRE(rig.call("transaction.rollback", json{{"id", *in.transaction}}).success);
     CHECK(rig.layer("tint") == nullptr);
     CHECK_FALSE(fs::exists(rig.folder / "shaders" / "tint.wgsl"));
+}
+
+TEST_CASE("a layer that reads depth cannot become a background layer, and is listed, undone and reopened as one that does",
+          "[shader-layer-tool][api][undo][adr3330]") {
+    Rig rig("depth");
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("mist", kMist)}}).success);
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("tint", kTint)}}).success);
+    const auto listed = rig.call("shader.list", json::object());
+    REQUIRE(listed.success);
+    CHECK(listed.result.at("layers").at(0).at("depth") == true);
+    CHECK(listed.result.at("layers").at(1).at("depth") == false);
+    CHECK(code(rig.call("shader.set", json{{"name", "mist"}, {"stage", "background"}})) == "INVALID_ARGUMENTS");
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Post);
+    REQUIRE(rig.call("shader.set", json{{"name", "mist"}, {"stage", "late"}}).success);
+    REQUIRE(rig.call("project.save", json::object()).success);
+    REQUIRE(rig.call("project.open", json{{"path", rig.project.string()}, {"ifDirty", "discard"}}).success);
+    REQUIRE(rig.layer("mist") != nullptr);
+    CHECK(rig.layer("mist")->parsed.description.depth);
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Late);
 }
 
 TEST_CASE("shader.set switches, restages and reorders; the layers save and reopen with their names and values",
@@ -482,6 +566,112 @@ TEST_CASE("shader.set switches, restages and reorders; the layers save and reope
     CHECK(layers[1]->stage == shaders::LayerStage::Background);
     REQUIRE(rig.engine.params().find("shader/second/amount") != nullptr);
     CHECK(rig.engine.params().find("shader/second/amount")->baseComponent(0) == Approx(0.9f));
+}
+
+namespace {
+
+// A layer and a meter value set by hand, which belong to the project whatever scene it holds.
+void setProjectValues(Rig& rig) {
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("tint", kTint)}}).success);
+    REQUIRE(rig.call("parameter.set", json{{"path", "shader/tint/amount"}, {"value", 0.9}}).success);
+    REQUIRE(rig.call("parameter.set", json{{"path", "shader/tint/tint"}, {"value", {0.1, 0.2, 0.3, 1.0}}}).success);
+    REQUIRE(rig.call("parameter.set", json{{"path", "music/meter/phraseBars"}, {"value", 8}}).success);
+}
+
+// The values in the copy a render loads, and in the project once saved and reopened.
+void checkValuesKept(Rig& rig, const std::string& after) {
+    const auto holds = [](const fs::path& file, const char* what) {
+        INFO(what);
+        app::Engine read(app::EngineMode::Offline); // what a render loads with
+        REQUIRE(read.loadProject(file).has_value());
+        const auto* amount = read.params().find("shader/tint/amount");
+        const auto* tint = read.params().find("shader/tint/tint");
+        const auto* bars = read.params().find("music/meter/phraseBars");
+        REQUIRE(amount != nullptr);
+        REQUIRE(tint != nullptr);
+        REQUIRE(bars != nullptr);
+        CHECK(amount->baseComponent(0) == Approx(0.9f));
+        CHECK(tint->baseComponent(2) == Approx(0.3f));
+        CHECK(bars->baseComponent(0) == Approx(8.0f));
+    };
+    INFO(after);
+    const fs::path copy = rig.work / (after + ".json");
+    REQUIRE(rig.engine.writeProjectCopy(copy).has_value());
+    holds(copy, "the render's copy");
+    REQUIRE(rig.engine.saveProject(rig.project).has_value());
+    holds(rig.project, "the saved project");
+}
+
+fs::path otherScene(const Rig& rig) {
+    const fs::path file = rig.folder / "other.scene.json";
+    std::ofstream(file) << R"({"format":"avgen-scene","version":1,"name":"other","nodes":[]})";
+    return file;
+}
+
+} // namespace
+
+TEST_CASE("a new composition keeps a layer's and the meter's values", "[shader-layer-tool][save][swap]") {
+    Rig rig("swap-new");
+    setProjectValues(rig);
+    rig.engine.newComposition();
+    checkValuesKept(rig, "new-composition");
+}
+
+TEST_CASE("loading another scene keeps a layer's and the meter's values", "[shader-layer-tool][save][swap]") {
+    Rig rig("swap-load");
+    setProjectValues(rig);
+    REQUIRE(rig.engine.loadComposition(otherScene(rig)).has_value());
+    checkValuesKept(rig, "scene-load");
+}
+
+TEST_CASE("patching the scene document, and undoing it, keeps a layer's and the meter's values",
+          "[shader-layer-tool][save][swap][undo]") {
+    Rig rig("swap-patch");
+    setProjectValues(rig);
+    ui::EditHistory history;
+    {
+        app::EditCapture capture;
+        capture.begin(rig.engine);
+        const auto r = rig.call("document.patch",
+                                json{{"document", "scene"},
+                                     {"patch", json::array({{{"op", "replace"},
+                                                             {"path", "/environment/background"},
+                                                             {"value", {1.0, 0.0, 0.0}}}})}});
+        INFO(code(r));
+        REQUIRE(r.success);
+        history.push(capture.finish(rig.engine, "Patch the scene"));
+    }
+    checkValuesKept(rig, "patch");
+    REQUIRE(history.undo(rig.engine).ok());
+    checkValuesKept(rig, "undo");
+}
+
+TEST_CASE("undoing an edit made before the scene was replaced keeps a layer's values",
+          "[shader-layer-tool][save][swap][undo]") {
+    Rig rig("swap-undo");
+    setProjectValues(rig);
+    rig.engine.newComposition();
+    ui::EditHistory history;
+    {
+        app::EditCapture capture;
+        capture.begin(rig.engine);
+        REQUIRE(rig.call("shader.remove", json{{"name", "tint"}}).success);
+        history.push(capture.finish(rig.engine, "Remove layer"));
+    }
+    REQUIRE(history.undo(rig.engine).ok());
+    checkValuesKept(rig, "undo-remove");
+}
+
+TEST_CASE("replacing the scene does not turn the scene's own values into the project's",
+          "[shader-layer-tool][save][swap]") {
+    Rig rig("swap-own");
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("tint", kTint)}}).success);
+    REQUIRE(rig.engine.loadComposition(otherScene(rig)).has_value());
+    REQUIRE(rig.engine.saveProject(rig.project).has_value());
+    std::ifstream in(rig.project);
+    const json saved = json::parse(in);
+    INFO(saved.at("parameters").dump());
+    CHECK(saved.at("parameters").empty()); // nothing was set by hand, so a later scene edit still reaches it
 }
 
 TEST_CASE("during a show the shader edits are held for an outside client and the list still answers",

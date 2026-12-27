@@ -21,7 +21,7 @@ json ShaderProbeResult::toJson() const {
     for (const auto& x : diagnostics) {
         d.push_back(x.toJson());
     }
-    return json{{"passed", passed},
+    json j{{"passed", passed},
                 {"compiled", compiled},
                 {"timedOut", timedOut},
                 {"deviceLost", deviceLost},
@@ -31,6 +31,10 @@ json ShaderProbeResult::toJson() const {
                 {"estimatedMsAt1080p", estimatedMsAt1080p},
                 {"diagnostics", d},
                 {"summary", summary}};
+    if (readsDepth) {
+        j["estimatedDepthMsAt1080p"] = estimatedDepthMsAt1080p;
+    }
+    return j;
 }
 
 namespace {
@@ -44,10 +48,35 @@ struct Frame {
     std::string error;
 };
 
+// A depth picture for a layer that reads one: a flat surface 50 m from the default camera.
+wgpu::TextureView standInDepth(gpu::Context& context, std::uint32_t w, std::uint32_t h) {
+    wgpu::TextureDescriptor desc{};
+    desc.label = "shader-probe-depth";
+    desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+    desc.dimension = wgpu::TextureDimension::e2D;
+    desc.size = {w, h, 1};
+    desc.format = wgpu::TextureFormat::Depth24Plus;
+    const wgpu::TextureView view = context.device().CreateTexture(&desc).CreateView();
+    wgpu::RenderPassDepthStencilAttachment depth{};
+    depth.view = view;
+    depth.depthLoadOp = wgpu::LoadOp::Clear;
+    depth.depthStoreOp = wgpu::StoreOp::Store;
+    depth.depthClearValue = 0.98f;
+    wgpu::RenderPassDescriptor rp{};
+    rp.label = "shader-probe-depth-clear";
+    rp.colorAttachmentCount = 0;
+    rp.depthStencilAttachment = &depth;
+    wgpu::CommandEncoder encoder = context.device().CreateCommandEncoder();
+    encoder.BeginRenderPass(&rp).End();
+    wgpu::CommandBuffer commands = encoder.Finish();
+    context.queue().Submit(1, &commands);
+    return view;
+}
+
 // One frame of the layer alone into a `w` x `h` RGBA16F target, submitted and waited for (with a timeout).
 Frame drawOnce(gpu::Context& context, ShaderLayerGpu& gpuLayer, const shaders::ShaderLayer& layer,
-               const wgpu::TextureView& input, std::uint32_t w, std::uint32_t h, std::uint64_t frameIndex,
-               double timeoutSeconds) {
+               const wgpu::TextureView& input, const wgpu::TextureView& sceneDepth, std::uint32_t w, std::uint32_t h,
+               std::uint64_t frameIndex, double timeoutSeconds) {
     Frame f;
     wgpu::TextureDescriptor desc{};
     desc.label = "shader-probe-target";
@@ -62,6 +91,7 @@ Frame drawOnce(gpu::Context& context, ShaderLayerGpu& gpuLayer, const shaders::S
     ctx.width = w;
     ctx.height = h;
     ctx.inputImage = layer.stage == shaders::LayerStage::Background ? wgpu::TextureView{} : input;
+    ctx.sceneDepth = sceneDepth;
     ctx.frameIndex = frameIndex;
 
     context.device().PushErrorScope(wgpu::ErrorFilter::Validation);
@@ -158,10 +188,14 @@ ShaderProbeResult probeShaderLayer(gpu::Context& context, gpu::ShaderLibrary& sh
     gpu::GpuTexture input = gpu::solidTexture(context, 128, 128, 128, 255, false, "shader-probe-input");
 
     // 2. A tiny frame first: the canary for a layer that never finishes.
-    const auto timedRun = [&](std::uint32_t w, std::uint32_t h, std::uint64_t& frameIndex, double& best) -> bool {
+    r.readsDepth = layer.parsed.description.depth && layer.stage != shaders::LayerStage::Background;
+    const auto timedRun = [&](std::uint32_t w, std::uint32_t h, std::uint64_t& frameIndex, double& best,
+                              bool withDepth = true) -> bool {
         best = std::numeric_limits<double>::infinity();
+        const wgpu::TextureView sceneDepth = r.readsDepth && withDepth ? standInDepth(context, w, h) : wgpu::TextureView{};
         for (std::uint32_t i = 0; i < std::max<std::uint32_t>(1, options.frames); ++i) {
-            const Frame f = drawOnce(context, gpuLayer, layer, input.view, w, h, frameIndex++, options.timeoutSeconds);
+            const Frame f = drawOnce(context, gpuLayer, layer, input.view, sceneDepth, w, h, frameIndex++,
+                                     options.timeoutSeconds);
             if (context.deviceLost()) {
                 r.deviceLost = true;
                 verdict("the GPU device was lost while the layer drew; the layer is refused");
@@ -210,8 +244,17 @@ ShaderProbeResult probeShaderLayer(gpu::Context& context, gpu::ShaderLibrary& sh
                                 r.estimatedMsAt1080p);
         r.diagnostics.push_back(std::move(d));
     }
-    r.passed = true;
     r.summary = fmt::format("compiled and drew; about {:.2f} ms a frame at 1920x1080", r.estimatedMsAt1080p);
+    if (r.readsDepth) {
+        double without = 0.0;
+        if (!timedRun(640, 360, frameIndex, without, false)) {
+            r.summary = r.diagnostics.back().message;
+            return r;
+        }
+        r.estimatedDepthMsAt1080p = std::clamp((r.largeMs - without) * (1920.0 * 1080.0) / (640.0 * 360.0), 0.0, r.estimatedMsAt1080p);
+        r.summary += fmt::format(", about {:.2f} ms of it for reading the scene's depth", r.estimatedDepthMsAt1080p);
+    }
+    r.passed = true;
     log::info("shader probe '{}': {}", layer.name, r.summary);
     return r;
 }

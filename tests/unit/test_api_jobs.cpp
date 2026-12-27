@@ -164,6 +164,7 @@ struct FakeStats {
     std::optional<api::GpuJobRefusal> refuseAtEnd;
     float supersample = 0.0f; // what outcome() reports; 0: nothing
     std::vector<double> brightness; // ADR-3206: what outcome() reports, cut to the frames rendered
+    std::vector<float> oneFrame;    // ADR-3209: the same
 };
 
 class FakeJob final : public api::GpuRenderJob {
@@ -255,6 +256,8 @@ public:
         }
         o.sequenceHash = seq;
         o.framesWritten = done_;
+        o.pictureChange.oneFrame.assign(stats_.oneFrame.begin(), stats_.oneFrame.begin() + static_cast<std::ptrdiff_t>(
+            std::min<std::size_t>(stats_.oneFrame.size(), done_ > 0 ? done_ - 1 : 0)));
         o.frameBrightness.assign(stats_.brightness.begin(),
                                  stats_.brightness.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(stats_.brightness.size(), done_)));
         if (stats_.refuseAtEnd) {
@@ -975,6 +978,7 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
           "[api][jobs][light-steps]") {
     Rig rig("light");
     rig.stats.brightness = {50, 51, 71, 71};
+    rig.stats.oneFrame = {0.0f, 30.0f, 0.0f};
     const std::string id = rig.start(json{{"range", "2:2.5"}, {"fps", 8}, {"width", 64}, {"height", 32},
                                           {"output", "png"}, {"path", "renders/seq"}});
     const auto answer = rig.call("job.wait", json{{"id", id}, {"timeoutMs", 20000}});
@@ -987,12 +991,17 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
     const json listed = rig.call("output.list").result.at("outputs");
     REQUIRE(listed.size() == 1);
     CHECK(listed[0].at("lightSteps") == steps);
+    // ADR-3209: the same for how much of the picture changes, on the song's clock too.
+    CHECK(answer.result.at("result").at("pictureChange").at("oneFrame").at("largest")[0] == json{{"time", 2.25}, {"share", 30.0}});
+    CHECK(answer.summary.find("one frame changes at most 30.0% of the picture (at 2.25 s)") != std::string::npos);
+    CHECK(listed[0].at("pictureChange") == answer.result.at("result").at("pictureChange"));
 
     const std::string one = rig.start(json{{"range", "2:2.1"}, {"fps", 8}, {"output", "png"}, {"path", "renders/one"}});
     const auto single = rig.call("job.wait", json{{"id", one}, {"timeoutMs", 20000}});
     CHECK(single.result.at("result").at("frames") == 1);
     CHECK(single.result.at("result").at("lightSteps").is_null());
     CHECK(single.summary.find("light steps") == std::string::npos);
+    CHECK(single.summary.find("one frame changes") == std::string::npos);
 }
 
 TEST_CASE("engine host jobs: output outside the write roots is refused before any GPU work", "[api][jobs]") {
@@ -2387,4 +2396,32 @@ TEST_CASE("engine host jobs: with prepareOnWorker the snapshot loads off the hos
     CHECK(inline_.wait(here).at("state") == "succeeded");
     CHECK(inline_.stats.createdOnHost == 1);
     CHECK(inline_.stats.createdElsewhere == 0);
+}
+
+TEST_CASE("the whole-piece contact scan does not wait for the machine's GPU lock", "[api][jobs][gpulock][contact]") {
+    Rig rig("contact_scan_no_lock");
+    Child holder; // another process holds the lock for the whole test
+    scriptStyleLock(rig.lockDir, holder.pid, "another-agent");
+    // A render is asked for first and waits for that lock: the scan must not queue behind it.
+    const std::string render =
+        rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"width", 64}, {"height", 32}, {"output", "png"}, {"path", "renders/waits"}});
+    for (int i = 0; i < 20; ++i) {
+        rig.session->pump();
+    }
+    const auto began = std::chrono::steady_clock::now();
+    api::CallResult asked = rig.call("contact.summary", json{{"end", 2.0}});
+    INFO(asked.toWire().dump());
+    REQUIRE(asked.success);
+    if (asked.result.value("state", std::string{}) == "scanning") {
+        const api::CallResult done = rig.call("job.wait", json{{"id", asked.result.at("job")}, {"timeoutMs", 20000}});
+        INFO(done.toWire().dump());
+        REQUIRE(done.success);
+        CHECK(done.result.value("state", std::string{}) == "succeeded");
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    INFO("the scan answered after " << seconds << " s with the lock held elsewhere");
+    CHECK(seconds < 15.0);
+    CHECK(rig.call("contact.summary", json{{"end", 2.0}}).success);
+    (void)rig.call("job.cancel", json{{"id", render}});
+    holder.kill();
 }

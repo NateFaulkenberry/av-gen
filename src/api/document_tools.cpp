@@ -41,18 +41,22 @@
 #include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 #include "core/hash.hpp"
+#include "entity/action.hpp"
+#include "entity/script_walk.hpp"
 #include "core/log.hpp"
 #include "params/serialization.hpp"
 #include "scene/composition.hpp"
 #include "scene/route_liveness.hpp"
 
 #include <fmt/format.h>
+#include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <optional>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -755,9 +759,28 @@ struct OverrideOutcome {
 
 // Steps 4-6 after the rebuild: the routes back, then each override re-applied unless the patch decided
 // the value (see the header). `overrides` is path -> value as `overrideParameters` wrote it.
+// Three angles spell one turn in more than one way: 180, 71, 180 is 0, 109, 0.
+bool sameTurn(const glm::vec3& a, const glm::vec3& b) {
+    const glm::dquat x(glm::radians(glm::dvec3(a)));
+    const glm::dquat y(glm::radians(glm::dvec3(b)));
+    return 1.0 - std::abs(glm::dot(x, y)) < 1e-12;
+}
+
 Result<OverrideOutcome> reapplyOverrides(app::Engine& engine, const json& overrides, const json& routes) {
     OverrideOutcome outcome;
     const scene::Composition* comp = engine.composition();
+    for (const auto& [path, value] : overrides.items()) {
+        // ADR-3249: a rebuild spells every rotation its own way. One that turns the same way is as the session had it.
+        if (!path.starts_with("nodes/") || !path.ends_with("/rotation")) {
+            continue;
+        }
+        if (auto* rotation = engine.params().findAs<glm::vec3>(path); rotation != nullptr) {
+            const glm::vec3 now = rotation->base();
+            if (!params::parameterFromJson(*rotation, value) || !sameTurn(now, rotation->base())) {
+                rotation->setBase(now);
+            }
+        }
+    }
     const json rebuilt = comp != nullptr ? comp->toJson() : json();
     json candidates = json::object(); // path -> the live value before the patch
     json rebuiltValues = json::object();
@@ -811,6 +834,96 @@ Result<OverrideOutcome> reapplyOverrides(app::Engine& engine, const json& overri
     return outcome;
 }
 
+double rounded(double v) { return std::round(v * 1000.0) / 1000.0; }
+
+const json* entityNamed(const json& scene, const std::string& name) {
+    if (const auto all = scene.find("entities"); all != scene.end() && all->is_array()) {
+        for (const json& e : *all) {
+            if (e.is_object() && e.value("name", std::string{}) == name) {
+                return &e;
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool hasWalk(const json& entity) {
+    const auto clips = entity.find("clips");
+    return clips != entity.end() && clips->is_object() && clips->contains("walk");
+}
+
+// ADR-3253: a character a patch adds starts its walks foot by foot, unless the patch says whether it does. One the scene had
+// is left as it was. (One that a motion provider poses has no use for it.)
+void startNewWalkers(const json& before, json& patched) {
+    const auto all = patched.find("entities");
+    if (all == patched.end() || !all->is_array()) {
+        return;
+    }
+    for (json& e : *all) {
+        if (!e.is_object() || !hasWalk(e) || (e.contains("proceduralMotion") && e["proceduralMotion"] == true) ||
+            (e.contains("gait") && (!e["gait"].is_object() || e["gait"].contains("firstStep")))) {
+            continue;
+        }
+        const json* was = entityNamed(before, e.value("name", std::string{}));
+        if (was == nullptr || !hasWalk(*was)) {
+            e["gait"]["firstStep"] = true;
+        }
+    }
+}
+
+// The scripted walks that end later than written because they gain their speed, of the characters this patch changed.
+json lateArrivals(const json& before, const json& patched) {
+    json out = json::array();
+    const auto all = patched.find("entities");
+    if (all == patched.end() || !all->is_array()) {
+        return out;
+    }
+    for (const json& e : *all) {
+        if (!e.is_object() || !e.contains("gait") || !e.contains("behaviors") || !e["behaviors"].is_array()) {
+            continue;
+        }
+        const std::string name = e.value("name", std::string{});
+        const json* was = entityNamed(before, name);
+        if (was != nullptr && was->value("gait", json()) == e["gait"] && was->value("behaviors", json()) == e["behaviors"]) {
+            continue;
+        }
+        const auto gait = entity::gaitFromJson(e["gait"]);
+        if (!gait || !gait->firstStep) {
+            continue;
+        }
+        for (const json& b : e["behaviors"]) {
+            if (!b.is_object() || b.value("kind", std::string{}) != "motionScript") {
+                continue;
+            }
+            bool loop = false;
+            const std::vector<entity::ScriptSegment> segments = entity::scriptSegments(b, loop);
+            const std::vector<entity::ScriptLeg> legs = entity::scriptLegs(segments, loop, *gait);
+            double written = 0.0;
+            for (std::size_t i = 0; i < legs.size(); ++i) {
+                written += segments[i].seconds;
+                if (legs[i].late > 0.001 && std::abs(segments[i].speed) > 0.05f) {
+                    out.push_back(json{{"entity", name}, {"segment", i}, {"written", rounded(written)},
+                                       {"arrives", rounded(legs[i].start + legs[i].seconds)}});
+                }
+            }
+        }
+    }
+    return out;
+}
+
+std::string arrivalsText(const json& late) {
+    if (late.empty()) {
+        return {};
+    }
+    const json& first = late.front();
+    std::string text = fmt::format("; '{}' arrives at {} s, not {} s: its walk gains speed first", first["entity"].get<std::string>(),
+                                   first["arrives"].get<double>(), first["written"].get<double>());
+    if (late.size() > 1) {
+        text += fmt::format(" (and {} more late arrivals, in `arrivals`)", late.size() - 1);
+    }
+    return text;
+}
+
 ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges = true) {
     app::Engine& engine = ctx.engine();
     scene::Composition* comp = engine.composition();
@@ -835,6 +948,8 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                                 "read the document with document.get and patch against it; nothing was changed");
         }
     }
+
+    startNewWalkers(before, patched);
 
     // 3. What the API path refuses: new schema errors and new unknown keys.
     const std::vector<Finding> refused = newSceneFindings(before, patched, false);
@@ -882,7 +997,10 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                  {"parametersAdded", std::move(appeared)},
                  {"parametersRemoved", std::move(disappeared)},
                  {"findings", findingsJson(parse)}};
-        return ToolResult::ok(std::move(out), fmt::format("dry run: {} operation(s) would apply", patch.size()));
+        json late = lateArrivals(before, patched);
+        std::string text = fmt::format("dry run: {} operation(s) would apply{}", patch.size(), arrivalsText(late));
+        out["arrivals"] = std::move(late);
+        return ToolResult::ok(std::move(out), std::move(text));
     }
 
     // 4. The session's overrides and the routes, which the rebuild clears.
@@ -987,8 +1105,10 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
     if (!warnings.empty()) {
         out["warnings"] = std::move(warnings);
     }
-    return ToolResult::ok(std::move(out), fmt::format("patched the scene: {} operation(s), {} path(s) changed",
-                                                      patch.size(), changedCount));
+    json late = lateArrivals(before, patched);
+    std::string text = fmt::format("patched the scene: {} operation(s), {} path(s) changed{}", patch.size(), changedCount, arrivalsText(late));
+    out["arrivals"] = std::move(late);
+    return ToolResult::ok(std::move(out), std::move(text));
 }
 
 // ---- document.patch {document: "project"} (ADR-2397, E1) ---------------------------------------------------------
@@ -1825,6 +1945,10 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
         "entity simulations; a live host refuses it while a show runs. A patched scene is unsaved work: renders "
         "read it as patched, and the next project.save writes the scene document beside the project "
         "(<project name>.scene.json) so the edit persists. "
+        "`gait.firstStep` keeps a character's feet from sliding when it sets off from standing; leave it off for one that "
+        "glides or has not two legs. A patch that adds a character with `clips.walk` turns it on unless the patch sets it. A "
+        "`motionScript` walk then gains its speed at `gait.accel` and still arrives on time where the clip can keep up; "
+        "`arrivals` gives the new time where it cannot. Crowds do not have it. "
         "`document: project` patches the project document the same way, block by block (ADR-2397): `live`, `feeds`, "
         "`assets.stems`, `assets.audioClips` / `assets.audio`, `transport` (loop, tempo override, beat anchor), "
         "`render`, `pathtrace`, `cameraShotSpans`, `parkedDirector` (the director's cut set aside, ADR-582), `autoDirector`, `effects`, `sources` (the source rack), `sequence` (an actor's clip cue takes `adjust`: fit, height or final, how far the scene may change the clip's pose) and `timelineGroups` (how the timeline's tracks are grouped: "
@@ -1873,6 +1997,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                                             "Parameters that no longer exist")},
                         {"overrides", anything("{kept, yielded, dropped}: the session's overrides after the rebuild")},
                         {"findings", findingsSchema()},
+                        {"arrivals", schema::array(anything("{entity, segment, written, arrives}: a `motionScript` walk that ends later "
+                                                            "than written, and when, in script seconds"),
+                                                   "Scripted walks this patch made late: move what is timed to them")},
                         {"counts", anything("Each list's full length, by its name (`overrides.kept`, `blocks.changed` "
                                             "for the blocks' changes together); a list longer than 20 is cut to its "
                                             "first 20 unless detail is set")}},

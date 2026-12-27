@@ -51,6 +51,7 @@
 #include "scene/root_motion.hpp"
 #include "contact/crowd_tally.hpp"
 #include "contact/recorder.hpp"
+#include "contact/marks.hpp"
 #include "contact/rules.hpp"
 #include "crowd/crowd_world.hpp"
 #include "entity/entity.hpp"
@@ -74,6 +75,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <chrono>
@@ -1076,6 +1078,9 @@ public:
     // Whether the scene answers what is touched. On, except where only the record is wanted.
     void setContactResponses(bool on);
     [[nodiscard]] const contact::Recorder* contacts() const; // null while off
+    // While held, a thing that is moved is not looked for where it now is: that costs a frame. It is once it is let go (ADR-3251).
+    void holdContacts(bool on);
+    [[nodiscard]] std::uint64_t contactSetUps() const { return contactSetUps_; } // how often what could be touched was looked over
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
     // ---- ADR-3238: what answers a contact ----
@@ -2543,6 +2548,9 @@ private:
         // Separate because it does a different thing -- it does not push an animation *state*, it
         // writes this frame's intent onto the node's layer stack, in the entity's own frame.
         void driveLayers(const entity::LocomotionState& state);
+        // ADR-3253: finds the first step of this node's rigs, on a character that asks for one, and says where they stand.
+        // False when it asks for none.
+        bool placeFirstStep(CompositionNode& node);
         // Phase B §4. The context the procedural layers read, rebuilt from the seam each frame and
         // kept so a layer, a test or a debug view can ask for it without re-deriving the node's
         // world transform. Valid only after `driveLayers` has run for this frame.
@@ -2634,6 +2642,24 @@ private:
     std::vector<ContactSlot> contactSlots_;
     std::vector<contact::BodyStep> contactBodies_;
     std::vector<contact::Plan> plannedContacts_;
+    // ADR-3250: what the things that plans name are made of, as authored, by the name the plan uses.
+    struct TouchedPart {
+        int node = -1;                          // `local` is in this node's space; -1: in the world, and it stays
+        MeshId mesh = kInvalidMesh;             // of the scene; or
+        std::shared_ptr<const MeshData> model;  // a copied model's
+        glm::mat4 local{1.0f};
+        glm::vec3 lo{0.0f}, hi{0.0f};           // the mesh's own box
+        std::string material;
+        contact::With with = contact::With::Object;
+        std::int32_t instance = -1;
+    };
+    struct TouchedThing {
+        int node = -1; // the node, or the terrain that carries the copies
+        std::vector<TouchedPart> parts;
+    };
+    std::map<std::string, TouchedThing> touchedThings_;
+    [[nodiscard]] contact::Surface surfaceOf(const contact::Plan& plan, const glm::vec3& from, double now,
+                                             const world::HistoryAutomation* automation) const;
     bool contactMeasuring_ = false;
     bool seekForRender_ = false;
     bool contactsWanted_ = false;   // somebody asked for the record
@@ -2645,6 +2671,14 @@ private:
     std::vector<contact::DrawnFoot> drawnFeet_;
     std::uint64_t contactKey_ = 0; // what the recorder was set up for, and part of a checkpoint's key
     bool contactsStale_ = true;    // the scene was flattened again
+    bool contactsMatter_ = false;  // somebody could touch something, or somebody asked
+    // Edits of what places and shapes the scene's things, which a person may set without the scene being flattened (ADR-3251).
+    params::BaseEdits placeEdits_ = std::make_shared<std::atomic<std::uint64_t>>(0);
+    std::uint64_t placeEditsSetUp_ = 0; // how many there were when the contacts were set up
+    std::uint64_t placeEditsLast_ = 0;  // and in the last frame
+    int placeEditsRest_ = 1000;         // frames since the last
+    std::uint64_t contactSetUps_ = 0;
+    bool contactsHeld_ = false;
     std::string contactTerrain_;   // the terrain node's name
     std::vector<std::string> contactTerrainSurfaces_; // one for each biome
     contact::RuleSet contactRules_;
@@ -2653,6 +2687,11 @@ private:
     std::vector<contact::Cause> causes_;     // scratch
     std::vector<contact::Answer> answers_;
     std::vector<contact::Answer> pulses_;    // scratch
+    contact::Marks marks_;                   // what `marksTo_` seconds have left (ADR-3246)
+    std::vector<contact::MarkNow> marksNow_;
+    std::uint64_t marksFrom_ = 0;            // the log's generation when `marks_` was begun
+    std::size_t markRecords_ = 0, markPrints_ = 0, markSamples_ = 0; // of it that `marks_` has
+    double marksTo_ = -1.0;                  // and the second up to which it has a crowd's
     std::set<std::string> pulseless_;        // paths a pulse named and nothing has; said once
     std::vector<std::string> crowdSurfaces_; // only ever added to
     std::map<std::string, std::vector<ContactSignal>> sent_;
@@ -2667,11 +2706,16 @@ private:
     // The contacts that began in [from, to], in no order.
     void contactCauses(double from, double to, std::vector<contact::Cause>& out) const;
     void answerContacts(const FrameTime& time);
+    void growMarks(double now);
     [[nodiscard]] std::vector<contact::CrowdMember> crowdMembers() const;
     // Has the crowd note its footfalls when a rule could answer one. Another world under it starts it again.
     void syncCrowdFeet();
     void prepareContacts(); // sets up, or puts away, what the scene as it is now needs
     void refreshContacts();
+    // Whether what places and shapes the things was edited since the contacts were set up. While that goes on, as it
+    // does under a drag or a fader, only the first frame of it says so, and then one after it has rested.
+    [[nodiscard]] bool placesEdited();
+    void countPlaceEdits(CompositionNode& node);
     void pressPlants(const FrameTime& time);
     // Whether the scene shows `node` at `now`, wherever the camera is: what is out of a shot is still there to be touched.
     // With `within`, only the part below that node counts.

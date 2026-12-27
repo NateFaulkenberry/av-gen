@@ -20,6 +20,7 @@ const char* askKindName(AskKind kind) {
     case AskKind::ExampleFirstSave: return "exampleFirstSave";
     case AskKind::ReadOnlySave: return "readOnlySave";
     case AskKind::ReplaceMusic: return "replaceMusic";
+    case AskKind::RecoveredCopy: return "recoveredCopy";
     }
     return "unsavedChanges";
 }
@@ -35,6 +36,8 @@ const char* choiceName(Choice choice) {
     case Choice::SaveACopy: return "saveACopy";
     case Choice::Replace: return "replace";
     case Choice::AsStem: return "asStem";
+    case Choice::OpenRecovered: return "openRecovered";
+    case Choice::OpenSaved: return "openSaved";
     }
     return "cancel";
 }
@@ -198,9 +201,21 @@ public:
         if (gate_.begin(session_, CloseIntent::OpenProject, step) == CloseGate::Result::Step) {
             return step;
         }
-        return open();
+        return offer();
     }
     FlowStep onAnswer(const Answer& a) override {
+        if (offering_) {
+            offering_ = false;
+            if (a.choice == Choice::OpenRecovered) {
+                recovered_ = true;
+                return open();
+            }
+            if (a.choice == Choice::OpenSaved) {
+                passedOver_ = true;
+                return open();
+            }
+            return cancelledStep();
+        }
         if (!gate_.asking()) {
             return outOfTurn("an answer");
         }
@@ -208,7 +223,7 @@ public:
         if (gate_.answer(a, step) == CloseGate::Result::Step) {
             return step;
         }
-        return open();
+        return offer();
     }
     FlowStep onCall(const CallOutcome& o) override {
         if (gate_.saving()) {
@@ -227,9 +242,16 @@ public:
                               request_.file);
         }
         FlowDone done;
+        done.recovered = recovered_;
+        if (passedOver_) {
+            done.passedOver = request_.recovery;
+        }
         done.file = o.result.contains("file") && o.result.at("file").is_string()
                         ? fs::path(o.result.at("file").get<std::string>())
                         : request_.file;
+        if (recovered_) {
+            done.file = neverSaved() ? fs::path() : request_.file;
+        }
         done.folder = done.file.parent_path();
         done.example = request_.example;
         if (const auto w = o.result.find("warnings"); w != o.result.end() && w->is_array()) {
@@ -246,15 +268,41 @@ public:
     }
 
 private:
+    [[nodiscard]] bool neverSaved() const { return request_.recovery == request_.file; }
+
+    FlowStep offer() {
+        if (request_.recovery.empty()) {
+            return open();
+        }
+        offering_ = true;
+        Ask ask;
+        ask.kind = AskKind::RecoveredCopy;
+        ask.title = "Recovered work";
+        ask.path = request_.recovery;
+        if (neverSaved()) {
+            ask.body = "Studio closed unexpectedly while a project that had never been saved was open.";
+            ask.choices = {Choice::OpenRecovered, Choice::Cancel};
+        } else {
+            ask.body = displayName(request_.file) +
+                       " has a recovered version that is newer than the last saved one. Which do you want to open?";
+            ask.choices = {Choice::OpenRecovered, Choice::OpenSaved, Choice::Cancel};
+        }
+        return askStep(std::move(ask));
+    }
+
     FlowStep open() {
         opening_ = true;
-        return callStep(tool::project_open, json{{"path", request_.file.string()}, {"ifDirty", gate_.ifDirty()}});
+        const fs::path& from = recovered_ ? request_.recovery : request_.file;
+        return callStep(tool::project_open, json{{"path", from.string()}, {"ifDirty", gate_.ifDirty()}});
     }
 
     OpenRequest request_;
     SessionFacts session_;
     CloseGate gate_;
     bool opening_ = false;
+    bool offering_ = false;
+    bool recovered_ = false;
+    bool passedOver_ = false;
 };
 
 // ---- Close ----

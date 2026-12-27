@@ -14,6 +14,8 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/contact_scan.cpp" # ADR-3233: the engine keeps the latest scan
     "${CMAKE_SOURCE_DIR}/src/app/engine_project.cpp" # QA pass 2: engine.cpp's project persistence
     "${CMAKE_SOURCE_DIR}/src/app/engine_save_as.cpp" # ADR-3278: Save As
+    "${CMAKE_SOURCE_DIR}/src/app/autosave.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/autosaver.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
     # ADR-902: `avgen --audit-routes` -- an offline engine and a report, no GPU, so it is checked here.
     "${CMAKE_SOURCE_DIR}/src/app/route_audit_cli.cpp"
@@ -408,6 +410,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/contact_scan.cpp" # ADR-3233: the engine keeps the latest scan
         "${CMAKE_SOURCE_DIR}/src/app/engine_project.cpp" # QA pass 2: engine.cpp's project persistence
         "${CMAKE_SOURCE_DIR}/src/app/engine_save_as.cpp" # ADR-3278: Save As
+        "${CMAKE_SOURCE_DIR}/src/app/autosave.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
         "${CMAKE_SOURCE_DIR}/src/app/transport.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/recent_files.cpp"
@@ -427,6 +430,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         # binaries' mtimes against your sources before trusting a green run (docs/testing.md).
         "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_job.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/replay_worker.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_audio.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/contact_sound.cpp"
         # ADR-2159: the one way a render job is built, and the API host's GPU half.
@@ -453,7 +457,6 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/output_manager.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/output_manager_gpu.cpp"
         # ADR-2424 (F-4): the Perform output preview's GPU half and its budget logic.
-        "${CMAKE_SOURCE_DIR}/src/app/perform_preview.cpp"
         "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_preview.cpp"
         # ADR-764: a proposed plan's preview stills, rendered from a scratch copy.
         "${CMAKE_SOURCE_DIR}/src/app/director_stills.cpp"

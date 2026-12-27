@@ -225,6 +225,7 @@ SceneRenderer::SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders)
       astral_(std::make_unique<AstralRenderer>()),
       clouds_(std::make_unique<CloudRenderer>()),
       contactAnswers_(std::make_unique<ContactAnswersRenderer>()),
+      contactMarks_(std::make_unique<ContactMarksRenderer>()),
       contactMap_(std::make_unique<ContactMap>()),
       meshWire_(std::make_unique<MeshWireRenderer>()),
       ribbons_(std::make_unique<RibbonRenderer>()),
@@ -301,7 +302,7 @@ Result<void> SceneRenderer::initPart0() {
         // (ADR-033/034), and 11 is the shadow mask shaders/shadows.wgsl reads (ADR-087); a pass
         // whose shader does not mention them simply never reads them. ADR-918 adds 16 and 17, the
         // fog's sky map and its sampler.
-        std::array<wgpu::BindGroupLayoutEntry, 22> entries{};
+        std::array<wgpu::BindGroupLayoutEntry, 24> entries{};
         entries[0].binding = 0;
         entries[0].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
         entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -370,6 +371,10 @@ Result<void> SceneRenderer::initPart0() {
         entries[21].visibility = wgpu::ShaderStage::Fragment;
         entries[21].buffer.type = wgpu::BufferBindingType::Uniform;
         entries[21].buffer.minBindingSize = ContactAnswersRenderer::kRipplesBytes;
+        entries[22] = entries[20];
+        entries[22].binding = 22; // ADR-3247: the mark maps, what is pressed in and what is stained
+        entries[23] = entries[20];
+        entries[23].binding = 23;
         wgpu::BindGroupLayoutDescriptor desc{};
         desc.label = "frame-layout";
         desc.entryCount = entries.size();
@@ -597,6 +602,9 @@ Result<void> SceneRenderer::initPart0() {
         return r;
     }
     if (auto r = contactAnswers_->initMap(context_, shaders_); !r) {
+        return r;
+    }
+    if (auto r = contactMarks_->init(context_, shaders_); !r) {
         return r;
     }
     rebuildFrameBindGroups();
@@ -1186,7 +1194,7 @@ void SceneRenderer::rebuildFrameBindGroups() {
                     const wgpu::TextureView& aoView, const wgpu::TextureView& depthView,
                     const wgpu::TextureView& maskView, const wgpu::TextureView& fogSkyView, const char* label,
                     const wgpu::TextureView* refraction = nullptr) {
-        std::array<wgpu::BindGroupEntry, 22> entries{};
+        std::array<wgpu::BindGroupEntry, 24> entries{};
         entries[0].binding = 0;
         entries[0].buffer = frameBuffer;
         entries[0].size = sizeof(FrameUniforms);
@@ -1237,6 +1245,10 @@ void SceneRenderer::rebuildFrameBindGroups() {
         entries[21].binding = 21;
         entries[21].buffer = contactAnswers_->ripples();
         entries[21].size = ContactAnswersRenderer::kRipplesBytes;
+        entries[22].binding = 22; // ADR-3247
+        entries[22].textureView = contactMarks_->ground();
+        entries[23].binding = 23;
+        entries[23].textureView = contactMarks_->stain();
         wgpu::BindGroupDescriptor desc{};
         desc.label = label;
         desc.layout = frameLayout_;
@@ -2950,6 +2962,9 @@ Result<void> SceneRenderer::reloadEngineShaders() {
     if (auto r = contactAnswers_->reload(shaders_); !r) {
         keep("contact_glow.wgsl, contact_burst.wgsl", r);
     }
+    if (auto r = contactMarks_->reload(shaders_); !r) {
+        keep("contact_marks.wgsl", r);
+    }
     if (auto r = meshWire_->reload(shaders_); !r) {
         keep("mesh_wire.wgsl", r);
     }
@@ -4303,6 +4318,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         frame.contactGlowBounds = contactAnswers_->bounds();
         stats_.contactGlows = contactAnswers_->stats().glows;
         stats_.contactRipples = contactAnswers_->stats().ripples;
+        contactMarks_->update(scene.answers.marks, scene.camera.position, scene.camera.target, glm::degrees(scene.camera.effectiveFovY())); // ADR-3247: likewise
+        frame.contactMarks = contactMarks_->lane();
+        frame.contactMarkBounds = contactMarks_->bounds();
+        stats_.contactMarks = contactMarks_->stats().marks;
+        stats_.contactMarkBytes = contactMarks_->stats().bytes;
         frame.skyTint = glm::vec4(scene.environment.skyTint, 0.0f); // ADR-2103
         // ADR-2124: the fronts through the world (zero count: every consumer's branch is skipped)
         frame.pulseInfo = glm::vec4(static_cast<float>(std::min<std::size_t>(scene.pulses.count, world::kMaxPulseFronts)),
@@ -4968,6 +4988,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (entity.press.give > 0.0f) { // ADR-3235
             obj.press = glm::vec4(entity.press.give * entity.sway.motion.givesWay, obj.model[3].y + entity.press.rootAbove, entity.press.height, 0.0f);
         }
+        obj.press.w = entity.unmarked ? 1.0f : 0.0f; // ADR-3247
         // A model swaying as one tree: the species response, once per draw, and the model's shared frame.
         if (entity.sway.active && entity.sway.motion.active() && scene.environment.wind.active()) {
             const scene::Entity::Sway& sw = entity.sway;
@@ -5547,6 +5568,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
 
     contactMap_->encode(encoder, *timeline_); // ADR-3235
     contactAnswers_->encode(encoder, *timeline_); // ADR-3238
+    contactMarks_->encode(encoder, *timeline_);   // ADR-3247
 
     // ---- procedural geometry (ADR-023): mesh/instance uploads, per-frame uniforms, effector pass ----
     // The scene places its procedurals itself in this phase: identity object matrices.
@@ -6553,6 +6575,16 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     wgpu::TextureView finalHdr = hdr_.colorView();
     hdrOutput_ = hdr_.colorTexture();
     int ping = 0;
+    shaders::SceneCameraUniforms layerCamera; // ADR-3330
+    for (int c = 0; c < 4; ++c) {
+        if (c < 3) {
+            layerCamera.position[c] = frame.cameraPos[c];
+        }
+        layerCamera.right[c] = frame.cameraRight[c];
+        layerCamera.up[c] = frame.cameraUp[c];
+        layerCamera.forward[c] = frame.cameraForward[c];
+        layerCamera.depthRange[c] = frame.depthRange[c];
+    }
     // ADR-1935: one loop for both image stages -- Post before the temporal stage, Late after it.
     const auto runImageLayers = [&](shaders::LayerStage which) -> Result<void> {
         if (layerSet == nullptr) {
@@ -6571,6 +6603,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             }
             ShaderFrameContext postCtx = shaderCtx;
             postCtx.inputImage = finalHdr;
+            // ADR-3330: the depth buffer itself, which the scene pass always stores, and not the linear depth, which is
+            // there only when something asked for the prepass. Nothing writes it from here to the debug pass.
+            postCtx.sceneDepth = hdr_.depthView();
+            postCtx.sceneCamera = layerCamera;
             gpuLayer->renderPasses(encoder, *layer, postCtx);
             wgpu::RenderPassColorAttachment color{};
             color.view = post_[ping].colorView();

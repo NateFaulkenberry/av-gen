@@ -25,7 +25,7 @@ def stage(meshes, outline=False, width=300, height=380):
     sc.cycles.samples = 2 if outline else 8
     sc.cycles.use_denoising = False
     sc.cycles.max_bounces = 2
-    sc.render.use_persistent_data = True
+    sc.render.use_persistent_data = False  # kept from frame to frame, it turned a character with face shapes black for the rest of a film, about one frame in two thousand (Blender 5.2.1)
     sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = width, height, 100
     sc.render.image_settings.file_format = "PNG"
     sc.view_settings.view_transform = "Standard"

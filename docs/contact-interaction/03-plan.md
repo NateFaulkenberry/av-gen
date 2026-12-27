@@ -181,6 +181,8 @@ Measured on the lab at 1080p: drawing the glow map takes 0.06 ms of GPU a frame 
 Near map; `mark` with footprints for snow, sand and mud; wetness, flattened grass, glowing trails; how long each lasts.
 **Seen:** a snowfield with a trail behind the alien, identical when scrubbed to any second.
 
+**Built** (ADR-3246, ADR-3247): `mark` rules, the maps, prints in snow, sand and mud, dents, trails, trodden grass and ground a crowd wears. The scene is `examples/labs/contact/contact-snow.json`.
+
 ### S. Sound (small for renders, medium with live voices; needs the owner's decision)
 `sound` response, event list mixed for preview and render, kept out of music analysis.
 **Seen and heard:** the M2 scene with generated footsteps and splashes.
@@ -190,6 +192,8 @@ Near map; `mark` with footprints for snow, sand and mud; wetness, flattened gras
 ### M4. Intentional touch (large)
 Touch points, approach, look, reach, hold, release; arm limits; attempts and failure reasons; pushing a branch aside; paired character touch.
 **Seen:** the alien stops, looks, touches a mushroom, and it lights at the moment of contact. A second lantern set too far away gives a clear "why not".
+
+**Built** (ADR-3284, ADR-3250): a performance's hand on another character or on a thing is in the log, answered by rules, and a miss says by how much. Left out: a character that works out the reach by itself.
 
 ### M5. Objects in hand (large)
 Pick up, carry, put down; sit and lean where a clip suits; dropped and thrown objects on computed arcs with a few bounces, each a contact.
@@ -245,18 +249,37 @@ If M1's GPU numbers miss by more than double, reduce map size before M2.
 | Reach looks stiff | Judge on the M4 demo before widening |
 | Overlap with the music branch | Only the source registration touches it, after it lands |
 
-## 9. Left out
+## 9. Left out and postponed
 
-Rigid-body physics, cloth and soft bodies, stacking and toppling; ragdolls; ground carved into geometry; fluid simulation from contacts; finger posing; automatic climbing over arbitrary shapes; feet moved to land on beats; contacts from GPU particles.
+Decided with the owner on 2026-12-25.
+
+**Left out**
+
+| What | Why |
+|---|---|
+| Characters that work out a reach by themselves | The largest job for the fewest seconds on screen, and hand-made movement looks better than generated. A performance reaches, and the world answers it |
+| Climbing over any shape | Needs a clip and a hold for every shape. A performance can climb one that is known |
+| Full physics: rigid bodies, stacking, ragdolls, cloth, fluids driven by contacts | The spec does not ask for it first, and state that builds up works against play = scrub = render. Dropped and thrown things take worked-out arcs |
+| Prints that really dent the ground's geometry | From a low camera under a low sun the shaded prints already read as pressed in |
+
+**Postponed**
+
+| What | Until |
+|---|---|
+| Contact sounds in a live show | A live scene asks for them. Renders and Studio's playback have them |
+| Glows lighting nearby objects | A shot needs it. A glow lights the ground it is on and, faintly, a character in it |
+| Marks in the path-traced render mode | That mode is used for a piece with marks. It draws no glows, specks or rings either |
+
+Also outside this plan: posing single fingers, feet moved to land on beats, and contacts made by particles.
 
 ## 10. Decisions for the owner
 
 1. **Sound.** Build footsteps and splashes as playable sound? Recommended: yes for renders and preview after M2, live voices later.
 2. **Existing films.** Accept that range renders and scrubs change to match the full render? Recommended: yes.
-3. **How long marks last by default.** Recommended: 60 seconds, with "whole piece" available per rule within the budget.
+3. **How long marks last by default.** Decided: prints, dents and trails the whole piece; wetness and glow 60 seconds.
 
 ## 11. Where the spec is costly
 
 - Hands, carrying, sitting and character-to-character contact (M4, M5) are the largest work for the fewest seconds on screen, and depend on suitable clips.
 - "Nothing is just scenery" is affordable for ground, plants and water. Per-object reactions on every prop need rules that agents write scene by scene.
-- Permanent marks for a large crowd exceed the budget in minutes; the oldest fade first.
+- Single prints of a large crowd exceed the budget in minutes, so a crowd wears the ground and only its newest prints show.

@@ -62,6 +62,8 @@ struct ResultCard {
     // 114 D2: a Draft quick-look (`render.capture {view: "draft"}`, `provenance.render.view`, `final: false`): never a
     // deliverable, and labelled so wherever it is shown.
     bool draft = false;
+    // `at` parsed once (by `groupResults`), so sorting never parses a date again. None: `at` did not parse.
+    std::optional<std::chrono::system_clock::time_point> madeAt;
     [[nodiscard]] bool review() const { return !moment.empty(); }
 };
 
@@ -126,5 +128,31 @@ struct ResultGroup {
                                                     const std::map<std::string, std::string>& sources = {},
                                                     const std::map<std::string, ResultAttachment>& attached = {},
                                                     const std::vector<ResultCard>& agentCards = {});
+
+// The groups for the Results region, kept between frames. The region asks every frame; the groups are made again
+// only when something they are made from changed: the outputs (`outputsRevision`), the filter, the iterations, who
+// started which job, the review attachments, the agents' and references' cards, or the local calendar day.
+class ResultGroupCache {
+public:
+    struct Inputs {
+        std::uint64_t outputsRevision = 0;
+        ResultFilter filter = ResultFilter::Everything;
+        const std::vector<IterationWindow>* windows = nullptr;
+        const std::map<std::string, std::string>* sources = nullptr;
+        const std::map<std::string, ResultAttachment>* attached = nullptr;
+        const std::vector<ResultCard>* agentCards = nullptr;
+        std::chrono::system_clock::time_point now;
+    };
+    // `cards` makes the output cards, called only when the groups are made again.
+    const std::vector<ResultGroup>& get(const Inputs& in, const std::function<std::vector<ResultCard>()>& cards);
+    // How many times the groups were made (a test counts them over unchanged frames).
+    [[nodiscard]] std::uint64_t regroups() const { return regroups_; }
+
+private:
+    std::string key_;
+    std::vector<ResultGroup> groups_;
+    bool have_ = false;
+    std::uint64_t regroups_ = 0;
+};
 
 } // namespace avgen::ui::workspace

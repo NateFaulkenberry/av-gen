@@ -363,7 +363,8 @@ void curveInto(Reader& r, json& to, const json& from, const char* key, const std
 json clip(Reader& r, const json& c, const std::string& where, double seconds, const PerformanceRules& rules, std::set<std::string>& used,
           bool hasPath) {
     json out = json::object();
-    if (!r.object(c, where, {"clip", "at", "until", "parts", "influence", "speed", "from", "time", "pace", "smooth", "clear", "ground", "exaggerate", "hold"})) {
+    if (!r.object(c, where, {"clip", "at", "until", "parts", "influence", "speed", "from", "time", "pace", "smooth", "clear", "ground", "exaggerate", "hold",
+                               "filmed", "wrists", "loop", "air"})) {
         return out;
     }
     const std::string name = c.contains("clip") && c["clip"].is_string() ? c["clip"].get<std::string>() : std::string{};
@@ -414,6 +415,45 @@ json clip(Reader& r, const json& c, const std::string& where, double seconds, co
     r.flagInto(out, c, "hold", where);
     r.flagInto(out, c, "clear", where);
     r.flagInto(out, c, "ground", where);
+    r.flagInto(out, c, "filmed", where);
+    r.numberInto(out, c, "wrists", where, 20.0, 90.0);
+    r.numberInto(out, c, "loop", where, 0.1, 2.0);
+    if (out.contains("loop")) {
+        for (const char* k : {"time", "pace", "hold"}) {
+            if (c.contains(k)) {
+                r.problem(where + ".loop", fmt::format("does not go with `{}`: cut the clip with `from` and `until`", k));
+            }
+        }
+        const double over = out["loop"].is_number() ? out["loop"].get<double>() : 0.0;
+        const double speed = out.contains("speed") && out["speed"].is_number() ? out["speed"].get<double>() : 1.0;
+        const double from = out.contains("from") && out["from"].is_number() ? out["from"].get<double>() : 0.0;
+        if (from + 1.0e-6 < over * speed) {
+            r.problem(where + ".loop", fmt::format("needs that much of the clip before its first frame, to end on: begin with `from` at {:.2f} or later", over * speed));
+        }
+        if (out.value("until", seconds) - at < 2.0 * over) {
+            r.problem(where + ".loop", "is more than half of the stretch it closes");
+        }
+    }
+    if (const auto it = c.find("air"); it != c.end()) {
+        json spans = json::array();
+        double last = at;
+        const std::string here = where + ".air";
+        if (!it->is_array() || it->empty() || it->size() > 12) {
+            r.problem(here, "is a list of [second it leaves the ground, second it lands, how high], at most 12");
+        } else {
+            for (const json& s : *it) {
+                const bool three = s.is_array() && s.size() == 3 && std::ranges::all_of(s, [](const json& v) { return v.is_number() && std::isfinite(v.get<double>()); });
+                if (!three || s[0].get<double>() + 1.0e-6 < last || s[1].get<double>() < s[0].get<double>() + 0.1 || s[1].get<double>() > out.value("until", seconds) + 1.0e-6 ||
+                    s[2].get<double>() < 0.02 || s[2].get<double>() > 1.0) {
+                    r.problem(here, "takes [second it leaves the ground, second it lands, how high]: seconds inside the clip's stretch, one jump after the other and 0.1 s at least, 0.02 to 1 high");
+                    break;
+                }
+                last = s[1].get<double>();
+                spans.push_back(s);
+            }
+        }
+        out["air"] = std::move(spans);
+    }
     r.wordInto(out, c, "pace", where, {"path"});
     if (out.contains("pace") && !hasPath) {
         r.problem(where + ".pace", "needs a `path` to follow");
