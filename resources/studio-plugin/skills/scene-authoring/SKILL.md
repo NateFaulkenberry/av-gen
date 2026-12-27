@@ -185,6 +185,11 @@ The keys a model often gets wrong:
 - Volumetric light is `/environment/volumetricLight` (`{"enabled": true}`), lighting the environment's air: raise
   `environment.volumeDensity` from 0 (about 0.004) or there is nothing to light. Each light's `volumetric` (a number)
   scales how much it scatters. There is no top-level `volumetric` key.
+- Speckle or grain over the sky or dark air with haze on is too few samples along the view: `scene/volumeSteps` spread
+  over `scene/volumeMaxDistance`, hidden by random shifting (`scene/volumeJitter`, 0 to 1, default 1). Use more steps with
+  less jitter (in a scene at 6 steps and full jitter, 12 steps and 0.5 removed it for about 0.8 ms a frame; 6 and 0.3
+  nearly did for free, but look for bands). Judge it on the sky in a full-size capture at the moment the light is
+  brightest, not only at rest.
 
 Trees in the wind (the scene's `wind` must be on: `environment.set` or `parameter.set scene/wind/enabled`):
 
