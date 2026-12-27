@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -19,6 +20,13 @@ struct ParamFlags {
     bool modulatable = true; // may be a modulation target
     bool serialized = true;  // saved in project files
 };
+
+namespace detail {
+inline std::atomic<std::uint64_t> baseEdits{0};
+}
+// Another number whenever the base of any parameter of the process has become another value: what tells a frame in which
+// nobody edited anything without looking at every parameter (ADR-3251).
+[[nodiscard]] inline std::uint64_t baseEdits() { return detail::baseEdits.load(std::memory_order_relaxed); }
 
 // Backend-agnostic view of a parameter as N float components. This is what the modulator, the
 // UI and the serializer use; the typed Parameter<T> is what scene code uses.
@@ -120,7 +128,13 @@ public:
     [[nodiscard]] std::size_t componentCount() const override { return Comp::count; }
 
     [[nodiscard]] float baseComponent(std::size_t i) const override { return Comp::get(base_, i); }
-    void setBaseComponent(std::size_t i, float v) override { Comp::set(base_, i, clampComponent(i, v)); }
+    void setBaseComponent(std::size_t i, float v) override {
+        const float was = Comp::get(base_, i);
+        Comp::set(base_, i, clampComponent(i, v));
+        if (Comp::get(base_, i) != was) {
+            detail::baseEdits.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     [[nodiscard]] float finalComponent(std::size_t i) const override { return Comp::get(final_, i); }
     void setFinalComponent(std::size_t i, float v) override { Comp::set(final_, i, clampComponent(i, v)); }
     [[nodiscard]] float defaultComponent(std::size_t i) const override { return Comp::get(desc_.defaultValue, i); }
@@ -132,6 +146,7 @@ public:
     void resetToDefault() override {
         base_ = desc_.defaultValue;
         final_ = base_;
+        detail::baseEdits.fetch_add(1, std::memory_order_relaxed);
     }
     void resetFinal() override { final_ = base_; }
 

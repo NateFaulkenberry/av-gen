@@ -21,6 +21,7 @@ actors. So a mushroom could not light up when it was touched, and nobody could a
 
 ## Consequences
 
+- An edit forgets a planned hand on a thing that it changed, until the next scrub, and keeps the others (ADR-3251).
 - The surfaces are collected once, when the scene's contacts are set up, for the things a plan names and for no others. A piece without such a plan does nothing new.
 - Every triangle of the thing is looked at, once for each planned contact, at the step where it begins.
 

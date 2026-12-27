@@ -7,6 +7,7 @@
 #include "app/contact_scan.hpp"
 #include "app/engine.hpp"
 #include "contact/recorder.hpp"
+#include "contact/rules.hpp"
 #include "core/time.hpp"
 #include "scene/composition.hpp"
 #include "seq/sequence.hpp"
@@ -16,7 +17,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cmath>
+#include <utility>
 #include <filesystem>
 #include <memory>
 
@@ -361,6 +364,7 @@ struct Wall {
     bool there = true;
     json with = {{"node", "wall"}};
     std::string adjust = "final";
+    std::string tag = "solid";
 };
 
 json wallDoc(const Wall& w) {
@@ -370,7 +374,7 @@ json wallDoc(const Wall& w) {
     const glm::vec3 hand = placesOf(stand(Stander{}))[biped::HandR];
     if (w.there) {
         const double z = static_cast<double>(hand.z) + 0.2 + w.past; // 0.4 deep
-        out["nodes"].push_back({{"name", "wall"}, {"kind", "procedural"}, {"tags", {"solid"}}, {"visible", w.visible}, {"position", {hand.x, 1.0, z}},
+        out["nodes"].push_back({{"name", "wall"}, {"kind", "procedural"}, {"tags", {w.tag}}, {"visible", w.visible}, {"position", {hand.x, 1.0, z}},
                                 {"procedural", {{"source", {{"kind", "box"}, {"size", {4.0, 3.0, 0.4}}}}, {"distribution", {{"kind", "single"}}}}}});
     }
     out["contacts"] = json::parse(R"({"rules": [{"name": "wakes", "when": {"kind": "hand", "with": "object"},
@@ -461,6 +465,34 @@ TEST_CASE("a hand on a thing is the same played, sought and scrubbed, also when 
     }
 }
 
+TEST_CASE("an edit forgets a hand on a thing that it changed, and no other", "[contact][seq][api][adr3250][adr3251]") {
+    for (const char* tag : {"solid", "plant"}) {
+        INFO("a " << tag);
+        Wall w;
+        w.tag = tag;
+        WallShow show(w);
+        api::LocalHost host{show.engine};
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+        auto session = api::Session::create(std::move(o), host);
+        REQUIRE(session.has_value());
+        (*session)->pump();
+        show.playTo(3.0);
+        const Record was = show.hand();
+        REQUIRE(was.state == contact::State::Touched);
+        REQUIRE((*session)->call("scene.create_node", json{{"kind", "group"}, {"name", "extra"}}).success);
+        show.playTo(3.1);
+        CHECK(show.hand() == was);
+        params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+        REQUIRE(place != nullptr);
+        place->setBaseComponent(1, place->baseComponent(1) + 0.4f);
+        show.playTo(3.2);
+        CHECK(show.hands().empty());
+        show.seekTo(3.2);
+        CHECK(show.hand().state == contact::State::Touched); // it is as tall and wide as the hand needs
+    }
+}
+
 TEST_CASE("one place on a thing: the hand may lie beside it, not off it", "[contact][seq][adr3250]") {
     const auto gap = [](json point, json normal) {
         Wall w;
@@ -499,16 +531,106 @@ TEST_CASE("a hand on a thing that is not there, or not measurable, says so", "[c
 }
 
 TEST_CASE("the wall answers the hand, and only a hand that touched", "[contact][seq][adr3250]") {
+    constexpr double kFade = 0.5; // of the rule in wallDoc(), which adds 2
+    const double rise = contact::riseOf(kFade);
+    CHECK(rise == 0.2);
     for (const bool touches : {true, false}) {
+        INFO((touches ? "touches" : "misses"));
         Wall w;
         w.past = touches ? 0.0 : 0.2;
         WallShow show(w);
         params::IParameter* const glow = show.engine.params().find("nodes/wall/emissiveBoost");
         REQUIRE(glow != nullptr);
-        show.playTo(0.5137 + kMeet - 0.05);
-        const float before = glow->finalComponent(0);
-        show.playTo(0.5137 + kMeet + 0.05);
-        CHECK((glow->finalComponent(0) > before + 0.5f) == touches);
+        const double at = 0.5137 + kMeet;
+        show.draw(0);
+        const float rest = glow->finalComponent(0);
+        float last = 0.0f;
+        while (show.next / show.fps < at + kFade + 0.1) {
+            show.draw(show.next);
+            const double age = static_cast<double>(show.next - 1) / show.fps - at;
+            const float lit = glow->finalComponent(0) - rest;
+            INFO(age << " s after the touch: " << lit);
+            if (!touches || age < 1.0 / show.fps || age > kFade) { // it is answered on the second frame
+                CHECK(lit == 0.0f);
+                continue;
+            }
+            CHECK(lit > 0.0f);
+            if (age < 0.4 * rise) {
+                CHECK(lit > last); // coming up
+            }
+            if (age > rise) {
+                CHECK(lit < last); // going
+            }
+            if (std::abs(age - rise) < 0.5 / show.fps) { // risen, for the faintest touch there is and one frame more of its fade
+                const auto left = static_cast<float>(1.0 - (rise + 2.0 / show.fps) / kFade);
+                CHECK(lit > 2.0f * 0.5f * left * left);
+            }
+            last = lit;
+        }
+    }
+}
+
+// Dragged in the viewport or typed in a panel, a thing's place is a parameter that is set, and nothing else is told.
+TEST_CASE("a wall moved in place is where the hand finds it, played on, scrubbed and rendered", "[contact][seq][seek][determinism][adr3250][adr3251]") {
+    const double at = 0.5137 + kMeet;
+    const auto placed = [](double past) {
+        Wall w;
+        w.past = past;
+        return w;
+    };
+    // Names are numbered as a log first meets them, and one that was edited has met others before.
+    const auto told = [](WallShow& show) {
+        Record r = show.hand();
+        std::array<std::string, 4> names;
+        std::size_t i = 0;
+        for (contact::NameId* id : {&r.entity, &r.part, &r.other, &r.surface}) {
+            names[i++] = show.log().name(*id);
+            *id = contact::kNoName;
+        }
+        return std::pair{r, names};
+    };
+    enum class How { Typed, Dragged, Stopped };
+    for (const bool away : {true, false}) {
+        const Wall before = placed(away ? 0.0 : 0.3);
+        const Wall after = placed(away ? 0.3 : 0.0);
+        const float to = wallDoc(after)["nodes"][1]["position"][2].get<float>();
+        WallShow rendered(after);
+        rendered.playTo(3.0);
+        const auto want = told(rendered);
+        REQUIRE((want.first.state == contact::State::Touched) == !away);
+        for (const How how : {How::Typed, How::Dragged, How::Stopped}) {
+            for (const double when : {at - 0.6, at + 0.5}) {
+                INFO((away ? "away" : "back") << ", way " << static_cast<int>(how) << ", at " << when << " s");
+                WallShow show(before);
+                params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+                REQUIRE(place != nullptr);
+                show.playTo(when);
+                const float from = place->baseComponent(2);
+                if (how == How::Dragged) {
+                    for (int i = 1; i <= 12; ++i) {
+                        place->setBaseComponent(2, from + (to - from) * static_cast<float>(i) / 12.0f);
+                        show.draw(show.next);
+                    }
+                }
+                place->setBaseComponent(2, to);
+                if (how == How::Stopped) {
+                    const long long stay = show.next - 1;
+                    show.draw(stay, true);
+                }
+                show.draw(show.next); // no more than this frame
+                if (when > at) {
+                    CHECK(show.hands().empty()); // what it touched is not there any more
+                }
+                show.playTo(3.0);
+                if (when < at) {
+                    CHECK((told(show) == want));
+                } else {
+                    CHECK(show.hands().empty()); // until a scrub plays it again
+                }
+                show.seekTo(3.0);
+                CHECK((told(show) == want));
+            }
+        }
     }
 }
 

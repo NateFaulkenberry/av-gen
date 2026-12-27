@@ -2661,6 +2661,13 @@ private:
     std::vector<contact::DrawnFoot> drawnFeet_;
     std::uint64_t contactKey_ = 0; // what the recorder was set up for, and part of a checkpoint's key
     bool contactsStale_ = true;    // the scene was flattened again
+    bool contactsMatter_ = false;  // somebody could touch something, or somebody asked
+    // What places and shapes the scene's things, which a person may set without the scene being flattened (ADR-3251).
+    std::vector<params::IParameter*> placing_;
+    std::uint64_t placedAs_ = 0;   // their values when the contacts were set up
+    std::uint64_t placedLast_ = 0; // and in the last frame
+    std::uint64_t editsSeen_ = 0;
+    bool placesMoving_ = false;    // they had changed in the last frame
     std::string contactTerrain_;   // the terrain node's name
     std::vector<std::string> contactTerrainSurfaces_; // one for each biome
     contact::RuleSet contactRules_;
@@ -2694,6 +2701,10 @@ private:
     void syncCrowdFeet();
     void prepareContacts(); // sets up, or puts away, what the scene as it is now needs
     void refreshContacts();
+    // Whether what places and shapes the things is not what the contacts were set up for. While it goes on changing, as it
+    // does under a drag, only the first frame of it says so, and then the first in which it rests.
+    [[nodiscard]] bool placesEdited();
+    [[nodiscard]] std::uint64_t placesPrint() const;
     void pressPlants(const FrameTime& time);
     // Whether the scene shows `node` at `now`, wherever the camera is: what is out of a shot is still there to be touched.
     // With `within`, only the part below that node counts.

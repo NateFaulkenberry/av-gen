@@ -875,12 +875,14 @@ const char* heldName(Held held) {
     return "no";
 }
 
+double riseOf(double seconds) { return std::min(0.2, 0.5 * seconds); }
+
 float envelope(double age, double seconds) {
     if (age < 0.0 || age >= seconds) {
         return 0.0f;
     }
     const auto left = static_cast<float>(1.0 - age / seconds);
-    return glm::smoothstep(0.0f, 1.0f, static_cast<float>(age / std::min(0.2, 0.5 * seconds))) * left * left;
+    return glm::smoothstep(0.0f, 1.0f, static_cast<float>(age / riseOf(seconds))) * left * left;
 }
 
 void Responder::set(RuleSet rules, std::span<const ShotSpan> shots) {

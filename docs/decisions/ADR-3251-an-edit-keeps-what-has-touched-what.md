@@ -22,6 +22,11 @@ that one is still there: see the limits.
 - **What is touching now is found again by name, copy and place.** Plants are numbered afresh when the scene is built.
 - **A thing at rest on something that changed is asked again**, though it has not moved.
 
+- **A thing moved or reshaped in place is noticed in the next drawn frame.** A drag, a typed number and a tool that sets a
+  parameter do not build the scene again, so the contacts went on with the thing where it had been until something else did.
+  Now the authored values that place and shape things are compared after any parameter was edited; a frame without an edit
+  costs one comparison. While a thing is being dragged it is looked at when the drag begins and when it rests.
+
 ## Consequences
 
 - An edit of a prop leaves every lean, glow and print of the piece as it was. An edit made in place that changes the
@@ -32,6 +37,9 @@ that one is still there: see the limits.
 
 ## Limits
 
+- What touched a thing before it was moved is forgotten, and not worked out again until the next scrub. What touches it after
+  the move is the same played, scrubbed and rendered.
+- What moves the whole scene (its root's scale and turning) is not among those values.
 - An edit of one copy forgets the contacts of every copy under the same name until the next scrub or replay.
 - Another model is told apart by how much there is of it and a thousand of its corners, not by every one.
 - Single pixels still differ in the frames after an edit, on the edges of plants. In Glowmere Valley 3 at 960x540, adding and

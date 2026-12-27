@@ -173,9 +173,13 @@ private:
 
 void Composition::prepareContacts() {
     const AsAuthored authored(params_);
+    if (contactsStale_) {
+        placing_.clear();
+    }
     if (contacts_ == nullptr) {
         if (!contactsWanted_ && !contactResponses_) {
             contactsStale_ = false;
+            contactsMatter_ = false;
             return;
         }
         contacts_ = std::make_unique<contact::Recorder>();
@@ -188,6 +192,52 @@ void Composition::prepareContacts() {
         contactSlots_.clear();
         contactBodies_.clear();
     }
+    if (contactsMatter_) {
+        if (placing_.empty()) {
+            for (const auto& node : nodes_) {
+                for (params::IParameter* p : std::initializer_list<params::IParameter*>{node->positionParam, node->rotationParam, node->scaleParam, node->visibleParam}) {
+                    if (p != nullptr) {
+                        placing_.push_back(p);
+                    }
+                }
+                for (params::IParameter* p : node->proceduralParams.all) {
+                    const std::string_view path = std::string_view(p->path()).substr(std::min(node->proceduralParams.prefix.size(), p->path().size()));
+                    if (!path.starts_with("material/") && !path.starts_with("toon/") && !path.starts_with("wire/")) { // looks
+                        placing_.push_back(p);
+                    }
+                }
+            }
+        }
+        placedAs_ = placedLast_ = placesPrint();
+    }
+    editsSeen_ = params::baseEdits();
+    placesMoving_ = false;
+}
+
+std::uint64_t Composition::placesPrint() const {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (const params::IParameter* p : placing_) {
+        for (std::size_t i = 0; i < p->componentCount(); ++i) {
+            h = (h ^ std::bit_cast<std::uint32_t>(p->baseComponent(i))) * 0x100000001b3ull;
+            h ^= h >> 32;
+        }
+    }
+    return h;
+}
+
+bool Composition::placesEdited() {
+    if (!contactsMatter_) {
+        return false;
+    }
+    bool changed = false;
+    if (const std::uint64_t edits = params::baseEdits(); edits != editsSeen_) {
+        editsSeen_ = edits;
+        const std::uint64_t now = placesPrint();
+        changed = now != placedLast_;
+        placedLast_ = now;
+    }
+    const bool wasMoving = std::exchange(placesMoving_, changed);
+    return placedLast_ != placedAs_ && (!changed || !wasMoving);
 }
 
 const contact::Recorder* Composition::contacts() const { return contacts_.get(); }
@@ -366,7 +416,8 @@ void Composition::refreshContacts() {
         });
     });
     const bool something = !crowd.empty() || feet || !plannedContacts_.empty() || windSetting_.wake.enabled || std::any_of(moves.begin(), moves.end(), [](std::uint8_t m) { return m != 0; });
-    if (!something && !contactsWanted_) { // nobody to pass anything
+    contactsMatter_ = something || contactsWanted_;
+    if (!contactsMatter_) { // nobody to pass anything
         contactsRespond_ = false;
         contactsStale_ = false;
         return;
@@ -907,6 +958,32 @@ void Composition::refreshContacts() {
     }
     for (const std::string& surface : contactTerrainSurfaces_) {
         also(among.groundShape, std::hash<std::string>{}(surface));
+    }
+    const auto alsoMatrix = [&](std::uint64_t& into, const glm::mat4& m) {
+        for (int i = 0; i < 16; ++i) {
+            also(into, std::bit_cast<std::uint32_t>(m[i / 4][i % 4]));
+        }
+    };
+    for (const auto& [name, thing] : touchedThings_) {
+        std::uint64_t& print = among.planned[name];
+        also(print, thing.node >= 0 ? 1 : 0);
+        const auto place = [&](int node) { // what moves is where its track has it, whatever was edited
+            if (node >= 0 && movingRoot(static_cast<std::size_t>(node)) < 0) {
+                alsoMatrix(print, composed(root, nodeWorldTransform(*nodes_[static_cast<std::size_t>(node)])).matrix());
+            }
+        };
+        place(thing.node);
+        for (const TouchedPart& part : thing.parts) {
+            const MeshData* const mesh = part.model != nullptr ? part.model.get() : part.mesh < scene_.meshes.size() ? &scene_.meshes[part.mesh] : nullptr;
+            also(print, mesh != nullptr ? mesh->indices.size() : 0);
+            alsoMatrix(print, part.local);
+            for (const float v : {part.lo.x, part.lo.y, part.lo.z, part.hi.x, part.hi.y, part.hi.z}) {
+                also(print, std::bit_cast<std::uint32_t>(v));
+            }
+            also(print, std::hash<std::string>{}(part.material));
+            also(print, static_cast<std::uint64_t>(part.with));
+            place(part.node);
+        }
     }
     for (const crowd::AgentInit& a : crowd_.agents()) {
         also(among.others, std::hash<std::string>{}(a.node));

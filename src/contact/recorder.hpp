@@ -51,6 +51,7 @@ struct Among {
     std::string ground;            // the name contacts give the terrain
     std::uint64_t groundShape = 0; // another number when it is another terrain
     std::uint64_t others = 0;      // another number when the log must begin again whatever the bodies are
+    Fingerprints planned;          // the things that plans name (ADR-3250)
 };
 
 struct Playing {
@@ -163,7 +164,7 @@ private:
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
     void samplePath(std::size_t body, double now, const Shape& shape, const GroundFn& ground);
     void leave(std::size_t body, double now);
-    void carryOn(const Fingerprints& before, const PlantField& plantsBefore);
+    void carryOn(const Fingerprints& before, const Fingerprints& plannedBefore, const PlantField& plantsBefore);
 
     std::vector<Body> bodies_;
     std::vector<BodySize> sizes_;
@@ -174,6 +175,7 @@ private:
     SolidMeshes solids_;
     std::vector<std::uint64_t> bones_; // of each body: its skeleton may be gone when the next ones are given
     Fingerprints things_;
+    Fingerprints plannedThings_;
     std::uint64_t others_ = 0;
     FootLibrary feet_;
     ContactLog log_;

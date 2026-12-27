@@ -10497,7 +10497,7 @@ void Composition::update(const FrameTime& time) {
     updateFloaters(time.renderTime);
     updateCharacters(time);
     // ADR-3231: once every body and clip is where this frame has it. The first frame finishes building the scene.
-    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun())) {
+    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun()) || placesEdited()) {
         prepareContacts();
         contactsSettled_ = true;
     }
