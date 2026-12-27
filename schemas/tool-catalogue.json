@@ -18734,7 +18734,7 @@
             "type": "string"
           },
           "warnings": {
-            "description": "What the patch wrote that will not show",
+            "description": "What the patch wrote that will not show, and set values that were lost though the patch did not remove what they belong to",
             "items": {
               "description": "warning",
               "type": "string"

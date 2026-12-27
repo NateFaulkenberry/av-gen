@@ -90,6 +90,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace avgen::app {
@@ -254,6 +255,13 @@ public:
     // ADR-3242: the same for an undo or a redo: the modulation routes, which are not the scene's, stay with the state they
     // run in. The caller puts the parameters' values back and rebinds.
     [[nodiscard]] Result<void> rereadScene(const nlohmann::json& document);
+    // ADR-3357: what the last building of the scene registered beside the scene's own parameters (the project's sources,
+    // layers, live input), and how many registrations there had been by its end. One registered after that is either's.
+    struct RebuildMark {
+        std::unordered_set<std::string> project;
+        std::uint64_t registrations = 0;
+    };
+    [[nodiscard]] const RebuildMark& rebuildMark() const { return rebuildMark_; }
     // After it: the next frame puts the characters where a scrub to the playhead puts them, once however often it was read.
     void settleRereadScene() { rereadUnderPlayhead_ = true; }
     // ADR-3278: a scene document kept since before a save moved the scene to another folder, with its files named from the
@@ -2071,6 +2079,7 @@ private:
     // ADR-2132. `parameterBasis_`: see parameterBasis(). `projectExtras_`: the loaded document's top-level keys this
     // build does not read (`sonicScene`, `_note`, a later build's block), written back verbatim by every save.
     params::ParameterBasis parameterBasis_;
+    RebuildMark rebuildMark_;
     nlohmann::json projectExtras_ = nlohmann::json::object();
     // A new document (a scene opened on its own, a new composition, a new project): no loaded block, no extras, and
     // every parameter's origin is its value now.

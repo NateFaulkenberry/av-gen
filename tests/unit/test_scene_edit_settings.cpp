@@ -335,7 +335,7 @@ TEST_CASE("Every setting the engine has is there, with its value, after the scen
     macro.label = "Energy";
     rig.engine.setWorldMacro(macro);
     const fs::path shader = rig.root / "work" / "layer.wgsl";
-    std::ofstream(shader) << "/* { \"inputs\": [ { \"name\": \"tint\", \"type\": \"float\", \"default\": 0.5 } ] } */\n"
+    std::ofstream(shader) << "/*{ \"INPUTS\": [ { \"NAME\": \"tint\", \"TYPE\": \"float\", \"DEFAULT\": 0.5 } ] }*/\n"
                              "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return "
                              "vec4<f32>(inputs.tint, 0.0, 0.0, 1.0); }\n";
     REQUIRE(rig.engine.addShaderLayer(shader, shaders::LayerStage::Background).has_value());
@@ -451,6 +451,7 @@ TEST_CASE("A scene edit warns of a set value it lost for no reason of its own", 
 TEST_CASE("A dry run predicts the settings the edit then adds and removes", "[scene-edit-settings]") {
     Rig rig("dry");
     rig.setResponse();
+    rig.engine.addSource("lfo", "wobble"); // the project's, and newer than the scene that is open
     const json lamp{{"name", "lamp"}, {"type", "point"}, {"position", {0.0, 3.0, 0.0}}, {"intensity", 5.0}};
     const json ops = json::array({{{"op", "remove"}, {"path", rig.nodePath("floor")}},
                                   {{"op", "add"}, {"path", "/lights"}, {"value", json::array({lamp})}}});
@@ -462,5 +463,14 @@ TEST_CASE("A dry run predicts the settings the edit then adds and removes", "[sc
     CHECK(dry.result.at("parametersRemoved") == real.result.at("parametersRemoved"));
     CHECK(dry.result.at("parametersAdded") == real.result.at("parametersAdded"));
     CHECK(contains(real.result.at("parametersRemoved"), "nodes/floor/scale"));
+
+    // The lamp was built with the scene that is open now, and goes with it.
+    const json out = json::array({{{"op", "remove"}, {"path", "/lights"}}});
+    const auto dryOut = rig.patch(out, true);
+    REQUIRE(dryOut.success);
+    const auto realOut = rig.patch(out);
+    REQUIRE(realOut.success);
+    CHECK(dryOut.result.at("parametersRemoved") == realOut.result.at("parametersRemoved"));
+    CHECK(contains(realOut.result.at("parametersRemoved"), "lights/lamp/intensity"));
     CHECK(contains(real.result.at("parametersAdded"), "lights/lamp/intensity"));
 }

@@ -734,15 +734,15 @@ TEST_CASE("Removing a route takes it out of its group, in the same undo step", "
     Rig rig("routegone");
     rig.cast(json::array({actor("lamp_1")}), as("person"));
     const std::string key = "audio.mid>camera/roll";
-    addItems(rig, {}, {{"audio.mid", "camera/roll"}, {"audio.low", "camera/roll"}, {"audio.mid", "camera/roll"}, {"audio.mid", "camera/roll"}},
+    addItems(rig, {}, {{"audio.mid", "camera/roll"}, {"audio.bass", "camera/roll"}, {"audio.mid", "camera/roll"}, {"audio.mid", "camera/roll"}},
              as("person"));
     // Of the three routes with one key the first is in no group, the second and third are, beside another route.
     rig.ok("timeline.create_group",
-           json{{"name", "Lamp"}, {"tracks", {"lamp_1"}}, {"routes", {key + "~2", "audio.low>camera/roll", key + "~3"}}}, as("person"));
+           json{{"name", "Lamp"}, {"tracks", {"lamp_1"}}, {"routes", {key + "~2", "audio.bass>camera/roll", key + "~3"}}}, as("person"));
     const std::string lamp = rig.idOf("Lamp").value();
     const auto members = [&] { return childIds(*rig.groups().find(lamp)); };
     using Ids = std::vector<std::string>;
-    const Ids whole{"lamp_1", key + "~2", "audio.low>camera/roll", key + "~3"};
+    const Ids whole{"lamp_1", key + "~2", "audio.bass>camera/roll", key + "~3"};
     REQUIRE(members() == whole);
 
     // The routes this test made come last.
@@ -754,11 +754,11 @@ TEST_CASE("Removing a route takes it out of its group, in the same undo step", "
 
     SECTION("the one the group names") {
         rig.ok("modulation.remove", json{{"index", first + 2}}, as("person")); // `~2`
-        CHECK(members() == Ids{"lamp_1", "audio.low>camera/roll", key + "~2"});
+        CHECK(members() == Ids{"lamp_1", "audio.bass>camera/roll", key + "~2"});
     }
     SECTION("one before it with the same key: the group goes on naming the routes it had") {
         rig.ok("modulation.remove", json{{"index", first}}, as("person"));
-        CHECK(members() == Ids{"lamp_1", key, "audio.low>camera/roll", key + "~2"});
+        CHECK(members() == Ids{"lamp_1", key, "audio.bass>camera/roll", key + "~2"});
     }
     SECTION("an agent takes one out of the person's group, which stays the person's") {
         rig.ok("modulation.remove", json{{"index", first + 1}}, as("art"));

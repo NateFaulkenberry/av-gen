@@ -844,7 +844,7 @@ void namedObjects(const json& node, std::map<std::string, std::vector<const json
             }
         }
     }
-    if (node.is_structured()) {
+    if (node.is_structured() && !(node.is_array() && !node.empty() && node.front().is_primitive())) { // not a list of numbers
         for (const json& child : node) {
             namedObjects(child, out);
         }
@@ -928,6 +928,34 @@ LostValues lostValues(const json& dropped, const json& before, const json& patch
     }
     out.text = fmt::format("; {} set value(s) gone with their parameters: {}{}", dropped.size(), listed,
                            dropped.size() > kNamed ? fmt::format(" and {} more", dropped.size() - kNamed) : std::string{});
+    return out;
+}
+
+// ADR-3357: the open project's parameters that a private engine lacks because it holds the scene alone, not because the
+// patch removes them. Those the last rebuild registered are known to be the project's or the scene's; one registered since
+// is the scene's when something the patch changed owns it.
+std::vector<std::string> notTheScenes(app::Engine& engine, const std::set<std::string>& read, const json& before, const json& patched) {
+    const app::Engine::RebuildMark& mark = engine.rebuildMark();
+    const auto& all = engine.params().ordered();
+    const std::uint64_t since = std::min<std::uint64_t>(engine.params().registrations() - mark.registrations, all.size());
+    std::vector<std::string> out;
+    std::optional<std::set<std::string>> changed;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const std::string& path = all[i]->path();
+        if (read.contains(path)) {
+            continue;
+        }
+        bool beside = mark.project.contains(path);
+        if (!beside && i >= all.size() - since) {
+            if (!changed) {
+                changed = namesChanged(before, patched);
+            }
+            beside = !belongsTo(path, *changed);
+        }
+        if (beside) {
+            out.push_back(path);
+        }
+    }
     return out;
 }
 
@@ -1084,24 +1112,9 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                                 parse.front().pointer, findingsJson(parse),
                                 "fix the patch from the finding's shape and example; nothing was changed");
         }
-        // ADR-3357: the private engine holds the scene alone, not the project's sources, layers or live input. What the
-        // edit adds and removes is what two scenes read there differ by, so what is not the scene's is not in it.
-        std::vector<Finding> asItIs;
-        const auto now = privateSceneParse(before, engine.assetRegistry(), asItIs);
-        std::set<std::string> predicted = pathsBefore;
-        if (now) {
-            for (const std::string& p : *now) {
-                if (!paths->contains(p)) {
-                    predicted.erase(p);
-                }
-            }
-            for (const std::string& p : *paths) {
-                if (!now->contains(p)) {
-                    predicted.insert(p);
-                }
-            }
-        } else {
-            predicted = *paths; // the open scene does not read by itself: all there is to compare with is the session
+        std::set<std::string> predicted = *paths;
+        for (std::string& kept : notTheScenes(engine, *paths, before, patched)) {
+            predicted.insert(std::move(kept));
         }
         auto [appeared, disappeared] = diffPaths(predicted);
         json out{{"dryRun", true},

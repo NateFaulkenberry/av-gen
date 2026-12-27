@@ -2080,7 +2080,14 @@ Result<void> Engine::installComposition(std::unique_ptr<scene::Composition> comp
     }
     comp->setAimFollow(std::move(keepFollow));
     comp->setContinuousTake(keepContinuousTake);
+    const std::size_t scenes = params_.ordered().size();
     installController(std::move(comp));
+    rebuildMark_ = RebuildMark{.project = {}, .registrations = params_.registrations()};
+    for (std::size_t i = scenes; i < params_.ordered().size(); ++i) {
+        if (const std::string& path = params_.ordered()[i]->path(); !path.starts_with("fx/")) { // the scene's effects
+            rebuildMark_.project.insert(path);
+        }
+    }
     // Now the parameters exist. The project's own `parameters` block is applied at the end of the
     // project load and still overrides anything set here.
     if (auto r = scene::applyPostJson(postJson, postParams_); !r) {
