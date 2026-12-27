@@ -38,6 +38,18 @@ struct PlannedThing {
     [[nodiscard]] bool operator==(const PlannedThing&) const = default;
 };
 
+// What becomes of a carried thing where the hand lets it go (ADR-3255). Not said: it stays there.
+struct LettingGo {
+    enum class How : std::uint8_t { Stays, Falls, Thrown };
+    How how = How::Stays;
+    glm::vec3 to{0.0f};          // where a throw first comes down, in the scene
+    std::optional<float> height; // metres a throw rises over where the hand lets it go
+    float bounce = kBounce;      // of the speed it meets the ground with, what it keeps
+    std::optional<float> spin;   // turns a second, over forwards; not said: as the hand turned it
+    static constexpr float kBounce = 0.25f;
+    [[nodiscard]] bool operator==(const LettingGo&) const = default;
+};
+
 // The hand takes the thing with it for as long as the plan lasts (ADR-3254). What says where the hand is at any second:
 // the clip on the model that plays it, and how the piece's seconds become the clip's.
 struct Carrying {
@@ -49,6 +61,7 @@ struct Carrying {
     double length = 0.0;   // of the clip, its own seconds; 0: not known
     double asked = 0.0;    // where the plan ended before anything cut it short
     Ends ends = Ends::AsPlanned;
+    LettingGo release;
     [[nodiscard]] bool operator==(const Carrying&) const = default;
 };
 

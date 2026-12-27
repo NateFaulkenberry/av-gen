@@ -764,11 +764,79 @@ json plannedContactsToJson(const std::vector<PlannedContact>& list) {
         if (c.carry) {
             e["carry"] = true;
         }
+        if (using How = contact::LettingGo::How; c.release.how != How::Stays) {
+            json release = json::object();
+            if (c.release.how == How::Thrown) {
+                release["to"] = vec(c.release.to);
+            }
+            if (c.release.height) {
+                release["height"] = *c.release.height;
+            }
+            if (c.release.bounce != contact::LettingGo::kBounce) {
+                release["bounce"] = c.release.bounce;
+            }
+            if (c.release.spin) {
+                release["spin"] = *c.release.spin;
+            }
+            e["release"] = release.empty() ? json("fall") : std::move(release);
+        }
         out.push_back(std::move(e));
     }
     return out;
 }
 } // namespace
+
+// "fall", or {to, height, bounce, spin}; without `to` it falls.
+Result<contact::LettingGo> lettingGoFromJson(const json& release) {
+    using How = contact::LettingGo::How;
+    contact::LettingGo out;
+    out.how = How::Falls;
+    if (release.is_string() && release.get_ref<const std::string&>() == "fall") {
+        return out;
+    }
+    constexpr const char* kForms = "release is \"fall\", or {\"to\": [x, y, z], \"height\": metres, \"bounce\": 0 to 1, \"spin\": turns a second}, each of them optional";
+    if (!release.is_object()) {
+        return fail(kForms);
+    }
+    for (const auto& [key, value] : release.items()) {
+        const auto number = [&](float least, float most, float& to) {
+            if (!value.is_number()) {
+                return false;
+            }
+            const auto v = value.get<double>();
+            to = static_cast<float>(v);
+            return v >= static_cast<double>(least) && v <= static_cast<double>(most);
+        };
+        float v = 0.0f;
+        if (key == "to") {
+            if (!value.is_array() || value.size() != 3 || std::any_of(value.begin(), value.end(), [](const json& n) { return !n.is_number() || !std::isfinite(n.get<float>()); })) {
+                return fail("a release's to is three numbers: the place in the scene where the thing first comes down");
+            }
+            out.how = How::Thrown;
+            out.to = {value[0].get<float>(), value[1].get<float>(), value[2].get<float>()};
+        } else if (key == "height") {
+            if (!number(0.0f, 100.0f, v)) {
+                return fail("a release's height is metres over the hand, from 0 to 100");
+            }
+            out.height = v;
+        } else if (key == "bounce") {
+            if (!number(0.0f, 1.0f, out.bounce)) {
+                return fail("a release's bounce is from 0, which does not bounce, to 1");
+            }
+        } else if (key == "spin") {
+            if (!number(-20.0f, 20.0f, v)) {
+                return fail("a release's spin is turns a second, from -20 to 20");
+            }
+            out.spin = v;
+        } else {
+            return fail("a release has no '" + key + "': " + kForms);
+        }
+    }
+    if (out.height && out.how != How::Thrown) {
+        return fail("a release's height goes with to: a thing that only falls does not rise first");
+    }
+    return out;
+}
 
 Result<std::vector<PlannedContact>> plannedContactsFromJson(const json& list) {
     const auto name = [](const json& e, const char* key, std::string& out) {
@@ -840,6 +908,16 @@ Result<std::vector<PlannedContact>> plannedContactsFromJson(const json& list) {
             if (c.carry && (c.withNode.empty() || c.withInstance >= 0)) {
                 return fail("only a node of the scene can be carried: not another actor, and not one copy of many");
             }
+        }
+        if (const auto release = e.find("release"); release != e.end()) { // ADR-3255
+            if (!c.carry) {
+                return fail("a planned contact's release goes with \"carry\": true: only what the hand has can be let go");
+            }
+            auto how = lettingGoFromJson(*release);
+            if (!how) {
+                return std::unexpected(how.error());
+            }
+            c.release = *how;
         }
         out.push_back(std::move(c));
     }

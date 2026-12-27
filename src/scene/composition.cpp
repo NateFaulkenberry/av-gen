@@ -5637,7 +5637,7 @@ Transform Composition::automatedWorldTransform(const CompositionNode& node, cons
             t.rotation = quatFromEulerDegrees(degrees);
         }
         if (const Carry* const carry = carryOf(n.name, seconds)) { // ADR-3254
-            Place place = carry->left;
+            Place place = leftAt(*carry, seconds);
             if (seconds < carry->to) {
                 if (const CompositionNode* const body = findNode(carry->who.node)) {
                     if (const std::optional<Place> hand = handAt(carry->who, carry->clip, seconds, automatedWorldTransform(*body, automation, seconds))) {

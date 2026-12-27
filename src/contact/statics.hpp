@@ -76,6 +76,11 @@ public:
     // ground: a floor, a bridge or a rock ledge below it hides what is under it, and a ceiling above it is not
     // ground at all.
     [[nodiscard]] GroundHit below(const glm::vec3& straight, float reach) const;
+    // The first surface from one point to another, whichever way that is; of water, or of all that is not. Its normal looks back.
+    [[nodiscard]] GroundHit along(const glm::vec3& from, const glm::vec3& to, bool water = false) const;
+    // Whether nothing but water is within `radius` of a point. It may say no when there is nothing.
+    [[nodiscard]] bool clearOf(const glm::vec3& at, float radius) const;
+    [[nodiscard]] bool anyWater() const;
     [[nodiscard]] const Piece& piece(std::uint32_t i) const { return pieces_[i].piece; }
     [[nodiscard]] std::size_t size() const { return pieces_.size(); }
     [[nodiscard]] std::size_t indexed() const; // models indexed so far
@@ -88,6 +93,7 @@ private:
         std::uint64_t shape = 0;
         mutable std::unique_ptr<scene::route::TriBvh> bvh;
     };
+    [[nodiscard]] static const scene::route::TriBvh& treeOf(const Mesh& mesh);
     struct Placed {
         std::uint32_t mesh = 0;
         glm::mat4 toWorld, toLocal;

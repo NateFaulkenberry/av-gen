@@ -545,6 +545,10 @@ void Composition::refreshContacts() {
         mix(std::bit_cast<std::uint64_t>(p.to));
         mix(p.exact ? 1u : 0u);
         if (p.carry.is) { // where both were authored decides what comes of it
+            const contact::LettingGo& go = p.carry.release;
+            mix(static_cast<std::uint64_t>(go.how) | (go.height ? 4u : 0u) | (go.spin ? 8u : 0u));
+            mixVec(go.to);
+            mixVec({go.height.value_or(0.0f), go.bounce, go.spin.value_or(0.0f)});
             for (const std::string* name : {&p.who.node, &p.with.node}) {
                 for (int at = indexOf(*name); at >= 0; at = parentOf[static_cast<std::size_t>(at)]) {
                     const Transform t = nodeUncarriedTransform(*nodes_[static_cast<std::size_t>(at)]);
@@ -956,7 +960,7 @@ void Composition::refreshContacts() {
         }
     }
     contactBodies_.assign(bodies.size(), {});
-    resolveCarries(automation);
+    resolveCarries(automation, solids, bodies);
     log::debug("contacts: {} bodies, {} plants, {} pieces of solid ground", bodies.size(), plants.size(), solids.size());
     drawnFeet_.clear();
     contactsRespond_ = !plants.empty() || (feet && solids.size() > 0) || !responder_.idle();
@@ -1019,6 +1023,15 @@ void Composition::refreshContacts() {
                 for (const float v : {c.grip.position.x, c.grip.position.y, c.grip.position.z, c.left.position.x, c.left.position.y, c.left.position.z,
                                       c.left.rotation.x, c.left.rotation.y, c.left.rotation.z}) {
                     also(print, std::bit_cast<std::uint32_t>(v));
+                }
+                if (c.flight != nullptr) { // it goes on as it began, so a few of its pieces tell it from another
+                    const std::vector<contact::Flight::Piece>& pieces = c.flight->pieces();
+                    also(print, pieces.size());
+                    for (const std::size_t k : {std::size_t{0}, pieces.size() / 2, pieces.size() - 1}) {
+                        for (const float v : {pieces[k].middle.x, pieces[k].middle.y, pieces[k].middle.z, pieces[k].spin.x, pieces[k].spin.y, pieces[k].spin.z}) {
+                            also(print, std::bit_cast<std::uint32_t>(v));
+                        }
+                    }
                 }
             }
         }

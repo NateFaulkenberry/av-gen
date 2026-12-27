@@ -45,6 +45,7 @@
 
 #include "analysis/structure.hpp"
 #include "app/cinematic.hpp"
+#include "contact/planned.hpp"
 #include "core/error.hpp"
 #include "params/timeline.hpp"
 #include "seq/events.hpp"
@@ -387,8 +388,10 @@ struct PlannedContact {
     glm::vec3 withNormal{0.0f};   // out of the surface there; zero when not given
     int withInstance = -1;        // which copy; -1: the nearest
     bool carry = false;           // ADR-3254: the thing goes with the joint until `to`, and stays where that leaves it
+    contact::LettingGo release;   // ADR-3255: or falls from there, or is thrown
 };
 [[nodiscard]] Result<std::vector<PlannedContact>> plannedContactsFromJson(const nlohmann::json& list);
+[[nodiscard]] Result<contact::LettingGo> lettingGoFromJson(const nlohmann::json& release);
 
 struct ClipCue {
     double timeSeconds = 0.0;

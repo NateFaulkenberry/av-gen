@@ -283,6 +283,17 @@ crowd and shot; do not key lights or particles to single steps by hand.
   picked up, so move it there, and never key a carried thing by hand. Ask `contact.explain` with the character and the `target`: `carry` says why
   it was not taken, when it was let go early, and how far above or inside the ground it was left. For a character that finds its
   own way and holds something all the time, use the entity action `equip`.
+- To have it dropped or thrown instead, add `"release"` to the contact that carries it. `"release": "fall"`: at `to` it leaves the hand with
+  the speed the hand has, falls, bounces a little and comes to rest. `"release": {"to": [x, y, z], "height": 0.8}`: thrown, it rises that many metres over the
+  hand and first comes down on that place of the scene. Where nothing is there to come down on, its middle passes there: that is how it is
+  thrown to somebody. `"bounce"` is 0 to 1 (default 0.25: a stone 0.1, a ball 0.7), `"spin"` turns a second, forwards. The clip does the throw: let go
+  while the arm swings, or it leaves a still hand like a shot. `performance.actor` takes the same in `release`, with `at`, the second of the take.
+  - To have it caught, give the other hand a contact with `"carry": true` that begins at the second it is there. `contact.explain` for the thrower says that
+    second (`release.passes`) and place, and for the catcher by how many centimetres the hand missed. Move the start of the catcher's clip, or `height`.
+  - Each time it comes down is a `landing`, weaker than the one before, so the rules for dust, light, sound and marks answer it as they do a foot.
+  - It comes down on the ground, floors, rocks and walls that stay where they are. In water it splashes and SINKS to the bottom: do not let go of
+    what should float. It goes through plants, characters and all that moves, and it cannot come to lie on what moves or floats. It pushes nothing over, does
+    not break, and lies still in the end: on a slope it is brought to rest. `contact.explain` says each of these when it happens, and where it lies.
 - Not supported, so say so instead of trying: a character that reaches or climbs by itself (make a performance that does), real
   physics, and prints that change the ground's shape. Contact sounds are not heard in a live show, a glow does not light the
   things near it, and a path-traced picture has no marks, glows, bursts or rings.

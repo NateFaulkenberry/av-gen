@@ -104,7 +104,7 @@ void Composition::placeCarried(double seconds) {
         if (c.from > seconds || carryOf(c.thing, seconds) != &c) {
             continue;
         }
-        Place place = c.left;
+        Place place = leftAt(c, seconds);
         if (seconds < c.to) {
             const CompositionNode* const body = findNode(c.who.node);
             // The parameters are this frame's already, so the body is where the frame has it.
@@ -119,12 +119,13 @@ void Composition::placeCarried(double seconds) {
     carriedNow_ = std::move(now);
 }
 
-void Composition::resolveCarries(const world::HistoryAutomation* automation) {
+void Composition::resolveCarries(const world::HistoryAutomation* automation, const contact::SolidMeshes& solids, std::span<const contact::Body> bodies) {
     const std::vector<Carry> before = std::exchange(carries_, {});
     carrySaid_ = std::exchange(carryReports_, {});
     const std::vector<std::pair<std::string, Place>> drawn = std::exchange(carriedNow_, {}); // authored places are asked for here
     carryReached_.clear();
     carryTracks_ = automation != nullptr ? automation->key() : 0;
+    flightsBefore_ = std::exchange(flights_, {});
     std::vector<const contact::Plan*> plans;
     for (const contact::Plan& p : plannedContacts_) {
         if (p.carry.is) {
@@ -269,7 +270,16 @@ void Composition::resolveCarries(const world::HistoryAutomation* automation) {
         const Transform was = automatedWorldTransform(*thing, *automation, p.from);
         const Place there{was.position, was.rotation};
         for (Carry& c : carries_) { // out of another hand: that one lets go now
-            if (c.thing != thing->name || c.to <= p.from) {
+            if (c.thing != thing->name) {
+                continue;
+            }
+            if (c.to <= p.from) {
+                for (CarryReport& r : carryReports_) {
+                    if (c.flight != nullptr && r.flight.flies && r.thing == c.thing && r.from == c.from && r.who == c.who.node && p.from < r.flight.rests) {
+                        r.notes.push_back(fmt::format("{} of {} takes it on its way, at {:.2f} s", p.who.joint, p.who.node, p.from));
+                        r.flight.taken = true;
+                    }
+                }
                 continue;
             }
             for (CarryReport& r : carryReports_) {
@@ -277,10 +287,12 @@ void Composition::resolveCarries(const world::HistoryAutomation* automation) {
                     r.notes.push_back(fmt::format("{} of {} takes it at {:.2f} s, before the {:.2f} s at which this hand would have let go", p.who.joint,
                                                   p.who.node, p.from, c.to));
                     r.to = p.from;
+                    r.flight = {}; // it does not let go of it
                 }
             }
             c.to = p.from;
             c.left = there;
+            c.flight = nullptr;
         }
         Carry carry;
         carry.thing = thing->name;
@@ -291,16 +303,19 @@ void Composition::resolveCarries(const world::HistoryAutomation* automation) {
         const glm::quat back = glm::inverse(hand->rotation);
         carry.grip = {back * (there.position - hand->position), back * there.rotation};
         carry.left = {last->position + last->rotation * carry.grip.position, glm::normalize(last->rotation * carry.grip.rotation)};
-        carries_.push_back(std::move(carry));
-
+        carries_.push_back(carry); // where the thing is at any second can be asked from here on
         report.carried = true;
+        if (p.carry.release.how != contact::LettingGo::How::Stays) {
+            letGo(carry, report, *automation, solids, bodies);
+            carries_.back() = std::move(carry);
+        }
         if (keyed(*thing)) {
             report.notes.push_back(fmt::format("its own keys move it until {:.2f} s and not after", p.from));
         }
         if (const CompositionNode* const above = parentOf(*thing); above != nullptr) {
             const CompositionNode* const moves = upwards(*above, [&](const CompositionNode& n) { return keyed(n) || entityOf(n) != nullptr; });
             if (moves != nullptr) {
-                report.notes.push_back(fmt::format("it hangs from {}, which moves: once let go it stays where it is in the scene and does not go along", moves->name));
+                report.notes.push_back(fmt::format("it hangs from {}, which moves: once let go it does not go along", moves->name));
             }
         }
         const char* const early = p.carry.ends == contact::Carrying::Ends::NextClip    ? "the next clip begins"
@@ -315,6 +330,7 @@ void Composition::resolveCarries(const world::HistoryAutomation* automation) {
         }
         carryReports_.push_back(std::move(report));
     }
+    flightsBefore_.clear();
     carriedNow_ = drawn;
     if (carries_ != before) {
         ++carriesSerial_;
@@ -326,7 +342,8 @@ void Composition::measurePutDowns(const world::HistoryAutomation* automation) {
     const Transform root = rootFold();
     for (CarryReport& report : carryReports_) {
         const auto thing = touchedThings_.find(report.thing);
-        const Carry* const after = report.carried ? carryOf(report.thing, report.to) : nullptr;
+        const double when = report.flight.flies ? report.flight.rests : report.to; // it lies where the hand left it, or where it came to
+        const Carry* const after = report.carried ? carryOf(report.thing, when) : nullptr;
         if (automation == nullptr || thing == touchedThings_.end() || after == nullptr || after->from != report.from || after->who.node != report.who ||
             after->who.joint != report.joint) {
             continue; // nobody had it, or another hand has it now
@@ -337,7 +354,7 @@ void Composition::measurePutDowns(const world::HistoryAutomation* automation) {
             if (mesh == nullptr || part.node < 0) {
                 continue;
             }
-            const glm::mat4 m = composed(root, automatedWorldTransform(*nodes_[static_cast<std::size_t>(part.node)], *automation, report.to)).matrix() * part.local;
+            const glm::mat4 m = composed(root, automatedWorldTransform(*nodes_[static_cast<std::size_t>(part.node)], *automation, when)).matrix() * part.local;
             for (const auto& v : mesh->vertices) {
                 corners.emplace_back(m * glm::vec4(v.position, 1.0f));
             }
@@ -378,6 +395,12 @@ void Composition::measurePutDowns(const world::HistoryAutomation* automation) {
         }
         for (const std::string& note : r.notes) {
             log::warn("{} carries '{}' from {:.2f} s: {}", r.who, r.thing, r.from, note);
+        }
+        if (r.flight.asked && !r.flight.flies) {
+            log::warn("{} was to let go of '{}' at {:.2f} s, and it stays where the hand leaves it: {}", r.who, r.thing, r.to, r.flight.why);
+        }
+        if (r.flight.flies) {
+            continue;
         }
         if (r.down == CarryReport::Down::InTheAir || r.down == CarryReport::Down::InTheGround) {
             log::warn("{} lets go of '{}' at {:.2f} s {:.1f} cm {} {}", r.who, r.thing, r.to, 100.0f * std::abs(*r.below),

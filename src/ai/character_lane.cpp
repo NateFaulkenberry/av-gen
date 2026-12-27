@@ -1266,16 +1266,30 @@ api::CallResult publish(const json& args, const Project& project, const Characte
 }
 
 // ADR-3254: the touches of a carried thing are one contact for each hand, from the first to the end of the last.
+// ADR-3255: one that falls or is thrown is let go at a second of the take, where it touches nothing.
 void joinCarried(std::vector<seq::PlannedContact>& contacts, const json& args) {
     const auto it = args.find("carry");
+    const json release = args.value("release", json::object());
+    if (!release.is_object()) {
+        bad("`release` is not {\"<node>\": {\"at\": seconds of the take, \"to\": [x, y, z]}}");
+    }
     if (it == args.end()) {
+        if (!release.empty()) {
+            bad("`release` is for a node that `carry` names too");
+        }
         return;
     }
     if (!it->is_array() || std::ranges::any_of(*it, [](const json& v) { return !v.is_string() || v.get_ref<const std::string&>().empty(); })) {
         bad("`carry` is not a list of the scene's nodes, [\"<node>\"]");
     }
     std::ranges::stable_sort(contacts, {}, &seq::PlannedContact::from);
-    for (const std::string& node : it->get<std::set<std::string>>()) {
+    const auto carried = it->get<std::set<std::string>>();
+    for (const auto& [node, how] : release.items()) {
+        if (!carried.contains(node)) {
+            bad(fmt::format("`release` names '{}', and `carry` does not", node));
+        }
+    }
+    for (const std::string& node : carried) {
         std::vector<seq::PlannedContact> kept;
         std::vector<std::pair<seq::PlannedContact, int>> hands;
         for (const seq::PlannedContact& c : contacts) {
@@ -1293,10 +1307,27 @@ void joinCarried(std::vector<seq::PlannedContact>& contacts, const json& args) {
         if (hands.empty()) {
             bad(fmt::format("no hand touches '{}'", node), "`things` says which node each thing of the performance is, the put-down's too");
         }
+        if (const auto let = release.find(node); let != release.end()) {
+            seq::PlannedContact& last = std::ranges::max_element(hands, {}, [](const auto& h) { return h.first.from; })->first; // the one that has it last
+            json how = *let;
+            const bool timed = how.is_object() && how.contains("at") && how.at("at").is_number();
+            const double at = timed ? how.at("at").get<double>() : 0.0;
+            if (!timed || at <= last.from) {
+                bad(fmt::format("`release` of '{}' needs `at`, the second of the take at which the hand lets go, after it took it at {:.2f} s", node, last.from));
+            }
+            how.erase("at");
+            const auto made = seq::lettingGoFromJson(how);
+            if (!made) {
+                bad(fmt::format("`release` of '{}': {}", node, made.error().message));
+            }
+            last.release = *made;
+            last.to = at;
+            std::ranges::find(hands, last.joint, [](const auto& h) { return h.first.joint; })->second = 2;
+        }
         for (const auto& [contact, touches] : hands) {
             if (touches < 2) {
                 bad(fmt::format("the hand touches '{}' only once, at {:.2f} s: a put-down or a hand-over is missing", node, contact.from),
-                    "give the performance a second meeting where the thing is let go, on a thing of its own, and name the same node for both in `things`");
+                    "give the performance a second meeting where the thing is let go, on a thing of its own, and name the same node for both in `things`; or say in `release` when it is dropped or thrown");
             }
             kept.push_back(contact);
         }
@@ -1305,7 +1336,7 @@ void joinCarried(std::vector<seq::PlannedContact>& contacts, const json& args) {
 }
 
 api::CallResult actor(const json& args, const Project& project) {
-    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id", "partners", "things", "carry"});
+    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id", "partners", "things", "carry", "release"});
     const std::string who = plainName(args, "character");
     const std::string name = plainName(args, "name");
     int number = takeArgument(args);
@@ -1539,6 +1570,9 @@ std::vector<Tool> characterToolDefinitions() {
                                               {"id", schema::string("The actor's name in the sequence (default <character>_<name>)")},
                                               {"things", json{{"type", "object"}, {"description", "For a performance whose hands rest on things: the scene's node that is there, {\"wall\": \"<node>\"}. The scene then records each touch, and light, sound or particles can answer it"}}},
                                               {"carry", schema::array(schema::string("The scene's node"), "Which of the nodes in `things` go with the hand from its first touch to its last: picked up, carried and put down, or handed over")},
+                                              {"release", json{{"type", "object"}, {"description", "For nodes in `carry` that are dropped or thrown instead of put down: {\"<node>\": {\"at\": 2.4}} lets it fall from the hand at that second of the take, "
+                                                                                                   "with the hand's speed. With \"to\": [x, y, z], a place in the scene, it is thrown and first comes down there; \"height\" is how many metres it "
+                                                                                                   "rises over the hand, \"bounce\" 0 to 1 (default 0.25), \"spin\" turns a second, forwards"}}},
                                               {"partners", json{{"type", "object"}, {"description", "Only when the others of a take made together have ids of their own: {\"<character>\": \"<actor id>\"}"}}}},
                                              {"character", "name", "node"})},
     };

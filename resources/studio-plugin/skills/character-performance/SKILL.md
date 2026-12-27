@@ -174,6 +174,9 @@ Measured: how far the hand is from the thing, in it, and how far it slid (`meet`
 Give it `"things": {"wall": "<the scene's node>"}` and the scene knows of each touch: a light, a sound or spores can answer it, and `contact.explain` says how near the hand came.
 A thing it picks up is two meetings, on a thing where it lies and on one where it is put down (or handed over): name the same node for both and add
 `"carry": ["<node>"]`, and it goes with the hand in between. The measuring leaves both boxes in place for the whole take (`through`), so take the hand away from them and not back through them.
+To drop or throw it, leave out the second meeting and give `"release": {"<node>": {"at": 2.4}}`, the second of the take at which the hand lets go; with `"to": [x, y, z]` it is thrown there
+(the scene-authoring skill has the rest). Act it: a throw winds back, the whole body turns into it, the hand opens while it is fastest, and the arm follows through. A dropped thing leaves an opening
+hand, and the eyes go down after it.
 
 Acting for two: one leads and the other answers, 0.2 to 0.5 s later; never both on the same second except where they touch. **Whoever is acted on looks first**: at the
 hand that comes, then at the face. Eyes meet before a touch and after it. The touch moves both, the lighter one more. While one acts, the other listens: small

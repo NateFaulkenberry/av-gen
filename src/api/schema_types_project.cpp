@@ -82,7 +82,12 @@ void rootEntries(std::vector<TypingEntry>& e) {
                                              {"part", string("What contact answers call it; absent, from the joint's name.")},
                                              {"with", described(json{{"type", "object"}}, "The other: actor (its id), joint and point; or node, a thing of the scene.")},
                                              {"carry", described(json{{"type", "boolean"}},
-                                                                 "With a node: from the touch until `to` the thing goes with the joint, and stays where that leaves it.")}}),
+                                                                 "With a node: from the touch until `to` the thing goes with the joint, and stays where that leaves it.")},
+                                             {"release", described(json{{"x-avgen-untyped", true}},
+                                                                   "With carry: what the thing does once let go. fall: it leaves with the hand's speed, falls, bounces a little and "
+                                                                   "comes to rest. Or an object: to ([x, y, z] in the scene, where a throw first comes down; without it, it falls), height "
+                                                                   "(metres a throw rises over the hand), bounce (0 to 1, default 0.25), spin (turns a second, forwards). Only against what "
+                                                                   "stays where it is; in water it sinks.")}}),
                                        "Contacts the clip was made to make, in the clip's own seconds. performance.actor writes "
                                        "them, on one of the two actors.")}}),
             "One clip on a moving body's track.");

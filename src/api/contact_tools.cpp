@@ -811,7 +811,33 @@ void addCarry(const ContactScan& scan, const Record& r, json& out, std::string& 
         detail += fmt::format(" It does not carry it: {}.", it->why);
     } else {
         detail += fmt::format(" It carries it until {:.2f} s", it->to);
-        if (it->below) {
+        if (it->flight.asked) { // ADR-3255
+            const auto& f = it->flight;
+            const auto place = [](const glm::vec3& p) { return json::array({rounded(p.x), rounded(p.y), rounded(p.z)}); };
+            json release{{"flies", f.flies}};
+            if (!f.flies) {
+                release["why"] = f.why;
+                detail += fmt::format(" and leaves it where it is then: {}", f.why);
+            } else {
+                detail += " and lets it go";
+                if (f.passesAt) {
+                    release["passes"] = rounded(*f.passesAt);
+                }
+                if (f.lands) {
+                    release["lands"] = {{"at", rounded(f.landsAt)}, {"place", place(f.landsOn)}, {"on", f.ground}};
+                    detail += fmt::format("; it meets {} at {:.2f} s", f.ground, f.landsAt);
+                }
+                if (f.missed) {
+                    release["missed"] = rounded(*f.missed, 1000.0);
+                }
+                release["taken"] = f.taken;
+                if (!f.taken) {
+                    release["rests"] = {{"at", rounded(f.rests)}, {"place", place(f.place)}};
+                    detail += fmt::format(" and lies still from {:.2f} s", f.rests);
+                }
+            }
+            carry["release"] = std::move(release);
+        } else if (it->below) {
             const char* const how = it->down == Down::InTheAir ? "in the air" : it->down == Down::InTheGround ? "in the ground" : "rests";
             carry["letGo"] = {{"lies", how}, {"gap", rounded(*it->below, 1000.0)}, {"on", it->ground}};
             detail += it->down == Down::InTheAir      ? fmt::format(" and leaves it {} above {}", centimetres(*it->below), it->ground)
@@ -1512,7 +1538,8 @@ void registerContactTools(ai::ToolRegistry& registry) {
                       {"nextContact", anything("And after")},
                       {"nearest", anything("{at, gap, point}: the closest it came to the target")},
                       {"carry", anything("For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the "
-                                         "ground, gap in metres (under zero: into it), on}}")},
+                                         "ground, gap in metres (under zero: into it), on}, release, when it was to fall or be thrown: {flies, why, passes: the second it is where "
+                                         "it was thrown to, when that is in the air, lands: {at, place, on}, missed: metres from there, taken: by a hand, rests: {at, place}}}")},
                       {"suggest", schema::string("What would change it")}}),
         explain);
 
