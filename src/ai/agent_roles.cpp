@@ -459,6 +459,7 @@ std::string delegationRoleText(const std::vector<AgentRole>& roles, int maxConcu
             "- A round is one attempt and one review. If the second review still lists an item, stop working on that item: "
             "show the person the picture, say what was tried, and give them the choices (another way to make it, leave it "
             "out, keep it as it is). Go on with the other items.\n"
+            "- When the person says a thing is right, record it with project.approve, so that the next reviewer has it.\n"
             "- What it puts under \"Approved earlier\" is for the person to decide: mention it, change nothing.\n"
             "- Its pictures are not shown to the person. To show a view, make your own with render.capture.\n"
             "- No review is needed for sound, timing, names, organising or settings, for a question, for an exact value the "

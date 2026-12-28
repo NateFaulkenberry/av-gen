@@ -1833,13 +1833,13 @@ TEST_CASE("a reviewer's capture is a new picture in its own folder, and never jo
     // Its own folder, a new name.
     REQUIRE(capture("reviewer", "renders/visual-review/one.png").success);
     REQUIRE(fs::exists(project / "renders" / "visual-review" / "one.png"));
-    const auto refused = [&](const std::string& path) {
+    const auto refused = [&](const std::string& path, const char* recovery = "renders/visual-review/") {
         const api::CallResult r = capture("reviewer", path);
         INFO(path);
         CHECK_FALSE(r.success);
         REQUIRE(r.error);
         CHECK(r.error->code == ai::ToolErrorCode::PermissionDenied);
-        CHECK(r.error->recovery.find("renders/visual-review/") != std::string::npos);
+        CHECK(r.error->recovery.find(recovery) != std::string::npos);
     };
     refused("renders/visual-review/one.png"); // already there
     refused("assets/rock.png");
@@ -1848,8 +1848,8 @@ TEST_CASE("a reviewer's capture is a new picture in its own folder, and never jo
     refused("renders/visual-review-2/new.png");
     refused("renders/visual-review/new.exr");
     fs::create_directory_symlink(project / "assets", project / "renders" / "visual-review" / "link");
-    refused("renders/visual-review/link/rock.png");
-    refused("renders/visual-review/link/new.png");
+    refused("renders/visual-review/link/rock.png", "replace the link"); // refused for everyone, before the reviewer's rule
+    refused("renders/visual-review/link/new.png", "replace the link");
     std::string kept;
     std::getline(std::ifstream(project / "assets" / "rock.png") >> std::ws, kept);
     CHECK(kept == "the rock's texture");

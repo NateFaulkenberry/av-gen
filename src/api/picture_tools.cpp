@@ -186,13 +186,9 @@ ToolResult startCrop(const json& args, ai::ToolContext& ctx) {
     }
     q.scale = std::clamp(args.value("scale", kDefaultScale), 1.0, kMostScale);
     const fs::path wanted = q.project / fs::path(kReviewPictures) / "crops";
-    const auto folder = ctx.paths().forWrite(wanted.string());
+    const auto folder = ctx.paths().forWrite(wanted.string()); // refuses a link on the way
     if (!folder) {
         return ToolResult::failure(folder.error());
-    }
-    if (*folder != wanted) { // a link on the way leads somewhere else
-        return ToolResult::failure(ToolErrorCode::PermissionDenied, fmt::format("{}/ leads outside its own folder", kReviewPictures),
-                                   "remove the link at that name in the project folder");
     }
     q.folder = *folder;
     return startCpuJob(*session, "picture.crop", "crop",

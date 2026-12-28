@@ -527,12 +527,12 @@ TEST_CASE("picture.crop refuses an empty part, a file that is no picture and one
     REQUIRE(started.success);
     CHECK(rig.call("job.wait", json{{"id", *started.job}, {"timeoutMs", 30000}}).result.at("state") == "failed");
     // The crops' folder led elsewhere by a link: refused, and nothing lands there.
-    fs::create_directories(rig.folder / "assets");
+    fs::create_directories(rig.folder / "elsewhere");
     fs::create_directories(rig.folder / "renders");
     fs::remove_all(rig.folder / "renders" / "visual-review");
-    fs::create_directory_symlink(rig.folder / "assets", rig.folder / "renders" / "visual-review");
+    fs::create_directory_symlink(rig.folder / "elsewhere", rig.folder / "renders" / "visual-review");
     CHECK_FALSE(rig.call("picture.crop", with({{"file", "renders/view.png"}})).success);
-    CHECK(fs::is_empty(rig.folder / "assets"));
+    CHECK(fs::is_empty(rig.folder / "elsewhere"));
 }
 
 TEST_CASE("a crop joins no transaction, so it is no edit", "[picture][adr3371]") {
