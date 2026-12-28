@@ -5,6 +5,7 @@
 #include "ai/approval_tools.hpp"
 #include "ai/context.hpp"
 #include "ai/studio_plugin.hpp"
+#include "api/describe.hpp"
 #include "api/picture_tools.hpp"
 #include "api/session.hpp"
 #include "app/claude_accounts.hpp"
@@ -449,7 +450,7 @@ TEST_CASE("only the orchestrator records an approval, and a patch cannot", "[app
                                  {"patch", json::array({{{"op", "add"}, {"path", "/approved"}, {"value", json::array()}}})}});
     CHECK_FALSE(r.success);
     REQUIRE(r.error);
-    CHECK(json(r.error->toJson()).dump().find("project.approve") != std::string::npos);
+    CHECK((r.error->message + r.error->recovery + r.error->details.dump()).find("project.approve") != std::string::npos);
 }
 
 TEST_CASE("Overview lists what was approved, in order, and nothing when there is nothing", "[ui][approved][adr3371]") {
