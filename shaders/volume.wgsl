@@ -1227,19 +1227,19 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
             if (mediumKind(s) == kMediumKindFog && slotMax[s] > slotMin[s]) {
                 let f = mediumFogUniforms(s);
                 if (fogCellSamples(f, direction * segmentStep) > 1u) {
-                    let from = max(cellStart, slotMin[s]);
-                    let to = min(cellStart + segmentStep, slotMax[s]);
-                    if (to <= from) {
+                    let enter = max(cellStart, slotMin[s]);
+                    let leave = min(cellStart + segmentStep, slotMax[s]);
+                    if (leave <= enter) {
                         continue;
                     }
-                    let span = direction * (to - from);
-                    let cell = fogCellAt(f, origin + direction * from, span, fogCellSamples(f, span), jitter,
+                    let span = direction * (leave - enter);
+                    let cell = fogCellAt(f, origin + direction * enter, span, fogCellSamples(f, span), jitter,
                                          vol.noiseParams.w, direction * segmentStep);
                     if (cell.shape <= 0.0) {
                         continue;
                     }
-                    let shape = cell.shape * ((to - from) / segmentStep);
-                    let at = from + cell.at * (to - from);
+                    let shape = cell.shape * ((leave - enter) / segmentStep);
+                    let at = enter + cell.at * (leave - enter);
                     let d = shape * mediumDensityCoeff(s);
                     mediumDensity = mediumDensity + d;
                     mediumScatter = mediumScatter + (d * mediumScatterWeight(s)) * mediumAlbedo(s);
