@@ -526,60 +526,6 @@ void ControlPanel::drawMenuExtension(std::string_view menu, int section) {
         }
         ImGui::EndMenu();
     }
-    // The examples index: Live (`"live": true`, made to be played) and Offline (made to be rendered), each headed by
-    // family. An entry whose files are missing stays listed, greyed, with what is missing in the tooltip.
-    const auto exampleMenu = [&](const char* title, bool live) {
-        const auto sections = app::exampleSections(examples, live);
-        if (!ImGui::BeginMenu(title, !sections.empty())) {
-            return;
-        }
-        for (std::size_t s = 0; s < sections.size(); ++s) {
-            if (s > 0) {
-                ImGui::Separator();
-            }
-            ImGui::TextDisabled("%s", sections[s].category.c_str());
-            for (const std::size_t i : sections[s].entries) {
-                const app::ExampleInfo& ex = examples[i];
-                const app::ExampleStatus status = app::exampleStatus(ex);
-                const bool openable = status.readiness != app::ExampleReadiness::Unavailable;
-                const std::string label = app::exampleLabel(ex, status);
-                if (ImGui::MenuItem(label.c_str(), nullptr, false, openable) && onOpenExample) {
-                    onOpenExample(ex);
-                }
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                    const std::string text = app::exampleTooltip(ex, status);
-                    if (!text.empty()) {
-                        tooltip("%s", text.c_str());
-                    }
-                }
-            }
-        }
-        ImGui::EndMenu();
-    };
-    if (ImGui::BeginMenu(app::kExamplesMenu, !examples.empty())) {
-        exampleMenu(app::kLiveExamplesMenu, true);
-        exampleMenu(app::kOfflineExamplesMenu, false);
-        ImGui::EndMenu();
-    }
-    // The Engineering Lab Suite (ADR-261), shown as the Test Scenes menu: opening a lab is opening a scene, with its overlay profile; every lab is
-    // listed with its status, and one with no fixture is greyed.
-    if (ImGui::BeginMenu("Test Scenes")) {
-        for (const labs::LabDescriptor& lab : labs::labs()) {
-            const bool openable = !lab.fixture.empty() && onOpenLab;
-            const std::string label = lab.status == labs::LabStatus::Built
-                                          ? std::string(lab.title)
-                                          : fmt::format("{}  ({})", lab.title, labs::statusName(lab.status));
-            if (ImGui::MenuItem(label.c_str(), nullptr, false, openable)) {
-                onOpenLab(lab);
-            }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                tooltip("%s\n\nCovers: %s\nNot covered: %s%s", std::string(lab.question).c_str(),
-                        std::string(lab.owns).c_str(), std::string(lab.doesNotOwn).c_str(),
-                        lab.fixture.empty() ? "\n\nNot available yet." : "");
-            }
-        }
-        ImGui::EndMenu();
-    }
 }
 
 void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {

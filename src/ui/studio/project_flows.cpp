@@ -573,9 +573,6 @@ public:
         if (request_.location.empty()) {
             return invalid("Choose where to keep the project");
         }
-        if (request_.start == StartingPoint::FromExample && request_.example.empty()) {
-            return invalid("Choose the example to start from");
-        }
         file_ = projectFileFor(request_.location, request_.name);
         // Studio's own check, before anything is replaced: main's project.save_as (the example path) overwrites
         // without asking, and a new project gets a folder of its own, so an existing folder is refused here.
@@ -636,25 +633,6 @@ public:
             }
             readWhere(o.result);
             return music();
-        case Stage::OpeningExample:
-            if (!o.ok()) {
-                return failedStep(FailureKind::OpenFailed, "Couldn't open the example " + displayName(request_.example),
-                                  errorOf(o), request_.example);
-            }
-            stage_ = Stage::SavingCopy;
-            // Self-contained on API level 3: the scene and the assets the example uses are copied into the folder.
-            return callStep(tool::project_save_as, json{{"path", file_.string()}, {"ifExists", "refuse"}});
-        case Stage::SavingCopy:
-            if (!o.ok()) {
-                // The example is open, unchanged; the shell shows its Example banner. Nothing of the new project
-                // was written.
-                return failedStep(FailureKind::CreateFailed,
-                                  "Couldn't save " + request_.name + ": you are in the example itself", errorOf(o),
-                                  file_);
-            }
-            readWhere(o.result);
-            notices_ = missingNotice(o.result);
-            return music();
         case Stage::ImportingMusic:
             if (!o.ok()) {
                 notices_.push_back("The music was not imported: " + errorOf(o).message);
@@ -689,7 +667,7 @@ public:
     }
 
 private:
-    enum class Stage : std::uint8_t { Start, AskingExists, Gate, Creating, OpeningExample, SavingCopy, ImportingMusic, ImportingStems, Analysing, Using, SavingImports };
+    enum class Stage : std::uint8_t { Start, AskingExists, Gate, Creating, ImportingMusic, ImportingStems, Analysing, Using, SavingImports };
 
     FlowStep gateThenCreate() {
         stage_ = Stage::Gate;
@@ -701,10 +679,6 @@ private:
     }
 
     FlowStep create() {
-        if (request_.start == StartingPoint::FromExample) {
-            stage_ = Stage::OpeningExample;
-            return callStep(tool::project_open, json{{"path", request_.example.string()}, {"ifDirty", gate_.ifDirty()}});
-        }
         stage_ = Stage::Creating;
         return callStep(tool::project_create, json{{"path", file_.string()},
                                                {"scene", "empty"},

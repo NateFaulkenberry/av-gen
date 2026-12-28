@@ -32,6 +32,7 @@
 #include "app/render_source.hpp"
 #include "app/output_manager.hpp"
 #include "ui/studio/perform_preview.hpp"
+#include "app/examples.hpp"
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
@@ -41,6 +42,7 @@
 #include "app/render_state.hpp"
 #include "app/settings.hpp"
 #include "labs/case.hpp"
+#include "labs/lab.hpp"
 #include "ai/control_plane.hpp"
 #include "rendering/composition_renderer.hpp"
 #include "app/ui_script.hpp"
@@ -964,6 +966,11 @@ private:
     // ADR-2272, ADR-2275: the project experience (Home, the project sheets, banners, Overview) on the operator session.
     // Torn down before the operator's client it calls through.
     std::unique_ptr<ui::studio::ProjectController> projectUi_;
+    // The bundled examples index (empty without an examples folder). Not offered in the interface: it tells the project
+    // flows which files are examples, so a save over one asks first, and serves `--open-sequence example:`.
+    std::vector<ExampleInfo> bundledExamples_;
+    // Opens a lab's fixture with its overlay profile (`--open-sequence lab:`).
+    std::function<void(const labs::LabDescriptor&)> openLab_;
     ui::studio::SurfaceState projectSurfaces_;
     std::unique_ptr<ui::ControlPanel> panel_;
 

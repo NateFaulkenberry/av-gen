@@ -1740,7 +1740,7 @@ void Application::applyClaudeSettings() {
     ai_->setAgents(ai::AgentPlan{{c.agents.engine.enabled, c.agents.engine.model, c.agents.engine.effort},
                                  {c.agents.art.enabled, c.agents.art.model, c.agents.art.effort},
                                  c.agents.atOnce});
-    // ADR-3085: Settings > Claude > Readable folders (the Desktop and ~/Documents/AV Gen by default), and the places that stay closed whatever
+    // ADR-3085: Settings > Claude > Readable folders (~/Documents/AV Gen by default), and the places that stay closed whatever
     // it says, worked out from this process's homes, the preferences folder and the art lane's temporary folder.
     ai_->setReadableFolders(c.readableFolders, ai::currentFileAccessEnv(prefs));
     if (ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
@@ -3736,8 +3736,13 @@ void Application::initProjectExperience() {
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
                 .count());
     };
-    projectUi_ = std::make_unique<ui::studio::ProjectController>(*operatorClient_, *store_, recent_, panel_->examples,
-                                                                 std::move(settings), std::move(hooks));
+    std::vector<std::filesystem::path> exampleFiles;
+    for (const ExampleInfo& ex : bundledExamples_) {
+        exampleFiles.push_back(ex.file);
+    }
+    projectUi_ = std::make_unique<ui::studio::ProjectController>(*operatorClient_, *store_, recent_,
+                                                                 std::move(exampleFiles), std::move(settings),
+                                                                 std::move(hooks));
     shell_.landing.setRule(projectUi_->landingRule());
 
     // The File commands are the project flows (ADR-2294's registry): one path each, no legacy alias.
@@ -3816,9 +3821,8 @@ void Application::initProjectExperience() {
     if (auto r = commands_.add(import); !r) {
         log::warn("studio: {}", r.error().message);
     }
-    // Open Recent, the Examples menu and Go to Anything's recent projects open through the controller.
+    // Open Recent and Go to Anything's recent projects open through the controller.
     panel_->onOpenRecent = [this](const std::filesystem::path& path) { (void)projectUi_->openRecent(path); };
-    panel_->onOpenExample = [this](const ExampleInfo& ex) { (void)projectUi_->open(ex.file, true); };
     panel_->earlierVersions = [this] {
         std::vector<std::string> names;
         if (!engine_->projectPath().empty()) {
@@ -4642,8 +4646,8 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         {
             api::SessionOptions session = ai::studioSessionOptions();
             session.policy = api::HostPolicy::Live;
-            // What the assistant may *read*: the Desktop and Downloads, and (by the session's rule) the open project's own
-            // folder. Reading is bounded separately from writing and more widely, but it is still bounded -- without a
+            // What the assistant may *read*: Downloads, the Desktop only while the person lists it, and (by the session's
+            // rule) the open project's own folder. Reading is bounded separately from writing and more widely, but it is still bounded -- without a
             // list, an import tool is an arbitrary-file-read primitive handed to a language model. The app's own
             // examples and its source tree's assets/ are NOT among them (the owner's decision of 2026-12-19, ADR-3101
             // amendment): agents are offered nothing that ships with the app, in a listing, a search or a read. The
@@ -4652,9 +4656,8 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             std::vector<std::filesystem::path> appContent = appContentFolders(executablePath);
             std::vector<std::filesystem::path> roots;
             std::filesystem::path desktop;
-            // Where a person keeps the file they are about to point at. Deliberate, and the narrowest
-            // set that makes "import the track on my desktop" work at all: Desktop and Downloads, read
-            // only, and nothing else of the home directory. The session's PathPolicy resolves `..` and
+            // Where a person keeps the file they are about to point at. Deliberate and narrow: Downloads and
+            // (see below) the Desktop, read only, and nothing else of the home directory. The session's PathPolicy resolves `..` and
             // symlinks before deciding a path is inside one, so a name cannot climb out of them.
             if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
                 const std::filesystem::path homeDir(home);
@@ -5040,16 +5043,15 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // has neither, shows the present ones.
         panel_->recentProjects = recent_.presentPaths();
         if (auto examples = loadExamples(exampleSearchDirs(executablePath))) {
-            panel_->examples = std::move(*examples);
+            bundledExamples_ = std::move(*examples);
         } else {
             log::warn("examples: {}", examples.error().message);
         }
         initStudioShell();
         initProjectExperience();
         // Opening a lab is opening its fixture *and* selecting what to look at while it is open.
-        // The second half is the whole difference from File > Examples, and it is why this is not
-        // just another index entry.
-        panel_->onOpenLab = [this](const labs::LabDescriptor& lab) {
+        // The second half is why a lab is not just a project to open.
+        openLab_ = [this](const labs::LabDescriptor& lab) {
             // The overlay selection is part of opening the lab, so it moves inside the gated
             // action (ADR-440). Left outside, cancelling the prompt would still have switched the
             // overlays and the status line -- a Cancel that changed something is not a Cancel.
@@ -6066,23 +6068,23 @@ void Application::serviceOpenSequence(int framesRendered) {
     const std::string& item = options_.openSequence[index];
     if (item.starts_with("lab:")) {
         const auto id = labs::findLab(item.substr(4));
-        if (!id || !panel_->onOpenLab) {
+        if (!id || !openLab_) {
             log::error("open-sequence: no lab '{}' (have: {})", item.substr(4), labs::labKeys());
             return;
         }
-        log::info("open-sequence: Test Scenes > {}", labs::lab(*id).title);
-        panel_->onOpenLab(labs::lab(*id));
+        log::info("open-sequence: lab {}", labs::lab(*id).title);
+        openLab_(labs::lab(*id));
     } else if (item.starts_with("example:")) {
         const std::string name = item.substr(8);
-        const auto it = std::find_if(panel_->examples.begin(), panel_->examples.end(),
+        const auto it = std::find_if(bundledExamples_.begin(), bundledExamples_.end(),
                                      [&](const ExampleInfo& ex) { return ex.name == name; });
-        if (it == panel_->examples.end()) {
+        if (it == bundledExamples_.end()) {
             log::error("open-sequence: no example named '{}'", name);
             return;
         }
         // The measurement opens directly, as it always has: the project flows are asynchronous and would let the
         // next item start before this one had loaded.
-        log::info("open-sequence: File > Examples > {}", name);
+        log::info("open-sequence: example {}", name);
         loadAny(it->file);
     } else {
         log::info("open-sequence: open {}", item);

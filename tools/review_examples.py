@@ -174,7 +174,7 @@ def main() -> int:
     for live, label in ((True, "live"), (False, "offline")):
         part = [r for r in rows if r["live"] == live]
         if part:
-            sheet(part, out / f"contact-sheet-{label}.png", f"Examples > {label.capitalize()} ({len(part)}) at {args.at} s")
+            sheet(part, out / f"contact-sheet-{label}.png", f"{label.capitalize()} examples ({len(part)}) at {args.at} s")
     md = ["| Submenu | Category | Example | Readiness | Verdict | Exit | s | Mean | Spread | First error |",
           "|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:

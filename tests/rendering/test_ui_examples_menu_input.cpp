@@ -4,7 +4,6 @@
 // Why this exists: hovering "Glowmere Density - Medium" in File > Examples > Offline showed ImGui's "2 visible items with
 // conflicting ID!" and a red box round the row. A conflict is the hovered id submitted twice in one frame; here the
 // whole Examples list was submitted twice, because the File commands were not in section order.
-#include "app/examples.hpp"
 #include "ui/control_panel.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/shell/command_table.hpp"
@@ -54,9 +53,6 @@ struct MenuRig {
         import.run = [] {};
         REQUIRE(commands.add(import).has_value());
         panel = std::make_unique<ControlPanel>(store);
-        auto loaded = app::loadExamples({std::filesystem::path(AVGEN_SOURCE_DIR) / "examples"});
-        REQUIRE(loaded.has_value());
-        panel->examples = *loaded;
         host.store = &store;
         host.commands = &commands;
         host.menuExtension = [this](std::string_view menu, int section) {
@@ -70,7 +66,14 @@ struct MenuRig {
         ImGuiIO& io = ImGui::GetIO();
         io.DeltaTime = 1.0f / 60.0f;
         ImGui::NewFrame();
+        if (logging) {
+            ImGui::LogToBuffer();
+        }
         shell.draw(host, shell::FrameFacts{});
+        if (logging) {
+            drawn = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+        }
         ImGui::Render();
         for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
             if (t->Status == ImTextureStatus_WantCreate || t->Status == ImTextureStatus_WantUpdates) {
@@ -85,6 +88,13 @@ struct MenuRig {
         if (g.HoveredIdPreviousFrameItemCount > 1) {
             ++conflicts;
         }
+    }
+    // Every word one frame draws, menus included.
+    std::string wordsDrawn() {
+        logging = true;
+        frame();
+        logging = false;
+        return drawn;
     }
     void move(ImVec2 p) {
         ImGui::GetIO().AddMousePosEvent(p.x, p.y);
@@ -138,14 +148,15 @@ struct MenuRig {
     std::unique_ptr<ControlPanel> panel;
     int extensionCalls = 0;
     int conflicts = 0;
+    bool logging = false;
+    std::string drawn;
 };
 
 } // namespace
 
-TEST_CASE("Hovering every row of File > Examples (Live, Offline) and Test Scenes raises no ID conflict",
+TEST_CASE("The File menu offers no bundled examples or test scenes, and hovering its rows raises no ID conflict",
           "[ui][menu][examplesmenu]") {
     MenuRig rig;
-    REQUIRE(rig.panel->examples.size() > 10);
     for (int i = 0; i < 3; ++i) {
         rig.frame();
     }
@@ -170,25 +181,11 @@ TEST_CASE("Hovering every row of File > Examples (Live, Offline) and Test Scenes
     rig.frame();
     CHECK(rig.extensionCalls == 1);
 
-    const auto sweepSubmenu = [&](ImGuiWindow* parent, const char* label) -> ImGuiWindow* {
-        REQUIRE(rig.openSubmenu(parent, label));
-        return rig.topPopup();
-    };
-    ImGuiWindow* examples = sweepSubmenu(fileMenu, "Examples");
-    for (const char* list : {"Live", "Offline"}) {
-        ImGuiWindow* rows = sweepSubmenu(examples, list);
-        const auto seen = rig.sweep(rows);
-        INFO(list);
-        CHECK(seen.size() > 3);
-        // The submenu is still the open one; go back to the Examples list for the next.
-        rig.move(ImVec2(examples->Pos.x + 24.0f, examples->Pos.y + 4.0f));
-        for (int i = 0; i < 5; ++i) {
-            rig.frame();
-        }
-        examples = rig.topPopup() == rows ? examples : rig.topPopup();
-    }
-    ImGuiWindow* fileAgain = fileMenu;
-    ImGuiWindow* scenes = sweepSubmenu(fileAgain, "Test Scenes");
-    CHECK(rig.sweep(scenes).size() > 3);
+    const std::string words = rig.wordsDrawn();
+    INFO(words);
+    CHECK(words.find("Open") != std::string::npos);
+    CHECK(words.find("xample") == std::string::npos);
+    CHECK(words.find("Test Scenes") == std::string::npos);
+    CHECK(rig.sweep(fileMenu).size() > 3);
     CHECK(rig.conflicts == 0);
 }
