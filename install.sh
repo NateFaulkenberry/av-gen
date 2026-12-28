@@ -347,11 +347,13 @@ machine() {
     elif [ "$gen" = 2 ] && ! printf '%s' "$chip" | /usr/bin/grep -qE 'Pro|Max|Ultra'; then row 2 Chip "$chip" "works; M2 Pro, M3 Pro or newer recommended"
     else row 0 Chip "$chip"; fi
     if [ "$mem" -lt 16 ]; then row 1 Memory "$mem GB" "needs 16 GB"; elif [ "$mem" -lt 32 ]; then row 2 Memory "$mem GB" "works; 32 GB recommended"; else row 0 Memory "$mem GB"; fi
-    if [ "${gpu:-0}" -lt 10 ]; then row 1 "GPU cores" "${gpu:-unknown}" "needs 10"; elif [ "$gpu" -lt 16 ]; then row 2 "GPU cores" "$gpu" "works; 16 or more recommended"; else row 0 "GPU cores" "$gpu"; fi
+    if [ -z "$gpu" ]; then row 2 "GPU cores" "unknown" "could not be read; 10 or more needed"
+    elif [ "$gpu" -lt 10 ]; then row 1 "GPU cores" "$gpu" "needs 10"; elif [ "$gpu" -lt 16 ]; then row 2 "GPU cores" "$gpu" "works; 16 or more recommended"; else row 0 "GPU cores" "$gpu"; fi
     if [ "$cpu" -lt 8 ]; then row 1 "CPU cores" "$cpu" "needs 8"; elif [ "$cpu" -lt 10 ]; then row 2 "CPU cores" "$cpu" "works; 10 or more recommended"; else row 0 "CPU cores" "$cpu"; fi
     if [ "$size" -lt 480 ]; then row 1 Disk "$size GB" "needs 512 GB"; elif [ "$size" -lt 950 ]; then row 2 Disk "$size GB" "works; 1 TB recommended"; else row 0 Disk "$size GB"; fi
     if [ "$free" -lt $NEED_FREE_GB ]; then row 1 "Free space" "$free GB" "needs about $NEED_FREE_GB GB for AV Gen and the free 3D apps"; else row 0 "Free space" "$free GB"; fi
-    if [ "${px:-0}" -lt 1080 ]; then row 1 Display "${px:-unknown} lines" "needs 1080p"; elif [ "$px" -lt 1440 ]; then row 2 Display "${px} lines" "works; 1440p recommended"; else row 0 Display "${px} lines"; fi
+    if [ -z "$px" ]; then row 2 Display "unknown" "could not be read; 1080p or more needed"
+    elif [ "$px" -lt 1080 ]; then row 1 Display "${px} lines" "needs 1080p"; elif [ "$px" -lt 1440 ]; then row 2 Display "${px} lines" "works; 1440p recommended"; else row 0 Display "${px} lines"; fi
     if pmset -g batt 2>/dev/null | /usr/bin/grep -q "'Battery Power'"; then warn "You are on battery. Plug in before the build."; fi
     if ! id -Gn | tr ' ' '\n' | /usr/bin/grep -qx admin; then
         warn "This account is not an administrator. Homebrew and Apple's tools need one; ask whoever manages this Mac."
