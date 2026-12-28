@@ -979,8 +979,7 @@ guide() {
     say "  Tempo: open your project in Logic, choose File > Project Settings > Synchronization > MIDI. In"
     say "  an empty row under Destination pick ${B}Logic Pro Virtual Out${R}, tick ${B}Clock${R}, leave the delay at 0."
     say "  Notes: add an External MIDI track and choose Logic Pro Virtual Out as its MIDI destination."
-    say "  In AV Gen: under MIDI input pick Logic Pro Virtual Out. For the tempo, open the Advanced"
-    say "  workspace, then Modulation > Control, and set ${B}tempo source${R} to MIDI clock."
+    say "  In AV Gen: under MIDI input pick Logic Pro Virtual Out."
     say "• ${B}Any knob to any control:${R} View > MIDI, choose a destination, press Learn, move the knob, Assign."
     page
     out ""
