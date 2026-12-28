@@ -79,6 +79,20 @@ void trailOf(const Present& body, float speed, float length, std::vector<Press>&
 
 float plantGive(float height) { return 0.95f / (1.0f + std::pow(std::max(height, 0.0f) / 1.4f, 2.2f)); }
 
+float plantParts(float halfWidth) { return glm::smoothstep(0.5f, 1.0f, halfWidth); }
+
+glm::vec3 leanOf(const glm::vec2& push, float up, float height, float givesWay) {
+    const float hard = glm::length(push);
+    if (hard <= 0.0f) {
+        return glm::vec3(0.0f);
+    }
+    constexpr float kOver = 1.35f; // radians
+    const float h = glm::clamp(up / std::max(height, 1e-4f), 0.0f, 1.0f);
+    const float angle = kOver * std::min(hard, 1.0f) * givesWay * plantGive(height) * std::pow(h, 0.4f);
+    const glm::vec2 out = push / hard * (std::sin(angle) * h * height);
+    return {out.x, (std::cos(angle) - 1.0f) * h * height, out.y};
+}
+
 glm::vec2 pushAt(std::span<const Press> presses, const glm::vec2& at) {
     glm::vec4 most(0.0f); // towards +x, -x, +z, -z
     for (const Press& p : presses) {

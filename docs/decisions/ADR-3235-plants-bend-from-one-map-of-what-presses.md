@@ -14,7 +14,7 @@ processor and built up from frame to frame, so a scrub did not show what a play 
   from where each is going. Nothing is accumulated, so a play, a scrub and a range render press alike.
 - **One map holds it.** 1024 texels over 160 m round the camera, half float, two layers: this frame's and the last one's,
   for motion vectors. Each texel keeps the largest push in each of four directions, so the order bodies are drawn in
-  cannot matter. A copy in a field reads it at its root and leans as one; a model reads it at each vertex, so a wide bush parts where a body goes through.
+  cannot matter. A narrow plant reads it at its root and leans as one; a wide one reads it at each vertex, so a bush parts where a body goes through (ADR-3259).
 - **Both layers are drawn afresh each frame about one centre**, the camera's, held to whole texels. So a camera that moves
   or cuts changes neither where plants lean nor how fast they seem to. The push fades out from 58 m to 72 m.
 - **Every plant answers**, imported or not, alone, inside another model's file or scattered. Its root and height come from

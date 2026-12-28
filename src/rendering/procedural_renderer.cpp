@@ -3214,6 +3214,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         wind::MotionResponse windResponse;
         float windBaseY = 0.0f;
         float windExtent = 1.0f;
+        float halfWide = 0.0f; // from the copy's own origin, which is its root
         const float givesWay = object.pressGive * object.motion.givesWay;
         const bool leans = plantsLean_ && givesWay > 0.0f && scene.presses.any(); // ADR-3235
         if (windActive || leans) {
@@ -3233,9 +3234,10 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                 const glm::vec3 c((corner & 1) != 0 ? frameMax.x : frameMin.x,
                                   (corner & 2) != 0 ? frameMax.y : frameMin.y,
                                   (corner & 4) != 0 ? frameMax.z : frameMin.z);
-                const float y = (srcMatrix * glm::vec4(c, 1.0f)).y;
-                lo = std::min(lo, y);
-                hi = std::max(hi, y);
+                const glm::vec4 at = srcMatrix * glm::vec4(c, 1.0f);
+                lo = std::min(lo, at.y);
+                hi = std::max(hi, at.y);
+                halfWide = std::max({halfWide, std::abs(at.x), std::abs(at.z)});
             }
             windBaseY = lo;
             windExtent = std::max(hi - lo, 1e-4f);
@@ -3846,6 +3848,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         }
         if (leans) {
             obj.press = glm::vec4(givesWay, windBaseY, windExtent, 0.0f);
+            obj.pressRoot = glm::vec4(0.0f, 0.0f, halfWide, 0.0f);
         }
         obj.press.w = object.unmarked ? 1.0f : 0.0f; // ADR-3247
         obj.optics = packOptics(m); // ADR-1143

@@ -601,6 +601,8 @@ struct Entity {
         float give = 0.0f;      // 0 does not lean; 1 leans as far as a plant of its height does
         float rootAbove = 0.0f; // metres from the entity's origin up to the root, in the world
         float height = 1.0f;    // metres
+        glm::vec2 rootAside{0.0f}; // metres from the entity's origin to the root, x and z
+        float halfWidth = 0.0f; // metres: a narrow plant leans as one (contact::plantParts)
         [[nodiscard]] bool operator==(const Press&) const = default;
     };
     Press press;

@@ -173,3 +173,31 @@ TEST_CASE("presses fade before the map's edge, and a camera cut moves no plant",
         CHECK(now[i].amount == before[i].amount);
     }
 }
+
+// ADR-3259.
+TEST_CASE("a blade that lies across the middle of a press is not pulled into a sheet", "[contact][press][adr3235][adr3259]") {
+    const contact::Press body{{0.0f, 0.0f}, {0.0f, 0.0f}, 0.5f, 1.0f};
+    // Where the edges of a blade go: `half` metres to each side of a root at `root`, `up` metres above the ground.
+    const auto across = [&](const glm::vec2& root, float half, float up, float height, float halfWidth) {
+        glm::vec3 end[2];
+        for (int i = 0; i < 2; ++i) {
+            const glm::vec2 at = root + glm::vec2(i == 0 ? -half : half, 0.0f);
+            const glm::vec2 read = glm::mix(root, at, contact::plantParts(halfWidth));
+            end[i] = glm::vec3(at.x, up, at.y) + contact::leanOf(contact::pushAt({&body, 1}, read), up, height);
+        }
+        return end[1] - end[0];
+    };
+    for (const float root : {-0.2f, -0.08f, 0.0f, 0.05f, 0.12f, 0.3f}) {
+        for (const float half : {0.03f, 0.1f, 0.2f}) {
+            for (const float up : {0.1f, 0.25f, 0.4f}) {
+                INFO("root " << root << " half " << half << " up " << up);
+                CHECK(glm::length(across({root, 0.0f}, half, up, 0.4f, 0.3f)) < 1.05f * 2.0f * half);
+            }
+        }
+    }
+    // A wide bush still parts where the body goes through: each side goes its own way.
+    const glm::vec3 parted = across({0.0f, 0.0f}, 0.3f, 0.6f, 0.8f, 1.2f);
+    CHECK(parted.x > 0.6f + 0.3f);
+    // And a narrow one next to the body still goes away from it.
+    CHECK(contact::leanOf(contact::pushAt({&body, 1}, {0.2f, 0.0f}), 0.4f, 0.4f).x > 0.2f);
+}

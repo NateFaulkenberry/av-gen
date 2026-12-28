@@ -750,6 +750,12 @@ TEST_CASE("imported plants lean from their own roots, alone, in another file or 
         const auto e = std::find_if(scene.entities.begin(), scene.entities.end(), [&](const auto& x) { return x.name == name; });
         INFO(name);
         CHECK(e->transform.matrix()[3].y + press.rootAbove == Catch::Approx(name.find("Fern") != std::string::npos ? 0.0f : -0.1f).margin(0.02));
+        const auto [lo, hi] = scene.meshBounds(e->mesh); // it is asked for where it stands, not at its file's origin (ADR-3259)
+        const glm::vec3 a = e->transform.matrix() * glm::vec4(lo, 1.0f);
+        const glm::vec3 b = e->transform.matrix() * glm::vec4(hi, 1.0f);
+        CHECK(e->transform.matrix()[3].x + press.rootAside.x == Catch::Approx(0.5f * (a.x + b.x)).margin(0.02));
+        CHECK(e->transform.matrix()[3].z + press.rootAside.y == Catch::Approx(0.5f * (a.z + b.z)).margin(0.02));
+        CHECK(press.halfWidth == Catch::Approx(0.5f * std::max(std::abs(b.x - a.x), std::abs(b.z - a.z))).margin(0.02));
         CHECK(press.height == Catch::Approx(name.find("Fern") != std::string::npos ? 0.7f : 0.486f).margin(0.02));
     }
     REQUIRE(scene.procedurals.size() == 1);

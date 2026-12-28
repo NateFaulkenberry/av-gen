@@ -689,7 +689,10 @@ void Composition::refreshContacts() {
             const auto leans = [&](const Box& box, const std::vector<std::size_t>& meshes) {
                 for (const std::size_t e : meshes) {
                     Entity& entity = scene_.entities[e];
-                    entity.press = {1.0f, box.lo.y - entity.transform.matrix()[3].y, std::max(box.size().y, 1e-3f)};
+                    const glm::vec3 from = entity.transform.matrix()[3];
+                    const glm::vec3 middle = 0.5f * (box.lo + box.hi);
+                    entity.press = {.give = 1.0f, .rootAbove = box.lo.y - from.y, .height = std::max(box.size().y, 1e-3f),
+                                    .rootAside = {middle.x - from.x, middle.z - from.z}, .halfWidth = 0.5f * std::max(box.size().x, box.size().z)};
                     entity.unmarked = true;
                 }
             };
