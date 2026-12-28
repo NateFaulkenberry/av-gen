@@ -1078,6 +1078,14 @@ float depthIn(const StageBox& box, const glm::vec3& p) {
 
 } // namespace
 
+glm::vec3 StageBox::gone(double t) const {
+    if (givesTo <= givesFrom) {
+        return glm::vec3(0.0f);
+    }
+    const double left = 1.0 - std::clamp((t - givesFrom) / (givesTo - givesFrom), 0.0, 1.0);
+    return gives * static_cast<float>(1.0 - std::pow(left, 5.0)); // as `given` in acting.py
+}
+
 Result<PalmMeeting> measurePalm(const Palm& hand, const StageBox& box, double from, double to) {
     auto a = posed(hand);
     if (!a) {
@@ -1087,8 +1095,13 @@ Result<PalmMeeting> measurePalm(const Palm& hand, const StageBox& box, double fr
     out.height = contact::plannedHeight(a->loaded->rig().skeleton) * hand.scale;
     const HandSkin wall = skinOf(box);
     glm::vec3 first(0.0f);
+    const glm::vec3 before = box.gone(from);
     for (const double t : momentsBetween(from, to, hand.made->fps)) {
-        const HandSkin skin = a->skin(t);
+        HandSkin skin = a->skin(t);
+        const glm::vec3 gone = box.gone(t);
+        for (glm::vec3& p : skin.points) { // seen from the thing, which may be on its way
+            p -= gone;
+        }
         const Touch one = against(skin, wall);
         float inside = 0.0f;
         for (const glm::vec3& p : skin.points) {
@@ -1098,10 +1111,10 @@ Result<PalmMeeting> measurePalm(const Palm& hand, const StageBox& box, double fr
         const glm::vec3 at(joint[3]);
         if (t == from) {
             first = at;
-            out.first = glm::vec3(glm::inverse(joint) * glm::vec4(one.a, 1.0f));
-            out.second = one.b;
+            out.first = glm::vec3(glm::inverse(joint) * glm::vec4(one.a + gone, 1.0f));
+            out.second = one.b + gone;
         }
-        out.moments.push_back({t, inside > 0.0f ? 0.0f : one.apart, inside, glm::length(at - first)});
+        out.moments.push_back({t, inside > 0.0f ? 0.0f : one.apart, inside, glm::length(at - first - (gone - before))});
     }
     return out;
 }
@@ -1113,8 +1126,9 @@ Result<PalmMeeting::Moment> measureThrough(const Palm& body, const StageBox& box
     }
     PalmMeeting::Moment out;
     for (const double t : momentsBetween(0.0, body.made->seconds, 0.5 * body.made->fps)) {
+        const glm::vec3 gone = box.gone(t);
         for (const glm::vec3& p : a->skin(t).points) {
-            if (const float d = depthIn(box, p); d > out.inside) {
+            if (const float d = depthIn(box, p - gone); d > out.inside) {
                 out.inside = d;
                 out.at = t;
             }

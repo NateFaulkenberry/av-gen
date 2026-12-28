@@ -213,6 +213,13 @@ TEST_CASE("the other side of a touch can be a thing", "[ai][performance][adr3287
     bad("things.wall", [](json&, json& t) { t["wall"].erase("size"); });
     bad("things.wall.size", [](json&, json& t) { t["wall"]["size"] = {1, 0, 1}; });
     bad("things.wall", [](json&, json& t) { t["wall"]["file"] = "x"; });
+    json caught = things;
+    caught["wall"]["gives"] = json::parse(R"({"from": 1, "to": 1.3, "by": [0, -0.1, 0.1]})");
+    const auto gives = ai::checkStage(place, meets, caught, cast, 3.0);
+    CHECK(gives.problems.empty());
+    CHECK(gives.things.at("wall").at("gives") == json::parse(R"({"from": 1.0, "to": 1.3, "by": [0.0, -0.1, 0.1]})"));
+    bad("things.wall.gives", [](json&, json& t) { t["wall"]["gives"] = json::parse(R"({"from": 1, "to": 1.05, "by": [0, 0, 0.1]})"); });
+    bad("things.wall.gives", [](json&, json& t) { t["wall"]["gives"] = json::parse(R"({"from": 1, "to": 1.3})"); });
     bad("meets.rest.hands", [](json& m, json&) { m["rest"]["hands"] = {"wall", "one.L"}; });
     bad("meets.rest.hands", [](json& m, json&) { m["rest"]["hands"] = {"one.L", "door"}; });
 }

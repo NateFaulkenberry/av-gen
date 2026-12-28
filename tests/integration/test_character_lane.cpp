@@ -498,6 +498,18 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         CHECK(m.at("apartMm").get<double>() < 5.0);
         CHECK(m.at("insideMm").get<double>() < 5.0);
     }
+    // What it catches goes on with the hand, and the hand stays on it (ADR-3257): most of the way in the first frames, and no stop at the touch.
+    json catching = leaning();
+    catching["name"] = "caught";
+    catching["things"]["wall"]["gives"] = json::parse(R"({"from": 0.8, "to": 1.1, "by": [0, -0.06, -0.1]})");
+    const json caught = call("performance.build", catching);
+    const json& on = (caught.contains("takes") ? caught.at("takes")[0] : caught).at("check").at("measured").at("meets")[0];
+    INFO(on.dump(1));
+    CHECK(on.at("movedMm").get<double>() < 8.0); // on the thing
+    for (const json& m : on.at("moments")) {
+        CHECK(m.at("apartMm").get<double>() < 8.0);
+        CHECK(m.at("insideMm").get<double>() < 8.0);
+    }
     // Two arms go alike between two poses they share, and neither does what an arm cannot (ADR-3291).
     const json turned = call("performance.build", turnedOver());
     INFO(turned.at("check").dump(1));

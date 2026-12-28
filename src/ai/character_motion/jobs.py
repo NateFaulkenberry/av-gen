@@ -315,11 +315,11 @@ def within(points, V, T):
     return out
 
 
-def box(t):
-    """A thing of the stage as Blender has it: (points, faces that look out)."""
+def box(t, at_second=0.0):
+    """A thing of the stage as Blender has it at a second: (points, faces that look out)."""
     x, y, z = (0.5 * v for v in t["size"])
     turn = Matrix.Rotation(math.radians(t["heading"]), 4, "Z")
-    at = Vector((t["at"][0], -t["at"][1], t["up"] + y))
+    at = Vector((t["at"][0], -t["at"][1], t["up"] + y)) + acting.given(t, at_second)
     V = [at + turn @ Vector((i * x, j * z, k * y)) for k in (-1, 1) for j in (-1, 1) for i in (-1, 1)]
     return V, [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
 
@@ -335,7 +335,7 @@ def palm_gap(chars, m, things):
         bpy.context.scene.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
         dg.update()
-        hands = [hand_skin(chars[who], s, dg) if s else box(things[who]) for who, s in m["hands"]]
+        hands = [hand_skin(chars[who], s, dg) if s else box(things[who], (f - 1) / FPS) for who, s in m["hands"]]
         if any(not V or not F for V, F in hands):
             raise ValueError("a hand that should meet another has no skin of its own")
         gap, deep = 1e9, 0.0
@@ -364,6 +364,7 @@ def take(helpers, a):
     for c in cast:
         char = chars[c["character"]]
         acting.place(char, c["at"], c["heading"], c["scale"])
+        char.things = a.get("things") or {}
         char.meets, char.others = meets, {n: o for n, o in chars.items() if o is not char}
     done = {}
 
@@ -594,6 +595,10 @@ def look(helpers, a):
             mesh.from_pydata(V, [], F)
             meshes.append(bpy.data.objects.new(name, mesh))
             bpy.context.scene.collection.objects.link(meshes[-1])
+            if t.get("gives"):  # it goes on with the hands that catch it
+                for f in range(1 + int(t["gives"]["from"] * FPS), 3 + int(t["gives"]["to"] * FPS)):
+                    meshes[-1].location = acting.given(t, (f - 1) / FPS)
+                    meshes[-1].keyframe_insert("location", frame=f)
 
     def bounds(frames):
         each = [pictures.bounds(arm, frames, m) for arm, m, _ in on]

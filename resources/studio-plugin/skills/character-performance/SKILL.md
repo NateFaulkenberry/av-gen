@@ -177,6 +177,9 @@ A thing it picks up is two meetings, on a thing where it lies and on one where i
 To drop or throw it, leave out the second meeting and give `"release": {"<node>": {"at": 2.4}}`, the second of the take at which the hand lets go; with `"to": [x, y, z]` it is thrown there
 (the scene-authoring skill has the rest). Act it: a throw winds back, the whole body turns into it, the hand opens while it is fastest, and the arm follows through. A dropped thing leaves an opening
 hand, and the eyes go down after it.
+A catch has to give with the weight, use the free hand, and the eyes follow the thing in: `look` at points along its flight from the top of it, reach up a little to meet it, and give the thing
+`"gives": {"from": 2.6, "to": 2.85, "by": [x, y, z]}` (from the touch, along the way it came: 0.12 to 0.18 m in 0.2 to 0.3 s). It goes on by that much, fast at first and slowing to a stop, and every
+hand that meets it goes along. The second hand has its own meeting on it, 0.05 to 0.1 s later. Dip knees and trunk about 0.2 s after the touch and come up again; close the fingers over a few frames.
 
 Acting for two: one leads and the other answers, 0.2 to 0.5 s later; never both on the same second except where they touch. **Whoever is acted on looks first**: at the
 hand that comes, then at the face. Eyes meet before a touch and after it. The touch moves both, the lighter one more. While one acts, the other listens: small

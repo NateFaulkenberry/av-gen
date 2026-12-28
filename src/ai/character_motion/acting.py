@@ -260,12 +260,20 @@ def gone(char, i):
     return Matrix.Translation((x, y, 0)) @ Matrix.Rotation(math.radians(yaw), 4, "Z")
 
 
+def given(thing, t):
+    """How far a thing that is caught has gone on with the hands by second `t`, on the stage: fast at first, slowing to a stop. As StageBox::gone."""
+    g = (thing or {}).get("gives")
+    if not g:
+        return Vector((0, 0, 0))
+    return on_stage(g["by"]) * (1 - (1 - min(max((t - g["from"]) / (g["to"] - g["from"]), 0.0), 1.0)) ** 5)
+
+
 def meet(char, s, m, t, back=0.0):
     """This hand's palm at the point the meeting has at second `t`: every hand in it is given the same point, and the palm's own thickness is taken off,
     so palms meet rather than wrists. A thing it lies on does not give way: then the hand alone is moved. `back` pulls the hand away from it (arm lengths)."""
     inv = char.stage.inverted()
     u = min(max((t - m["from"]) / (m["to"] - m["from"]), 0.0), 1.0)
-    p = inv @ (on_stage(m["point"]) + on_stage(m.get("push", (0, 0, 0))) * u)
+    p = inv @ (on_stage(m["point"]) + on_stage(m.get("push", (0, 0, 0))) * u + given(char.things.get(m["hands"][1][0]), t))
     first = [char.name, s] == m["hands"][0]
     n = (inv.to_3x3() @ (on_stage(m["normal"]) * (1 if first else -1))).normalized()
     f = (inv.to_3x3() @ on_stage(m.get("fingers", (0, 1, 0)))).normalized()

@@ -742,8 +742,15 @@ std::vector<ArmJoints> armsOf(const Character& who) {
 
 StageBox boxOf(const json& t) {
     const auto n = [](const json& v) { return static_cast<float>(numberIn(v, -1.0e5, 1.0e5)); };
-    return {.at = {n(t.at("at").at(0)), n(t.at("at").at(1))}, .size = {n(t.at("size").at(0)), n(t.at("size").at(1)), n(t.at("size").at(2))}, .up = n(t.at("up")),
-            .turn = n(t.at("heading"))};
+    StageBox box{.at = {n(t.at("at").at(0)), n(t.at("at").at(1))}, .size = {n(t.at("size").at(0)), n(t.at("size").at(1)), n(t.at("size").at(2))}, .up = n(t.at("up")),
+                 .turn = n(t.at("heading"))};
+    if (t.contains("gives")) {
+        const json& g = t.at("gives");
+        box.gives = {n(g.at("by").at(0)), n(g.at("by").at(1)), n(g.at("by").at(2))};
+        box.givesFrom = numberIn(g.at("from"), 0.0, kPerformanceMaxSeconds);
+        box.givesTo = numberIn(g.at("to"), 0.0, kPerformanceMaxSeconds);
+    }
+    return box;
 }
 
 struct Measured {
@@ -1544,7 +1551,7 @@ std::vector<Tool> characterToolDefinitions() {
                                               {"cast", json{{"type", "object"}, {"description", "Instead of character and performance: {\"<character>\": performance, ...} for 2 to 4 characters on one clock"}}},
                                               {"place", json{{"type", "object"}, {"description", "With cast: where each stands. {\"<character>\": {\"at\": [x, z], \"heading\": 90, \"scale\": 1}}, metres and degrees as in performance.actor (0 looks along +Z, 90 along +X)"}}},
                                               {"meets", json{{"type", "object"}, {"description", "With cast: {\"clap\": {\"from\": 2.3, \"to\": 2.43, \"hands\": [\"one.R\", \"two.L\"], \"point\": [x, y, z], \"normal\": [x, y, z]}}. The second may be one of `things`: [\"one.R\", \"wall\"]"}}},
-                                              {"things", json{{"type", "object"}, {"description", "With cast (then one character is enough): boxes hands can rest on. {\"wall\": {\"at\": [x, z], \"size\": [wide, high, deep], \"up\": 0, \"heading\": 0}}"}}}},
+                                              {"things", json{{"type", "object"}, {"description", "With cast (then one character is enough): boxes hands can rest on. {\"wall\": {\"at\": [x, z], \"size\": [wide, high, deep], \"up\": 0, \"heading\": 0}}. One that is caught also has \"gives\": {\"from\": 2.6, \"to\": 2.9, \"by\": [x, y, z]}: it goes on by that much, slowing to a stop, and the hands go with it"}}}},
                                              {"name"})},
         {"performance.look", schema::object({{"character", who}, {"name", what}, {"take", take},
                                              {"kind", schema::string("What to draw (default poses)", {"poses", "motion", "outline", "sequence", "film"})},
