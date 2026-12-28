@@ -109,7 +109,7 @@ what the clean surface looks like, what has happened to it, then height last.
   and change the height instead. A note that says steep usually means the fine detail is too deep.
 - **Nothing important finer than a pixel.** In a 1080-line picture a pixel covers about 0.7 mm for each metre of distance.
   Strong detail below two of those (7 mm at 5 m) sparkles in motion. Keep the finest lines and grain faint, and raise the
-  roughness where they are dense.
+  roughness where they are dense. The bright rims of polished metal are the usual culprit: make them rougher or wider.
 - **Low stretch on curved models.** Lay the tile along the surface: round a cylinder, unroll it, with a whole number of
   tiles round it so the ends meet. `avgen_tile_uv(obj, metres)` maps from the nearest side: right for boxes, walls and
   floors, stretched on round forms. `avgen_tile_uv(obj, metres, project=False)` measures your own UVs; aim for `worst`
