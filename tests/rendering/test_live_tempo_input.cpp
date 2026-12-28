@@ -153,6 +153,16 @@ TEST_CASE("live tempo: the row's tempo and Tap cannot act while a MIDI clock dri
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
     s.click(rects.tap);
     CHECK_FALSE(s.engine.tempoOverride().available);
+    // Dragging the tempo does nothing either.
+    s.hover(rects.tempo);
+    s.frame([](ImGuiIO& io) { io.AddMouseButtonEvent(0, true); });
+    for (int i = 1; i <= 6; ++i) {
+        const float x = (rects.tempo.minX + rects.tempo.maxX) * 0.5f + static_cast<float>(i) * 10.0f;
+        const float y = (rects.tempo.minY + rects.tempo.maxY) * 0.5f;
+        s.frame([&](ImGuiIO& io) { io.AddMousePosEvent(x, y); });
+    }
+    s.frame([](ImGuiIO& io) { io.AddMouseButtonEvent(0, false); });
+    CHECK_FALSE(s.engine.tempoOverride().available);
 }
 
 TEST_CASE("live tempo: the transport bar's beat button says Beat 1 now while live", "[ui][live-tempo][adr3359]") {
