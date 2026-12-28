@@ -1589,3 +1589,4 @@ confirm the citation you are about to change is your own.
 | [3364](ADR-3364-the-display-says-when-a-picture-was-shown.md) | The display's own times say whether the pictures of a show were up for equal times; Perform, the profile and the assistant are told. |
 | [3358](ADR-3358-a-dry-run-shares-the-loaded-models.md) | A dry run of a scene edit uses the models the open project has loaded instead of reading and decoding them again. | Accepted |
 | [3345](ADR-3345-custom-shaders-on-a-models-surface.md) | Accepted for version 1, step 1 built: a shader layer of the stage `surface` returns a model's surface values and the engine keeps the lighting; one pipeline set for each, inputs as parameters, no movement in version 1. |
+| [3370](ADR-3370-midi-sources-are-compared-not-only-announced.md) | MIDI sources are compared with the open inputs about once a second, not only announced by a notification. |
