@@ -304,6 +304,7 @@ app::JournalOutcome outcomeFrom(std::string iterationId, IterationStatus status,
 // ---- the log -----------------------------------------------------------------------------------------------------
 
 void IterationLog::reset(app::JournalState journal, std::string runToken, std::set<std::string> foreign) {
+    ++revision_;
     iterations_.clear();
     messages_ = std::move(journal.messages);
     expected_.clear();
@@ -339,10 +340,12 @@ bool IterationLog::addDecision(const app::JournalDecision& decision) {
         for (app::JournalDecision& d : it.decisions) {
             if (d.id == decision.id) {
                 d = decision;
+                ++revision_;
                 return true;
             }
         }
         it.decisions.push_back(decision);
+        ++revision_;
         return true;
     }
     return false;
@@ -473,6 +476,9 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
             messages_.push_back(std::move(m));
         }
     }
+    if (!records.empty()) {
+        ++revision_;
+    }
     return records;
 }
 
@@ -522,6 +528,7 @@ std::string IterationLog::messageId(std::string_view iteration, const std::strin
     const auto [at, fresh] = it->said.ids.try_emplace(deliveredId);
     if (fresh) {
         at->second = personMessageId(it->id, ++it->said.persons);
+        ++revision_;
     }
     return at->second;
 }
@@ -673,11 +680,18 @@ std::string currentStep(const ai::AgentTask& task) {
 std::map<std::string, std::string> agentModelsOf(const ai::ControlPlane* plane) {
     std::map<std::string, std::string> out;
     if (plane != nullptr) {
-        for (const ai::AgentRole& r : plane->agentRolesNow()) {
-            out[r.name] = r.model;
-        }
+        return plane->agentModelsNow();
     }
     return out;
+}
+
+std::int64_t liveSecond(const IterationLog& log) {
+    for (const Iteration& it : log.iterations()) {
+        if (it.task != nullptr && !it.task->finished()) {
+            return static_cast<std::int64_t>(it.task->elapsedSeconds());
+        }
+    }
+    return -1;
 }
 
 std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane) {
@@ -1176,6 +1190,9 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
 void CreateModel::append(const nlohmann::json& record) { write({record}, journalFile_, journalWritable_); }
 
 void CreateModel::write(const std::vector<nlohmann::json>& records, const std::filesystem::path& file, bool writable) {
+    if (!records.empty()) {
+        ++journalWrites_;
+    }
     if (records.empty() || file.empty() || !writable) {
         return; // no folder, or read-only: the rail is kept in memory only (journalNote says so)
     }
@@ -1379,9 +1396,13 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
         }
         // Messages it had not read when it ended or paused are held again, before any typed since; their notes are open again.
         std::vector<std::string> back;
-        for (auto& [id, text] : log_.takeReturned()) {
-            record(notes_.reopenSentWithMessage(id));
-            back.push_back(std::move(text));
+        // (A message is returned by a change to its task, so nothing is looked for between changes.)
+        if (const std::uint64_t changes = ai::AgentTask::changes(); changes != returnedSeen_) {
+            returnedSeen_ = changes;
+            for (auto& [id, text] : log_.takeReturned()) {
+                record(notes_.reopenSentWithMessage(id));
+                back.push_back(std::move(text));
+            }
         }
         waiting_.insert(waiting_.begin(), std::make_move_iterator(back.begin()), std::make_move_iterator(back.end()));
         // What is held goes as soon as it can: into the running request, or as the next one.
@@ -1406,7 +1427,20 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
             ++p;
         }
     }
-    settleNotes();
+    const std::array<std::uint64_t, 3> now3{log_.revision(), notes_.revision(), ai::AgentTask::changes()};
+    if (now3 != settledFor_) {
+        settledFor_ = now3; // taken before, so what settling writes is seen next frame
+        settleNotes();
+    }
+    // The agents as the shell shows them: made again when a task or the log changed, and once a second while one runs.
+    const std::array<std::uint64_t, 3> projectionNow{log_.revision(), ai::AgentTask::changes(), resets_};
+    const std::int64_t second = liveSecond(log_);
+    if (projectionNow == projectedFor_ && second == projectedSecond_ && projections_ > 0) {
+        return;
+    }
+    projectedFor_ = projectionNow;
+    projectedSecond_ = second;
+    ++projections_;
     LiveAgents live;
     if (plane != nullptr) {
         if (const Iteration* n = log_.newest(); n != nullptr && n->task && !n->task->finished()) {

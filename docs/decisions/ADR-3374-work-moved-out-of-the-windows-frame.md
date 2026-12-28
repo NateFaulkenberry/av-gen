@@ -33,3 +33,45 @@ hashed to know it again.
 
 `tests/unit/test_mip_prep.cpp`: the encode at every boundary, the worker chains against `mipChainRgba8`, dropping a prep
 while it works. `tests/rendering/test_texture_prep_gpu.cpp`: the longest call and the same picture (GPU).
+
+## Create's own frames
+
+### Context
+
+The same samples: with a long conversation the Create window's own drawing filled half of a frame's time. Every frame it
+made the whole thread again (a deep copy of each iteration), the header, every result group (with a `stat` of each preview
+file, and a walk of the references folder each second), the store's agent lines (which walked the painting libraries to
+ask which applications can run), and laid out every result card; and each time on screen was parsed with `timegm`, which
+looks the time zone up.
+
+### Decision
+
+- **Made again when something changed**, told by counters: `IterationLog::revision`, `AgentTask::changes`,
+  `NotesModel::revision`, the outputs' and the journal writes' counts. A running task's durations move once a second, and
+  result groups are looked at again each minute ("Today").
+- **No file is looked at in a frame.** `DiskWatch` looks at a preview when it first comes up, and after that on a thread
+  of its own about once a second; its revision moves when a file went or a picture came.
+- A result card out of sight takes its room and reads and formats nothing.
+- Times are counted with `std::chrono` calendar types, not `timegm`.
+
+### Numbers
+
+`[.create-bench]`, mean milliseconds in the workspace per frame, one machine, before and after:
+
+| iterations (results) | before | after |
+|---|---|---|
+| 10 (60) | 0.92 | 0.06 |
+| 50 (300) | 4.7 | 0.10 |
+| 100 (600) | 14.4 | 0.14 |
+| 200 (1200) | 28.3 | 0.26 |
+
+What is left grows slowly with the length (walking the lists). Details, when open, still copies the selected iteration's
+steps each frame.
+
+### Tests
+
+`tests/rendering/test_ui_create_frame_cost.cpp`: over frames in which nothing changed none of the counts of work moves; a
+preview deleted on disk and a new output still show.
+
+The conversation, while it is followed, is scrolled to the end of what was laid out this frame (not to the row below the
+list, which a row taller than its estimate reaches past, leaving the thread a few points short).
