@@ -4,7 +4,7 @@
 #   bash install.sh              the guided installation
 #   bash install.sh --rehearse   walk through every screen as if nothing were installed; changes nothing
 #   bash install.sh check        check an installation
-#   bash install.sh update       fetch the newest version and rebuild if there is one
+#   bash install.sh update       fetch the newest version if there is one
 #   bash install.sh guide        first scene, audio and MIDI, playing live, tips
 #   bash install.sh uninstall    choose what to remove; folders go to the Trash
 #   bash install.sh --agent      for Claude Code: asks one question at a time (docs/install.md)
@@ -16,18 +16,23 @@ set -u
 export LC_CTYPE=en_US.UTF-8
 
 REPO_URL="https://github.com/NateFaulkenberry/av-gen.git"
+ISSUES_URL="https://github.com/NateFaulkenberry/av-gen/issues"
+RELEASE_URL="${AVGEN_RELEASE_URL:-https://github.com/NateFaulkenberry/av-gen/releases/download/preview}" # ci.yml puts each passing build here
 RAW_URL="https://raw.githubusercontent.com/NateFaulkenberry/av-gen/main/install.sh"
-BLENDER_MCP_REPO="https://projects.blender.org/lab/blender_mcp.git"
+BLENDER_MCP_REPO="https://projects.blender.org/lab/blender_mcp"
 BLENDER_MCP_COMMIT="ff54e4d"
 HYTHON="/Applications/Houdini/Current/Frameworks/Houdini.framework/Versions/Current/Resources/bin/hython"
+BLACKHOLE="/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver"
 MIN_MACOS=26
 MIN_CLT=26
 MIN_CLAUDE="2.1.318" # src/app/claude_accounts.hpp, kMinimumVersion
 NEED_FREE_GB=25
-STEPS=12
+STEPS=11 # 13 when AV Gen is built here
 
 ST="$HOME/.avgen-install"
 DIR="${AVGEN_DIR:-$HOME/Developer/av-gen}"
+APP="${AVGEN_APP:-$HOME/Applications/AV-Gen}"
+WAY=app # app: the ready-built download | build: the code, built on this Mac
 PROJECTS="$HOME/Documents/AV Gen"
 LAUNCHER="$HOME/.local/bin/avgen"
 MODE=person # person | agent
@@ -274,12 +279,52 @@ job() {
     return 1
 }
 
+# Where the app and this script live, for either way of installing.
+paths() {
+    if [ $WAY = build ]; then BIN="$DIR/build/release/src/avgen" SELF="$DIR/install.sh"; else BIN="$APP/bin/avgen" SELF="$APP/install.sh"; fi
+}
+find_way() { # what is installed here
+    if [ -f "$ST/way" ]; then WAY=$(cat "$ST/way"); elif [ -d "$DIR/.git" ] && [ ! -d "$APP" ]; then WAY=build; fi
+    paths
+}
+
 brew_env() { [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"; return 0; }
 brew_get() { # KIND(formula|cask) TOKEN "Label"
     local flag=""
     [ "$1" = cask ] && flag="--cask "
     job "brew-$2" "$3" "HOMEBREW_NO_ENV_HINTS=1 /opt/homebrew/bin/brew install $flag$2" && record "$2"
 }
+
+has_brew() { [ $REHEARSE = 0 ] && [ -x /opt/homebrew/bin/brew ]; }
+
+# Homebrew's public list gives each app's official download address and its checksum; Homebrew itself is not needed.
+fetch_cask() { # TOKEN: shell lines that leave the checked download at $t/f
+    cat <<EOF
+set -e
+t=\$(mktemp -d)
+trap 'hdiutil detach "\$t/m" >/dev/null 2>&1; rm -rf "\$t"' EXIT
+curl -fsSL --retry 3 https://formulae.brew.sh/api/cask/$1.json -o "\$t/c.json"
+u=\$(plutil -extract url raw -o - "\$t/c.json")
+s=\$(plutil -extract sha256 raw -o - "\$t/c.json")
+curl -fL --retry 3 "\$u" -o "\$t/f"
+[ "\$(shasum -a 256 < "\$t/f" | cut -d' ' -f1)" = "\$s" ] || { echo "The download is damaged: its checksum is wrong."; exit 1; }
+EOF
+}
+get_app() { # TOKEN "App name" "Label": from a disk image into Applications
+    if has_brew; then brew_get cask "$1" "$3"; return; fi
+    if [ $REHEARSE = 1 ]; then pretend "download $2 from its maker, check it, and put it in Applications"; good "$3"; return 0; fi
+    job "get-$1" "$3" "$(fetch_cask "$1")
+mkdir \"\$t/m\"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint \"\$t/m\" \"\$t/f\"
+codesign --verify --strict \"\$t/m/$2.app\"
+ditto \"\$t/m/$2.app\" \"/Applications/$2.app\"" && record "$1"
+}
+get_uv() {
+    have uv || [ -x "$HOME/.local/bin/uv" ] && return 0
+    if has_brew; then brew_get formula uv "uv, which keeps the connector's Python apart from your system"; return; fi
+    job uv "uv, which keeps the connector's Python apart from your system" "curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh" && record uv
+}
+uv_bin() { command -v uv || echo "$HOME/.local/bin/uv"; }
 
 at_least() { # version >= wanted, by numbers
     [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$2" ]
@@ -356,7 +401,7 @@ machine() {
     elif [ "$px" -lt 1080 ]; then row 1 Display "${px} lines" "needs 1080p"; elif [ "$px" -lt 1440 ]; then row 2 Display "${px} lines" "works; 1440p recommended"; else row 0 Display "${px} lines"; fi
     if pmset -g batt 2>/dev/null | /usr/bin/grep -q "'Battery Power'"; then warn "You are on battery. Plug in before the build."; fi
     if ! id -Gn | tr ' ' '\n' | /usr/bin/grep -qx admin; then
-        warn "This account is not an administrator. Homebrew and Apple's tools need one; ask whoever manages this Mac."
+        warn "This account is not an administrator. Some steps need one; ask whoever manages this Mac."
     fi
     [ $REHEARSE = 1 ] || curl -fsI -m 15 https://github.com >/dev/null 2>&1 || stop "github.com cannot be reached. Check the internet connection (or a VPN or firewall) and run this again."
     gap
@@ -369,6 +414,23 @@ machine() {
     else
         good "This Mac can run AV Gen."
     fi
+}
+
+# ---- 3: ready-built or from the code ------------------------------------------------------------------------------------
+
+way_step() {
+    step "How to install AV Gen"
+    say "${B}Ready-built${R} (recommended): downloads the finished app. A few minutes, no other tools."
+    say "${B}Build it yourself${R}: for people who want to change AV Gen's code. It adds Apple's developer"
+    say "tools, Homebrew, git, CMake and Ninja, and the first build can take an hour or more."
+    say "You can start with the first and switch later by running this installer again."
+    gap
+    local d=no
+    find_way
+    [ $WAY = build ] && [ $REHEARSE = 0 ] && d=yes
+    if yes_no build_self "Do you want to build AV Gen from its code?" $d; then WAY=build STEPS=13; else WAY=app; fi
+    [ $REHEARSE = 1 ] || echo $WAY > "$ST/way"
+    paths
 }
 
 # ---- 3: the tools a build needs ---------------------------------------------------------------------------------------
@@ -399,11 +461,10 @@ compiler_ok() {
 
 tools() {
     step "Tools AV Gen is built with (required)"
-    say "You get AV Gen's source code and your Mac turns it into an app. That takes four free tools:"
+    say "You get AV Gen's source code and your Mac turns it into an app. That takes free tools:"
     say "• ${B}Apple Command Line Tools${R}: Apple's compiler, and git, which downloads the code."
     say "• ${B}Homebrew${R}: installs and updates the other tools."
     say "• ${B}CMake and Ninja${R}: run the build."
-    say "• ${B}uv${R}: keeps the Python add-ons in their own place, away from your system."
     gap
     if clt_ok; then good "Apple Command Line Tools, with git"; else
         if [ $REHEARSE = 0 ] && xcode-select -p >/dev/null 2>&1; then
@@ -452,7 +513,7 @@ tools() {
         good "Homebrew"
     fi
     local t
-    for t in cmake ninja uv gh; do
+    for t in cmake ninja gh; do
         if have $t; then good "$t"; else brew_get formula $t "$t" || stop "$t is needed. Run this again to retry."; fi
     done
     if [ $REHEARSE = 0 ] && ! at_least "$(cmake --version | awk 'NR==1{print $3}')" 3.28; then
@@ -508,9 +569,9 @@ claude_step() {
     say "${B}What Claude can see and do inside AV Gen${R}"
     say "• ${B}Leaves your Mac:${R} your messages, notes and attached files, pictures of your scene, and"
     say "  any file Claude reads are sent to Anthropic, under the terms of your Claude account."
-    say "• ${B}Folders it can read:${R} your project, ${B}your whole Desktop${R}, and Documents/AV Gen."
-    say "  Change this in Settings > Claude > Readable folders. Passwords, keys and Claude's own"
-    say "  sign-in folder stay closed."
+    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen. You can add more in"
+    say "  Settings > Claude > Readable folders. Passwords, keys and Claude's own sign-in folder stay"
+    say "  closed."
     say "• ${B}Changes it makes:${R} it edits the open project and writes 3D files into that project."
     say "  It has no general file editing and no Terminal. Undo works, but keep copies."
     say "• ${B}Scripts:${R} it writes and runs scripts in Blender and Houdini, closed off from your other"
@@ -550,7 +611,7 @@ blender_step() {
     say "shapes and models you already have. About 1 GB."
     gap
     if app Blender; then good "Blender"
-    elif yes_no app_blender "Install Blender?" yes; then brew_get cask blender "Blender" || return
+    elif yes_no app_blender "Install Blender?" yes; then get_app blender Blender "Blender" || return
     else say "Skipped."; return; fi
 
     if [ $REHEARSE = 1 ] || [ ! -f "$HOME/.avgen-install/blender-opened" ]; then
@@ -567,7 +628,7 @@ blender_step() {
     say "AV Gen's agents need it; people don't. It runs only while an agent is working."
     if have blender-mcp || { [ $REHEARSE = 0 ] && [ -x "$HOME/.local/bin/blender-mcp" ]; }; then good "Blender MCP"
     elif yes_no blender_mcp "Install the Blender connector?" yes; then
-        job blender-mcp "Blender MCP" "/opt/homebrew/bin/uv tool install --python 3.12 'git+$BLENDER_MCP_REPO@$BLENDER_MCP_COMMIT#subdirectory=mcp'" && record blender-mcp
+        get_uv && job blender-mcp "Blender MCP" "\"$(uv_bin)\" tool install --python 3.12 'blender-mcp @ $BLENDER_MCP_REPO/archive/$BLENDER_MCP_COMMIT.tar.gz#subdirectory=mcp'" && record blender-mcp
         dim "AV Gen finds it by itself. Nothing has to be set in Blender."
     fi
     dim "Only if you also want Claude to control a Blender window you have open (outside AV Gen):"
@@ -604,33 +665,25 @@ houdini_step() {
 
 adobe_step() {
     step "Adobe Substance 3D (optional, paid)"
-    say "Claude can use Substance 3D ${B}Designer${R}, ${B}Painter${R} and ${B}Sampler${R} for richer materials."
+    say "Claude can use Substance 3D ${B}Painter${R}, ${B}Designer${R} and ${B}Sampler${R} for richer materials."
     say "They are not needed: AV Gen has its own materials, and Blender can paint."
-    say "They need a ${B}Substance 3D plan${R}. Creative Cloud All Apps or Pro does not include them."
     gap
-    local a any=0 missing=""
-    for a in Designer Painter Sampler; do
-        if app "Adobe Substance 3D $a" || { [ $REHEARSE = 0 ] && ls -d /Applications/Adobe\ Substance\ 3D\ $a*/*.app >/dev/null 2>&1; }; then good "Substance 3D $a"; any=1; else missing="$missing $a"; fi
+    local a missing=""
+    for a in Painter Designer Sampler; do
+        if app "Adobe Substance 3D $a" || { [ $REHEARSE = 0 ] && ls -d /Applications/Adobe\ Substance\ 3D\ $a*/*.app >/dev/null 2>&1; }; then good "Substance 3D $a"; else missing="$missing $a"; fi
     done
     [ -z "$missing" ] && { say "Open each one once and sign in, so it is ready when Claude starts it."; return; }
-    if [ $REHEARSE = 0 ] && [ -d "/Applications/Adobe Creative Cloud" -o -d "/Applications/Utilities/Adobe Creative Cloud" ]; then
-        good "Adobe Creative Cloud"
-        say "Not installed:$missing. To see whether your plan has them:"
-        say "• Open Creative Cloud, choose Apps, and look for Substance 3D. ${B}Install${R} means your plan has"
-        say "  it; ${B}Try${R} or ${B}Buy${R} means it does not."
-        say "• Or look at your plans: https://account.adobe.com/plans"
-        yes_no adobe_plans "Open your Adobe plans page?" no && open_page "https://account.adobe.com/plans"
-    else
-        say "Adobe Creative Cloud is not on this Mac. This installer does not install Adobe software."
-        yes_no adobe_open "Open Adobe's download page?" no && open_page "https://creativecloud.adobe.com/apps/download/creative-cloud"
-    fi
+    say "Not here:$missing. They need Adobe's ${B}Substance 3D Texturing${R} plan (or its larger Collection"
+    say "plan). A Creative Cloud plan does not include them, and you do not need one."
+    say "With that plan, Adobe's own page lets you download them; this installer does not install them."
+    yes_no adobe_open "Open Adobe's Substance 3D page?" no && open_page "https://www.adobe.com/products/substance3d.html"
     return 0
 }
 
 # ---- 9: extras --------------------------------------------------------------------------------------------------------
 
 blackhole_waits() { # installed, but macOS has not loaded it yet
-    [ $REHEARSE = 0 ] && [ -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ] &&
+    [ $REHEARSE = 0 ] && [ -d "$BLACKHOLE" ] &&
         ! system_profiler SPAudioDataType 2>/dev/null | /usr/bin/grep -q BlackHole
 }
 
@@ -639,13 +692,28 @@ extras() {
     say "${B}BlackHole${R} (free) lets AV Gen hear what other apps on this Mac play: Logic, Spotify, a browser."
     say "Without it AV Gen can use a microphone, an audio interface, or an audio file. It asks for your"
     say "Mac password and may need a restart."
-    if [ $REHEARSE = 0 ] && [ -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ]; then good "BlackHole 2ch"
+    if [ $REHEARSE = 0 ] && [ -d "$BLACKHOLE" ]; then good "BlackHole 2ch"
     elif yes_no blackhole "Install BlackHole 2ch?" yes; then
         record blackhole
-        by_hand blackhole "Install BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew install --cask blackhole-2ch"
-        [ $REHEARSE = 1 ] || [ -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ] || warn "BlackHole is not there yet. Run this again to retry."
+        if has_brew; then by_hand blackhole "Install BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew install --cask blackhole-2ch"
+        elif job get-blackhole "BlackHole's installer" "$(fetch_cask blackhole-2ch)
+mv \"\$t/f\" \"$ST/BlackHole2ch.pkg\"
+pkgutil --check-signature \"$ST/BlackHole2ch.pkg\""; then
+            by_hand blackhole "Install BlackHole (it asks for the Mac password)." "sudo installer -pkg \"$ST/BlackHole2ch.pkg\" -target /"
+        fi
+        [ $REHEARSE = 1 ] || [ -d "$BLACKHOLE" ] || warn "BlackHole is not there yet. Run this again to retry."
     fi
     if blackhole_waits; then warn "BlackHole works after you restart your Mac. Finish the installer first."; fi
+    [ $WAY = build ] && build_extras
+    gap
+    say "${B}Movement from video${R} (NVIDIA's GEM-X, about 9 GB) turns a video of a person into movement for a"
+    say "3D character. It runs on this Mac. It has licences from NVIDIA and Meta that you must read and"
+    say "agree to yourself, so AV Gen installs it from its own window:"
+    say "Settings > Claude > Filmed takes > Install."
+    pause
+}
+
+build_extras() {
     gap
     say "${B}ffmpeg${R} (free) adds more video formats. AV Gen already writes ProRes, H.264 and HEVC."
     if have ffmpeg; then good "ffmpeg"; elif yes_no ffmpeg "Install ffmpeg?" no; then brew_get formula ffmpeg "ffmpeg"; fi
@@ -659,12 +727,6 @@ extras() {
     if [ $REHEARSE = 1 ] || /usr/bin/xcrun --find coremlcompiler >/dev/null 2>&1; then
         yes_no beat_this "Add it after the build?" no
     else dim "Skipped: only Apple's Command Line Tools are here, and this needs Xcode."; fi
-    gap
-    say "${B}Movement from video${R} (NVIDIA's GEM-X, about 9 GB) turns a video of a person into movement for a"
-    say "3D character. It runs on this Mac. It has licences from NVIDIA and Meta that you must read and"
-    say "agree to yourself, so AV Gen installs it from its own window:"
-    say "Settings > Claude > Filmed takes > Install. Everything it needs from here is ready."
-    pause
 }
 
 # ---- 10: the app ------------------------------------------------------------------------------------------------------
@@ -715,6 +777,45 @@ build_step() {
 
 # ---- 11: set up -------------------------------------------------------------------------------------------------------
 
+# The ready-built app. preview.json names the newest archive, its size and its checksum.
+newest() { # reads it into N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
+    local m="$ST/preview.json" k
+    rm -f "$m"
+    curl -fsSL --retry 3 -m 60 "$RELEASE_URL/preview.json" -o "$m" 2>/dev/null || return 1
+    [ -s "$m" ] || return 1
+    for k in file sha256 commit date size minMacOS; do plutil -extract $k raw -o - "$m" >/dev/null 2>&1 || return 1; done
+    N_FILE=$(plutil -extract file raw -o - "$m") N_SHA=$(plutil -extract sha256 raw -o - "$m") N_COMMIT=$(plutil -extract commit raw -o - "$m")
+    N_DATE=$(plutil -extract date raw -o - "$m") N_SIZE=$(plutil -extract size raw -o - "$m") N_OS=$(plutil -extract minMacOS raw -o - "$m")
+    case "$N_FILE$N_SHA$N_COMMIT$N_SIZE" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+put_app() { # the new app takes the old one's place, which stays beside it as AV-Gen.previous
+    if pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run this again."; fi
+    job download "Download AV Gen ($((N_SIZE / 1000000)) MB)" "set -e
+w=\"$APP.new\"; rm -rf \"\$w\"; mkdir -p \"\$w\"
+curl -fL --retry 3 \"$RELEASE_URL/$N_FILE\" -o \"\$w/a.tar.gz\"
+[ \"\$(shasum -a 256 < \"\$w/a.tar.gz\" | cut -d' ' -f1)\" = \"$N_SHA\" ] || { echo 'The download is damaged: its checksum is wrong.'; exit 1; }
+tar -xzf \"\$w/a.tar.gz\" -C \"\$w\"
+\"\$w/AV-Gen/bin/avgen\" --version
+if [ -d \"$APP\" ]; then rm -rf \"$APP.previous\"; mv \"$APP\" \"$APP.previous\"; fi
+mv \"\$w/AV-Gen\" \"$APP\"; rm -rf \"\$w\"
+printf '%s' $N_COMMIT > \"$APP/.commit\"" || return 1
+    [ -f "$SELF" ] || curl -fsSL "$RAW_URL" -o "$SELF" 2>/dev/null || cp "$0" "$SELF"
+}
+
+download_step() {
+    step "Download AV Gen"
+    if [ $REHEARSE = 1 ]; then pretend "download the newest AV Gen, check it, and put it in $APP"; good "AV Gen"; return; fi
+    if [ -e "$APP" ] && [ ! -x "$BIN" ]; then stop "$APP exists but is not AV Gen. Move it away and run this again."; fi
+    if ! newest; then
+        [ -x "$BIN" ] && { warn "The newest version could not be looked up. The one you have stays."; return; }
+        stop "The ready-built app cannot be downloaded right now. Check the internet connection and try again, or run this again and choose to build it. Still stuck: $ISSUES_URL"
+    fi
+    if [ "$(cat "$APP/.commit" 2>/dev/null)" = "$N_COMMIT" ]; then good "AV Gen is here and up to date"; return; fi
+    at_least "$(sw_vers -productVersion)" "$N_OS" || stop "This version needs macOS $N_OS or newer."
+    put_app || stop "The download did not finish. Run the installer again. If it keeps failing: $ISSUES_URL"
+    good "In $APP"
+}
+
 setup_step() {
     step "Setting things up"
     if [ $REHEARSE = 1 ]; then
@@ -730,8 +831,8 @@ setup_step() {
 #!/bin/bash
 # AV Gen launcher, written by install.sh
 export PATH="\$HOME/.local/bin:/opt/homebrew/bin:\$PATH"
-if [ "\${1:-}" = update ] || [ "\${1:-}" = check ] || [ "\${1:-}" = guide ] || [ "\${1:-}" = uninstall ]; then exec bash "$DIR/install.sh" "\$1"; fi
-exec "$DIR/build/release/src/avgen" "\$@"
+if [ "\${1:-}" = update ] || [ "\${1:-}" = check ] || [ "\${1:-}" = guide ] || [ "\${1:-}" = uninstall ]; then exec bash "$SELF" "\$@"; fi
+exec "$BIN" "\$@"
 EOF
             chmod +x "$LAUNCHER"
             good "The command: avgen"
@@ -749,7 +850,7 @@ EOF
         fi
         good "AV Gen.command on your Desktop"
     fi
-    if [ "$(saved beat_this)" = yes ] && [ $REHEARSE = 0 ] && [ ! -f "$DIR/models/beat_this/beat_this_model.json" ]; then
+    if [ $WAY = build ] && [ "$(saved beat_this)" = yes ] && [ $REHEARSE = 0 ] && [ ! -f "$DIR/models/beat_this/beat_this_model.json" ]; then
         job beat-this "The beat finder" "cd \"$DIR\" && python3 tools/models/fetch_beat_this.py" || warn "AV Gen uses its own beat finder instead."
     fi
 }
@@ -769,14 +870,14 @@ claude_new_enough() { at_least "$("$(claude_bin)" --version 2>/dev/null | awk '{
 connector_ok() { head -1 "$HOME/.local/bin/blender-mcp" | /usr/bin/grep -q '^#!/.*python'; }
 draws() { # one real picture of the built-in scene, without a window
     rm -f "$ST/first.png"
-    "$DIR/build/release/src/avgen" --headless --frames 10 --capture "$ST/first.png" > "$ST/log/first-picture.log" 2>&1
+    "$BIN" --headless --frames 10 --capture "$ST/first.png" > "$ST/log/first-picture.log" 2>&1
     [ -s "$ST/first.png" ]
 }
 
 check_all() {
     PROBLEMS=0
     mkdir -p "$ST/log"
-    probe 1 "AV Gen starts" "build it again: bash install.sh" "$DIR/build/release/src/avgen" --version
+    probe 1 "AV Gen starts" "run bash install.sh again" "$BIN" --version
     if [ -z "${AVGEN_NO_PICTURE:-}" ]; then # a machine without a usable GPU, such as a virtual one
         say "Drawing a first picture. The graphics code is prepared now, so this can take a few minutes."
         probe 1 "AV Gen draws a picture" "see $ST/log/first-picture.log" draws
@@ -813,7 +914,8 @@ first_run() {
     gap
     say "${B}The first time you open it${R}"
     say "1. ${B}Claude:${R} press Cmd+, for Settings, choose Claude, then Accounts, add an account and sign in."
-    say "2. ${B}Readable folders,${R} on the same page: remove Desktop if you keep private files there."
+    say "2. ${B}Readable folders,${R} on the same page: Claude can read Documents/AV Gen. Add a folder if you"
+    say "   want it to use your songs or pictures from there."
     say "3. ${B}Microphone:${R} macOS asks when AV Gen first listens. Choose Allow, even for BlackHole or an"
     say "   interface. The question names ${B}Terminal${R}, because Terminal started AV Gen."
     say "   Missed it? System Settings > Privacy & Security > Microphone, turn Terminal on, restart AV Gen."
@@ -823,11 +925,7 @@ first_run() {
 guide() {
     out ""
     out "  ${B}${C1}Your first scene${R}"
-    say "Look first: File > Examples > Live, and play some music near the microphone."
-    dim "Some examples use models or songs that cannot be shared publicly. They open with parts missing."
-    dim "These need nothing extra: Cymatic World, Phase Hall, Resonant Silk, Sonic VFX - Tesla Choir."
-    out ""
-    say "Then make your own: File > New Project > An empty world, open ${B}Create${R} (Cmd+2) and paste this:"
+    say "File > New Project > An empty world, open ${B}Create${R} (Cmd+2) and paste this:"
     out ""
     cat_prompt
     if [ "$MODE" = person ] && [ $CMD = install ] && [ $REHEARSE = 0 ]; then
@@ -878,12 +976,12 @@ guide() {
     say "  happened, your Mac, and what \`avgen --version\` prints."
     out ""
     out "  ${B}${C1}Letting Claude keep AV Gen up to date${R}"
-    say "In Terminal, start Claude in AV Gen's folder and tell it what you want:"
-    say "  ${B}cd \"$DIR\" && claude${R}"
-    say "  \"Check whether AV Gen has an update. Tell me in plain words what changed. If I say yes,"
-    say "   run bash install.sh --agent update and tell me when it is ready.\""
-    say "Quit AV Gen first. If you changed the code yourself, the update stops and tells you."
-    dim "All of this is also in $DIR/docs/install.md"
+    say "In Terminal, type ${B}claude${R} and tell it what you want:"
+    say "  \"Run avgen update. If there is a new version, tell me in plain words what changed and ask"
+    say "   me before you install it. Tell me when it is ready.\""
+    say "Quit AV Gen first."
+    [ $WAY = build ] && say "If you changed the code yourself, the update stops and tells you."
+    dim "You can also do it without Claude: avgen update"
 }
 
 page() { [ $CMD = install ] || return 0; gap; pause "Press Return for the next page."; }
@@ -938,6 +1036,38 @@ finish() {
 # ---- update, remove ---------------------------------------------------------------------------------------------------
 
 update() {
+    find_way
+    if [ $WAY = build ]; then update_build; else update_app; fi
+}
+
+ask_update() { # "Update now?", asked again each time
+    rm -f "$ST/answers/update_now"
+    [ -n "${SET_UPDATE:-}" ] && save update_now "$SET_UPDATE"
+    yes_no update_now "Update now?" yes
+}
+
+update_app() {
+    [ -x "$BIN" ] || stop "AV Gen is not at $APP. Run the installer first."
+    newest || stop "The update could not be looked up. Check the internet connection."
+    local old
+    old=$(cat "$APP/.commit" 2>/dev/null)
+    if [ "$old" = "$N_COMMIT" ]; then good "AV Gen is up to date."; flush; return; fi
+    say "There is a new version, from $N_DATE ($((N_SIZE / 1000000)) MB)."
+    [ -z "$old" ] || say "What changed: https://github.com/NateFaulkenberry/av-gen/compare/${old:0:9}...${N_COMMIT:0:9}"
+    at_least "$(sw_vers -productVersion)" "$N_OS" || stop "It needs macOS $N_OS or newer. The version you have stays."
+    ask_update || return 0
+    put_app || stop "The download did not finish. The version you have is unchanged."
+    check_all
+    if [ $PROBLEMS != 0 ]; then
+        mv "$APP" "$APP.failed" && mv "$APP.previous" "$APP"
+        rm -rf "$APP.failed"
+        stop "The new version did not work on this Mac, so the one you had is back. Please tell us: $ISSUES_URL"
+    fi
+    good "AV Gen is updated."
+    flush
+}
+
+update_build() {
     [ -d "$DIR/.git" ] || stop "AV Gen is not at $DIR. Run the installer first."
     cd "$DIR" || exit 1
     brew_env
@@ -950,9 +1080,7 @@ update() {
         say "$behind change(s) to fetch. The newest:"
         out "$(git log --format='    • %s' -8 "HEAD..origin/$b" | cut -c1-110)"
         [ -z "$(git status --porcelain --untracked-files=no)" ] || stop "You changed files in $DIR. Commit them or put them back first; nothing was touched."
-        rm -f "$ST/answers/update_now"
-        [ -n "${SET_UPDATE:-}" ] && save update_now "$SET_UPDATE"
-        yes_no update_now "Update now?" yes || return 0
+        ask_update || return 0
     fi
     if pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run the update again."; fi
     before=$(git rev-parse HEAD)
@@ -988,8 +1116,8 @@ IDS=() NAMES=() NOTES=() TICKS=()
 item() { # id ticked(1|0) "Name" "note"
     IDS+=("$1"); TICKS+=("$2"); NAMES+=("$3"); NOTES+=("$4")
 }
-tool_item() { # id "Name" kind token
-    brewed "--$3" "$4" || return 0
+tool_item() { # id "Name" kind token [path when it was installed without Homebrew]
+    brewed "--$3" "$4" || { [ -n "${5:-}" ] && [ -e "$5" ]; } || return 0
     if ours "$1"; then item "$1" 1 "$2" ""; else item "$1" 0 "$2" "was here before AV Gen"; fi
 }
 
@@ -997,6 +1125,7 @@ take_reader() { plutil -extract claude.agents.filmReader raw -o - "$HOME/Library
 
 find_items() {
     local note mine caches f
+    [ -x "$APP/bin/avgen" ] && item app-ready 1 "AV Gen" "$(du -sh "$APP" 2>/dev/null | cut -f1 | tr -d ' ')"
     if [ -d "$DIR/.git" ]; then
         note="$(du -sh "$DIR" 2>/dev/null | cut -f1 | tr -d ' ')"
         mine=1
@@ -1004,7 +1133,7 @@ find_items() {
             mine=0
             note="$note, HAS CODE CHANGES OF YOURS that are nowhere else"
         fi
-        item app $mine "AV Gen and its code" "$note"
+        item app $mine "AV Gen's code and the app built from it" "$note"
     fi
     [ -e "$LAUNCHER" ] || [ -e "$HOME/Desktop/AV Gen.command" ] && item starters 1 "The avgen command and the Desktop icon" ""
     [ -d "$HOME/Library/Application Support/avgen" ] && item settings 1 "AV Gen's settings, chats and Claude sign-in" ""
@@ -1015,8 +1144,8 @@ find_items() {
     if [ -e "$HOME/.local/bin/blender-mcp" ]; then
         if ours blender-mcp; then item blender-mcp 1 "The Blender connector" ""; else item blender-mcp 0 "The Blender connector" "was here before AV Gen"; fi
     fi
-    tool_item blackhole "BlackHole (asks for your password)" cask blackhole-2ch
-    tool_item blender "Blender" cask blender
+    tool_item blackhole "BlackHole (asks for your password)" cask blackhole-2ch "$BLACKHOLE"
+    tool_item blender "Blender" cask blender /Applications/Blender.app
     [ -d /Applications/Houdini ] && item houdini 0 "Houdini" "its own Launcher removes it; I show you how"
     tool_item github "GitHub Desktop" cask github
     tool_item visual-studio-code "Visual Studio Code" cask visual-studio-code
@@ -1027,7 +1156,7 @@ find_items() {
     tool_item gh "GitHub's command (signs out too)" formula gh
     tool_item cmake "CMake" formula cmake
     tool_item ninja "Ninja" formula ninja
-    tool_item uv "uv" formula uv
+    tool_item uv "uv" formula uv "$HOME/.local/bin/uv"
     if [ -x /opt/homebrew/bin/brew ]; then
         if ours homebrew; then note="removes EVERYTHING installed with it"; else note="was here before AV Gen"; fi
         item homebrew 0 "Homebrew" "$note"
@@ -1085,8 +1214,9 @@ choose_items() {
     done
 }
 
-brew_remove() { # id "Name" kind token
+brew_remove() { # id "Name" kind token [path when it was installed without Homebrew]
     chosen "$1" || return 0
+    if [ $REHEARSE = 0 ] && [ -n "${5:-}" ] && ! brewed "--$3" "$4"; then drop "$2" "$5"; rm -f "$ST/installed/$1"; return 0; fi
     job "remove-$1" "Removed: $2" "HOMEBREW_NO_AUTO_UPDATE=1 /opt/homebrew/bin/brew uninstall --$3 $4" ||
         { LEFT=$((LEFT + 1)); dim "It was left. Another program may need it."; return 0; }
     [ $REHEARSE = 1 ] || rm -f "$ST/installed/$1"
@@ -1138,22 +1268,24 @@ EOF
     fi
     chosen caches && drop "caches" "$(getconf DARWIN_USER_CACHE_DIR)com.avgen.avgen" "$HOME/Library/Caches/avgen-models"
     if chosen blender-mcp; then
-        job remove-mcp "Removed: the Blender connector" "/opt/homebrew/bin/uv tool uninstall blender-mcp" && [ $REHEARSE = 0 ] && rm -f "$ST/installed/blender-mcp"
+        job remove-mcp "Removed: the Blender connector" "\"$(uv_bin)\" tool uninstall blender-mcp" && [ $REHEARSE = 0 ] && rm -f "$ST/installed/blender-mcp"
     fi
     if chosen claude; then
         drop "Claude Code" "$HOME/.local/bin/claude" "$HOME/.local/share/claude"
         [ $REHEARSE = 1 ] || rm -f "$ST/installed/claude"
     fi
     if chosen blackhole; then
-        if [ "$MODE" = agent ] && ! brewed --cask blackhole-2ch; then good "Removed: BlackHole"; else
-            by_hand remove_blackhole "Remove BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew uninstall --cask blackhole-2ch"
-            if [ $REHEARSE = 0 ] && brewed --cask blackhole-2ch; then warn "BlackHole is still here."; LEFT=$((LEFT + 1)); else
-                good "Removed: BlackHole"
+        if [ "$MODE" = agent ] && [ ! -d "$BLACKHOLE" ]; then good "Removed: BlackHole"; else
+            if brewed --cask blackhole-2ch; then by_hand remove_blackhole "Remove BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew uninstall --cask blackhole-2ch"
+            else by_hand remove_blackhole "Remove BlackHole (it asks for the Mac password)." "sudo mv \"$BLACKHOLE\" \"$HOME/.Trash/BlackHole2ch $(date +%s).driver\" && sudo pkgutil --forget audio.existential.BlackHole2ch"; fi
+            if [ $REHEARSE = 0 ] && [ -d "$BLACKHOLE" ]; then warn "BlackHole is still here."; LEFT=$((LEFT + 1)); else
+                good "Removed: BlackHole (gone after a restart)"
+                rm -f "$ST/installed/blackhole"
                 dim "If you made a Multi-Output Device, delete it in Audio MIDI Setup, and check the Mac's sound output."
             fi
         fi
     fi
-    brew_remove blender Blender cask blender
+    brew_remove blender Blender cask blender /Applications/Blender.app
     brew_remove github "GitHub Desktop" cask github
     brew_remove visual-studio-code "Visual Studio Code" cask visual-studio-code
     if chosen gh && [ $REHEARSE = 0 ]; then gh auth logout --hostname github.com >/dev/null 2>&1; fi
@@ -1163,9 +1295,11 @@ EOF
     brew_remove ninja Ninja formula ninja
     if chosen uv; then
         if [ $REHEARSE = 0 ] && [ -z "$(ls "$HOME/.local/share/uv/tools" 2>/dev/null)" ]; then drop "uv's downloads" "$HOME/.local/share/uv" "$HOME/.cache/uv"; fi
-        brew_remove uv uv formula uv
+        [ $REHEARSE = 1 ] || brewed --formula uv || to_trash "$HOME/.local/bin/uvx"
+        brew_remove uv uv formula uv "$HOME/.local/bin/uv"
     fi
-    chosen app && drop "AV Gen and its code" "$DIR"
+    chosen app-ready && drop "AV Gen" "$APP" "$APP.previous"
+    chosen app && drop "AV Gen's code" "$DIR"
     chosen projects && drop "your projects" "$PROJECTS"
     if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && chosen starters; then
         cp "$HOME/.zprofile" "$HOME/.zprofile.before-avgen-uninstall"
@@ -1203,7 +1337,7 @@ EOF
 
 find_left() { # when nothing we installed is left, our notes go too
     [ $REHEARSE = 1 ] && return 0
-    [ -d "$DIR" ] && return 0
+    [ -d "$DIR" ] || [ -d "$APP" ] && return 0
     [ -z "$(ls "$ST/installed" 2>/dev/null)" ] && to_trash "$ST" && mkdir -p "$ST/answers"
     return 0
 }
@@ -1247,22 +1381,23 @@ main() {
     fi
     mkdir -p "$ST/log"
     case $CMD in
-        check) brew_env; check_all; flush; [ $PROBLEMS = 0 ]; exit $? ;;
+        check) find_way; brew_env; check_all; flush; [ $PROBLEMS = 0 ]; exit $? ;;
         update) update; exit 0 ;;
-        guide) first_run; guide; flush; exit 0 ;;
+        guide) find_way; first_run; guide; flush; exit 0 ;;
         uninstall) uninstall; exit 0 ;;
     esac
     logo
     terms
     machine
-    tools
-    github
+    way_step
+    [ $WAY = build ] && { tools; github; }
+    brew_env
     claude_step
     blender_step
     houdini_step
     adobe_step
     extras
-    build_step
+    if [ $WAY = build ]; then build_step; else download_step; fi
     setup_step
     check_step
     finish
