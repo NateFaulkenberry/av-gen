@@ -1583,3 +1583,4 @@ confirm the citation you are about to change is your own.
 | [3362](ADR-3362-nothing-of-creates-runs-by-the-clock-during-a-show.md) | Create looks for new outputs by the clock only while it is on screen and never during a show, and `output.list` reads its files off the frame thread. |
 | [3363](ADR-3363-one-slow-frame-does-not-make-the-projection-skip.md) | An output is shown fewer pictures only after a second of slow acquires with no fast one, and is back to every picture after two fast ones. |
 | [3364](ADR-3364-the-display-says-when-a-picture-was-shown.md) | The display's own times say whether the pictures of a show were up for equal times; Perform, the profile and the assistant are told. |
+| [3358](ADR-3358-a-dry-run-shares-the-loaded-models.md) | A dry run of a scene edit uses the models the open project has loaded instead of reading and decoding them again. | Accepted |
