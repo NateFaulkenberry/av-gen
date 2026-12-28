@@ -7,6 +7,8 @@
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
+#include <imgui.h>
+#include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
 #include <cstdlib>
@@ -16,6 +18,18 @@
 namespace avgen::app::e2e {
 
 namespace {
+
+// Closes Settings with its title bar's close button: Cmd+, after a click in the page brings it forward and leaves it open,
+// over every test after this one.
+StepResult closeSettings(Driver& d) {
+    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+    if (!d.windowOpen(kSettings) || w == nullptr) {
+        return StepResult::done();
+    }
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float size = ImGui::GetFontSize();
+    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
+}
 
 constexpr const char* kOverview = "###studio-overview";
 
@@ -184,7 +198,7 @@ void addApprovedTests(std::vector<TestDef>& out) {
                          return r.is_object() && r.value("enabled", false);
                      },
                      "settings.json to have it on", 10.0)
-            .key("Cmd+,", "Cmd+,")
+            .step("close Settings", closeSettings)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .check("no error logged", noErrorsLogged)
             .take());
