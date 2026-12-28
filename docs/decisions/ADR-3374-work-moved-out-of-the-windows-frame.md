@@ -1,4 +1,4 @@
-# ADR-3374: Work moved out of the window's frame: a render's textures
+# ADR-3374: Work moved out of the window's frame: render textures, frame hashes, unchanged frames
 
 Status: accepted. Builds on ADR-3354 (the replay) and the yielding render job.
 
@@ -75,3 +75,15 @@ preview deleted on disk and a new output still show.
 
 The conversation, while it is followed, is scrolled to the end of what was laid out this frame (not to the row below the
 list, which a row taller than its estimate reaches past, leaving the thread a few points short).
+
+## A frame's hash
+
+The samples of rendering proper: `gpu::hashImage`, a second pass over every byte of a frame, took three quarters of the
+window thread's time inside the render job. It is now taken on a thread of the job's own, in frame order, between the
+readback and the encoders. The frame hashes, the sequence hash and the preview's hash are the same numbers; a job's
+`progress()` can be a frame behind its readback.
+
+What the window's thread still does for a render: making the renderers and their pipelines a part at a time (a single part
+can be seconds on a cold start), each frame's engine update, encoding and submitting, copying the readback, the black-frame
+and brightness passes over it, and the texture upload in pieces. Moving the job's rendering to a thread of its own would
+need the GPU context and the engine to be used from two threads; not done.
