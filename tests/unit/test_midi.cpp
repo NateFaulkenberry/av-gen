@@ -345,7 +345,8 @@ TEST_CASE("listMidiInputs does not crash", "[control][midi]") {
     }
 }
 
-TEST_CASE("MidiInput open reports missing backend or missing filter match", "[control][midi]") {
+// Opening, even with a filter nothing matches, makes a client of the system's MIDI service.
+TEST_CASE("MidiInput open reports missing backend or missing filter match", "[control][midi][needs-lock]") {
     MidiInput input;
     auto r = input.open("no-such-midi-source-avgen-xyz");
     CHECK_FALSE(r.has_value());

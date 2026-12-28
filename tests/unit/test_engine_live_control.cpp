@@ -17,8 +17,8 @@ TEST_CASE("an engine with live control off binds no OSC port, and leaves the edi
     map.midiEnabled = false;
 
     app::Engine editor(app::EngineMode::Offline);
-    editor.setLiveControl(true); // ADR-2133: the editor is the one that asks
-    editor.control().setMap(map);
+    editor.control().setMap(map); // before the switch: the default map would open this computer's MIDI
+    editor.setLiveControl(true);  // ADR-2133: the editor is the one that asks
     REQUIRE(editor.control().status().oscOpen);
 
     app::Engine scratch(app::EngineMode::Offline);
