@@ -21,6 +21,8 @@ its storms. **The gap is proved in the test. Its link to that restart is not.** 
 - macOS gave the reason as "CDM Kill timeout". CDM is, as far as we know, the GPU's compute side; the piece that was
   lost held render work.
 - The piece was given up 96 ms after it was submitted. ADR-3274 has pieces of this kind stopped from about 400 ms.
+  96 ms is not unusual for a volume march, though: two later pieces of one, in a test render with sixteen times a scene's
+  steps, were discarded after 107 and 77 ms. ADR-2710 has the cloud march stopped as a hang at 70 to 220 ms.
 
 The render was not repeated, on purpose.
 
@@ -54,5 +56,22 @@ where 64 rows are the smallest step.
 ## Not changed
 
 - The 32-row step, the time limits, and what a band draws: the picture is meant to stay the same byte for byte.
-- ADR-3274's known limit: a pass learned as cheap whose cost jumps in one frame is still drawn whole that once.
 - Compute passes are not cut.
+
+## Known gap, and a guard not built
+
+A pass learned as cheap whose cost jumps in one frame is still drawn whole that once (ADR-3274's known limit). An edit to
+the scene can do that: more volume steps, a camera moved into a fog, a cut to a heavier view. The two pieces above came
+straight after such a jump: the frame before took a quarter of the steps. That this is why they were lost is likely and
+not proved.
+
+Proposed: a pass is treated as unmeasured again, and so starts with a thin waited band, when something its cost depends on
+has changed since it was learned:
+
+- its pipeline or shader, and its size (a size change is already allowed for in proportion);
+- for the volume march, its step count, its resolution and the number and kind of the media in view;
+- a camera cut, or a scene edit that replaces what the pass draws.
+
+To cost nothing in ordinary frames, only passes learned above about 40 ms, or whose work can grow without a limit (the
+volume, water and SDF marches), would take part. A change that a timeline or a route drives every frame must count only
+when it is large, a half more than what was learned, or every frame would wait.
