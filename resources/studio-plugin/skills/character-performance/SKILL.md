@@ -179,7 +179,7 @@ To drop or throw it, leave out the second meeting and give `"release": {"<node>"
 hand, and the eyes go down after it.
 A catch has to give with the weight, use the free hand, and the eyes follow the thing in: `look` at points along its flight from the top of it, reach up a little to meet it, and give the thing
 `"gives": {"from": 2.6, "to": 2.85, "by": [x, y, z]}` (from the touch, along the way it came: 0.12 to 0.18 m in 0.2 to 0.3 s). It goes on by that much, fast at first and slowing to a stop, and every
-hand that meets it goes along. The second hand has its own meeting on it, 0.05 to 0.1 s later. Dip knees and trunk about 0.2 s after the touch and come up again; close the fingers over a few frames. In the
+hand that meets it goes along. The second hand has its own meeting on it, 0.05 to 0.1 s later. Dip the knees about 0.2 s after the touch and come up again; close the fingers over a few frames. Keep the neck and trunk out of the dip, or the face ends up on the thing: leave a clear gap that the camera can see. In the
 scene only the hand that keeps the thing has `"carry": true` on its contact; the other's is a touch.
 
 Acting for two: one leads and the other answers, 0.2 to 0.5 s later; never both on the same second except where they touch. **Whoever is acted on looks first**: at the
