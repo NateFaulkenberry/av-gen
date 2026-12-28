@@ -223,13 +223,13 @@ and TSan jobs) first runs the composite action `.github/actions/test-inputs`:
   jobs call the action without `bin:`, so on them the Rift cases SKIP.
 
 - **The test helpers and install rules** (`tools/ci/test-support.sh`): `avgen_tests` bakes in absolute paths to the helper
-  programs it spawns (`avgen_attach_helper`, `avgen_fake_claude`, `avgen_fake_blender_mcp`, `avgen_gpulock_probe`,
-  `avgen_audio_lab_replay`) and reads the generated `cmake_install.cmake` files of its build tree (`AVGEN_BINARY_DIR`).
-  The build job packs them into a tar (`test-support-release`; `test-support-asan` for the ASan build) and the CPU and ASan test
-  jobs unpack it at the repository root, which is where the binary looks (the jobs share one workspace path). Shipping
-  `avgen_tests` alone, as the workflow did until 2026-12-15, left every case that spawns a helper failing at once (ENOENT), each
-  after waiting out its timeout, and `test_install_layout` with no rules to parse: CI was red from 2026-11-26. A new
-  `AVGEN_*="$<TARGET_FILE:...>"` helper needs a line in the script's list; `pack` fails when a listed one was not built.
+  programs it spawns (the attach relay, the stand-ins for Claude, Blender, Houdini and Substance, the GPU-lock probe, the
+  audio-lab replay), reads the fixtures the build generates (`test-fixtures/`) and the generated `cmake_install.cmake`
+  files of its build tree (`AVGEN_BINARY_DIR`). The build job packs them into a tar (`test-support-release`;
+  `test-support-asan` for the ASan build) and the CPU and ASan test jobs unpack it at the repository root, which is where
+  the binary looks (the jobs share one workspace path). A helper is declared only with `avgen_test_helper()` in
+  `tests/CMakeLists.txt`, which writes the list `pack` reads (`test-helpers.txt`); a `[package]` case fails a path baked in
+  any other way. Before that the list was kept by hand: CI was red from 2026-11-26, and again from 2026-12-20.
 
 What is generated, and by what:
 
