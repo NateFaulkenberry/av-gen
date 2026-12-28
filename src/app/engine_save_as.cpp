@@ -15,6 +15,7 @@
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
 #include "api/open_for_write.hpp"
+#include "assets/asset_notes.hpp"
 #include "assets/asset_probe.hpp"
 #include "core/log.hpp"
 #include "graph/graph.hpp"
@@ -202,6 +203,10 @@ struct Plan {
             });
         }
         add(source, dest);
+        // What is recorded about a file goes where the file goes.
+        if (const fs::path note = assets::notesFileOf(source); isFile(note) && (!canRead || canRead(note))) {
+            add(note, assets::notesFileOf(dest));
+        }
         follow(source, dest, body, depth);
         return dest;
     }

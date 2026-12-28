@@ -84,6 +84,7 @@ MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `do
 | `asset_search` | `asset.search` | yes |  | yes |
 | `asset_get` | `asset.get` | yes |  | yes |
 | `asset_import` | `asset.import` |  |  | yes |
+| `asset_set_notes` | `asset.set_notes` |  |  | yes |
 | `asset_list_importable` | `asset.list_importable` | yes |  | yes |
 | `asset_import_audio` | `asset.import_audio` |  |  | yes |
 | `sequence_add_marker` | `sequence.add_marker` |  |  | yes |

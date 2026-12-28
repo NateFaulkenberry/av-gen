@@ -271,6 +271,74 @@ void unknownKeysIn(const json& root, const json& s, const json& value, const std
     }
 }
 
+// The schema describes this key and its value: the engine reads it, so a value it does not write back is its own.
+bool describedValue(const json& schema, const json& doc, const json::json_pointer& pointer) {
+    std::vector<std::string> tokens;
+    for (auto p = pointer; !p.empty(); p = p.parent_pointer()) {
+        tokens.push_back(p.back());
+    }
+    const json* s = &schema;
+    json value = doc;
+    for (auto token = tokens.rbegin();; ++token) {
+        std::vector<const json*> views;
+        if (!schemaViews(schema, *s, value, views) ||
+            std::any_of(views.begin(), views.end(), [](const json* v) { return v->value("x-avgen-untyped", false); })) {
+            return false;
+        }
+        if (token == tokens.rend()) {
+            return true;
+        }
+        const json* next = nullptr;
+        for (const json* v : views) {
+            if (value.is_array()) {
+                if (const auto items = v->find("items"); items != v->end() && items->is_object()) {
+                    next = &*items;
+                }
+            } else if (const auto props = v->find("properties"); props != v->end() && props->contains(*token)) {
+                next = &props->at(*token);
+            }
+        }
+        if (next == nullptr) {
+            return false;
+        }
+        s = next;
+        const json::json_pointer step = json::json_pointer() / *token;
+        json below = value.is_structured() && value.contains(step) ? value.at(step) : json(nullptr);
+        value = std::move(below);
+    }
+}
+
+// Everything `given` says is in `held`. Numbers as the engine keeps them (single precision); `_` keys are notes.
+bool holds(const json& held, const json& given) {
+    if (given.is_object()) {
+        if (!held.is_object()) {
+            return false;
+        }
+        for (const auto& [key, value] : given.items()) {
+            if (!key.starts_with("_") && (!held.contains(key) || !holds(held.at(key), value))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (given.is_array()) {
+        if (!held.is_array() || held.size() != given.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < given.size(); ++i) {
+            if (!holds(held[i], given[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (given.is_number() && held.is_number()) {
+        const double a = held.get<double>(), b = given.get<double>();
+        return std::abs(a - b) <= 1e-6 * std::max(1.0, std::abs(b));
+    }
+    return held == given;
+}
+
 std::set<std::string> unknownSceneKeys(const json& sceneSchemaDoc, const json& doc) {
     std::set<std::string> out;
     unknownKeysIn(sceneSchemaDoc, sceneSchemaDoc, doc, "", out);
@@ -1220,6 +1288,34 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
              {"findings", json::array()}};
     LostValues lost = lostValues(outcome->dropped, before, patched);
     json warnings = std::move(lost.warnings);
+    // ADR-278's rule holds: `_` keys are notes. Anything else that was written and left no trace is said.
+    std::vector<Finding> idle;
+    for (const json& op : patch) {
+        const std::string kind = op.value("op", std::string{});
+        const std::string path = op.value("path", std::string{});
+        if ((kind != "add" && kind != "replace") || path.empty() || path.find("/_") != std::string::npos ||
+            path.ends_with("/-")) {
+            continue;
+        }
+        const json::json_pointer pointer(path);
+        const bool traced = std::any_of(out["changed"].begin(), out["changed"].end(), [&](const json& c) {
+            const std::string changedPath = c.value("path", std::string{});
+            return changedPath == path || changedPath.starts_with(path + "/");
+        });
+        const bool present = after.contains(pointer);
+        if (traced || (present && holds(after.at(pointer), op.value("value", json())))) {
+            continue;
+        }
+        idle.push_back({FindingCode::SceneNoEffect, path,
+                        !present && describedValue(cachedSceneSchema(), patched, pointer)
+                            ? fmt::format("'{}' is what the engine does there anyway, so the scene does not hold it: "
+                                          "nothing changed", path)
+                            : fmt::format("the engine does not read '{}' as given, or it says what the engine does "
+                                          "anyway: nothing changed", path),
+                        "scene"});
+    }
+    const std::size_t idleCount = idle.size();
+    out["findings"] = findingsJson(idle);
     // A tint that was just written and will not show is said, not left for a render to find.
     std::set<std::size_t> nodesSeen;
     for (const json& change : out["changed"]) {
@@ -1249,6 +1345,9 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
     std::string text = fmt::format("patched the scene: {} operation(s), {} path(s) changed{}{}", patch.size(), changedCount, lost.text,
                                    arrivalsText(late));
     out["arrivals"] = std::move(late);
+    if (idleCount != 0) {
+        text += fmt::format("; {} operation(s) changed nothing, see findings", idleCount);
+    }
     return ToolResult::ok(std::move(out), std::move(text));
 }
 
