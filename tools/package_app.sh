@@ -87,6 +87,7 @@ while IFS= read -r -d '' f; do
         Resources/docs/install.md) src="docs/install.md" ;;
         Resources/help/*) src="docs/help/${rel#Resources/help/}" ;;
         Resources/studio-plugin/*) src="resources/studio-plugin/${rel#Resources/studio-plugin/}" ;;
+        Resources/looks/*) src="resources/looks/${rel#Resources/looks/}" ;;
         Resources/assets/manifest.json|Resources/assets/kenney/*|Resources/assets/quaternius/*) src="${rel#Resources/}" ;;
         Resources/LICENSE) src="LICENSE" ;;
         Resources/install.sh) src="install.sh" ;;
@@ -104,7 +105,10 @@ done
 nshaders="$(find "$RES/shaders" -name '*.wgsl' | wc -l | tr -d ' ')"
 nsrc="$(find "$ROOT/shaders" -name '*.wgsl' -not -path "$ROOT/shaders/examples/*" | wc -l | tr -d ' ')"
 [ "$nshaders" = "$nsrc" ] || die "the app has $nshaders shaders; shaders/ has $nsrc"
-echo "  ok: $(find "$APP" -type f | wc -l | tr -d ' ') files, $nshaders shaders"
+nlooks="$(find "$RES/looks" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
+ntracked="$(git -C "$ROOT" ls-files 'resources/looks/*.json' | wc -l | tr -d ' ')"
+[ "$nlooks" != 0 ] && [ "$nlooks" = "$ntracked" ] || die "the app has $nlooks looks; resources/looks tracks $ntracked"
+echo "  ok: $(find "$APP" -type f | wc -l | tr -d ' ') files, $nshaders shaders, $nlooks looks"
 
 # Scratch of this run's own, under the system temporary folder; macOS clears it.
 SCRATCH="$(mktemp -d -t avgen-package-app)"

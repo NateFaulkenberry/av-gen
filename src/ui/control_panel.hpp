@@ -14,8 +14,6 @@
 #include "app/engine.hpp"
 #include "audio/audio_input.hpp"
 #include "control/midi.hpp"
-#include "app/examples.hpp"
-#include "labs/lab.hpp"
 #include "app/render_job.hpp"
 #include "app/output_manager.hpp"
 #include "app/projection.hpp"
@@ -148,14 +146,9 @@ public:
     std::function<void()> onExportBundle;
     std::function<void(const std::filesystem::path&)> onOpenRecent;
     std::vector<std::filesystem::path> recentProjects; // shown in File > Open Recent
-    std::vector<app::ExampleInfo> examples;             // File > Examples > Live and Offline
-    std::function<void(const app::ExampleInfo&)> onOpenExample;
     // ADR-3351: the open project's earlier versions, newest first, by name; choosing one puts it back.
     std::function<std::vector<std::string>()> earlierVersions;
     std::function<void(const std::string&)> onRestoreVersion;
-    // File > Engineering Labs (ADR-261). The host opens the lab's fixture and applies its overlay
-    // profile; the menu itself holds no lab knowledge beyond the registry it prints.
-    std::function<void(const labs::LabDescriptor&)> onOpenLab;
     // The project's render settings, which the preview toolbar's output-size control edits. The Render workspace starts
     // and tracks the renders.
     app::RenderSettings* renderSettings = nullptr;
@@ -304,7 +297,7 @@ public:
                            const char* windowName = "Viewport###inspect.canvas");
     // Binds this panel's menu items, declared in ui/shell/command_table.cpp, to what they do and when they can.
     void contributeCommands(shell::CommandRegistry& registry, app::Engine& engine);
-    // The File menu's lists (Open Recent, Examples, Engineering Labs), drawn by the shell inside File.
+    // The File menu's lists (Open Recent, Earlier Versions), drawn by the shell inside File.
     void drawMenuExtension(std::string_view menu, int section);
     // Shows a legacy panel by its window id ("Edit") and the Advanced workspace it lives in (a status item's click).
     void revealPanel(std::string_view panelId);

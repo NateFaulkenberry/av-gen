@@ -226,6 +226,9 @@ TEST_CASE("Outside the readable folders nothing is read, and a file there cannot
     };
     CHECK(message((s.secret / "there.glb").string()) == message((s.secret / "never.glb").string()));
     CHECK(message((s.secret / "there.glb").string()).find("Settings > Claude > Readable folders") != std::string::npos);
+    // What the person is to be told: where to add the folder, or to attach the file instead.
+    CHECK(message((s.secret / "there.glb").string()).find("Add folder...") != std::string::npos);
+    CHECK(message((s.secret / "there.glb").string()).find("attach") != std::string::npos);
     CHECK(message((s.home / ".ssh" / "id_test").string()) == message((s.home / ".ssh" / "id_none").string()));
     // `..` is resolved first, from inside a readable folder and from the project.
     s.refusedEverywhere(s.shelf / ".." / ".." / ".." / "elsewhere" / "there.glb", "PERMISSION_DENIED");

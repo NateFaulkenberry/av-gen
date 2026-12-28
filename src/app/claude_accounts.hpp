@@ -98,7 +98,7 @@ struct AgentSettings {
 
 // ADR-3085: Settings > Claude > Readable folders. Folders the assistant (the orchestrator and the engine agent) may list,
 // search and read, everything under them included; never write. Entries are "~", "~/..." or absolute paths, kept as
-// written (the default names the Desktop and ~/Documents/AV Gen of whoever runs Studio). Which entries are usable, and the places that stay
+// written (the default names ~/Documents/AV Gen of whoever runs Studio). Which entries are usable, and the places that stay
 // closed whatever this says, are ai/file_access.hpp's to decide at each launch.
 inline constexpr std::size_t kReadableFoldersMax = 32;
 // A setting entry's shape: "~", "~/..." or absolute, 1..1024 bytes, no control character. Not whether it may be read.
