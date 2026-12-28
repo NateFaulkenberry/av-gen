@@ -4,8 +4,9 @@
 
 A source that appeared after an input was opened got connected only by CoreMIDI's added notification. If that
 notification was not acted on, or `MIDIPortConnectSource` failed that once, nothing tried again until the input was
-reopened: on stage, a keyboard the program never notices. The hot-plug test failed this way on a hosted CI runner and
-once on a developer's Mac; which of the two happened there is not known.
+reopened: on stage, a keyboard the program never notices. The hot-plug test has failed with its source never
+connected, on a hosted CI runner and once on a developer's Mac. The cause of those failures is not known; the runner's
+log holds nothing from the case either way.
 
 ## Decision
 
