@@ -1993,6 +1993,8 @@ void Application::initStudioShell() {
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
     commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
+    commands_.rebind(ui::shell::cmd::kExit,
+                     [this] { requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; }); });
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
     std::string start = options_.startWorkspace;
     if (start.empty() && !options_.captureUiPanels.empty()) {
