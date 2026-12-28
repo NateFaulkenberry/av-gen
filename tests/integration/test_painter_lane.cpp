@@ -453,6 +453,29 @@ TEST_CASE("A cancel mid-export kills Painter's process group: Cancelled, nothing
     CHECK(artFiles(r.project) == std::vector<std::string>{"art/work/crate/crate.obj"});
 }
 
+TEST_CASE("Painter stopped by cancelRunning ends Cancelled, not as a failure of Painter's", "[ai][art][painter][adr3371]") {
+    Rig r("stopped", "hang-on-export");
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    std::thread cutter([&] {
+        for (int i = 0; i < 200; ++i) {
+            const auto now = r.steps();
+            if (std::find(now.begin(), now.end(), "export") != now.end()) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        CHECK(lane.cancelRunning());
+    });
+    const api::CallResult res = lane.call("painter.texture", json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}},
+                                          r.project, [] { return false; });
+    cutter.join();
+    INFO(res.toWire().dump());
+    REQUIRE_FALSE(res.success);
+    CHECK(res.error->code == ai::ToolErrorCode::Cancelled);
+    CHECK(r.nothingLeft());
+}
+
 TEST_CASE("A helper of Painter's that left its process group ends with the job; the same program the person started does not",
           "[ai][art][painter][adr3193]") {
     Rig r("escape");

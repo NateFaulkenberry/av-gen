@@ -319,6 +319,27 @@ TEST_CASE("A Sampler that lingers after its job is killed; an error or a cancel 
     }
 }
 
+TEST_CASE("Sampler stopped by cancelRunning ends Cancelled, not as a failure of Sampler's", "[ai][art][sampler][adr3371]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox here");
+    }
+    Rig r("stopped", "hang");
+    ai::SamplerLane lane;
+    lane.configure(r.config);
+    std::thread cutter([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        CHECK(lane.cancelRunning());
+    });
+    const api::CallResult res = lane.call("sampler.image_to_material",
+                                          json{{"image", "references/web/bricks.png"}, {"name", "bricks"}}, r.project, kNever);
+    cutter.join();
+    INFO(res.toWire().dump());
+    REQUIRE_FALSE(res.success);
+    CHECK(res.error->code == ai::ToolErrorCode::Cancelled);
+    CHECK(r.nothingLeft());
+    CHECK(artFiles(r.project).empty());
+}
+
 TEST_CASE("A helper of Sampler's that left its process group ends with the job; the same program the person started does not",
           "[ai][art][sampler][adr3193]") {
     if (!ai::artSandboxSupported()) {

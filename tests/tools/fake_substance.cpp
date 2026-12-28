@@ -10,6 +10,7 @@
 //                                               (blank: the output renders as transparent black, RGBA, as a lost one does)
 //    "normal": "directx" | "opengl" | "flat",   the convention of the normal map it writes (default directx)
 //    "sleepMs": 0,                              wait this long before writing anything (cancel tests)
+//    "infoSleepMs": 0,                          wait this long before `sbsrender info` answers (a slow machine)
 //    "detach": "setsid",                        first start a process that leaves the run's process group (detach.hpp),
 //                                               its pid in $TMPDIR/detached.pid
 //    "exit": 0,                                 exit with this code after the report (0: none)
@@ -355,6 +356,7 @@ int sbsrender(const std::vector<std::string>& args) {
         return 3;
     }
     if (args.front() == "info") {
+        std::this_thread::sleep_for(std::chrono::milliseconds(material.value("infoSleepMs", 0)));
         for (const json& g : material.value("graphs", json::array())) {
             std::cout << "GRAPH-URL " << g.value("url", std::string("pkg://graph")) << "\n";
             std::cout << "  INPUT $outputsize INTEGER2\n  INPUT $randomseed INTEGER1\n";
