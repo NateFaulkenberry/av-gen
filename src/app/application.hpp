@@ -14,6 +14,8 @@
 #include "platform/power.hpp"
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
+#include "app/picture_evenness.hpp"
+#include "platform/present_times.hpp"
 #include "app/live_drop_reason.hpp"
 #include "app/viewport_camera.hpp"
 #include "app/live_profile.hpp"
