@@ -48,6 +48,14 @@ bool MidiClockTracker::feed(const MidiMessage& message, std::uint64_t frameNs) {
         haveLastTick_ = false; // the pause left a hole: do not measure across it
         relocatePending_ = true;
         return true;
+    case MidiKind::SongPosition:
+        // The next Clock is the one at this position (6 clocks to a sixteenth).
+        ticks_ = static_cast<std::uint64_t>(message.value14) * 6u;
+        haveTick_ = false;
+        phase_ = static_cast<double>(ticks_ % static_cast<std::uint64_t>(kTicksPerBeat)) / kTicksPerBeat;
+        pendingBeat_ = false;
+        relocatePending_ = true;
+        return true;
     case MidiKind::Stop:
         running_ = false;
         haveLastTick_ = false;

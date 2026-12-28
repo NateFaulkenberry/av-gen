@@ -34,6 +34,8 @@ public:
 
     // Installed by the host: the devices switched off on this machine changed (saved in the app settings).
     std::function<void(const std::vector<std::string>&)> onDisabledDevicesChanged;
+    // ADR-3359: whose clock is followed, chosen here; the app keeps it with this machine's settings.
+    std::function<void(const std::string&)> onClockDeviceChanged;
 
 private:
     void drawLearnBar(app::Engine& engine);

@@ -104,11 +104,13 @@ Result<std::unique_ptr<TakeRecorder>> TakeRecorder::start(Engine& engine, TakeRe
     setup["pedals"] = std::move(pedals);
     setup["toggles"] = hub.mapper_.latchedToggles();
     setup["control"] = map.toJson();
+    setup["clockDevice"] = hub.clockDevice_;
     setup["liveSonic"] = engine.liveSonic_.running();
     if (engine.liveTempo()) { // ADR-3359: the tempo it was played with, and where the beat stood
         recorder->tempo_ = engine.tempoOverride_.available ? engine.tempoOverride_.bpm : 0.0;
         setup["tempo"] = recorder->tempo_;
         setup["beat"] = engine.clock_.live.position;
+        setup["markedBar"] = engine.clock_.live.markedBar;
     }
     recorder->scene_ = engine.midiSceneKey();
     setup["scene"] = recorder->scene_;
@@ -230,6 +232,16 @@ void TakeRecorder::osc(const control::OscMessage& message) {
             },
             arg);
     }
+    event(e, options_.now());
+}
+
+void TakeRecorder::beatMark(int beatsAfterBarStart) {
+    if (!recording_) {
+        return;
+    }
+    take::TakeEvent e;
+    e.kind = take::TakeEventKind::BeatMark;
+    e.position = beatsAfterBarStart;
     event(e, options_.now());
 }
 

@@ -55,6 +55,7 @@ public:
     // The control hub's calls, on the engine thread.
     void midi(const control::MidiMessage& message);
     void osc(const control::OscMessage& message);
+    void beatMark(int beatsAfterBarStart); // the player marked the live beat
     void frame(); // once a frame: the transport, the scene, the devices and the clock stamps
 
 private:

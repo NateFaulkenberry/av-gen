@@ -502,6 +502,10 @@ void PerformWorkspace::drawControls() {
     heading("Live input");
     muted(studio::kNotUndoneLabel, false);
     ImGui::Spacing();
+    if (host.drawTempo) {
+        host.drawTempo();
+        ImGui::Spacing();
+    }
     for (const studio::PerformerState& s : controls_.read()) {
         const studio::PerformerSpec& spec = studio::performerSpec(s.id);
         ImGui::PushID(spec.label);

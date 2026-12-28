@@ -1,5 +1,6 @@
 #include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
+#include "ui/live_tempo_row.hpp"
 #include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -2191,6 +2192,7 @@ void Application::initPerformWorkspace() {
                                                                  *performerPort_);
     ui::workspace::PerformHost& h = perform_->host;
     h.modals = &shell_.modals();
+    h.drawTempo = [this] { ui::drawLiveTempo(*engine_); };
     h.stopTask = [this](bool keep) { return ai_ != nullptr && ai_->stopCurrentTask(keep); };
     h.monitorInputs = [this] { return performMonitorInputs(); };
     h.preview = [this](float w, float hgt) { return performPreviewView(w, hgt); };
@@ -5154,6 +5156,11 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
         // ADR-1704: MIDI devices switched off in the MIDI panel are this machine's choice, kept with its other settings.
         engine_->control().setDisabledDevices(settings_.live.midiDisabled);
+        engine_->control().setClockDevice(settings_.live.midiClockDevice); // ADR-3359
+        panel_->midi.onClockDeviceChanged = [this](const std::string& id) {
+            settings_.live.midiClockDevice = id;
+            saveSettings();
+        };
         // ADR-1705: the MIDI rig, this performer's mappings for every scene, beside the settings and never in a project.
         midiRigPath_ = control::MidiRig::pathIn(prefs);
         if (auto rig = control::MidiRig::load(midiRigPath_); !rig) {

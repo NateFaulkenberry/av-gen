@@ -1,3 +1,4 @@
+#include "ui/live_tempo_row.hpp"
 #include "ui/control_panel.hpp"
 
 #include "sonic/sonic_runtime.hpp"
@@ -2985,22 +2986,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
     } else if (!status.feedbackError.empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "%s", status.feedbackError.c_str());
     }
-    if (engine.liveTempo()) { // ADR-3359: live there is nothing to choose; say what is driving
-        ImGui::Text("tempo source: %s", engine.midiClockActive() ? "MIDI clock" : "transport");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%.1f BPM, %llu clock msgs", engine.resolvedTempo().second,
-                            static_cast<unsigned long long>(status.clockMessages));
-    } else {
-        int tempo = engine.tempoSource() == app::TempoSource::MidiClock ? 1 : 0;
-        static const char* tempoNames[] = {"analysis", "MIDI clock"};
-        ImGui::SetNextItemWidth(110);
-        if (ImGui::Combo("tempo source", &tempo, tempoNames, 2)) {
-            engine.setTempoSource(tempo == 1 ? app::TempoSource::MidiClock : app::TempoSource::Analysis);
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s, %llu clock msgs", engine.midiClockActive() ? "MIDI clock active" : "analyzer tempo",
-                            static_cast<unsigned long long>(status.clockMessages));
-    }
+    drawTempoSource(engine, status.clockMessages); // ADR-3359
     if (ioChanged) {
         hub.applyIo();
     }

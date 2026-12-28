@@ -75,7 +75,7 @@ then follows; after a reset it lets go until it comes back.
 
 ### MIDI clock as the tempo source
 
-System real-time messages (Clock at 24 ppqn, Start, Continue, Stop) never bind or count as
+System real-time messages (Clock at 24 ppqn, Start, Continue, Stop) and the song position pointer never bind or count as
 unmatched; they feed `control::MidiClockTracker`. The tracker reports the tempo (a
 median-gated mean over the last 48 tick intervals: an interval far from the window's median is a
 dropped or doubled tick and is discarded, a run of four is a tempo change; the mean of the
@@ -89,7 +89,16 @@ While live (a live audio input, or a live project with no song loaded) there is 
 (ADR-3359): a clock that is arriving and has a tempo drives `beat.*` (running or not, so a Stop from
 a sender that keeps its clock going changes nothing), and otherwise the transport's tempo does, 120
 when none is set. The beat keeps its place when one hands over to the other; a Start or Continue
-puts it at the sender's position. Nothing detects a tempo from the input.
+puts it at the sender's position, as does a song position followed by Continue. Nothing detects a tempo from the input.
+
+The player's own tempo and beat: the transport's tempo (typed, or tapped with **Tap**) and **Beat 1 now**, both in Show
+setup and Perform, on the transport bar and as app actions (`tempo.tap`, `tempo.beat-one`). The first tap of a run is
+beat 1; a wait over two seconds starts a new run. While a clock drives, Tap does nothing and Beat 1 now moves the bar by
+whole beats, so the beat stays on the clock. Takes record both.
+
+One device's clock is followed: this machine's choice (`live.midiClockDevice` in the app settings), or else the first to
+send until it goes quiet for half a second. With `control.midi.transport: true` (off by default, never while live),
+Start plays from the start, Stop pauses, Continue resumes and a song position seeks.
 
 For a loaded file, `Engine::setTempoSource(TempoSource::MidiClock)` (project
 `control.tempoSource: "midi"`) makes `beat.*`, the `SourceContext` tempo fields and the timeline's

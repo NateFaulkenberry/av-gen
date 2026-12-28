@@ -316,6 +316,10 @@ public:
     [[nodiscard]] std::shared_ptr<const SaveTicket> pendingSaveTicket() const;
     // For tests: on the writing thread, before anything is renamed; an error returned fails the save there.
     std::function<std::string()> beforeSaveRenameForTest;
+    // A test's: a Live engine that loads audio takes its output by hand (audio::AudioPlayer::pull) and opens no device.
+    void useSilentOutputForTest() {
+        player_ = std::make_unique<audio::AudioPlayer>(audio::AudioPlayer::Output::Pulled);
+    }
     // What a save records against the scene file: the live side, taken on the engine's thread. Comparing it with the file
     // (`addSceneOverlays`) needs no engine, so an autosave does that, and reads the file, on its own thread.
     struct SceneLive {
@@ -1049,6 +1053,17 @@ public:
     // The artist's number. Setting it makes it win over everything below; clearing returns the
     // project to whatever the file and the analyzer say.
     void setTempoOverride(double bpm);
+    // ADR-3359: the player's beat while live. Both do nothing when the tempo is not live.
+    // Says that now is beat 1 of a bar.
+    void beatOneNow() { markBeat(0); }
+    // One tap of a tapped tempo: the first of a run is beat 1, and from the second the taps give the transport's
+    // tempo. A MIDI clock owns the tempo while it has one, so a tap then does nothing.
+    void tapTempo();
+    void tapTempoAt(double seconds); // `seconds` on any steady clock
+    // Marks the beat as `beatOneNow` (0) or a later tap of a run (the number of beats after its first) does.
+    void markBeat(int beatsAfterBarStart);
+    // A MIDI clock is giving the live tempo.
+    [[nodiscard]] bool clockDrivesLiveTempo() const { return liveTempo() && midiClockActive_; }
     void clearTempoOverride();
     [[nodiscard]] const audio::AudioTempo& tempoOverride() const { return tempoOverride_; }
     // ADR-1783: the manual beat clock. One hand-marked beat (seconds on the project clock; it is beat 1 of a bar)
@@ -2356,6 +2371,9 @@ private:
     // The artist's tempo. Persisted; `available` false means "not overridden", which is not the
     // same as 0 bpm.
     audio::AudioTempo tempoOverride_;
+    int pendingBeatMark_ = -1; // ADR-3359: taken by the next frame's clock
+    std::vector<double> taps_; // the latest taps of the run, up to 8
+    int tapBeats_ = 0;         // taps since the run's first
     std::optional<double> beatAnchor_; // ADR-1783
     Transport transport_;
     // The interactive seek's outstanding request. See `requestSeek`.

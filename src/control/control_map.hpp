@@ -82,13 +82,16 @@ enum class MidiAction : std::uint8_t {
     TransportPlay,         // "transport.play": play / pause, as Space
     TransportReturnToStart, // "transport.return-to-start", as Return
     LiveNextScene,         // "live.next-scene", as Page Down
-    LivePreviousScene      // "live.previous-scene", as Page Up
+    LivePreviousScene,     // "live.previous-scene", as Page Up
+    TapTempo,              // "tempo.tap" (ADR-3359, live)
+    BeatOne                // "tempo.beat-one"
 };
 [[nodiscard]] const char* midiActionName(MidiAction action);  // the command id ("" for None)
 [[nodiscard]] const char* midiActionLabel(MidiAction action); // "Next live scene"
 [[nodiscard]] std::optional<MidiAction> midiActionFromName(std::string_view name);
-inline constexpr std::array<MidiAction, 4> kMidiActions = {MidiAction::TransportPlay, MidiAction::TransportReturnToStart,
-                                                           MidiAction::LiveNextScene, MidiAction::LivePreviousScene};
+inline constexpr std::array<MidiAction, 6> kMidiActions = {MidiAction::TransportPlay,  MidiAction::TransportReturnToStart,
+                                                           MidiAction::LiveNextScene,  MidiAction::LivePreviousScene,
+                                                           MidiAction::TapTempo,       MidiAction::BeatOne};
 
 // Where a matched value goes: a control signal (channel name without "control."), a parameter
 // base value (path + component, mapped to min..max), or both. ADR-1705: or an app action, alone.
@@ -200,6 +203,9 @@ struct ControlMap {
     bool feedbackEnabled = false; // push parameter changes to feedbackHost:feedbackPort
     bool midiEnabled = true;
     std::string midiFilter = "*";
+    // ADR-3359: MIDI Start, Stop, Continue and song position play this project (a song file beside a DAW). Never while
+    // the tempo is live.
+    bool midiTransport = false;
     bool midiPickup = false;     // ADR-1606: soft takeover for every continuous binding (CC, pitch bend, pressure)
     std::vector<MidiBinding> midi;      // the scene's authored defaults ("bindings")
     std::vector<MidiBinding> midiUser;  // ADR-1700: the performer's mappings, project and scene scope ("mappings")

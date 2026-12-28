@@ -1,4 +1,5 @@
 #include "app/engine.hpp"
+#include "app/take_recorder.hpp"
 #include "api/open_for_write.hpp"
 #include "app/take_run.hpp"
 #include "take/replay_input.hpp"
@@ -4250,6 +4251,41 @@ void Engine::setTempoOverride(double bpm) {
     refreshTransport();
 }
 
+void Engine::markBeat(int beatsAfterBarStart) {
+    if (liveTempo() && beatsAfterBarStart >= 0) {
+        pendingBeatMark_ = beatsAfterBarStart;
+    }
+}
+
+void Engine::tapTempo() { tapTempoAt(controlHub_.clockSeconds()); }
+
+void Engine::tapTempoAt(double seconds) {
+    if (!liveTempo() || midiClockActive_) {
+        return;
+    }
+    constexpr double kRunEnds = 2.0; // a longer wait starts again (30 bpm)
+    if (!taps_.empty() && seconds - taps_.back() < 60.0 / audio::kMaxPlausibleBpm && seconds >= taps_.back()) {
+        return; // a bounce
+    }
+    if (taps_.empty() || seconds < taps_.back() || seconds - taps_.back() > kRunEnds) {
+        taps_ = {seconds};
+        tapBeats_ = 0;
+        markBeat(0);
+        return;
+    }
+    taps_.push_back(seconds);
+    if (taps_.size() > 8) {
+        taps_.erase(taps_.begin());
+    }
+    ++tapBeats_;
+    const double period = (taps_.back() - taps_.front()) / static_cast<double>(taps_.size() - 1);
+    const double bpm = std::round(600.0 / period) / 10.0;
+    if (bpm >= audio::kMinPlausibleBpm && bpm <= audio::kMaxPlausibleBpm) {
+        setTempoOverride(bpm);
+    }
+    markBeat(tapBeats_);
+}
+
 void Engine::setBeatAnchor(double seconds) {
     if (!std::isfinite(seconds) || seconds < 0.0) {
         log::warn("beat anchor {:g} ignored: not a time in the project", seconds);
@@ -5299,6 +5335,13 @@ void Engine::updateTimeSignals(const FrameTime& time, bool newAnalysisFrame) {
                        .clockPosition = midiClock.position(),
                        .relocations = midiClock.relocations(),
                        .sinceTickSeconds = midiClock.sinceTickSeconds()};
+        const analysis::Meter m = meter();
+        in.liveBeat.mark = pendingBeatMark_;
+        in.liveBeat.downbeat = m.downbeat;
+        in.liveBeat.beatsPerBar = m.beatsPerBar;
+        if (pendingBeatMark_ >= 0 && takeRecorder_ != nullptr) {
+            takeRecorder_->beatMark(pendingBeatMark_);
+        }
     } else if (midiClockActive_) {
         in.midi = true;
         in.bpm = midiClock.bpm();
@@ -5309,6 +5352,7 @@ void Engine::updateTimeSignals(const FrameTime& time, bool newAnalysisFrame) {
     in.position = positionSeconds();
     in.duration = durationSeconds();
     in.playing = isPlaying();
+    pendingBeatMark_ = -1;
     const bool pulse = advanceClock(clock_, bus_, time, newAnalysisFrame, in);
     if (liveSonic_.running()) {
         liveSonic_.setControls(responseControls_);

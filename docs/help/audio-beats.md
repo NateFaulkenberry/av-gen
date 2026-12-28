@@ -21,10 +21,14 @@ to hear the tempo. The beat is:
 2. otherwise the **tempo on the transport bar**. It is saved with the project. Until one is set it is
    120 BPM.
 
+Show setup and Perform have the same tempo beside **Tap** and **Beat 1 now**. Tap the beat to set the tempo; the first
+tap of a run is beat 1. **Beat 1 now** says that this instant is beat 1 of a bar. Both can be put on a pad or key. While
+a MIDI clock drives, the tempo and Tap are greyed and Beat 1 now moves the bar by whole beats.
+
 There is nothing to switch on, and the `tempo source` choice does not apply while live. When a clock
 starts, stops or is unplugged the beat carries on from where it was: it is drawn onto the clock's
 ticks, or keeps counting at the transport's tempo. A clock keeps its tempo after a Stop if it goes on
-sending. MIDI Start is beat 1. Levels, bands and hits still follow the sound.
+sending. MIDI Start is beat 1, and a song position with Continue is followed. Levels, bands and hits still follow the sound.
 
 ## Finding the beats of a song
 

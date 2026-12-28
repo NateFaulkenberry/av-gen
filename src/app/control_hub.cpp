@@ -126,6 +126,19 @@ public:
 
 namespace {
 void EngineTargets::action(control::MidiAction a) {
+    if (a == control::MidiAction::TapTempo || a == control::MidiAction::BeatOne) {
+        if (engine_.takeRun() != nullptr) {
+            return; // a take carries its own tempo and beat
+        }
+        if (a == control::MidiAction::BeatOne) {
+            engine_.beatOneNow(); // writes nothing, so it is not held back (ADR-3342)
+        } else if (engine_.playingApart()) {
+            engine_.noteHeldBack(); // a tap writes the project's tempo
+        } else {
+            engine_.tapTempo();
+        }
+        return;
+    }
     if (engine_.playingApart()) {
         engine_.noteHeldBack(); // ADR-3342: transport and scene steps change what the agent is working on
         return;
@@ -158,6 +171,31 @@ void ControlHub::setDisabledDevices(std::vector<std::string> ids) {
 
 bool ControlHub::deviceEnabled(std::uint16_t slot) const {
     return slot >= deviceDisabled_.size() || !deviceDisabled_[slot];
+}
+
+void ControlHub::setClockDevice(std::string id) {
+    if (id == clockDevice_) {
+        return;
+    }
+    clockDevice_ = std::move(id);
+    clockSlot_.reset();
+    clock_.reset(); // another device's ticks are another song
+}
+
+bool ControlHub::followsClock(const control::MidiMessage& message, bool replayed) {
+    const std::string& wanted = replayed ? replayClockDevice_ : clockDevice_;
+    if (!wanted.empty()) {
+        return message.device < devices_.size() && devices_[message.device].id == wanted;
+    }
+    constexpr auto kHoldNs = static_cast<std::uint64_t>(control::MidiClockTracker::kPresenceSeconds * 1e9);
+    if (clockSlot_ && *clockSlot_ != message.device && frameNs_ - clockSeenNs_ <= kHoldNs) {
+        return false;
+    }
+    if (message.kind == control::MidiKind::Clock) {
+        clockSlot_ = message.device;
+        clockSeenNs_ = frameNs_;
+    }
+    return true;
 }
 
 void ControlHub::injectMidiRemoval(const std::string& source) {
@@ -222,6 +260,8 @@ void ControlHub::queueAction(control::MidiAction a) {
     case control::MidiAction::TransportReturnToStart: pendingReturnToStart_ = true; break;
     case control::MidiAction::LiveNextScene: ++liveSceneSteps_; break;
     case control::MidiAction::LivePreviousScene: --liveSceneSteps_; break;
+    case control::MidiAction::TapTempo:
+    case control::MidiAction::BeatOne: break; // done as they arrive: their time is the point
     }
 }
 
@@ -235,6 +275,28 @@ void ControlHub::performActions(Engine& engine) {
     for (; pendingPlayToggles_ > 0; --pendingPlayToggles_) {
         engine.togglePlay();
     }
+    for (const control::MidiMessage& m : pendingTransport_) {
+        using K = control::MidiKind;
+        if (m.kind == K::Stop) {
+            engine.pause(); // where it is: Continue goes on from there
+            continue;
+        }
+        if (m.kind == K::SongPosition) {
+            // Four sixteenths to a beat, at the sender's tempo (its song position is in its own beats).
+            const double bpm = clock_.hasTempo() ? clock_.bpm() : engine.resolvedTempo().second;
+            if (bpm > 0.0) {
+                engine.seekSeconds(static_cast<double>(m.value14) / 4.0 * 60.0 / bpm);
+            }
+            continue;
+        }
+        if (m.kind == K::Start) {
+            engine.seekSeconds(engine.transport().playStartSeconds());
+        }
+        if (auto r = engine.play(); !r) {
+            log::warn("play: {}", r.error().message);
+        }
+    }
+    pendingTransport_.clear();
 }
 
 void ControlHub::rebuildMappings(control::MidiTargets& targets) {
@@ -494,9 +556,20 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
     using K = control::MidiKind;
     const bool known = message.device < activity_.size();
     if (message.kind == K::Clock || message.kind == K::Start || message.kind == K::Continue ||
-        message.kind == K::Stop) {
+        message.kind == K::Stop || message.kind == K::SongPosition) {
         // Tempo sync: not learnable, not mapped, never unmatched (and its own counter, not the monitor's rows).
-        clock_.feed(message, frameNs_);
+        const bool replay = engine.takeRun() != nullptr;
+        if ((replay || deviceEnabled(message.device)) && followsClock(message, replay)) {
+            clock_.feed(message, frameNs_);
+            // ADR-3359: the option of a project that plays a song file. Never on live input, never from a take.
+            if (message.kind != K::Clock && !replay && activeMap().midiTransport && !engine.liveTempo()) {
+                if (engine.playingApart()) {
+                    engine.noteHeldBack(); // ADR-3342
+                } else {
+                    pendingTransport_.push_back(message);
+                }
+            }
+        }
         ++clockMessages_;
         if (known) {
             ++activity_[message.device].clock;
@@ -510,6 +583,9 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
         return;
     }
     if (message.kind == K::DeviceRemoved) {
+        if (clockSlot_ && (message.device == control::kAllMidiDevices || message.device == *clockSlot_)) {
+            clockSlot_.reset();
+        }
         // ADR-1701: its note-offs will never come. Its held gates are released and its NRPN state forgotten.
         if (message.device == control::kAllMidiDevices) {
             nrpn_.reset();

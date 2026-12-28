@@ -1,7 +1,7 @@
 #pragma once
 
 // MIDI clock as a tempo source (ADR-021 follow-up): consumes system real-time messages (Clock =
-// 24 pulses per quarter note, Start, Continue, Stop) and produces a tempo, a beat phase 0..1, a
+// 24 pulses per quarter note, Start, Continue, Stop, and the song position pointer) and produces a tempo, a beat phase 0..1, a
 // beat count and a running flag. The tempo is a median-filtered estimate over the last 24..48
 // tick intervals: the median of the window gates each new interval (a dropped or doubled tick
 // is far from it and is discarded; a run of gated intervals is a real tempo change and flushes
@@ -29,7 +29,7 @@ public:
     static constexpr int kTempoJumpRun = 4;             // gated intervals in a row = tempo change
     static constexpr double kPresenceSeconds = 0.5;     // without a tick for this long the live tempo lets go of it
 
-    // Feeds one message; anything but Clock/Start/Continue/Stop is ignored. `frameNs` is the
+    // Feeds one message; anything but Clock/Start/Continue/Stop/SongPosition is ignored. `frameNs` is the
     // engine's frame time (used as the timestamp when the message carries none, and as the base
     // for phase extrapolation). Returns true when the message was a clock message.
     bool feed(const MidiMessage& message, std::uint64_t frameNs);

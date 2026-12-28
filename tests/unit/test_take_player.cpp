@@ -702,3 +702,21 @@ TEST_CASE("A take replays the live tempo it was played with, its changes include
     REQUIRE(rig.player->seek(45).has_value());
     CHECK(bpm() == 150.0f);
 }
+
+TEST_CASE("A take replays the Beat 1 it was played with", "[take][live-tempo][adr3359]") {
+    Rig rig;
+    take::TakeEvent mark;
+    mark.kind = take::TakeEventKind::BeatMark;
+    mark.hostNs = take::kReplayOriginNs + 1'300'000'000ull;
+    mark.position = 0;
+    rig.open(makeTake(rig.dir, "beat", {mark}, {{"tempo", 120.0}, {"liveSonic", true}}));
+    const auto value = [&](const char* name) {
+        return rig.engine.signals().value(*rig.engine.signals().find(name));
+    };
+    rig.seek(0);
+    rig.seek(36); // 1.2 s: inside beat 3
+    CHECK(static_cast<int>(value("beat.count")) % 4 == 2);
+    rig.seek(39);
+    CHECK(static_cast<int>(value("beat.count")) % 4 == 0);
+    CHECK(value("beat.phase") < 0.05f);
+}

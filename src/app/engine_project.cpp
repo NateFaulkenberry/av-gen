@@ -3670,6 +3670,8 @@ void Engine::newProject() {
     outputs_ = nlohmann::json::array();
     setTempoSource(TempoSource::Analysis);
     clock_.live = {}; // ADR-3359: beat 1 is the start
+    pendingBeatMark_ = -1;
+    taps_.clear();
     // The meter's settings belong to a piece (ADR-896); a new one starts detected.
     setMeterSettings(MeterSettings{});
     ensureControlSource();

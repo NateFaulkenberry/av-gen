@@ -34,6 +34,7 @@ public:
         float minX = 0.0f, minY = 0.0f, maxX = 0.0f, maxY = 0.0f;
     };
     [[nodiscard]] FieldRect tempoField() const { return tempoField_; }
+    [[nodiscard]] FieldRect beatButton() const { return beatButton_; } // "Mark beat", or live "Beat 1 now"
     // The position, in whichever format is showing. Used by the status bar so it cannot disagree
     // with the bar about what second it is.
     [[nodiscard]] std::string format(const app::TransportSnapshot& snapshot, double seconds) const;
@@ -47,6 +48,7 @@ private:
 
     TimeFormat format_ = TimeFormat::Clock;
     FieldRect tempoField_{};
+    FieldRect beatButton_{};
 };
 
 } // namespace avgen::ui

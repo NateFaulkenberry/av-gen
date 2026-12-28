@@ -46,7 +46,8 @@ TakePlayer::TakePlayer(Engine& engine, take::Take taken, TakePlayerOptions optio
     events_.reserve(take_.events.size());
     for (const take::TakeEvent& e : take_.events) {
         if (e.kind == take::TakeEventKind::Midi || e.kind == take::TakeEventKind::Osc ||
-            e.kind == take::TakeEventKind::Transport || e.kind == take::TakeEventKind::Tempo) {
+            e.kind == take::TakeEventKind::Transport || e.kind == take::TakeEventKind::Tempo ||
+            e.kind == take::TakeEventKind::BeatMark) {
             events_.push_back({clock.nanos(e.hostNs), e});
         }
     }
@@ -133,6 +134,8 @@ Result<void> TakePlayer::begin() {
     hub.deviceDisabled_.assign(hub.devices_.size(), false);
     hub.deviceGeneration_ = hub.midi_.deviceGeneration();
     hub.mapper_.setDevices(hub.devices_);
+    hub.replayClockDevice_ = setup.value("clockDevice", std::string{});
+    hub.clockSlot_.reset();
     hub.latchToggles(engine_, setup.value("toggles", std::vector<std::string>{}));
     if (setup.contains("tempo")) {
         useTempo(setup.value("tempo", 0.0));
@@ -143,6 +146,7 @@ Result<void> TakePlayer::begin() {
         engine_.clock_.live.position = beat;
         engine_.clock_.live.lastPulsed = static_cast<std::int64_t>(beat);
     }
+    engine_.clock_.live.markedBar = setup.value("markedBar", 0.0);
 
     // Where the knobs and toggles were. Recorded as the run's writes, so a save keeps the author's (ADR-3339).
     for (const auto& [path, values] : setup.value("values", nlohmann::json::object()).items()) {
@@ -233,6 +237,8 @@ void TakePlayer::step() {
             run_.osc.push_back(std::move(m));
         } else if (e.kind == take::TakeEventKind::Tempo) {
             useTempo(e.position);
+        } else if (e.kind == take::TakeEventKind::BeatMark) {
+            engine_.markBeat(static_cast<int>(e.position));
         } else {
             switch (e.action) {
             case take::TransportAction::Play: playing_ = true; break;
