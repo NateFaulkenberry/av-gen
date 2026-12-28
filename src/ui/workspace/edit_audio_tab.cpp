@@ -178,6 +178,10 @@ void AudioTab::drawMain(Clock::time_point now) {
             ImGui::SameLine();
             muted(fmt::format("{:.1f} BPM{}{}", main_.tempoBpm, main_.tempoSource.empty() ? "" : " (", main_.tempoSource.empty() ? "" : main_.tempoSource + ")"));
         }
+    } else if (!main_.setAside.empty()) {
+        ImGui::TextUnformatted(main_.setAside.c_str());
+        ImGui::SameLine();
+        muted("not in use (live input)");
     } else {
         muted("none");
     }
@@ -191,6 +195,18 @@ void AudioTab::drawMain(Clock::time_point now) {
                 pickedMain_ = std::move(path);
             }
         });
+    }
+    ImGui::SameLine();
+    const session::Gate remove = main_.hasAudio || !main_.setAside.empty()
+                                     ? edit::wrappedGate(av, tool::document_patch)
+                                     : session::Gate{session::GateState::Disabled, "The project has no main track", {}};
+    if (kit::gatedButton("Remove main track", remove)) {
+        // The document holds `audio` or `audioClips`, never both: whichever it is goes, and an empty list is written.
+        patch("Removed the main track",
+              json::array({json{{"op", "add"}, {"path", "/assets/audio"}, {"value", nullptr}},
+                           json{{"op", "remove"}, {"path", "/assets/audio"}},
+                           json{{"op", "add"}, {"path", "/assets/audioClips"}, {"value", json::array()}}}),
+              now);
     }
     ImGui::SameLine();
     const session::Gate pickStem = av.gate(tool::audio_import_stem);

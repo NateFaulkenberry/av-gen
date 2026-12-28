@@ -1,4 +1,5 @@
 #include "ai/engine_tools.hpp"
+#include "ai/context.hpp"
 #include "ai/creative_direction_tools.hpp"
 #include "ai/profile_answer.hpp"
 #include "ai/signal_source_tools.hpp"
@@ -991,7 +992,8 @@ json outputSchemaFor(std::string_view name) {
                     {"frames", schema::integer("Sample frames")},
                     {"analyzed", schema::boolean("The analysis track was built")},
                     {"duplicate", schema::boolean("These bytes were already in the project's audio folder; nothing was copied")},
-                    {"beatCount", schema::integer("Beats detected")}},
+                    {"beatCount", schema::integer("Beats detected")},
+                    {"songNotInUse", any("{file, why}: set aside because a live input is on")}},
                    {"file", "source", "durationSeconds", "analyzed"});
     }
     if (name == "capability.list_tools") {
@@ -1024,7 +1026,8 @@ json outputSchemaFor(std::string_view name) {
                     {"parameterCount", schema::integer("Parameters")},
                     {"modulationRoutes", schema::integer("Routes")},
                     {"timelineTracks", schema::integer("Tracks")},
-                    {"hasAudio", schema::boolean("The project has audio")},
+                    {"hasAudio", schema::boolean("A song is loaded and in use")},
+                    {"songNotInUse", any("{file, why}: the project's song, set aside while a live input is on")},
                     {"revisions", any("{project, scene, savedAt, dirty}")},
                     {"fixes", any("The repairs on offer, as project.list_fixes lists them")},
                     {"timePolicy", schema::string("The world clock's policy")},
@@ -1679,6 +1682,9 @@ void registerProjectTools(ToolRegistry& registry) {
             if (engine.hasAudio()) {
                 j["audioFile"] = engine.audioPath().filename().generic_string();
                 j["durationSeconds"] = engine.durationSeconds();
+            }
+            if (engine.songSetAside()) {
+                j["songNotInUse"] = songNotInUse(engine);
             }
             // ADR-2154: "changed since the last save" from the revision counters (never a serialisation), and the
             // world clock's policy.
@@ -3218,7 +3224,10 @@ void registerParameterTools(ToolRegistry& registry) {
                 out["channels"] = file->channels();
                 out["frames"] = file->frameCount();
             }
-            out["analyzed"] = engine.track() != nullptr;
+            out["analyzed"] = engine.track() != nullptr || engine.songSetAside();
+            if (engine.songSetAside()) {
+                out["songNotInUse"] = songNotInUse(engine);
+            }
             if (engine.track() != nullptr) {
                 out["beatCount"] = engine.track()->beats().beatTimes.size();
             }
@@ -5784,6 +5793,9 @@ void registerAudioTools(ToolRegistry& registry) {
             if (engine.hasAudio()) {
                 audio["file"] = engine.audioPath().filename().generic_string();
                 audio["durationSeconds"] = engine.durationSeconds();
+            }
+            if (engine.songSetAside()) {
+                audio["songNotInUse"] = songNotInUse(engine);
             }
             if (const analysis::AnalysisTrack* track = engine.track(); track != nullptr) {
                 const std::vector<double>& beats = engine.beatGrid().beats.beatTimes; // ADR-1581: the clock's grid

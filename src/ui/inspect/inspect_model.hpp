@@ -15,6 +15,7 @@
 //   5. The asset list on another project, on a search change (debounced) and on Refresh; never on a click.
 // Nothing here writes: every tool it names is a read.
 
+#include "ui/edit/audio_logic.hpp"
 #include "ui/inspect/inspect_logic.hpp"
 #include "ui/session/read_cache.hpp"
 #include "ui/session/session_client.hpp"
@@ -92,6 +93,8 @@ public:
     // The project's references/ folder, re-read about every two seconds while the Assets tab is shown.
     [[nodiscard]] const std::vector<AssetRow>& references() const { return references_; }
     [[nodiscard]] const AssetList& assets() const { return assets_; }
+    // The project's main track, which lives outside assets/ and so is in no asset listing.
+    [[nodiscard]] const edit::MainTrack& mainTrack() const { return mainTrack_; }
     [[nodiscard]] bool assetsPending() const { return assetCall_.valid() && assetCall_.pending(); }
     [[nodiscard]] bool assetsKnown() const { return assetsKnown_; }
     [[nodiscard]] const std::string& assetsError() const { return assetsError_; }
@@ -192,6 +195,7 @@ private:
     session::CallHandle assetCall_;
     AssetList assets_;
     std::vector<AssetRow> references_;
+    edit::MainTrack mainTrack_;
     std::string referencesFolder_;
     Clock::time_point referencesAt_{};
     std::string assetsError_;
