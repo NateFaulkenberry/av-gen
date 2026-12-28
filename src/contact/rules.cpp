@@ -47,7 +47,7 @@ std::array<ResponseDesc, kDoCount> made() {
         sounds.push_back(soundName(static_cast<Sound>(i)));
     }
     return {{
-        {"glow", "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock.",
+        {"glow", "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock. It does not light the things near it.",
          {color("color", {0.25f, 1.0f, 0.8f}, "Its colour, red green blue, 0 to 1"),
           number("intensity", 2.0f, 0.0f, 50.0f, "How bright: 1 is about as bright as a lit surface"),
           number("radius", 0.6f, 0.05f, 10.0f, "Metres"),

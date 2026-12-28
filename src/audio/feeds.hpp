@@ -18,6 +18,7 @@
 // key, or, while a live input is open, the input source of that key (the same names `stem.<key>.*` uses) -- or
 // ADR-1630's "role.<role>": the first source of that role (offline the first stem, live the first input source, in
 // list order), whatever its key. The block is written only when a feed is set, each key only when it is not the mix.
+// "hits", "low" and "onset" may also name "contact.<name>" (ADR-3256): the signal a contact rule of the scene sends.
 // Any role may feed any part. (A drums source's kick, snare and hat are its own `stem.<key>.*` / `role.drums.*`
 // signals, not part of the response.)
 
@@ -69,11 +70,13 @@ struct Feeds {
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
-// "audio" for "", "stem.<key>" for a key, a role reference as it is; and back ("audio" -> "", "role.<role>" kept).
+// "audio" for "", "stem.<key>" for a key, a role or contact reference as it is; and back ("audio" -> "", the references kept).
 [[nodiscard]] std::string feedValue(const std::string& key);
 [[nodiscard]] Result<std::string> feedKey(std::string_view value);
 // ADR-1630: the role a feed key refers to ("role.drums" -> Drums), nullopt for a stem / input key or the mix.
 [[nodiscard]] std::optional<SourceRole> feedRole(std::string_view key);
+// ADR-3256: whether a feed key is a contact rule's signal ("contact.landing").
+[[nodiscard]] bool feedIsContact(std::string_view key);
 // ADR-1630: the role reference for `role` ("role.drums").
 [[nodiscard]] std::string roleFeedKey(SourceRole role);
 

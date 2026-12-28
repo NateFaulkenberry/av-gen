@@ -253,7 +253,9 @@ crowd and shot; do not key lights or particles to single steps by hand.
   [0.8, 0.85, 0.92]}`. Grass trodden flat: `{"shape": "trail", "depth": 0, "flatten": 0.8}`. What lands leaves a round dent. A
   crowd wears the ground by itself. Prints need a low light from the side to be seen; under a high or flat one they vanish.
 - A `signal` works wherever a beat does: `{"signal": {"name": "contact.landing"}}` can drive a route or start an effect.
-  Do not let a character's own reactions listen to one. A `pulse` moves a parameter for a moment, and `{other}` in its path
+  Do not let a character's own reactions listen to one. To have steps or landings drive all that already follows the music's hits,
+  feed them to it: `audio.set_feeds` with `{"hits": "contact.landing"}`. The song's own hits then drive nothing, so use it for a scene
+  that plays its own rhythm; for one effect, route the signal itself. A `pulse` moves a parameter for a moment, and `{other}` in its path
   is what was touched: `{"pulse": {"parameter": "nodes/{other}/emissive", "amount": 2}}`. It cannot move things.
 - `sound` is heard under the music, in Studio and in videos: `{"sound": {"play": "step", "hardness": 0.1}}`. Match it to the
   surface: moss 0, wood 0.5, stone 1; `splash` for water, `rustle` for leaves, `thud` for a landing. Add sounds only when

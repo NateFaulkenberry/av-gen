@@ -49,6 +49,9 @@ std::string display(const std::string& key) {
     if (const auto role = audio::feedRole(key)) {
         return std::string("role: ") + audio::sourceRoleName(*role);
     }
+    if (audio::feedIsContact(key)) {
+        return "contacts: " + key.substr(8);
+    }
     return key;
 }
 

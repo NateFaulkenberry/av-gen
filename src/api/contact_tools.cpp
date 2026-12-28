@@ -1574,8 +1574,8 @@ void registerContactTools(ai::ToolRegistry& registry) {
     const json remove = schema::boolean("Take it away instead");
     addEdit(registry, "contact.set_rule", "Say what answers a contact",
             "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and "
-            "bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does, and "
-            "a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says "
+            "bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does (and, through audio.set_feeds, all that follows the music's hits), and "
+            "a pulse moves a parameter for a moment. A path-traced picture shows no glows, bursts, ripples or marks. Leave parts of 'when' out to match anything. Then contact.responses says "
             "what it does in the piece.",
             schema::object({{"name", schema::string("The rule's name")},
                             {"when", schema::object({{"kind", namesWith("foot, hand, body, object, landing")},

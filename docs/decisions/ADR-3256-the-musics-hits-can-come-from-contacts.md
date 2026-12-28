@@ -1,0 +1,37 @@
+# ADR-3256: The music's hits can come from contacts
+
+Date: 2026-12-27. Follows ADR-1580 (feeds), ADR-1062 (the response model), ADR-3238 (a contact rule's signal).
+
+## Why
+
+A contact rule can send a signal, and a route or an effect can follow it by name. A scene built on `response.low` and `response.onset` could
+not: every route had to be written again. The contact plan left this open until the music work was in.
+
+## What it is
+
+`"feeds": {"hits": "contact.step"}`. `hits`, `low` and `onset` take the name of a signal that a contact rule of the scene sends. `response.low`,
+`response.onset` and their envelopes are then those contacts, and the sound has no hits in that class. `beat`, `levels` and the history feeds
+refuse it, with the reason: contacts say when something touches, and have no tempo, loudness or spectrum. `audio.set_feeds` takes the same, and
+names the signals the scene sends when the one asked for is not among them.
+
+## How
+
+- Hit and envelope are worked out from the list of contacts and the second, as a MIDI note's already are. They are not stepped with the
+  analysis, which knows no contacts. A jump builds them at every second it replays, on the bus that reactions read too.
+- The envelope is counted from a thirtieth of a second after the contact, about when a frame hears it, so that a hit begins at its full height.
+- The performer's sensitivity and release shape them with the code that shapes a song's hits.
+- An effect that starts on `response.low` or `response.onset` is given the contacts' seconds, at the piece's own settings.
+- Without a song or a `sonic` block it works too. The route check does not call such a route silent.
+- A name no rule sends is a project warning and the mix goes on feeding. A rule that begins or ceases to send it changes that at once.
+- A hit may move the character that made it. That is a loop with a frame in it, and a play and a jump go round it alike.
+- The onset's register (`response.onsetLow`, `Mid`, `High`) keeps its last value: a contact has none.
+
+## Found on the way
+
+What contacts and set pieces send was put on the bus after the sources and the scene's states had looked at it, and it is gone when the frame
+ends. An envelope or a state change set to such a signal never came. Both are now told first. A frame that is drawn again, as a paused window
+does, tells them nothing, or each drawing would count.
+
+## Checked
+
+CHECKED

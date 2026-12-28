@@ -183,6 +183,7 @@ public:
         in.duration = duration_;
         in.playing = playing_;
         const bool pulse = engine_.advanceClock(state_, bus_, time, fresh, in);
+        engine_.publishContactFeeds(bus_, now, dt); // ADR-3256
         lastPulse_ = pulse;
         lastBpm_ = in.bpm;
         lastBuilt_ = now;
@@ -1333,6 +1334,7 @@ void Engine::publishStagingSignals(const FrameTime& time) {
     for (const auto& [id, strength] : contactEventsBefore(time.renderTime, stagingStep_)) {
         bus_.setEvent(id, true, strength);
     }
+    publishContactFeeds(bus_, time.renderTime, stagingStep_);
 }
 
 // ADR-3238: a rule's `signal` is a bus event, declared before the routes that name it bind.
@@ -1340,13 +1342,63 @@ void Engine::declareContactSignals() {
     contactSignals_.clear();
     contactSignalsRevision_ = ~std::uint64_t{0};
     const scene::Composition* comp = composition();
-    if (comp == nullptr) {
-        return;
-    }
-    for (std::string& name : comp->contactSignalNames()) {
+    for (std::string& name : comp != nullptr ? comp->contactSignalNames() : std::vector<std::string>{}) {
         const signals::SignalId id = bus_.declare(name, 0.0f, 1.0f, true);
         bus_.setLabel(id, fmt::format("Contact: {}", std::string_view(name).substr(std::string_view("contact.").size())));
         contactSignals_.push_back({std::move(name), id});
+    }
+    // ADR-3256: a rule that begins or ceases to send what a feed names changes who drives that feed.
+    for (std::size_t k = 0; k < contactFeeds_.size(); ++k) {
+        if (contactFeedOf(k) != contactFeeds_[k]) {
+            rebuildFeeds();
+            restartLiveFeeds();
+            break;
+        }
+    }
+}
+
+std::string Engine::contactFeedOf(std::size_t hit) const {
+    const std::string& key = feeds_.hitSource(hit);
+    const bool sent = audio::feedIsContact(key) &&
+                      std::any_of(contactSignals_.begin(), contactSignals_.end(), [&](const ContactSignalId& s) { return s.name == key; });
+    return sent ? key : std::string();
+}
+
+int Engine::feedElsewhere(std::size_t hit) const { return contactFeeds_[hit].empty() ? -1 : analysis::FeedRouting::kElsewhere; }
+
+// ADR-3256: the response's hits, and what is left of them, from contacts. Both follow from the contact list and the second, as a
+// played note's do, so a play and a jump agree; the model has no hits of its own there.
+void Engine::publishContactFeeds(signals::SignalBus& bus, double renderTime, double step) {
+    // A contact is heard a frame after it is made. Its envelope is counted from about then, so that a hit begins at its full height.
+    constexpr double kHeardAfter = 1.0 / 30.0;
+    for (std::size_t k = 0; k < contactFeeds_.size(); ++k) {
+        scene::Composition* const comp = composition();
+        if (contactFeeds_[k].empty() || comp == nullptr) {
+            continue;
+        }
+        const auto hit = static_cast<sonic::ResponseHit>(k); // the feeds' hit classes come first, in the same order
+        const sonic::ResponseSettings settings = sonic_ ? sonic_->response : sonic::ResponseSettings{};
+        const double fall = sonic::hitRelease(hit, responseControls_, settings);
+        float now = 0.0f;
+        float left = 0.0f;
+        if (step > 0.0) {
+            const auto& sent = comp->contactSignals(renderTime, step);
+            if (const auto list = sent.find(contactFeeds_[k]); list != sent.end()) {
+                for (auto e = list->second.rbegin(); e != list->second.rend(); ++e) {
+                    const double age = renderTime - e->at;
+                    if (age > 8.0 * fall + kHeardAfter) {
+                        break;
+                    }
+                    const float shaped = sonic::shapeHit(std::max(e->strength, 0.01f), responseControls_);
+                    left = std::max(left, shaped * static_cast<float>(std::exp(-std::max(0.0, age - kHeardAfter) / fall)));
+                    if (e->at > renderTime - 2.0 * step + 1e-6) {
+                        now = std::max(now, shaped);
+                    }
+                }
+            }
+        }
+        bus.setEvent(contactFeedHits_[k], now > 0.0f, now);
+        bus.set(contactFeedEnvs_[k], left);
     }
 }
 
@@ -1563,6 +1615,7 @@ scene::LivenessInputs Engine::livenessInputs() const {
     in.liveInputRunning = liveSonic_.running(); // ADR-3320
     in.projectLive = projectIsLive();
     in.hasSongCharacter = sonic_ != nullptr && track_ != nullptr && !track_->empty();
+    in.contactHits = contactFeeds_;
     in.hasSongNotes = sonic_ != nullptr && !sonic_->notes.notes.empty();
     // ADR-916: the tear rule asks whether anything lifts a water's tear amount.
     in.modulator = &modulator_;
@@ -2627,6 +2680,10 @@ void Engine::setFeeds(audio::Feeds feeds) {
     } else {
         rebuildFeeds();
     }
+    restartLiveFeeds();
+}
+
+void Engine::restartLiveFeeds() {
     if (input_ && channels_) {
         std::vector<std::string> keys;
         for (const signals::StemSignals& s : inputSignals_) {
@@ -2642,6 +2699,10 @@ Engine::FeedState Engine::feedState(const std::string& key) const {
     out.key = key;
     if (key.empty()) {
         out.resolved = out.active = true;
+        return out;
+    }
+    if (audio::feedIsContact(key)) { // ADR-3256
+        out.resolved = out.active = std::find(contactFeeds_.begin(), contactFeeds_.end(), key) != contactFeeds_.end();
         return out;
     }
     if (input_) {
@@ -2740,6 +2801,20 @@ void Engine::rebuildFeeds() {
                                            audio::feedValue(key)));
         }
     };
+
+    for (std::size_t k = 0; k < contactFeeds_.size(); ++k) { // ADR-3256
+        const std::string was = std::exchange(contactFeeds_[k], contactFeedOf(k));
+        const std::string hit = std::string("response.") + audio::kFeedHitNames[k];
+        contactFeedHits_[k] = bus_.find(hit).value_or(signals::kInvalidSignal);
+        contactFeedEnvs_[k] = bus_.find(hit + "Env").value_or(signals::kInvalidSignal);
+        if (!was.empty() && contactFeeds_[k].empty()) {
+            bus_.set(contactFeedEnvs_[k], 0.0f); // without a song nothing else would write it again
+        }
+        if (const std::string& key = feeds_.hitSource(k); !feedsQuiet_ && contactFeeds_[k].empty() && audio::feedIsContact(key)) {
+            noteBindingProblem(fmt::format("feeds.{}: no contact rule of this scene sends the signal '{}'; it follows the mix",
+                                           feeds_.hit[k] ? audio::kFeedHitNames[k] : "hits", key));
+        }
+    }
 
     // ---- the grid (ADR-1581) ----
     grid_ = analysis::TrackedGrid{};
@@ -2885,7 +2960,8 @@ void Engine::rebuildFeeds() {
             return static_cast<int>(sources.size()) - 1;
         };
         for (std::size_t k = 0; k < routing.hit.size(); ++k) {
-            routing.hit[k] = route(audio::kFeedHitNames[k], feeds_.hitSource(k));
+            const std::string& key = feeds_.hitSource(k);
+            routing.hit[k] = audio::feedIsContact(key) ? feedElsewhere(k) : route(audio::kFeedHitNames[k], key);
         }
         routing.levels = route("levels", feeds_.levels);
         if (routing.any()) {
@@ -4520,7 +4596,8 @@ void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys
             return static_cast<int>(slots.size()) - 1;
         };
         for (std::size_t k = 0; k < routing.hit.size(); ++k) {
-            routing.hit[k] = route(feeds_.hitSource(k));
+            const std::string& key = feeds_.hitSource(k);
+            routing.hit[k] = audio::feedIsContact(key) ? feedElsewhere(k) : route(key);
         }
         routing.levels = route(feeds_.levels);
         if (routing.any()) {
@@ -5691,6 +5768,9 @@ void Engine::serviceSignalTriggers() {
     key ^= reinterpret_cast<std::uintptr_t>(track_.get()) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
     key ^= (track_ ? track_->frames().size() : 0) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
     key ^= (live ? 1u : 2u) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
+    for (const std::string& fed : contactFeeds_) { // ADR-3256
+        key ^= std::hash<std::string>{}(fed) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
+    }
     if (key != signalTriggerKey_) {
         triggerClock_.resetSignals();
         signalDeriver_.clear();
@@ -5707,6 +5787,16 @@ void Engine::serviceSignalTriggers() {
                 if (const auto it = sent.find(signal.name); it != sent.end()) {
                     for (const auto& e : it->second) {
                         onsets.push_back({e.at, e.strength});
+                    }
+                }
+                for (std::size_t k = 0; k < contactFeeds_.size(); ++k) {
+                    if (contactFeeds_[k] == signal.name) { // ADR-3256: as the piece has it, like a song's: not as the controls stand
+                        std::vector<world::TriggerOnset> hits = onsets;
+                        std::erase_if(hits, [&](world::TriggerOnset& o) {
+                            o.strength = sonic::shapeHit(std::max(o.strength, 0.01f), sonic_ ? sonic_->response.controls : sonic::ResponseControls{});
+                            return !(o.strength > 0.0f);
+                        });
+                        triggerClock_.setDerivedSignal(std::string("response.") + audio::kFeedHitNames[k], std::move(hits));
                     }
                 }
                 triggerClock_.setDerivedSignal(signal.name, std::move(onsets));
@@ -6092,6 +6182,11 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     if (input_ && inputGain_ != nullptr) {
         input_->setGain(inputGain_->value());
     }
+    // What the last step touched and entered, before the sources and the states that a signal can set off. A frame that is drawn again
+    // tells them nothing: it carries the same events, and each would count again.
+    if (!driversOnly && time.deltaTime > 0.0) {
+        publishStagingSignals(time);
+    }
     sources_.update(bus_, sourceContext_);
     // ADR-1124: the scene states read the bus AFTER the sources, so a one-frame event a source publishes this
     // frame -- a MIDI noteEvent pad, a control pulse, an envelope's trigger -- reaches a state trigger before the
@@ -6129,7 +6224,9 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         // ADR-703 (rendering-architecture §3): the entity-derived signals, from the last completed step,
         // before the routes that read them -- one step of latency, the same in a play and a scrub.
         publishEntitySignals();
-        publishStagingSignals(time); // ADR-930: last step's staging beats, as bus events
+        if (!(time.deltaTime > 0.0)) {
+            publishStagingSignals(time); // ADR-930: last step's staging beats, as bus events
+        }
     }
     modulator_.applyRoutes(bus_, params_, time.deltaTime);
     if (auto* comp = composition()) {

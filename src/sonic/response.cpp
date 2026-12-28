@@ -59,6 +59,16 @@ float hitSensitivity(const ResponseControls& c) {
     return clamp01(c.sensitivity + c.transient - 0.5f);
 }
 
+float shapeHit(float strength, const ResponseControls& c) {
+    const float s = hitSensitivity(c);
+    // Below neutral the weakest are dropped.
+    return s > 0.0f && strength > 0.0f && strength >= std::max(0.0f, 0.5f - s) * 1.2f ? curve(strength, s) * presence(s) : 0.0f;
+}
+
+double hitRelease(ResponseHit h, const ResponseControls& c, const ResponseSettings& s) {
+    return static_cast<double>(s.hitRelease[static_cast<std::size_t>(h)]) * std::clamp(static_cast<double>(c.release), 0.25, 4.0);
+}
+
 float levelSensitivity(const ResponseControls& c) {
     return clamp01(c.sensitivity + c.sustain - 0.5f);
 }
@@ -225,15 +235,9 @@ void ResponseModel::step(const TimbreFeatures& f, const analysis::ResponseFeed& 
     for (std::size_t h = 0; h < kResponseHitCount; ++h) {
         env_[h] *= static_cast<float>(std::exp(-dt / (static_cast<double>(s.hitRelease[h]) * rel)));
     }
-    const float minStrength = std::max(0.0f, 0.5f - hitS) * 1.2f;
     for (std::size_t i = 0; i < kAudioHits.size(); ++i) {
         const auto k = static_cast<std::size_t>(kAudioHits[i]);
-        float strength = hitS > 0.0f && o.hit[k] ? o.strength[k] : 0.0f;
-        if (strength < minStrength) {
-            strength = 0.0f;
-        }
-        if (strength > 0.0f) {
-            const float shaped = curve(strength, hitS) * presence(hitS);
+        if (const float shaped = o.hit[k] ? shapeHit(o.strength[k], c) : 0.0f; shaped > 0.0f) {
             const std::size_t h = i; // kAudioHits are in ResponseHit order
             pending_[h] = true;
             pendingStrength_[h] = std::max(pendingStrength_[h], shaped);
