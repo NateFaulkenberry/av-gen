@@ -163,12 +163,28 @@ TEST_CASE("Looks are scanned from a directory", "[director][look]") {
     fs::remove_all(dir);
 }
 
+// Looks are part of the app, not of the examples: an installed copy has them in its Resources and no examples folder.
+TEST_CASE("A relocated install finds its looks with no examples folder", "[director][look][package]") {
+    const fs::path root = fs::temp_directory_path() / "avgen_relocated_looks_test";
+    fs::remove_all(root);
+    const fs::path contents = root / "AV Gen.app" / "Contents";
+    fs::create_directories(contents / "MacOS");
+    fs::create_directories(contents / "Resources" / "looks");
+    std::ofstream(contents / "Resources" / "looks" / "installed.json")
+        << R"({"format":"avgen-look","name":"Installed","values":{"post/bloom/intensity":[0.5]}})";
+    const auto looks = app::loadShippedLooks(contents / "MacOS" / "avgen");
+    REQUIRE(looks.size() == 1);
+    CHECK(looks[0].name == "Installed");
+    fs::remove_all(root);
+}
+
 TEST_CASE("The shipped looks and directors parse and are well formed", "[director][library]") {
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const fs::path root = fs::path(AVGEN_SOURCE_DIR) / "examples";
-    const auto looks = app::scanLooks({root / "looks"});
+    CHECK_FALSE(fs::exists(root / "looks")); // one home, not two
+    const auto looks = app::scanLooks({fs::path(AVGEN_SOURCE_DIR) / "resources" / "looks"});
     REQUIRE(looks.size() >= 8);
     for (const app::LookPreset& look : looks) {
         INFO(look.name);

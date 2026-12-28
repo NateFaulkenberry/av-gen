@@ -1613,10 +1613,13 @@ Application::~Application() {
 }
 
 namespace {
-// The app's own content (its examples, and its source tree's assets/ in a development build), absolute and normal: the
+// The app's own content (its examples, its looks, and its source tree's assets/ in a development build), absolute and normal: the
 // person's session reads it; Studio's agents are offered none of it (ADR-3101 amendment).
 std::vector<std::filesystem::path> appContentFolders(const std::filesystem::path& executablePath) {
     std::vector<std::filesystem::path> folders = exampleSearchDirs(executablePath);
+    for (const std::filesystem::path& looks : lookSearchDirs(executablePath)) {
+        folders.push_back(looks);
+    }
 #ifdef AVGEN_SOURCE_DIR // ADR-2160: a package build has no source tree to read assets from
     folders.push_back(std::filesystem::path(AVGEN_SOURCE_DIR) / "assets");
 #endif
@@ -5086,13 +5089,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             // Every project load, whoever started it; cleared at the top of the next frame (ADR-2297).
             panel_->loading.reported(at.name, at.index, at.count);
         });
-        // Art direction (ADR-041): the shipped looks live beside the examples.
+        // Art direction (ADR-041): the shipped looks are the app's own resources.
         {
-            std::vector<std::filesystem::path> lookDirs;
-            for (const std::filesystem::path& dir : exampleSearchDirs(executablePath)) {
-                lookDirs.push_back(dir / "looks");
-            }
-            auto looks = scanLooks(lookDirs);
+            auto looks = loadShippedLooks(executablePath);
             if (!looks.empty()) {
                 log::info("looks: {} available", looks.size());
                 engine_->setLooks(std::move(looks));
