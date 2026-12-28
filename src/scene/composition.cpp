@@ -20,7 +20,9 @@
 #include "assets/mesh_lod.hpp"
 #include "entity/gait.hpp"
 #include "entity/obstacles.hpp"
+#include "contact/feet.hpp"
 #include "scene/camera.hpp"
+#include "scene/first_step.hpp"
 #include "scene/mesh_generators.hpp"
 #include "scene/asset_parts.hpp"
 #include "scene/material_optics.hpp"
@@ -308,7 +310,33 @@ void forEachParticleParam(ParticleParameters& p, F&& f) {
     f(p.scatterStrength);
     f(p.scatterAnisotropy);
     f(p.enabled);
+    // Registered only when the system has the block (latent, tendon, heat, shard, density, flake), or since ADR-3210
+    // for every system (direction). They were missing here, so a deleted particle node left them behind.
+    f(p.direction);
+    f(p.latentCoherence);
+    f(p.latentStrength);
+    f(p.latentFlow);
+    f(p.latentRelease);
+    f(p.latentWidth);
+    f(p.tendonSpeed);
+    f(p.heatInject);
+    f(p.heatSpeed);
+    f(p.shardFraction);
+    f(p.shardPixels);
+    f(p.densityWeight);
+    f(p.flakeTemper);
+    f(p.flakeGlint);
+    f(p.flakeTumble);
+    f(p.flakeFree);
+    f(p.flakeBound);
+    f(p.flakeSparkle);
+    f(p.flakeFuse);
 }
+
+// The guard that keeps the walk above whole: ParticleParameters is nothing but pointers (and the field-force array),
+// so a pointer added to the struct and not to the walk changes this size and stops the build, here, at the line to edit.
+static_assert(sizeof(ParticleParameters) == sizeof(void*) * (60 + kMaxFieldForces),
+              "ParticleParameters gained or lost a parameter pointer: add it to forEachParticleParam (and to this count)");
 
 // ---- transforms --------------------------------------------------------------------------------
 
@@ -2429,6 +2457,60 @@ Result<void> Composition::setStaging(stage::StagingDesc staging) {
     return {};
 }
 
+namespace {
+
+// What somebody set of the parameters under `prefix`, across their being registered again (ADR-3276).
+class SetValues {
+public:
+    SetValues(const params::ParameterSet& params, std::string prefix) : prefix_(std::move(prefix)) {
+        for (const params::IParameter* p : params.ordered()) {
+            // A property's value (`state/`) is the entity's own, which puts it back itself.
+            if (!p->path().starts_with(prefix_) || p->path().find("/state/", prefix_.size()) != std::string::npos) {
+                continue;
+            }
+            Value v{p->path(), {}, {}};
+            for (std::size_t i = 0; i < p->componentCount(); ++i) {
+                v.set.push_back(p->baseComponent(i));
+                v.described.push_back(p->defaultComponent(i));
+            }
+            if (v.set != v.described) {
+                values_.push_back(std::move(v));
+            }
+        }
+    }
+    // Where the description still says what it said: one that has changed since is the later word.
+    void putBack(params::ParameterSet& params) const {
+        for (const Value& v : values_) {
+            params::IParameter* p = params.find(v.path);
+            if (p == nullptr || p->componentCount() != v.set.size()) {
+                continue;
+            }
+            bool same = true;
+            for (std::size_t i = 0; i < v.set.size(); ++i) {
+                same = same && p->defaultComponent(i) == v.described[i];
+            }
+            if (!same) {
+                continue;
+            }
+            for (std::size_t i = 0; i < v.set.size(); ++i) {
+                p->setBaseComponent(i, v.set[i]);
+            }
+            p->resetFinal();
+        }
+    }
+
+private:
+    struct Value {
+        std::string path;
+        std::vector<float> set;
+        std::vector<float> described;
+    };
+    std::string prefix_;
+    std::vector<Value> values_;
+};
+
+} // namespace
+
 void Composition::installEntities() {
     if (params_ == nullptr) {
         return;
@@ -2438,6 +2520,9 @@ void Composition::installEntities() {
         // against a stale one binds to the wrong thing.
         rebuild();
     }
+    // A project's values are in place before its characters are set up over its nodes, and an edit may set them up again.
+    const SetValues behaviour(*params_, prefix_ + "entity/");
+    const SetValues staged(*params_, prefix_ + "staging/");
     entityWorld_.unregisterParameters(*params_);
     entityWorld_.setEntities(entityDescs_, worldSeed());
 
@@ -2513,6 +2598,7 @@ void Composition::installEntities() {
     // cleared the ones it had; bind() is what matches fields to entities once the anchors are set.
     entityWorld_.setFields(fieldDescs_);
     entityWorld_.registerParameters(*params_, prefix_ + "entity/");
+    behaviour.putBack(*params_);
     entityWorld_.bind(*params_, prefix_ + "entity/");
 
     // The director's knobs, registered here for the same reason a field's are: a scene swap has
@@ -2524,6 +2610,7 @@ void Composition::installEntities() {
         log::warn("staging: {}", ok.error().message);
     }
     staging_.registerParameters(*params_, prefix_ + "staging/");
+    staged.putBack(*params_);
 
     // Hand every entity that declared clips a sink onto the node's rig. An entity that declared
     // none gets one too and it does nothing -- which is the point: a craft, a rock and a character
@@ -3410,11 +3497,40 @@ void readFootContact(const SkinnedRig& rig, PoseLayer& layer, double time) {
 }
 } // namespace
 
+bool Composition::AnimationSink::placeFirstStep(CompositionNode& node) {
+    const bool wanted = entity_.desc().gait.firstStep;
+    bool any = false;
+    for (const RigId id : node.rigs) {
+        if (id >= owner_.scene_.rigs.size()) {
+            continue;
+        }
+        SkinnedRig& rig = owner_.scene_.rigs[id];
+        if (!wanted) {
+            rig.firstStep.reset();
+            continue;
+        }
+        if (!rig.valid()) {
+            continue;
+        }
+        if (rig.firstStep == nullptr) {
+            const std::array<std::string, 2> walks{entity_.clipFor(entity::Activity::Walk), entity_.clipFor(entity::Activity::Run)};
+            rig.firstStep = std::make_shared<const FirstStep>(
+                findFirstStep(rig.skeleton, rig.clips, rig.player.states(), contact::footJoints(rig.skeleton), walks));
+        }
+        if (rig.firstStep->usable()) {
+            rig.firstStepWorld = owner_.nodeWorldTransform(node).matrix();
+            any = true;
+        }
+    }
+    return any;
+}
+
 void Composition::AnimationSink::driveLayers(const entity::LocomotionState& state) {
     CompositionNode* node = owner_.findNode(node_);
     if (node == nullptr || node->rigs.empty()) {
         return;
     }
+    placeFirstStep(*node);
 
     // ---- Phase B: the base pose, when this body opted in ----------------------------------------
     //
@@ -4319,6 +4435,7 @@ public:
         struct Rig {
             AnimationPlayer::Clock clock;
             std::vector<PoseLayer::StanceMemory> stances; // the locking layers', in order
+            std::optional<FirstStepMemory> firstStep;     // ADR-3253: where the feet stood when the walk began
             double posedAt = -1.0;
         };
         struct Node {
@@ -4388,6 +4505,7 @@ public:
             for (const RigSlot& r : slot.rigs) {
                 SkinnedRig& rig = comp_.scene_.rigs[r.id];
                 rig.player.resetClock();
+                rig.firstStepMemory = {};
                 if (!moving_) {
                     continue;
                 }
@@ -4445,7 +4563,24 @@ public:
                 rig.posedByReplay = true;
             }
         }
-        if (writeOffsets) {
+        // ADR-3253: where the feet stand on the step a walk begins, and on the one that lifts the planted foot, which nothing after
+        // them can say.
+        bool placed = writeOffsets;
+        for (Slot& slot : slots_) {
+            for (RigSlot& r : slot.rigs) {
+                SkinnedRig& rig = comp_.scene_.rigs[r.id];
+                if (slot.sink == nullptr || !rig.enabled || !rig.firstStepRemembers(now, rig.rateFor(0.0f)) || !slot.sink->entity().active()) {
+                    continue;
+                }
+                if (!offsetsApplied && !placed) {
+                    comp_.entityWorld_.applyAllOffsets();
+                    placed = true;
+                }
+                slot.sink->placeFirstStep(*slot.node);
+                rig.rememberFirstStep(now, rig.rateFor(0.0f));
+            }
+        }
+        if (placed) {
             params.resetFinals();
         }
     }
@@ -4464,6 +4599,9 @@ public:
                 Memory::Rig& kept = node.rigs.emplace_back();
                 kept.clock = rig.player.clock();
                 kept.posedAt = r.posedAt;
+                if (rig.firstStepMemory.on) {
+                    kept.firstStep = rig.firstStepMemory;
+                }
                 for (const PoseLayer& layer : rig.layers.layers()) {
                     if (layer.locksStance()) {
                         kept.stances.push_back(layer.stance);
@@ -4493,6 +4631,7 @@ public:
                 const Memory::Rig& kept = memory.nodes[i].rigs[k];
                 rig.player.setClock(kept.clock);
                 r.posedAt = kept.posedAt;
+                rig.firstStepMemory = kept.firstStep.value_or(FirstStepMemory{});
                 std::size_t n = 0;
                 for (PoseLayer& layer : rig.layers.layers()) {
                     if (layer.locksStance() && n < kept.stances.size()) {
@@ -4515,7 +4654,7 @@ public:
             mix(slot.sink != nullptr ? slot.sink->chainKey() : 0);
             for (const RigSlot& r : slot.rigs) {
                 mix(r.id);
-                mix((r.stance ? 1u : 0u) | (r.lagging ? 2u : 0u));
+                mix((r.stance ? 1u : 0u) | (r.lagging ? 2u : 0u) | (comp_.scene_.rigs[r.id].firstStep != nullptr ? 4u : 0u));
             }
         }
         return base ^ (h + 0x9e3779b97f4a7c15ull + (base << 6) + (base >> 2));
@@ -4543,6 +4682,9 @@ private:
         Slot slot;
         slot.node = node;
         slot.sink = sink;
+        if (sink != nullptr) {
+            sink->placeFirstStep(*node);
+        }
         for (const RigId id : node->rigs) {
             if (id >= comp_.scene_.rigs.size()) {
                 continue;
@@ -4783,6 +4925,7 @@ std::uint64_t Composition::replayInputKey() const {
 void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
                                    entity::SeekBudget budget, double step,
                                    entity::ReplaySignalSource* signals) {
+    ensureBuilt(); // an edit since the last frame: what is replayed is the scene as it now is (ADR-3251)
     // ADR-2225 (115): the one seek entry point seeks the navigated crowd too, to the same second, on the crowd's own
     // fixed 1/60 grid whatever step the entity replay uses (ADR-2239: `step` is the play's frame grid). It keeps its own checkpoints (it reads no entity, no bus and no route); the day
     // it reads an entity, or an entity reads it, it joins the hooks below -- the mixed-scene test in
@@ -5203,6 +5346,26 @@ bool Composition::takeInPlace(const nlohmann::json& from, const nlohmann::json& 
 
 std::string Composition::groundProgramName(const std::string& terrain) { return terrainGroundProgramName(terrain); }
 
+std::optional<std::string> Composition::tintWithoutEffect(const std::string& name) const {
+    const CompositionNode* node = findNode(name);
+    if (node == nullptr || node->kind != NodeKind::Terrain) {
+        return std::nullopt;
+    }
+    // The generated ground (from maps or biome colours) always writes the base colour; an authored program may not.
+    bool programColours = node->terrainMaterial.program.empty() &&
+                          (!node->materialTextures.empty() || !node->worldMap.biomes.empty());
+    for (const MaterialProgram& p : materialPrograms_) {
+        programColours = programColours || (p.name == node->terrainMaterial.program && p.baseColorRegister >= 0);
+    }
+    if (!programColours) {
+        return std::nullopt;
+    }
+    return fmt::format("the tint of '{}' has no effect: this terrain's ground takes its colour from a material program "
+                       "(its ground and rock maps, its biome colours or an authored program). Change those to change "
+                       "its colour.",
+                       name);
+}
+
 void Composition::removeGroundProgram(const std::string& terrain) { eraseMaterialProgram(terrainGroundProgramName(terrain)); }
 
 std::string Composition::uniqueName(const std::string& base) const {
@@ -5458,16 +5621,32 @@ void Composition::markCameraCut() {
 Transform Composition::automatedWorldTransform(const CompositionNode& node, const world::HistoryAutomation& automation,
                                                double seconds) const {
     const auto localOf = [&](const CompositionNode& n) {
-        Transform t = nodeTransform(n);
-        glm::vec3 delta(0.0f);
-        if (n.positionParam != nullptr && automation.transformDelta(*n.positionParam, seconds, delta)) {
-            t.position = n.positionParam->value() + delta;
+        Transform t = nodeUncarriedTransform(n);
+        const auto at = [&](const auto* param, glm::vec3& value) {
+            glm::vec3 to = param != nullptr ? param->value() : value;
+            if (param == nullptr || !automation.transformAt(*param, seconds, to)) {
+                return false; // as it is, with all that is added to it
+            }
+            value = to;
+            return true;
+        };
+        glm::vec3 degrees(0.0f);
+        (void)at(n.positionParam, t.position);
+        (void)at(n.scaleParam, t.scale);
+        if (at(n.rotationParam, degrees)) {
+            t.rotation = quatFromEulerDegrees(degrees);
         }
-        if (n.rotationParam != nullptr && automation.transformDelta(*n.rotationParam, seconds, delta)) {
-            t.rotation = quatFromEulerDegrees(n.rotationParam->value() + delta);
-        }
-        if (n.scaleParam != nullptr && automation.transformDelta(*n.scaleParam, seconds, delta)) {
-            t.scale = n.scaleParam->value() + delta;
+        if (const Carry* const carry = carryOf(n.name, seconds)) { // ADR-3254
+            Place place = carry->left;
+            if (seconds < carry->to) {
+                if (const CompositionNode* const body = findNode(carry->who.node)) {
+                    if (const std::optional<Place> hand = handAt(carry->who, carry->clip, seconds, automatedWorldTransform(*body, automation, seconds))) {
+                        place = {hand->position + hand->rotation * carry->grip.position, hand->rotation * carry->grip.rotation};
+                    }
+                }
+            }
+            const CompositionNode* const parent = n.parent.empty() ? nullptr : findNode(n.parent);
+            t = putAt(t, place, parent != nullptr ? automatedWorldTransform(*parent, automation, seconds) : Transform{});
         }
         return t;
     };
@@ -5482,6 +5661,27 @@ Transform Composition::automatedWorldTransform(const CompositionNode& node, cons
         current = parent;
     }
     return world;
+}
+
+Composition::LightPlace Composition::authoredLightPlace(std::size_t index) const {
+    LightPlace place;
+    const AuthoredLight& a = authoredLights_[index];
+    const bool applied = index < authoredLightParams_.size() && authoredLightParams_[index].position != nullptr;
+    place.local = applied ? authoredLightParams_[index].position->value() : a.light.position;
+    place.position = place.local;
+    if (a.node.empty()) {
+        return place;
+    }
+    for (std::size_t n = 0; n < nodes_.size(); ++n) {
+        if (nodes_[n]->name != a.node) {
+            continue;
+        }
+        // as the frame was last flattened; before the first flatten, from the parent chain
+        place.frame = n < ranges_.size() && ranges_[n].worldValid ? ranges_[n].world : nodeWorldTransform(*nodes_[n]);
+        place.position = transformPoint(place.frame, place.local);
+        break;
+    }
+    return place;
 }
 
 Transform Composition::nodeWorldTransform(const CompositionNode& node) const {
@@ -7896,6 +8096,7 @@ void Composition::registerNodeParameters(CompositionNode& node) {
     if (node.kind == NodeKind::Scene && node.child) {
         node.child->attach(*params_, *modulator_, base);
     }
+    countPlaceEdits(node);
 }
 
 namespace {
@@ -7974,7 +8175,10 @@ void Composition::unregisterNodeParameters(CompositionNode& node) {
               // carrying a light left these two behind when it was deleted. Same failure as the
               // particle visitor above: an exact list (ADR-207 is right that it must be exact) that
               // nothing keeps in step with the registrar.
-              "lightIntensity", "lightColor"}) {
+              "lightIntensity", "lightColor",
+              // Registered only for a node with a tint (ADR-903) or a journey anchor (ADR-1042), and never removed:
+              // the same omission, found by comparing this table with registerNodeParameters.
+              "tint", "journey/distance"}) {
             params_->remove(base + suffix);
         }
         for (const auto& entry : node.morph) {
@@ -8396,6 +8600,17 @@ void Composition::updateCloudWakes() {
 }
 
 Transform Composition::nodeTransform(const CompositionNode& node) const {
+    const Transform t = nodeUncarriedTransform(node);
+    for (const auto& [name, place] : carriedNow_) { // ADR-3254
+        if (name == node.name) {
+            const CompositionNode* const parent = node.parent.empty() ? nullptr : findNode(node.parent);
+            return putAt(t, place, parent != nullptr ? nodeWorldTransform(*parent) : Transform{});
+        }
+    }
+    return t;
+}
+
+Transform Composition::nodeUncarriedTransform(const CompositionNode& node) const {
     Transform t = node.transform;
     if (node.positionParam != nullptr) {
         t.position = node.positionParam->value();
@@ -8660,7 +8875,12 @@ void Composition::rebuild() {
     scene_.meshes.clear();
     scene_.textures.clear();
     scene_.entities.clear();
-    scene_.rigs.clear(); // ADR-086: rebuilt from the nodes' assets below
+    // ADR-086: rebuilt from the nodes' assets below; ADR-3248: and each goes on from where it was
+    std::vector<SkinnedRig> rigsBefore = std::exchange(scene_.rigs, {});
+    std::uint64_t newestPalette = 0;
+    for (const SkinnedRig& rig : rigsBefore) {
+        newestPalette = std::max(newestPalette, rig.paletteVersion);
+    }
     const std::vector<std::shared_ptr<const RigAnalysis>> analysesBefore = std::exchange(rigAnalyses_, {});
     scene_.particles.clear();
     scene_.procedurals.clear();
@@ -8930,6 +9150,7 @@ void Composition::rebuild() {
             // things; sharing one pose between them is the bug, not the saving.
             const auto rigOffset = static_cast<RigId>(scene_.rigs.size());
             range.firstRig = scene_.rigs.size();
+            bool carriedOn = node.rigs.size() == asset.scene.rigs.size() && !node.rigs.empty();
             for (const SkinnedRig& src : asset.scene.rigs) {
                 SkinnedRig rig = src;
                 rig.name = node.name + "/" + src.name;
@@ -8991,6 +9212,12 @@ void Composition::rebuild() {
                         log::warn("node '{}' rig '{}': {}", node.name, src.name, problem);
                     }
                 }
+                const std::size_t nth = scene_.rigs.size() - range.firstRig;
+                if (nth < node.rigs.size() && node.rigs[nth] < rigsBefore.size() && rig.carryOn(rigsBefore[node.rigs[nth]])) {
+                    rig.paletteVersion = ++newestPalette; // another rig may have had this place
+                } else {
+                    carriedOn = false;
+                }
                 scene_.rigs.push_back(std::move(rig));
             }
             range.rigCount = scene_.rigs.size() - range.firstRig;
@@ -9024,8 +9251,9 @@ void Composition::rebuild() {
                 node.rigs.push_back(rigOffset + static_cast<RigId>(r));
             }
             // Re-apply the node's request to the fresh rigs, at the timeline second it was first
-            // made: a rebuild must not restart a walk cycle, so `animationAppliedAt` is kept.
-            node.animationPushed = false;
+            // made: a rebuild must not restart a walk cycle, so `animationAppliedAt` is kept. One that
+            // goes on has had it, and a behaviour may have changed its rate since.
+            node.animationPushed = node.animationPushed && carriedOn;
             // ADR-2020: what each of the node's water materials took, for its WaterSurface and its one info line.
             struct WaterTally {
                 std::size_t entities = 0;
@@ -10419,6 +10647,7 @@ void Composition::update(const FrameTime& time) {
     if (cameraOrbitSpeed_ != nullptr) {
         cameraAngle_ += cameraOrbitSpeed_->value() * dt;
     }
+    placeCarried(currentTime_);  // ADR-3254: before anything asks where a thing is
     cameraCutThisFrame_ = false; // ADR-912: `applyParameters` says whether this frame is a cut
     applyParameters();
     // ADR-346: after `applyParameters`, not before it. The day/night cycle asks for the map swap
@@ -10441,9 +10670,17 @@ void Composition::update(const FrameTime& time) {
     updateFloaters(time.renderTime);
     updateCharacters(time);
     // ADR-3231: once every body and clip is where this frame has it. The first frame finishes building the scene.
-    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun())) {
+    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun()) || placesEdited() || carryTracksEdited()) {
         prepareContacts();
         contactsSettled_ = true;
+        if (carriedSerial_ != carriesSerial_ && !carryRetry_) { // ADR-3254: what is carried is known only now; the frame is made again with it
+            carryRetry_ = true;
+            FrameTime again = time;
+            again.deltaTime = 0.0;
+            update(again);
+            carryRetry_ = false;
+            return;
+        }
     }
     if (contacts_ != nullptr) {
         recordContacts(time.renderTime, nullptr);
@@ -12597,7 +12834,8 @@ void Composition::applyParameters() {
             continue;
         }
         PunctualLight& live = scene_.lights[lightIndex];
-        live.enabled = rest.enabled;
+        // ADR-3355: final values, the switches too -- `rest` holds the base, for the save.
+        live.enabled = p.enabled != nullptr ? p.enabled->value() : rest.enabled;
         // ADR-1042: a light another journey chapter owns is off while the camera is elsewhere.
         if (journey_ && journey_->size() > 1 &&
             !journey_->lightActive(authoredLightId(authoredLights_[i]), journeyCameraDistance())) {
@@ -12630,8 +12868,8 @@ void Composition::applyParameters() {
         live.position = p.position != nullptr ? p.position->value() : rest.position;
         live.temperature = p.temperature != nullptr ? p.temperature->value() : rest.temperature;
         live.tint = p.tint != nullptr ? p.tint->value() : rest.tint;
-        live.castsShadow = rest.castsShadow;
-        live.contactShadow = rest.contactShadow;
+        live.castsShadow = p.castsShadow != nullptr ? p.castsShadow->value() : rest.castsShadow;
+        live.contactShadow = p.contactShadow != nullptr ? p.contactShadow->value() : rest.contactShadow;
         live.volumetricShadow = rest.volumetricShadow; // ADR-2214
         live.angularRadius = rest.angularRadius;       // ADR-2491
         live.shadowBias = p.shadowBias != nullptr ? p.shadowBias->value() : rest.shadowBias;
@@ -12668,12 +12906,19 @@ void Composition::applyParameters() {
         const AuthoredLight& a = authoredLights_[i];
         PunctualLight& light = scene_.lights[lightIndex];
         const Transform& world = ranges_[nodeIndex].world;
-        light.position = transformPoint(world, a.light.position);
-        light.direction = transformDirection(world, a.light.direction);
+        // ADR-3355: from the values just applied above, in the node's frame, so a route or a key on a riding light
+        // still moves it; the authored ones only where there is no parameter to have applied.
+        const bool applied = i < authoredLightParams_.size();
+        light.position = authoredLightPlace(i).position;
+        light.direction = transformDirection(world, applied ? light.direction : a.light.direction);
         light.up = transformDirection(world, a.light.up);
         // A hidden node's light goes out with it, which is what hiding a lamp means -- the same
         // rule, in the same words, as the asset lights ten lines up.
-        light.intensity = nodeVisible(*nodes_[nodeIndex]) ? a.light.intensity : 0.0f;
+        if (!nodeVisible(*nodes_[nodeIndex])) {
+            light.intensity = 0.0f;
+        } else if (!applied) {
+            light.intensity = a.light.intensity;
+        }
     }
 
     // Own material programs: finals into the scene copies.
@@ -16316,7 +16561,8 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
             }
             g = graph::Graph::loadFile(file);
         } else if (g) { // ADR-3278: the graph files a graph in the scene names are beside the scene
-            graph::setSourceDirectory(!scenePath.empty() ? scenePath.parent_path() : registry.resolve("."));
+            g->sourceDir = !scenePath.empty() ? scenePath.parent_path() : registry.resolve("."); // ADR-3356: its own
+            graph::setSourceDirectory(g->sourceDir);
         }
         if (!g) {
             return fail("scene file '{}': graph: {}", scenePath.string(), g.error().message);

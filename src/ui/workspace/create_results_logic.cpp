@@ -57,7 +57,8 @@ std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::fi
         for (const DelegationView& d : delegationViews(it, log.messages())) {
             for (const app::JournalProduced& p : d.produced) {
                 const std::filesystem::path rel(p.path);
-                if (rel.extension() != ".png" || rel.parent_path().filename() != "preview") {
+                const bool film = rel.extension() == ".mp4";
+                if ((!film && rel.extension() != ".png") || rel.parent_path().filename() != "preview") {
                     continue;
                 }
                 ResultCard c;
@@ -68,9 +69,9 @@ std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::fi
                 c.actor = d.agent;
                 c.art = true;
                 c.at = it.at;
-                c.kind = ResultKind::Still;
-                c.image = abs.string();
-                c.imageHash = p.sha256;
+                c.kind = film ? ResultKind::Clip : ResultKind::Still;
+                (film ? c.video : c.image) = abs.string();
+                c.imageHash = film ? std::string() : p.sha256;
                 c.present = exists ? exists(abs) : true;
                 c.current = true;
                 c.iteration = it.id;
@@ -220,6 +221,18 @@ std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolde
     return out;
 }
 
+bool ResultsPoll::due(const Facts& f, std::chrono::steady_clock::time_point now) {
+    wanted_ = wanted_ || !f.known || f.generation != asked_.generation || f.iterations != asked_.iterations ||
+              f.outcomes != asked_.outcomes || f.unfinishedJobs < asked_.unfinishedJobs;
+    asked_ = f;
+    if (f.show || (!wanted_ && !(f.visible && now - at_ > kEvery))) {
+        return false;
+    }
+    wanted_ = false;
+    at_ = now;
+    return true;
+}
+
 std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
     std::vector<ResultCard> out;
     if (!result.is_object()) {
@@ -262,11 +275,14 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
         }
         if (const auto cur = o.find("current"); cur != o.end() && cur->is_boolean()) {
             c.current = cur->get<bool>();
+        } else if (cur != o.end() && cur->is_null()) {
+            c.currentKnown = false;
         }
         // The first PNG by frame (a capture has one); a video is shown by its kind.
         const nlohmann::json* first = nullptr;
         std::int64_t firstFrame = 0;
         bool anyPresent = false;
+        int pngFiles = 0;
         for (const nlohmann::json& f : *files) {
             if (!f.is_object()) {
                 continue;
@@ -276,6 +292,7 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
                 anyPresent = true;
             }
             if (endsWith(path, ".png")) {
+                ++pngFiles;
                 const std::int64_t frame = f.value("frame", std::int64_t{0});
                 if (first == nullptr || frame < firstFrame) {
                     first = &f;
@@ -291,6 +308,13 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
             c.image = str(*first, "path");
             c.imageHash = str(*first, "sha256");
         }
+        // A render of one picture (a one-frame range written as PNG) is a still, not a clip of one frame: nothing to play.
+        // Two or more PNGs stay a sequence, and a video stays a clip. It keeps its folder's name: every one would be
+        // called frame_000000 otherwise.
+        const bool onePicture = c.kind == ResultKind::Clip && c.video.empty() && pngFiles == 1;
+        if (onePicture) {
+            c.kind = ResultKind::Still;
+        }
         // A rendered image sequence plays in the viewer like a video: it is named by its first frame.
         c.sequence = c.kind == ResultKind::Clip && c.video.empty() && !c.image.empty();
         if (c.sequence) {
@@ -298,8 +322,9 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
         }
         const std::string named = !c.image.empty() ? c.image : !c.video.empty() ? c.video : str(files->front(), "path");
         const std::filesystem::path p(named);
-        c.title = c.kind == ResultKind::Clip && (c.video.empty() || c.sequence) ? p.parent_path().filename().string()
-                                                                 : p.stem().string();
+        c.title = (c.kind == ResultKind::Clip && (c.video.empty() || c.sequence)) || onePicture
+                      ? p.parent_path().filename().string()
+                      : p.stem().string();
         if (c.title.empty()) {
             c.title = c.job;
         }
@@ -370,7 +395,8 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
             continue;
         }
         c.older = !c.current;
-        const auto made = parseIsoTime(c.at);
+        c.madeAt = parseIsoTime(c.at);
+        const auto made = c.madeAt;
         const IterationWindow* owner = nullptr;
         if (const auto a = attached.find(c.job); a != attached.end()) {
             for (const IterationWindow& w : windows) {
@@ -419,12 +445,14 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
         for (ResultGroup& g : groups) {
             if (!a.iteration.empty() && g.iteration == a.iteration) {
                 g.cards.push_back(a);
+                g.cards.back().madeAt = parseIsoTime(a.at);
                 placed = true;
                 break;
             }
         }
         if (!placed && a.reference) {
             other.cards.push_back(a); // a reference kept before any iteration here, or from an earlier session
+            other.cards.back().madeAt = parseIsoTime(a.at);
         }
     }
     if (filter == ResultFilter::ThisIteration) {
@@ -443,10 +471,8 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
         if (a.review() && a.momentTime != b.momentTime) {
             return a.momentTime < b.momentTime;
         }
-        const auto ta = parseIsoTime(a.at);
-        const auto tb = parseIsoTime(b.at);
-        if (ta && tb && *ta != *tb) {
-            return *ta > *tb;
+        if (a.madeAt && b.madeAt && *a.madeAt != *b.madeAt) {
+            return *a.madeAt > *b.madeAt;
         }
         return a.job > b.job;
     };
@@ -454,6 +480,57 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
         std::stable_sort(g.cards.begin(), g.cards.end(), newestFirst);
     }
     return groups;
+}
+
+namespace {
+
+// The local calendar day, as a number that changes at local midnight.
+long localDay(std::chrono::system_clock::time_point now) {
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    std::tm local{};
+    localtime_r(&t, &local);
+    return (local.tm_year + 1900) * 1000L + local.tm_yday;
+}
+
+void addCard(std::string& key, const ResultCard& c) {
+    key += fmt::format("{}|{}|{}|{}|{}|{}|{}|{}|{}\n", c.job, c.title, c.at, c.iteration, c.image, c.video, c.author,
+                       c.present, c.current);
+}
+
+} // namespace
+
+const std::vector<ResultGroup>& ResultGroupCache::get(const Inputs& in, const std::function<std::vector<ResultCard>()>& cards) {
+    static const std::map<std::string, std::string> noSources;
+    static const std::map<std::string, ResultAttachment> noAttached;
+    static const std::vector<ResultCard> noCards;
+    static const std::vector<IterationWindow> noWindows;
+    const auto& windows = in.windows != nullptr ? *in.windows : noWindows;
+    const auto& sources = in.sources != nullptr ? *in.sources : noSources;
+    const auto& attached = in.attached != nullptr ? *in.attached : noAttached;
+    const auto& agentCards = in.agentCards != nullptr ? *in.agentCards : noCards;
+
+    std::string key = fmt::format("{}/{}/{}\n", in.outputsRevision, static_cast<int>(in.filter), localDay(in.now));
+    for (const IterationWindow& w : windows) {
+        key += fmt::format("w{}|{}|{}|{}\n", w.id, w.n, w.from.time_since_epoch().count(),
+                           w.to ? w.to->time_since_epoch().count() : -1);
+    }
+    for (const auto& [job, who] : sources) {
+        key += fmt::format("s{}|{}\n", job, who);
+    }
+    for (const auto& [job, a] : attached) {
+        key += fmt::format("a{}|{}|{}|{}\n", job, a.iteration, a.moment, a.time);
+    }
+    for (const ResultCard& c : agentCards) {
+        addCard(key, c);
+    }
+    if (have_ && key == key_) {
+        return groups_;
+    }
+    groups_ = groupResults(cards(), windows, in.filter, sources, attached, agentCards);
+    key_ = std::move(key);
+    have_ = true;
+    ++regroups_;
+    return groups_;
 }
 
 } // namespace avgen::ui::workspace

@@ -48,6 +48,7 @@ struct ResultCard {
     bool sequence = false; // a clip rendered as numbered images: the viewer plays them like a video
     std::string manifest;
     bool current = false;  // made from the scene as it is now
+    bool currentKnown = true; // false: `output.list` could not say (the scene was edited during a running show)
     bool present = true;   // its file is still on disk
     std::size_t frames = 0;
     std::string iteration; // the iteration it belongs to ("" for Other results)
@@ -62,6 +63,8 @@ struct ResultCard {
     // 114 D2: a Draft quick-look (`render.capture {view: "draft"}`, `provenance.render.view`, `final: false`): never a
     // deliverable, and labelled so wherever it is shown.
     bool draft = false;
+    // `at` parsed once (by `groupResults`), so sorting never parses a date again. None: `at` did not parse.
+    std::optional<std::chrono::system_clock::time_point> madeAt;
     [[nodiscard]] bool review() const { return !moment.empty(); }
 };
 
@@ -104,6 +107,30 @@ struct IterationWindow {
 [[nodiscard]] std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolder,
                                                      const std::vector<IterationWindow>& windows);
 
+// When Create asks for the project's outputs again. A project opened, an iteration that started or ended and a job that
+// finished ask in every workspace; the 15 s look for files made elsewhere only while Create is on screen. During a show
+// nothing is asked: the audience's frames come first, and what came due meanwhile is asked once when the show ends.
+class ResultsPoll {
+public:
+    struct Facts {
+        std::uint64_t generation = 0; // the open project
+        std::size_t iterations = 0;
+        std::size_t outcomes = 0;
+        std::size_t unfinishedJobs = 0;
+        bool known = false;   // an answer for this project is in
+        bool visible = false; // the Create workspace is the one on screen
+        bool show = false;    // a show is running, or Perform is on
+    };
+    static constexpr std::chrono::seconds kEvery{15};
+    // True: ask now (counted as asked). Call every frame no answer is awaited.
+    [[nodiscard]] bool due(const Facts& f, std::chrono::steady_clock::time_point now);
+
+private:
+    Facts asked_{};
+    bool wanted_ = false;
+    std::chrono::steady_clock::time_point at_{};
+};
+
 enum class ResultFilter : std::uint8_t { Everything, Stills, Clips, ThisIteration };
 [[nodiscard]] const char* filterLabel(ResultFilter f);
 // "everything", "stills", "clips", "iteration" (the capture flag's names).
@@ -126,5 +153,31 @@ struct ResultGroup {
                                                     const std::map<std::string, std::string>& sources = {},
                                                     const std::map<std::string, ResultAttachment>& attached = {},
                                                     const std::vector<ResultCard>& agentCards = {});
+
+// The groups for the Results region, kept between frames. The region asks every frame; the groups are made again
+// only when something they are made from changed: the outputs (`outputsRevision`), the filter, the iterations, who
+// started which job, the review attachments, the agents' and references' cards, or the local calendar day.
+class ResultGroupCache {
+public:
+    struct Inputs {
+        std::uint64_t outputsRevision = 0;
+        ResultFilter filter = ResultFilter::Everything;
+        const std::vector<IterationWindow>* windows = nullptr;
+        const std::map<std::string, std::string>* sources = nullptr;
+        const std::map<std::string, ResultAttachment>* attached = nullptr;
+        const std::vector<ResultCard>* agentCards = nullptr;
+        std::chrono::system_clock::time_point now;
+    };
+    // `cards` makes the output cards, called only when the groups are made again.
+    const std::vector<ResultGroup>& get(const Inputs& in, const std::function<std::vector<ResultCard>()>& cards);
+    // How many times the groups were made (a test counts them over unchanged frames).
+    [[nodiscard]] std::uint64_t regroups() const { return regroups_; }
+
+private:
+    std::string key_;
+    std::vector<ResultGroup> groups_;
+    bool have_ = false;
+    std::uint64_t regroups_ = 0;
+};
 
 } // namespace avgen::ui::workspace

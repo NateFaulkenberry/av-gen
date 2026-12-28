@@ -2,6 +2,8 @@ include(Catch)
 
 file(GLOB_RECURSE AVGEN_UNIT_TEST_SOURCES CONFIGURE_DEPENDS unit/*.cpp integration/*.cpp support/*.cpp)
 add_executable(avgen_tests ${AVGEN_UNIT_TEST_SOURCES})
+include(StdTypeinfoCheck)
+avgen_check_std_typeinfo(avgen_tests)
 target_include_directories(avgen_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # The Quality Lab's metric engine, so its distortion ladder (docs/quality-lab/metrics.md 4.1) runs
 # in the ordinary unit suite rather than in a harness of its own.
@@ -14,6 +16,8 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/contact_scan.cpp" # ADR-3233: the engine keeps the latest scan
     "${CMAKE_SOURCE_DIR}/src/app/engine_project.cpp" # QA pass 2: engine.cpp's project persistence
     "${CMAKE_SOURCE_DIR}/src/app/engine_save_as.cpp" # ADR-3278: Save As
+    "${CMAKE_SOURCE_DIR}/src/app/autosave.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/autosaver.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
     # ADR-902: `avgen --audit-routes` -- an offline engine and a report, no GPU, so it is checked here.
     "${CMAKE_SOURCE_DIR}/src/app/route_audit_cli.cpp"
@@ -34,12 +38,18 @@ target_sources(avgen_tests PRIVATE
     # reason `output_preview.cpp` is -- a sequence that is a frame short, or hashes out of order,
     # is the kind of wrong that a device is not needed to find and a device makes harder to find.
     "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/offline_worker.cpp"
     # A path-traced sequence (ADR-383). It needs no GPU -- which is the whole point of it -- so it
     # belongs in the CPU suite where it can actually be run.
     "${CMAKE_SOURCE_DIR}/src/app/trace_sequence.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/render_audio.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/contact_sound.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_player.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/offline_engine.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/rehearsal.cpp" # ADR-3360
+    "${CMAKE_SOURCE_DIR}/src/app/rehearsal_sound.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_recorder.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"
     # The adaptive render-scale controller (§15-§17). Deliberately GPU-free and clock-free -- it
@@ -193,7 +203,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/studio/go_live_gate.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/live_sweep.cpp" # ADR-2446 (F-11): the live sweep's judgement
     "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_monitor.cpp"
-    "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_preview.cpp" # ADR-2424 (F-4)
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_target.cpp" # ADR-3343
     "${CMAKE_SOURCE_DIR}/src/ui/studio/performer_controls.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_rides.cpp" # ADR-2416 (F-3): show rides and the held chord
     "${CMAKE_SOURCE_DIR}/src/ui/studio/set_list_view.cpp" # ADR-2425 (F-6): the set list's rows
@@ -408,6 +418,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/contact_scan.cpp" # ADR-3233: the engine keeps the latest scan
         "${CMAKE_SOURCE_DIR}/src/app/engine_project.cpp" # QA pass 2: engine.cpp's project persistence
         "${CMAKE_SOURCE_DIR}/src/app/engine_save_as.cpp" # ADR-3278: Save As
+        "${CMAKE_SOURCE_DIR}/src/app/autosave.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
         "${CMAKE_SOURCE_DIR}/src/app/transport.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/recent_files.cpp"
@@ -427,6 +438,8 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         # binaries' mtimes against your sources before trusting a green run (docs/testing.md).
         "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_job.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/replay_worker.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/offline_worker.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_audio.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/contact_sound.cpp"
         # ADR-2159: the one way a render job is built, and the API host's GPU half.
@@ -436,6 +449,11 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         # ADR-2881: `--hybrid`'s settings (the camera among them) are built by a function in this file, which a test calls.
         "${CMAKE_SOURCE_DIR}/src/app/hybrid_cli.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_player.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/offline_engine.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/rehearsal.cpp" # ADR-3360
+    "${CMAKE_SOURCE_DIR}/src/app/rehearsal_sound.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_recorder.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/world_director.cpp"
@@ -452,9 +470,8 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/placement.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/output_manager.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/output_manager_gpu.cpp"
-        # ADR-2424 (F-4): the Perform output preview's GPU half and its budget logic.
-        "${CMAKE_SOURCE_DIR}/src/app/perform_preview.cpp"
-        "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_preview.cpp"
+        # ADR-3343: the Perform output preview's GPU half and its budget logic.
+        "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_target.cpp"
         # ADR-764: a proposed plan's preview stills, rendered from a scratch copy.
         "${CMAKE_SOURCE_DIR}/src/app/director_stills.cpp"
         # ADR-1100: the engine reads and writes the project's live block through these.
@@ -467,7 +484,9 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/edit_capture.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/ai_edit_sink.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/directing_record.cpp" # ControlPanel (the examples menu test) draws the Director panel
+        "${CMAKE_SOURCE_DIR}/src/app/live_mode.cpp" # ADR-3343: the Perform page's click test
         "${CMAKE_SOURCE_DIR}/src/app/examples.cpp")
+    avgen_check_std_typeinfo(avgen_render_tests)
     target_include_directories(avgen_render_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(avgen_render_tests PRIVATE AVGEN_GLASS_FIXTURE_DIR="${AVGEN_GLASS_FIXTURE_DIR}") # ADR-1819
     # ADR-2520: test_demo_arms_gpu.cpp runs tools/demo/run-demo.sh against this build's app and fakes.

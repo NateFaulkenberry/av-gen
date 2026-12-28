@@ -74,6 +74,9 @@ std::vector<Window*>& liveWindows() {
 
 // The video subsystem is reference counted by SDL; windows and displays() share it.
 bool initVideo() {
+    // ADR-3353: SDL blocks the screen saver for as long as video is up unless told not to. A show blocks it
+    // (platform::PowerPolicy); editing does not.
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         log::warn("SDL video init failed: {}", SDL_GetError());
         return false;
@@ -169,6 +172,9 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
     if (window->metalLayer_ == nullptr) {
         return fail("SDL_Metal_GetLayer returned null");
     }
+#if defined(__APPLE__)
+    window->presentTimes_ = PresentTimes::watch(window->metalLayer_);
+#endif
     if (dialogState().eventType == 0) {
         dialogState().eventType = SDL_RegisterEvents(1);
     }
@@ -186,6 +192,9 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
 }
 
 Window::~Window() {
+#if defined(__APPLE__)
+    presentTimes_.reset(); // while its layer is alive
+#endif
     if (metalView_ != nullptr) {
         SDL_Metal_DestroyView(metalView_);
     }
@@ -339,6 +348,12 @@ FrameEvents Window::pollEvents(const std::function<void(const SDL_Event&)>& sink
 }
 
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0; }
+
+bool Window::covered() const {
+    return (SDL_GetWindowFlags(window_) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) != 0;
+}
+
+void Window::bringToFront() { SDL_RaiseWindow(window_); }
 
 int Window::displayIndex() const { return indexForDisplayId(SDL_GetDisplayForWindow(window_)); }
 

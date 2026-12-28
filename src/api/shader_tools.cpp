@@ -374,7 +374,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
              {"node", schema::string("A surface shader's model: the node's name")},
              {"material", schema::string("The one material of that model it draws, by name (left out: all of it)")},
              {"inputs", anything("Input values for the preview, by input name: a number, true/false or an array")},
-             {"time", schema::number("The preview frame's time in seconds (default: the playhead)", 0.0)},
+             {"time", schema::number("The preview frame's time in seconds (default: the playhead). More than 60 seconds in, only the last 60 are played before it, so its particles are not the exact ones", 0.0)},
              {"width", schema::integer("The preview's width in pixels (default 640; the height follows the project)", 64, 1920)},
              {"tier", schema::string("The preview's quality tier (default realtime)", {"preview", "realtime", "high", "offline"})}},
             {"name", "source"});
@@ -487,6 +487,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
             const double t = args.contains("time") ? args.at("time").get<double>() : std::max(0.0, engine.positionSeconds());
             request.startSeconds = t;
             request.endSeconds = t + 1.0 / fps;
+            request.replayWindowSeconds = previewReplayWindow(t, kPreviewReplaySeconds); // ADR-3352: hours in, too
             json renderArgs{{"width", args.value("width", 640)}, {"tier", args.value("tier", std::string("realtime"))}};
             // The project copy the job renders gets the candidate in place of the layer of that name, or at the end.
             const auto amend = [&](const fs::path& snapshot) -> Result<void> {

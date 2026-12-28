@@ -219,6 +219,13 @@ struct EditorVisuals {
     std::vector<glm::vec3> navVistas;
 };
 
+// The light whose marker is under `ndc`, as an index into `authoredLights()`, or -1.
+[[nodiscard]] int pickLightMarker(const scene::Composition& composition, const scene::Camera& camera, float aspect,
+                                  glm::vec2 ndc);
+// Adds a couple of metres around each selected light and camera to `bounds`: neither has a mesh.
+void includeSelectedPoints(scene::WorldBounds& bounds, const scene::Composition& composition,
+                           std::span<const SelectionRef> refs);
+
 class WorldEditor : public app::EditContext {
 public:
     // ADR-2364: the editor edits THE selection, which it does not own: the Studio store's
@@ -408,7 +415,8 @@ private:
         glm::vec3 position{0.0f};
         glm::vec3 rotation{0.0f}; // Euler degrees, the parameter's own units
         glm::vec3 scale{1.0f};
-        glm::vec3 worldPosition{0.0f};
+        glm::vec3 worldPosition{0.0f}; // as drawn
+        glm::vec3 placedApart{0.0f};   // from there to where it is placed: not zero while a hand has it (ADR-3254)
     };
     std::vector<StartTransform> startTransforms_;
 
@@ -417,9 +425,12 @@ private:
     // world angles rather than a local Euler triple.
     struct StartLight {
         std::string id;                   // the parameter path's stem, not the display name
-        glm::vec3 position{0.0f};
-        glm::vec3 direction{0.0f, -1.0f, 0.0f};
+        glm::vec3 position{0.0f};         // in the world
+        glm::vec3 direction{0.0f, -1.0f, 0.0f}; // in the world
+        glm::vec3 local{0.0f};            // its own offset, which is what a drag writes
+        scene::Transform frame;           // of the node it rides
         bool aimed = false;               // directional or spot: has azimuth/elevation parameters
+        bool carried = false;             // the node it rides is being dragged too, and takes it along
     };
     std::vector<StartLight> startLights_;
 

@@ -227,6 +227,7 @@ bool StudioShell::dispatch(ShellHost& host, const KeyChord& chord, const FocusSt
         c->run();
         return true;
     }
+    host.commands->refused(*c, g);
     // A modified chord that matched is the shell's, even when it cannot run now: Cmd+Z with nothing to undo must
     // not fall through and mean something else. A bare key that cannot run is left to whoever else wants it.
     return (chord.mods & (kModCmd | kModCtrl | kModAlt)) != 0;
@@ -277,6 +278,11 @@ void StudioShell::drawMenuBar(ShellHost& host) {
             if (kit::gatedMenuItem(label.c_str(), keys.empty() ? nullptr : keys.c_str(), gate,
                                    c->checked ? &checked : nullptr)) {
                 c->run();
+            }
+            // A greyed item still answers a click for the commands that must say why.
+            if (!gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
+                ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                host.commands->refused(*c, gate);
             }
             if (gate.enabled() && !c->help.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                 // G-2: an Advanced panel says why it is still one.
@@ -626,7 +632,8 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     };
     std::vector<Item> left;
     const bool dirty = store.session.projectOpen() && store.session.dirty();
-    left.push_back({saveStateText(store.session, store.workspace.scratch), dirty ? p.dirty : p.textMuted, 0, 1});
+    left.push_back({frame.saving ? std::string("Saving...") : saveStateText(store.session, store.workspace.scratch),
+                    dirty ? p.dirty : p.textMuted, 0, 1});
     if (const std::string show = showChipText(store.show); !show.empty()) {
         left.push_back({show, IM_COL32_WHITE, p.live, 2});
     }
@@ -643,6 +650,9 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         left.push_back(std::move(it));
     }
+    if (!frame.playingLine.empty()) {
+        left.push_back({frame.playingLine, p.held, 0, 2}); // ADR-3342
+    }
     if (const std::string agent = agentText(store.agents); !agent.empty()) {
         Item it{std::string(kit::icon::kAgent) + " " + agent, p.agent, 0, 4};
         // Held and paused are states the person can act on: they read as waiting, not as the agent's own colour.
@@ -657,6 +667,9 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     }
     if (const std::string assets = assetChipText(host.assets); !assets.empty()) {
         left.push_back({std::string(kit::icon::kExternal) + " " + assets, p.warning, 0, 4});
+    }
+    if (frame.pausedForSpeed) {
+        left.push_back({"Paused while measuring speed", p.processing, 0, 2});
     }
     left.push_back({frame.playhead, frame.playing ? p.text : p.textMuted, 0, 5, true});
     if (!frame.message.empty()) {
@@ -876,10 +889,12 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
 
 void StudioShell::drawToasts(ShellHost& host) {
     studio::StudioStore& store = *host.store;
-    if (store.workspace.current == WorkspaceId::Perform) {
-        return; // no toasts over a show; they stay in the centre
+    const bool overShow = store.workspace.current == WorkspaceId::Perform;
+    auto toasts = store.notifications.toasts(host.now);
+    if (overShow) {
+        // No toasts over a show (they stay in the centre), except one that answers what the person just asked for.
+        std::erase_if(toasts, [](const studio::Notification* n) { return !n->overShow; });
     }
-    const auto toasts = store.notifications.toasts(host.now);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     float y = vp->WorkPos.y + vp->WorkSize.y - 12.0f;
     const Palette& p = palette();
@@ -1107,6 +1122,11 @@ void StudioShell::drawPalette(ShellHost& host) {
     }
     if (chosen >= 0 && chosen < static_cast<int>(items.size())) {
         const PaletteItem item = items[static_cast<std::size_t>(chosen)];
+        if (!item.gate.enabled() && item.kind == PaletteKind::Command) {
+            if (const Command* command = host.commands->find(item.id)) {
+                host.commands->refused(*command, item.gate);
+            }
+        }
         if (item.gate.enabled()) {
             ImGui::CloseCurrentPopup();
             switch (item.kind) {

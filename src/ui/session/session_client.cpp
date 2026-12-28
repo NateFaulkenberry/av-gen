@@ -14,6 +14,10 @@ struct CallState {
     bool done = false;
     api::CallResult result;
     std::string shareKey; // non-empty while this read may be shared
+    bool look = false;     // ADR-3356: runs on the looks runner
+    std::string lookKey;
+    std::uint64_t lookId = 0;
+    ai::CancelToken lookCancel;
     std::vector<std::function<void(const api::CallResult&)>> onDone;
 };
 
@@ -45,6 +49,13 @@ bool immediateTool(const ToolId& tool) {
                std::end(kCheapSessionTools);
 }
 
+bool isLookCall(const ToolId& tool, const nlohmann::json& args) {
+    if (tool.name == "render.coverage") {
+        return true;
+    }
+    return tool.name == "render.probe" && args.is_object() && (args.contains("time") || args.contains("frame"));
+}
+
 // ---- CallHandle ----
 
 bool CallHandle::pending() const { return state_ != nullptr && !state_->done; }
@@ -62,7 +73,8 @@ RouteTaken CallHandle::route() const { return state_ != nullptr ? state_->route 
 SessionClient::SessionClient(api::Session& session, Options options)
     : session_(&session), options_(std::move(options)) {
     current_.frame = 1;
-    runner_ = std::thread([this] { runnerLoop(); });
+    runner_ = std::thread([this] { runnerLoop(false); });
+    looker_ = std::thread([this] { runnerLoop(true); });
 }
 
 SessionClient::~SessionClient() {
@@ -70,10 +82,16 @@ SessionClient::~SessionClient() {
         const std::lock_guard lock(mutex_);
         stopping_ = true;
         stopToken_.cancel(); // a call still waiting in the host queue is withdrawn and never runs
+        for (auto& [key, entry] : lookTokens_) {
+            entry.second.cancel(); // a look stops at its next step
+        }
     }
     wake_.notify_all();
     if (runner_.joinable()) {
         runner_.join();
+    }
+    if (looker_.joinable()) {
+        looker_.join();
     }
     for (GestureTransaction* g : gestures_) {
         g->clientGone();
@@ -171,6 +189,10 @@ CallHandle SessionClient::call(const ToolId& tool, nlohmann::json args, CallSpec
     }
 
     Route route = s->spec.route;
+    if (isLookCall(tool, s->args)) {
+        s->look = true;
+        route = Route::Deferred; // never inline: it builds a copy of the project
+    }
     if (route == Route::Auto) {
         route = immediateTool(tool) && !heavy(tool) ? Route::Inline : Route::Deferred;
         if (route == Route::Inline && (!carry_.empty() || !budgetLeft())) {
@@ -198,9 +220,21 @@ CallHandle SessionClient::call(const ToolId& tool, nlohmann::json args, CallSpec
     ++current_.deferred;
     {
         const std::lock_guard lock(mutex_);
-        toRun_.push_back(s);
+        if (s->look) {
+            // A newer look for the same key replaces the older one, queued or running.
+            s->lookKey = s->spec.supersedeKey.empty() ? fmt::format("#{}", ++lookSerial_) : s->spec.supersedeKey;
+            if (const auto old = lookTokens_.find(s->lookKey); old != lookTokens_.end()) {
+                old->second.second.cancel();
+            }
+            s->lookCancel = ai::CancelToken();
+            s->lookId = ++lookSerial_;
+            lookTokens_[s->lookKey] = {s->lookId, s->lookCancel};
+            toLook_.push_back(s);
+        } else {
+            toRun_.push_back(s);
+        }
     }
-    wake_.notify_one();
+    wake_.notify_all();
     return CallHandle(s);
 }
 
@@ -241,24 +275,31 @@ void SessionClient::attach(GestureTransaction* g) {
 
 void SessionClient::detach(GestureTransaction* g) { std::erase(gestures_, g); }
 
-void SessionClient::runnerLoop() {
+void SessionClient::runnerLoop(bool looks) {
     while (true) {
         std::shared_ptr<CallState> s;
         {
             std::unique_lock lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || !toRun_.empty(); });
+            auto& queue = looks ? toLook_ : toRun_;
+            wake_.wait(lock, [&] { return stopping_ || !queue.empty(); });
             if (stopping_) {
                 return;
             }
-            s = std::move(toRun_.front());
-            toRun_.pop_front();
+            s = std::move(queue.front());
+            queue.pop_front();
         }
         api::CallOptions opts;
         opts.transaction = s->spec.transaction;
         opts.irreversible = s->spec.irreversible;
-        opts.cancel = stopToken_;
+        opts.cancel = s->look ? s->lookCancel : stopToken_;
+        opts.supersedeKey = s->spec.supersedeKey;
         api::CallResult r = session_->call(s->tool.name, s->args, opts);
         const std::lock_guard lock(mutex_);
+        if (s->look) {
+            if (const auto it = lookTokens_.find(s->lookKey); it != lookTokens_.end() && it->second.first == s->lookId) {
+                lookTokens_.erase(it);
+            }
+        }
         completed_.emplace_back(std::move(s), std::move(r));
     }
 }

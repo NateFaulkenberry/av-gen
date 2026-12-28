@@ -167,16 +167,18 @@ Flags for both:
 | `--allow-subprocess` | tools may start child processes (`performance.profile_scene` and its family) |
 
 `call` also takes `--project <p.json>` (open it first; its folder becomes readable and writable) and `--save`
-(save the project after the calls, if they all succeeded). A render job a `call` started and did not `job.wait`
-for is run to the end before the process exits.
+(save the project after the calls, if they all succeeded). A job of any kind that a `call` started and did
+not `job.wait` for (a render, a song analysis, an asset check) is run to the end before the process exits. If such a
+job fails, its reason is in the log on stderr, and the exit code is 1. Ctrl-C cancels what is running and exits with
+130; a second Ctrl-C ends the process at once.
 
 **With no root, every path is refused** with `PERMISSION_DENIED`: a session is never given a folder by guessing.
 Each root must exist, and is made absolute once, on the command line; inside the session a relative path means
 the open project's folder (or the first write root), never the directory you started in.
 
-`call`'s exit codes: 0 success; 1 a tool failed (the envelope is still printed); 2 bad arguments; 7 the host
-could not start (or `--project` would not open). `serve` exits 0, 2 for bad arguments, 7 if the session could
-not be created.
+`call`'s exit codes: 0 success; 1 a tool or a job it started failed (the envelope is still printed); 2 bad
+arguments; 7 the host could not start (or `--project` would not open); 130 stopped by Ctrl-C. `serve` exits 0, 2 for
+bad arguments, 7 if the session could not be created.
 
 ## Environment variables
 
@@ -198,6 +200,8 @@ not be created.
 | `AVGEN_E2E_ACCEPT` | `--e2e` only: `1` takes this run's captures as the baselines (never automatic) |
 | `AVGEN_E2E_BASELINES` | `--e2e` only: the baselines folder (default `~/Library/Caches/avgen-studio-e2e/baselines`; never committed) |
 | `AVGEN_E2E_TRACE` | `--e2e` only: set to anything to log one line a frame of focus, popup and input state (finding why a scripted gesture did nothing) |
+| `AVGEN_E2E_REHEARSAL_PERF` | `--e2e` only: set to anything to run the rehearsal frame-time test, with a heavy `--project`; unset, the test is skipped |
+| `AVGEN_E2E_PICK_INLINE` | `--e2e` only: set to anything to make the note picker's look at the scene on the frame thread, as before it had a worker, so that the test of it can be seen to fail |
 | `AVGEN_HELP_DIR` | where this Help system looks for its content first |
 | `AVGEN_PERFORM_PREVIEW_TIMING` | measurement only: time the Perform output preview's pass on the GPU and, after 600 frames in Perform, log its CPU, GPU and total cost and the frame interval. The budget never latches in this mode (ADR-2424) |
 | `AVGEN_PERFORM_PREVIEW_OFF` | measurement only: Perform does not refresh its output preview, so the same run gives the frame interval without it (ADR-2424) |

@@ -32,7 +32,7 @@ reason, whichever way you reach it.
 | `Cmd+,` | Settings, in any workspace |
 | `Cmd+1` ... `Cmd+5` | Overview, Create, Inspect, Render, Advanced |
 | `Cmd+K` | Go to Anything: commands, workspaces, recent projects and Help (`>` commands only, `?` Help only) |
-| `Cmd+Shift+L` | Perform (listed and disabled until performance mode is built) |
+| `Cmd+Shift+L` | enter or leave Perform; leaving stops playback and returns to the start |
 | `Cmd+Z` | undo the last edit, whoever made it, you or an agent |
 | `Cmd+Shift+Z`, `Cmd+Y` | redo |
 | `Cmd+X`, `Cmd+C`, `Cmd+V` | cut, copy, paste |
@@ -59,6 +59,17 @@ used to open them (`O`, `S`, `E`) are retired, because a single letter belongs t
 They are suppressed whenever a text field or another widget wants the keyboard. The transport keys repeat when held,
 so holding `Left` walks the piece backwards frame by frame. `Left`/`Right` step a frame unless the world editor
 consumed them to nudge a selection.
+
+## Projection window (during a show)
+
+A projection that opens on this screen takes the keyboard. While a show is on, these keys still reach the studio from it.
+
+| Keys | Does |
+|---|---|
+| `PageUp`, `PageDown` | the previous or next scene |
+| `Cmd+Shift+L` | enter or leave Perform |
+
+The modifier keys on their own (`Ctrl`, `Shift`, `Cmd`) pass through too, so a chord that starts in the projection window still works. They are not shortcuts of their own.
 
 ## World editor (the viewport)
 

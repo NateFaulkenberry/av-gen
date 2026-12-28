@@ -648,6 +648,9 @@
           ],
           "type": "string"
         },
+        "anisotropy": {
+          "x-avgen-untyped": true
+        },
         "baseColor": {
           "items": {
             "type": "number"
@@ -684,8 +687,14 @@
         "program": {
           "type": "string"
         },
+        "refraction": {
+          "x-avgen-untyped": true
+        },
         "roughness": {
           "type": "number"
+        },
+        "thinFilm": {
+          "x-avgen-untyped": true
         },
         "toon": {
           "description": "ADR-1071.",
@@ -2046,13 +2055,126 @@
         "distribution": {
           "anyOf": [
             {
-              "description": "single: one copy.",
+              "description": "single: one copy. The other keys belong to other kinds; a saved scene carries them and a single copy ignores them.",
               "properties": {
+                "alignToSpline": {
+                  "type": "boolean"
+                },
+                "center": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
                 "count": {
                   "type": "integer"
                 },
+                "end": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "endAngle": {
+                  "type": "number"
+                },
+                "generator": {
+                  "x-avgen-untyped": true
+                },
+                "gridCount": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "gridSpacing": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
                 "kind": {
                   "const": "single"
+                },
+                "orientAlong": {
+                  "type": "boolean"
+                },
+                "orientation": {
+                  "enum": [
+                    "none",
+                    "outward",
+                    "inward",
+                    "tangent"
+                  ],
+                  "type": "string"
+                },
+                "plane": {
+                  "enum": [
+                    "xz",
+                    "xy",
+                    "yz"
+                  ],
+                  "type": "string"
+                },
+                "points": {
+                  "x-avgen-untyped": true
+                },
+                "radius": {
+                  "type": "number"
+                },
+                "radiusGrowth": {
+                  "type": "number"
+                },
+                "roll": {
+                  "type": "number"
+                },
+                "spacing": {
+                  "type": "number"
+                },
+                "spiralAngle": {
+                  "type": "number"
+                },
+                "spiralHeight": {
+                  "type": "number"
+                },
+                "spline": {
+                  "type": "string"
+                },
+                "splineEnd": {
+                  "type": "number"
+                },
+                "splineOffset": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "splineStart": {
+                  "type": "number"
+                },
+                "start": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "startAngle": {
+                  "type": "number"
+                },
+                "turns": {
+                  "type": "number"
                 }
               },
               "required": [
@@ -2155,16 +2277,88 @@
         "source": {
           "anyOf": [
             {
-              "description": "box",
+              "description": "box: uses size, subdivisions, bevel and bevelSegments. The other keys belong to other kinds; a saved scene carries them and a box ignores them.",
               "properties": {
+                "asset": {
+                  "type": "string"
+                },
                 "bevel": {
                   "type": "number"
                 },
                 "bevelSegments": {
                   "type": "integer"
                 },
+                "caps": {
+                  "type": "boolean"
+                },
+                "curve": {
+                  "x-avgen-untyped": true
+                },
+                "fiberLength": {
+                  "type": "number"
+                },
+                "fiberMinPixels": {
+                  "type": "number"
+                },
+                "fiberSegments": {
+                  "type": "integer"
+                },
+                "fiberTaper": {
+                  "type": "number"
+                },
+                "fiberWidth": {
+                  "type": "number"
+                },
+                "font": {
+                  "x-avgen-untyped": true
+                },
+                "generated": {
+                  "x-avgen-untyped": true
+                },
+                "generatedPart": {
+                  "type": "integer"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "heightSegments": {
+                  "type": "integer"
+                },
                 "kind": {
                   "const": "box"
+                },
+                "majorRadius": {
+                  "type": "number"
+                },
+                "majorSegments": {
+                  "type": "integer"
+                },
+                "meshBudget": {
+                  "type": "integer"
+                },
+                "minorRadius": {
+                  "type": "number"
+                },
+                "minorSegments": {
+                  "type": "integer"
+                },
+                "pointSize": {
+                  "type": "number"
+                },
+                "radialSegments": {
+                  "type": "integer"
+                },
+                "radius": {
+                  "type": "number"
+                },
+                "reference": {
+                  "type": "string"
+                },
+                "rings": {
+                  "type": "integer"
+                },
+                "segments": {
+                  "type": "integer"
                 },
                 "size": {
                   "description": "Metres.",
@@ -2177,6 +2371,42 @@
                 },
                 "subdivisions": {
                   "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "textAlign": {
+                  "type": "integer"
+                },
+                "textDepth": {
+                  "type": "number"
+                },
+                "textSize": {
+                  "type": "number"
+                },
+                "textTracking": {
+                  "type": "number"
+                },
+                "textVAlign": {
+                  "type": "integer"
+                },
+                "tubeCaps": {
+                  "type": "boolean"
+                },
+                "tubeRadius": {
+                  "type": "number"
+                },
+                "tubeSegments": {
+                  "type": "integer"
+                },
+                "tubeSides": {
+                  "type": "integer"
+                },
+                "tubeTaper": {
+                  "type": "number"
+                },
+                "tubeTwist": {
+                  "type": "number"
                 }
               },
               "required": [
@@ -2463,6 +2693,23 @@
               "type": "object",
               "x-avgen-unknownKeys": "refuse"
             },
+            "mark": {
+              "additionalProperties": true,
+              "properties": {
+                "crowd": {
+                  "description": "at once, for crowds",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "featured": {
+                  "description": "at once, for characters",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-avgen-unknownKeys": "refuse"
+            },
             "ripple": {
               "additionalProperties": true,
               "properties": {
@@ -2679,6 +2926,93 @@
                       "type": "object",
                       "x-avgen-unknownKeys": "refuse"
                     },
+                    "mark": {
+                      "additionalProperties": true,
+                      "description": "The ground keeps a print: of a foot, of something that landed, or a trail along the way a body went. It lies on ground, floors and rocks, never on water, plants or characters, and is shaded in: the ground keeps its shape. A crowd's prints wear the ground where many have walked.",
+                      "properties": {
+                        "color": {
+                          "description": "Of its stain and its glow, red green blue, 0 to 1",
+                          "items": {
+                            "type": "number"
+                          },
+                          "maxItems": 3,
+                          "minItems": 3,
+                          "type": "array"
+                        },
+                        "depth": {
+                          "description": "Metres it is pressed in: 0.06 snow, 0.03 mud, 0.015 sand",
+                          "maximum": 0.5,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "dims": {
+                          "description": "Seconds until its glow has gone",
+                          "maximum": 3600.0,
+                          "minimum": 0.5,
+                          "type": "number"
+                        },
+                        "dries": {
+                          "description": "Seconds until it is dry",
+                          "maximum": 3600.0,
+                          "minimum": 0.5,
+                          "type": "number"
+                        },
+                        "flatten": {
+                          "description": "How far grass is pressed down where it lies",
+                          "maximum": 1.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "glow": {
+                          "description": "How bright it shines: 1 is about as bright as a lit surface",
+                          "maximum": 20.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "rim": {
+                          "description": "Metres pushed up round it",
+                          "maximum": 0.20000000298023224,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "seconds": {
+                          "description": "How long it lasts; 0 is the whole piece",
+                          "maximum": 3600.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "shape": {
+                          "description": "foot a sole, hoof a cloven print, round a dent, trail a strip along the way a body went, whatever kind the rule names. What lands leaves a round dent",
+                          "enum": [
+                            "foot",
+                            "hoof",
+                            "round",
+                            "trail"
+                          ],
+                          "type": "string"
+                        },
+                        "size": {
+                          "description": "Metres long, or wide for a trail; 0 as big as what made it",
+                          "maximum": 20.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "stain": {
+                          "description": "How much of the ground's own colour it takes the place of",
+                          "maximum": 1.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "wet": {
+                          "description": "How wet: darker and shinier",
+                          "maximum": 1.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        }
+                      },
+                      "type": "object",
+                      "x-avgen-unknownKeys": "refuse"
+                    },
                     "pulse": {
                       "additionalProperties": true,
                       "description": "Adds to a parameter for a moment, as a route does. {entity} and {other} in the path are the names of what touched and what was touched.",
@@ -2743,7 +3077,7 @@
                     },
                     "sound": {
                       "additionalProperties": true,
-                      "description": "Plays a short sound under the music, in videos and in Studio. Every one is made here, differs a little each time, and follows how hard the contact was.",
+                      "description": "Plays a short sound under the music, in videos and in Studio, but not in a live show. Every one is made here, differs a little each time, and follows how hard the contact was.",
                       "properties": {
                         "hardness": {
                           "description": "Of what was touched: 0 moss, 0.5 wood, 1 stone",

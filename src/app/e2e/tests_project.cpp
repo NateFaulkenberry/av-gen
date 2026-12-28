@@ -4,6 +4,7 @@
 //
 // These run in the Home process, in order; each leaves Studio at Home with no project open.
 
+#include <imgui_internal.h>
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
@@ -32,6 +33,19 @@ constexpr const char* kAsk = "Question##studio-ask";
 constexpr const char* kProblem = "Problem##studio-failure";
 constexpr const char* kShowName = "E2E Show";
 constexpr const char* kCreateThread = "###create.thread"; // Create's conversation, and the composer under it
+
+constexpr const char* kSettingsWindow = "Settings###studio-settings";
+
+// What settings.json in this run's own preferences folder says about autosave: "true", "false" or "<absent>".
+std::string savedAutosave() {
+    const char* dir = std::getenv("AVGEN_PREFS_DIR");
+    std::ifstream in(fs::path(dir != nullptr ? dir : "/nonexistent") / "settings.json");
+    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    if (doc.is_discarded() || !doc.contains("studio") || !doc["studio"].contains("autosave")) {
+        return "<absent>";
+    }
+    return doc["studio"]["autosave"].get<bool>() ? "true" : "false";
+}
 
 bool iterationRunning(Driver& d) {
     return d.create() != nullptr && d.create()->model().composerFacts(false).taskRunning;
@@ -83,7 +97,26 @@ std::optional<std::string> fileHas(const fs::path& file, const std::string& what
     return std::nullopt;
 }
 
+// A toast with these words was raised.
+bool toasted(Driver& d, std::string_view words) {
+    const auto& notes = d.store().notifications.history;
+    return std::any_of(notes.begin(), notes.end(), [&](const auto& n) {
+        return n.toast && n.title.find(words) != std::string::npos;
+    });
+}
+
 StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
+
+// The window's own close button: Escape does not close Settings.
+StepResult closeSettingsWindow(Driver& d) {
+    ImGuiWindow* w = ImGui::FindWindowByName(kSettingsWindow);
+    if (w == nullptr) {
+        return StepResult::fail("Settings has no window");
+    }
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float size = ImGui::GetFontSize();
+    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
+}
 
 // Whatever happened, the next Home test starts at Home: close a project this one left open, without saving.
 void backHome(T& t) {
@@ -605,6 +638,293 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
+        T t("project.speed-check-holds-the-picture", "project",
+            "The canvas holds still while the speed is measured, and moves again when the person looks around");
+        t.home()
+            .screen("Create, Inspect, status bar")
+            .component("the viewport, the status bar, the engine agent's speed measurement")
+            .expect("while a measurement runs, the world is not drawn and the status bar says \"Paused while measuring "
+                    "speed\"; it draws again when the run ends; scrolling over the viewport during a run draws again at "
+                    "once and the run counts as shared")
+            .tag("real-input")
+            .tag("ai")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Speed Check");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      return d.projectOpen() ? StepResult::done(d.projectFile().string())
+                                             : StepResult::running("waiting for the new project");
+                  },
+                  30.0)
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the request", byId(kCreateThread, "##message"), "Measure how fast the scene runs")
+            .click("Send", exactly(kCreateThread, "Send"))
+            .waitFor("measuring", [](Driver& d) { return d.speedRunning(); }, "the measurement to start", 30.0)
+            .step("Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .frames("the viewport arrives", 10)
+            .step("note the pictures drawn", [](Driver& d) {
+                d.vars["drawn"] = std::to_string(d.worldFramesDrawn());
+                return StepResult::done();
+            })
+            .frames("a while", 60)
+            .check("the picture is held", [](Driver& d) -> std::optional<std::string> {
+                if (!d.speedRunning()) {
+                    return std::string("the measurement ended before the check could be made");
+                }
+                if (!d.worldPausedForSpeed() || std::to_string(d.worldFramesDrawn()) != d.vars["drawn"]) {
+                    return "the world was drawn during the measurement: " + d.vars["drawn"] + " then " +
+                           std::to_string(d.worldFramesDrawn());
+                }
+                return std::nullopt;
+            })
+            .capture("speed-check-paused")
+            .waitFor("the request ended", [](Driver& d) { return !d.speedRunning() && !iterationRunning(d); },
+                     "the measurement to finish", 150.0)
+            .check("it did not have to share", [](Driver& d) -> std::optional<std::string> {
+                return d.lastSpeedRunShared() ? std::optional<std::string>("the held run says it shared the GPU")
+                                              : std::nullopt;
+            })
+            .waitFor("the picture moves again",
+                     [](Driver& d) { return std::to_string(d.worldFramesDrawn()) != d.vars["drawn"]; },
+                     "the world to be drawn after the measurement", 5.0)
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the request again", byId(kCreateThread, "##message"), "Measure how fast the scene runs")
+            .click("Send", exactly(kCreateThread, "Send"))
+            .waitFor("measuring", [](Driver& d) { return d.speedRunning(); }, "the second measurement to start", 30.0)
+            .step("Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .frames("the viewport arrives", 10)
+            .check("held before the person looks around", [](Driver& d) -> std::optional<std::string> {
+                return d.worldPausedForSpeed() ? std::nullopt
+                                               : std::optional<std::string>("the world is not held in Inspect");
+            })
+            .step("point at the picture", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.moveTo(c[0], c[1]);
+            })
+            .step("scroll to zoom", [](Driver& d) {
+                d.vars["drawn"] = std::to_string(d.worldFramesDrawn());
+                const auto c = d.canvasCentre();
+                return d.scroll(c[0], c[1], 2.0f);
+            })
+            .frames("a few frames", 10)
+            .check("the picture is drawn again", [](Driver& d) -> std::optional<std::string> {
+                if (!d.speedRunning()) {
+                    return std::string("the measurement ended before the check could be made");
+                }
+                if (d.worldPausedForSpeed() || std::to_string(d.worldFramesDrawn()) == d.vars["drawn"]) {
+                    return std::string("the camera moved and the world is still held");
+                }
+                return std::nullopt;
+            })
+            .waitFor("the measurement ended", [](Driver& d) { return !d.speedRunning(); }, "it to finish", 150.0)
+            .check("it says it shared", [](Driver& d) -> std::optional<std::string> {
+                return d.lastSpeedRunShared() ? std::nullopt
+                                              : std::optional<std::string>("a run that was drawn over says it was alone");
+            })
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .waitFor("the request ended", [](Driver& d) { return !iterationRunning(d); }, "the request to finish", 30.0)
+            .cleanup("the notifications cleared", [](Driver& d) {
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.speed-check-lets-go-for-an-output", "project",
+            "Opening an output while the speed is measured draws the picture again at once");
+        t.home()
+            .screen("Show setup, status bar")
+            .component("Start projection, the viewport, the engine agent's speed measurement")
+            .expect("while a measurement holds the picture, opening the projection draws the world again, the status "
+                    "line goes, and the run counts as shared")
+            .tag("real-input")
+            .tag("ai")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Speed Output");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      return d.projectOpen() ? StepResult::done(d.projectFile().string())
+                                             : StepResult::running("waiting for the new project");
+                  },
+                  30.0)
+            .step("one screen, windowed", [](Driver& d) {
+                d.chooseWindowedProjection();
+                return StepResult::done();
+            })
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the request", byId(kCreateThread, "##message"), "Measure how fast the scene runs")
+            .click("Send", exactly(kCreateThread, "Send"))
+            .waitFor("measuring", [](Driver& d) { return d.speedRunning(); }, "the measurement to start", 30.0)
+            .step("Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .frames("the viewport arrives", 10)
+            .check("the picture is held", [](Driver& d) -> std::optional<std::string> {
+                if (!d.speedRunning()) {
+                    return std::string("the measurement ended before the check could be made");
+                }
+                return d.worldPausedForSpeed() ? std::nullopt
+                                               : std::optional<std::string>("the world is not held before the output opens");
+            })
+            // "Add output" in Advanced is locked while an agent works; the projection is the output a person can open.
+            .click("the Perform menu", [] { Query q = in(kProjectBar, "##perform-menu"); q.fullLabel = true; return q; }())
+            .frames("open", 4)
+            .click("Show setup", in("##Popup_", "Show setup"))
+            .frames("settle", 8)
+            .step("note the pictures drawn", [](Driver& d) {
+                d.vars["drawn"] = std::to_string(d.worldFramesDrawn());
+                return StepResult::done();
+            })
+            .click("Start projection", in("###setup.body", "Start projection"))
+            .frames("the window opens", 20)
+            .check("the picture is drawn again", [](Driver& d) -> std::optional<std::string> {
+                if (!d.speedRunning()) {
+                    return std::string("the measurement ended before the check could be made");
+                }
+                if (!d.projecting()) {
+                    return std::string("the projection did not open");
+                }
+                if (d.worldPausedForSpeed() || std::to_string(d.worldFramesDrawn()) == d.vars["drawn"]) {
+                    return "an output is open and the world is still held: " + d.vars["drawn"] + " then " +
+                           std::to_string(d.worldFramesDrawn());
+                }
+                return std::nullopt;
+            })
+            .click("Stop projection", in("###setup.body", "Stop projection"))
+            .waitFor("the measurement ended", [](Driver& d) { return !d.speedRunning(); }, "it to finish", 150.0)
+            .check("it says it shared", [](Driver& d) -> std::optional<std::string> {
+                return d.lastSpeedRunShared() ? std::nullopt
+                                              : std::optional<std::string>("a run that was drawn over says it was alone");
+            })
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .waitFor("the request ended", [](Driver& d) { return !iterationRunning(d); }, "the request to finish", 30.0)
+            .cleanup("the notifications cleared", [](Driver& d) {
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.save-off-frame", "project",
+            "Cmd+S keeps Studio drawing and says Saving... until the files are written; closing waits for it");
+        t.home()
+            .screen("status bar, Close Project")
+            .component("Cmd+S, the status bar, Close Project, the problem sheet")
+            .expect("while a save is being written the status says Saving..., the project is still unsaved and Studio "
+                    "keeps drawing; a second Cmd+S and Close Project wait for it and no question is asked; a save "
+                    "that fails stops the close, says why and leaves the file as it was")
+            .tag("real-input")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Off Frame Save");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      if (!d.projectOpen()) {
+                          return StepResult::running("waiting for the new project");
+                      }
+                      d.vars["file"] = d.projectFile().string();
+                      return StepResult::done();
+                  },
+                  30.0)
+            .step("an edit (field of view 63.5)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 63.5}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the edit to show", 5.0)
+            .step("hold the write", [](Driver& d) {
+                d.holdSaves();
+                return StepResult::done();
+            })
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saving", [](Driver& d) { return d.saving(); }, "the save to be written off the frame", 5.0)
+            .frames("Studio goes on", 30)
+            .check("not yet saved", [](Driver& d) -> std::optional<std::string> {
+                if (!d.saving() || !d.store().session.dirty()) {
+                    return std::string("the project says it is saved before the files are written");
+                }
+                if (!fileHas(d.vars["file"], "63.5")) {
+                    return std::string("the file was written while the write was held");
+                }
+                return std::nullopt;
+            })
+            .capture("save-off-frame-saving")
+            .step("the write ends", [](Driver& d) {
+                d.releaseSaves();
+                return StepResult::done();
+            })
+            .waitFor("saved", [](Driver& d) { return !d.saving() && !d.store().session.dirty(); },
+                     "the project to say it is saved", 10.0)
+            .check("on disk", [](Driver& d) { return fileHas(d.vars["file"], "63.5"); })
+            .step("an edit (field of view 47.5)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 47.5}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the edit to show", 5.0)
+            .step("hold a write that will fail", [](Driver& d) {
+                d.holdSaves("the disk is full");
+                return StepResult::done();
+            })
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saving", [](Driver& d) { return d.saving(); }, "the save to start", 5.0)
+            .key("Cmd+Shift+W (Close Project)", "Cmd+Shift+W")
+            .frames("Studio goes on", 20)
+            .step("the write fails", [](Driver& d) {
+                d.releaseSaves();
+                return StepResult::done();
+            })
+            .waitFor("why", [](Driver& d) { return d.windowOpen(kProblem); }, "Studio to say why", 10.0)
+            .check("nothing closed, nothing lost", [](Driver& d) -> std::optional<std::string> {
+                if (!d.projectOpen() || !d.store().session.dirty()) {
+                    return std::string("a failed save closed the project or said it was saved");
+                }
+                if (!fileHas(d.vars["file"], "47.5")) {
+                    return std::string("the failed save changed the file");
+                }
+                return std::nullopt;
+            })
+            .click("Close", exactly(kProblem, "Close"))
+            .frames("settle", 6)
+            .step("hold the write", [](Driver& d) {
+                d.holdSaves();
+                return StepResult::done();
+            })
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saving", [](Driver& d) { return d.saving(); }, "the save to start", 5.0)
+            .key("Cmd+Shift+W (Close Project)", "Cmd+Shift+W")
+            .frames("Studio goes on", 20)
+            .check("waiting, without a question", [](Driver& d) -> std::optional<std::string> {
+                if (!d.projectOpen() || d.windowOpen(kAsk) || !d.saving()) {
+                    return std::string("the close did not wait for the save");
+                }
+                return std::nullopt;
+            })
+            .step("the write ends", [](Driver& d) {
+                d.releaseSaves();
+                return StepResult::done();
+            })
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close by itself", 10.0)
+            .check("on disk", [](Driver& d) { return fileHas(d.vars["file"], "47.5"); })
+            .cleanup("nothing held, notifications cleared", [](Driver& d) {
+                d.releaseSaves();
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
         T t("project.agent-edits-unsaved", "project",
             "A Create request's edits make the project unsaved while the request runs");
         t.home()
@@ -705,6 +1025,168 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
             .click("Don't Save", exactly(kAsk, "Don't Save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .cleanup("the notifications cleared", [](Driver& d) {
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.autosave-settings", "project", "Autosave is on by default and its switch and interval are kept");
+        t.home()
+            .screen("Settings > General")
+            .component("Save automatically, Every (minutes)")
+            .expect("Settings shows the switch, on, and the interval; clicking the switch saves it as off and the "
+                    "interval stays on screen; clicking again saves it as on")
+            .tag("real-input")
+            .step("Home", atHome, 20.0)
+            .key("Cmd+,", "Cmd+,")
+            .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettingsWindow); }, "Settings", 3.0)
+            .check("the interval is there",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.present(byId(kSettingsWindow, "##autosave-minutes"))
+                                  ? std::nullopt
+                                  : std::optional<std::string>("no interval field");
+                   })
+            .click("Save automatically", exactly(kSettingsWindow, "Save automatically"))
+            .waitFor("saved as off", [](Driver&) { return savedAutosave() == "false"; }, "settings.json", 10.0)
+            .check("the interval is still there",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.present(byId(kSettingsWindow, "##autosave-minutes"))
+                                  ? std::nullopt
+                                  : std::optional<std::string>("the interval field was hidden");
+                   })
+            .click("Save automatically again", exactly(kSettingsWindow, "Save automatically"))
+            .waitFor("saved as on", [](Driver&) { return savedAutosave() == "true"; }, "settings.json", 10.0)
+            .step("close Settings", closeSettingsWindow)
+            .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettingsWindow); }, "Settings to close",
+                     5.0);
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        // A killed app cannot be staged inside one run: the copy a request wrote is put back after the run that wrote it
+        // has removed it, which is what a kill leaves. The kill itself is covered by the unit tests.
+        T t("project.autosave-recovery", "project",
+            "Work copied during a request is offered at the next open and comes back unsaved");
+        t.home()
+            .screen("Create; the question on open")
+            .component("the recovery copy, Open the Recovered Version")
+            .expect("while a request runs only the recovery copy is written; with that copy left beside the project, "
+                    "opening asks which to open, and the recovered one has the agent's node and is unsaved")
+            .tag("real-input")
+            .tag("ai")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Recovery Show");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      if (!d.projectOpen()) {
+                          return StepResult::running("waiting for the new project");
+                      }
+                      d.vars["file"] = d.projectFile().string();
+                      d.autosaveEvery(0.01);
+                      return StepResult::done();
+                  },
+                  30.0)
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the request", byId(kCreateThread, "##message"), "Add a boulder and widen the view")
+            .click("Send", exactly(kCreateThread, "Send"))
+            .step("the copy is written while the request runs",
+                  [](Driver& d) {
+                      const fs::path file = d.vars["file"];
+                      const fs::path copy = file.parent_path() / (file.stem().string() + ".recovery.json");
+                      if (fileHas(copy, "e2e_boulder")) {
+                          return StepResult::running("waiting for the recovery copy");
+                      }
+                      std::error_code ec;
+                      fs::copy_file(copy, copy.string() + ".kept", fs::copy_options::overwrite_existing, ec);
+                      return ec ? StepResult::fail(ec.message()) : StepResult::done();
+                  },
+                  30.0)
+            .waitFor("the request ended", [](Driver& d) { return !iterationRunning(d); }, "the request to finish", 30.0)
+            .step("autosave off", [](Driver& d) {
+                d.autosaveEvery(0.0);
+                return StepResult::done();
+            })
+            .step("File > Close Project", closeProject)
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .step("leave the copy as a killed run would",
+                  [](Driver& d) {
+                      const fs::path file = d.vars["file"];
+                      const fs::path copy = file.parent_path() / (file.stem().string() + ".recovery.json");
+                      std::error_code ec;
+                      fs::rename(copy.string() + ".kept", copy, ec);
+                      fs::last_write_time(copy, fs::file_time_type::clock::now() + std::chrono::seconds(2), ec);
+                      return ec ? StepResult::fail(ec.message()) : StepResult::done();
+                  })
+            .click("open it from Recent (the newest row)", byId(kHome, "##recent"))
+            .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "which version to open", 10.0)
+            .click("Open the Recovered Version", exactly(kAsk, "Open the Recovered Version"))
+            .waitFor("the node is back and the project is unsaved",
+                     [](Driver& d) {
+                         return d.projectOpen() && d.sceneHasNode("e2e_boulder") && d.store().session.dirty();
+                     },
+                     "the recovered scene", 30.0)
+            .step("File > Close Project", closeProject)
+            .waitFor("the question again", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved question", 5.0)
+            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .cleanup("autosave off and the notifications cleared", [](Driver& d) {
+                d.autosaveEvery(0.0);
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.save-during-import", "project",
+            "Cmd+S while a new project is still importing its music says that nothing was saved");
+        t.home()
+            .screen("Home > New Project...")
+            .component("Save, toasts")
+            .expect("pressing Cmd+S while a long song is being imported and analysed raises a toast naming what is busy")
+            .tag("real-input")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Import Show");
+        t.step("a long song (the OS dialog's answer)",
+               [](Driver& d) {
+                   std::error_code ec;
+                   const fs::path file = projectsFolder() / "long take.wav";
+                   fs::create_directories(file.parent_path(), ec);
+                   std::vector<float> samples(static_cast<std::size_t>(48000) * 600 * 2);
+                   for (std::size_t i = 0; i < samples.size(); ++i) {
+                       samples[i] = 0.2f * static_cast<float>((i * 2654435761u) % 1000) / 1000.0f - 0.1f;
+                   }
+                   if (!audio::AudioFile::fromInterleaved(samples, 2, 48000).writeWav(file).has_value()) {
+                       return StepResult::fail("could not write the file");
+                   }
+                   d.answerNextDialog(file.string());
+                   return StepResult::done();
+               },
+               60.0)
+            .click("Add...", byId(kNewProject, "Add...##music"))
+            .frames("the answer arrives", 4)
+            .click("Create", exactly(kNewProject, "Create"))
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("it says why",
+                     [](Driver& d) {
+                         return toasted(d, "Not saved: Studio is still creating a project. Try again when it finishes.");
+                     },
+                     "the toast", 10.0)
+            .step("the project is made and saved",
+                  [](Driver& d) {
+                      return d.projectOpen() && !d.store().session.dirty()
+                                 ? StepResult::done()
+                                 : StepResult::running("waiting for the new project");
+                  },
+                  120.0)
             .cleanup("the notifications cleared", [](Driver& d) {
                 d.store().clearNotifications();
                 return StepResult::done();

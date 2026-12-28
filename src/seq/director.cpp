@@ -364,14 +364,29 @@ std::vector<contact::Plan> plannedContacts(const Sequence& sequence, std::span<c
                     if (from >= cue.timeSeconds) {
                         contact::Plan plan;
                         plan.who = {actor.nodeName(), c.joint, c.point};
-                        plan.with = {known ? with->nodeName() : c.withActor, c.withJoint, c.withPoint};
+                        const bool thing = !c.withNode.empty();
+                        plan.with = {thing ? c.withNode : known ? with->nodeName() : c.withActor, c.withJoint, c.withPoint};
+                        plan.thing = {thing, c.withPlace, c.withNormal, c.withInstance};
                         plan.part = c.part;
                         plan.from = from;
                         plan.to = std::min(origin + c.to / speed + k * round, cut);
                         if (known) {
                             plan.to = std::min(plan.to, nextAfter(*with, from));
                         }
-                        plan.exact = known && asMade(actor, from) && asMade(*with, from);
+                        if (c.carry) { // ADR-3254: only while this turn of this clip is what the hand draws
+                            contact::Carrying& carry = plan.carry;
+                            carry = {.is = true, .clip = cue.clip, .origin = origin + k * round, .speed = speed,
+                                     .length = clip != nullptr ? static_cast<double>(clip->length) : 0.0, .asked = origin + c.to / speed + k * round};
+                            const double end = carry.origin + carry.length / speed;
+                            if (plan.to < carry.asked) {
+                                carry.ends = contact::Carrying::Ends::NextClip;
+                            }
+                            if (carry.length > 0.0 && end < plan.to && (loops || !cue.then.empty())) {
+                                plan.to = end;
+                                carry.ends = loops ? contact::Carrying::Ends::Loops : contact::Carrying::Ends::HandsBack;
+                            }
+                        }
+                        plan.exact = thing ? asMade(actor, from) : known && asMade(actor, from) && asMade(*with, from);
                         out.push_back(std::move(plan));
                     }
                     if (!loops) {

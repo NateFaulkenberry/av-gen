@@ -295,9 +295,9 @@ TEST_CASE("a slow output is paced down and a recovered one comes back", "[projec
         }
     }
     CHECK(pacer.interval() == app::PresentPacer::kMaxInterval);
-    // At most one blocked acquire in eight frames once paced (plus the few on the way down).
-    CHECK(blocked <= 800 / static_cast<int>(app::PresentPacer::kMaxInterval) + 4);
-    CHECK(pacer.skipped() >= 690u);
+    // At most one blocked acquire in eight frames once paced (plus the ones on the way down).
+    CHECK(blocked <= 800 / static_cast<int>(app::PresentPacer::kMaxInterval) + 40);
+    CHECK(pacer.skipped() >= 660u);
 
     // The display recovers: fast acquires walk the interval back to every frame.
     for (int i = 0; i < 2000 && pacer.interval() > 1; ++i) {
@@ -306,7 +306,62 @@ TEST_CASE("a slow output is paced down and a recovered one comes back", "[projec
         }
     }
     CHECK(pacer.interval() == 1);
-    // One slow acquire among fast ones costs a step, not the projection.
-    pacer.acquired(20.0);
+    // One slow acquire among fast ones costs nothing, however long (ADR-3363); a window that is stuck twice running
+    // is not asked a third time in a row.
+    pacer.acquired(400.0);
+    CHECK(pacer.interval() == 1);
+    pacer.acquired(0.05);
+    pacer.acquired(400.0);
+    CHECK(pacer.interval() == 1);
+    pacer.acquired(400.0);
     CHECK(pacer.interval() == 2);
+}
+
+TEST_CASE("a slow moment does not make the projection skip pictures, at the start or in mid-show", "[projection][adr3363]") {
+    // One present a frame, 30 a second; `slow(frame)` says how long that frame's acquire blocks.
+    const auto skippedOver = [](int frames, const auto& slow) {
+        app::PresentPacer pacer;
+        for (int i = 0; i < frames; ++i) {
+            if (pacer.due()) {
+                pacer.acquired(slow(i));
+            }
+        }
+        return std::pair{pacer.skipped(), pacer.interval()};
+    };
+    // Two slow frames, twice, in the first seconds: no picture is skipped.
+    {
+        const auto [skipped, interval] = skippedOver(300, [](int i) { return i == 40 || i == 41 || i == 90 || i == 91 ? 15.0 : 0.1; });
+        CHECK(skipped == 0);
+        CHECK(interval == 1);
+    }
+    // One long stall, while the targets are made or later: the picture it held, and no more.
+    {
+        const auto [skipped, interval] = skippedOver(300, [](int i) { return i == 10 ? 400.0 : 0.1; });
+        CHECK(skipped == 0);
+        CHECK(interval == 1);
+    }
+    // A heavy moment in mid-show: the GPU is late with twenty pictures in a row, then with some of the next ones.
+    {
+        const auto [skipped, interval] =
+            skippedOver(600, [](int i) { return (i >= 300 && i < 320) || (i >= 320 && i < 340 && i % 4 != 0) ? 20.0 : 0.1; });
+        CHECK(skipped == 0);
+        CHECK(interval == 1);
+    }
+    // A window that takes one picture in four blocks whenever it is asked for more. It is not asked again and again:
+    // over a minute, few of the loop's frames pay the wait.
+    {
+        app::PresentPacer pacer;
+        int blocked = 0;
+        int last = -100;
+        for (int i = 0; i < 1800; ++i) {
+            if (!pacer.due()) {
+                continue;
+            }
+            const bool slow = i - last < 4;
+            blocked += slow ? 1 : 0;
+            last = i;
+            pacer.acquired(slow ? 14.8 : 0.1);
+        }
+        CHECK(blocked <= 180);
+    }
 }

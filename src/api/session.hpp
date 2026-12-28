@@ -154,6 +154,9 @@ struct CallOptions {
     // ADR-2412 (E5): the operator has approved this call during a show. Honoured only for `ClientKind::Studio`
     // (`maySetShowApproved`); the assistant's and every external session ignore it.
     bool showApproved = false;
+    // ADR-3356: a look at a private copy of the project (render.probe or render.coverage at a time) made for this key
+    // replaces an earlier one made for the same key, queued or running: the same note field asking again.
+    std::string supersedeKey;
     std::function<void(float, const std::string&)> onProgress;
 };
 
@@ -189,6 +192,7 @@ struct CallArtifacts {
     std::optional<ai::ToolContext::Proposal> proposal;          // out
     std::shared_ptr<ai::RecordingHandle> deferredProposal;      // out
     std::shared_ptr<ai::DeferredResult> deferredResult;         // out
+    std::function<ai::ToolResult()> rest; // ADR-3362: the call's file work, which `Session::call` runs and clears
 };
 
 class JobTable;
@@ -237,8 +241,30 @@ public:
     // ADR-2154: the time policies this host's loop honours, which `transport.set_policy` may choose
     // between. Never empty: a host offers at least the one it runs (the default: the engine's setting).
     [[nodiscard]] virtual std::vector<app::TimePolicy> offeredTimePolicies();
+    // ADR-3362: the open scene's document hash for a caller that only compares it. Host thread. During a show the scene is
+    // not serialised: the answer is the one worked out before, while nothing was edited since, else nothing. Otherwise
+    // `document` is filled for the caller to hash on its own thread and hand back through `rememberSceneHash`.
+    struct SceneHashAnswer {
+        std::string hash;           // known already
+        nlohmann::json document;    // or: hash this (null: there is no scene, or it is not known now)
+        std::uint64_t edits = 0;
+        std::uint64_t project = 0, scene = 0; // the engine's revisions it was read at
+    };
+    [[nodiscard]] SceneHashAnswer sceneHash();
+    void rememberSceneHash(const SceneHashAnswer& of, const std::string& hash);
+    // Host thread: a call changed the project (inside a transaction the revisions move only at its commit).
+    void noteEdit() { ++edits_; }
     // ADR-2204: the host's viewport, for `view.*` and `render.* camera: "viewport"`. Null: this host has none.
     [[nodiscard]] virtual ViewHost* view() { return nullptr; }
+
+private:
+    std::uint64_t edits_ = 0;
+    struct KnownSceneHash {
+        std::string hash;
+        std::uint64_t edits = 0;
+        std::uint64_t project = 0, scene = 0; // the engine's revisions it was read at
+    };
+    std::optional<KnownSceneHash> knownSceneHash_;
 };
 
 // A host over an engine someone else owns, with its own queue and the hooks an application installs.
@@ -290,7 +316,7 @@ public:
     void setShowState(std::function<ShowState()> show) { show_ = std::move(show); }
     // ADR-2176: explicit performance mode, the operator's statement that this is a show whatever is open. Host
     // thread. The live workspace will set it; no tool sets it yet (ADR-2176 proposes the contract of one).
-    void setPerformanceMode(bool on) { performanceMode_ = on; }
+    void setPerformanceMode(bool on); // and tells the engine, which then puts off what would hold up a frame
     [[nodiscard]] bool performanceMode() const { return performanceMode_; }
 
 private:
@@ -323,6 +349,9 @@ struct SessionOptions {
     // https, public addresses only. Only a test sets one, to reach its own local server; a hygiene test checks that
     // nothing under src/ does.
     std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy;
+    // ADR-3342: an agent's session on an engine somebody may be playing. While it works, MIDI and OSC are kept apart
+    // from the project. Set for Studio's assistant.
+    bool keepsPlayingApart = false;
 };
 
 enum class SessionState : std::uint8_t { Ready, Closing, Closed };
@@ -339,6 +368,9 @@ struct ToolAvailability {
 
 class Session {
 public:
+    // The next `project.save` of a Studio session is written off the frame (the person's Cmd+S). Any other session
+    // ignores it: an agent's or the CLI's save answers when the files are there.
+    void deferNextSave() { deferSave_ = true; }
     // Builds the per-session state. Does not open a project or touch the GPU. Fails when the permissions
     // name a relative root (a root must not depend on the working directory either).
     [[nodiscard]] static Result<std::unique_ptr<Session>> create(SessionOptions options, Host& host);
@@ -441,6 +473,7 @@ public:
     [[nodiscard]] Actor effectiveActor(const CallOptions& options) const;
 
 private:
+    bool deferSave_ = false; // deferNextSave
     Session(SessionOptions options, Host& host);
 
     struct OpenTransaction {
@@ -478,8 +511,13 @@ private:
                                                                  bool showApproved = false);
     [[nodiscard]] std::string unavailability(const ai::Tool& tool, ai::ToolContext& ctx);
     void prepareContext(ai::ToolContext& ctx, const PathPolicy& paths);
+    // `pending`: set when the call has to wait, away from the host thread, for the copy it reads (ADR-3342).
     [[nodiscard]] CallResult runOnHost(const ai::Tool& tool, const nlohmann::json& args, const CallOptions& options,
-                                       CallArtifacts* artifacts);
+                                       CallArtifacts* artifacts, std::optional<std::shared_future<void>>& pending,
+                                       ai::ToolContext::OffloadFn* offload = nullptr);
+    // ADR-3356: the second half of a call whose tool handed its looking to the offline worker: waits here, on the
+    // caller's thread, and puts the answer in the envelope `out` the host thread made.
+    [[nodiscard]] CallResult finishOffloaded(CallResult out, ai::ToolContext::OffloadFn work, const CallOptions& options);
     [[nodiscard]] nlohmann::json transactionJson(const OpenTransaction& t) const;
     // ADR-2405: affected.attribution -- who named each target in `affected` (a join on the call log).
     [[nodiscard]] static nlohmann::json attribution(const nlohmann::json& affected, const nlohmann::json& callLog);
@@ -496,6 +534,7 @@ private:
     ClientInfo client_;
     HostPolicy policy_;
     std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy_;
+    bool keepsPlayingApart_ = false; // ADR-3342
     mutable std::mutex permissionsMutex_;
     mutable std::mutex readableMutex_;
     ReadAccessSource readAccessSource_;
@@ -524,10 +563,15 @@ void registerAllTools(ai::ToolRegistry& registry);
 void registerSessionTools(ai::ToolRegistry& registry);
 // `render.capture`, `render.start` and `job.*` (api/render_tools.cpp, ADR-2159).
 void registerRenderTools(ai::ToolRegistry& registry);
+// ADR-3360: what a rehearsal's answer depends on (the routes and the MIDI mappings), so that one made before an edit is
+// known to be of another scene, and one made before an edit that was undone is good again.
+[[nodiscard]] std::string liveFingerprint(app::Engine& engine);
 // ADR-2440..2444: asset.inspect and asset.preview, the CPU-job asset tools (api/asset_tools.cpp).
 void registerAssetTools(ai::ToolRegistry& registry);
 // ADR-3102: reference.fetch_image (api/reference_tools.cpp).
 void registerReferenceTools(ai::ToolRegistry& registry);
+// ADR-3296: footage.look, footage.split, footage.read (api/footage_tools.cpp).
+void registerFootageTools(ai::ToolRegistry& registry);
 // ADR-2204: view.get_state, view.set_mode (api/view_tools.cpp).
 void registerViewTools(ai::ToolRegistry& registry);
 void registerNavTools(ai::ToolRegistry& registry);   // ADR-2225 piece E

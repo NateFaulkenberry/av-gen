@@ -72,6 +72,14 @@ TEST_CASE("The tracked plugin is a plugin, and its skills are the ones the agent
     CHECK(found == named);
 }
 
+TEST_CASE("The Blender hand-off skill warns that a second UV map read in Cycles can crash Blender", "[ai][skills][crash]") {
+    std::ifstream in(sourcePlugin() / "skills" / "art-handoff" / "SKILL.md");
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CHECK(text.find("can crash") != std::string::npos);
+    CHECK(text.find("UV Map node") != std::string::npos);
+    CHECK(text.find("CORNER") != std::string::npos);
+}
+
 TEST_CASE("The plugin's tracked files name no user, machine or ADR", "[ai][skills][adr2452][security]") {
     for (const auto& entry : fs::recursive_directory_iterator(sourcePlugin())) {
         if (!entry.is_regular_file()) {
@@ -137,7 +145,7 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     const auto blender = ai::agentRoles(ai::ArtApps::blenderOnly(true), {}, true);
     CHECK(blender.back().skills ==
           std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:art-apps",
-                                   "avgen-studio:rigged-models", "avgen-studio:character-performance"});
+                                   "avgen-studio:rigged-models", "avgen-studio:character-performance", "avgen-studio:filmed-takes"});
     CHECK(blender.front().skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff",
                                                              "avgen-studio:shader-layers", "avgen-studio:audio-analysis",
                                                              "avgen-studio:audio-visual-direction"});

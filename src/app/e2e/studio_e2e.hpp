@@ -25,6 +25,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <utility>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -171,6 +172,8 @@ public:
     StepResult typeText(const std::string& text); // into whatever has keyboard focus
     // A key held down for `frames` frames, then released (a fly key; Studio sees a press, the frames, a release).
     StepResult holdKey(const std::string& chord, int frames);
+    // The same with the projection window as the one that has the keyboard.
+    StepResult holdKeyInProjection(const std::string& chord, int frames);
     // The wheel (or a two-finger scroll) over (x, y): `notches` positive scrolls up (zooms in over the viewport).
     StepResult scroll(float x, float y, float notches, int events = 4);
     // A drag with the right button, as a person looks around.
@@ -192,6 +195,9 @@ public:
 
     // ---- what a step can read ----
     [[nodiscard]] Application& app() { return app_; }
+    // ADR-3342: the line about playing while the assistant works, as the status bar was given it and as Perform drew it.
+    [[nodiscard]] std::string statusPlayingLine() const;
+    [[nodiscard]] std::string performPlayingLine() const;
     // Studio's parts a test reads (the driver is the Application's friend; the tests are not).
     [[nodiscard]] ui::studio::StudioStore& store();
     [[nodiscard]] ui::shell::StudioShell& shell();
@@ -220,10 +226,21 @@ public:
     // world for it (ADR-364).
     [[nodiscard]] bool renderJobInLoop() const;
     [[nodiscard]] bool worldSuspended() const;
+    // A speed measurement: whether one is on, whether the world is held for it, and whether the last one had to share.
+    [[nodiscard]] bool speedRunning() const;
+    [[nodiscard]] bool worldPausedForSpeed() const;
+    [[nodiscard]] bool lastSpeedRunShared() const;
+    // The person's Save, written off the frame: whether one is being written, and holding the writing thread just before
+    // it renames the files (with `fails` the write then fails with those words) until released.
+    [[nodiscard]] bool saving() const;
+    void holdSaves(std::string fails = {});
+    void releaseSaves();
     // Whether the scene has a node of this name now (Inspect's scene list reads the same composition).
     [[nodiscard]] bool sceneHasNode(const std::string& name);
     // Settings opened the way a sheet's link opens it (ADR-2661's path; New Project has no such link today).
     void openSettingsFromSheet();
+    // ADR-3351: switches autosave on for this run (a scripted run is otherwise never written) with this interval.
+    void autosaveEvery(double seconds);
     [[nodiscard]] const ui::e2e::ItemRegistry& items() const { return ui::e2e::ItemRegistry::get(); }
     [[nodiscard]] const Item* find(const Query& q) const { return items().find(q); }
     [[nodiscard]] bool present(const Query& q) const { return find(q) != nullptr; }
@@ -257,6 +274,25 @@ public:
         std::array<float, 3> target{};
     };
     [[nodiscard]] Pose viewportPose() const;
+    // The camera the newest frame was drawn through, whatever chose it.
+    [[nodiscard]] Pose drawnPose() const;
+    // The picture the world is drawn into, in texels: what outputs and the projector are given.
+    [[nodiscard]] std::array<std::uint32_t, 2> liveTarget() const;
+    [[nodiscard]] bool projecting() const;
+    // Arranging this machine's choice (scratch settings): a 640x360 window on this screen, as with one display.
+    void chooseWindowedProjection();
+    // The longest time between two frames since the last reset, how many frames there were, and how many of them
+    // took over 33 ms (two refreshes of a 60 Hz screen).
+    void resetWorstFrame() {
+        worstFrameMs_ = 0.0;
+        timedFrames_ = 0;
+        longFrames_ = 0;
+    }
+    [[nodiscard]] int timedFrames() const { return timedFrames_; }
+    [[nodiscard]] int longFrames() const { return longFrames_; }
+    [[nodiscard]] double worstFrameMs() const { return worstFrameMs_; }
+    // The project's output frame (render width and height).
+    [[nodiscard]] std::array<std::uint32_t, 2> outputFrame() const;
     // The transport as the engine has it (what the strip under the viewport drives).
     struct TransportNow {
         bool playing = false;
@@ -363,6 +399,7 @@ private:
         int mods = 0;     // SDL_Keymod
         bool down = true;
         std::string text;
+        std::uint32_t window = 0; // 0: the main window
         bool endOfFrame = false; // the last input this frame
     };
     void startTest();
@@ -387,6 +424,10 @@ private:
     int phase_ = 0;
     bool started_ = false;
     bool done_ = false;
+    std::chrono::steady_clock::time_point lastFrameAt_{};
+    double worstFrameMs_ = 0.0;
+    int timedFrames_ = 0;
+    int longFrames_ = 0;
     bool injecting_ = false;
     int failures_ = 0;
     int warmup_ = 0;
@@ -401,7 +442,6 @@ private:
     std::chrono::steady_clock::time_point stepBegan_;
     int stepFrames_ = 0;
     double stepWorstFrameMs_ = 0.0;
-    std::chrono::steady_clock::time_point lastStepAt_;
     std::deque<std::vector<Input>> queue_;
     float pointerX_ = -1.0f;
     float pointerY_ = -1.0f;

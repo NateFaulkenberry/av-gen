@@ -380,7 +380,13 @@ struct PlannedContact {
     std::string part;        // what contact answers call it; empty: from the joint's name
     std::string withActor;   // the other's id
     std::string withJoint;
-    glm::vec3 withPoint{0.0f};
+    glm::vec3 withPoint{0.0f}; // in that joint's space, or in the space of the node
+    // ADR-3250: a thing of the scene instead of an actor.
+    std::string withNode;
+    bool withPlace = false;       // `withPoint` was given; without it, the nearest of the thing's surface
+    glm::vec3 withNormal{0.0f};   // out of the surface there; zero when not given
+    int withInstance = -1;        // which copy; -1: the nearest
+    bool carry = false;           // ADR-3254: the thing goes with the joint until `to`, and stays where that leaves it
 };
 [[nodiscard]] Result<std::vector<PlannedContact>> plannedContactsFromJson(const nlohmann::json& list);
 

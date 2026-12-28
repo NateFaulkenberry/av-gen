@@ -2,6 +2,7 @@
 // load that reads one back (`loadProject`, `newProject`), the unsaved-changes sample, and the asset references and
 // relinking both directions share. Split from engine.cpp (QA pass 2); the members are declared in engine.hpp.
 
+#include "app/autosave.hpp"
 #include "app/engine.hpp"
 #include "app/project_prepare.hpp"
 #include "analysis/analysis_cache.hpp"
@@ -30,6 +31,7 @@
 #include "core/phase_profiler.hpp"
 #include "core/interaction_latency.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
+#include <atomic>
 #include <bit>
 #include <optional>
 
@@ -840,9 +842,183 @@ nlohmann::json Engine::shotSpansJson() const {
     return spans;
 }
 
+// The shots a person made. `Directed` ones are regenerated at load, so writing them would photograph the run.
+namespace {
+nlohmann::json authoredCameras(scene::CameraDirection direction) {
+    std::erase_if(direction.shots, [](const scene::CameraShot& shot) {
+        return shot.origin == scene::CameraShot::Origin::Directed;
+    });
+    return direction.toJson();
+}
+} // namespace
+
+// What the session holds that the scene file does not, written into the project. No engine: an autosave runs it on its
+// own thread.
+void Engine::addSceneOverlays(nlohmann::json& doc, const SceneLive& live, const nlohmann::json& sceneDoc) {
+    if (!live.present) {
+        return;
+    }
+    // The file's own list, put through the parse the engine puts it through. An entry the parser
+    // refuses yields a null, which compares unequal to any array and so records the session's
+    // list -- the safe direction: a scene file this build cannot read is not evidence that the
+    // render already has what the window has.
+    const auto onDisk = [&](const char* key, auto parse) {
+        nlohmann::json out = nlohmann::json::array();
+        if (!sceneDoc.is_object() || !sceneDoc.contains(key) || !sceneDoc[key].is_array()) {
+            return out;
+        }
+        for (const auto& entry : sceneDoc[key]) {
+            auto one = parse(entry);
+            if (!one) {
+                return nlohmann::json{};
+            }
+            out.push_back(one->toJson());
+        }
+        return out;
+    };
+    if (live.effects != onDisk("effects", [](const nlohmann::json& j) {
+            return world::EffectInstance::fromJson(j);
+        })) {
+        doc["effects"] = live.effects;
+    }
+    // ADR-276, and it is the same defect a third time. Starring an object in the world editor
+    // calls `Composition::setHeroes`; the composition is saved **by reference**; so the star
+    // lived in the window and in no document any render reads. Measured on the owner's own
+    // session: one hero starred, one hero in the composition, **zero** after a save and a
+    // reload -- and an offline render builds its own `Engine` and loads the project, so a
+    // starred hero never reached a deliverable at all.
+    //
+    // It is written here rather than into the scene file for the reason ADR-271 gives and
+    // ADR-207/230 gave before it: nothing but a "Save Scene As..." dialog writes a scene file,
+    // so a re-authored hero would be discarded by the next Cmd-S; and a scene is shared between
+    // projects -- `glowmere-stylized.scene.json` backs two -- so an editor that wrote scenes
+    // would change a project the user did not open and re-fingerprint it on every star.
+    //
+    // The same rule as its two siblings above: written only when the session's list is not the
+    // one the scene file holds, compared after a round trip through the same `fromJson`/
+    // `toJson` so a hand-typed number and the float the engine ran it as are one authored value
+    // rather than an edit; and an *emptied* list is a difference like any other, written as an
+    // empty array, because an unstar that only survives while the process does is the identical
+    // defect pointing the other way.
+    //
+    // `cameraAimFollow` above names heroes by name, and this is what makes that table mean
+    // something after a reload: a cut whose heroes did not survive the save is a cut aimed at
+    // nothing (`Composition::applyDirectedAim` skips an entry whose hero is not in `heroes()`).
+    // `authoredHeroes()`, not `heroes()`. The live list follows each hero's node *final*, so a
+    // hero on a moving body walks with it; writing that is what made every save record the
+    // walk. The note further down recording `heroes (the key appears once the herd has
+    // walked)` as expected churn was this defect being logged as noise rather than diagnosed.
+    if (live.heroes != onDisk("heroes", [](const nlohmann::json& j) {
+            return world::HeroPoint::fromJson(j);
+        })) {
+        doc["heroes"] = live.heroes;
+    }
+    // ADR-330, and it is the same defect a fourth time -- the one the owner reported first and
+    // the one that survived ADR-276. Deleting an object in the world editor calls
+    // `Composition::detachNode`; the composition is saved by reference; so the deletion lived in
+    // the window and in no document any render reads. Measured on the owner's own project
+    // (`glowmere-valley-2-multicam.json`): **80 nodes, 79 after the delete, 80 again after a
+    // save and a reload**. The object came back, so it was in every frame of every export.
+    //
+    // Not the three keys above's shape, and the difference is the whole of why this one is
+    // harder. `effects` and `heroes` are small lists the project can
+    // simply hold a copy of. The nodes are the scene: a copy would be 80 objects, would make the
+    // shared scene file dead for this project the moment anybody corrected it, and would be a
+    // second answer to every question the `parameters` block already answers about where a node
+    // is. So what is written is the **difference, by name** -- and `removed` is a negative fact
+    // with nothing left to carry it, which is why it needed a record at all.
+    //
+    // `scene::nodeEditsAgainst` is the whole of the decision and is pure, so a test can assert
+    // what a given pair of documents produces without an engine (ADR-278's argument for
+    // `unknownKeys`, applied again). It returns null when the session's node set is the file's,
+    // which is what keeps a save of an untouched project byte-stable -- the control that makes
+    // the positive arms mean anything.
+    //
+    // `comp->toJson()` rather than a bespoke walk of `nodes()`: an added node then reaches the
+    // project in exactly the serialisation a scene file would have given it, and graph-installed
+    // nodes are left out by the one piece of code that already knows which those are.
+    if (nlohmann::json edits = scene::nodeEditsAgainst(live.nodes, sceneDoc);
+        !edits.is_null()) {
+        doc["sceneNodes"] = std::move(edits);
+    }
+    // The authored lights, and this is the same defect a **fifth** time -- ADR-207's world
+    // effects, ADR-230's atmospherics, ADR-276's heroes and ADR-330's nodes were the first
+    // four. Adding a light in the Lights panel calls `Composition::setAuthoredLights`; the
+    // composition is saved **by reference** (`assets.scene.path` plus a hash of the bytes
+    // already on disk); so without this the light lived in the window and in no document any
+    // render reads -- and an offline render builds its own `Engine` and loads the project, so
+    // it would never have reached a deliverable at all. `check_project_integrity.py` passes on
+    // that result, because the file is still perfectly valid; it is just missing a light.
+    //
+    // The whole list rather than ADR-330's difference-by-name, and the reason is the shape of
+    // the data rather than a preference: a node's numbers are already in `parameters`, so the
+    // project only owes the *set*. Most of a light's twenty-five fields -- `type`, `role`,
+    // `node`, `up`, the area extents -- are not parameters and never will be, so a by-name
+    // difference would record which lights exist and lose what they are. That puts lights in
+    // `effects`/`heroes`' family, which is small lists the project can simply hold.
+    //
+    // `authoredLightsAgainst` canonicalises the file's own list out and back through the same
+    // parser before comparing, so a scene that spells out `"intensity": 1.0` does not read as
+    // an edit and an untouched project stays byte-stable.
+    // `authoredLightsRestJson()` rather than `toJson()["lights"]`: the latter carries the
+    // per-frame parameter writeback, so a project that merely dims a light would record its
+    // whole lighting rig -- a second answer to a question `parameters` already answers.
+    if (nlohmann::json lights = scene::authoredLightsAgainst(live.lights, sceneDoc);
+        !lights.is_null()) {
+        doc["lights"] = std::move(lights);
+    }
+    // The camera collection and the camera track, and this is the same defect a **sixth** time
+    // (ADR-751). `Engine::setCameraDirection` -- the Cameras panel's "+ Camera", "Delete" and
+    // "Cut to this camera", and every camera the Director compiles -- writes the composition;
+    // the composition is saved by reference; so a camera or a cut lived in the window and in no
+    // document a render reads. Measured before this: 2 cameras and 1 shot in the session, 1 and
+    // 0 after a save and a reload (`test_director_persistence.cpp`).
+    //
+    // The whole collection, in `lights`' family rather than ADR-330's difference-by-name: a
+    // rig's placement, aim node and lens are not parameters, so the project owes what the rigs
+    // *are*, not only which exist. **Authored shots only.** `Directed` shots are Song Mode's
+    // (ADR-249) and are regenerated at load from `autoDirector` and `songPlan`, which the
+    // project already saves; writing them would photograph the run and make every directed
+    // project look edited. Compared after a round trip through the same parser, so an untouched
+    // project writes nothing and stays byte-stable.
+    nlohmann::json fileCameras;
+    if (!sceneDoc.is_object() || !sceneDoc.contains("cameraDirection")) {
+        scene::CameraDirection none;
+        none.ensureMainCamera();
+        fileCameras = authoredCameras(std::move(none));
+    } else if (auto parsed = scene::CameraDirection::fromJson(sceneDoc["cameraDirection"]); parsed) {
+        parsed->ensureMainCamera();
+        fileCameras = authoredCameras(std::move(*parsed));
+    }
+    if (live.cameras != fileCameras) {
+        doc["cameraDirection"] = live.cameras;
+    }
+    // The staging description, and this is the same defect a **seventh** time (ADR-929). A plan's
+    // set pieces compile into `Composition::setStaging`; the composition is saved by reference;
+    // so without this every UFO event a plan placed lived in the window and in no document a
+    // render reads -- and GV3's generator compiles its plan headless and renders the saved file.
+    //
+    // The whole description, in `lights`' and `cameraDirection`'s family: a scenario's beats are
+    // not parameters. Its parameter VALUES are, and they stay where they always were -- the
+    // `parameters` block -- so this compares the description as installed (`staging()`), not the
+    // one with the bases folded in (`capturedStaging()`): a project that merely tuned the
+    // abduction's hover height keeps the file it had. Compared after a round trip through the
+    // same parser, so an untouched project writes nothing and stays byte-stable.
+    nlohmann::json fileStaging;
+    if (!sceneDoc.is_object() || !sceneDoc.contains("staging")) {
+        fileStaging = stage::stagingToJson(stage::StagingDesc{});
+    } else if (auto parsed = stage::stagingFromJson(sceneDoc["staging"]); parsed) {
+        fileStaging = stage::stagingToJson(*parsed);
+    }
+    if (live.staging != fileStaging) {
+        doc["staging"] = live.staging;
+    }
+}
+
 nlohmann::json Engine::projectDocument(const std::filesystem::path& path) { return projectDocumentImpl(path, false); }
 
-nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bool forCopy) {
+nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bool forCopy, SceneLive* deferred,
+                                           bool sceneInline) {
     // ADR-3276: what the author set, wherever the playhead is.
     std::optional<scene::Composition::AuthoredValues> authored;
     if (const scene::Composition* comp = composition(); comp != nullptr) {
@@ -855,7 +1031,7 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // ADR-2170: a copy (a render's snapshot, a validation) of a session whose scene was edited as a document carries
     // the live document inline: the scene file on disk is stale, and the project's overlays do not cover every key.
     const bool inlineScene =
-        composition() != nullptr && (compositionPath_.empty() || (forCopy && sceneDocumentEdited()));
+        composition() != nullptr && (sceneInline || compositionPath_.empty() || (forCopy && sceneDocumentEdited()));
     doc["app"] = {{"name", "avgen"}, {"version", api::kEngineVersion}}; // ADR-2150: the one version
     // Shader layer paths relative to the project, with size and content hash for relinking.
     nlohmann::json shaders = shaderLayers_.toJson();
@@ -1010,179 +1186,36 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // Nothing is written for an inlined composition: `assets.scene.inline` is `Composition::toJson`,
     // which already carries the `effects` array. A second copy beside it would be a second answer.
     if (const scene::Composition* comp = composition(); comp != nullptr && !inlineScene) {
-        nlohmann::json sceneDoc;
-        if (std::ifstream sceneIn(compositionPath_); sceneIn) {
-            sceneDoc = nlohmann::json::parse(sceneIn, nullptr, false);
-        }
-        // The file's own list, put through the parse the engine puts it through. An entry the parser
-        // refuses yields a null, which compares unequal to any array and so records the session's
-        // list -- the safe direction: a scene file this build cannot read is not evidence that the
-        // render already has what the window has.
-        const auto onDisk = [&](const char* key, auto parse) {
-            nlohmann::json out = nlohmann::json::array();
-            if (!sceneDoc.is_object() || !sceneDoc.contains(key) || !sceneDoc[key].is_array()) {
-                return out;
-            }
-            for (const auto& entry : sceneDoc[key]) {
-                auto one = parse(entry);
-                if (!one) {
-                    return nlohmann::json{};
-                }
-                out.push_back(one->toJson());
-            }
-            return out;
-        };
+        SceneLive live;
+        live.present = true;
         // ADR-702: one list, every owner's, under one key.
-        nlohmann::json liveEffects = nlohmann::json::array();
+        live.effects = nlohmann::json::array();
         for (const world::EffectInstance& effect : comp->effects()) {
-            liveEffects.push_back(effect.toJson());
+            live.effects.push_back(effect.toJson());
         }
-        if (liveEffects != onDisk("effects", [](const nlohmann::json& j) {
-                return world::EffectInstance::fromJson(j);
-            })) {
-            doc["effects"] = std::move(liveEffects);
-        }
-        // ADR-276, and it is the same defect a third time. Starring an object in the world editor
-        // calls `Composition::setHeroes`; the composition is saved **by reference**; so the star
-        // lived in the window and in no document any render reads. Measured on the owner's own
-        // session: one hero starred, one hero in the composition, **zero** after a save and a
-        // reload -- and an offline render builds its own `Engine` and loads the project, so a
-        // starred hero never reached a deliverable at all.
-        //
-        // It is written here rather than into the scene file for the reason ADR-271 gives and
-        // ADR-207/230 gave before it: nothing but a "Save Scene As..." dialog writes a scene file,
-        // so a re-authored hero would be discarded by the next Cmd-S; and a scene is shared between
-        // projects -- `glowmere-stylized.scene.json` backs two -- so an editor that wrote scenes
-        // would change a project the user did not open and re-fingerprint it on every star.
-        //
-        // The same rule as its two siblings above: written only when the session's list is not the
-        // one the scene file holds, compared after a round trip through the same `fromJson`/
-        // `toJson` so a hand-typed number and the float the engine ran it as are one authored value
-        // rather than an edit; and an *emptied* list is a difference like any other, written as an
-        // empty array, because an unstar that only survives while the process does is the identical
-        // defect pointing the other way.
-        //
-        // `cameraAimFollow` above names heroes by name, and this is what makes that table mean
-        // something after a reload: a cut whose heroes did not survive the save is a cut aimed at
-        // nothing (`Composition::applyDirectedAim` skips an entry whose hero is not in `heroes()`).
-        // `authoredHeroes()`, not `heroes()`. The live list follows each hero's node *final*, so a
-        // hero on a moving body walks with it; writing that is what made every save record the
-        // walk. The note further down recording `heroes (the key appears once the herd has
-        // walked)` as expected churn was this defect being logged as noise rather than diagnosed.
-        nlohmann::json liveHeroes = nlohmann::json::array();
+        // ADR-276: `authoredHeroes()`, not `heroes()`. The live list follows each hero's node, so writing that would make
+        // every save record the walk.
+        live.heroes = nlohmann::json::array();
         for (const world::HeroPoint& hero : comp->authoredHeroes()) {
-            liveHeroes.push_back(hero.toJson());
+            live.heroes.push_back(hero.toJson());
         }
-        if (liveHeroes != onDisk("heroes", [](const nlohmann::json& j) {
-                return world::HeroPoint::fromJson(j);
-            })) {
-            doc["heroes"] = std::move(liveHeroes);
+        // `comp->toJson()` rather than a walk of `nodes()`: an added node reaches the project as a scene file would hold it.
+        nlohmann::json whole = comp->toJson();
+        if (const auto nodes = whole.find("nodes"); nodes != whole.end()) {
+            live.nodes = std::move(*nodes);
         }
-        // ADR-330, and it is the same defect a fourth time -- the one the owner reported first and
-        // the one that survived ADR-276. Deleting an object in the world editor calls
-        // `Composition::detachNode`; the composition is saved by reference; so the deletion lived in
-        // the window and in no document any render reads. Measured on the owner's own project
-        // (`glowmere-valley-2-multicam.json`): **80 nodes, 79 after the delete, 80 again after a
-        // save and a reload**. The object came back, so it was in every frame of every export.
-        //
-        // Not the three keys above's shape, and the difference is the whole of why this one is
-        // harder. `effects` and `heroes` are small lists the project can
-        // simply hold a copy of. The nodes are the scene: a copy would be 80 objects, would make the
-        // shared scene file dead for this project the moment anybody corrected it, and would be a
-        // second answer to every question the `parameters` block already answers about where a node
-        // is. So what is written is the **difference, by name** -- and `removed` is a negative fact
-        // with nothing left to carry it, which is why it needed a record at all.
-        //
-        // `scene::nodeEditsAgainst` is the whole of the decision and is pure, so a test can assert
-        // what a given pair of documents produces without an engine (ADR-278's argument for
-        // `unknownKeys`, applied again). It returns null when the session's node set is the file's,
-        // which is what keeps a save of an untouched project byte-stable -- the control that makes
-        // the positive arms mean anything.
-        //
-        // `comp->toJson()` rather than a bespoke walk of `nodes()`: an added node then reaches the
-        // project in exactly the serialisation a scene file would have given it, and graph-installed
-        // nodes are left out by the one piece of code that already knows which those are.
-        if (nlohmann::json edits = scene::nodeEditsAgainst(comp->toJson().value("nodes", nlohmann::json()), sceneDoc);
-            !edits.is_null()) {
-            doc["sceneNodes"] = std::move(edits);
-        }
-        // The authored lights, and this is the same defect a **fifth** time -- ADR-207's world
-        // effects, ADR-230's atmospherics, ADR-276's heroes and ADR-330's nodes were the first
-        // four. Adding a light in the Lights panel calls `Composition::setAuthoredLights`; the
-        // composition is saved **by reference** (`assets.scene.path` plus a hash of the bytes
-        // already on disk); so without this the light lived in the window and in no document any
-        // render reads -- and an offline render builds its own `Engine` and loads the project, so
-        // it would never have reached a deliverable at all. `check_project_integrity.py` passes on
-        // that result, because the file is still perfectly valid; it is just missing a light.
-        //
-        // The whole list rather than ADR-330's difference-by-name, and the reason is the shape of
-        // the data rather than a preference: a node's numbers are already in `parameters`, so the
-        // project only owes the *set*. Most of a light's twenty-five fields -- `type`, `role`,
-        // `node`, `up`, the area extents -- are not parameters and never will be, so a by-name
-        // difference would record which lights exist and lose what they are. That puts lights in
-        // `effects`/`heroes`' family, which is small lists the project can simply hold.
-        //
-        // `authoredLightsAgainst` canonicalises the file's own list out and back through the same
-        // parser before comparing, so a scene that spells out `"intensity": 1.0` does not read as
-        // an edit and an untouched project stays byte-stable.
-        // `authoredLightsRestJson()` rather than `toJson()["lights"]`: the latter carries the
-        // per-frame parameter writeback, so a project that merely dims a light would record its
-        // whole lighting rig -- a second answer to a question `parameters` already answers.
-        if (nlohmann::json lights = scene::authoredLightsAgainst(comp->authoredLightsRestJson(), sceneDoc);
-            !lights.is_null()) {
-            doc["lights"] = std::move(lights);
-        }
-        // The camera collection and the camera track, and this is the same defect a **sixth** time
-        // (ADR-751). `Engine::setCameraDirection` -- the Cameras panel's "+ Camera", "Delete" and
-        // "Cut to this camera", and every camera the Director compiles -- writes the composition;
-        // the composition is saved by reference; so a camera or a cut lived in the window and in no
-        // document a render reads. Measured before this: 2 cameras and 1 shot in the session, 1 and
-        // 0 after a save and a reload (`test_director_persistence.cpp`).
-        //
-        // The whole collection, in `lights`' family rather than ADR-330's difference-by-name: a
-        // rig's placement, aim node and lens are not parameters, so the project owes what the rigs
-        // *are*, not only which exist. **Authored shots only.** `Directed` shots are Song Mode's
-        // (ADR-249) and are regenerated at load from `autoDirector` and `songPlan`, which the
-        // project already saves; writing them would photograph the run and make every directed
-        // project look edited. Compared after a round trip through the same parser, so an untouched
-        // project writes nothing and stays byte-stable.
-        const auto authoredOnly = [](scene::CameraDirection direction) {
-            std::erase_if(direction.shots, [](const scene::CameraShot& shot) {
-                return shot.origin == scene::CameraShot::Origin::Directed;
-            });
-            return direction.toJson();
-        };
-        nlohmann::json fileCameras;
-        if (!sceneDoc.is_object() || !sceneDoc.contains("cameraDirection")) {
-            scene::CameraDirection none;
-            none.ensureMainCamera();
-            fileCameras = authoredOnly(std::move(none));
-        } else if (auto parsed = scene::CameraDirection::fromJson(sceneDoc["cameraDirection"]); parsed) {
-            parsed->ensureMainCamera();
-            fileCameras = authoredOnly(std::move(*parsed));
-        }
-        if (nlohmann::json liveCameras = authoredOnly(comp->cameraDirection()); liveCameras != fileCameras) {
-            doc["cameraDirection"] = std::move(liveCameras);
-        }
-        // The staging description, and this is the same defect a **seventh** time (ADR-929). A plan's
-        // set pieces compile into `Composition::setStaging`; the composition is saved by reference;
-        // so without this every UFO event a plan placed lived in the window and in no document a
-        // render reads -- and GV3's generator compiles its plan headless and renders the saved file.
-        //
-        // The whole description, in `lights`' and `cameraDirection`'s family: a scenario's beats are
-        // not parameters. Its parameter VALUES are, and they stay where they always were -- the
-        // `parameters` block -- so this compares the description as installed (`staging()`), not the
-        // one with the bases folded in (`capturedStaging()`): a project that merely tuned the
-        // abduction's hover height keeps the file it had. Compared after a round trip through the
-        // same parser, so an untouched project writes nothing and stays byte-stable.
-        nlohmann::json fileStaging;
-        if (!sceneDoc.is_object() || !sceneDoc.contains("staging")) {
-            fileStaging = stage::stagingToJson(stage::StagingDesc{});
-        } else if (auto parsed = stage::stagingFromJson(sceneDoc["staging"]); parsed) {
-            fileStaging = stage::stagingToJson(*parsed);
-        }
-        if (nlohmann::json liveStaging = stage::stagingToJson(comp->staging()); liveStaging != fileStaging) {
-            doc["staging"] = std::move(liveStaging);
+        // `authoredLightsRestJson()`, not the per-frame values: merely dimming a light is not an edit of the rig.
+        live.lights = comp->authoredLightsRestJson();
+        live.cameras = authoredCameras(comp->cameraDirection());
+        live.staging = stage::stagingToJson(comp->staging());
+        if (deferred != nullptr) {
+            *deferred = std::move(live);
+        } else {
+            nlohmann::json sceneDoc;
+            if (std::ifstream sceneIn(compositionPath_); sceneIn) {
+                sceneDoc = nlohmann::json::parse(sceneIn, nullptr, false);
+            }
+            addSceneOverlays(doc, live, sceneDoc);
         }
     }
     if (!states_.empty()) {
@@ -1431,14 +1464,43 @@ bool Engine::isProjectKey(std::string_view key) {
     return std::find(std::begin(kProjectKeys), std::end(kProjectKeys), key) != std::end(kProjectKeys);
 }
 
+namespace {
+
+// A shader layer and the meter belong to the project, not the scene: they stay, with their values, when the scene is
+// replaced. So their value at that moment is not "the scene's own", which a save leaves out; their default is.
+bool staysAcrossScenes(std::string_view path) {
+    return path.starts_with("shader/") || path.starts_with("music/meter/");
+}
+
+} // namespace
+
+void Engine::captureSceneOwnedOrigins() {
+    params::ParameterSet owned;
+    const scene::PostParameters post = scene::registerPostParameters(owned, scene::PostSettings{});
+    (void)scene::registerTemporalParameters(owned, scene::TemporalSettings{});
+    (void)scene::registerCameraParameters(owned, scene::LensSettings{}, scene::ExposureSettings{},
+                                          scene::FocusSettings{});
+    if (const scene::Composition* comp = composition()) {
+        if (auto r = scene::applyPostJson(comp->postJson(), post); !r) {
+            log::warn("scene post block: {}", r.error().message); // the install said so already
+        }
+    }
+    for (const params::IParameter* param : owned.ordered()) {
+        if (param->flags().serialized) {
+            parameterBasis_.origins[param->path()] = params::parameterToJson(*param);
+        }
+    }
+}
+
 void Engine::captureParameterOrigins() {
     nlohmann::json origins = nlohmann::json::object();
     for (const params::IParameter* param : params_.ordered()) {
-        if (param != nullptr && param->flags().serialized) {
+        if (param != nullptr && param->flags().serialized && !staysAcrossScenes(param->path())) {
             origins[param->path()] = params::parameterToJson(*param);
         }
     }
     parameterBasis_.origins = std::move(origins);
+    captureSceneOwnedOrigins();
     originsPinnedAt_ = params_.registrations();
 }
 
@@ -1489,8 +1551,38 @@ std::size_t Engine::dropPinnedOverrides() {
     return pinned.paths.size();
 }
 
+Result<void> Engine::reloadCurrentProject(const std::filesystem::path& scratch) {
+    if (auto r = writeProjectCopy(scratch); !r) {
+        return std::unexpected(r.error());
+    }
+    const auto projectPath = projectPath_;
+    const auto compositionPath = compositionPath_;
+    const SceneDocumentEdit sceneEdit = sceneEdit_;
+    const bool editedThisDocument = sceneEdit.projectGeneration == projectGeneration_;
+    const nlohmann::json baseline = projectBaseline_;
+    const bool baselineValid = projectBaselineValid_;
+    const params::ParameterBasis basis = parameterBasis_;
+    const ProjectRevisions revisions = revisions_;
+    if (auto r = loadProject(scratch); !r) {
+        return std::unexpected(r.error());
+    }
+    projectPath_ = projectPath;
+    compositionPath_ = compositionPath;
+    sceneEdit_ = sceneEdit;
+    if (editedThisDocument) {
+        sceneEdit_.projectGeneration = projectGeneration_;
+    }
+    projectBaseline_ = baseline;
+    projectBaselineValid_ = baselineValid;
+    parameterBasis_ = basis;
+    revisions_ = revisions;
+    return {};
+}
+
 Result<void> Engine::writeProjectCopy(const std::filesystem::path& path) {
-    const nlohmann::json doc = projectDocumentImpl(path, true);
+    // While a save is being written the engine already counts its edits as saved and the scene file is still the old
+    // one: the copy carries the live scene whole.
+    const nlohmann::json doc = projectDocumentImpl(path, true, nullptr, savePending());
     // 113 (B): an exclusive temp and a rename -- a link at `path` is replaced, never written through
     if (auto r = api::writeFileAtomic(path, doc.dump(2) + "\n"); !r) {
         return std::unexpected(r.error());
@@ -1547,6 +1639,9 @@ void Engine::noteSceneDocumentEdited(const nlohmann::json& before) {
 
 bool Engine::sceneDocumentEdited() const {
     const scene::Composition* comp = composition();
+    if (comp != nullptr && sceneFileAhead_) {
+        return true;
+    }
     if (comp == nullptr || (!sceneEdit_.active && sceneEdit_.removed.empty())) {
         return false;
     }
@@ -1649,7 +1744,323 @@ std::string Engine::sceneFileProblem() const {
     return scene.is_object() ? std::string{} : fmt::format("its scene file '{}' cannot be read as a scene", name);
 }
 
+Result<Engine::AutosaveSnapshot> Engine::autosaveDocuments() {
+    if (projectPath_.empty()) {
+        return fail("the project has no file");
+    }
+    AutosaveSnapshot out;
+    // Read, and checked, by the caller off the frame.
+    out.sceneFile = composition() != nullptr ? compositionPath_ : std::filesystem::path();
+    const auto sceneFile = sceneFileForSave(projectPath_, false);
+    if (sceneFile.empty()) {
+        out.documents.push_back({projectPath_, projectDocumentImpl(projectPath_, false, &out.live)});
+        return out;
+    }
+    std::error_code ec;
+    if (compositionPath_.empty() || (normalAbsolute(compositionPath_) != sceneFile &&
+                                     !std::filesystem::equivalent(compositionPath_, sceneFile, ec))) {
+        return fail("saving would write the scene to a new file");
+    }
+    // The scene as saveComposition would write it, with the session left as it is.
+    nlohmann::json scene;
+    {
+        auto* comp = composition();
+        const params::RunWrites::Authored run(runWrites_, params_);
+        const scene::Composition::AuthoredValues authored(*comp);
+        std::vector<std::filesystem::path> assets;
+        for (auto& node : comp->nodes()) {
+            assets.push_back(node->asset);
+            if (!node->asset.empty()) {
+                const auto resolved = registry_.resolve(node->asset);
+                const std::string id = registry_.assetId(resolved);
+                node->asset = id.empty() ? registry_.relativise(resolved) : std::filesystem::path(id);
+            }
+        }
+        const auto rigPath = comp->lightRigPath();
+        comp->setEnvironmentMap(environmentPath_.empty() ? std::filesystem::path()
+                                                         : registry_.relativise(registry_.resolve(environmentPath_)));
+        if (!rigPath.empty()) {
+            comp->rebaseLightRigPath(registry_.relativise(registry_.resolve(rigPath)));
+        }
+        scene = comp->toJson();
+        for (std::size_t i = 0; i < assets.size(); ++i) {
+            comp->nodes()[i]->asset = assets[i];
+        }
+        comp->setEnvironmentMap(environmentPath_);
+        if (!rigPath.empty()) {
+            comp->rebaseLightRigPath(rigPath);
+        }
+    }
+    // The project's lists are what differs from the scene file: compared with the one being written, not the old one.
+    SceneDocumentEdit edit = std::exchange(sceneEdit_, SceneDocumentEdit{});
+    const bool ahead = std::exchange(sceneFileAhead_, false);
+    nlohmann::json project = projectDocumentImpl(projectPath_, false, &out.live);
+    sceneEdit_ = std::move(edit);
+    sceneFileAhead_ = ahead;
+    out.documents.push_back({sceneFile, std::move(scene)});
+    out.documents.push_back({projectPath_, std::move(project)});
+    sceneFileAhead_ = true;
+    return out;
+}
+
+std::string Engine::snapshotText(AutosaveSnapshot snapshot) {
+    nlohmann::json& document = snapshot.documents.front().document;
+    if (snapshot.live.present) {
+        // An unreadable or missing scene records every list the session holds: the safe direction for a copy.
+        std::ifstream in(snapshot.sceneFile);
+        addSceneOverlays(document, snapshot.live, in ? nlohmann::json::parse(in, nullptr, false) : nlohmann::json());
+    }
+    return document.dump(2) + "\n";
+}
+
+Engine::AutosaveSnapshot Engine::recoveryDocument(const std::filesystem::path& at) {
+    AutosaveSnapshot out;
+    out.documents.push_back({at, projectDocumentImpl(at, true, &out.live, savePending())});
+    if (out.live.present) {
+        out.sceneFile = compositionPath_;
+    }
+    return out;
+}
+
+void Engine::adoptRecovered(const std::filesystem::path& project) {
+    projectPath_ = project;
+    // A copy of a scene that had been edited carries it inline; the project's own scene file takes it at the next save.
+    const auto sceneFile = project.parent_path() / (project.stem().string() + ".scene.json");
+    std::error_code ec;
+    if (composition() != nullptr && compositionPath_.empty() && std::filesystem::exists(sceneFile, ec)) {
+        compositionPath_ = sceneFile;
+        sceneFileAhead_ = true;
+    }
+    ++revisions_.project;
+    projectBaselineValid_ = false;
+}
+
+// What the writing thread owns: it reads nothing of the engine's.
+struct Engine::PendingSave {
+    std::shared_ptr<SaveTicket> ticket = std::make_shared<SaveTicket>();
+    std::thread thread;
+    std::atomic<bool> done{false};
+    std::shared_ptr<FileGuard> guard;
+    std::function<std::string()> hold;
+    std::filesystem::path project;
+    std::filesystem::path scene; // the scene file this save writes; empty: none
+    nlohmann::json sceneDocument, projectDocument;
+    SceneLive live;
+    std::filesystem::path compareWith; // the scene file the project's lists are compared with when none is written
+    std::filesystem::file_time_type projectAt{}, sceneAt{};
+    std::uint64_t revision = 0;
+    std::uint64_t generation = 0;
+    std::string error;
+    // To put back when the write fails.
+    std::filesystem::path compositionPath;
+    SceneDocumentEdit sceneEdit;
+    bool sceneFileAhead = false;
+    nlohmann::json origins; // what each parameter opened with, before the scene took their values
+
+    static std::filesystem::file_time_type writtenAt(const std::filesystem::path& file) {
+        std::error_code ec;
+        const auto at = std::filesystem::last_write_time(file, ec);
+        return ec ? std::filesystem::file_time_type::min() : at;
+    }
+    void write() {
+        nlohmann::json onDisk;
+        if (scene.empty() && !compareWith.empty()) {
+            const std::string name = compareWith.filename().string();
+            std::ifstream in(compareWith);
+            const bool there = static_cast<bool>(in);
+            if (there) {
+                onDisk = nlohmann::json::parse(in, nullptr, false);
+            }
+            if (!onDisk.is_object()) {
+                // sceneFileProblem's words, and saveProject's.
+                const std::string why =
+                    there ? fmt::format("its scene file '{}' cannot be read as a scene", name)
+                          : fmt::format("its scene file '{}' is missing from '{}'", name,
+                                        normalAbsolute(compareWith).parent_path().string());
+                error = fmt::format("The project was not saved, and nothing was changed: {}. Save As writes the scene "
+                                    "that is open to a new project.",
+                                    why);
+                return;
+            }
+        }
+        if (live.present) {
+            addSceneOverlays(projectDocument, live, scene.empty() ? onDisk : sceneDocument);
+        }
+        std::string sceneText;
+        if (!scene.empty()) {
+            sceneText = sceneDocument.dump(2) + "\n";
+            // The project records the scene file's size and hash: those of the one written with it.
+            const nlohmann::json::json_pointer at("/assets/scene/path");
+            if (projectDocument.contains(at) && projectDocument.at(at).is_object()) {
+                projectDocument.at(at)["size"] = sceneText.size();
+                projectDocument.at(at)["sha256"] = sha256Hex(std::string_view(sceneText));
+            }
+        }
+        const std::string projectText = projectDocument.dump(2) + "\n";
+        std::filesystem::path sceneTemp, projectTemp;
+        const auto discard = [&] {
+            std::error_code ec;
+            std::filesystem::remove(sceneTemp, ec);
+            std::filesystem::remove(projectTemp, ec);
+        };
+        if (!scene.empty()) {
+            auto staged = api::stageFileFlushed(scene, sceneText);
+            if (!staged) {
+                error = fmt::format("cannot write scene file '{}': {}", scene.string(), staged.error().message);
+                return;
+            }
+            sceneTemp = *staged;
+        }
+        auto staged = api::stageFileFlushed(project, projectText);
+        if (!staged) {
+            error = staged.error().message;
+            discard();
+            return;
+        }
+        projectTemp = *staged;
+        if (hold) {
+            if (error = hold(); !error.empty()) {
+                discard();
+                return;
+            }
+        }
+        const std::lock_guard files(guard->mutex);
+        if (writtenAt(project) != projectAt || (!scene.empty() && writtenAt(scene) != sceneAt)) {
+            error = "the project file was changed by something else while it was being saved";
+            discard();
+            return;
+        }
+        std::error_code ec;
+        if (!scene.empty()) {
+            std::filesystem::rename(sceneTemp, scene, ec);
+        }
+        if (!ec) {
+            std::filesystem::rename(projectTemp, project, ec);
+        }
+        if (ec) {
+            error = fmt::format("cannot write '{}': {}", project.string(), ec.message());
+            discard();
+            return;
+        }
+        ++guard->writes;
+    }
+};
+
+bool Engine::saveWritten() const { return pendingSave_ != nullptr && pendingSave_->done.load(); }
+
+std::shared_ptr<const SaveTicket> Engine::pendingSaveTicket() const {
+    return pendingSave_ != nullptr ? pendingSave_->ticket : nullptr;
+}
+
+Result<std::shared_ptr<const SaveTicket>> Engine::beginSave(const std::filesystem::path& path) {
+    finishSave();
+    const auto sceneFile = sceneFileForSave(path, false);
+    if (!sceneFile.empty()) {
+        std::error_code ec;
+        const bool ownFile = !compositionPath_.empty() && (normalAbsolute(compositionPath_) == sceneFile ||
+                                                           std::filesystem::equivalent(compositionPath_, sceneFile, ec));
+        if (!ownFile && std::filesystem::exists(sceneFile, ec)) {
+            return fail("the scene must be written to '{}' and a different file is already there", sceneFile.string());
+        }
+        if (std::filesystem::weakly_canonical(compositionPath_, ec).parent_path() !=
+            std::filesystem::weakly_canonical(sceneFile, ec).parent_path()) {
+            if (auto r = saveProject(path); !r) {
+                return std::unexpected(r.error());
+            }
+            return std::shared_ptr<const SaveTicket>{};
+        }
+    }
+    if (path != projectPath_) {
+        if (auto r = saveProject(path); !r) {
+            return std::unexpected(r.error());
+        }
+        return std::shared_ptr<const SaveTicket>{};
+    }
+    const std::lock_guard files(fileGuard_->mutex);
+    ++fileGuard_->writes; // an autosave in flight is now older than what is being saved
+    auto save = std::make_shared<PendingSave>();
+    save->guard = fileGuard_;
+    save->hold = beforeSaveRenameForTest;
+    save->project = path;
+    save->compositionPath = compositionPath_;
+    save->sceneEdit = sceneEdit_;
+    save->sceneFileAhead = sceneFileAhead_;
+    save->projectAt = PendingSave::writtenAt(path);
+    if (!sceneFile.empty()) {
+        save->scene = sceneFile;
+        save->sceneAt = PendingSave::writtenAt(sceneFile);
+        save->origins = parameterBasis_.origins;
+        if (auto r = saveCompositionThrough(sceneFile,
+                                            [&](const scene::Composition& comp) -> Result<void> {
+                                                save->sceneDocument = comp.toJson();
+                                                return {};
+                                            });
+            !r) {
+            return std::unexpected(r.error());
+        }
+    } else if (composition() != nullptr) {
+        save->compareWith = compositionPath_;
+    }
+    save->projectDocument = projectDocumentImpl(path, false, &save->live);
+    save->revision = revisions_.project;
+    save->generation = projectGeneration_;
+    PendingSave* job = save.get();
+    pendingSave_ = std::move(save);
+    job->thread = std::thread([job] {
+        try {
+            job->write();
+        } catch (const std::exception& e) {
+            log::warn("save: the writing thread stopped: {}", e.what());
+            job->error = "the project could not be turned into a file";
+        }
+        job->done = true;
+    });
+    return std::shared_ptr<const SaveTicket>(job->ticket);
+}
+
+void Engine::finishSave() {
+    if (pendingSave_ == nullptr) {
+        return;
+    }
+    const std::shared_ptr<PendingSave> save = std::move(pendingSave_);
+    save->thread.join();
+    if (!save->error.empty()) {
+        log::error("save project: {}", save->error);
+        if (save->generation == projectGeneration_ && !save->scene.empty()) {
+            // The files are the old ones, so what the session knows of them is put back: the next save writes the scene
+            // again, and a session undone to the saved state compares as saved.
+            compositionPath_ = save->compositionPath;
+            const bool editedSince = !save->sceneEdit.active && sceneEdit_.active;
+            sceneEdit_ = std::move(save->sceneEdit);
+            sceneFileAhead_ = save->sceneFileAhead || editedSince;
+            std::vector<std::string> taken;
+            for (const auto& [parameter, value] : parameterBasis_.origins.items()) {
+                if (value.is_null()) {
+                    taken.push_back(parameter);
+                }
+            }
+            for (const std::string& parameter : taken) {
+                if (const auto was = save->origins.find(parameter); was != save->origins.end()) {
+                    parameterBasis_.origins[parameter] = *was;
+                } else {
+                    parameterBasis_.origins.erase(parameter);
+                }
+            }
+        }
+    } else if (save->generation == projectGeneration_) {
+        projectPath_ = save->project;
+        projectBaseline_ = std::move(save->projectDocument);
+        projectBaselineValid_ = true;
+        revisions_.savedAt = save->revision; // edits made while it was written are still unsaved
+    }
+    save->ticket->error = save->error;
+    save->ticket->finished = true;
+}
+
 Result<void> Engine::saveProject(const std::filesystem::path& path) {
+    finishSave();
+    const std::lock_guard files(fileGuard_->mutex);
+    ++fileGuard_->writes;
     if (const auto sceneFile = sceneFileForSave(path, false); !sceneFile.empty()) {
         std::error_code ec;
         const bool ownFile = !compositionPath_.empty() && (normalAbsolute(compositionPath_) == sceneFile ||
@@ -1785,6 +2196,7 @@ void Engine::rewriteProjectFiles(const std::function<std::optional<std::filesyst
 // (`project.diff_saved`). The attribution rule above is unchanged and is applied only to a difference the
 // counters did not record -- an editor write that bypassed the edit history, or the engine's own drift.
 SavedComparison Engine::compareWithSaved(UnrecordedChange unrecorded) {
+    finishSave();
     SavedComparison out;
     if (!projectBaselineValid_) {
         return out; // nothing has been opened or saved: nothing to lose
@@ -2089,7 +2501,23 @@ void Engine::applyTransportBlock(const nlohmann::json* blockJson) {
     }
 }
 
+namespace {
+thread_local std::uint64_t tlsProjectLoads = 0;
+} // namespace
+
+std::uint64_t Engine::projectLoadsOnThisThread() { return tlsProjectLoads; }
+
 Result<void> Engine::loadProject(const std::filesystem::path& path) try {
+    ++tlsProjectLoads;
+    finishSave();
+    // ADR-3351: a save that was cut off is put back before anything is read, and a write in flight is over.
+    {
+        const std::lock_guard files(fileGuard_->mutex);
+        ++fileGuard_->writes;
+        if (auto back = app::autosave::finishInterrupted(std::filesystem::absolute(path).parent_path()); !back) {
+            log::warn("autosave: {}", back.error().message);
+        }
+    }
     // ---- the stages, and what they cost -----------------------------------------------------
     //
     // The list is fixed and known before the first byte is read, which is what makes "stage 3 of 9"
@@ -2196,6 +2624,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     kept_ = KeptReferences{}; // ADR-2164: recorded below as each reference resolves or does not
     kept_.dir = dir;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: a new document; nothing edited in it yet
+    sceneFileAhead_ = false;
     resetProjectBasis(); // ADR-2132: none of the last document's basis survives into this one
     projectWarnings_.clear();
     projectSceneError_.clear();
@@ -2228,6 +2657,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     // using the current values as the new *defaults*, so a stale struct here would come back as a
     // stale default that no later reset could tell from an authored one.
     ++projectGeneration_; // ADR-1390: the editor's view state goes with the project this replaces
+    offlineWorker_->retire(); // ADR-3356
     for (params::IParameter* param : params_.ordered()) {
         if (param != nullptr && param->flags().serialized) {
             param->resetToDefault();
@@ -3193,7 +3623,9 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
 }
 
 void Engine::newProject() {
+    finishSave();
     ++projectGeneration_; // ADR-1390
+    offlineWorker_->retire(); // ADR-3356
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170
     directingPlans_.clear();
     unreadableDirectingPlans_.clear();

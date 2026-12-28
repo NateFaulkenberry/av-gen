@@ -16,6 +16,8 @@
 #include "core/log.hpp"
 #include "rendering/scene_renderer.hpp"
 
+#include <thread>
+#include <chrono>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
@@ -278,6 +280,7 @@ int Application::runLivePhase5(LiveProfileRecord& record, const LiveAbDriver& d)
         record.notes.push_back("phase 5: the pictures could not be compared: " + floor.unavailableReason);
     }
 
+    int measuredRuns = 0;
     const auto measure = [&](const std::vector<std::string>& levers, const rendering::QualitySettings& optimized,
                              const rendering::QualitySettings& baseline) -> std::optional<AbComparison> {
         AbComparison c;
@@ -294,6 +297,11 @@ int Application::runLivePhase5(LiveProfileRecord& record, const LiveAbDriver& d)
         c.timing = timeArms(baseline, optimized);
         log::info("phase 5: {}: {:.2f} -> {:.2f} ms ({}); {}", joinedLevers(levers), c.timing.baselineMs,
                   c.timing.optimizedMs, c.timing.verdict, c.visualVerdict);
+        if (!o.progressFile.empty()) {
+            std::ofstream(o.progressFile, std::ios::trunc) << ++measuredRuns;
+            // Studio draws its one picture now, outside the next run's timings.
+            std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        }
         return c;
     };
 

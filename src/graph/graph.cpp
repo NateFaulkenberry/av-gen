@@ -898,6 +898,7 @@ Result<Graph> Graph::loadFile(const std::filesystem::path& path) {
         return fail("graph file '{}': {}", path.string(), graph.error().message);
     }
     detail::setGraphSourceDirectory(path.parent_path());
+    graph->sourceDir = path.parent_path(); // ADR-3356: this graph's own folder, whatever is loaded next
     return graph;
 }
 

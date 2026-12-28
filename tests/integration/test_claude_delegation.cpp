@@ -11,6 +11,7 @@
 //   - a role's ticket attaches again for the next delegation; a hostile agent naming another call's id gets no delegation;
 //   - a usage limit inside a subagent is a pause, and the concurrency cap refuses an agent over it.
 
+#include "ai/read_guard.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/studio_plugin.hpp"
 #include "support/destructive_probe.hpp"
@@ -21,6 +22,9 @@
 #include "app/job_system.hpp"
 #include "integration/fake_claude_rig.hpp"
 
+#include <sys/wait.h>
+#include <fstream>
+#include <cstdlib>
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
@@ -173,6 +177,103 @@ TEST_CASE("Delegation is on by default: the child gets --agents, the subagent va
         CHECK((fs::status(file, ec).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
         CHECK((fs::status(file.parent_path(), ec).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
     }
+}
+
+TEST_CASE("No role's Read, Glob or Grep reaches a take's audio: the hooks Studio launches Claude Code with refuse it",
+          "[integration][ai][claude][take][adr3336][security]") {
+    Rig r("take-guard");
+    r.rig.script({fake::Turn{"Nothing to do."}});
+    auto task = r.plane.submit("hello");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    const auto argv = r.rig.records("start").at(0).at("argv").get<std::vector<std::string>>();
+    const auto valueOf = [&](const char* flag) {
+        const auto it = std::find(argv.begin(), argv.end(), flag);
+        REQUIRE(it != argv.end());
+        return *(it + 1);
+    };
+    std::ifstream settingsFile(valueOf("--settings"));
+    const json settings = json::parse(settingsFile, nullptr, false);
+    REQUIRE(settings.is_object());
+    const json definitions = r.rig.records("agents").at(0).at("definitions");
+
+    const fs::path project = r.dir / "take-project";
+    fs::create_directories(project / "takes" / "night");
+    fs::create_directories(project / "notes");
+    std::ofstream(project / "takes" / "night" / "audio.wav") << "a voice";
+    std::ofstream(project / "takes" / "night" / "take.json") << "{}";
+    std::ofstream(project / "notes" / "a.md") << "a note";
+    fs::create_symlink(project / "takes" / "night" / "audio.wav", project / "notes" / "song.txt");
+    fs::create_directory_symlink(project / "takes" / "night", project / "notes-link");
+
+    // The hooks Claude Code would run for a role's call: the session's, and the role's own.
+    const auto commandsFor = [&](const std::string& role, const std::string& tool) {
+        std::vector<std::string> out;
+        const auto add = [&](const json& hooks) {
+            for (const json& matcher : hooks.value("PreToolUse", json::array())) {
+                if (matcher.value("matcher", "").find(tool) != std::string::npos) {
+                    for (const json& h : matcher.at("hooks")) {
+                        out.push_back(h.at("command").get<std::string>());
+                    }
+                }
+            }
+        };
+        add(settings.value("hooks", json::object()));
+        if (role != "avgen") {
+            add(definitions.at(role).value("hooks", json::object()));
+        }
+        return out;
+    };
+    // True when the call is refused. The art agent's own guard holds it to the session's project, which this folder is
+    // not, so for that role only the session's hooks are asked about calls that must pass.
+    const auto exitOf = [&](const std::string& command, const json& in) {
+        const fs::path input = r.dir / "hook-in.json";
+        std::ofstream(input) << in.dump();
+        const std::string sh = "/bin/sh -c " + json(command).dump() + " < '" + input.string() + "' 2>/dev/null";
+        const int status = std::system(sh.c_str());
+        return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    };
+    const auto refused = [&](const std::string& role, const std::string& tool, const json& input) {
+        const json in{{"tool_name", tool}, {"tool_input", input}, {"cwd", project.string()}};
+        for (const std::string& command : commandsFor(role, tool)) {
+            const int code = exitOf(command, in);
+            CHECK((code == 0 || code == 2));
+            if (code == 2) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const std::string audio = (project / "takes" / "night" / "audio.wav").string();
+    for (const std::string role : {"avgen", "engine", "art"}) {
+        INFO(role);
+        CHECK(refused(role, "Read", {{"file_path", audio}}));
+        CHECK(refused(role, "Read", {{"file_path", "takes/night/audio.wav"}}));
+        CHECK(refused(role, "Read", {{"file_path", "notes/../takes/night/audio.wav"}}));
+        CHECK(refused(role, "Read", {{"file_path", (project / "TAKES" / "Night" / "Audio.WAV").string()}}));
+        CHECK(refused(role, "Read", {{"file_path", (project / "notes" / "song.txt").string()}}));
+        CHECK(refused(role, "Read", {{"file_path", (project / "notes-link" / "audio.wav").string()}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", audio}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", project.string()}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", (project / "takes").string()}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", r.dir.string()}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", (project / "notes").string()}})); // it holds links
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", project.string()}, {"glob", "*.wav"}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", project.string()}, {"glob", "*"}}));
+        CHECK(refused(role, "Glob", {{"pattern", "*"}, {"path", audio}}));
+    }
+    for (const std::string role : {"avgen", "engine"}) {
+        INFO(role);
+        CHECK_FALSE(refused(role, "Read", {{"file_path", (project / "takes" / "night" / "take.json").string()}}));
+        CHECK_FALSE(refused(role, "Read", {{"file_path", "notes/a.md"}}));
+        CHECK_FALSE(refused(role, "Glob", {{"pattern", "**/*"}, {"path", project.string()}}));
+        CHECK_FALSE(refused(role, "Grep", {{"pattern", "x"}, {"path", project.string()}, {"glob", "*.json"}}));
+        CHECK_FALSE(refused(role, "Grep", {{"pattern", "x"}, {"path", (project / "takes" / "night" / "take.json").string()}}));
+    }
+    // Odd input, and a guard that cannot run, refuse.
+    REQUIRE_FALSE(commandsFor("avgen", "Read").empty());
+    CHECK(exitOf(commandsFor("avgen", "Read").front(), json("garbage")) == 2);
+    CHECK(exitOf(ai::takeGuardShellCommand(r.dir / "no-such-avgen"), json{{"tool_name", "Read"}}) == 2);
 }
 
 TEST_CASE("Delegation off launches the child as before", "[integration][ai][claude][adr2413]") {

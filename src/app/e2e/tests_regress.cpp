@@ -5,7 +5,9 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "app/offline_worker.hpp"
 #include "assets/image.hpp"
+#include "assets/video_writer.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "ui/shell/shell.hpp"
 #include "ui/kit/icons.hpp"
@@ -17,6 +19,8 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include "core/log.hpp"
+
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -1316,6 +1320,101 @@ void addRegressTests(std::vector<TestDef>& out) {
                      })
             .take());
 
+    // A render of one picture (render.start over a one-frame range, PNG frames) is a still in Results: it opens in the
+    // viewer as a picture with no transport (the filters are checked on the cards themselves, in the unit tests).
+    out.push_back(
+        T("regress.one-frame-render-is-a-still", "regress", "a render of one PNG is a still, not a clip")
+            .screen("Create > Results")
+            .component("result card, result viewer")
+            .expect("a render.start of one frame as PNG is a card named for its folder that is a still, and a click on it "
+                    "opens the picture in the viewer with no clip loaded")
+            .tag("real-input")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("render one frame as PNG",
+                  [](Driver& d) {
+                      std::string err;
+                      const auto r = d.callTool("render.start", {{"range", "0:0.05"},
+                                                                 {"fps", 12},
+                                                                 {"width", 256},
+                                                                 {"height", 144},
+                                                                 {"output", "png"},
+                                                                 {"path", "renders/e2e-one-frame"},
+                                                                 {"history", "seek"}},
+                                                &err);
+                      if (!err.empty()) {
+                          return StepResult::fail("render.start refused: " + err);
+                      }
+                      d.vars["oneFrameJob"] = r.value("job", std::string{});
+                      return StepResult::done();
+                  },
+                  90.0)
+            .waitFor("the render is a card in Results",
+                     [](Driver& d) {
+                         if (d.create() == nullptr) {
+                             return false;
+                         }
+                         for (const auto& g : d.create()->results()) {
+                             for (const auto& c : g.cards) {
+                                 if (c.job == d.vars["oneFrameJob"] && c.present && !c.image.empty()) {
+                                     return true;
+                                 }
+                             }
+                         }
+                         return false;
+                     },
+                     "the one-frame render listed (within 15 s of finishing)", 120.0)
+            .check("it is a still named for its folder, with nothing to play",
+                   [](Driver& d) -> std::optional<std::string> {
+                       for (const auto& g : d.create()->results()) {
+                           for (const auto& c : g.cards) {
+                               if (c.job == d.vars["oneFrameJob"]) {
+                                   if (c.kind != ui::workspace::ResultKind::Still) {
+                                       return "the card is a clip";
+                                   }
+                                   if (!c.video.empty() || c.sequence) {
+                                       return "the card has something to play";
+                                   }
+                                   return c.title == "e2e-one-frame" ? std::nullopt
+                                                                     : std::optional<std::string>("title is " + c.title);
+                               }
+                           }
+                       }
+                       return "no card";
+                   })
+            .click("show one picture, not a comparison", exactly("###create.results", "Single"))
+            .step("click its card",
+                  [](Driver& d) {
+                      int index = 0;
+                      for (const auto& g : d.create()->results()) {
+                          for (const auto& c : g.cards) {
+                              if (c.job == d.vars["oneFrameJob"]) {
+                                  const auto all = d.items().findAll(Query{"###create.results", "##card", true, true, 0, false});
+                                  int above = 0;
+                                  for (int i = 0; i < index && i < static_cast<int>(all.size()); ++i) {
+                                      above += all[static_cast<std::size_t>(i)]->reachable() ? 0 : 1;
+                                  }
+                                  return d.click(withIndex(byId("###create.results", "##card"), index - above));
+                              }
+                              ++index;
+                          }
+                      }
+                      return StepResult::fail("the card is not in the rail");
+                  })
+            .waitFor("the viewer shows it as a picture",
+                     [](Driver& d) {
+                         return d.create()->viewer().state().a == d.vars["oneFrameJob"] && d.create()->viewer().clip() == nullptr;
+                     },
+                     "the one-frame render open in the viewer as a picture (no clip)", 10.0)
+            .cleanup("remove the frame",
+                     [](Driver& d) {
+                         std::error_code ec;
+                         std::filesystem::remove_all(d.projectFile().parent_path() / "renders" / "e2e-one-frame", ec);
+                         return StepResult::done();
+                     })
+            .take());
+
     // With more result cards than the thumbnail cache has slots, every card asked for its picture every frame, scrolled out
     // of sight or not, so the cache evicted what was on screen and the thumbnails flickered between the picture and the icon.
     {
@@ -1681,6 +1780,59 @@ void addRegressTests(std::vector<TestDef>& out) {
                        }
                        return std::string("no person message in the thread carries the attachments");
                    })
+            .take());
+
+    // ADR-3296: a filmed take attached in Create. The orchestrator is told how long it is, its size and its rate.
+    out.push_back(
+        T("regress.create-attach-video", "regress", "A video attached in Create is copied, and its length, size and rate are told")
+            .screen("Create > composer")
+            .component("Attach button, attachment chips, Send")
+            .expect("Attach copies a video into references/ without holding up the window, and Send names it with its length, "
+                    "size and rate; a file that is no video says so")
+            .tag("regress")
+            .tag("last")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("a video, a broken one, and the dialog's answer",
+                  [](Driver& d) {
+                      const std::filesystem::path dir = std::filesystem::path(std::getenv("HOME")) / "Desktop" / "attach-video";
+                      std::error_code ec;
+                      std::filesystem::create_directories(dir, ec);
+                      std::filesystem::remove(dir / "take.mov", ec);
+                      assets::VideoSettings s;
+                      s.width = 180;
+                      s.height = 320;
+                      s.fps = 30.0;
+                      s.backend = "native";
+                      auto w = assets::openVideoWriter(dir / "take.mov", s);
+                      if (!w) {
+                          return StepResult::fail("the test's video could not be made: " + w.error().message);
+                      }
+                      const std::vector<std::uint8_t> grey(std::size_t{180} * 320 * 4, 120);
+                      for (int k = 0; k < 60; ++k) {
+                          (void)(*w)->writeFrame(grey);
+                      }
+                      (void)(*w)->finish();
+                      writeFile(dir / "broken.mov", "not a video");
+                      d.answerNextDialog((dir / "take.mov").string() + "\n" + (dir / "broken.mov").string());
+                      return StepResult::done();
+                  })
+            .click("Attach", exactly(kThreadWindow, "Attach"))
+            .waitFor("two chips, copied",
+                     [](Driver& d) {
+                         const auto got = d.create()->attachments();
+                         return got.size() == 2 && std::none_of(got.begin(), got.end(), [](const std::string& g) { return g.empty(); });
+                     },
+                     "the videos to be attached", 30.0)
+            .type("a message", byId(kThreadWindow, "##message"), "At the start I wave")
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("the orchestrator got the length, the size and the rate",
+                     [](Driver& d) {
+                         const std::string log = fakeClaudeLog(d);
+                         return log.find("references/take.mov (a video, 0:02.0 long, 180 x 320, 30 pictures a second)") != std::string::npos &&
+                                log.find("references/broken.mov (a video this Mac cannot read:") != std::string::npos;
+                     },
+                     "the orchestrator to receive the message", 30.0)
             .take());
 
     // Settings > Claude > Agents offered only Opus, Sonnet and Haiku (kAgentModels predates Fable). Choose Fable on all
@@ -2643,6 +2795,139 @@ void addRegressTests(std::vector<TestDef>& out) {
                            : std::optional<std::string>("the card's Reveal in Finder asked for '" + revealed->string() + "'");
             })
             .check("no error logged", noErrorsLogged);
+        out.push_back(t.take());
+    }
+    // ADR-3356: dragging a box on a result asks which node is under it; that look at the scene at the result's moment is
+    // seconds on a large project, and it must not hold the window. The field opens on the next frame whatever the look
+    // costs, and no frame is long while it is made.
+    {
+        const auto stageRect = [](Driver& d) -> std::optional<ui::workspace::ViewRect> {
+            const auto& panes = d.create()->viewer().panes();
+            if (panes.empty() || !panes.front().ready) {
+                return std::nullopt;
+            }
+            return panes.front().pane;
+        };
+        const auto mine = [](Driver& d) -> std::string {
+            for (const auto& g : d.create()->results()) {
+                for (const auto& c : g.cards) {
+                    if (c.image.find("e2e-pick-") != std::string::npos && c.present) {
+                        return c.job;
+                    }
+                }
+            }
+            return {};
+        };
+        struct Timing {
+            std::chrono::steady_clock::time_point last{};
+            std::chrono::steady_clock::time_point dragged{};
+            bool started = false;
+            bool dragDone = false;
+            int framesAfterDrag = 0;
+            int fieldAtFrame = -1;
+            double worstMs = 0.0;
+        };
+        auto timing = std::make_shared<Timing>();
+        T t("regress.pick-does-not-freeze", "regress",
+            "dragging a box on a result opens the note field on the next frame, however long finding the node takes");
+        t.screen("Create > Results viewer")
+            .component("result viewer, note field, render.probe")
+            .expect("with the look at the scene made to take 3 s, a Space + drag on a result opens the note field within a "
+                    "frame or two and no frame takes 150 ms or more while the node is looked for")
+            .tag("regress")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("a still (render.capture)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("render.capture", {{"path", "renders/e2e-pick-1.png"},
+                                                          {"time", 1.0},
+                                                          {"history", "seek"},
+                                                          {"width", 480},
+                                                          {"height", 270}},
+                                       &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("render.capture refused: " + err);
+                  },
+                  90.0)
+            .waitFor("Results lists it", [mine](Driver& d) { return d.create() != nullptr && !mine(d).empty(); },
+                     "the still in the rail", 120.0)
+            .step("show it",
+                  [mine](Driver& d) {
+                      auto& st = d.create()->viewer().state();
+                      st.picked = true;
+                      st.a = mine(d);
+                      st.b = st.a;
+                      st.mode = ui::workspace::ViewMode::Single;
+                      st.view = {};
+                      return StepResult::done();
+                  })
+            .frames("the picture loads", 40)
+            .step("the look at the scene takes 3 s", [](Driver&) {
+                app::offline::setTestDelay(std::chrono::milliseconds(3000));
+                // AVGEN_E2E_PICK_INLINE=1: the look is made on the frame thread, as before the worker; this test must go red.
+                app::offline::setRunInline(std::getenv("AVGEN_E2E_PICK_INLINE") != nullptr);
+                return StepResult::done();
+            })
+            .step("Space + drag, timing every frame",
+                  [stageRect, timing](Driver& d) -> StepResult {
+                      const auto now = std::chrono::steady_clock::now();
+                      Timing& w = *timing;
+                      if (!w.started) {
+                          d.resetWorstFrame(); // the window starts here: the frames from the drag on
+                      }
+                      w.started = true;
+                      w.last = now;
+                      if (!w.dragDone) {
+                          const auto r = stageRect(d);
+                          if (!r) {
+                              return StepResult::fail("no picture");
+                          }
+                          const StepResult s = d.dragHeld("Space", r->x + r->w * 0.3f, r->y + r->h * 0.3f,
+                                                          r->x + r->w * 0.5f, r->y + r->h * 0.5f, 8);
+                          if (s.state == StepState::Failed) {
+                              return s;
+                          }
+                          if (s.state == StepState::Done) {
+                              w.dragDone = true;
+                              w.dragged = now;
+                          }
+                          return StepResult::running("dragging");
+                      }
+                      ++w.framesAfterDrag;
+                      w.worstMs = d.worstFrameMs(); // the longest FRAME since the drag began, not the time between steps
+                      if (w.fieldAtFrame < 0 && d.create()->notes().composing()) {
+                          w.fieldAtFrame = w.framesAfterDrag;
+                      }
+                      return std::chrono::duration<double>(now - w.dragged).count() >= 3.5 ? StepResult::done()
+                                                                                          : StepResult::running("the look is made");
+                  },
+                  60.0)
+            .check("the field opened on the next frame or two",
+                   [timing](Driver&) -> std::optional<std::string> {
+                       if (timing->fieldAtFrame < 0) {
+                           return std::string("the note field never opened");
+                       }
+                       if (timing->fieldAtFrame > 3) {
+                           return fmt::format("the note field opened {} frame(s) after the drag", timing->fieldAtFrame);
+                       }
+                       return std::nullopt;
+                   })
+            .check("no frame was long while the node was looked for",
+                   [timing](Driver& d) -> std::optional<std::string> {
+                       d.note(fmt::format("worst frame {:.1f} ms", timing->worstMs));
+                       if (timing->worstMs >= 150.0) {
+                           return fmt::format("a frame took {:.0f} ms while the node was looked for", timing->worstMs);
+                       }
+                       return std::nullopt;
+                   })
+            .cleanup("no delay", [](Driver&) {
+                app::offline::setTestDelay(std::chrono::milliseconds(0));
+                app::offline::setRunInline(false);
+                return StepResult::done();
+            })
+            .key("close the note", "Escape")
+            .frames("settle", 4);
         out.push_back(t.take());
     }
 }

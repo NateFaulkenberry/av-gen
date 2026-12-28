@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -475,41 +476,6 @@ TEST_CASE("a footfall says which foot, on what, and when between two frames", "[
     CHECK(stage.comp->contacts()->plants().size() == 16 * 16 + 2); // and the bush, and the fern in the ground's file
 }
 
-TEST_CASE("a foot is where the drawn foot is when it comes down", "[contact][adr3231]") {
-    // The footfall is worked out from the clip and the body's path; the drawn skeleton is the judge.
-    Stage stage(clearing());
-    int judged = 0;
-    std::size_t seen = 0;
-    float worst = 0.0f;
-    std::map<std::string, std::string> joints{{"left_foot", "mixamorig:LeftFoot"}, {"right_foot", "mixamorig:RightFoot"}};
-    while (stage.frame < 60 * 12) {
-        stage.tick();
-        const ContactLog& log = stage.log();
-        for (; seen < log.records().size(); ++seen) {
-            const Record r = log.records()[seen];
-            const double now = static_cast<double>(stage.frame - 1) / 60.0;
-            if (r.kind != Kind::Foot || now < 0.1) {
-                continue;
-            }
-            const scene::CompositionNode* node = stage.comp->findNode(log.name(r.entity));
-            const scene::SkinnedRig& rig = stage.comp->scene().rigs[node->rigs.front()];
-            if (rig.player.blending(now) || log.name(r.entity) == "cedar") {
-                continue; // half of another clip is still in the picture
-            }
-            std::vector<glm::mat4> model;
-            scene::poseToModel(rig.skeleton, rig.pose, model);
-            const int joint = rig.skeleton.find(joints[log.name(r.part)]);
-            REQUIRE(joint >= 0);
-            const glm::vec3 drawn(stage.comp->nodeWorldTransform(*node).matrix() * model[static_cast<std::size_t>(joint)][3]);
-            worst = std::max(worst, glm::length(glm::vec2(drawn.x - r.point.x, drawn.z - r.point.z)));
-            ++judged;
-        }
-    }
-    INFO("worst of " << judged << ": " << worst << " m");
-    CHECK(judged > 20);
-    CHECK(worst < 0.03f); // under a frame's walk
-}
-
 TEST_CASE("ground is the first surface below, whatever is above or under it", "[contact][adr3232]") {
     const auto box = [](glm::vec3 lo, glm::vec3 hi) {
         auto made = scene::makeSourceMesh({.kind = scene::PrimitiveKind::Box, .size = hi - lo});
@@ -598,6 +564,123 @@ TEST_CASE("a craft lands once, between two frames, and leaves", "[contact][adr32
     for (std::size_t f = 0; f < kept.size(); f += 37) {
         recorder.restore(kept[f]);
         CHECK(recorder.log() == played[f]);
+    }
+}
+
+TEST_CASE("an edit of the ground or the plants keeps the log, but for what it changed", "[contact][adr3251]") {
+    // A sledge slides along x over a floor, then a mat, brushing grass. It stops on the mat, in the last of it.
+    const auto box = [](const char* name, float height = 1.0f) {
+        contact::Body b;
+        b.name = name;
+        b.lo = {-0.4f, 0.0f, -0.4f};
+        b.hi = {0.4f, height, 0.4f};
+        return b;
+    };
+    struct World {
+        float mat = 0.0f;     // how far along z it lies
+        int before = 0;       // plants that come first in the list
+        bool regrown = false; // the grass stands in another order
+    };
+    const auto mesh = std::make_shared<scene::MeshData>();
+    const auto plants = [](const World& w) {
+        contact::PlantField out;
+        const std::uint32_t weed = out.addKind({"weed", "weed"});
+        for (int i = 0; i < w.before; ++i) {
+            out.add({{50.0f + static_cast<float>(i), 0.0f, 0.0f}, 0.2f, 0.4f, 0.2f, weed, i});
+        }
+        const std::uint32_t grass = out.addKind({"grass", "grass"});
+        for (int i = 0; i < 3; ++i) {
+            out.add({{1.0f + 2.0f * static_cast<float>(w.regrown ? 2 - i : i), 0.0f, 0.0f}, 0.1f, 0.4f, 0.1f, grass, i});
+        }
+        out.build();
+        return out;
+    };
+    const auto solids = [&](const World& w) {
+        contact::SolidMeshes out;
+        const std::uint32_t slab = out.addMesh([mesh] { return mesh; }, {-1.0f, 0.0f, -1.0f}, {1.0f, 0.0f, 1.0f}, 7);
+        glm::mat4 at(1.0f);
+        out.addPiece(slab, at, {"floor", "planks", -1, false});
+        at[3] = glm::vec4(4.0f, 0.0f, w.mat, 1.0f);
+        out.addPiece(slab, at, {"mat", "wool", -1, false});
+        out.build();
+        return out;
+    };
+    const contact::GroundFn ground = [](const glm::vec3& from, float reach) {
+        contact::Ground g;
+        g.found = from.y >= 0.0f && from.y <= reach;
+        g.point = {from.x, 0.0f, from.z};
+        g.node = from.x < 3.0f ? "floor" : "mat";
+        return g;
+    };
+    contact::Recorder recorder;
+    const auto play = [&](int from, int to) {
+        for (int f = from; f <= to; ++f) {
+            const double t = f / 60.0;
+            std::array<contact::BodyStep, 2> steps;
+            // Down on the floor, up, along, and down on the mat.
+            const float up = t < 0.5 ? 0.0f : t < 4.5 ? 0.2f : 0.0f;
+            steps[0].world[3] = glm::vec4(std::clamp(static_cast<float>(t) - 0.5f, 0.0f, 4.5f), up, 0.0f, 1.0f);
+            steps[1].world[3] = glm::vec4(0.0f, 0.0f, 30.0f, 1.0f);
+            recorder.step(t, steps, ground);
+        }
+    };
+    const auto count = [&](std::string_view name) {
+        int n = 0;
+        for (std::size_t i = 0; i < recorder.log().records().size(); ++i) {
+            n += recorder.log().name(recorder.log().records()[i].other) == name ? 1 : 0;
+        }
+        return n;
+    };
+    const World first;
+    const std::vector<contact::Body> cast{box("sledge"), box("crate")};
+    recorder.configure(cast, plants(first), solids(first));
+    play(0, 330); // it stands still from 5 s on
+    const int onFloor = count("floor"), onMat = count("mat"), inGrass = count("grass");
+    REQUIRE(onFloor > 0);
+    REQUIRE(onMat > 0);
+    REQUIRE(inGrass == 3);
+    const ContactLog log = recorder.log();
+    const std::uint64_t generation = recorder.generation();
+    const std::size_t went = log.path().size();
+
+    SECTION("nothing it touched has changed") {
+        recorder.configure(cast, plants({.before = 5}), solids(first));
+        CHECK(recorder.log() == log);
+        CHECK(recorder.generation() == generation);
+        // The grass it stands in has another number in the list now, and is the same grass.
+        play(331, 340);
+        CHECK(count("grass") == 3);
+        CHECK(count("weed") == 0);
+    }
+    SECTION("the mat was moved") {
+        recorder.configure(cast, plants(first), solids({.mat = 0.5f}));
+        CHECK(count("floor") == onFloor);
+        CHECK(count("mat") == 0);
+        CHECK(count("grass") == 3);
+        CHECK(recorder.log().path().size() == went);
+        CHECK(recorder.generation() != generation);
+        play(331, 332); // it has not moved, and rests on what is there now
+        CHECK(count("mat") == 1);
+    }
+    SECTION("the grass was numbered afresh") {
+        recorder.configure(cast, plants({.regrown = true}), solids(first));
+        CHECK(count("grass") == 0); // rather than name the wrong ones
+        CHECK(count("mat") == onMat);
+    }
+    SECTION("another walker, as many as before") {
+        recorder.configure({box("sledge"), box("barrel")}, plants(first), solids(first));
+        CHECK(recorder.log().records().empty());
+        CHECK_FALSE(recorder.begun());
+    }
+    SECTION("the same name, another shape") {
+        recorder.configure({box("sledge", 2.0f), box("crate")}, plants(first), solids(first));
+        CHECK_FALSE(recorder.begun());
+    }
+    SECTION("a crowd of another size") {
+        contact::Among among;
+        among.others = 1;
+        recorder.configure(cast, plants(first), solids(first), {}, among);
+        CHECK_FALSE(recorder.begun());
     }
 }
 

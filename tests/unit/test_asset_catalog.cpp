@@ -103,3 +103,18 @@ TEST_CASE("asset registry resolves stable project and builtin IDs", "[assets][re
             "asset://project/models/tree.glb");
         CHECK(registry.assetId("/tmp/avgen-registry-root/models/tree.glb").empty());
 }
+
+TEST_CASE("asset catalog leaves autosave's recovery copies and earlier versions out", "[assets][catalog][autosave]") {
+    const fs::path root = fs::temp_directory_path() / "avgen_asset_catalog_recovery";
+    fs::remove_all(root);
+    fs::create_directories(root / ".avgen" / "history" / "2026-12-26 10.00.00 saved");
+    std::ofstream(root / "show.scene.json") << "{}";
+    std::ofstream(root / "show.recovery.json") << "{}";
+    std::ofstream(root / ".avgen" / "history" / "2026-12-26 10.00.00 saved" / "show.scene.json") << "{}";
+    const auto records = assets::catalogAssets({root}, root);
+    REQUIRE(records.has_value());
+    REQUIRE(records->size() == 1);
+    CHECK(records->front().name.find("recovery") == std::string::npos);
+    CHECK_FALSE(assets::recordForFile(root / "show.recovery.json", root, nullptr).has_value());
+    fs::remove_all(root);
+}

@@ -1,17 +1,22 @@
 #pragma once
 
+#include "app/profile_pause.hpp"
 #include "gpu/pipeline_compile.hpp"
 
 // Application lifecycle: window + GPU + engine + UI in live mode, or a headless deterministic
 // frame loop in offline mode (ADR-012). Both modes drive the same Engine and SceneRenderer.
 
 #include "app/ai_edit_sink.hpp"
+#include "app/autosaver.hpp"
 #include "app/edit_system.hpp"
 #include "app/camera_director.hpp"
 #include "app/contact_sound.hpp"
 #include "app/engine.hpp"
+#include "platform/power.hpp"
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
+#include "app/picture_evenness.hpp"
+#include "platform/present_times.hpp"
 #include "app/live_drop_reason.hpp"
 #include "app/viewport_camera.hpp"
 #include "app/live_profile.hpp"
@@ -28,7 +33,7 @@
 #include "api/engine_host.hpp"
 #include "app/render_source.hpp"
 #include "app/output_manager.hpp"
-#include "app/perform_preview.hpp"
+#include "ui/studio/perform_target.hpp"
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
@@ -219,8 +224,10 @@ struct AppOptions {
     int liveTargetFps = 0;
     // --live-frame-cap <on|off> (ADR-1107): pace the live loop at the target. Unset = the setting.
     std::optional<bool> liveFrameCap;
-    // --live-vsync-align <on|off> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on.
+    // --live-vsync-align <on|off|ms> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on. A
+    // number is on with that much more room, for measuring how early a composited window's picture has to be done.
     std::optional<bool> liveVsyncAlign;
+    double liveVsyncRoomMs = 0.0;
     // --live-late-latch <on|off> (ADR-1610): with live input, the UI is built before the engine update. Default on.
     std::optional<bool> liveLateLatch;
     // --adaptive-floor <scale>: the lowest scale the ladder may reach (ADR-1024). 0 = use the
@@ -556,6 +563,14 @@ private:
     bool quitting_ = false;
     // Asks to discard the current project. Runs `action` immediately when there is nothing to lose,
     // and otherwise raises the modal and remembers it. Returns true when `action` has already run.
+    // A close, quit or open asked for while the person's save was being written.
+    struct CloseAfterSave {
+        ui::CloseIntent intent{};
+        std::function<void()> action;
+        std::filesystem::path path;
+        std::shared_ptr<const SaveTicket> ticket;
+    };
+    CloseAfterSave closeAfterSave_;
     bool requestClose(ui::CloseIntent intent, std::function<void()> action,
                       const std::filesystem::path& path = {});
     // Draws the modal and applies the answer. Called from inside the ImGui frame.
@@ -847,24 +862,28 @@ private:
     std::unique_ptr<ui::workspace::PerformWorkspace> perform_;
     double performFrameMs_ = 0.0, performGpuMs_ = -1.0, performCpuMs_ = 0.0;
     void initPerformWorkspace();
+    // ADR-3364: when the pictures of the window the audience sees (the projection, else the editor) went up.
+    PictureEvenness pictureEvenness_;
+    PictureReport pictures_;
+    platform::PresentTimes::Counts pictureCountsFrom_; // the window's counts when it became the one measured
+    std::vector<double> shownTimes_; // the times that arrived this frame, for a live profile's own count
+    double pictureTurnMs_ = 0.0, pictureRefreshMs_ = 0.0;
+    void notePictures(double turnMs, double refreshHz);
     std::unique_ptr<ui::workspace::ShowSetupWorkspace> setup_; // ADR-2426 (F-8): the page before Perform
     void initShowSetup();
     [[nodiscard]] ui::workspace::SetupFacts showSetupFacts() const;
     [[nodiscard]] ui::studio::MonitorInputs performMonitorInputs();
-    // ADR-2424 (F-4): the output preview. `performPreviewView` is asked while Perform draws and arms the refresh;
-    // `servicePerformPreview` runs right after the frame's submit and copies the live target into the small texture.
-    std::unique_ptr<PerformPreview> performPreview_;
-    ui::studio::PreviewBudget previewBudget_;
-    ui::studio::PreviewDecision previewDecision_;
-    bool previewArmed_ = false;          // Perform drew the preview this frame
-    std::uint64_t previewFrame_ = 0;
-    // The measurement run (AVGEN_PERFORM_PREVIEW_TIMING=1): per-refresh costs and the frame interval, logged once.
-    bool previewMeasure_ = false, previewOff_ = false;
-    std::vector<double> previewCpuMs_, previewGpuMs_, previewTotalMs_, previewFrameMsLog_;
-    std::uint64_t previewMeasureFrames_ = 0;
-    bool previewMeasureLogged_ = false;
-    [[nodiscard]] ui::studio::PreviewView performPreviewView();
-    void servicePerformPreview();
+    // ADR-3343: the live target's size while Perform is on screen.
+    bool performDrawing_ = false;                // Perform drew its page this frame: the show is being drawn
+    ui::studio::TargetSize performRoomPixels_;   // the room its live target is sized for
+    // ADR-3343: a show is what the audience sees, so it is drawn with the film's camera and no gesture moves a camera.
+    [[nodiscard]] bool showInProgress() const;
+    // ADR-3353: once a frame, what the Mac is asked to hold: the screen saver off during a show, the system awake while
+    // there is work, and "someone is here" while a MIDI device is played.
+    void servicePower();
+    std::unique_ptr<platform::PowerHost> powerHost_;
+    std::unique_ptr<platform::PowerPolicy> power_; // releases into powerHost_, so it is declared after it
+    bool stillsBusy_ = false;
     void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
     // The editing half of Inspect (its inspector, Problems, History, Timeline and Stems controls), on the same client.
     // Reset before the client it calls through.
@@ -933,6 +952,10 @@ private:
     std::vector<double> editDemoPressMs_; // mouse-down cost of each demo drag, milliseconds
     bool editDemoUndone_ = false;
     std::uint64_t seenRefusedWrites_ = 0; // C1: refused edits already announced
+    [[nodiscard]] std::string playingStatusLine(); // ADR-3342
+    std::string playingLineShown_; // what the status bar was last given
+    std::uint64_t seenPlayedApart_ = 0;
+    std::chrono::steady_clock::time_point playedApartAt_{};
     bool frameAllRequested_ = false; // Shift-F, or Inspect's "Frame all"
     // ADR-2368: what a capture asks Inspect to show (--capture-ui-open inspect:..., palette:...).
     void serviceInspectCapture();
@@ -1134,6 +1157,13 @@ private:
     // The user's choice. Editor by default -- navigating the view is not an edit to the film -- and
     // session state: it is never written to a project, which is what makes a render immune to it.
     scene::ViewportView viewportView_{scene::ViewportCamera::Editor, scene::kNoCamera};
+    // The world is not drawn while a speed measurement runs (app/profile_pause.hpp).
+    std::shared_ptr<ProfilePause> profilePause_ = std::make_shared<ProfilePause>();
+    bool profilePaused_ = false;
+    bool profileCameraMoved_ = false;
+    bool profilePausedBefore_ = false;
+    scene::ViewportView profileView_; // the viewpoint chosen when the run began
+    std::uint64_t profilePictures_ = 0; // measured runs already answered with a picture
     // Puts the camera in free mode, because position and target are ignored in orbit mode and a
     // gesture that silently moves nothing is indistinguishable from a dead input.
     // `deliberate` is whether the user asked for the camera in words rather than by moving the
@@ -1209,6 +1239,17 @@ private:
     // The save after a Create request: when the request that was running ends, and the project has a file and unsaved
     // changes, Studio saves it (ProjectController::autosave). Never while a request is running.
     void serviceIterationAutosave();
+    // ADR-3351: saving by itself. Only in a window a person is using; a scripted, measured or headless run never writes
+    // unless a test sets `autosaveInScripted_`.
+    void serviceAutosave();
+    void restoreVersion(const std::string& name);
+    std::unique_ptr<Autosaver> autosaver_;
+    std::vector<std::filesystem::path> autosaveAppContent_; // projects under these are examples: copies only
+    bool autosaveInScripted_ = false;
+    double autosaveSecondsForTest_ = 0.0; // 0: the settings' minutes
+    bool requestSavePending_ = false; // the save ADR-3158 makes is about to be written
+    bool neverSavedOffered_ = false;
+    double lastInputSeconds_ = 0.0; // autosave waits for a quiet moment
     std::shared_ptr<ai::AgentTask> autosaveHandled_; // the last request whose end was seen
     bool autosaveSeen_ = false;
     bool autosavePending_ = false; // a request ended: save once the project can

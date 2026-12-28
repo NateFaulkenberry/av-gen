@@ -192,6 +192,60 @@ TEST_CASE("The store follows the host: a change made behind the controller's bac
     CHECK_FALSE(store.show.performanceMode);
 }
 
+// Leaving a show stops playback and returns the playhead to the start, as the transport's Stop does, by every way out;
+// going in does not start or stop it.
+TEST_CASE("Leaving Perform stops the transport at the start, whichever way the mode went off",
+          "[ui][perform][f1][leave-stops]") {
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadFile(helixScene()).has_value());
+    api::LocalHost host(engine);
+    st::StudioStore store;
+    app::PerformController perform(host, store);
+    const auto playing = [&] { return engine.transport().snapshot().playing(); };
+    const auto at = [&] { return engine.transport().snapshot().positionSeconds; };
+    const auto playFrom = [&](double seconds) {
+        engine.seekSeconds(seconds);
+        engine.play();
+        REQUIRE(playing());
+    };
+
+    engine.seekSeconds(2.0);
+    REQUIRE(perform.enter());
+    CHECK_FALSE(playing()); // going in starts nothing
+    CHECK(at() == Approx(2.0));
+    perform.leave(); // paused already: still back to the start
+    CHECK_FALSE(playing());
+    CHECK(at() == Approx(0.0));
+
+    playFrom(2.0);
+    REQUIRE(perform.enter());
+    CHECK(playing()); // and stops nothing
+    CHECK(at() == Approx(2.0));
+    const bool dirty = engine.revisions().dirty();
+    perform.leave(); // Leave Perform and the held chord
+    CHECK_FALSE(playing());
+    CHECK(at() == Approx(0.0));
+    CHECK(engine.revisions().dirty() == dirty);
+
+    playFrom(2.0);
+    REQUIRE(perform.enter());
+    host.setPerformanceMode(false); // the host turned the mode off
+    CHECK(perform.sync());
+    CHECK_FALSE(playing());
+    CHECK(at() == Approx(0.0));
+
+    playFrom(2.0);
+    REQUIRE(perform.enter());
+    CHECK(perform.request(api::ClientKind::Studio, false));
+    CHECK_FALSE(playing());
+    CHECK(at() == Approx(0.0));
+
+    playFrom(2.0); // no show has been on since: a later frame leaves the transport alone
+    CHECK_FALSE(perform.sync());
+    CHECK(playing());
+    CHECK(at() == Approx(2.0));
+}
+
 TEST_CASE("The assistant's session cannot set performance mode, and neither can a request from any other client",
           "[ui][perform][f1][adr2407][adr2320]") {
     app::Engine engine(app::EngineMode::Offline);
@@ -415,6 +469,27 @@ TEST_CASE("Go live: an agent task that holds the writer offers Wait, Stop and ke
         CHECK(agent->state == st::GoLiveRowState::Blocker);
         CHECK(agent->text.find("Claude Code did not exit") != std::string::npos);
         CHECK(offers(agent, st::GoLiveAction::StopKeep));
+    }
+}
+
+TEST_CASE("Go live: a stop that was accepted shows as stopping until the task has ended, and never goes live by itself",
+          "[ui][perform][f2][golive]") {
+    for (const auto action : {st::GoLiveAction::StopKeep, st::GoLiveAction::StopUndo}) {
+        auto f = clean();
+        f.agentHoldsWriter = true;
+        f.agentLabel = "paint the hill";
+        auto g = prompting(f);
+        REQUIRE(g.choose(action).kind == st::GoLiveStep::Kind::StopTask);
+        CHECK(g.taskStopped(true).none());
+        CHECK(g.update(f).none()); // still undoing
+        const auto agent = row(g.rows(), st::GoLiveRowId::Agent);
+        CHECK(agent->state == st::GoLiveRowState::Blocker);
+        CHECK(agent->text == "Stopping Claude");
+        CHECK(agent->actions.empty());
+        CHECK_FALSE(g.canConfirm());
+        CHECK(g.update(clean()).none()); // it ended: the person still presses Go live
+        CHECK(g.state() == st::GoLiveState::Prompting);
+        CHECK(g.canConfirm());
     }
 }
 
@@ -686,6 +761,45 @@ TEST_CASE("The rung choice is Auto, then the five levels, and round-trips", "[ui
         CHECK(st::rungChoiceIndex(level) == i);
         CHECK(std::string(app::liveQualityLevelName(*level)) == st::rungChoiceLabel(i)); // the legacy names
     }
+}
+
+TEST_CASE("The monitor says how even the pictures are, which dropped frames do not", "[ui][perform][adr3364]") {
+    st::PerformMonitor m;
+    m.beginShow(0, 0.0);
+    auto in = frameIn(33.3);
+    in.rung.paced = true;
+    m.update(in, 0.1);
+    CHECK(m.view().even.text == "even pictures: not measured (no picture has been timed yet)");
+    CHECK(m.view().even.tone == st::Tone::Off);
+    in.pictures.handover.covered = true;
+    m.update(in, 0.2);
+    CHECK(m.view().even.text ==
+          "even pictures: not measured (the window is covered or hidden, so its pictures are not shown)");
+    CHECK(m.view().even.tone == st::Tone::Warn);
+    in.pictures.handover.covered = false;
+    CHECK(m.view().unevenText.empty());
+
+    in.pictures.measured = true;
+    in.pictures.recent = {300, 40, 38, 2, 83.4, 10.0};
+    in.pictures.total = {3000, 400, 380, 9, 254.0, 100.0};
+    m.beginShow(0, 1.0); // the count so far was before the show
+    m.update(in, 1.1);
+    CHECK(m.view().unevenText == "this show: 0 held too long, 0 too short, 0 missed");
+    in.pictures.total = {3300, 440, 418, 11, 254.0, 110.0};
+    m.update(in, 11.1);
+    auto v = m.view();
+    CHECK(v.droppedText == "dropped this show: 0");
+    CHECK(v.even.text == "even pictures: 74% (last 10 s), longest 83 ms");
+    CHECK(v.even.tone == st::Tone::Warn);
+    CHECK(v.unevenText == "this show: 40 held too long, 38 too short, 2 missed");
+
+    // The projection opened: its own counts, from the start.
+    in.pictures.recent = {30, 0, 0, 0, 33.4, 1.0};
+    in.pictures.total = {30, 0, 0, 0, 33.4, 1.0};
+    m.update(in, 12.1);
+    v = m.view();
+    CHECK(v.even.tone == st::Tone::Good);
+    CHECK(v.unevenText == "this show: 0 held too long, 0 too short, 0 missed");
 }
 
 TEST_CASE("Headroom is the tighter margin, shows a negative value, and is green only when real",

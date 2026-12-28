@@ -1,5 +1,7 @@
 #include "scene/animation.hpp"
 
+#include "scene/first_step.hpp"
+
 #include "scene/scene.hpp"
 
 #include <glm/gtc/quaternion.hpp>
@@ -648,6 +650,37 @@ float SkinnedRig::rateFor(float distance) const {
     return updateHz > 0.0f ? std::min(updateHz, farHz) : farHz;
 }
 
+bool SkinnedRig::carryOn(SkinnedRig& before) {
+    const auto sameStates = [&] {
+        const std::vector<AnimationState>& a = player.states();
+        const std::vector<AnimationState>& b = before.player.states();
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                          [](const AnimationState& x, const AnimationState& y) { return x.name == y.name && x.clip == y.clip; });
+    };
+    if (name != before.name || !(skeleton == before.skeleton) || !(clips.sharesWith(before.clips) || clips.get() == before.clips.get()) ||
+        !sameStates() || layers.layers().size() != before.layers.layers().size()) {
+        return false;
+    }
+    player.setClock(before.player.clock());
+    layers = std::move(before.layers); // bound to this skeleton already
+    layerStats = before.layerStats;
+    rootMotionApplied = before.rootMotionApplied;
+    pose = std::move(before.pose);
+    palette = std::move(before.palette);
+    previousPalette = std::move(before.previousPalette);
+    previousWeights = std::move(before.previousWeights);
+    draftHeldAt = before.draftHeldAt;
+    paletteTime = before.paletteTime;
+    paletteVersion = before.paletteVersion;
+    reseedPrevious = before.reseedPrevious;
+    posedByReplay = before.posedByReplay;
+    firstStepMemory = before.firstStepMemory;
+    externalPose = std::move(before.externalPose);
+    hasExternalPose = before.hasExternalPose;
+    externalPoseFrames = before.externalPoseFrames;
+    return true;
+}
+
 void SkinnedRig::hold() {
     // A rig that is not posed this frame has not moved, and the velocity target has to be told so.
     // The version bump is what makes the renderer re-upload the (now equal) previous palette; skip
@@ -704,6 +737,9 @@ std::uint64_t SkinnedRig::poseKey(double now, float hz) const {
     if (player.blending(t)) {
         return 0;
     }
+    if (firstStep != nullptr && ((firstStepMemory.on && !firstStepMemory.done) || firstStepRemembers(now, hz))) {
+        return 0; // its feet are where this body stood
+    }
     const int state = player.currentStateIndex();
     if (state < 0) {
         return 0;
@@ -745,6 +781,18 @@ bool SkinnedRig::adoptPose(const SkinnedRig& source, double now, float hz) {
     paletteTime = t;
     ++paletteVersion;
     return true;
+}
+
+bool SkinnedRig::firstStepRemembers(double now, float hz) const {
+    return firstStep != nullptr && firstStep->usable() && !hasExternalPose && rootMotion.empty() &&
+           scene::firstStepRemembers(*firstStep, firstStepMemory, clips, player, sampleTime(now, hz));
+}
+
+void SkinnedRig::rememberFirstStep(double now, float hz) {
+    const double t = sampleTime(now, hz);
+    Pose begun;
+    player.evaluate(clips, skeleton, t, begun, scratchPose);
+    applyFirstStep(*firstStep, firstStepMemory, skeleton, clips, player, t, firstStepWorld, begun, scratchModel);
 }
 
 bool SkinnedRig::evaluate(double now, float hz) {
@@ -790,6 +838,9 @@ bool SkinnedRig::evaluate(double now, float hz) {
     } else {
         hasExternalPose = false;
         player.evaluate(clips, skeleton, t, pose, scratchPose);
+        if (firstStep != nullptr && rootMotion.empty()) { // a clip that carries its body has its own first step
+            applyFirstStep(*firstStep, firstStepMemory, skeleton, clips, player, t, firstStepWorld, pose, scratchModel);
+        }
     }
     // ADR-300, and the order is the whole of it: the player first, the layers on top of what it
     // produced, and only then the palette. `t` rather than `now`, so a rate-limited rig's layers

@@ -162,7 +162,7 @@ public:
     // status line under the composer; an iteration's outcome as Details shows it; every delegation row opened.
     void setDraft(const std::string& text);
     [[nodiscard]] std::string draft() const { return draft_; }
-    [[nodiscard]] std::vector<ResultGroup> results() const { return resultGroups(ResultFilter::Everything); }
+    [[nodiscard]] std::vector<ResultGroup> results() const { return resultGroups(ResultFilter::Everything); } // a copy
     void showChanges(const std::string& role) {
         detailsOpen_ = true;
         changesFilter_ = role;
@@ -239,7 +239,10 @@ private:
     void drawResults();
     void drawResultsMenu(const std::string& whyNoReview);
     void drawCard(const ResultCard& card, float width);
-    [[nodiscard]] std::vector<ResultGroup> resultGroups(ResultFilter filter) const;
+    // The groups for a filter, kept between frames: made again only when what they are made from changed.
+    [[nodiscard]] const std::vector<ResultGroup>& resultGroups(ResultFilter filter) const;
+    mutable std::array<ResultGroupCache, 4> groupCaches_;
+    std::uint64_t outputsRevision_ = 0; // bumps whenever outputs_ is replaced or cleared
     // The reference pictures read from the project folder, kept for a second between reads (resultGroups runs every frame).
     mutable std::filesystem::path referenceFolder_;
     mutable std::chrono::steady_clock::time_point referencesRead_{};
@@ -262,6 +265,7 @@ private:
     // ADR-3088: an archive being unpacked off the main thread. `cancel` stops it; the result is taken once `ready`.
     struct Unpacking {
         std::filesystem::path project; // the folder it unpacks into, for the paths it names
+        const char* doing = " (unpacking)";
         std::atomic<bool> cancel{false};
         std::future<Result<UnpackedReference>> result;
     };
@@ -329,11 +333,7 @@ private:
     std::string outputsError_;
     bool outputsPending_ = false;
     bool outputsKnown_ = false;
-    std::uint64_t outputsGeneration_ = 0;
-    std::size_t outputsIterations_ = 0;
-    std::size_t outputsOutcomes_ = 0;
-    std::size_t outputsUnfinishedJobs_ = 0;
-    std::chrono::steady_clock::time_point outputsAt_{};
+    ResultsPoll resultsPoll_;
 
     // The header region (the dock node above the two regions), kept to its content: the banner comes and goes.
     ImGuiID headerNode_ = 0;

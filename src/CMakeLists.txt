@@ -6,8 +6,8 @@
 # shared line. Everything in it is names, paths and plain data -- no device, no renderer -- so the
 # CPU suite can check it.
 file(GLOB_RECURSE AVGEN_CORE_SOURCES CONFIGURE_DEPENDS
-    core/*.cpp labs/*.cpp nav/*.cpp crowd/*.cpp audio/*.cpp analysis/*.cpp signals/*.cpp params/*.cpp scene/*.cpp spatial/*.cpp world/*.cpp graph/*.cpp shaders/*.cpp assets/*.cpp ai/*.cpp entity/*.cpp stage/*.cpp search/*.cpp organism/*.cpp directing/*.cpp api/*.cpp
-    control/*.cpp comp/*.cpp contact/*.cpp seq/*.cpp song/*.cpp help/*.cpp pathtrace/*.cpp sonic/*.cpp music/*.cpp)
+    core/*.cpp labs/*.cpp nav/*.cpp crowd/*.cpp audio/*.cpp analysis/*.cpp signals/*.cpp params/*.cpp scene/*.cpp spatial/*.cpp world/*.cpp graph/*.cpp shaders/*.cpp assets/*.cpp ai/*.cpp entity/*.cpp stage/*.cpp search/*.cpp organism/*.cpp directing/*.cpp api/*.cpp footage/*.cpp
+    control/*.cpp comp/*.cpp contact/*.cpp seq/*.cpp song/*.cpp help/*.cpp pathtrace/*.cpp sonic/*.cpp music/*.cpp take/*.cpp)
 # The cinematic shot vocabulary (ADR-062) is pure geometry and JSON, and the sequencer (ADR-089)
 # holds an app::Shot by value in every shot it bakes. It lives in app/ for history's sake; it
 # belongs to the library, or seq/ could not be tested without linking the editor.
@@ -19,10 +19,11 @@ list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/song_plan.cpp"
                                "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp")
 if(APPLE)
     # Native video export (AVFoundation) is Objective-C++; the portable stub is for other platforms.
-    file(GLOB_RECURSE AVGEN_CORE_OBJCXX_SOURCES CONFIGURE_DEPENDS assets/*.mm comp/*.mm music/providers/*.mm)
+    file(GLOB_RECURSE AVGEN_CORE_OBJCXX_SOURCES CONFIGURE_DEPENDS assets/*.mm comp/*.mm music/providers/*.mm footage/*.mm)
     list(APPEND AVGEN_CORE_SOURCES ${AVGEN_CORE_OBJCXX_SOURCES})
     list(REMOVE_ITEM AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_writer_native_stub.cpp"
-                                        "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_reader_native_stub.cpp")
+                                        "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_reader_native_stub.cpp"
+                                        "${CMAKE_CURRENT_SOURCE_DIR}/footage/footage_stub.cpp")
     # Fonts: CoreText on macOS (ADR-083); the stub is for platforms with no type engine.
     list(REMOVE_ITEM AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/comp/font_stub.cpp")
     # MIDI: CoreMIDI on macOS; the stub is for other platforms.
@@ -58,6 +59,18 @@ add_custom_command(
     COMMENT "Embedding the character tools' Python"
     VERBATIM)
 list(APPEND AVGEN_CORE_SOURCES "${AVGEN_CHARACTER_PY}")
+# ADR-3296: the scripts that read a filmed take, the same files the command line uses.
+set(AVGEN_FILM_PY "${AVGEN_BUILD_INFO_DIR}/film_scripts.cpp")
+add_custom_command(
+    OUTPUT "${AVGEN_FILM_PY}"
+    COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_SOURCE_DIR}/tools/film_motion -DOUT=${AVGEN_FILM_PY}
+            -P "${CMAKE_SOURCE_DIR}/cmake/EmbedFilmScripts.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/cmake/EmbedFilmScripts.cmake" "${CMAKE_SOURCE_DIR}/tools/film_motion/read_take.py"
+            "${CMAKE_SOURCE_DIR}/tools/film_motion/to_bvh.py" "${CMAKE_SOURCE_DIR}/tools/film_motion/install.sh"
+            "${CMAKE_SOURCE_DIR}/tools/film_motion/licences.txt" "${CMAKE_SOURCE_DIR}/tools/film_motion/packages.txt"
+    COMMENT "Embedding the scripts that read a filmed take"
+    VERBATIM)
+list(APPEND AVGEN_CORE_SOURCES "${AVGEN_FILM_PY}")
 
 add_library(avgen_core STATIC ${AVGEN_CORE_SOURCES})
 # ADR-2150: the engine's one version identity (src/api/version.cpp) reads the revision, so the library
@@ -87,7 +100,9 @@ if(APPLE)
         # the AUHAL backend calls them directly.
         "-framework CoreAudio" "-framework AudioToolbox"
         # ADR-3200 package K: the optional Beat This! provider runs its model on Core ML.
-        "-framework CoreML")
+        "-framework CoreML"
+        # ADR-3296: finding the person in a filmed take, and the sheet of its pictures.
+        "-framework Vision" "-framework ImageIO")
     # ADR-3088: attached archives are unpacked with the system's libarchive (/usr/lib/libarchive.2.dylib, its .tbd in
     # the SDK; no header ships, so assets/archive_extract.cpp declares the calls it makes). Nothing is downloaded.
     target_link_libraries(avgen_core PRIVATE archive)
@@ -134,7 +149,8 @@ if(AVGEN_GPU_SOURCES)
     add_library(avgen_gpu STATIC ${AVGEN_GPU_SOURCES})
     target_link_libraries(avgen_gpu PUBLIC avgen_core dawn::webgpu_dawn)
     # ADR-1091: subclasses dawn::native::MemoryDump, and the prebuilt Dawn has no RTTI, so its typeinfo does not exist.
-    set_source_files_properties(gpu/resource_stats.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
+    # ADR-3361: that file holds the subclass alone, so it emits no std typeinfo; avgen_check_std_typeinfo proves it.
+    set_source_files_properties(gpu/dawn_memory_dump.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
     if(APPLE)
         set_source_files_properties(${AVGEN_GPU_OBJCXX_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         target_link_libraries(avgen_gpu PRIVATE syphon::syphon
@@ -166,6 +182,12 @@ if(AVGEN_PLATFORM_SOURCES AND TARGET avgen_gpu)
     add_library(avgen_platform STATIC ${AVGEN_PLATFORM_SOURCES})
     target_link_libraries(avgen_platform PUBLIC avgen_gpu SDL3::SDL3-static imgui::imgui)
     avgen_set_warnings(avgen_platform)
+    if(APPLE)
+        set_source_files_properties(platform/power.mm platform/present_times.mm
+                                    PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_link_libraries(avgen_platform PUBLIC "-framework IOKit" "-framework Foundation"
+                              "-framework Metal" "-framework QuartzCore")
+    endif()
 endif()
 
 # ---- avgen: the application -------------------------------------------------------------------
@@ -176,6 +198,8 @@ list(REMOVE_ITEM AVGEN_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/cinematic.cp
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp")
 
 add_executable(avgen ${AVGEN_APP_SOURCES})
+include(StdTypeinfoCheck)
+avgen_check_std_typeinfo(avgen)
 add_dependencies(avgen avgen_build_info)
 if(APPLE)
     # ADR-1560: an identifier of its own, so Metal keeps avgen's compiled shaders in their own cache

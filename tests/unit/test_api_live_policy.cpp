@@ -77,9 +77,14 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"reference.fetch_file", LiveShow::Never},
     {"reference.fetch_texture_set", LiveShow::Never},
     {"reference.board", LiveShow::Never},       // a CPU picture
+    {"footage.look", LiveShow::Never},          // ADR-3296: CPU jobs on video
+    {"footage.split", LiveShow::Never},
+    {"footage.read", LiveShow::Never},
+    {"footage.compare", LiveShow::Never},
     {"sequencer.move_key", LiveShow::Never}, // ADR-2408
     {"sequencer.delete_key", LiveShow::Never},
     {"document.get", LiveShow::Never},
+    {"document.read", LiveShow::Never},
     {"document.validate", LiveShow::Never},
     {"project.validate", LiveShow::Never},
     {"project.validate_start", LiveShow::Never}, // ADR-2443: a CPU job
@@ -153,6 +158,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"render.capture", LiveShow::Never},
     {"render.start", LiveShow::Never},
     {"render.coverage", LiveShow::Never},
+    {"rehearsal.run", LiveShow::Never},
 };
 
 // The tools that change something and are still Safe, named so that adding one is a decision a reviewer sees:

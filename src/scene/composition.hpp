@@ -51,6 +51,7 @@
 #include "scene/root_motion.hpp"
 #include "contact/crowd_tally.hpp"
 #include "contact/recorder.hpp"
+#include "contact/marks.hpp"
 #include "contact/rules.hpp"
 #include "crowd/crowd_world.hpp"
 #include "entity/entity.hpp"
@@ -74,6 +75,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <chrono>
@@ -1089,8 +1091,33 @@ public:
     // Whether the scene answers what is touched. On, except where only the record is wanted.
     void setContactResponses(bool on);
     [[nodiscard]] const contact::Recorder* contacts() const; // null while off
+    // While held, a thing that is moved is not looked for where it now is: that costs a frame. It is once it is let go (ADR-3251).
+    void holdContacts(bool on);
+    [[nodiscard]] std::uint64_t contactSetUps() const { return contactSetUps_; } // how often what could be touched was looked over
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
+    // ---- ADR-3254: things a hand carries ----
+    // What came of each plan that carries, in the order they begin. Where a carried thing is, is worked out from the second
+    // that is drawn and written nowhere: its parameters keep the place it was authored at.
+    struct CarryReport {
+        std::string who;    // the node
+        std::string entity; // what the record of contacts calls it
+        std::string joint;
+        std::string part;   // and that
+        std::string thing;
+        double from = 0.0;
+        double to = 0.0;
+        bool carried = false;
+        std::string why;                // it was not, and this is why
+        std::vector<std::string> notes; // it was, and this is worth knowing
+        std::optional<float> below;     // metres from its lowest point down to the ground where it was let go; under zero: in it
+        std::string ground;             // what that is
+        enum class Down : std::uint8_t { NotAsked, Rests, InTheAir, InTheGround } down = Down::NotAsked;
+        [[nodiscard]] bool operator==(const CarryReport&) const = default;
+    };
+    [[nodiscard]] const std::vector<CarryReport>& carryReports() const { return carryReports_; }
+    // Where a node would be if no hand had moved it: what an edit of its place starts from.
+    [[nodiscard]] Transform nodeUncarriedWorldTransform(const CompositionNode& node) const;
     // ---- ADR-3238: what answers a contact ----
     // The scene's "contacts" block, checked by `contact::rulesFromJson`.
     void setContactRules(contact::RuleSet rules);
@@ -1347,6 +1374,14 @@ public:
     [[nodiscard]] static std::string uniqueAuthoredLightId(std::string_view name,
                                                            std::span<const std::string> taken);
     [[nodiscard]] const std::vector<AuthoredLight>& authoredLights() const { return authoredLights_; }
+    // Where an authored light is, for the renderer and the editor alike: `local` is its own position (modulation
+    // included), `frame` the world transform of the node it rides (identity without one), `position` the two composed.
+    struct LightPlace {
+        Transform frame;
+        glm::vec3 local{0.0f};
+        glm::vec3 position{0.0f};
+    };
+    [[nodiscard]] LightPlace authoredLightPlace(std::size_t index) const;
     // The authored lights as *structure*: what `setAuthoredLights` was given, untouched by the
     // per-frame parameter writeback.
     //
@@ -1829,6 +1864,9 @@ public:
     Result<void> addMaterialProgram(MaterialProgram program); // registers parameters when attached
     // The one the scene makes for a terrain's ground.
     [[nodiscard]] static std::string groundProgramName(const std::string& terrain);
+    // Why a tint on this node would not show, or nothing: a terrain whose ground takes its colour from a material
+    // program ignores the base colour a node tint multiplies.
+    [[nodiscard]] std::optional<std::string> tintWithoutEffect(const std::string& node) const;
     void removeGroundProgram(const std::string& terrain);
     void ensureBuilt(); // rebuild() when dirty
     // Takes the scene file `to` where it stands when it differs from `from`, the scene as it is, in nothing but what a
@@ -2028,7 +2066,8 @@ private:
     std::vector<ProceduralRebuildState> proceduralRebuild_;
     std::chrono::steady_clock::time_point lastRebuildPollTime_{};
     void rebuildSdfs();
-    [[nodiscard]] Transform nodeTransform(const CompositionNode& node) const; // params or authored values (local)
+    [[nodiscard]] Transform nodeTransform(const CompositionNode& node) const; // params or authored values (local), or where a hand has it
+    [[nodiscard]] Transform nodeUncarriedTransform(const CompositionNode& node) const;
     // ADR-703: `nodeWorldTransform` with the play's transform automation re-applied at `seconds`.
     [[nodiscard]] Transform automatedWorldTransform(const CompositionNode& node,
                                                     const world::HistoryAutomation& automation,
@@ -2553,6 +2592,9 @@ private:
         // Separate because it does a different thing -- it does not push an animation *state*, it
         // writes this frame's intent onto the node's layer stack, in the entity's own frame.
         void driveLayers(const entity::LocomotionState& state);
+        // ADR-3253: finds the first step of this node's rigs, on a character that asks for one, and says where they stand.
+        // False when it asks for none.
+        bool placeFirstStep(CompositionNode& node);
         // Phase B §4. The context the procedural layers read, rebuilt from the seam each frame and
         // kept so a layer, a test or a debug view can ask for it without re-deriving the node's
         // world transform. Valid only after `driveLayers` has run for this frame.
@@ -2644,6 +2686,65 @@ private:
     std::vector<ContactSlot> contactSlots_;
     std::vector<contact::BodyStep> contactBodies_;
     std::vector<contact::Plan> plannedContacts_;
+    // ADR-3250: what the things that plans name are made of, as authored, by the name the plan uses.
+    struct TouchedPart {
+        int node = -1;                          // `local` is in this node's space; -1: in the world, and it stays
+        MeshId mesh = kInvalidMesh;             // of the scene; or
+        std::shared_ptr<const MeshData> model;  // a copied model's
+        glm::mat4 local{1.0f};
+        glm::vec3 lo{0.0f}, hi{0.0f};           // the mesh's own box
+        std::string material;
+        contact::With with = contact::With::Object;
+        std::int32_t instance = -1;
+    };
+    struct TouchedThing {
+        int node = -1; // the node, or the terrain that carries the copies
+        std::vector<TouchedPart> parts;
+    };
+    std::map<std::string, TouchedThing> touchedThings_;
+    // ADR-3254. A place without a size, which stays the node's own.
+    struct Place {
+        glm::vec3 position{0.0f};
+        glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+        [[nodiscard]] bool operator==(const Place&) const = default;
+    };
+    struct Carry {
+        std::string thing;
+        contact::PlannedSide who;
+        contact::Carrying clip;
+        double from = 0.0;
+        double to = 0.0;
+        Place grip; // the thing in the hand's own space
+        Place left; // the thing in the scene, from `to` on
+        [[nodiscard]] bool operator==(const Carry&) const = default;
+    };
+    struct Reached { // what was measured of a plan that carries, for its record
+        std::string who;
+        contact::PlannedSide with;
+        std::string joint;
+        double from = 0.0;
+        contact::Surface surface;
+    };
+    std::vector<Carry> carries_; // those that happen, by when they begin
+    std::vector<Reached> carryReached_;
+    std::vector<CarryReport> carryReports_;
+    std::vector<std::pair<std::string, Place>> carriedNow_; // where the drawn second has them
+    std::uint64_t carriesSerial_ = 0;
+    std::uint64_t carriedSerial_ = 0; // of the carries `carriedNow_` was worked out from
+    std::uint64_t carryTracks_ = 0;   // the key tracks they were worked out from
+    bool carryRetry_ = false;
+    bool plansCarry_ = false;
+    std::vector<CarryReport> carrySaid_; // what was last logged, while it is worked out again
+    [[nodiscard]] std::optional<Place> handAt(const contact::PlannedSide& who, const contact::Carrying& clip, double seconds, const Transform& body) const;
+    [[nodiscard]] Transform carrierAt(const CompositionNode& node, double seconds, const world::HistoryAutomation& automation) const;
+    [[nodiscard]] const Carry* carryOf(const std::string& thing, double seconds) const;
+    [[nodiscard]] static Transform putAt(Transform own, const Place& world, const Transform& parent);
+    [[nodiscard]] bool carryTracksEdited() const;
+    void resolveCarries(const world::HistoryAutomation* automation);
+    void measurePutDowns(const world::HistoryAutomation* automation);
+    void placeCarried(double seconds);
+    [[nodiscard]] contact::Surface surfaceOf(const contact::Plan& plan, const glm::vec3& from, double now,
+                                             const world::HistoryAutomation* automation) const;
     bool contactMeasuring_ = false;
     bool seekForRender_ = false;
     bool contactsWanted_ = false;   // somebody asked for the record
@@ -2655,6 +2756,14 @@ private:
     std::vector<contact::DrawnFoot> drawnFeet_;
     std::uint64_t contactKey_ = 0; // what the recorder was set up for, and part of a checkpoint's key
     bool contactsStale_ = true;    // the scene was flattened again
+    bool contactsMatter_ = false;  // somebody could touch something, or somebody asked
+    // Edits of what places and shapes the scene's things, which a person may set without the scene being flattened (ADR-3251).
+    params::BaseEdits placeEdits_ = std::make_shared<std::atomic<std::uint64_t>>(0);
+    std::uint64_t placeEditsSetUp_ = 0; // how many there were when the contacts were set up
+    std::uint64_t placeEditsLast_ = 0;  // and in the last frame
+    int placeEditsRest_ = 1000;         // frames since the last
+    std::uint64_t contactSetUps_ = 0;
+    bool contactsHeld_ = false;
     std::string contactTerrain_;   // the terrain node's name
     std::vector<std::string> contactTerrainSurfaces_; // one for each biome
     contact::RuleSet contactRules_;
@@ -2663,6 +2772,11 @@ private:
     std::vector<contact::Cause> causes_;     // scratch
     std::vector<contact::Answer> answers_;
     std::vector<contact::Answer> pulses_;    // scratch
+    contact::Marks marks_;                   // what `marksTo_` seconds have left (ADR-3246)
+    std::vector<contact::MarkNow> marksNow_;
+    std::uint64_t marksFrom_ = 0;            // the log's generation when `marks_` was begun
+    std::size_t markRecords_ = 0, markPrints_ = 0, markSamples_ = 0; // of it that `marks_` has
+    double marksTo_ = -1.0;                  // and the second up to which it has a crowd's
     std::set<std::string> pulseless_;        // paths a pulse named and nothing has; said once
     std::vector<std::string> crowdSurfaces_; // only ever added to
     std::map<std::string, std::vector<ContactSignal>> sent_;
@@ -2677,11 +2791,16 @@ private:
     // The contacts that began in [from, to], in no order.
     void contactCauses(double from, double to, std::vector<contact::Cause>& out) const;
     void answerContacts(const FrameTime& time);
+    void growMarks(double now);
     [[nodiscard]] std::vector<contact::CrowdMember> crowdMembers() const;
     // Has the crowd note its footfalls when a rule could answer one. Another world under it starts it again.
     void syncCrowdFeet();
     void prepareContacts(); // sets up, or puts away, what the scene as it is now needs
     void refreshContacts();
+    // Whether what places and shapes the things was edited since the contacts were set up. While that goes on, as it
+    // does under a drag or a fader, only the first frame of it says so, and then one after it has rested.
+    [[nodiscard]] bool placesEdited();
+    void countPlaceEdits(CompositionNode& node);
     void pressPlants(const FrameTime& time);
     // Whether the scene shows `node` at `now`, wherever the camera is: what is out of a shot is still there to be touched.
     // With `within`, only the part below that node counts.

@@ -126,12 +126,14 @@ void WorldEditor::update(app::Engine& engine, const assets::AssetLibrary* librar
     // Read from `authoredLights()` and not from `scene().lights`, deliberately: the latter also
     // carries the rig's lights, the ecology's up-to-224 glow points and a glTF asset's own lamps,
     // none of which a person can select or move, and 224 markers is not a viewport.
-    for (const scene::Composition::AuthoredLight& a : composition->authoredLights()) {
+    for (std::size_t index = 0; index < composition->authoredLights().size(); ++index) {
+            const scene::Composition::AuthoredLight& a = composition->authoredLights()[index];
         EditorVisuals::LightMarker marker;
         marker.name = a.light.name;
         marker.type = a.light.type;
-        marker.position = a.light.position;
-        marker.direction = a.light.direction;
+        marker.position = composition->authoredLightPlace(index).position;
+        marker.direction = a.node.empty() ? a.light.direction
+                                          : composition->authoredLightPlace(index).frame.rotation * a.light.direction;
         marker.color = a.light.color;
         marker.range = a.light.range;
         marker.outerConeDegrees = glm::degrees(a.light.outerConeAngle);
@@ -658,6 +660,37 @@ void WorldEditor::commitStroke(app::Engine& engine) {
     static_cast<void>(engine);
 }
 
+int pickLightMarker(const scene::Composition& composition, const scene::Camera& camera, float aspect, glm::vec2 ndc) {
+    std::vector<glm::vec3> positions;
+    for (std::size_t i = 0; i < composition.authoredLights().size(); ++i) {
+        positions.push_back(composition.authoredLightPlace(i).position);
+    }
+    return pickProjectedPoint(positions, camera, aspect, ndc, kHelperPickRadius);
+}
+
+void includeSelectedPoints(scene::WorldBounds& bounds, const scene::Composition& composition,
+                           std::span<const SelectionRef> refs) {
+    const auto point = [&bounds](glm::vec3 p) {
+        bounds.include(p - glm::vec3(1.0f));
+        bounds.include(p + glm::vec3(1.0f));
+    };
+    for (const SelectionRef& ref : refs) {
+        if (ref.kind == SelectionRef::Kind::Light) {
+            for (std::size_t i = 0; i < composition.authoredLights().size(); ++i) {
+                if (composition.authoredLights()[i].light.name == ref.name) {
+                    point(composition.authoredLightPlace(i).position);
+                }
+            }
+        } else if (ref.kind == SelectionRef::Kind::Camera) {
+            for (const scene::CameraRig& rig : composition.cameraDirection().cameras) {
+                if (rig.name == ref.name) {
+                    point(rig.position);
+                }
+            }
+        }
+    }
+}
+
 void WorldEditor::collectSelectedLights(app::Engine& engine, std::vector<StartLight>& out) const {
     out.clear();
     const scene::Composition* composition = engine.composition();
@@ -668,14 +701,28 @@ void WorldEditor::collectSelectedLights(app::Engine& engine, std::vector<StartLi
         if (ref.kind != SelectionRef::Kind::Light) {
             continue;
         }
-        for (const scene::Composition::AuthoredLight& a : composition->authoredLights()) {
+        for (std::size_t index = 0; index < composition->authoredLights().size(); ++index) {
+            const scene::Composition::AuthoredLight& a = composition->authoredLights()[index];
             if (a.light.name != ref.name) {
                 continue;
             }
             StartLight start;
             start.id = scene::Composition::authoredLightId(a);
-            start.position = a.light.position;
-            start.direction = a.light.direction;
+            const scene::Composition::LightPlace place = composition->authoredLightPlace(index);
+            start.frame = place.frame;
+            start.position = place.position;
+            start.local = a.light.position;
+            start.direction = place.frame.rotation * a.light.direction;
+            // The node it rides, or one above it, is in the drag: moving the node moves the light already.
+            const std::vector<std::string> moving = topmostOf(*composition, selection.nodes());
+            const scene::CompositionNode* host = a.node.empty() ? nullptr : composition->findNode(a.node);
+            for (std::size_t guard = 0; host != nullptr && guard < composition->nodes().size(); ++guard) {
+                if (std::find(moving.begin(), moving.end(), host->name) != moving.end()) {
+                    start.carried = true;
+                    break;
+                }
+                host = host->parent.empty() ? nullptr : composition->findNode(host->parent);
+            }
             start.aimed = a.light.type == scene::PunctualLight::Type::Directional ||
                           a.light.type == scene::PunctualLight::Type::Spot;
             out.push_back(std::move(start));
@@ -818,13 +865,21 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
             // of last frame's result accumulates rounding, and rounding in a transform tool is an
             // object that does not come back when you drag the mouse back.
             for (const StartLight& start : startLights_) {
+                if (start.carried) {
+                    continue;
+                }
                 const std::string base = "lights/" + start.id + "/";
+                // A riding light's parameters are in its node's frame: a world move goes back through it.
+                const auto offsetFor = [&start](glm::vec3 moved) {
+                    glm::vec3 step = glm::inverse(start.frame.rotation) * (moved - start.position);
+                    for (int axis = 0; axis < 3; ++axis) {
+                        step[axis] = std::abs(start.frame.scale[axis]) > 1e-6f ? step[axis] / start.frame.scale[axis] : 0.0f;
+                    }
+                    return start.local + step;
+                };
                 switch (drag_.mode) {
                 case GizmoMode::Move: {
-                    // No parent frame to go back through: an authored light's position is world
-                    // space unless it names a node, and in that case the composition re-places it
-                    // every frame from the node's transform, so writing world here would fight it.
-                    const glm::vec3 moved = start.position + delta.translation;
+                    const glm::vec3 moved = offsetFor(start.position + delta.translation);
                     writeParam(engine, base + "position", {moved.x, moved.y, moved.z});
                     break;
                 }
@@ -834,10 +889,11 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     // its beam turns with it. A spot rotated in place must end up pointing
                     // somewhere new, or "rotate the light" only orbits it.
                     const glm::vec3 offset = start.position - pivot;
-                    const glm::vec3 moved = pivot + delta.rotation * offset;
+                    const glm::vec3 moved = offsetFor(pivot + delta.rotation * offset);
                     writeParam(engine, base + "position", {moved.x, moved.y, moved.z});
                     if (start.aimed) {
-                        const glm::vec3 turned = glm::normalize(delta.rotation * start.direction);
+                        const glm::vec3 turned = glm::normalize(glm::inverse(start.frame.rotation) *
+                                                                (delta.rotation * start.direction));
                         float azimuth = 0.0f;
                         float elevation = 0.0f;
                         scene::Composition::lightAngles(turned, azimuth, elevation);
@@ -919,10 +975,10 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     glm::mat4 frame(1.0f);
                     if (!node->parent.empty()) {
                         if (const scene::CompositionNode* parent = composition->findNode(node->parent)) {
-                            frame = composition->nodeWorldTransform(*parent).matrix();
+                            frame = composition->nodeUncarriedWorldTransform(*parent).matrix();
                         }
                     }
-                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
+                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world + start.placedApart, 1.0f);
                     writeNode(start, glm::vec3(local), std::nullopt, std::nullopt);
                     break;
                 }
@@ -935,7 +991,7 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     glm::quat parentRotation(1.0f, 0.0f, 0.0f, 0.0f);
                     if (!node->parent.empty()) {
                         if (const scene::CompositionNode* parent = composition->findNode(node->parent)) {
-                            parentRotation = composition->nodeWorldTransform(*parent).rotation;
+                            parentRotation = composition->nodeUncarriedWorldTransform(*parent).rotation;
                         }
                     }
                     const glm::quat localDelta =
@@ -949,10 +1005,10 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     glm::mat4 frame(1.0f);
                     if (!node->parent.empty()) {
                         if (const scene::CompositionNode* parent = composition->findNode(node->parent)) {
-                            frame = composition->nodeWorldTransform(*parent).matrix();
+                            frame = composition->nodeUncarriedWorldTransform(*parent).matrix();
                         }
                     }
-                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
+                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world + start.placedApart, 1.0f);
                     writeNode(start, glm::vec3(local), turnedDegrees, std::nullopt);
                     break;
                 }
@@ -964,10 +1020,10 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     glm::mat4 frame(1.0f);
                     if (!node->parent.empty()) {
                         if (const scene::CompositionNode* parent = composition->findNode(node->parent)) {
-                            frame = composition->nodeWorldTransform(*parent).matrix();
+                            frame = composition->nodeUncarriedWorldTransform(*parent).matrix();
                         }
                     }
-                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
+                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world + start.placedApart, 1.0f);
                     writeNode(start, glm::vec3(local), std::nullopt, scaled);
                     break;
                 }
@@ -1005,6 +1061,7 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                 start.rotation = eulerOf(*composition, name);
                 start.scale = node->scaleParam != nullptr ? node->scaleParam->base() : node->transform.scale;
                 start.worldPosition = composition->nodeWorldTransform(*node).position;
+                start.placedApart = composition->nodeUncarriedWorldTransform(*node).position - start.worldPosition;
                 startTransforms_.push_back(std::move(start));
             }
             collectSelectedLights(engine, startLights_);

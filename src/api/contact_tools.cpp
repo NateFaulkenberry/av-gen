@@ -768,6 +768,21 @@ std::optional<Nearest> nearestTo(const ContactScan& scan, const Range& range, Na
 std::string plannedSentence(const ContactScan& scan, const Record& r) {
     const std::string& other = scan.log.name(r.other);
     const std::string& part = scan.log.name(r.part);
+    if (r.with != With::Character) { // ADR-3250
+        const std::string other = r.instance >= 0 ? fmt::format("{} (copy {})", scan.log.name(r.other), r.instance) : scan.log.name(r.other);
+        switch (r.reason) {
+        case contact::Reason::NotThere:
+            return fmt::format("Its {} was to meet {} at {:.2f} s, but that is not in the scene then.", part, other, r.begin);
+        case contact::Reason::OutOfReach:
+            return fmt::format("Its {} was to meet {} at {:.2f} s and stopped {} from its surface.", part, other, r.begin, centimetres(r.gap));
+        case contact::Reason::NotMeasured:
+            return fmt::format("Its {} was to meet {} at {:.2f} s, but how near it came is not known: either it is not drawing its performance exactly as made "
+                               "then, or {} has no surface to measure.", part, other, r.begin, other);
+        default:
+            return r.gap < 0.0f ? fmt::format("Its {} meets {} from {:.2f} s, {} into its surface.", part, other, r.begin, centimetres(-r.gap))
+                                : fmt::format("Its {} meets {} from {:.2f} s, {} from its surface.", part, other, r.begin, centimetres(r.gap));
+        }
+    }
     switch (r.reason) {
     case contact::Reason::NotThere:
         return fmt::format("Its {} was to meet {} at {:.2f} s, but one of the two is not in the scene then.", part, other, r.begin);
@@ -781,8 +796,51 @@ std::string plannedSentence(const ContactScan& scan, const Record& r) {
     }
 }
 
+// What became of the thing, when the hand was to take it along (ADR-3254): added to an answer about that touch.
+void addCarry(const ContactScan& scan, const Record& r, json& out, std::string& detail) {
+    using Down = scene::Composition::CarryReport::Down;
+    const auto it = std::find_if(scan.carries.begin(), scan.carries.end(), [&](const auto& c) {
+        return c.from == r.begin && c.entity == scan.log.name(r.entity) && c.part == scan.log.name(r.part) && c.thing == scan.log.name(r.other);
+    });
+    if (it == scan.carries.end()) {
+        return;
+    }
+    json carry{{"carried", it->carried}, {"from", rounded(it->from)}, {"to", rounded(it->to)}};
+    if (!it->carried) {
+        carry["why"] = it->why;
+        detail += fmt::format(" It does not carry it: {}.", it->why);
+    } else {
+        detail += fmt::format(" It carries it until {:.2f} s", it->to);
+        if (it->below) {
+            const char* const how = it->down == Down::InTheAir ? "in the air" : it->down == Down::InTheGround ? "in the ground" : "rests";
+            carry["letGo"] = {{"lies", how}, {"gap", rounded(*it->below, 1000.0)}, {"on", it->ground}};
+            detail += it->down == Down::InTheAir      ? fmt::format(" and leaves it {} above {}", centimetres(*it->below), it->ground)
+                      : it->down == Down::InTheGround ? fmt::format(" and leaves it {} inside {}", centimetres(-*it->below), it->ground)
+                                                      : fmt::format(" and sets it down on {}", it->ground);
+        }
+        detail += ".";
+        if (!it->notes.empty()) {
+            carry["notes"] = it->notes;
+            for (const std::string& note : it->notes) {
+                detail += fmt::format(" Note: {}.", note);
+            }
+        }
+    }
+    out["carry"] = std::move(carry);
+}
+
 // What to do about one that failed.
 std::string plannedAdvice(const Record& r) {
+    if (r.with != With::Character) {
+        switch (r.reason) {
+        case contact::Reason::NotThere: return "show it at that second, and check that the contact names a node of the scene or a layer of its plants";
+        case contact::Reason::OutOfReach:
+            return fmt::format("move the character or the thing: the nearest of the surface is at [{:.2f}, {:.2f}, {:.2f}] and has to come {} nearer to the hand", r.point.x,
+                               r.point.y, r.point.z, centimetres(r.gap));
+        case contact::Reason::NotMeasured: return "let the cue play with adjust final, blended in before the contact; a character is named by its actor, not by its node";
+        default: return {};
+        }
+    }
     switch (r.reason) {
     case contact::Reason::NotThere: return "show both characters at that second, and check that the contact names the other by the id of its sequence actor";
     case contact::Reason::OutOfReach: return "place both with performance.actor from the same position, heading, start and speed";
@@ -819,7 +877,14 @@ ToolResult explainTarget(const ContactScan& scan, const Range& range, const std:
         out["answer"] = "touched";
         out["total"] = total;
         out["contacts"] = std::move(contacts);
-        const std::string detail = fmt::format("{} touched {} {} time(s).", entity, target, total);
+        std::string detail = fmt::format("{} touched {} {} time(s).", entity, target, total);
+        for (std::size_t i = 0; i < scan.log.records().size(); ++i) { // the first it was to carry
+            const Record& r = scan.log.records()[i];
+            if (r.origin == contact::Origin::Authored && r.state == State::Touched && within(r, range) && r.entity == who && scan.log.name(r.other) == target &&
+                (part.empty() || scan.log.name(r.part) == part) && !out.contains("carry")) {
+                addCarry(scan, r, out, detail);
+            }
+        }
         out["detail"] = detail;
         return ToolResult::ok(std::move(out), detail);
     }
@@ -827,7 +892,8 @@ ToolResult explainTarget(const ContactScan& scan, const Range& range, const std:
         const Record& r = scan.log.records()[i];
         if (r.origin == contact::Origin::Authored && r.state != State::Touched && within(r, range) && r.entity == who &&
             scan.log.name(r.other) == target && (part.empty() || scan.log.name(r.part) == part)) {
-            const std::string detail = plannedSentence(scan, r);
+            std::string detail = plannedSentence(scan, r);
+            addCarry(scan, r, out, detail);
             out["answer"] = "attempted";
             out["reason"] = contact::reasonName(r.reason);
             out["contact"] = contactJson(scan, i);
@@ -910,14 +976,16 @@ ToolResult explain(const json& args, ai::ToolContext& ctx) {
         bool planned = false;
         for (std::size_t i = 0; hand != contact::kNoName && i < scan.log.records().size(); ++i) {
             const Record& r = scan.log.records()[i];
-            if (r.entity != owner || r.part != hand || r.kind != Kind::Hand) {
+            if (r.entity != owner || r.part != hand || r.origin != contact::Origin::Authored) {
                 continue;
             }
             planned = true;
             if (r.begin <= at && r.end >= at) {
-                const std::string detail = plannedSentence(scan, r);
+                std::string detail = plannedSentence(scan, r);
                 json out{{"answer", r.state == State::Touched ? "yes" : "no"}, {"entity", entity}, {"part", part}, {"at", rounded(at)},
-                         {"contact", contactJson(scan, i)}, {"detail", detail}};
+                         {"contact", contactJson(scan, i)}};
+                addCarry(scan, r, out, detail);
+                out["detail"] = detail;
                 if (r.state != State::Touched) {
                     out["state"] = contact::stateName(r.state);
                     out["reason"] = contact::reasonName(r.reason);
@@ -1082,7 +1150,7 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
             }
             continue;
         }
-        if (answers.size() >= limit) {
+        if (answers.size() >= limit || a.cause.path) { // a trail is a hundred pieces: they are counted
             continue;
         }
         json one{{"rule", rules[a.rule].name}, {"do", what}, {"entity", a.cause.entity}, {"other", a.cause.other},
@@ -1091,7 +1159,7 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
             one["contact"] = scan.log.idOf(scan.log.records()[a.cause.index]);
         }
         if (did && a.what.seconds() > 0.0) {
-            one["until"] = rounded(a.until);
+            one["until"] = a.until < contact::kOpen ? json(rounded(a.until)) : json("the end");
         }
         if (!a.what.text.empty()) {
             one[a.what.kind == contact::Do::Signal ? "signal" : "parameter"] = pulsed.empty() ? a.what.text : pulsed;
@@ -1443,6 +1511,8 @@ void registerContactTools(ai::ToolRegistry& registry) {
                       {"lastContact", anything("The part's contact before")},
                       {"nextContact", anything("And after")},
                       {"nearest", anything("{at, gap, point}: the closest it came to the target")},
+                      {"carry", anything("For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the "
+                                         "ground, gap in metres (under zero: into it), on}}")},
                       {"suggest", schema::string("What would change it")}}),
         explain);
 
@@ -1452,7 +1522,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
     add(registry, "contact.responses", "What answered the contacts",
         "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. "
         "Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules "
-        "did follows, by rule: glows, bursts, ripples, signals, pulses and sounds. An answer of none says how many contacts there "
+        "did follows, by rule: glows, bursts, ripples, marks, signals, pulses and sounds. An answer of none says how many contacts there "
         "were and what they were with.",
         schema::object(responseArgs),
         answerSchema({{"fired", schema::integer("Responses that happened")},
@@ -1477,7 +1547,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
     const json remove = schema::boolean("Take it away instead");
     addEdit(registry, "contact.set_rule", "Say what answers a contact",
             "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and "
-            "bursts show where it was touched, ripples spread on water, a signal drives effects and routes as a beat does, and "
+            "bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does, and "
             "a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says "
             "what it does in the piece.",
             schema::object({{"name", schema::string("The rule's name")},
@@ -1521,11 +1591,11 @@ void registerContactTools(ai::ToolRegistry& registry) {
             "never takes a lead's. When there are more, the newest show; a sound that finds no place is not played. 'crowd' at the top names characters that count as a "
             "crowd. Contacts themselves are the same whatever is set here.",
             schema::object({{"crowd", namesWith("Characters that count as a crowd; 'extra*' is every name that begins so. [] is none")},
-                            {"budgets", schema::object({{"glow", budgetSchema(4096)}, {"burst", budgetSchema(256)}, {"ripple", budgetSchema(32)}, {"sound", budgetSchema(16)}})}}),
+                            {"budgets", schema::object({{"glow", budgetSchema(4096)}, {"burst", budgetSchema(256)}, {"ripple", budgetSchema(32)}, {"sound", budgetSchema(16)}, {"mark", budgetSchema(16384)}})}}),
             setTier);
     addEdit(registry, "contact.set_sound", "Contact sounds on, off or lower",
             "Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the "
-            "music as it starts, so they never cover it. contact.set_rule says which contacts sound.",
+            "music as it starts, so they never cover it. contact.set_rule says which contacts sound. A live show does not play them.",
             schema::object({{"on", schema::boolean("Whether they are heard")},
                             {"level", schema::number("dB down from their place, 0 as they are", contact::kSoundLevelLeast, 0.0)}}),
             setSound);

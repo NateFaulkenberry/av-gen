@@ -1,3 +1,4 @@
+#include "graph/detail.hpp"
 #include "pathtrace/trace_job.hpp"
 
 #include "app/engine.hpp"
@@ -158,6 +159,7 @@ Result<void> TraceJob::execute() {
     // Offline mode, which is GPU-free: the path tracer needs no device, so a trace runs on a
     // machine with no working GPU and never contends for one.
     app::Engine engine(app::EngineMode::Offline);
+    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what this load sets is this thread's, not the open project's
     engine.setLiveControl(false); // a trace listens to nothing live, and never takes the editor's port
     if (!engine.loadProject(request_.project)) {
         return failWith(Error{fmt::format("could not load project '{}'", request_.project.string())});

@@ -40,6 +40,8 @@
     }
   ],
   "onMessage": [
+    {"contains": "GOLIVE-KEEP", "turns": [{"text": "Adding a marker.", "toolCalls": [{"id": "golive-keep", "name": "scene.create_node", "arguments": {"name": "e2e_golive_kept", "kind": "group"}}]}, {"text": "Working on the rest for a while.", "delayMs": 600000}]},
+    {"contains": "GOLIVE-UNDO", "turns": [{"text": "Adding a marker.", "toolCalls": [{"id": "golive-undo", "name": "scene.create_node", "arguments": {"name": "e2e_golive_undone", "kind": "group"}}]}, {"text": "Working on the rest for a while.", "delayMs": 600000}]},
     {
       "contains": "Bring the lantern in from my other project",
       "turns": [
@@ -514,6 +516,15 @@
       ]
     },
     {
+      "contains": "PLAYING-APART",
+      "turns": [
+        {
+          "text": "Working on it for a while.",
+          "delayMs": 600000
+        }
+      ]
+    },
+    {
       "contains": "STOP-ART",
       "turns": [
         {
@@ -866,6 +877,32 @@
                 }
               ],
               "text": "The tree is placed."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "contains": "Measure how fast the scene runs",
+      "turns": [
+        {
+          "text": "The engine agent measures it.",
+          "delegations": [
+            {
+              "id": "toolu_e2e_speed",
+              "agent": "engine",
+              "description": "Measure how fast the scene runs",
+              "toolCalls": [
+                {
+                  "id": "sp1",
+                  "name": "performance.profile_scene",
+                  "arguments": {
+                    "width": 640,
+                    "height": 360
+                  }
+                }
+              ],
+              "text": "Measured."
             }
           ]
         }

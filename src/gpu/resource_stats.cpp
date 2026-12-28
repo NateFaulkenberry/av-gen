@@ -2,6 +2,7 @@
 
 #include <dawn/native/DawnNative.h>
 
+#include "gpu/dawn_memory_dump.hpp"
 #include "gpu/pipeline_compile.hpp"
 
 #include <algorithm>
@@ -16,21 +17,25 @@ std::atomic<std::uint64_t> gComputePipelines{0};
 std::atomic<std::uint64_t> gShaderModules{0};
 
 // Collects Dawn's per-object dump: one entry per object name ("<prefix>/texture_<id>", ...), its size and strings.
-class Collector final : public dawn::native::MemoryDump {
-public:
+struct Collector {
     struct Entry {
         std::uint64_t bytes = 0;
         std::map<std::string, std::string, std::less<>> strings;
     };
-    void AddScalar(const char* name, const char* key, const char* units, std::uint64_t value) override {
-        if (std::string_view(key) == kNameSize && std::string_view(units) == kUnitsBytes) {
-            entries[name].bytes += value;
-        }
-    }
-    void AddString(const char* name, const char* key, const std::string& value) override {
-        entries[name].strings[key] = value;
-    }
     std::map<std::string, Entry, std::less<>> entries;
+
+    DawnDumpSink sink() {
+        return {this,
+                [](void* self, const char* name, const char* key, const char* units, std::uint64_t value) {
+                    if (std::string_view(key) == dawn::native::MemoryDump::kNameSize &&
+                        std::string_view(units) == dawn::native::MemoryDump::kUnitsBytes) {
+                        static_cast<Collector*>(self)->entries[name].bytes += value;
+                    }
+                },
+                [](void* self, const char* name, const char* key, const std::string& value) {
+                    static_cast<Collector*>(self)->entries[name].strings[key] = value;
+                }};
+    }
 };
 } // namespace
 
@@ -69,7 +74,7 @@ MemoryReport memoryReport(const wgpu::Device& device, std::size_t largestCount) 
     r.depthStencilBytes = info.depthStencilTexturesUsage;
     r.bufferBytes = info.buffersUsage;
     Collector dump;
-    dawn::native::DumpMemoryStatistics(device.Get(), &dump);
+    dumpDawnMemory(device.Get(), dump.sink());
     for (const auto& [name, entry] : dump.entries) {
         const bool texture = name.find("texture") != std::string::npos;
         const bool buffer = name.find("buffer") != std::string::npos;

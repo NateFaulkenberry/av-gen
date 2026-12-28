@@ -1,4 +1,5 @@
 #include "audio/audio_input.hpp"
+#include "audio/input_tap.hpp"
 
 #include "audio/capture_coreaudio.hpp"
 #include "audio/default_device.hpp"
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstring>
 #include <numeric>
@@ -145,6 +147,8 @@ struct AudioInput::Impl {
     std::atomic<std::uint64_t> frames{0};
     std::atomic<float> peak{0.0f};
     std::atomic<float> gain{1.0f};
+    std::atomic<InputTap*> tap{nullptr};
+    std::atomic<int> inTap{0};
 
     AnalysisStream stream{kAnalysisCapacity};
     std::vector<float> monoScratch; // kScratchFrames
@@ -206,6 +210,11 @@ void AudioInput::Impl::dataCallback(ma_device* device, void* /*output*/, const v
 void AudioInput::Impl::capture(const float* in, std::uint32_t frameCount) {
     const auto started = std::chrono::steady_clock::now();
     const std::uint64_t firstFrame = frames.load(std::memory_order_relaxed);
+    inTap.fetch_add(1);
+    if (InputTap* t = tap.load()) {
+        t->tapInterleaved(in, channels, frameCount, sampleRate);
+    }
+    inTap.fetch_sub(1);
     const float g = gain.load(std::memory_order_relaxed);
     const float scale = g / static_cast<float>(channels);
     float blockPeak = 0.0f;
@@ -259,8 +268,12 @@ void AudioInput::Impl::capturePlanar(const float* const* in, std::uint32_t chann
         return; // a format the capture was not opened with: the owner reopens on formatChanged()
     }
     const std::uint64_t firstFrame = frames.load(std::memory_order_relaxed);
+    std::uint64_t lost = 0;
     if (timing.hasSampleTime) {
         if (expectedSampleTime >= 0.0 && timing.sampleTime != expectedSampleTime) {
+            if (timing.sampleTime > expectedSampleTime) {
+                lost = static_cast<std::uint64_t>(timing.sampleTime - expectedSampleTime);
+            }
             gaps.fetch_add(1, std::memory_order_relaxed);
             for (const auto& tap : taps) {
                 tap->pending = true; // the next block starts somewhere else: the analysis must not splice across
@@ -268,6 +281,11 @@ void AudioInput::Impl::capturePlanar(const float* const* in, std::uint32_t chann
         }
         expectedSampleTime = timing.sampleTime + static_cast<double>(frameCount);
     }
+    inTap.fetch_add(1);
+    if (InputTap* t = tap.load()) {
+        t->tapPlanar(in, channelCount, frameCount, sampleRate, lost);
+    }
+    inTap.fetch_sub(1);
     const float g = gain.load(std::memory_order_relaxed);
     const bool chosen = !mainUsed.empty();
     const float scale = g / static_cast<float>(chosen ? mainUsed.size() : channelCount);
@@ -598,6 +616,13 @@ float AudioInput::lastPeak() const {
 
 AnalysisStream& AudioInput::analysisStream() {
     return impl_->stream;
+}
+
+void AudioInput::setTap(InputTap* tap) {
+    impl_->tap.store(tap);
+    while (impl_->inTap.load() != 0) {
+        std::this_thread::yield();
+    }
 }
 
 void AudioInput::setGain(float gain) {

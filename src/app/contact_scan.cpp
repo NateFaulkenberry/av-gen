@@ -1,3 +1,4 @@
+#include "graph/detail.hpp"
 #include "app/contact_scan.hpp"
 
 #include "app/engine.hpp"
@@ -54,7 +55,7 @@ std::vector<contact::Answer> ContactScan::answers(double from, double to) const 
     }
     // Those after `to` can take an answer's place, so they are asked about too; and those before `from` a sound's.
     const double first = responder.wants(contact::Do::Sound) ? 0.0 : from;
-    const double last = to + responder.longest();
+    const double last = responder.wants(contact::Do::Mark) ? seconds : to + responder.longest();
     std::vector<contact::Cause> causes;
     for (std::uint32_t i = 0; i < log.records().size(); ++i) {
         const contact::Record& r = log.records()[i];
@@ -65,6 +66,14 @@ std::vector<contact::Answer> ContactScan::answers(double from, double to) const 
     for (const crowd::Footfall& f : crowd.feet) {
         if (f.at >= first && f.at <= last) {
             causes.push_back(contact::causeOf(f, crowdGroups[f.agent], crowdSurfaces[f.surface]));
+        }
+    }
+    if (responder.wants(contact::Do::Mark)) {
+        contact::Cause cause;
+        for (std::uint32_t i = 0; i < log.path().size(); ++i) {
+            if (contact::causeOf(log, i, responder.rules(), cause) && cause.at >= first && cause.at <= last) {
+                causes.push_back(cause);
+            }
         }
     }
     responder.all(causes, out);
@@ -80,7 +89,9 @@ Result<std::shared_ptr<const ContactScan>> scanContacts(const std::filesystem::p
         return std::shared_ptr<const ContactScan>{};
     }
     Engine engine(EngineMode::Offline);
+    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what this load sets is this thread's, not the open project's
     engine.setLiveControl(false);
+    engine.setOffMainThread(true);
     if (auto r = engine.loadProject(project); !r) {
         return std::unexpected(r.error());
     }
@@ -121,6 +132,7 @@ Result<std::shared_ptr<const ContactScan>> scanContacts(const std::filesystem::p
         }
         scan->crowdSurfaces = composition->crowdSurfaces();
         scan->responder = composition->contactResponder();
+        scan->carries = composition->carryReports();
         const contact::Recorder& recorder = *composition->contacts();
         scan->log = recorder.log();
         for (const auto& entity : composition->entityWorld().entities()) {

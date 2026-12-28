@@ -412,6 +412,330 @@
     "name": "CC BY-SA 4.0 (as marked)",
     "url": "https://creativecommons.org/licenses/by-sa/4.0/"
    }
+  },
+  {
+   "id": "albumdb",
+   "title": "Take On The Seas",
+   "maker": "AlbumDB",
+   "set": "AlbumDB",
+   "page": "https://zenodo.org/records/19683001",
+   "commercial": "yes",
+   "use": "tune",
+   "files": [
+    {
+     "name": "stems_mixed/bass.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/bass.wav",
+     "bytes": 39323768,
+     "sha256": "4c5b963489cbcc85d70ade5a6385bb5f6ea1bda3ff8e03447fbc142370474cca"
+    },
+    {
+     "name": "stems_mixed/drums_cymbal.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/drums_cymbal.wav",
+     "bytes": 39323768,
+     "sha256": "b0c6d8871f6b6d2c63b1ff3a41b3ff3684b392860ea8bb8167499cdc3f76ec6f"
+    },
+    {
+     "name": "stems_mixed/drums_kick.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/drums_kick.wav",
+     "bytes": 39323768,
+     "sha256": "92f8dac50637c428de9c916aaa1111ae2eba720737e8c7e24c3d6ff456172935"
+    },
+    {
+     "name": "stems_mixed/drums_overheads.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/drums_overheads.wav",
+     "bytes": 39323768,
+     "sha256": "d5ff33b3fc9de311397ca4dabe3526933d86b95fe08fc40cf231c91516560345"
+    },
+    {
+     "name": "stems_mixed/drums_snare.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/drums_snare.wav",
+     "bytes": 39323768,
+     "sha256": "d0b907410f42cac1265a2f7a8b0b2515d38c12b32fdcba83438e6ecf78d625b7"
+    },
+    {
+     "name": "stems_mixed/drums_snare_2.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/drums_snare_2.wav",
+     "bytes": 39323768,
+     "sha256": "6110bddfe53ed7334c727d4f506b36e3e98c31a23171f31c19064361fbd8f8ad"
+    },
+    {
+     "name": "stems_mixed/guitar_acoustic_main.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_acoustic_main.wav",
+     "bytes": 39323768,
+     "sha256": "39d0042f65382175f52444d0787b84e206cdb92029f3af22b6b4bd3cdc372184"
+    },
+    {
+     "name": "stems_mixed/guitar_acoustic_solo_hi.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_acoustic_solo_hi.wav",
+     "bytes": 39323768,
+     "sha256": "b9b3b63fc64616ff56e567094a228f8fb87650295515b2814bc335254d06a281"
+    },
+    {
+     "name": "stems_mixed/guitar_acoustic_solo_l.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_acoustic_solo_l.wav",
+     "bytes": 39323768,
+     "sha256": "cf09e3cf34e8c4c649db34039ea6cb26caf295863ff3124f47322637a0463ec8"
+    },
+    {
+     "name": "stems_mixed/guitar_acoustic_solo_lo.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_acoustic_solo_lo.wav",
+     "bytes": 39323768,
+     "sha256": "50366d28a88813dc796a7d51a8e28e399752f4e431652b1ee4bfd56491efc2cf"
+    },
+    {
+     "name": "stems_mixed/guitar_acoustic_solo_r.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_acoustic_solo_r.wav",
+     "bytes": 39323768,
+     "sha256": "eb0d0cbad72194b3c8b96124ae48627d41e2bceda9e0dd1996fac6a303dee4bb"
+    },
+    {
+     "name": "stems_mixed/guitar_acoustic_strummed_l.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_acoustic_strummed_l.wav",
+     "bytes": 39323768,
+     "sha256": "1c607b4124ec9cc87dbf6c213dfdafe3965815790f8d3814561e4bad7e9f0e6b"
+    },
+    {
+     "name": "stems_mixed/guitar_acoustic_strummed_r.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_acoustic_strummed_r.wav",
+     "bytes": 39323768,
+     "sha256": "4adf45dc22fd2606e998ae7f153dcd5f573a422915559c5d6c1110319b6ca184"
+    },
+    {
+     "name": "stems_mixed/guitar_electric_main.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_electric_main.wav",
+     "bytes": 39323768,
+     "sha256": "898a7347591dff54318e550ecdeaec2751d86da148a9e14af132d14f6ff53d5e"
+    },
+    {
+     "name": "stems_mixed/guitar_electric_solo_harmony.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_electric_solo_harmony.wav",
+     "bytes": 39323768,
+     "sha256": "07ecc1cd159d0edbc131514a27360eb065eef7824b194259ce40347a7c4d0831"
+    },
+    {
+     "name": "stems_mixed/guitar_electric_solo_l.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_electric_solo_l.wav",
+     "bytes": 39323768,
+     "sha256": "4aa3a1d9371ee5f99a5a7623cd19f6479f86cb180adaecbf14fb6f5d994068bd"
+    },
+    {
+     "name": "stems_mixed/guitar_electric_solo_r.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_electric_solo_r.wav",
+     "bytes": 39323768,
+     "sha256": "051171d8760b8e1cad91050f807e335601bc1cae5d60a110f8de09860ee7fc89"
+    },
+    {
+     "name": "stems_mixed/guitar_electric_strummed_l.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_electric_strummed_l.wav",
+     "bytes": 39323768,
+     "sha256": "8bbdd9f10d48a0caa44fe3b9ee755ba18a7fdb4dbeceb3adc261569e2b48fbf5"
+    },
+    {
+     "name": "stems_mixed/guitar_electric_strummed_r.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/guitar_electric_strummed_r.wav",
+     "bytes": 39323768,
+     "sha256": "9f61e4c1943b2b141e02f5f9f0374f4b4579737657fd97046d2cc903278e4a49"
+    },
+    {
+     "name": "stems_mixed/keys_synth_1.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/keys_synth_1.wav",
+     "bytes": 39323768,
+     "sha256": "1ed7a7bf884794d93d08a1c01f9e52b54fb6cdb7e43ef841467a3c13cb79ed1f"
+    },
+    {
+     "name": "stems_mixed/keys_synth_2.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/keys_synth_2.wav",
+     "bytes": 39323768,
+     "sha256": "55f07224acdbf8a8a634ef33d39f5bcdb4dab50a8081d56242ad01d10adf4984"
+    },
+    {
+     "name": "stems_mixed/keys_synth_3.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/keys_synth_3.wav",
+     "bytes": 39323768,
+     "sha256": "4a863a5a31934a633b0f8552b4972294e67f98e603a7ca0bb302c8186d1d18e1"
+    },
+    {
+     "name": "stems_mixed/vox_backing_c.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/vox_backing_c.wav",
+     "bytes": 39323768,
+     "sha256": "7f02239941942a1ae57587694c2e5dc9d9d350d5a49aa67b7eb4929cf4469bb9"
+    },
+    {
+     "name": "stems_mixed/vox_backing_c_hi.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/vox_backing_c_hi.wav",
+     "bytes": 39323768,
+     "sha256": "2a35eb5a1e41a9e72e1d53d39ac43c64bfc8bffac177b8fb0fb4480d97a3ce99"
+    },
+    {
+     "name": "stems_mixed/vox_backing_c_hi_2.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/vox_backing_c_hi_2.wav",
+     "bytes": 39323768,
+     "sha256": "28f11d4c5f695792ce828c875d57c00366941e6fc8ea08f7ed534db995620463"
+    },
+    {
+     "name": "stems_mixed/vox_backing_l.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/vox_backing_l.wav",
+     "bytes": 39323768,
+     "sha256": "0f15b0cfae0c280d75e961a88c1ff54f349fa4f58f7a83808ce28ab1be5af503"
+    },
+    {
+     "name": "stems_mixed/vox_backing_l_2.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/vox_backing_l_2.wav",
+     "bytes": 39323768,
+     "sha256": "a9895c46b06579de45ff4ea049e76f3114e464e84085300544d78ead1599bfbd"
+    },
+    {
+     "name": "stems_mixed/vox_backing_r.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/vox_backing_r.wav",
+     "bytes": 39323768,
+     "sha256": "30a6bdd5a79d14a085fd89ee1b811a2d8eb46b52d0bc07fe3f776c5ee03a6fbb"
+    },
+    {
+     "name": "stems_mixed/vox_backing_r_2.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/vox_backing_r_2.wav",
+     "bytes": 39323768,
+     "sha256": "82f9bd6eae7c7f28977376cd1eda856cf0dc578ee5983bba73cebd034b0986de"
+    },
+    {
+     "name": "stems_mixed/vox_lead.wav",
+     "url": "https://zenodo.org/api/records/19683001/files/stems_mixed.zip/content",
+     "member": "stems_mixed/07 Take On The Seas/vox_lead.wav",
+     "bytes": 39323768,
+     "sha256": "7d11b05183992583e2279723a9eab23b2f64a936433679d8f746abe11865ff99"
+    }
+   ],
+   "note": "Song 07 of the set, 30 stems, rock; read out of the large zip on its own",
+   "licence": {
+    "name": "CC BY 4.0",
+    "url": "https://creativecommons.org/licenses/by/4.0/"
+   }
+  },
+  {
+   "id": "nin",
+   "title": "Letting You",
+   "maker": "Nine Inch Nails",
+   "set": "The Slip, multitracks",
+   "page": "https://archive.org/details/NineInchNails-TheSlipMulti-trackStems",
+   "commercial": "no",
+   "use": "score",
+   "files": [
+    {
+     "name": "LettingYouMulti-tracks.7z",
+     "url": "https://archive.org/download/NineInchNails-TheSlipMulti-trackStems/LettingYouMulti-tracks.7z",
+     "bytes": 87092219,
+     "sha256": "3948f4cf5f090a04c02298b315173eeee231d392dc17f13fc7c7c6e3d41fc7b3"
+    }
+   ],
+   "note": "Industrial rock, 10 stems, 91 BPM, 4/4, section markers in its MIDI file",
+   "licence": {
+    "name": "CC BY-NC-SA 3.0 US",
+    "url": "https://creativecommons.org/licenses/by-nc-sa/3.0/us/"
+   }
+  },
+  {
+   "id": "freeharmonics",
+   "title": "Eat My Shorts",
+   "maker": "The Freeharmonic Orchestra",
+   "set": "Stems",
+   "page": "https://archive.org/details/freeharmonics_stems",
+   "commercial": "yes",
+   "use": "tune",
+   "files": [
+    {
+     "name": "Eat My Shorts - 170bpm - Atari Punk Noise.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Atari%20Punk%20Noise.mp3",
+     "bytes": 6554836,
+     "sha256": "5dca2e3b70fd4946affede89edb6da0f413ecef3708e5a266bdf1932167fb1a2"
+    },
+    {
+     "name": "Eat My Shorts - 170bpm - Bass.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Bass.mp3",
+     "bytes": 6554812,
+     "sha256": "28378839ebae8d06fb5d7859b85ec9a8a6fc79cdf736752631a9aeaaaa3deb28"
+    },
+    {
+     "name": "Eat My Shorts - 170bpm - Beat.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Beat.mp3",
+     "bytes": 6706322,
+     "sha256": "2a6edc850fa7aab6157e07b4e9b78b97f06ca22be61aa70bc4f89ed33d984ab4"
+    },
+    {
+     "name": "Eat My Shorts - 170bpm - Brass Synth.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Brass%20Synth.mp3",
+     "bytes": 5730402,
+     "sha256": "19f7babc68b91ce2e5f5354a1a1cdb8139b7a6acd22f5632f8508745601eeb89"
+    },
+    {
+     "name": "Eat My Shorts - 170bpm - Cowbell.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Cowbell.mp3",
+     "bytes": 6367781,
+     "sha256": "63c91d5442088258f7594e5cdb5210259cc103ecd17a6cc76c4eea3abd6dd0fa"
+    },
+    {
+     "name": "Eat My Shorts - 170bpm - Drums.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Drums.mp3",
+     "bytes": 6554814,
+     "sha256": "b12b302eb69a340cc7c938bb8602e3f97644e38a07f0d3887fa40126a085a9d4"
+    },
+    {
+     "name": "Eat My Shorts - 170bpm - Heaven Synth.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Heaven%20Synth.mp3",
+     "bytes": 6706338,
+     "sha256": "70e0141ea66989cc2d19f407fe20024384d906fd5c273f8eb93436630ae4d75f"
+    },
+    {
+     "name": "Eat My Shorts - 170bpm - Mallet_End Organ.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Mallet_End%20Organ.mp3",
+     "bytes": 6706346,
+     "sha256": "6af04fe2267b252922953fcb4407b814be76838fdf569a098ea7668aa2ff5278"
+    },
+    {
+     "name": "Eat My Shorts - 170bpm - Phase Guitar.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Phase%20Guitar.mp3",
+     "bytes": 5986404,
+     "sha256": "0b3c221481b84e1dab51e1a393a4ee38f2329f5e4dbe60ed46be9aa3cb55f1d8"
+    },
+    {
+     "name": "Eat My Shorts - 170bpm - Rhodes.mp3",
+     "url": "https://archive.org/download/freeharmonics_stems/Eat%20My%20Shorts%20-%20170bpm%20-%20Rhodes.mp3",
+     "bytes": 6554816,
+     "sha256": "b6a071f473b8a8e2f73085491970b51e11d1beb3e5a1112d68e3dc23d9838a95"
+    }
+   ],
+   "note": "Experimental, 10 MP3 stems, 170 BPM",
+   "licence": {
+    "name": "CC BY 3.0",
+    "url": "https://creativecommons.org/licenses/by/3.0/"
+   }
   }
  ]
 }

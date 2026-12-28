@@ -1,3 +1,4 @@
+#include "graph/detail.hpp"
 #include "app/director_stills.hpp"
 
 #include "app/directing_context.hpp"
@@ -149,6 +150,7 @@ Result<ShotStillsReport> renderShotStills(gpu::Context& context, gpu::ShaderLibr
         return fail("stills: cannot write the scratch copy: {}", r.error().message);
     }
     Engine scratch(EngineMode::Offline);
+    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what this load sets is this thread's, not the open project's
     scratch.setLiveControl(false); // the editor holds the OSC port; a scratch copy listens to nothing
     auto loaded = scratch.loadProject(source.scratch);
     std::error_code ec;
@@ -273,6 +275,7 @@ void StillsSession::work() {
     };
     if (needLoad_) {
         auto engine = std::make_unique<Engine>(EngineMode::Offline);
+        graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: this thread's own, not the open project's
         engine->setLiveControl(false); // the editor holds the OSC port; a scratch copy listens to nothing
         auto loaded = engine->loadProject(copy_);
         std::error_code ec;

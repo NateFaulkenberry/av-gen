@@ -132,6 +132,7 @@ inline constexpr ToolId transport_get_policy{.name = "transport.get_policy", .do
 inline constexpr ToolId transport_set_policy{.name = "transport.set_policy", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId transport_step{.name = "transport.step", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a step moves the show's own clock"};
 inline constexpr ToolId render_capture{.name = "render.capture", .domain = "render", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
+inline constexpr ToolId rehearsal_run{.name = "rehearsal.run", .domain = "rehearsal", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId render_start{.name = "render.start", .domain = "render", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId job_status{.name = "job.status", .domain = "job", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId job_wait{.name = "job.wait", .domain = "job", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
@@ -146,6 +147,10 @@ inline constexpr ToolId reference_fetch_image{.name = "reference.fetch_image", .
 inline constexpr ToolId reference_fetch_file{.name = "reference.fetch_file", .domain = "reference", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "fetching from the web competes with the live frame for the machine"};
 inline constexpr ToolId reference_fetch_texture_set{.name = "reference.fetch_texture_set", .domain = "reference", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "fetching from the web competes with the live frame for the machine"};
 inline constexpr ToolId reference_board{.name = "reference.board", .domain = "reference", .execClass = ExecClass::Job, .mutatesSession = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "making the picture competes with the live frame for the machine"};
+inline constexpr ToolId footage_look{.name = "footage.look", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
+inline constexpr ToolId footage_split{.name = "footage.split", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
+inline constexpr ToolId footage_read{.name = "footage.read", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
+inline constexpr ToolId footage_compare{.name = "footage.compare", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
 inline constexpr ToolId view_get_state{.name = "view.get_state", .domain = "view", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId view_set_mode{.name = "view.set_mode", .domain = "view", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId nav_get_state{.name = "nav.get_state", .domain = "nav", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
@@ -185,6 +190,7 @@ inline constexpr ToolId timeline_organise{.name = "timeline.organise", .domain =
 inline constexpr ToolId camera_check_route{.name = "camera.check_route", .domain = "camera", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "it walks every instance of the scene, which stalls the live frame"};
 inline constexpr ToolId camera_set_path{.name = "camera.set_path", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the camera the audience is watching"};
 inline constexpr ToolId document_get{.name = "document.get", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
+inline constexpr ToolId document_read{.name = "document.read", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
 inline constexpr ToolId document_schema{.name = "document.schema", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2};
 inline constexpr ToolId document_validate{.name = "document.validate", .domain = "document", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId document_patch{.name = "document.patch", .domain = "document", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a structural edit rebuilds the scene, which stalls the live frame"};
@@ -208,7 +214,7 @@ inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 194> kAll{
+inline constexpr std::array<ToolId, 200> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -329,6 +335,7 @@ inline constexpr std::array<ToolId, 194> kAll{
     transport_set_policy,
     transport_step,
     render_capture,
+    rehearsal_run,
     render_start,
     job_status,
     job_wait,
@@ -343,6 +350,10 @@ inline constexpr std::array<ToolId, 194> kAll{
     reference_fetch_file,
     reference_fetch_texture_set,
     reference_board,
+    footage_look,
+    footage_split,
+    footage_read,
+    footage_compare,
     view_get_state,
     view_set_mode,
     nav_get_state,
@@ -382,6 +393,7 @@ inline constexpr std::array<ToolId, 194> kAll{
     camera_check_route,
     camera_set_path,
     document_get,
+    document_read,
     document_schema,
     document_validate,
     document_patch,

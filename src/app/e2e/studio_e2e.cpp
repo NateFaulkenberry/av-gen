@@ -6,6 +6,7 @@
 #include "assets/image.hpp"
 #include "core/log.hpp"
 #include "platform/window.hpp"
+#include "ui/workspace/perform_workspace.hpp"
 #include "gpu/readback.hpp"
 #include "params/parameter.hpp"
 #include "scene/composition.hpp"
@@ -15,6 +16,8 @@
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/store.hpp"
 
+#include <thread>
+#include <atomic>
 #include <SDL3/SDL.h>
 #include <fmt/format.h>
 #include <imgui.h>
@@ -372,6 +375,33 @@ std::uint64_t Driver::worldFramesDrawn() const { return app_.worldFramesDrawn_; 
 bool Driver::worldUnwatched() const { return app_.viewportWasUnwatched_; }
 bool Driver::renderJobInLoop() const { return app_.host_ != nullptr && app_.host_->jobInLoop(); }
 bool Driver::worldSuspended() const { return app_.viewportSuspended_; }
+bool Driver::speedRunning() const { return app_.profilePause_->running(); }
+bool Driver::worldPausedForSpeed() const { return app_.profilePaused_; }
+bool Driver::lastSpeedRunShared() const { return app_.profilePause_->lastShared(); }
+
+namespace {
+std::shared_ptr<std::atomic<bool>> heldSave; // the release flag of the hold in force
+} // namespace
+
+bool Driver::saving() const { return app_.engine_->savePending(); }
+
+void Driver::holdSaves(std::string fails) {
+    heldSave = std::make_shared<std::atomic<bool>>(false);
+    app_.engine_->beforeSaveRenameForTest = [released = heldSave, fails = std::move(fails)] {
+        // Never for good: a test that fails before releasing must not keep Studio from closing.
+        for (int i = 0; i < 3000 && !released->load(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return fails;
+    };
+}
+
+void Driver::releaseSaves() {
+    if (heldSave != nullptr) {
+        heldSave->store(true);
+    }
+    app_.engine_->beforeSaveRenameForTest = nullptr;
+}
 bool Driver::sceneHasNode(const std::string& name) {
     return app_.engine_ != nullptr && app_.engine_->composition() != nullptr &&
            app_.engine_->composition()->findNode(name) != nullptr;
@@ -390,6 +420,10 @@ ui::ControlPanel* Driver::advancedPanel() { return app_.panel_.get(); }
 std::size_t Driver::undoDepth() { return app_.edits_.history().undoSize(); }
 std::string Driver::undoLabel() { return app_.edits_.history().undoLabel(); }
 void Driver::openSettingsFromSheet() { app_.projectSurfaceHost().openSettings(); }
+void Driver::autosaveEvery(double seconds) {
+    app_.autosaveInScripted_ = seconds > 0.0;
+    app_.autosaveSecondsForTest_ = seconds;
+}
 
 bool Driver::projectOpen() const { return app_.store_ != nullptr && app_.store_->session.projectOpen(); }
 
@@ -473,7 +507,7 @@ void Driver::pushFrame(std::vector<Input> frame) { queue_.push_back(std::move(fr
 
 void Driver::feed(const Input& in) {
     SDL_Event e{};
-    const std::uint32_t win = app_.window_->id();
+    const std::uint32_t win = in.window != 0 ? in.window : app_.window_->id();
     switch (in.kind) {
     case Input::Kind::Move:
         pointerX_ = in.x;
@@ -915,6 +949,41 @@ StepResult Driver::holdKey(const std::string& chord, int frames) {
     return gesture("holding keys");
 }
 
+StepResult Driver::holdKeyInProjection(const std::string& chord, int frames) {
+    if (phase_ == 0) {
+        std::uint32_t projection = 0;
+        int count = 0;
+        if (SDL_Window** windows = SDL_GetWindows(&count); windows != nullptr) {
+            for (int i = 0; i < count; ++i) {
+                if (windows[i] != app_.window_->handle()) {
+                    projection = SDL_GetWindowID(windows[i]);
+                }
+            }
+            SDL_free(windows);
+        }
+        const Chord c = parseChord(chord);
+        if (projection == 0 || c.key == 0) {
+            return StepResult::fail("there is no projection window to type into");
+        }
+        Input down;
+        down.kind = Input::Kind::Key;
+        down.key = static_cast<int>(c.key);
+        down.mods = c.mods;
+        down.window = projection;
+        Input up = down;
+        up.down = false;
+        pushFrame({down});
+        for (int i = 0; i < frames; ++i) {
+            pushFrame({});
+        }
+        pushFrame({up});
+        pushFrame({});
+        phase_ = 1;
+        return StepResult::running("holding " + chord);
+    }
+    return gesture("holding keys");
+}
+
 StepResult Driver::scroll(float x, float y, float notches, int events) {
     if (phase_ == 0) {
         Input m;
@@ -1257,6 +1326,12 @@ void Driver::clearNotes() {
 
 int Driver::noteMarksDrawn() { return app_.create_ != nullptr ? app_.create_->notes().marksDrawn() : -1; }
 
+std::string Driver::statusPlayingLine() const { return app_.playingLineShown_; }
+
+std::string Driver::performPlayingLine() const {
+    return app_.perform_ != nullptr ? app_.perform_->shownPlayingLine() : std::string();
+}
+
 void Driver::setPreviewMode(const std::string& name) {
     ui::PreviewViewMode mode = ui::PreviewViewMode::Workspace;
     if (app_.panel_ != nullptr && ui::previewViewModeFromName(name, mode)) {
@@ -1294,6 +1369,32 @@ void Driver::setCleanView(bool on) {
 Driver::Pose Driver::viewportPose() const {
     const CameraPose p = app_.viewportPose();
     return {{p.eye.x, p.eye.y, p.eye.z}, {p.target.x, p.target.y, p.target.z}};
+}
+
+Driver::Pose Driver::drawnPose() const {
+    const scene::Camera& c = app_.engine_->scene().camera;
+    return {{c.position.x, c.position.y, c.position.z}, {c.target.x, c.target.y, c.target.z}};
+}
+
+std::array<std::uint32_t, 2> Driver::liveTarget() const { return {app_.finalWidth_, app_.finalHeight_}; }
+
+bool Driver::projecting() const { return app_.projection_.active(); }
+
+void Driver::chooseWindowedProjection() {
+    auto& pj = app_.settings_.projection;
+    pj.fullscreen = false;
+    pj.windowWidth = 640;
+    pj.windowHeight = 360;
+    for (const auto& d : platform::Window::displays()) {
+        if (d.primary) {
+            pj.display = d.name;
+        }
+    }
+}
+
+std::array<std::uint32_t, 2> Driver::outputFrame() const {
+    const RenderSettings& s = app_.engine_->renderSettings();
+    return {s.width, s.height};
 }
 
 Driver::TransportNow Driver::transportNow() const {
@@ -1451,6 +1552,15 @@ StepResult Driver::seq(const std::vector<StepFn>& parts) {
 
 void Driver::step() {
     ++frames_;
+    const auto frameAt = std::chrono::steady_clock::now();
+    if (lastFrameAt_ != std::chrono::steady_clock::time_point{}) {
+        const double frameMs = std::chrono::duration<double, std::milli>(frameAt - lastFrameAt_).count();
+        worstFrameMs_ = std::max(worstFrameMs_, frameMs);
+        stepWorstFrameMs_ = std::max(stepWorstFrameMs_, frameMs); // every frame, not only those that call a step (ADR-3356)
+        ++timedFrames_;
+        longFrames_ += frameMs > 100.0 / 3.0 ? 1 : 0;
+    }
+    lastFrameAt_ = frameAt;
     if (!started_) {
         started_ = true;
         runBegan_ = std::chrono::steady_clock::now();
@@ -1582,10 +1692,6 @@ void Driver::runStep() {
         stepWorstFrameMs_ = 0.0;
         testSteps_.push_back(s.name);
     }
-    if (stepFrames_ > 0) {
-        stepWorstFrameMs_ = std::max(stepWorstFrameMs_, std::chrono::duration<double, std::milli>(frameAt - lastStepAt_).count());
-    }
-    lastStepAt_ = frameAt;
     ++stepFrames_;
     // A step that throws (a check reading a field that is not there yet) fails its own test; it does not end Studio and hide
     // the tests behind it.

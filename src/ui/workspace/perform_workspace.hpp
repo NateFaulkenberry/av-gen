@@ -31,7 +31,6 @@
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/go_live_gate.hpp"
 #include "ui/studio/perform_monitor.hpp"
-#include "ui/studio/perform_preview.hpp"
 #include "ui/studio/perform_rides.hpp"
 #include "ui/studio/performer_controls.hpp"
 #include "ui/studio/set_list_view.hpp"
@@ -61,8 +60,16 @@ struct PerformHost {
     std::function<studio::SetListView()> setList;
     std::function<void(int index)> cue;
     std::function<void(int delta)> step; // -1 previous, +1 next
-    // ADR-2424 (F-4): the output preview's decision and small texture, asked once a frame while Perform shows.
-    std::function<studio::PreviewView()> preview;
+    // ADR-3343: told once a frame while Perform shows: the room (points) the live target is sized for. The show is
+    // drawn there whether or not anything is shown it yet.
+    std::function<void(float maxWidth, float maxHeight)> liveRoom;
+    // ADR-3343: the projection Show setup starts and stops.
+    std::function<bool()> projecting;
+    std::function<bool()> canProject;
+    std::function<void()> startProjection;
+    std::function<void()> stopProjection;
+    // ADR-3342: the status bar's line about playing while the assistant works; Perform has no status bar.
+    std::function<std::string()> playingLine;
     kit::ModalPolicy* modals = nullptr;
 };
 
@@ -72,6 +79,8 @@ public:
                      studio::EnginePerformerPort& port)
         : client_(&client), store_(&store), controller_(&controller), port_(&port), controls_(port) {}
     PerformHost host;
+    // The playing line as last drawn here ("" when none).
+    [[nodiscard]] const std::string& shownPlayingLine() const { return playingShown_; }
 
     // The Perform command: the Go-live sheet (or, with nothing to decide, straight in). Does nothing in Perform.
     void requestGoLive();
@@ -94,17 +103,20 @@ public:
     void putRidesBack();
 
 private:
+    std::string playingShown_;
     void perform(const studio::GoLiveStep& step);
     void begin();      // performance mode came on
     void ended();      // it went off
     void drawHeader();
-    void drawMonitor();
-    void drawPreview();
+    void drawMonitor(float columnHeight);
+    void askLiveRoom(float columnHeight);
+    void drawProjectionButton(float width);
     void drawControls();
     void drawSetList();
     void drawGoLiveSheet();
     void drawQuestion();
 
+    float belowGraph_ = 0.0f; // the monitor's height less its graph, as last drawn
     session::SessionClient* client_;
     studio::StudioStore* store_;
     app::PerformController* controller_;

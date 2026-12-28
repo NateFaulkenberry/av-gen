@@ -259,6 +259,8 @@ json ClaudeSettings::toJson() const {
                                 {"designer", agents.designer},
                                 {"painter", agents.painter},
                                 {"materialLibrary", agents.materialLibrary},
+                                {"filmReader", agents.filmReader},
+                                {"filmReaderAgreed", agents.filmReaderAgreed},
                                 {"painterVramMb", agents.painterVramMb}}},
                 {"readableFolders", readableFolders}};
 }
@@ -298,11 +300,15 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
         if (const auto n = it->find("painterVramMb"); n != it->end() && n->is_number_integer()) {
             out.agents.painterVramMb = std::clamp(n->get<int>(), 512, 65536);
         }
+        if (const auto n = it->find("filmReaderAgreed"); n != it->end() && n->is_boolean()) {
+            out.agents.filmReaderAgreed = n->get<bool>();
+        }
         for (auto [key, field] : {std::pair{"blender", &out.agents.blender}, std::pair{"blenderMcp", &out.agents.blenderMcp},
                                   std::pair{"houdini", &out.agents.houdini},
                                   std::pair{"designer", &out.agents.designer},
                                   std::pair{"painter", &out.agents.painter},
-                                  std::pair{"materialLibrary", &out.agents.materialLibrary}}) {
+                                  std::pair{"materialLibrary", &out.agents.materialLibrary},
+                                  std::pair{"filmReader", &out.agents.filmReader}}) {
             if (const auto v = it->find(key); v != it->end() && v->is_string()) {
                 const std::string path = v->get<std::string>();
                 if (path.empty() || path.front() == '/') {

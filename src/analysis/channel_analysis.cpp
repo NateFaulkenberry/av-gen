@@ -89,6 +89,20 @@ void ChannelAnalysis::stop() {
     }
 }
 
+std::size_t ChannelAnalysis::pump() {
+    if (thread_.joinable()) {
+        return 0;
+    }
+    const std::uint64_t before = hops_.load(std::memory_order_relaxed);
+    for (bool any = true; any;) {
+        any = false;
+        for (const auto& slot : slots_) {
+            any |= step(*slot);
+        }
+    }
+    return static_cast<std::size_t>(hops_.load(std::memory_order_relaxed) - before);
+}
+
 void ChannelAnalysis::setGainDb(std::size_t index, float gainDb) {
     if (index < slots_.size()) {
         slots_[index]->gainDb.store(gainDb, std::memory_order_relaxed);

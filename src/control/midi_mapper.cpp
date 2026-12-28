@@ -255,7 +255,7 @@ float MidiMapper::current01(const Entry& e, MidiTargets& targets) const {
     return -1.0f;
 }
 
-void MidiMapper::write(Entry& e, float y, MidiTargets& targets, double nowSeconds) {
+void MidiMapper::write(Entry& e, float y, MidiTargets& targets, double nowSeconds, bool release) {
     const BindingTarget& t = e.binding.target;
     e.rt.contribution = y;
     e.rt.contributed = true;
@@ -286,7 +286,12 @@ void MidiMapper::write(Entry& e, float y, MidiTargets& targets, double nowSecond
         targets.setSignal(t.signal, std::clamp(units, 0.0f, 1.0f));
     }
     if (!t.parameter.empty()) {
-        targets.setParameter(t.parameter, t.component, units);
+        if (release) {
+            targets.releaseParameter(t.parameter, t.component, units);
+        } else {
+            targets.setParameter(t.parameter, t.component, units);
+            targets.keyWrote(t.parameter, t.component); // a knob over a held key is playing, not an edit
+        }
     }
     MidiMappingStatus& s = statuses_[e.status];
     s.lastOutput = units;
@@ -302,6 +307,7 @@ void MidiMapper::pulse(Entry& e, float y, MidiTargets& targets, double nowSecond
     }
     if (!t.parameter.empty()) {
         targets.setParameter(t.parameter, t.component, units); // a trigger on a parameter sets it, as it always did
+        targets.keyWrote(t.parameter, t.component);
     }
     MidiMappingStatus& s = statuses_[e.status];
     s.lastOutput = units;
@@ -317,9 +323,7 @@ void MidiMapper::noteKeyWrite(const Entry& e, MidiTargets& targets) const {
         return other.binding.kind == MidiBindKind::Note && !other.binding.toggle &&
                other.binding.target.parameter == path && gateOpen(other.rt);
     });
-    if (held) {
-        targets.keyWrote(path);
-    } else {
+    if (!held) {
         targets.keyUp(path);
     }
 }
@@ -328,7 +332,7 @@ void MidiMapper::releaseGate(Entry& e, MidiTargets& targets) {
     e.rt.heldCount = 0;
     e.rt.heldOverflow = false;
     e.rt.releasePending = false;
-    write(e, shape(e, 0.0f), targets, statuses_[e.status].lastSeconds);
+    write(e, shape(e, 0.0f), targets, statuses_[e.status].lastSeconds, true);
     noteKeyWrite(e, targets);
 }
 
@@ -337,6 +341,24 @@ void MidiMapper::beginFrame(MidiTargets& targets) {
         e.rt.pressed = false;
         if (e.rt.releasePending) {
             releaseGate(e, targets);
+        }
+    }
+}
+
+std::vector<std::string> MidiMapper::latchedToggles() const {
+    std::vector<std::string> out;
+    for (const Entry& e : entries_) {
+        if (e.binding.toggle && e.rt.toggle) {
+            out.push_back(e.binding.id);
+        }
+    }
+    return out;
+}
+
+void MidiMapper::latchToggle(std::string_view id) {
+    for (Entry& e : entries_) {
+        if (e.binding.id == id && e.binding.toggle) {
+            e.rt.toggle = true;
         }
     }
 }

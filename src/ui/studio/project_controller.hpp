@@ -18,6 +18,7 @@
 
 #include "app/examples.hpp"
 #include "app/recent_files.hpp"
+#include "app/save_ticket.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/app_state.hpp"
 #include "ui/studio/home_model.hpp"
@@ -43,10 +44,19 @@ struct ProjectHooks {
     std::function<void(const std::filesystem::path&)> becameCurrent;
     // Before project.save / project.save_as: write Studio's own project-owned state into the engine (the outputs).
     std::function<void()> beforeWrite;
+    // The person's Save is written off the frame: asked for just before `project.save`, and then the save in flight
+    // (null when it was written at once).
+    std::function<void()> saveOffFrame;
+    std::function<std::shared_ptr<const app::SaveTicket>()> saveInFlight;
+    // Whether the project has unsaved changes right now, read from the engine: the session info trails a save by a poll.
+    std::function<bool()> dirtyNow;
     // "Describe it now": the description goes to Create's composer (A2). Optional.
     std::function<void(const std::string&)> initialPrompt;
     // Who else could have closed the project ("the assistant" while it has a task), or "" when nobody else did.
     std::function<std::string()> otherActor;
+    // Whether a show is running right now, read from the engine itself. The session info that the gates read trails
+    // a show's end by up to a poll period (250 ms), and a save pressed in that moment would be refused. Optional.
+    std::function<bool()> showActiveNow;
     // The open project's load warnings and unresolved references, as project.open reports them, for a project made
     // current outside the controller (the legacy menus, --project): its degraded banner. Optional.
     std::function<OpenRecord()> currentOpenRecord;
@@ -65,6 +75,11 @@ struct ProjectHooks {
     std::function<void(const std::filesystem::path&, std::function<void(bool changedMeanwhile)>)> prepareOpen;
     // The prepare's stage, for the Opening surface ("" when none). Optional.
     std::function<std::string()> openingStage;
+    // ADR-3351: the recovery copy to offer when `file` is opened ("" when there is none), making the opened copy the
+    // session's project, and keeping a copy the person passed over. Optional.
+    std::function<std::filesystem::path(const std::filesystem::path&)> recoveryFor;
+    std::function<void(const std::filesystem::path&)> adoptRecovered;
+    std::function<void(const std::filesystem::path& project, const std::filesystem::path& copy)> setAside;
 };
 
 // There is no projects folder (owner, 2026-12-13; ADR-2660): every new project names its own location.
@@ -85,8 +100,12 @@ public:
     bool newProject(NewProjectRequest request);
     bool open(const std::filesystem::path& file, bool example = false);
     bool openRecent(const std::filesystem::path& file);
+    // ADR-3351: offers the copy of a project that was never saved, found at start-up.
+    bool offerNeverSaved(const std::filesystem::path& copy);
     bool close();
     bool save();
+    // A save was asked for and did not happen: says why, in a toast (also over a show).
+    void sayNotSaved();
     // What `autosave` did. Started: a save is under way. Later: nothing now, ask again (another flow is running, a show
     // is live, or the store's unsaved flag has not caught up with the engine's yet). Never: this project is not saved on
     // its own (no file, not writable, an example); no question is asked and nothing is written.
@@ -145,6 +164,9 @@ public:
     // ---- each frame ----
     void service();
     [[nodiscard]] bool busy() const { return runner_.busy(); }
+    // The person's Save is being written. Close, open, new and another save asked for now are kept, and carried out
+    // when it has finished; a save that fails drops them and says why.
+    [[nodiscard]] bool saving() const { return writing_.ticket != nullptr; }
     [[nodiscard]] AppState appState(bool compiling = false) const;
     [[nodiscard]] HomeModel home(ExampleFilter filter) const;
     [[nodiscard]] const std::vector<app::ExampleInfo>& examples() const { return examples_; }
@@ -180,9 +202,22 @@ private:
     ProjectSettings settings_;
     ProjectHooks hooks_;
     std::shared_ptr<bool> alive_;
+    struct Writing {
+        std::shared_ptr<const app::SaveTicket> ticket;
+        std::function<void(CallOutcome)> done; // the flow's, told when the files are there
+        CallOutcome outcome;
+        std::function<void()> then;
+    };
+    Writing writing_;
+    // True when `request` was kept for after the save in flight.
+    bool keepForAfterSave(std::function<void()> request);
+    void serviceWriting();
     std::unique_ptr<Port> port_;
     FlowRunner runner_;
 
+    [[nodiscard]] bool refuseSave(); // during a show or another action: says so, true when refused
+    void sayOnce(std::string text);
+    bool toldWaiting_ = false; // "saves when the show stops", said once
     std::string running_;                  // what the current flow is ("open", "save", ...)
     std::optional<std::string> openingName_;
     std::optional<Ask> ask_;

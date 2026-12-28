@@ -1,10 +1,12 @@
 #include "contact/recorder.hpp"
 
 #include "scene/animation.hpp"
+#include "scene/scene_types.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 #include <limits>
 
 namespace avgen::contact {
@@ -49,12 +51,41 @@ bool sameBones(const scene::Skeleton& a, const scene::Skeleton& b) {
     });
 }
 
+std::uint64_t bonesOf(const Body& body) {
+    std::uint64_t h = 0;
+    const auto mix = [&h](const void* from, std::size_t bytes) {
+        const auto* b = static_cast<const unsigned char*>(from);
+        for (std::size_t i = 0; i < bytes; ++i) {
+            h = (h ^ b[i]) * 1099511628211ull;
+        }
+        h ^= h >> 29;
+    };
+    if (body.skeleton == nullptr) {
+        return 0;
+    }
+    h = 1469598103934665603ull;
+    for (const scene::Joint& j : body.skeleton->joints) {
+        mix(j.name.data(), j.name.size());
+        mix(&j.parent, sizeof(j.parent));
+        mix(&j.rest.position, sizeof(j.rest.position));
+        mix(&j.rest.rotation, sizeof(j.rest.rotation));
+        mix(&j.rest.scale, sizeof(j.rest.scale));
+    }
+    return h;
+}
+
 } // namespace
 
 float impactIntensity(float speed, float height) {
     // What it would reach falling a sixth of its own height.
     const float full = std::sqrt(2.0f * 9.81f * std::max(height, 0.01f) / 6.0f);
     return std::clamp(speed / full, 0.05f, 1.0f);
+}
+
+static bool sameSkins(const std::vector<const scene::MeshData*>& a, const std::vector<const scene::MeshData*>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const scene::MeshData* x, const scene::MeshData* y) {
+        return x == y || (x->vertices.size() == y->vertices.size() && x->indices.size() == y->indices.size() && x->bounds() == y->bounds());
+    });
 }
 
 std::size_t Recorder::Snapshot::bytes() const {
@@ -75,26 +106,47 @@ void Recorder::clear() {
     generation_ = generation;
 }
 
-void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans) {
+void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans, const Among& among) {
+    std::vector<std::uint64_t> bones;
+    for (const Body& b : bodies) {
+        bones.push_back(bonesOf(b));
+    }
+    const bool goesOn = begun() && among.others == others_ && plans == plans_ && bones == bones_ &&
+                        std::equal(bodies.begin(), bodies.end(), bodies_.begin(), bodies_.end(), [](const Body& a, const Body& b) {
+                            return a.name == b.name && a.feet == b.feet && a.lo == b.lo && a.hi == b.hi;
+                        });
+    Fingerprints things;
+    plants.fingerprint(things);
+    solids.fingerprint(things);
+    if (!among.ground.empty()) {
+        things[among.ground] ^= among.groundShape;
+    }
+    const Fingerprints before = std::exchange(things_, std::move(things));
+    const Fingerprints plannedBefore = std::exchange(plannedThings_, among.planned);
+    const PlantField plantsBefore = std::exchange(plants_, std::move(plants));
+    bones_ = std::move(bones);
+    others_ = among.others;
     bodies_ = std::move(bodies);
     plans_ = std::move(plans);
-    plants_ = std::move(plants);
     solids_ = std::move(solids);
     feet_.clear();
     sizes_.clear();
     shape_.clear();
+    soles_.clear();
     parts_.clear();
     for (const Body& b : bodies_) {
         const auto alike = std::find_if(bodies_.begin(), bodies_.begin() + static_cast<std::ptrdiff_t>(shape_.size()), [&](const Body& o) {
-            return b.skeleton != nullptr && o.skeleton != nullptr && o.feet == b.feet && sameBones(*o.skeleton, *b.skeleton);
+            return b.skeleton != nullptr && o.skeleton != nullptr && o.feet == b.feet && sameSkins(o.skins, b.skins) && sameBones(*o.skeleton, *b.skeleton);
         });
         const auto at = static_cast<std::size_t>(alike - bodies_.begin());
         if (at < shape_.size()) {
             sizes_.push_back(sizes_[at]);
             shape_.push_back(shape_[at]);
+            soles_.push_back(soles_[at]);
         } else {
             sizes_.push_back(b.skeleton != nullptr ? bodySize(*b.skeleton) : BodySize{});
             shape_.push_back(b.skeleton);
+            soles_.push_back(b.skeleton != nullptr ? std::make_shared<const Soles>(solesOf(*b.skeleton, b.feet, b.skins)) : nullptr);
         }
         std::vector<std::string>& parts = parts_.emplace_back();
         for (const std::string& joint : b.feet) {
@@ -104,7 +156,79 @@ void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshe
             parts.push_back(same > 0 ? part + "_" + std::to_string(same + 1) : part);
         }
     }
-    reset();
+    for (Body& b : bodies_) {
+        b.skins.clear();
+    }
+    if (goesOn) {
+        carryOn(before, plannedBefore, plantsBefore);
+    } else {
+        reset();
+    }
+}
+
+void Recorder::carryOn(const Fingerprints& before, const Fingerprints& plannedBefore, const PlantField& plantsBefore) {
+    const auto stays = [&](const Record& r) {
+        if (r.origin == Origin::Authored && r.other != kNoName) {
+            const auto was = plannedBefore.find(log_.name(r.other));
+            const auto is = plannedThings_.find(log_.name(r.other));
+            return is == plannedThings_.end() || (was != plannedBefore.end() && was->second == is->second); // no thing: another body
+        }
+        if (r.other == kNoName || r.with == With::Character || r.with == With::Object) {
+            return true; // nothing, or another body: those are the same
+        }
+        const auto was = before.find(log_.name(r.other));
+        const auto is = things_.find(log_.name(r.other));
+        return was != before.end() && is != things_.end() && was->second == is->second;
+    };
+    std::vector<std::uint32_t> went;
+    for (std::size_t i = 0; i < log_.records().size() && went.empty(); ++i) {
+        if (!stays(log_.records()[i])) {
+            went = log_.keepOnly(stays);
+            ++generation_;
+        }
+    }
+    const auto still = [&](std::uint32_t& record) {
+        record = went.empty() ? record : went[record];
+        return record != ContactLog::kForgotten;
+    };
+    for (BodyMemory& m : memory_) {
+        for (FootMemory& f : m.feet) {
+            if (f.recorded && !still(f.record)) {
+                f = FootMemory{}; // it comes down on what is there now
+            }
+        }
+        if (m.resting && !still(m.restingRecord)) {
+            m.resting = false;
+            m.anew = true;
+        }
+        // The plants are numbered afresh. One that has not changed is where it was, under its name and number.
+        std::erase_if(m.plants, [&](Touching& t) {
+            if (!still(t.record)) {
+                return true;
+            }
+            const Plant& was = plantsBefore[t.what];
+            const glm::vec2 at = xz(was.root);
+            bool found = false;
+            plants_.near(at, at, [&](std::uint32_t p) {
+                const Plant& is = plants_[p];
+                if (!found && is.instance == was.instance && is.root == was.root && plants_.kind(is).node == plantsBefore.kind(was).node) {
+                    t.what = p;
+                    found = true;
+                }
+            });
+            if (!found) {
+                log_.end(t.record, last_);
+            }
+            return !found;
+        });
+        std::sort(m.plants.begin(), m.plants.end(), [](const Touching& a, const Touching& b) { return a.what < b.what; });
+        std::erase_if(m.bodies, [&](Touching& t) { return !still(t.record); });
+    }
+    for (PlanMemory& p : planned_) {
+        if (p.open && !still(p.record)) {
+            p = {};
+        }
+    }
 }
 
 void Recorder::reset() {
@@ -153,7 +277,7 @@ Recorder::Shape Recorder::shapeOf(std::size_t i, const glm::mat4& world) const {
     return out;
 }
 
-void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn& ground) {
+void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn& ground, const SurfaceFn& surface) {
     if (now <= last_ || bodies.size() != bodies_.size()) {
         return;
     }
@@ -186,7 +310,7 @@ void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn
         samplePath(i, now, shapes_[i], ground);
     }
     stepBodies(now, bodies);
-    stepPlans(now, bodies);
+    stepPlans(now, bodies, surface);
     for (std::size_t i = 0; i < n; ++i) {
         memory_[i].seen = bodies[i].active;
         memory_[i].world = bodies[i].world;
@@ -222,7 +346,7 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
         return;
     }
     const std::vector<FootTrack>& tracks =
-        feet_.tracks(*shape_[i], *play.clips, play.clip, bodies_[i].feet, play.contacts);
+        feet_.tracks(*shape_[i], *play.clips, play.clip, bodies_[i].feet, play.contacts, soles_[i].get());
     const double dt = m.seen ? now - last_ : 0.0;
     const float rate = std::abs(play.rate) > 1e-4f ? std::abs(play.rate) : 0.0f;
     // The instant, inside this step, that was `clipSeconds` of the clip ago.
@@ -255,14 +379,19 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
             foot = FootMemory{};
             continue;
         }
+        if (!play.settled) {
+            foot.waits = true;
+            foot.printed = false;
+        }
         if (foot.down) {
+            layPrint(i, now, in, foot, *in_, elapsed, shape, ground);
             continue;
         }
         foot.down = true;
         const double at = track.always ? now : ago(elapsed);
         const float part = dt > 0.0 && jumped_[i] == 0 ? static_cast<float>((at - last_) / dt) : 1.0f;
-        const glm::vec3 here(in.world * glm::vec4(in_->sole, 1.0f));
-        const glm::vec3 was = m.seen ? glm::vec3(m.world * glm::vec4(in_->sole, 1.0f)) : here;
+        const glm::vec3 here(in.world * glm::vec4(in_->joint, 1.0f));
+        const glm::vec3 was = m.seen ? glm::vec3(m.world * glm::vec4(in_->joint, 1.0f)) : here;
         const glm::vec3 sole = glm::mix(was, here, part);
         // From the knee: a kerb or a step above the sole is ground, the underside of a table is not reached.
         const float knee = 0.3f * shape.height;
@@ -272,6 +401,7 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
         r.entity = log_.intern(bodies_[i].name);
         r.part = log_.intern(parts_[i][k]);
         r.direction = shape.facing;
+        r.size = shape.height;
         r.kind = Kind::Foot;
         if (!g.found) { // the clip takes a step and nothing is under it
             r.point = sole;
@@ -289,6 +419,19 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
         r.normal = g.normal;
         r.with = g.water ? With::Water : With::Ground;
         r.gap = sole.y - g.point.y;
+        // Whatever answers it starts under the middle of the sole. Its height was told from under the joint, as the clip has it.
+        const glm::vec3 middle(in.world * glm::vec4(in_->middle(0.0f), 1.0f));
+        const glm::vec3 middleWas = m.seen ? glm::vec3(m.world * glm::vec4(in_->middle(0.0f), 1.0f)) : middle;
+        const glm::vec3 spot = glm::mix(middleWas, middle, part);
+        if (const Ground s = ground(spot + glm::vec3(0.0f, knee, 0.0f), knee + 0.5f * shape.height);
+            s.found && std::abs(s.point.y - g.point.y) < 0.1f * shape.height) {
+            r.point = s.point;
+            r.normal = s.normal;
+            r.other = log_.intern(s.node);
+            r.surface = log_.intern(s.surface);
+            r.instance = s.instance;
+            r.with = s.water ? With::Water : With::Ground;
+        }
         const glm::vec3 falling = glm::mat3(in.world) * in_->falling * rate;
         r.speed = track.always ? 0.0f : std::max(0.0f, -glm::dot(falling, g.normal));
         r.intensity = track.always ? 0.05f : impactIntensity(r.speed, shape.height);
@@ -303,7 +446,52 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
         }
         foot.record = log_.begin(r);
         foot.recorded = true;
+        layPrint(i, now, in, foot, *in_, elapsed, shape, ground);
     }
+}
+
+void Recorder::layPrint(std::size_t i, double now, const BodyStep& in, FootMemory& foot, const FootSpan& span, float elapsed,
+                        const Shape& shape, const GroundFn& ground) {
+    if (foot.printed || !foot.recorded || !in.playing.settled || elapsed < span.flatFrom) {
+        return;
+    }
+    const Record& r = log_.records()[foot.record];
+    // The instant all of it was down, or if it was half another clip's until then, that ended: between two steps, either way.
+    const BodyMemory& m = memory_[i];
+    const float rate = std::max(std::abs(in.playing.rate), 1e-4f);
+    const double dt = m.seen ? now - last_ : 0.0;
+    const double since = in.playing.settledAt >= 0.0 ? within(now, dt, now - in.playing.settledAt) : now;
+    const float after = foot.waits ? std::max(span.flatFrom, elapsed - static_cast<float>(now - since) * rate) : span.flatFrom;
+    foot.waits = false;
+    foot.printed = true;
+    if (r.state != State::Touched || r.with != With::Ground || after > span.flatTo) {
+        return; // it leaves none
+    }
+    Print p;
+    p.at = std::max(within(now, dt, static_cast<double>((elapsed - after) / rate)), r.begin);
+    const float part = dt > 0.0 && jumped_[i] == 0 ? static_cast<float>((p.at - last_) / dt) : 1.0f;
+    const glm::vec4 middle(span.middle(after), 1.0f);
+    const glm::vec3 here(in.world * middle);
+    const glm::vec3 sole = glm::mix(m.seen ? glm::vec3(m.world * middle) : here, here, part);
+    const float across = std::min(glm::length(glm::vec3(in.world[0])), glm::length(glm::vec3(in.world[2])));
+    p.size = span.size * across;
+    if (foot.any && glm::length(xz(sole - foot.last)) < 0.15f * std::max(p.size.x, 0.15f * shape.height)) {
+        return; // it stands where it stood
+    }
+    // The ground it is known to be on, as far as the sole reaches; what is under its middle, where that is the same height.
+    const glm::vec3 from = sole - r.point;
+    p.point = {sole.x, r.point.y - (from.x * r.normal.x + from.z * r.normal.z) / std::max(r.normal.y, 0.1f), sole.z};
+    p.normal = r.normal;
+    const float knee = 0.3f * shape.height;
+    if (const Ground g = ground(p.point + glm::vec3(0.0f, knee, 0.0f), 2.0f * knee); g.found && !g.water && std::abs(g.point.y - p.point.y) < 0.1f * shape.height) {
+        p.point = g.point;
+        p.normal = g.normal;
+    }
+    p.record = foot.record;
+    p.direction = level(glm::mat3(in.world) * span.toes);
+    foot.last = sole;
+    foot.any = true;
+    log_.print(p);
 }
 
 // ---- plants ----------------------------------------------------------------------------------
@@ -315,7 +503,7 @@ void Recorder::measure(std::size_t i, const BodyStep& in, std::span<const glm::v
         return;
     }
     const std::vector<FootTrack>& tracks =
-        feet_.tracks(*shape_[i], *play.clips, play.clip, bodies_[i].feet, play.contacts);
+        feet_.tracks(*shape_[i], *play.clips, play.clip, bodies_[i].feet, play.contacts, soles_[i].get());
     const float up = glm::length(glm::vec3(in.world[1]));
     for (std::size_t k = 0; k < tracks.size() && k < joints.size(); ++k) {
         const FootMemory& foot = memory_[i].feet[k];
@@ -464,9 +652,10 @@ void Recorder::stepBodies(double now, std::span<const BodyStep> bodies) {
 
 void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground) {
     BodyMemory& m = memory_[i];
-    if (m.seen && jumped_[i] == 0 && m.world == in.world) {
+    if (m.seen && !m.anew && jumped_[i] == 0 && m.world == in.world) {
         return;
     }
+    m.anew = false;
     const float size = std::max(shape.height, 2.0f * shape.radius);
     const float touch = std::clamp(0.01f * size, 0.01f, 0.08f);
     const float up = 0.3f * shape.height;
@@ -502,6 +691,7 @@ void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Sh
         r.point = best.point;
         r.normal = best.normal;
         r.direction = shape.facing;
+        r.size = 2.0f * shape.radius;
         r.kind = fell ? Kind::Landing : Kind::Object;
         r.with = best.water ? With::Water : With::Ground;
         r.gap = gap;
@@ -551,12 +741,16 @@ void Recorder::samplePath(std::size_t i, double now, const Shape& shape, const G
     s.radius = shape.radius;
     s.height = shape.height;
     constexpr float kFar = 1.0e6f;
+    const float knee = 0.3f * shape.height;
+    const Ground g = ground(shape.base + glm::vec3(0.0f, knee, 0.0f), knee + 1.0f);
     if (bodies_[i].skeleton == nullptr) {
         s.above = std::min(m.gap, kFar);
     } else {
-        const float knee = 0.3f * shape.height;
-        const Ground g = ground(shape.base + glm::vec3(0.0f, knee, 0.0f), knee + 1.0f);
         s.above = g.found ? shape.base.y - g.point.y : kFar;
+    }
+    if (g.found) {
+        s.normal = g.normal;
+        s.surface = g.water ? kNoName : log_.intern(g.surface);
     }
     m.above = s.above;
     m.went = s.went;

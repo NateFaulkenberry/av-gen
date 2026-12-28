@@ -17,6 +17,7 @@
 //     rather than given a share of a neighbour's number.
 
 #include "app/live_optimize.hpp"
+#include "app/picture_evenness.hpp"
 #include "rendering/render_stats.hpp"
 
 #include <nlohmann/json_fwd.hpp>
@@ -78,6 +79,7 @@ struct LiveProfileOptions {
     int abFrames = 12;            // --ab-frames: consecutive frames captured per arm (after 10 settling frames)
     std::optional<std::filesystem::path> abDir; // --ab-dir: where the ORIGINAL/OPTIMIZED frames are kept
     bool abCritic = false;        // --ab-critic: also ask the Creative Critic (optional; ADR-1112)
+    std::filesystem::path progressFile; // --progress-file: the number of measured runs finished (Studio's picture)
 };
 
 // Splits a command line into the profiler's own flags and everything else, which the ordinary parser then reads
@@ -391,6 +393,7 @@ struct LiveProfileRecord {
     std::string frameBasis;            // what frameMs is, in words
     BudgetStats budget;                // over frameMs
     BudgetStats gpuBudget;             // the GPU span against the same budget
+    PictureReport pictures;            // ADR-3364: live only, `total` over the measured time
     std::vector<WorstFrame> worst;
     CriticalPath critical;
     std::vector<CpuCategory> cpu;

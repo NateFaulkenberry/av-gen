@@ -447,7 +447,7 @@ json cameraDef() {
 
 json materialDef() {
     // The reader's keys (procedural `material`, and a node's `material` on terrain and orb nodes).
-    // Optics (readMaterialOptics), toon and wire are further keys, not typed here.
+    // Optics (readMaterialOptics), toon and wire are named and left untyped.
     return object({{"baseColor", vec3()},
                    {"emissiveColor", vec3()},
                    {"opacity", number()},
@@ -460,6 +460,9 @@ json materialDef() {
                    {"baseColorTexture", string("Procedural only.")},
                    {"program", string()},
                    {"alphaMode", oneOfNames(std::vector<std::string>{"opaque", "mask", "blend"})},
+                   {"thinFilm", untyped()},
+                   {"anisotropy", untyped()},
+                   {"refraction", untyped()},
                    {"toon", untyped("ADR-1071.")},
                    {"wire", untyped("ADR-1073.")}},
                   "drop");
@@ -674,6 +677,90 @@ json nodeDef() {
     return node;
 }
 
+// Settings of the kinds that are not typed. The reader takes every kind's settings whichever kind it is and a save
+// writes them all, so the typed kind names them too: a key left out here is one an edit is refused for.
+json withOtherKinds(json own, const json& others) {
+    own.update(others);
+    return own;
+}
+
+json otherSourceKeys() {
+    return {{"asset", string()},
+            {"meshBudget", integer()},
+            {"tubeRadius", number()},
+            {"tubeTaper", number()},
+            {"tubeSides", integer()},
+            {"tubeSegments", integer()},
+            {"tubeTwist", number()},
+            {"tubeCaps", boolean()},
+            {"curve", untyped()},
+            {"generated", untyped()},
+            {"generatedPart", integer()},
+            {"radius", number()},
+            {"height", number()},
+            {"radialSegments", integer()},
+            {"heightSegments", integer()},
+            {"caps", boolean()},
+            {"segments", integer()},
+            {"rings", integer()},
+            {"majorRadius", number()},
+            {"minorRadius", number()},
+            {"majorSegments", integer()},
+            {"minorSegments", integer()},
+            {"pointSize", number()},
+            {"reference", string()},
+            {"fiberLength", number()},
+            {"fiberWidth", number()},
+            {"fiberTaper", number()},
+            {"fiberSegments", integer()},
+            {"fiberMinPixels", number()},
+            {"text", string()},
+            {"textSize", number()},
+            {"textDepth", number()},
+            {"textTracking", number()},
+            {"textAlign", integer()},
+            {"textVAlign", integer()},
+            {"font", untyped()}};
+}
+
+json otherDistributionKeys() {
+    using scene::DistributionPlane;
+    using scene::OrientationMode;
+    std::vector<std::string> planes;
+    for (const DistributionPlane p : {DistributionPlane::XZ, DistributionPlane::XY, DistributionPlane::YZ}) {
+        planes.emplace_back(scene::distributionPlaneName(p));
+    }
+    std::vector<std::string> orientations;
+    for (const OrientationMode m :
+         {OrientationMode::None, OrientationMode::Outward, OrientationMode::Inward, OrientationMode::Tangent}) {
+        orientations.emplace_back(scene::orientationModeName(m));
+    }
+    return {{"start", vec3()},
+            {"end", vec3()},
+            {"orientAlong", boolean()},
+            {"spacing", number()},
+            {"gridCount", described({{"type", "array"}, {"items", integer()}, {"minItems", 3}, {"maxItems", 3}}, {})},
+            {"gridSpacing", vec3()},
+            {"radius", number()},
+            {"startAngle", number()},
+            {"endAngle", number()},
+            {"plane", oneOfNames(planes)},
+            {"center", vec3()},
+            {"orientation", oneOfNames(orientations)},
+            {"radiusGrowth", number()},
+            {"turns", number()},
+            {"spiralHeight", number()},
+            {"spiralAngle", number()},
+            {"spline", string()},
+            {"splineStart", number()},
+            {"splineEnd", number()},
+            {"alignToSpline", boolean()},
+            {"roll", number()},
+            {"splineOffset", vec3()},
+            {"generator", untyped()},
+            {"points", untyped()}};
+}
+
 json proceduralDef() {
     using scene::DistributionKind;
     using scene::PrimitiveKind;
@@ -692,13 +779,15 @@ json proceduralDef() {
     json source = anyOf(
         {json{{"type", "object"},
               {"properties",
-               {{"kind", constant(scene::primitiveKindName(PrimitiveKind::Box))},
-                {"size", vec3("Metres.")},
-                {"subdivisions", integer()},
-                {"bevel", number()},
-                {"bevelSegments", integer()}}},
+               withOtherKinds({{"kind", constant(scene::primitiveKindName(PrimitiveKind::Box))},
+                               {"size", vec3("Metres.")},
+                               {"subdivisions", integer()},
+                               {"bevel", number()},
+                               {"bevelSegments", integer()}},
+                              otherSourceKeys())},
               {"required", {"kind"}},
-              {"description", "box"}},
+              {"description", "box: uses size, subdivisions, bevel and bevelSegments. The other keys belong to other "
+                              "kinds; a saved scene carries them and a box ignores them."}},
          json{{"type", "object"},
               {"properties", {{"kind", oneOfNames(otherSources)}}},
               {"x-avgen-untyped", true},
@@ -707,9 +796,12 @@ json proceduralDef() {
     json distribution = anyOf(
         {json{{"type", "object"},
               {"properties",
-               {{"kind", constant(scene::distributionKindName(DistributionKind::Single))}, {"count", integer()}}},
+               withOtherKinds({{"kind", constant(scene::distributionKindName(DistributionKind::Single))},
+                               {"count", integer()}},
+                              otherDistributionKeys())},
               {"required", {"kind"}},
-              {"description", "single: one copy."}},
+              {"description", "single: one copy. The other keys belong to other kinds; a saved scene carries them and "
+                              "a single copy ignores them."}},
          json{{"type", "object"},
               {"properties", {{"kind", oneOfNames(otherDistributions)}}},
               {"x-avgen-untyped", true},

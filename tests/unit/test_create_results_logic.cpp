@@ -7,12 +7,16 @@
 //   - the author: an iteration's results say Orchestrator; others say who the job feed says started them.
 
 #include "ui/workspace/create_results_logic.hpp"
+#include "ui/workspace/render_logic.hpp"
 
 #include "ui/workspace/create_logic.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <unistd.h>
+
+#include <algorithm>
+#include <fmt/format.h>
 
 #include <filesystem>
 #include <fstream>
@@ -111,7 +115,7 @@ TEST_CASE("Results are grouped by the iteration that made them, newest first, th
     const json result{{"outputs", json::array({output("a", "capture", "2026-11-30T10:35:00Z",
                                                       json::array({file("/p/a.png")})),
                                                output("b", "sequence", "2026-11-30T10:20:00Z",
-                                                      json::array({file("/p/b/f1.png", true, 1)})),
+                                                      json::array({file("/p/b/f1.png", true, 1), file("/p/b/f2.png", true, 2)})),
                                                output("c", "capture", "2026-11-30T10:05:00Z",
                                                       json::array({file("/p/c.png")})),
                                                output("d", "capture", "2026-11-30T10:10:00Z",
@@ -205,4 +209,220 @@ TEST_CASE("A fetched texture set is a result card: its colour map, the site it c
     CHECK(cards[0].at == "2026-12-21T15:00:00Z");
     CHECK(cards[0].job == "ref:references/textures/moss 2k/Moss_Color.png");
     fs::remove_all(project);
+}
+
+TEST_CASE("a render of one picture is a still, however it was asked for", "[ui][create][results][still]") {
+    const json result{
+        {"outputs",
+         json::array({// render.start over a one-frame range: kind "sequence", one PNG in a folder named for the render
+                      output("one", "sequence", "2026-11-30T10:01:00Z",
+                             json::array({file("/p/renders/hero-shot/frame_000000.png", true, 0)})),
+                      // two frames are a clip and still play
+                      output("two", "sequence", "2026-11-30T10:02:00Z",
+                             json::array({file("/p/renders/wave/frame_000000.png", true, 0),
+                                          file("/p/renders/wave/frame_000001.png", true, 1)})),
+                      // a video of one frame stays a clip
+                      output("video", "sequence", "2026-11-30T10:03:00Z", json::array({file("/p/renders/one-frame.mp4")})),
+                      // one PNG whose file is gone is still a still, shown as missing
+                      output("gone", "sequence", "2026-11-30T10:04:00Z",
+                             json::array({file("/p/renders/lost/frame_000000.png", false, 0)})),
+                      // a video next to one PNG is a clip
+                      output("both", "sequence", "2026-11-30T10:05:00Z",
+                             json::array({file("/p/renders/both/frame_000000.png", true, 0), file("/p/renders/both/out.mp4")}))})}};
+    const std::vector<ResultCard> cards = parseOutputs(result);
+    REQUIRE(cards.size() == 5);
+    const auto find = [&](const char* job) -> const ResultCard& {
+        for (const ResultCard& c : cards) {
+            if (c.job == job) {
+                return c;
+            }
+        }
+        FAIL("no card for " << job);
+        return cards.front();
+    };
+    const ResultCard& one = find("one");
+    CHECK(one.kind == ResultKind::Still);
+    CHECK_FALSE(one.sequence);
+    CHECK(one.video.empty()); // nothing to play
+    CHECK(one.image == "/p/renders/hero-shot/frame_000000.png");
+    CHECK(one.title == "hero-shot"); // the folder's name, not frame_000000 on every card
+    CHECK(one.present);
+    CHECK(find("two").kind == ResultKind::Clip);
+    CHECK(find("two").sequence);
+    CHECK(find("two").frames == 2);
+    CHECK(find("video").kind == ResultKind::Clip);
+    CHECK(find("video").video == "/p/renders/one-frame.mp4");
+    const ResultCard& gone = find("gone");
+    CHECK(gone.kind == ResultKind::Still);
+    CHECK_FALSE(gone.present);
+    CHECK(gone.title == "lost");
+    CHECK(find("both").kind == ResultKind::Clip);
+
+    // the filters: the one picture is in Stills and not in Clips
+    const auto jobsOf = [&](ResultFilter f) {
+        std::vector<std::string> jobs;
+        for (const ResultGroup& g : groupResults(parseOutputs(result), {}, f, {})) {
+            for (const ResultCard& c : g.cards) {
+                jobs.push_back(c.job);
+            }
+        }
+        std::sort(jobs.begin(), jobs.end());
+        return jobs;
+    };
+    CHECK(jobsOf(ResultFilter::Stills) == std::vector<std::string>{"gone", "one"});
+    CHECK(jobsOf(ResultFilter::Clips) == std::vector<std::string>{"both", "two", "video"});
+}
+
+namespace {
+
+json manyOutputs(int count) {
+    json outs = json::array();
+    for (int i = 0; i < count; ++i) {
+        const int day = 1 + (i % 27);
+        const int sec = i % 60;
+        outs.push_back(output(fmt::format("job-{:04d}", i), "capture",
+                              fmt::format("2026-11-{:02d}T10:{:02d}:{:02d}Z", day, (i / 60) % 60, sec),
+                              json::array({file(fmt::format("/p/renders/job-{}.png", i))})));
+    }
+    return json{{"outputs", std::move(outs)}};
+}
+
+} // namespace
+
+TEST_CASE("The Results groups are made again only when something they are made from changes",
+          "[ui][create][results][cache]") {
+    const json result = manyOutputs(40);
+    const auto windows = iterationWindows(logOf({{"it-1", 1, "2026-11-01T00:00:00Z", "2026-11-15T00:00:00Z"},
+                                                 {"it-2", 2, "2026-11-15T00:00:00Z", std::nullopt}}));
+    const std::map<std::string, std::string> sources{{"job-0001", "Assistant"}};
+    const std::map<std::string, ResultAttachment> attached;
+    const std::vector<ResultCard> agentCards;
+    int parsed = 0;
+    const auto cards = [&] {
+        ++parsed;
+        return parseOutputs(result);
+    };
+    ResultGroupCache cache;
+    ResultGroupCache::Inputs in;
+    in.outputsRevision = 1;
+    in.windows = &windows;
+    in.sources = &sources;
+    in.attached = &attached;
+    in.agentCards = &agentCards;
+    in.now = std::chrono::system_clock::time_point{} + std::chrono::hours{24 * 20000};
+
+    const std::vector<ResultGroup> expected = groupResults(parseOutputs(result), windows, ResultFilter::Everything, sources);
+    for (int frame = 0; frame < 120; ++frame) { // two seconds of frames, nothing changing
+        in.now += std::chrono::milliseconds{16};
+        const auto& g = cache.get(in, cards);
+        REQUIRE(g.size() == expected.size());
+        for (std::size_t i = 0; i < g.size(); ++i) {
+            CHECK(g[i].title == expected[i].title);
+            REQUIRE(g[i].cards.size() == expected[i].cards.size());
+            for (std::size_t c = 0; c < g[i].cards.size(); ++c) {
+                CHECK(g[i].cards[c].job == expected[i].cards[c].job);
+            }
+        }
+    }
+    CHECK(cache.regroups() == 1);
+    CHECK(parsed == 1);
+
+    in.filter = ResultFilter::Stills; // the filter
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 2);
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 2);
+
+    in.outputsRevision = 2; // the outputs
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 3);
+
+    const std::map<std::string, std::string> moreSources{{"job-0001", "You"}}; // who started a job
+    in.sources = &moreSources;
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 4);
+
+    in.now += std::chrono::hours{26}; // the calendar day rolls over
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 5);
+}
+
+TEST_CASE("Grouping 500 results: a frame that changes nothing costs next to nothing",
+          "[ui][create][results][cache]") {
+    const json result = manyOutputs(500);
+    const auto windows = iterationWindows(logOf({{"it-1", 1, "2026-11-01T00:00:00Z", "2026-11-15T00:00:00Z"},
+                                                 {"it-2", 2, "2026-11-15T00:00:00Z", std::nullopt}}));
+    const std::map<std::string, std::string> sources;
+    const std::map<std::string, ResultAttachment> attached;
+    const std::vector<ResultCard> agentCards;
+    ResultGroupCache cache;
+    ResultGroupCache::Inputs in;
+    in.windows = &windows;
+    in.sources = &sources;
+    in.attached = &attached;
+    in.agentCards = &agentCards;
+    in.now = std::chrono::system_clock::time_point{} + std::chrono::hours{24 * 20000};
+    const auto cards = [&] { return parseOutputs(result); };
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    for (int i = 0; i < 100; ++i) {
+        (void)groupResults(parseOutputs(result), windows, ResultFilter::Everything, sources, attached, agentCards);
+    }
+    const auto t1 = clock::now();
+    for (int i = 0; i < 100; ++i) {
+        (void)cache.get(in, cards);
+    }
+    const auto t2 = clock::now();
+    const double perFrameBefore = std::chrono::duration<double, std::milli>(t1 - t0).count() / 100;
+    const double perFrameAfter = std::chrono::duration<double, std::milli>(t2 - t1).count() / 100;
+    WARN(fmt::format("500 cards, per frame: {:.3f} ms regrouping every frame, {:.4f} ms with the cache", perFrameBefore,
+                     perFrameAfter));
+    CHECK(cache.regroups() == 1);
+}
+
+TEST_CASE("Create looks for new outputs every 15 s only on screen, and asks nothing during a show", "[create][results][adr3362]") {
+    using Clock = std::chrono::steady_clock;
+    ResultsPoll poll;
+    ResultsPoll::Facts f;
+    f.generation = 1;
+    f.visible = true;
+    Clock::time_point now{} ;
+    now += std::chrono::hours(1);
+    const auto asks = [&](std::chrono::seconds span) {
+        int n = 0;
+        for (const auto end = now + span; now < end; now += std::chrono::milliseconds(33)) {
+            n += poll.due(f, now) ? 1 : 0;
+        }
+        return n;
+    };
+    CHECK(poll.due(f, now)); // a project opened
+    f.known = true;
+    CHECK(asks(std::chrono::seconds(61)) == 4); // on screen: every 15 s
+
+    f.visible = false; // another workspace: only when something happened
+    CHECK(asks(std::chrono::seconds(120)) == 0);
+    f.unfinishedJobs = 1;
+    CHECK(asks(std::chrono::seconds(20)) == 0);
+    f.unfinishedJobs = 0;
+    CHECK(asks(std::chrono::seconds(120)) == 1); // a job finished
+
+    f.show = true; // a show, whichever workspace is up
+    f.visible = true;
+    CHECK(asks(std::chrono::seconds(120)) == 0);
+    f.unfinishedJobs = 1;
+    CHECK(asks(std::chrono::seconds(5)) == 0);
+    f.unfinishedJobs = 0;
+    f.outcomes = 1;
+    CHECK(asks(std::chrono::seconds(120)) == 0);
+    f.visible = false;
+    f.show = false;
+    CHECK(asks(std::chrono::seconds(120)) == 1); // what came due meanwhile, once
+}
+
+TEST_CASE("a result whose standing is not known is neither current nor older", "[create][results][adr3362]") {
+    const auto parsed = parseOutputs(nlohmann::json::parse(R"({"outputs": [{"job": "job-1", "kind": "capture", "manifest": "/p/a.png.avgen-render.json",
+        "current": null, "provenance": {"render": {"tier": "offline", "history": "play"}}, "files": [{"path": "/p/a.png", "present": true}]}]})"));
+    REQUIRE(parsed.size() == 1);
+    CHECK_FALSE(parsed[0].currentKnown);
+    CHECK(standingOf(parsed[0]) == OutputStanding::Unknown);
 }

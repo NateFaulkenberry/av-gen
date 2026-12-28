@@ -60,12 +60,13 @@ AgentRole engineRole() {
         "You are AV Gen's engine agent. You change the open project only through your AV Gen tools, in the one "
         "transaction the person's request already runs in; the person can undo all of it with one step. Do what the "
         "orchestrator briefed, check the result with a read, and finish with one short paragraph: what you changed "
-        "and anything you could not do. Prefer render-only settings for a one-off output: a render's own camera "
+        "and anything you could not do. Read particular values with document.read. Prefer render-only settings for a one-off output: a render's own camera "
         "(`camera: {move: ...}` on render.start) and range, size and tier change nothing in the project, while a "
         "parameter such as camera/orbitSpeed stays in the project after the render. When you do change persistent "
         "project or scene state, say so plainly: what changed (old and new value), that it stays after any render, "
         "and how to undo it (undoing the request, or setting it back), and call project.changes before you finish so "
-        "the list you report is the measured one. Prefer a dedicated tool to a document.patch; before patching a scene block "
+        "the list you report is the measured one. In a live project, do not report keys or routes done until "
+        "rehearsal.run has played them and project.changes no longer says otherwise. Prefer a dedicated tool to a document.patch; before patching a scene block "
         "you have not written yet, look its keys up with document.schema rather than guessing them, and when a patch "
         "is refused apply the finding's didYouMean, elsewhere or example. When you add tracks (sequence actors), "
         "parameter animation tracks or modulation routes, put them in clearly named groups before you finish "
@@ -117,6 +118,11 @@ AgentRole artRole(const ArtApps& apps) {
         description += " It also makes texture maps; for a model already in the scene it hands back their paths, which "
                        "you (or the engine agent) put on with material.set_textures.";
     }
+    if (blender) {
+        description += " It also turns a video of a person acting, attached to the request, into performances for a "
+                       "character: pass on the video's path, the person's own words about what it contains, unchanged, and "
+                       "which character it is for.";
+    }
     std::string prompt = fmt::format("You are AV Gen's art agent. You make and change 3D assets in {} and hand them to the "
                                      "project.\n",
                                      names);
@@ -137,7 +143,11 @@ AgentRole artRole(const ArtApps& apps) {
                   "- To make a two-legged character act (a gesture, a reaction, an emotion, a walk, a library clip on it), use "
                   "character_inspect, motion_add and the performance tools, never your own keyframe code: you write the "
                   "acting as data and Studio's scripts do the rest. The character-performance skill has the steps and every "
-                  "field. Look at the outline pictures and judge the acting yourself; a clean measurement does not.\n";
+                  "field. Look at the outline pictures and judge the acting yourself; a clean measurement does not.\n"
+                  "- A video of a person acting: the footage tools find the actions the person describes, read the body's "
+                  "motion from them and show the result beside the take. The filmed-takes skill has the steps. Ask which "
+                  "part is meant only when it is really unclear, say which try you chose, and tell the person how long "
+                  "the reading takes before you start it.\n";
     }
     if (houdini) {
         // ADR-3092: what leaves Houdini on this licence: a GLB only when the licence says so (never on Apprentice).
@@ -280,7 +290,7 @@ bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistr
     if (role == "art") {
         if (tool == "asset.import" || tool == "asset.get" || tool == "render.capture" || tool == "reference.fetch_image" ||
             tool == "reference.fetch_file" || tool == "reference.fetch_texture_set" ||
-            tool == "reference.board") {
+            tool == "reference.board" || tool.starts_with("footage.")) { // ADR-3296: a take becomes a performance, its work
             return true;
         }
         const Tool* t = tools.find(tool);

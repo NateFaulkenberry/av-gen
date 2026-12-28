@@ -81,28 +81,46 @@ def palm_offset(char, s):
     return hb.length * 0.7, min((skin(char, mid, pn, "hand." + s) - mid).length, 0.2 * char.arm_len)
 
 
-def sunk(char, s, wrist, f, n, give=0.015):
-    """How far the hand's own skin, laid flat there, is in the resting body along its palm: a big hand on a round body is more than one point. A tenth
-    of it may be further in, where fingers wrap."""
-    tree = surfaces(char).get("body")
-    if tree is None:
-        return 0.0
-    if not hasattr(char, "hand_points"):
-        char.hand_points = {}
-    if s not in char.hand_points:
+def hand_points(char, s):
+    """Some of the skin of this hand and its fingers, at rest."""
+    if not hasattr(char, "handskin"):
+        char.handskin = {}
+    if s not in char.handskin:
         P = []
         for o in char.meshes:
             mine = {g.index for g in o.vertex_groups if (r := char.role_of.get(g.name) or "").endswith("." + s) and
                     (r.startswith("hand") or r[:-3] in ("thumb", "index", "middle", "ring", "pinky"))}
             m = char.to @ o.matrix_world
             P += [m @ v.co for v in o.data.vertices if v.groups and max(v.groups, key=lambda g: g.weight).group in mine]
-        char.hand_points[s] = P[:: max(1, len(P) // 200)]
+        char.handskin[s] = P[:: max(1, len(P) // 200)]
+    return char.handskin[s]
+
+
+def long_hand(char, s, sp, base, conv):
+    """A hand on the hip whose fingers would reach round the body and lie across its front has them down the outside instead, and higher, so that they
+    end where the thigh begins and a leg that lifts does not meet them. What a short hand does stays as it is."""
+    hb = char.ctl.data.bones["hand." + s]
+    way = (hb.tail_local - hb.head_local).normalized()
+    tips = max(((p - hb.head_local).dot(way) for p in hand_points(char, s)), default=0.0) - palm_offset(char, s)[0]  # from the palm's middle
+    beside, front = skin(char, base, conv(sp["out"])), skin(char, base, conv((0, 1, 0)))
+    if (beside + conv(sp["fingers"]).normalized() * tips - front).dot(conv((0, 1, 0))) <= 0.02 / char.unit:
+        return sp
+    up = min(max(sp["start"][2], tips / char.arm_len), 0.26)
+    return {**sp, "start": (*sp["start"][:2], up), "fingers": (0.08, 0.25, -1.0), "palm": (-1, 0, 0)}
+
+
+def sunk(char, s, wrist, f, n, give=0.015):
+    """How far the hand's own skin, laid flat there, is in the resting body along its palm: a big hand on a round body is more than one point. A tenth
+    of it may be further in, where fingers wrap."""
+    tree = surfaces(char).get("body")
+    if tree is None:
+        return 0.0
     hb = char.ctl.data.bones["hand." + s]
     f0, n0 = (hb.tail_local - hb.head_local).normalized(), Vector(char.palm[s]).normalized()
     f0 = (f0 - n0 * f0.dot(n0)).normalized()
     turn = Matrix((f, n, f.cross(n))).transposed() @ Matrix((f0, n0, f0.cross(n0)))
     far, deep = 0.5 * char.arm_len, []
-    for p in char.hand_points[s]:
+    for p in hand_points(char, s):
         q = wrist + turn @ (p - hb.head_local)
         hit = tree.ray_cast(q - n * far, n, far)
         deep.append(far - hit[3] if hit[0] else 0.0)
@@ -119,6 +137,9 @@ def on(char, s, spot, **over):
     J, A = char.J, char.arm_len
     side = sp.get("side", s)
     base = char.landmark(sp["at"], side) + conv(sp["start"]) * A
+    if spot == "hip" and "fingers" not in over:
+        sp = long_hand(char, s, sp, base, conv)
+        base = char.landmark(sp["at"], side) + conv(sp["start"]) * A
     hit = skin(char, base, conv(sp["out"]))
     f, n = conv(sp["fingers"]).normalized(), conv(sp["palm"]).normalized()
     f = (f - n * f.dot(n)).normalized()
@@ -644,6 +665,10 @@ def path(char, spec):
     return act, P
 
 
+# what a clip read from a film needs unless its entry says otherwise
+FILMED = {"smooth": {"legs": 4, "torso": 5, "head": 5, "arms": 5.5}, "ground": True, "wrists": 65, "clear": True}
+
+
 def build(char, spec, name, clips=None):
     """Everything stacked, not merged: each source stays its own action on its own track. Returns the action on the character's own bones."""
     ad = char.ctl.animation_data or char.ctl.animation_data_create()
@@ -664,12 +689,16 @@ def build(char, spec, name, clips=None):
     for i, c in enumerate(spec.get("clips", [])):
         a, label = clips[c["clip"]], "%s.%d" % (c["clip"], i)
         until = min(c.get("until", sec), sec)
+        if c.get("filmed"):
+            c = {**FILMED, **c}
         if c.get("smooth"):
-            a = edits.smooth(char, a, label + ".smooth", c["smooth"])
+            a = edits.smooth(char, a, label + ".smooth", c["smooth"], accents=bool(c.get("filmed")))
         if c.get("ground"):
             a = edits.ground(char, a, label + ".ground")
         if c.get("exaggerate"):
             a = edits.exaggerate(char, a, label + ".bigger", c["exaggerate"])
+        if c.get("wrists"):
+            a = edits.wrists(char, a, label + ".wrists", c["wrists"])
         paced = c.get("pace") == "path" and gone is not None
         if paced:  # the ground covered decides the frame shown, so feet hold through starts and stops
             v = edits.ground_speed(char, a)
@@ -680,6 +709,9 @@ def build(char, spec, name, clips=None):
             t = np.arange(int((until - c["at"]) * char.fps) + 1) / char.fps
             speed = c.get("speed", 1.0)
             source = (c.get("from", 0) + t * speed) * char.fps
+            if c.get("loop"):
+                a = edits.loop(char, a, label + ".loop", c.get("from", 0) * char.fps, len(t) - 1, speed, c["loop"] * char.fps)
+                source = t * char.fps
             if c.get("time"):  # [[seconds in the performance, seconds in the clip], ...]
                 source = np.interp(t + c["at"], *zip(*c["time"])) * char.fps
             if c.get("hold"):
@@ -689,9 +721,13 @@ def build(char, spec, name, clips=None):
                 a, places = edits.onward(char, a, label + ".on", source, went[1][max(k, 0)])
                 went = int(c["at"] * char.fps), places
                 speed = 1.0
+            elif c.get("loop"):
+                speed = 1.0
             elif c.get("time") or c.get("from"):
                 a = edits.retime(char, a, label + ".cut", source)
                 speed = 1.0
+        if c.get("air"):
+            a = edits.air(char, a, label + ".air", [((x - c["at"]) * char.fps * speed, (y - c["at"]) * char.fps * speed, h) for x, y, h in c["air"]])
         a = only(char, a, c["parts"]) if c.get("parts") else a
         whole = set(PARTS)  # one that a later clip takes over stays until that one is there: fading, it would let the poses through
         over = any(d["at"] + 0.3 <= until + 1e-6 and d.get("until", sec) >= until and "influence" not in d and set(d.get("parts") or whole) >= set(c.get("parts") or whole)
@@ -710,7 +746,8 @@ def build(char, spec, name, clips=None):
         if "tremble" in l:
             char.layer(tremble(char, sec, l), 0, "COMBINE")
     char.solo()
-    char.clear = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("clear")]
+    char.clear = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("clear", c.get("filmed"))]
+    char.filmed = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("filmed")]
     if spec.get("clear"):
         char.clear = [(0.0, sec)]
     char.lent = {s: [] for s, _ in SIDES}

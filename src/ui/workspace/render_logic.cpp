@@ -283,6 +283,9 @@ std::vector<JobRow> jobRows(const std::vector<session::JobEntry>& jobs, std::siz
 // ---- outputs ----
 
 OutputStanding standingOf(const ResultCard& card) {
+    if (!card.currentKnown) {
+        return OutputStanding::Unknown;
+    }
     if (card.tier.empty() && card.history.empty() && !card.current) {
         return OutputStanding::Unknown; // no provenance was recorded: it is not "older", it is unknown
     }

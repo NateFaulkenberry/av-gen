@@ -4,10 +4,12 @@
 // Everything here runs in a temporary lock directory, never against the real ${TMPDIR}/avgen-gpu.lock: the CPU suite
 // sets TMPDIR per process (support/per_process_tmpdir.cpp) and every lock below names its own folder besides.
 
+#include "ai/profile_answer.hpp"
 #include "ai/transaction.hpp"
 #include "api/engine_host.hpp"
 #include "api/gpu_lock.hpp"
 #include "api/jobs.hpp"
+#include "api/mcp_shaper.hpp"
 #include "api/renderers.hpp"
 #include "api/session.hpp"
 #include "api/trace_coverage.hpp"
@@ -154,6 +156,7 @@ struct FakeStats {
     std::atomic<int> createdOnHost{0};
     std::atomic<int> createdElsewhere{0};
     std::atomic<int> createSleepMs{0};
+    std::string createSays; // what create says it is doing, before it sleeps
     std::string createWarning;
     // ADR-2341: a renderer "hybrid" frame traces (progress().tracing) until the test clears this.
     std::atomic<bool> traceHold{false};
@@ -163,6 +166,8 @@ struct FakeStats {
     float supersample = 0.0f; // what outcome() reports; 0: nothing
     std::vector<std::string> drawnPlain; // ADR-3345: what a hybrid outcome() names
     std::vector<double> brightness; // ADR-3206: what outcome() reports, cut to the frames rendered
+    std::vector<float> oneFrame;    // ADR-3209: the same
+    json rehearsal = nullptr;       // ADR-3360: what a rehearsal job answers with
 };
 
 class FakeJob final : public api::GpuRenderJob {
@@ -246,6 +251,7 @@ public:
     }
     api::GpuJobOutcome outcome() const override {
         api::GpuJobOutcome o;
+        o.rehearsal = stats_.rehearsal;
         o.cancelled = cancelled_;
         o.frameHashes = hashes_;
         std::uint64_t seq = 14695981039346656037ull;
@@ -254,6 +260,8 @@ public:
         }
         o.sequenceHash = seq;
         o.framesWritten = done_;
+        o.pictureChange.oneFrame.assign(stats_.oneFrame.begin(), stats_.oneFrame.begin() + static_cast<std::ptrdiff_t>(
+            std::min<std::size_t>(stats_.oneFrame.size(), done_ > 0 ? done_ - 1 : 0)));
         o.frameBrightness.assign(stats_.brightness.begin(),
                                  stats_.brightness.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(stats_.brightness.size(), done_)));
         if (stats_.refuseAtEnd) {
@@ -305,6 +313,11 @@ public:
     Result<std::unique_ptr<api::GpuRenderJob>> create(const api::RenderRequest& q) override {
         ++stats_.created;
         (std::this_thread::get_id() == stats_.hostThread ? stats_.createdOnHost : stats_.createdElsewhere)++;
+        if (!stats_.createSays.empty() && q.note != nullptr) {
+            const std::lock_guard lock(q.note->mutex);
+            q.note->text = stats_.createSays;
+            q.note->progress = 0.3;
+        }
         if (stats_.createSleepMs > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(stats_.createSleepMs.load()));
         }
@@ -974,6 +987,7 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
           "[api][jobs][light-steps]") {
     Rig rig("light");
     rig.stats.brightness = {50, 51, 71, 71};
+    rig.stats.oneFrame = {0.0f, 30.0f, 0.0f};
     const std::string id = rig.start(json{{"range", "2:2.5"}, {"fps", 8}, {"width", 64}, {"height", 32},
                                           {"output", "png"}, {"path", "renders/seq"}});
     const auto answer = rig.call("job.wait", json{{"id", id}, {"timeoutMs", 20000}});
@@ -986,12 +1000,17 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
     const json listed = rig.call("output.list").result.at("outputs");
     REQUIRE(listed.size() == 1);
     CHECK(listed[0].at("lightSteps") == steps);
+    // ADR-3209: the same for how much of the picture changes, on the song's clock too.
+    CHECK(answer.result.at("result").at("pictureChange").at("oneFrame").at("largest")[0] == json{{"time", 2.25}, {"share", 30.0}});
+    CHECK(answer.summary.find("one frame changes at most 30.0% of the picture (at 2.25 s)") != std::string::npos);
+    CHECK(listed[0].at("pictureChange") == answer.result.at("result").at("pictureChange"));
 
     const std::string one = rig.start(json{{"range", "2:2.1"}, {"fps", 8}, {"output", "png"}, {"path", "renders/one"}});
     const auto single = rig.call("job.wait", json{{"id", one}, {"timeoutMs", 20000}});
     CHECK(single.result.at("result").at("frames") == 1);
     CHECK(single.result.at("result").at("lightSteps").is_null());
     CHECK(single.summary.find("light steps") == std::string::npos);
+    CHECK(single.summary.find("one frame changes") == std::string::npos);
 }
 
 TEST_CASE("engine host jobs: output outside the write roots is refused before any GPU work", "[api][jobs]") {
@@ -1632,6 +1651,141 @@ TEST_CASE("show: the profiler starts no child process while a show runs", "[api]
     (*session)->close();
 }
 
+namespace {
+
+// A finished profile with a record as long as a real scene's.
+class FinishedProfile final : public ai::DeferredResult {
+public:
+    FinishedProfile(json record, json* settled) : record_(std::move(record)), settled_(settled) {}
+    [[nodiscard]] bool done() const override { return true; }
+    [[nodiscard]] std::string phase() const override { return "profiling"; }
+    [[nodiscard]] Result<json> take() override { return record_; }
+    void cancel() override {}
+    void settle(app::Engine&, const json& value) override { *settled_ = value; }
+
+private:
+    json record_;
+    json* settled_;
+};
+
+json longProfile() {
+    json gpu = json::array();
+    json candidates = json::array();
+    json entities = json::array();
+    for (int c = 0; c < 12; ++c) {
+        json labels = json::array();
+        for (int l = 0; l < 6; ++l) {
+            labels.push_back({{"label", fmt::format("pass{}_{}", c, l)}, {"medianMs", 0.1 * c + 0.01 * l}});
+        }
+        gpu.push_back({{"category", fmt::format("category{}", c)}, {"medianMs", 1.0 * c}, {"labels", labels}});
+        candidates.push_back({{"id", c}, {"title", std::string(200, 't')}, {"suggestion", std::string(400, 's')},
+                              {"lever", fmt::format("lever{}", c)}, {"estimatedSavingMs", {{"low", 0.1}, {"high", 0.2}}},
+                              {"risk", "low"}, {"verified", false}});
+    }
+    for (int e = 0; e < 200; ++e) {
+        entities.push_back({{"name", fmt::format("entity{}", e)}, {"distance", 10.0}, {"importance", "normal"}});
+    }
+    return json{{"schema", "avgen.liveprofile/1"},
+                {"status", "below target"},
+                {"headroom", false},
+                {"summary", "below target (12 candidate(s))"},
+                {"conditions", {{"mode", "headless"}, {"targetFps", 60.0}, {"budgetMs", 16.67},
+                                {"output", {{"width", 1920}, {"height", 1080}}}}},
+                {"frame", {{"basis", "max(GPU span, CPU work)"},
+                           {"frameMs", {{"mean", 22.5}, {"p50", 22.0}, {"p95", 30.0}, {"max", 48.0}}},
+                           {"budget", {{"frames", 300}, {"overBudget", 290}, {"percentUnder", 3.3}}}}},
+                {"criticalPath", {{"verdict", "GPU"}, {"explanation", "the GPU is the longest stage"}}},
+                {"worstFrames", json::array({{{"atSeconds", 1.5}, {"frameMs", 48.0}}})},
+                {"gpu", gpu},
+                {"candidates", candidates},
+                {"entities", entities},
+                {"optimization", {{"reached", true}, {"chosen", {"lever1"}}, {"lowRisk", {"lever2"}}}}};
+}
+
+} // namespace
+
+// The record of a big scene, past what one reply carries, with the parts an agent decides from.
+TEST_CASE("The profiler's answer says where the time goes and whether Studio shared the GPU", "[api][jobs][profile]") {
+    json record = longProfile();
+    record["frame"]["gpuMs"] = {{"mean", 24.0}, {"p50", 21.6}, {"p95", 41.0}, {"max", 60.0}};
+    record["frame"]["budget"]["budgetMs"] = 33.3;
+    record["contended"] = "Studio was drawing at the same time, so slow frames may come from sharing the GPU.";
+    json cpu = json::array();
+    for (int c = 0; c < 40; ++c) {
+        cpu.push_back({{"name", fmt::format("stage{}", c)}, {"medianMs", c == 7 ? json(nullptr) : json(0.1 * c)},
+                       {"basis", "measured"}, {"covers", std::string(300, 'c')}});
+    }
+    record["cpu"] = cpu;
+    for (int c = 12; c < 60; ++c) {
+        record["gpu"].push_back({{"category", fmt::format("category{}", c)}, {"medianMs", 0.001}});
+    }
+    record["resources"] = {{"filler", std::string(40000, 'r')}};
+    REQUIRE(record.dump().size() > 50000);
+
+    const json out = ai::summariseProfile(record);
+    INFO(out.dump(1));
+    CHECK(out.dump().size() < api::kMcpAnswerBudgetChars / 2);
+    CHECK(out.at("status") == "below target");
+    CHECK(out.at("conditions").at("targetFps") == 60.0);
+    CHECK(out.at("conditions").at("budgetMs") == 16.67);
+    CHECK(out.at("gpuMs").at("median") == 21.6);
+    CHECK(out.at("gpuMs").at("p95") == 41.0);
+    CHECK(out.at("percentUnderBudget") == 3.3);
+    CHECK(out.at("slowFrames").at("count") == 290);
+    CHECK(out.at("slowFrames").at("of") == 300);
+    CHECK(out.at("note") == "Studio was drawing at the same time, so slow frames may come from sharing the GPU.");
+    REQUIRE(out.at("gpuByCategory").size() <= 12);
+    CHECK(out.at("gpuByCategory").at(0) == json{{"category", "category11"}, {"ms", 11.0}});
+    REQUIRE(out.at("cpuByStage").size() == 6);
+    CHECK(out.at("cpuByStage").at(0) == json{{"stage", "stage39"}, {"ms", 0.1 * 39}});
+    CHECK(out.at("candidates").size() > 0);
+}
+
+TEST_CASE("The profiler's answer is short enough to be read, and the whole record is in a file",
+          "[api][jobs][profile]") {
+    Rig rig("short_profile");
+    const json full = longProfile();
+    REQUIRE(full.dump().size() > api::kMcpAnswerBudgetChars);
+    json settled;
+    rig.host->local().setProfileHook([&](app::Engine&, const ai::ProfileRequest&)
+                                         -> Result<std::shared_ptr<ai::DeferredResult>> {
+        return std::make_shared<FinishedProfile>(full, &settled);
+    });
+    api::SessionOptions so;
+    so.client = api::ClientInfo{api::ClientKind::Test, "profile", "1"};
+    so.permissions.subprocess = true;
+    so.permissions.readRoots = {rig.root};
+    so.permissions.writeRoots = {rig.root};
+    auto session = api::Session::create(std::move(so), *rig.host);
+    REQUIRE(session.has_value());
+    REQUIRE((*session)->call("project.create", json{{"path", "prof/prof.json"}, {"scene", "empty"}}).success);
+    for (const char* tool : {"performance.profile_scene", "performance.optimize_scene"}) {
+        api::CallArtifacts artifacts;
+        const api::CallResult r = (*session)->call(tool, json::object(), {}, &artifacts);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+        REQUIRE(artifacts.deferredResult);
+        const Result<json> answer = artifacts.deferredResult->take();
+        REQUIRE(answer.has_value());
+        INFO(answer->dump(1).substr(0, 4000));
+        CHECK(answer->dump().size() < 8000);
+        CHECK(answer->at("status") == "below target");
+        CHECK(answer->at("verdict") == "GPU");
+        CHECK(answer->at("frameMs").at("average") == 22.5);
+        CHECK(answer->at("frameMs").at("worst") == 48.0);
+        CHECK(answer->at("passes").at(0).at("pass") == "pass11_5");
+        CHECK(answer->at("optimization").at("chosen") == json::array({"lever1"}));
+        const fs::path record = answer->at("record").get<std::string>();
+        REQUIRE(fs::is_regular_file(record));
+        std::ifstream in(record);
+        CHECK(json::parse(in) == full);
+        // What the answer means for the project is still decided from the whole record.
+        artifacts.deferredResult->settle(rig.host->engine(), *answer);
+        CHECK(settled == full);
+    }
+    (*session)->close();
+}
+
 TEST_CASE("engine host over a borrowed engine leaves its clock and live control alone", "[api][jobs][adr2165]") {
     app::Engine engine(app::EngineMode::Offline);
     const app::TimePolicy before = engine.timePolicy();
@@ -1667,6 +1821,77 @@ TEST_CASE("job ids are unique beyond the session and the process; another sessio
     CHECK(other.error->code == ai::ToolErrorCode::NotFound);
     CHECK(other.error->recovery.find("output.list") != std::string::npos);
     (*second)->close();
+}
+
+TEST_CASE("output.list reads the manifests on the caller's thread, and a show's frames never pay for the scene's hash",
+          "[api][jobs][adr3362]") {
+    Rig rig("list_offhost");
+    const std::string first = rig.start(json{{"range", "0:0.2"}, {"fps", 8}, {"output", "png"}, {"path", "renders/a"}});
+    REQUIRE(rig.wait(first).at("state") == "succeeded");
+    // Many large manifests, as a project worked on for weeks has.
+    json m = json::parse(std::ifstream(rig.root / "proj" / "renders" / "a" / "avgen-render.json"));
+    for (int i = 0; i < 3000; ++i) {
+        m["padding"].push_back(fmt::format("frame {} of a long film, with the hash of its picture", i));
+    }
+    for (int i = 0; i < 300; ++i) {
+        const fs::path dir = rig.root / "proj" / "renders" / fmt::format("many{}", i);
+        fs::create_directories(dir);
+        std::ofstream(dir / "avgen-render.json") << m.dump();
+    }
+    struct Timed {
+        api::CallResult result;
+        double wholeMs = 0.0;
+        double hostMs = 0.0; // what the host thread spent running this call's bodies
+    };
+    const auto ms = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
+    // The call as Studio's panels and an agent make it: from another thread, while the host thread pumps.
+    const auto list = [&] {
+        Timed t;
+        std::atomic<bool> done{false};
+        const auto start = std::chrono::steady_clock::now();
+        std::thread caller([&] {
+            t.result = rig.session->call("output.list", json{{"limit", 1000}});
+            t.wholeMs = ms(start, std::chrono::steady_clock::now());
+            done = true;
+        });
+        while (!done) {
+            const auto before = std::chrono::steady_clock::now();
+            if (rig.host->queue().pump() > 0) {
+                t.hostMs += ms(before, std::chrono::steady_clock::now());
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        caller.join();
+        return t;
+    };
+    const Timed quiet = list();
+    INFO("whole " << quiet.wholeMs << " ms, host thread " << quiet.hostMs << " ms");
+    REQUIRE(quiet.result.success);
+    REQUIRE(quiet.result.result.at("outputs").size() == 301);
+    CHECK(quiet.result.result.at("outputs")[0].at("current") == true);
+    CHECK(quiet.hostMs < 0.25 * quiet.wholeMs);
+
+    // A show with nothing edited: the answer worked out before it still holds.
+    rig.host->local().setPerformanceMode(true);
+    const Timed show = list();
+    REQUIRE(show.result.success);
+    CHECK(show.result.result.at("outputs")[0].at("current") == true);
+    // A value moved during the show: whether a render is current is not worked out until the show ends.
+    REQUIRE(rig.call("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 0.5}}).success);
+    const Timed moved = list();
+    REQUIRE(moved.result.success);
+    CHECK(moved.result.result.at("outputs")[0].at("current").is_null());
+    rig.host->local().setPerformanceMode(false);
+    // The show is over: worked out again. That value is not in the scene's document; the background is.
+    CHECK(list().result.result.at("outputs")[0].at("current") == true);
+    REQUIRE(rig.call("document.patch", json{{"document", "scene"},
+                                            {"patch", json::array({{{"op", "replace"},
+                                                                    {"path", "/environment/background"},
+                                                                    {"value", {1.0, 0.0, 0.0}}}})}})
+                .success);
+    CHECK(list().result.result.at("outputs")[0].at("current") == false);
+    // One caller on the host thread itself (a one-shot client) gets the same answer.
+    CHECK(rig.call("output.list", json{{"limit", 1000}}).result.at("outputs").size() == 301);
 }
 
 TEST_CASE("a render says what it rendered: revisions, document hashes, the transaction and its fate",
@@ -2277,4 +2502,168 @@ TEST_CASE("engine host jobs: with prepareOnWorker the snapshot loads off the hos
     CHECK(inline_.wait(here).at("state") == "succeeded");
     CHECK(inline_.stats.createdOnHost == 1);
     CHECK(inline_.stats.createdElsewhere == 0);
+}
+
+TEST_CASE("the whole-piece contact scan does not wait for the machine's GPU lock", "[api][jobs][gpulock][contact]") {
+    Rig rig("contact_scan_no_lock");
+    Child holder; // another process holds the lock for the whole test
+    scriptStyleLock(rig.lockDir, holder.pid, "another-agent");
+    // A render is asked for first and waits for that lock: the scan must not queue behind it.
+    const std::string render =
+        rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"width", 64}, {"height", 32}, {"output", "png"}, {"path", "renders/waits"}});
+    for (int i = 0; i < 20; ++i) {
+        rig.session->pump();
+    }
+    const auto began = std::chrono::steady_clock::now();
+    api::CallResult asked = rig.call("contact.summary", json{{"end", 2.0}});
+    INFO(asked.toWire().dump());
+    REQUIRE(asked.success);
+    if (asked.result.value("state", std::string{}) == "scanning") {
+        const api::CallResult done = rig.call("job.wait", json{{"id", asked.result.at("job")}, {"timeoutMs", 20000}});
+        INFO(done.toWire().dump());
+        REQUIRE(done.success);
+        CHECK(done.result.value("state", std::string{}) == "succeeded");
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    INFO("the scan answered after " << seconds << " s with the lock held elsewhere");
+    CHECK(seconds < 15.0);
+    CHECK(rig.call("contact.summary", json{{"end", 2.0}}).success);
+    (void)rig.call("job.cancel", json{{"id", render}});
+    holder.kill();
+}
+
+TEST_CASE("rehearsal.run: one at a time, and a show stops it and frees its copy (ADR-3360)", "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_show", true, [](api::EngineHostOptions& o) { o.prepareOnWorker = true; });
+    ShowSwitch show;
+    show.install(*rig.host);
+    rig.stats.createSleepMs = 400; // the load, still running when the show starts
+    const api::CallResult first = rig.call("rehearsal.run", json{{"sweep", true}});
+    INFO(first.toWire().dump());
+    REQUIRE(first.success);
+    REQUIRE(first.job.has_value());
+    const api::CallResult second = rig.call("rehearsal.run", json{{"sweep", true}});
+    CHECK_FALSE(second.success);
+    CHECK(second.toWire().dump().find("already running") != std::string::npos);
+    (void)rig.host->stepJobs();
+    show.on = true;
+    const auto began = std::chrono::steady_clock::now();
+    (void)rig.host->stepJobs();
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::milliseconds(200)); // not waited for
+    const json record = recordOf(rig, *first.job);
+    CHECK(record.value("state", "") == "cancelled");
+    // Still loading, so its copy still exists.
+    show.on = false;
+    CHECK_FALSE(rig.call("rehearsal.run", json{{"sweep", true}}).success);
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    REQUIRE(rig.stats.last.stop != nullptr);
+    CHECK(rig.stats.last.stop->load()); // the load under way was told
+    (void)rig.host->stepJobs(); // the retired load is dropped
+    rig.stats.last = {};
+    const api::CallResult third = rig.call("rehearsal.run", json{{"sweep", true}});
+    INFO(third.toWire().dump());
+    CHECK(third.success);
+}
+
+TEST_CASE("rehearsal.run takes the ordinary playing with no notes, and a time budget (ADR-3360)",
+          "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_ordinary");
+    rig.stats.last = {};
+    const api::CallResult r = rig.call("rehearsal.run", json{{"phrase", "ordinary"}, {"maxSeconds", 120}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+    REQUIRE(rig.stats.last.rehearsal != nullptr);
+    CHECK(rig.stats.last.rehearsal->value("phrase", "") == "ordinary");
+    CHECK(rig.stats.last.rehearsal->value("maxSeconds", 0) == 120);
+}
+
+TEST_CASE("a job being prepared shows what it says it is doing (ADR-3360)", "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_said", true, [](api::EngineHostOptions& o) { o.prepareOnWorker = true; });
+    rig.stats.createSleepMs = 600;
+    rig.stats.createSays = "playing: 3 of 24 notes";
+    const api::CallResult r = rig.call("rehearsal.run", json{{"sweep", true}});
+    REQUIRE(r.success);
+    (void)rig.host->stepJobs();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    (void)rig.host->stepJobs();
+    const json record = recordOf(rig, *r.job);
+    INFO(record.dump());
+    CHECK(record.value("phase", "") == "playing: 3 of 24 notes");
+    CHECK(record.value("progress", 0.0) > 0.2);
+    REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+}
+
+TEST_CASE("rehearsal.run takes a sound file from the project's folder only (ADR-3360)", "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_sound");
+    const auto file = [&](const std::string& at) {
+        fs::create_directories((rig.root / at).parent_path());
+        std::ofstream(rig.root / at) << "x";
+    };
+    file("proj/inside.wav");
+    file("outside.wav"); // readable by the session, and not the project's
+    file("proj/takes/one/audio.wav");
+    const auto with = [&](const std::string& name) {
+        rig.stats.last = {};
+        const api::CallResult r = rig.call("rehearsal.run", json{{"sweep", true}, {"sound", {{"file", name}}}});
+        if (r.success && r.job) {
+            REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+        }
+        return r;
+    };
+    const api::CallResult inside = with("inside.wav");
+    INFO(inside.toWire().dump());
+    CHECK(inside.success);
+    REQUIRE(rig.stats.last.rehearsal != nullptr);
+    CHECK(fs::path(rig.stats.last.rehearsal->at("sound").at("file").get<std::string>()) ==
+          fs::weakly_canonical(rig.root / "proj" / "inside.wav"));
+    CHECK_FALSE(with("../outside.wav").success);
+    CHECK_FALSE(with((rig.root / "outside.wav").string()).success);
+    CHECK_FALSE(with("takes/one/audio.wav").success);
+}
+
+TEST_CASE("project.changes says a live project's keys are not rehearsed until they are (ADR-3360)",
+          "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_owed");
+    const auto ok = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = rig.call(tool, args);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+        return r.result;
+    };
+    const auto owed = [&] {
+        const json r = ok("project.changes", json::object());
+        return r.value("liveRehearsal", std::string{});
+    };
+    ok("project.set_live_mode", {{"live", true}});
+    CHECK(owed().empty()); // no key is mapped: there is nothing to play
+    ok("signal.create_source",
+       {{"kind", "macro"}, {"name", "k"}, {"settings", {{"knobs", json::array({{{"name", "a"}, {"default", 0.0}}})}}}});
+    ok("midi.add_mapping", {{"kind", "note"}, {"number", 60}, {"parameter", "macros/a"}});
+    CHECK(owed().find("not been rehearsed") != std::string::npos);
+    const auto rehearse = [&](int dead) {
+        rig.stats.last = {}; // the fake keeps a request, and with it the job's token
+        rig.stats.rehearsal = {{"keys", {{"dead", {{"count", dead}}}, {"weak", {{"count", 0}}}}}};
+        const api::CallResult r = rig.call("rehearsal.run", json{{"sweep", true}});
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
+        REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+    };
+    rehearse(1);
+    CHECK(owed().find("1 dead") != std::string::npos);
+    rehearse(0);
+    CHECK(owed().empty());
+    const std::string txn = ok("transaction.begin", {{"label", "one more key"}}).value("id", "");
+    api::CallOptions within;
+    within.transaction = txn;
+    const auto inTxn = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = rig.session->call(tool, args, within);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+        return r.result;
+    };
+    inTxn("midi.add_mapping", {{"kind", "note"}, {"number", 61}, {"parameter", "macros/a"}});
+    CHECK(inTxn("project.changes", json::object()).value("liveRehearsal", "").find("not been rehearsed") !=
+          std::string::npos);
+    inTxn("transaction.rollback", json{{"id", txn}});
+    CHECK(owed().empty()); // undone: the rehearsal is of this scene again
 }

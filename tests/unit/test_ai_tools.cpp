@@ -224,6 +224,25 @@ TEST_CASE("Inspection tools read the real engine", "[ai][tools]") {
         REQUIRE(result.success);
         CHECK(result.value.at("drawCalls").get<int>() == 42);
         CHECK(result.value.at("gpuPasses").at(0).at("label") == "shadow");
+        CHECK(result.value.at("pictures").is_null()); // nothing was timed on the display, and it says so
+        CHECK(result.value.contains("picturesNote"));
+    }
+    SECTION("performance.get_stats says how evenly the pictures were shown") { // ADR-3364
+        f.ctx.setPerformanceSource([] {
+            ai::PerformanceSnapshot s;
+            s.available = true;
+            s.fps = 30.0;
+            s.pictures = {true, "projection", 33.3, {300, 40, 38, 2, 83.4, 10.0}, {3000, 400, 380, 9, 254.0, 100.0}, {}, 0};
+            return s;
+        });
+        const auto result = f.call("performance.get_stats");
+        REQUIRE(result.success);
+        const json& pictures = result.value.at("pictures");
+        CHECK(pictures.at("window") == "projection");
+        CHECK(pictures.at("last10Seconds").at("evenPercent") == 74.0);
+        CHECK(pictures.at("total").at("heldTooLong") == 400);
+        CHECK(pictures.at("total").at("heldTooShort") == 380);
+        CHECK(pictures.at("total").at("missed") == 9);
     }
 }
 
@@ -1681,4 +1700,52 @@ TEST_CASE("Deleting or re-parenting a node through the assistant re-binds the ro
         CHECK(routeTarget() == nullptr);
         frame();
     }
+}
+
+TEST_CASE("A value sent as text is taken when it is exactly one value", "[ai][tools][textvalue]") {
+    Fixture f;
+    auto* scale = f.engine.params().find("orb/scale");
+    auto* colour = f.engine.params().find("orb/baseColor");
+    REQUIRE(scale != nullptr);
+    REQUIRE(colour != nullptr);
+
+    SECTION("a number, true or false, and a list of numbers") {
+        const auto number = f.call("parameter.set", json{{"path", "orb/scale"}, {"value", "2.5"}});
+        REQUIRE(number.success);
+        CHECK_THAT(static_cast<double>(scale->baseComponent(0)), WithinAbs(2.5, 1e-5));
+        REQUIRE(f.call("parameter.set", json{{"path", "orb/scale"}, {"value", "true"}}).success);
+        CHECK_THAT(static_cast<double>(scale->baseComponent(0)), WithinAbs(1.0, 1e-5));
+        REQUIRE(f.call("parameter.set", json{{"path", "orb/baseColor"}, {"value", "[0.1, 0.2, 0.3]"}}).success);
+        CHECK_THAT(static_cast<double>(colour->baseComponent(2)), WithinAbs(0.3, 1e-5));
+        REQUIRE(f.call("environment.set", json{{"values", {{"orb/scale", "3"}}}}).success);
+        CHECK_THAT(static_cast<double>(scale->baseComponent(0)), WithinAbs(3.0, 1e-5));
+    }
+    SECTION("anything else is refused, and the answer shows it beside a value that would work") {
+        const float before = scale->baseComponent(0);
+        for (const char* bad : {"", "fast", "1abc", "1 2", "nan", "inf", "-inf", "1e999", "1e40", "0x10", "+1", "null",
+                                "\"1\"", "[1, \"2\", 3]", "[true, 1, 2]", "[1e999]", "{\"v\": 1}"}) {
+            INFO(bad);
+            const auto result = f.call("parameter.set", json{{"path", "orb/scale"}, {"value", bad}});
+            REQUIRE_FALSE(result.success);
+            CHECK(result.error->message.find(json(bad).dump()) != std::string::npos);
+            CHECK(result.error->message.find("for example 0.5") != std::string::npos);
+        }
+        CHECK(scale->baseComponent(0) == before);
+        const auto wide = f.call("parameter.set", json{{"path", "orb/baseColor"}, {"value", "red"}});
+        REQUIRE_FALSE(wide.success);
+        CHECK(wide.error->message.find("[0.5, 0.5, 0.5]") != std::string::npos);
+    }
+}
+
+TEST_CASE("parameter.set says which call sets many values at once", "[ai][tools][textvalue]") {
+    ai::ToolRegistry registry;
+    ai::registerEngineTools(registry);
+    bool found = false;
+    for (const ai::Tool* tool : registry.all()) {
+        if (tool->definition.name == "parameter.set") {
+            found = true;
+            CHECK(tool->definition.description.find("environment.set") != std::string::npos);
+        }
+    }
+    CHECK(found);
 }

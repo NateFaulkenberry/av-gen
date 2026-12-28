@@ -36,8 +36,17 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   read: never open it, and never put a path outside this project in a node, a material or a patch. If a path is refused,
   the person can add its folder in Settings > Claude > Readable folders; say which folder, and do not look for a way
   round it.
+- **Size things from the camera before you model them.** At distance `d`, a camera with vertical field of view `v`
+  sees a height of `2 * d * tan(v / 2)` (width: that times the aspect). Check the subject's size, the lens and the
+  distance agree. Then work out how many pixels a part covers in the real frame before choosing how thick a hair or a
+  tendril is and how many triangles it gets.
+- **Block out a family first.** Before modelling one, place the full planned count of stand-ins, capture from the real
+  camera and look at it full size. Detail that reads in a close-up can turn to speckle at distance, and fewer, larger
+  shapes fix both the look and the speed. Check the composition at this stage too: even spokes, regular spacing and an
+  empty side are cheap to change now.
 - **Move things.** `scene.set_node_transform`, `scene.set_parent`, `scene.set_node_visible`, `scene.delete_node`.
-- **Set values.** `parameter.set` writes a base value (a number, or an array with one entry per component). If a route or
+- **Set values.** `parameter.set` writes a base value (a number, or an array with one entry per component); to set
+  several, make one `environment.set {values: {path: value}}` call, which takes any parameter path. If a route or
   a timeline track overwrites it every frame, the result says so.
 - **Make it react.** `modulation.create` connects a signal to a parameter: `source` (from `signal.list`), `target` (a
   path from `parameter.search`), `amount` (-8 to 8; negative inverts), `op` (add, multiply, replace, min, max) and an
@@ -168,7 +177,8 @@ with `auto: true` puts them under folded "Parameters" and "Routes" groups, by th
 A value that already has a parameter is a `parameter.set` or `environment.set`, not a patch. A patch is for structure:
 adding a light, clouds, a node, volumetric light. Before you patch a block you have not written in this conversation:
 
-1. `document.get {document: scene}` for what is there.
+1. `document.read {pointers: ["/lights", "/environment"]}` for what is there now (several pointers in one call;
+   go deeper with a longer pointer). `document.get {document: scene}` is the whole document.
 2. `document.schema {pointer: ...}` for the keys that block takes: their types, ranges, defaults, which are required, and a
    minimal example the engine accepts. `""` is the top level, and its example is a basic test scene. Start from the
    example rather than from memory.
@@ -183,6 +193,11 @@ The keys a model often gets wrong:
 - Volumetric light is `/environment/volumetricLight` (`{"enabled": true}`), lighting the environment's air: raise
   `environment.volumeDensity` from 0 (about 0.004) or there is nothing to light. Each light's `volumetric` (a number)
   scales how much it scatters. There is no top-level `volumetric` key.
+- Speckle or grain over the sky or dark air with haze on is too few samples along the view: `scene/volumeSteps` spread
+  over `scene/volumeMaxDistance`, hidden by random shifting (`scene/volumeJitter`, 0 to 1, default 1). Use more steps with
+  less jitter (in a scene at 6 steps and full jitter, 12 steps and 0.5 removed it for about 0.8 ms a frame; 6 and 0.3
+  nearly did for free, but look for bands). Judge it on the sky in a full-size capture at the moment the light is
+  brightest, not only at rest.
 
 Trees in the wind (the scene's `wind` must be on: `environment.set` or `parameter.set scene/wind/enabled`):
 
@@ -198,6 +213,17 @@ A refused patch changes nothing and says how to fix it. Read the finding in `err
 key you meant), `elsewhere` (where that key is read instead), `validKeys`, and `shape` and `example` (a value the engine
 accepts, with the pointer to put it at). Apply that in the next patch; do not try variations of your guess. Check a
 finished document with `document.validate`, or `project.validate` for the project.
+
+## A character that sets off
+
+`gait.firstStep: true` on an entity keeps its feet from sliding when it begins to walk from standing: the planted foot stays
+where it is, and the other is lifted and put down. Characters you add have it; older ones do not until you set it. Leave it
+off for something that should glide or that has not two legs. A crowd cannot have it, and a character that stops still ends
+its walk as its clip does.
+
+A character with it needs a moment to gain its speed (`gait.accel`, metres per second each second). A `motionScript` makes up
+for that and still arrives when you wrote. When a walk is too short or too fast for that, the patch's answer lists the new
+time in `arrivals`: move the cut or the cue that waits for it, start the walk earlier, or make it longer.
 
 ## Ask what touched what
 
@@ -229,10 +255,16 @@ crowd and shot; do not key lights or particles to single steps by hand.
 
 - `contact.set_rule` adds one: `{"name": "footlights", "when": {"kind": "foot", "surface": "moss"}, "do": [{"glow":
   {"color": [0.2, 1, 0.8]}}, {"burst": {"look": "spores"}}]}`. `do` can hold `glow` (the ground lights up and fades),
-  `burst` (spores, dust, splash, sparks or petals), `ripple` (rings, where water is touched), `sound`, `signal`
-  and `pulse`.
+  `burst` (spores, dust, splash, sparks or petals), `ripple` (rings, where water is touched), `mark` (a print that stays),
+  `sound`, `signal` and `pulse`.
 - Look at `contact.summary` first: a rule can only answer surfaces and names that are there. If moss is called "ground",
   name it with `contact.set_surface`: `{"name": "moss", "match": {"node": "forest floor"}}`.
+- `mark` leaves a print in the ground until the piece ends, or for `seconds`. The rule's `surface` chooses where, so give snow,
+  sand and mud a rule each; a floor called "ground" needs `contact.set_surface` first. It never shows on water, characters or
+  plants. Snow: `{"depth": 0.06, "rim": 0.012}`. Wet sand: `{"depth": 0.018, "rim": 0.004, "wet": 0.8, "dries": 40}`. Mud:
+  `{"depth": 0.035, "rim": 0.012, "wet": 1, "dries": 240}`. Snow carried onto a floor: `{"depth": 0, "stain": 0.7, "color":
+  [0.8, 0.85, 0.92]}`. Grass trodden flat: `{"shape": "trail", "depth": 0, "flatten": 0.8}`. What lands leaves a round dent. A
+  crowd wears the ground by itself. Prints need a low light from the side to be seen; under a high or flat one they vanish.
 - A `signal` works wherever a beat does: `{"signal": {"name": "contact.landing"}}` can drive a route or start an effect.
   Do not let a character's own reactions listen to one. A `pulse` moves a parameter for a moment, and `{other}` in its path
   is what was touched: `{"pulse": {"parameter": "nodes/{other}/emissive", "amount": 2}}`. It cannot move things.
@@ -247,6 +279,26 @@ crowd and shot; do not key lights or particles to single steps by hand.
 - Start faint. A walker takes two steps a second, so glows overlap; a dark scene needs an intensity near 1, not 10. A crowd
   asks for hundreds: give it a glow with a short `fade` and keep bursts for the leads.
 - One frame does not show motion: capture several close together, over a few steps, and compare them in order.
+- A hand on a thing is a contact too, when the clip was made for it. `performance.actor` with `things` writes it; for any other
+  clip, add to the actor's clip cue (with `"adjust": "final"`): `"contacts": [{"from": 1.2, "to": 3, "joint": "hand.R", "point": [0, 0.08, 0],
+  "with": {"node": "mushroom"}}]`, in seconds of the clip, the point in the joint's own space. The hips on a seat or a back on a wall go
+  the same way. The nearest of the thing's surface counts; `"point"` and `"normal"` (out of it) in the node's space name one place.
+  Rules answer it: `{"name": "wakes", "when": {"kind": "hand", "with": "plant"}, "do": [{"pulse": {"parameter": "nodes/{other}/emissiveBoost",
+  "amount": 2}}, {"burst": {"look": "spores"}}]}`. It does not move the hand: when it did not touch, `contact.explain` with the
+  character and the `target` says how many centimetres were missing, and where. Move one of the two by that much.
+- To have the character pick a thing up, carry it and put it down, add `"carry": true` to that contact. From `from` to `to` the thing goes
+  with the joint, turned as it was when touched, and then it stays where the hand left it. It needs the touch: a hand that stopped
+  short takes nothing, and without the hand's `point` the wrist would have to touch. `performance.actor` with
+  `"carry": ["<node>"]` writes it from the pick-up and the put-down. The next clip or a loop ends the carrying, so walking with a thing is one performance from pick-up to put-down.
+  The clip does the acting: it bends down, closes the fingers and lowers the hand to the ground. To pass a
+  thing to another hand, give that hand a contact with `"carry": true` that begins where or before the first one ends. The thing is a
+  node of its own: not one copy of many, not driven by a signal or an entity. Its place in the file stays the one before it was
+  picked up, so move it there, and never key a carried thing by hand. Ask `contact.explain` with the character and the `target`: `carry` says why
+  it was not taken, when it was let go early, and how far above or inside the ground it was left. For a character that finds its
+  own way and holds something all the time, use the entity action `equip`.
+- Not supported, so say so instead of trying: a character that reaches or climbs by itself (make a performance that does), real
+  physics, and prints that change the ground's shape. Contact sounds are not heard in a live show, a glow does not light the
+  things near it, and a path-traced picture has no marks, glows, bursts or rings.
 
 ## Route audio to ideas, not to everything
 
@@ -278,21 +330,44 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    say what you would like and leave it to them.
 5. **Check the default routes.** A new project routes `audio.bass` to `root/scale`, which scales the whole scene with
    the bass. `modulation.list` shows it; remove it unless that is what the piece should do.
-6. **Check without a live input.** Read `modulation.list`: every route should be `live` (a headless session reports
-   `hazard`, "only while played live", which is expected). For each response route, set the target by hand to what the
-   signal at 0 and at its peak would make it (the base, and base plus `amount`) and `render.capture` both, to see that
-   the difference is visible and not too much. Put the values back. Say plainly that you have not heard it: only the
-   person, with sound and hardware, can judge the timing.
+6. **Rehearse it: play it, do not only look at its peak.** Read `modulation.list`: every route should be `live` (a
+   headless session reports `hazard`, "only while played live", which is expected). Then `rehearsal.run {sweep: true}`
+   presses every mapped key as an ordinary player does (velocity 64, 150 ms) in a private copy: fix every dead key and
+   weak key, neighbours that move the same targets, and second keys nothing answers. Read `neverMoved`, and look at the
+   two pictures it draws: the difference must be plain at a glance. Then `rehearsal.run {phrase: "ordinary"}`: each key
+   soft, hard and held, rolled chords, the sustain pedal and every knob and wheel. Fix keys that answer only a hard or
+   a held touch, and dead knobs, or say why they should be so. The keys play over a made-up loop, or over a sound file
+   of the project's with `sound: {file}`; `sound.movingWithoutKeys` says how many routes the sound and LFOs move on
+   their own. Routes from sound and the beat are not judged themselves. Read `motion`: fix each hard stop (ease into a
+   limit and settle, never arrive at full speed and freeze), and keep some idle motion so the scene does not hold still
+   after a phrase. Look at `clip.contactSheet`. Fix what `bright` shows washing out to white, `flashing` steps you
+   did not mean, and `hidden` keys (covered, off screen or lost in a glow). For the cost of the loudest moment, set
+   `loudest.values`, run `performance.profile_scene`, and set them back. It takes about a minute at most: read `partial`
+   (keys not tried) and `notDrawn` (pictures not made), and run again with `notes` for those keys or a higher
+   `maxSeconds` before saying it was rehearsed. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the
+   timing.
 
 ### Playing a scene from a keyboard
 
 - **One knob per key.** Make a macro knob for each key (`signal.create_source` kind `macro`, all the knobs in one
-  `settings.knobs` list, each with `default: 0` so a key at rest does nothing), then `midi.add_key_mappings {from, to, parameter: "macros/key_{note}"}` puts each note on its
-  own knob (a piano's 88 keys are notes 21 to 108). Each effect can then be tried with `parameter.set` on its knob and
-  captured, without a keyboard.
-- **Wire them in one call.** `modulation.create_many` takes the whole list of routes. Read `notLive` in the answer.
-- **Tap and hold on one key.** Give the knob two routes: a quick one (no smoothing, or a short `decayMs` for a tail) that
-  answers a tap, and one with a slow `chain.attackMs` (a second or more) to another target that only a held key reaches.
+  `settings.knobs` list, each with `default: 0` so a key at rest does nothing), then `midi.add_key_mappings {from, to,
+  parameter: "macros/key_{note}", curve: "logarithmic"}` puts each note on its own knob (a piano's 88 keys are notes 21
+  to 108). Each effect can then be tried with `parameter.set` on its knob and captured, without a keyboard.
+  `modulation.create_many` takes the whole list of routes in one call; read `notLive` in the answer.
+- **Lay the effects out for a hand.** A person plays a few neighbouring keys in one part of the keyboard. Any four or
+  five adjacent keys, anywhere, should do clearly different things (another object, place, colour or motion), while
+  each key always does its own. Spread each family of effects across the whole range; a family kept to the top octaves
+  is never seen by someone playing in the middle.
+- **An ordinary touch is already strong.** Velocity is passed straight through unless the mapping has a `curve`. With
+  `logarithmic`, velocity 50 gives 0.63, 80 gives 0.86 and 127 gives 1, so playing harder still adds something.
+- **Something at once, growth behind it.** Every key needs one route that shows within about 30 ms: `chain.attackMs` 0
+  (no smoothing on the mapping either), with `decayMs` of a few hundred so it can be seen. Add slower growth as a
+  second route on another target, with `attackMs` for what only a held key should reach.
+- **Every note, also while a key is held.** A route follows a level, so where keys share a knob or a target, a second
+  key at the same strength changes nothing and a softer one can turn it down. For a response to each hit, add
+  `midi.add_key_mappings {from, to, control: "hit_{note}", kind: "noteEvent", curve: "logarithmic"}` and route from
+  `control.hit_<note>` with a `decayMs`. A pulse rises to nearly its full level through an `attackMs`, however short
+  the note.
 - **Chords and length.** `notes.polyphony` (how many are down), `notes.held` (how long the longest has been down) and
   `notes.release` (a key let go, stronger the longer it was held) move only in a live project.
 - **All keys at once must still read.** Add what every key can push a shared setting by, and keep the worst case in

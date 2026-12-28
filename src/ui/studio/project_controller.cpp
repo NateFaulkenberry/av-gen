@@ -74,11 +74,26 @@ public:
     void issue(const ToolCall& c, std::function<void(CallOutcome)> done) {
         std::weak_ptr<bool> alive = owner_->alive_;
         session::CallSpec spec;
-        spec.onDone = [alive, done = std::move(done)](const api::CallResult& r) {
-            if (alive.lock()) {
-                done(outcomeOf(r));
+        spec.onDone = [this, alive, done = std::move(done), tool = c.tool](const api::CallResult& r) {
+            if (!alive.lock()) {
+                return;
             }
+            CallOutcome outcome = outcomeOf(r);
+            ProjectHooks& hooks = owner_->hooks_;
+            if (tool == tool::project_save && r.success && r.result.is_object() && r.result.value("pending", false) &&
+                hooks.saveInFlight) {
+                if (auto ticket = hooks.saveInFlight()) {
+                    owner_->writing_.ticket = std::move(ticket);
+                    owner_->writing_.done = done;
+                    owner_->writing_.outcome = std::move(outcome);
+                    return;
+                }
+            }
+            done(std::move(outcome));
         };
+        if (c.tool == tool::project_save && owner_->hooks_.saveOffFrame) {
+            owner_->hooks_.saveOffFrame();
+        }
         (void)owner_->client_->call(c.tool, c.arguments, std::move(spec));
     }
 
@@ -146,10 +161,30 @@ void ProjectController::setManualOnly(bool on) {
     store_->prefs.manualOnly = on;
 }
 
+bool ProjectController::keepForAfterSave(std::function<void()> request) {
+    if (!saving()) {
+        return false;
+    }
+    writing_.then = std::move(request); // the newest request is the one the person means
+    return true;
+}
+
+void ProjectController::serviceWriting() {
+    if (!saving() || !writing_.ticket->finished) {
+        return;
+    }
+    Writing w = std::exchange(writing_, {});
+    const bool saved = w.ticket->error.empty();
+    w.done(saved ? std::move(w.outcome) : CallOutcome::failure("UNAVAILABLE", w.ticket->error));
+    if (saved && w.then) {
+        w.then();
+    }
+}
+
 SessionFacts ProjectController::sessionFacts() const {
     SessionFacts f;
     f.projectOpen = store_->session.projectOpen();
-    f.dirty = store_->session.dirty();
+    f.dirty = hooks_.dirtyNow ? f.projectOpen && hooks_.dirtyNow() : store_->session.dirty();
     f.projectName = stemOf(store_->session.project.file);
     f.hasAudio = projectState_.is_object() && projectState_.value("hasAudio", false);
     return f;
@@ -182,6 +217,9 @@ bool ProjectController::allow(const fs::path& folder, const char* what) {
 }
 
 bool ProjectController::newProject(NewProjectRequest request) {
+    if (keepForAfterSave([this, request] { (void)newProject(request); })) {
+        return true;
+    }
     if (runner_.busy() || !allow(request.location, "create the project")) {
         return false;
     }
@@ -204,6 +242,9 @@ fs::path ProjectController::suggestedLocation() const {
 }
 
 bool ProjectController::open(const fs::path& file, bool example) {
+    if (keepForAfterSave([this, file, example] { (void)open(file, example); })) {
+        return true;
+    }
     const bool isEx = example || isExample(file);
     // ADR-2666: a project the person opens (Open..., Recent, a file handed to Studio) may live anywhere, now that there
     // is no projects folder to read from (ADR-2660). Its folder is granted to the person's session, as New Project's
@@ -211,7 +252,18 @@ bool ProjectController::open(const fs::path& file, bool example) {
     if (!isEx && !runner_.busy() && !allowOpen(file)) {
         return false;
     }
-    return start(makeOpenFlow(OpenRequest{file, isEx}, sessionFacts()), "open");
+    const fs::path copy = hooks_.recoveryFor ? hooks_.recoveryFor(file) : fs::path();
+    if (!copy.empty() && !runner_.busy() && !allowOpen(copy)) {
+        return false;
+    }
+    return start(makeOpenFlow(OpenRequest{file, isEx, copy}, sessionFacts()), "open");
+}
+
+bool ProjectController::offerNeverSaved(const fs::path& copy) {
+    if (runner_.busy() || !allowOpen(copy)) {
+        return false;
+    }
+    return start(makeOpenFlow(OpenRequest{copy, false, copy}, sessionFacts()), "open");
 }
 
 bool ProjectController::allowOpen(const fs::path& file) {
@@ -247,9 +299,44 @@ bool ProjectController::openRecent(const fs::path& file) {
     return open(file);
 }
 
-bool ProjectController::close() { return start(makeCloseFlow(sessionFacts()), "close"); }
+bool ProjectController::close() {
+    if (keepForAfterSave([this] { (void)close(); })) {
+        return true;
+    }
+    return start(makeCloseFlow(sessionFacts()), "close");
+}
+
+void ProjectController::sayOnce(std::string text) {
+    store_->notify({.severity = Severity::Warning,
+                    .title = std::move(text),
+                    .source = "Project",
+                    .toast = true,
+                    .overShow = true},
+                   Clock::now());
+}
+
+void ProjectController::sayNotSaved() {
+    if (std::string text = notSavedText(appState(), running_); !text.empty()) {
+        sayOnce(std::move(text));
+    }
+}
+
+bool ProjectController::refuseSave() {
+    const AppState s = appState();
+    if (!s.showActive && !s.perform && !runner_.busy()) {
+        return false;
+    }
+    sayNotSaved();
+    return true;
+}
 
 bool ProjectController::save() {
+    if (keepForAfterSave([this] { (void)save(); })) {
+        return true;
+    }
+    if (refuseSave()) {
+        return false;
+    }
     SaveRequest r;
     r.example = isExample(store_->session.project.file);
     r.readOnly = store_->session.projectOpen() && !store_->session.project.writable;
@@ -258,17 +345,34 @@ bool ProjectController::save() {
 
 ProjectController::Autosave ProjectController::autosave() {
     const SessionSlice& s = store_->session;
-    if (!s.known || !s.projectOpen() || s.project.file.empty() || !s.project.writable || isExample(s.project.file)) {
+    if (!s.known || !s.projectOpen() || s.project.file.empty()) {
         return Autosave::Never;
     }
-    if (!s.dirty() || store_->show.active || runner_.busy() || ask_.has_value()) {
+    if (const bool example = isExample(s.project.file); example || !s.project.writable) {
+        if (s.dirty()) {
+            sayOnce(example ? "Not saved: this is an example. Use Save As to keep your changes."
+                            : "Not saved: this project's folder cannot be written. Save a copy to keep your changes.");
+        }
+        return Autosave::Never;
+    }
+    if (s.dirty() && (store_->show.active || store_->show.performanceMode)) {
+        if (!std::exchange(toldWaiting_, true)) {
+            sayOnce("Not saved yet: Studio saves when the show stops.");
+        }
         return Autosave::Later;
     }
-    return save() ? Autosave::Started : Autosave::Later;
+    if (!s.dirty() || runner_.busy() || ask_.has_value() || !save()) {
+        return Autosave::Later;
+    }
+    toldWaiting_ = false;
+    return Autosave::Started;
 }
 
 bool ProjectController::saveAs(const fs::path& location, const std::string& name) {
-    if (runner_.busy() || !allow(location, "save the project")) {
+    if (keepForAfterSave([this, location, name] { (void)saveAs(location, name); })) {
+        return true;
+    }
+    if (refuseSave() || !allow(location, "save the project")) {
         return false;
     }
     return start(makeSaveAsFlow(location, name, hooks_.exists), "saveAs");
@@ -529,6 +633,12 @@ void ProjectController::finished(const FlowStep& step) {
         for (const std::string& n : d.notices) {
             store_->notify({.severity = Severity::Warning, .title = n, .source = "Project"}, now);
         }
+        if (d.recovered && hooks_.adoptRecovered) {
+            hooks_.adoptRecovered(d.file);
+        }
+        if (!d.passedOver.empty() && hooks_.setAside) {
+            hooks_.setAside(d.file, d.passedOver);
+        }
         const bool becomesCurrent = what == "new" || what == "open" || what == "saveAs" ||
                                     (what == "save" && !d.file.empty());
         if (becomesCurrent && !d.file.empty()) {
@@ -586,6 +696,7 @@ void ProjectController::finished(const FlowStep& step) {
 }
 
 void ProjectController::service() {
+    serviceWriting();
     const SessionSlice& s = store_->session;
     if (!s.known) {
         return;
@@ -677,6 +788,10 @@ AppState ProjectController::appState(bool compiling) const {
         return deriveAppState(json(nullptr), f);
     }
     json info = infoJsonFromStore(*store_);
+    // The info snapshot trails the engine by up to a poll period (250 ms): the live show state decides whether a show is running.
+    if (hooks_.showActiveNow && info.contains("show") && info["show"].is_object()) {
+        info["show"]["active"] = hooks_.showActiveNow();
+    }
     // A "Check again" answer is newer than session.info until the project's revision moves (it bumps none itself).
     if (assetReport_.is_object() && assetKey_ == revisionKey() && info.at("project").is_object()) {
         for (const auto& [key, value] : assetReport_.items()) {

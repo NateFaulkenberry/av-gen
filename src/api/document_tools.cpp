@@ -28,6 +28,7 @@
 // cases the scene's hash is what it was. The call runs in the Session's transaction, implicit or the
 // caller's, whose snapshot already covers the composition (ADR-2153).
 
+#include "api/version.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "ai/transaction.hpp"
@@ -37,22 +38,31 @@
 #include "api/patch_guidance.hpp"
 #include "api/session.hpp"
 #include "api/warning_codes.hpp"
+#include "api/open_for_write.hpp"
+#include "graph/detail.hpp"
 #include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 #include "core/hash.hpp"
+#include "entity/action.hpp"
+#include "entity/script_walk.hpp"
 #include "core/log.hpp"
 #include "params/serialization.hpp"
 #include "scene/composition.hpp"
 #include "scene/route_liveness.hpp"
 
 #include <fmt/format.h>
+#include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <atomic>
+#include <charconv>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -387,13 +397,14 @@ void nodeAssetFindings(const json& doc, const assets::AssetRegistry& registry, s
 }
 
 // Builds a composition from `doc` on a private Offline engine whose registry resolves exactly as
-// `like`'s does. Appends `scene.parse` on refusal. Returns the private engine's parameter paths, or
-// nothing when the parse failed.
+// `like`'s does and shares the models `like` has loaded. Appends `scene.parse` on refusal. Returns the private engine's
+// parameter paths, or nothing when the parse failed.
 std::optional<std::set<std::string>> privateSceneParse(const json& doc, const assets::AssetRegistry& like,
                                                       std::vector<Finding>& out) {
     app::Engine scratch(app::EngineMode::Offline);
     scratch.setLiveControl(false);
     scratch.assets().setBaseDirectory(like.baseDirectory());
+    scratch.assets().adopt(like); // ADR-3358: the models the open project has, as the edit itself would find them
     if (auto r = scratch.setCompositionJson(doc); !r) {
         out.push_back(sceneParseFinding(r.error().message));
         return std::nullopt;
@@ -509,6 +520,7 @@ json validateProjectFile(const fs::path& file, const std::string& displayFile, c
     }
 
     if (!proceed(0.15, "loading the project on a private engine")) return nullptr;
+    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what the load sets is this thread's own
     app::Engine engine(app::EngineMode::Offline);
     engine.setLiveControl(false);
     json summary = nullptr;
@@ -752,9 +764,28 @@ struct OverrideOutcome {
 
 // Steps 4-6 after the rebuild: the routes back, then each override re-applied unless the patch decided
 // the value (see the header). `overrides` is path -> value as `overrideParameters` wrote it.
+// Three angles spell one turn in more than one way: 180, 71, 180 is 0, 109, 0.
+bool sameTurn(const glm::vec3& a, const glm::vec3& b) {
+    const glm::dquat x(glm::radians(glm::dvec3(a)));
+    const glm::dquat y(glm::radians(glm::dvec3(b)));
+    return 1.0 - std::abs(glm::dot(x, y)) < 1e-12;
+}
+
 Result<OverrideOutcome> reapplyOverrides(app::Engine& engine, const json& overrides, const json& routes) {
     OverrideOutcome outcome;
     const scene::Composition* comp = engine.composition();
+    for (const auto& [path, value] : overrides.items()) {
+        // ADR-3249: a rebuild spells every rotation its own way. One that turns the same way is as the session had it.
+        if (!path.starts_with("nodes/") || !path.ends_with("/rotation")) {
+            continue;
+        }
+        if (auto* rotation = engine.params().findAs<glm::vec3>(path); rotation != nullptr) {
+            const glm::vec3 now = rotation->base();
+            if (!params::parameterFromJson(*rotation, value) || !sameTurn(now, rotation->base())) {
+                rotation->setBase(now);
+            }
+        }
+    }
     const json rebuilt = comp != nullptr ? comp->toJson() : json();
     json candidates = json::object(); // path -> the live value before the patch
     json rebuiltValues = json::object();
@@ -808,6 +839,220 @@ Result<OverrideOutcome> reapplyOverrides(app::Engine& engine, const json& overri
     return outcome;
 }
 
+// Every object of a scene document that has a name or an id, by that name: what a parameter's path calls its owner.
+void namedObjects(const json& node, std::map<std::string, std::vector<const json*>>& out) {
+    if (node.is_object()) {
+        for (const char* key : {"name", "id"}) {
+            if (const auto it = node.find(key); it != node.end() && (it->is_string() || it->is_number_integer())) {
+                out[it->is_string() ? it->get<std::string>() : it->dump()].push_back(&node);
+            }
+        }
+    }
+    if (node.is_structured() && !(node.is_array() && !node.empty() && node.front().is_primitive())) { // not a list of numbers
+        for (const json& child : node) {
+            namedObjects(child, out);
+        }
+    }
+}
+
+// The names of what a patch changed, added or removed: its named objects, and the document's single sections (`fog`).
+std::set<std::string> namesChanged(const json& before, const json& patched) {
+    std::map<std::string, std::vector<const json*>> was;
+    std::map<std::string, std::vector<const json*>> is;
+    for (const json& section : before) { // not the scene itself, whose name owns no parameter
+        namedObjects(section, was);
+    }
+    for (const json& section : patched) {
+        namedObjects(section, is);
+    }
+    std::set<std::string> out;
+    const auto differ = [&](const auto& from, const auto& to) {
+        for (const auto& [name, objects] : from) {
+            const auto other = to.find(name);
+            if (other == to.end() || !std::ranges::equal(objects, other->second, [](const json* a, const json* b) { return *a == *b; })) {
+                out.insert(name);
+            }
+        }
+    };
+    differ(was, is);
+    differ(is, was);
+    const auto sections = [&](const json& from, const json& to) {
+        for (const auto& [key, value] : from.items()) {
+            if (const auto other = to.find(key); value.is_object() && (other == to.end() || *other != value)) {
+                out.insert(key);
+            }
+        }
+    };
+    sections(before, patched);
+    sections(patched, before);
+    return out;
+}
+
+bool belongsTo(const std::string& path, const std::set<std::string>& names) {
+    std::size_t at = 0;
+    while (at <= path.size()) {
+        const std::size_t end = std::min(path.find('/', at), path.size());
+        if (names.contains(path.substr(at, end - at))) {
+            return true;
+        }
+        at = end + 1;
+    }
+    return false;
+}
+
+// ADR-3357: the values somebody had set that the rebuilt scene has no parameter for. One that went with something the
+// patch changed is named; any other is a loss the patch did not ask for, and a warning.
+struct LostValues {
+    std::string text;
+    json warnings = json::array();
+};
+
+LostValues lostValues(const json& dropped, const json& before, const json& patched) {
+    constexpr std::size_t kNamed = 8;
+    LostValues out;
+    if (dropped.empty()) {
+        return out;
+    }
+    const std::set<std::string> names = namesChanged(before, patched);
+    std::size_t unasked = 0;
+    std::string listed;
+    for (std::size_t i = 0; i < dropped.size(); ++i) {
+        const std::string path = dropped[i].get<std::string>();
+        if (i < kNamed) {
+            listed += (i == 0 ? "" : ", ") + path;
+        }
+        if (!belongsTo(path, names) && ++unasked <= kNamed) {
+            out.warnings.push_back(fmt::format("the value set for {} is lost: the rebuilt scene does not have that "
+                                               "parameter, and this edit did not remove it",
+                                               path));
+        }
+    }
+    if (unasked > kNamed) {
+        out.warnings.push_back(fmt::format("{} more set values are lost the same way (overrides.dropped)", unasked - kNamed));
+    }
+    out.text = fmt::format("; {} set value(s) gone with their parameters: {}{}", dropped.size(), listed,
+                           dropped.size() > kNamed ? fmt::format(" and {} more", dropped.size() - kNamed) : std::string{});
+    return out;
+}
+
+// ADR-3357: the open project's parameters that a private engine lacks because it holds the scene alone, not because the
+// patch removes them. Those the last rebuild registered are known to be the project's or the scene's; one registered since
+// is the scene's when something the patch changed owns it.
+std::vector<std::string> notTheScenes(app::Engine& engine, const std::set<std::string>& read, const json& before, const json& patched) {
+    const app::Engine::RebuildMark& mark = engine.rebuildMark();
+    const auto& all = engine.params().ordered();
+    const std::uint64_t since = std::min<std::uint64_t>(engine.params().registrations() - mark.registrations, all.size());
+    std::vector<std::string> out;
+    std::optional<std::set<std::string>> changed;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const std::string& path = all[i]->path();
+        if (read.contains(path)) {
+            continue;
+        }
+        bool beside = mark.project.contains(path);
+        if (!beside && i >= all.size() - since) {
+            if (!changed) {
+                changed = namesChanged(before, patched);
+            }
+            beside = !belongsTo(path, *changed);
+        }
+        if (beside) {
+            out.push_back(path);
+        }
+    }
+    return out;
+}
+
+double rounded(double v) { return std::round(v * 1000.0) / 1000.0; }
+
+const json* entityNamed(const json& scene, const std::string& name) {
+    if (const auto all = scene.find("entities"); all != scene.end() && all->is_array()) {
+        for (const json& e : *all) {
+            if (e.is_object() && e.value("name", std::string{}) == name) {
+                return &e;
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool hasWalk(const json& entity) {
+    const auto clips = entity.find("clips");
+    return clips != entity.end() && clips->is_object() && clips->contains("walk");
+}
+
+// ADR-3253: a character a patch adds starts its walks foot by foot, unless the patch says whether it does. One the scene had
+// is left as it was. (One that a motion provider poses has no use for it.)
+void startNewWalkers(const json& before, json& patched) {
+    const auto all = patched.find("entities");
+    if (all == patched.end() || !all->is_array()) {
+        return;
+    }
+    for (json& e : *all) {
+        if (!e.is_object() || !hasWalk(e) || (e.contains("proceduralMotion") && e["proceduralMotion"] == true) ||
+            (e.contains("gait") && (!e["gait"].is_object() || e["gait"].contains("firstStep")))) {
+            continue;
+        }
+        const json* was = entityNamed(before, e.value("name", std::string{}));
+        if (was == nullptr || !hasWalk(*was)) {
+            e["gait"]["firstStep"] = true;
+        }
+    }
+}
+
+// The scripted walks that end later than written because they gain their speed, of the characters this patch changed.
+json lateArrivals(const json& before, const json& patched) {
+    json out = json::array();
+    const auto all = patched.find("entities");
+    if (all == patched.end() || !all->is_array()) {
+        return out;
+    }
+    for (const json& e : *all) {
+        if (!e.is_object() || !e.contains("gait") || !e.contains("behaviors") || !e["behaviors"].is_array()) {
+            continue;
+        }
+        const std::string name = e.value("name", std::string{});
+        const json* was = entityNamed(before, name);
+        if (was != nullptr && was->value("gait", json()) == e["gait"] && was->value("behaviors", json()) == e["behaviors"]) {
+            continue;
+        }
+        const auto gait = entity::gaitFromJson(e["gait"]);
+        if (!gait || !gait->firstStep) {
+            continue;
+        }
+        for (const json& b : e["behaviors"]) {
+            if (!b.is_object() || b.value("kind", std::string{}) != "motionScript") {
+                continue;
+            }
+            bool loop = false;
+            const std::vector<entity::ScriptSegment> segments = entity::scriptSegments(b, loop);
+            const std::vector<entity::ScriptLeg> legs = entity::scriptLegs(segments, loop, *gait);
+            double written = 0.0;
+            for (std::size_t i = 0; i < legs.size(); ++i) {
+                written += segments[i].seconds;
+                if (legs[i].late > 0.001 && std::abs(segments[i].speed) > 0.05f) {
+                    out.push_back(json{{"entity", name}, {"segment", i}, {"written", rounded(written)},
+                                       {"arrives", rounded(legs[i].start + legs[i].seconds)}});
+                }
+            }
+        }
+    }
+    return out;
+}
+
+std::string arrivalsText(const json& late) {
+    if (late.empty()) {
+        return {};
+    }
+    const json& first = late.front();
+    std::string text = fmt::format("; '{}' arrives at {} s, not {} s: its walk gains speed first", first["entity"].get<std::string>(),
+                                   first["arrives"].get<double>(), first["written"].get<double>());
+    if (late.size() > 1) {
+        text += fmt::format(" (and {} more late arrivals, in `arrivals`)", late.size() - 1);
+    }
+    return text;
+}
+
 ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges = true) {
     app::Engine& engine = ctx.engine();
     scene::Composition* comp = engine.composition();
@@ -832,6 +1077,8 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                                 "read the document with document.get and patch against it; nothing was changed");
         }
     }
+
+    startNewWalkers(before, patched);
 
     // 3. What the API path refuses: new schema errors and new unknown keys.
     const std::vector<Finding> refused = newSceneFindings(before, patched, false);
@@ -869,7 +1116,11 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                                 parse.front().pointer, findingsJson(parse),
                                 "fix the patch from the finding's shape and example; nothing was changed");
         }
-        auto [appeared, disappeared] = diffPaths(*paths);
+        std::set<std::string> predicted = *paths;
+        for (std::string& kept : notTheScenes(engine, *paths, before, patched)) {
+            predicted.insert(std::move(kept));
+        }
+        auto [appeared, disappeared] = diffPaths(predicted);
         json out{{"dryRun", true},
                  {"applied", false},
                  {"hashBefore", hashBefore},
@@ -879,13 +1130,22 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                  {"parametersAdded", std::move(appeared)},
                  {"parametersRemoved", std::move(disappeared)},
                  {"findings", findingsJson(parse)}};
-        return ToolResult::ok(std::move(out), fmt::format("dry run: {} operation(s) would apply", patch.size()));
+        json late = lateArrivals(before, patched);
+        std::string text = fmt::format("dry run: {} operation(s) would apply{}", patch.size(), arrivalsText(late));
+        out["arrivals"] = std::move(late);
+        return ToolResult::ok(std::move(out), std::move(text));
     }
 
     // 4. The session's overrides and the routes, which the rebuild clears.
     const json overrides = [&] {
         const scene::Composition::AuthoredValues authored(*engine.composition()); // ADR-3276: not what a scenario left
-        return params::overrideParameters(engine.params(), engine.parameterBasis());
+        json set = params::overrideParameters(engine.params(), engine.parameterBasis());
+        // What the project's file has for a parameter this build does not know (ADR-2132) is kept beside the session, not
+        // in it: a rebuild neither re-applies nor loses it.
+        for (auto it = set.begin(); it != set.end();) {
+            it = pathsBefore.contains(it.key()) ? std::next(it) : set.erase(it);
+        }
+        return set;
     }();
     const json routes = params::saveProject(engine.params(), engine.modulator()).value("routes", json::array());
     const json snapshot = ai::SnapshotStore::captureDocument(engine);
@@ -958,8 +1218,38 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
              {"parametersRemoved", std::move(disappeared)},
              {"overrides", json{{"kept", outcome->kept}, {"yielded", outcome->yielded}, {"dropped", outcome->dropped}}},
              {"findings", json::array()}};
-    return ToolResult::ok(std::move(out), fmt::format("patched the scene: {} operation(s), {} path(s) changed",
-                                                      patch.size(), changedCount));
+    LostValues lost = lostValues(outcome->dropped, before, patched);
+    json warnings = std::move(lost.warnings);
+    // A tint that was just written and will not show is said, not left for a render to find.
+    std::set<std::size_t> nodesSeen;
+    for (const json& change : out["changed"]) {
+        if (!after.contains("nodes")) {
+            break;
+        }
+        const std::string path = change.value("path", std::string{});
+        if (!path.starts_with("/nodes/")) {
+            continue;
+        }
+        std::size_t index = 0;
+        const char* begin = path.data() + 7;
+        const auto [end, error] = std::from_chars(begin, path.data() + path.size(), index);
+        const std::string_view rest(end, static_cast<std::size_t>(path.data() + path.size() - end));
+        if (error != std::errc{} || !(rest.empty() || rest.starts_with("/tint")) || index >= after["nodes"].size() ||
+            !after["nodes"][index].contains("tint") || !nodesSeen.insert(index).second) {
+            continue;
+        }
+        if (auto why = engine.composition()->tintWithoutEffect(after["nodes"][index].value("name", std::string{}))) {
+            warnings.push_back(std::move(*why));
+        }
+    }
+    if (!warnings.empty()) {
+        out["warnings"] = std::move(warnings);
+    }
+    json late = lateArrivals(before, patched);
+    std::string text = fmt::format("patched the scene: {} operation(s), {} path(s) changed{}{}", patch.size(), changedCount, lost.text,
+                                   arrivalsText(late));
+    out["arrivals"] = std::move(late);
+    return ToolResult::ok(std::move(out), std::move(text));
 }
 
 // ---- document.patch {document: "project"} (ADR-2397, E1) ---------------------------------------------------------
@@ -1372,9 +1662,194 @@ void add(ai::ToolRegistry& r, std::string name, std::string title, std::string d
     tool.definition.inputSchema = std::move(input);
     tool.definition.outputSchema = std::move(output);
     tool.definition.annotations = std::move(annotations);
-    tool.definition.since = 2;
+    tool.definition.since = tool.definition.name == "document.read" ? kApiLevel : 2;
     tool.execute = std::move(fn);
     r.add(std::move(tool));
+}
+
+// The scene or project document as the engine would write it now. A value: the refusal, when there is none.
+std::optional<ToolResult> currentDocument(const std::string& which, ai::ToolContext& ctx, json& content) {
+    app::Engine& engine = ctx.engine();
+    if (which == "scene") {
+        const scene::Composition* comp = engine.composition();
+        if (comp == nullptr) {
+            return ToolResult::failure(ToolErrorCode::FailedPrecondition, "no composition is loaded",
+                                       "project.create {scene: \"empty\"} or open a project with a scene");
+        }
+        content = comp->toJson();
+        return std::nullopt;
+    }
+    // Built for the project's own path (asset paths relative to its folder), or a scratch path when it was never saved.
+    // projectDocument writes nothing.
+    const ScratchDir scratch;
+    const fs::path at = engine.projectPath().empty() ? scratch.path / "project.json" : engine.projectPath();
+    content = engine.projectDocument(at);
+    // The effects a patch applies to are the engine's whole list, every owner's. The save writes the key only when the
+    // list differs from the scene's own, so a read that took the saved document alone would hide an effect the scene file
+    // declares, and a whole-list patch built from it would drop that effect.
+    if (const json live = engine.projectBlock("effects"); live.is_array() && !live.empty()) {
+        content["effects"] = live;
+    }
+    return std::nullopt;
+}
+
+// ---- document.read ----------------------------------------------------------------------------------------------------
+
+constexpr std::size_t kMaxReadPointers = 32;
+constexpr std::size_t kShortMember = 200; // a member this small is shown inside a shortened object or array
+constexpr std::size_t kFirstItems = 20;   // the items a shortened array shows
+
+std::size_t jsonSize(const json& v) { return v.dump(-1, ' ', false, json::error_handler_t::replace).size(); }
+
+// At most `n` bytes of `text`, cut between UTF-8 characters.
+std::string cutText(const std::string& text, std::size_t n) {
+    if (text.size() <= n) {
+        return text;
+    }
+    while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0U) == 0x80U) {
+        --n;
+    }
+    return text.substr(0, n) + " ...";
+}
+
+// What stands for a member too long to show: what it is, and its name when it has one.
+json memberNote(const json& v) {
+    if (v.is_object()) {
+        const auto name = v.find("name");
+        return name != v.end() && name->is_string()
+                   ? fmt::format("<object '{}', {} keys>", cutText(name->get<std::string>(), 60), v.size())
+                   : fmt::format("<object, {} keys>", v.size());
+    }
+    if (v.is_array()) {
+        return fmt::format("<array, {} items>", v.size());
+    }
+    return cutText(v.get<std::string>(), kShortMember);
+}
+
+std::string escapeKey(const std::string& key) {
+    std::string out;
+    for (const char c : key) {
+        out += c == '~' ? std::string("~0") : c == '/' ? std::string("~1") : std::string(1, c);
+    }
+    return out;
+}
+
+json readPointer(const json& document, const std::string& pointer, std::size_t budget) {
+    json out{{"pointer", pointer}, {"found", false}};
+    const json* at = &document;
+    std::string reached;
+    for (std::size_t from = 0; from < pointer.size();) {
+        const std::size_t next = std::min(pointer.find('/', from + 1), pointer.size());
+        const std::string written = pointer.substr(from + 1, next - from - 1);
+        std::string token;
+        for (std::size_t i = 0; i < written.size(); ++i) {
+            if (written[i] == '~' && i + 1 < written.size()) {
+                token += written[++i] == '1' ? '/' : '~';
+            } else {
+                token += written[i];
+            }
+        }
+        const json* child = nullptr;
+        if (at->is_object()) {
+            if (const auto it = at->find(token); it != at->end()) {
+                child = &*it;
+            }
+        } else if (at->is_array() && !token.empty() && token.size() < 10 &&
+                   token.find_first_not_of("0123456789") == std::string::npos) {
+            if (const std::size_t i = std::stoul(token); i < at->size()) {
+                child = &(*at)[i];
+            }
+        }
+        if (child == nullptr) {
+            out["reached"] = reached;
+            out["nearest"] = reached;
+            if (at->is_object()) {
+                std::vector<std::string> all;
+                json keys = json::array();
+                std::size_t used = 0;
+                for (const auto& [key, value] : at->items()) {
+                    all.push_back(key);
+                    if ((used += key.size() + 3) <= budget) {
+                        keys.push_back(key);
+                    }
+                }
+                if (const auto near = nearKeys(all, token); !near.empty()) {
+                    out["nearest"] = reached + "/" + escapeKey(near.front());
+                }
+                out["keys"] = std::move(keys);
+            } else if (at->is_array()) {
+                out["length"] = at->size();
+            }
+            return out;
+        }
+        at = child;
+        reached = pointer.substr(0, next);
+        from = next;
+    }
+    out["found"] = true;
+    out["type"] = at->is_object()    ? "object"
+                  : at->is_array()   ? "array"
+                  : at->is_string()  ? "string"
+                  : at->is_boolean() ? "boolean"
+                  : at->is_number()  ? "number"
+                                     : "null";
+    if (at->is_array()) {
+        out["length"] = at->size();
+    }
+    if (jsonSize(*at) <= budget) {
+        out["value"] = *at;
+        return out;
+    }
+    out["shortened"] = true;
+    std::size_t used = 0;
+    const auto member = [&](const json& v) { return jsonSize(v) <= std::min(kShortMember, budget) ? v : memberNote(v); };
+    if (at->is_string()) {
+        out["length"] = at->get_ref<const std::string&>().size();
+        out["value"] = cutText(at->get<std::string>(), budget);
+    } else if (at->is_array()) {
+        json names = json::array();
+        for (const json& item : *at) {
+            const auto name = item.is_object() ? item.find("name") : item.end();
+            if (!item.is_object() || name == item.end() || !name->is_string()) {
+                break;
+            }
+            json entry = cutText(name->get<std::string>(), 60);
+            if ((used += jsonSize(entry) + 1) > budget / 2) {
+                break;
+            }
+            names.push_back(std::move(entry));
+        }
+        if (!names.empty()) {
+            out["names"] = std::move(names);
+        }
+        json first = json::array();
+        for (std::size_t i = 0; i < at->size() && i < kFirstItems; ++i) {
+            json shown = member((*at)[i]);
+            if ((used += jsonSize(shown) + 1) > budget) {
+                break;
+            }
+            first.push_back(std::move(shown));
+        }
+        out["value"] = std::move(first);
+    } else if (at->is_object()) {
+        json shown = json::object();
+        std::size_t left = 0;
+        for (const auto& [key, value] : at->items()) {
+            json v = member(value);
+            const std::size_t cost = key.size() + jsonSize(v) + 4;
+            if (used + cost > budget) {
+                ++left;
+                continue;
+            }
+            used += cost;
+            shown[key] = std::move(v);
+        }
+        if (left > 0) {
+            out["keysNotShown"] = left;
+        }
+        out["value"] = std::move(shown);
+    }
+    return out;
 }
 
 } // namespace
@@ -1389,7 +1864,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
         "reads with. `scene` is Composition::toJson: every key the scene reads, plus the keys it keeps without "
         "reading (`_` notes, unknown top-level keys); the shape is schemas/avgen-scene.schema.json, and it is "
         "what document.patch paths point into. `project` is the document a project save would write, built "
-        "without writing anything. Read it before patching.",
+        "without writing anything. It is long: to read particular values use document.read.",
         schema::object({{"document", schema::string("Which document", {"scene", "project"})}}, {"document"}),
         ai::withLive(readAnnotations(), ai::LiveShow::Never, ai::kLiveWhyWholeDocument),
         schema::object({{"document", schema::string("scene or project")},
@@ -1397,33 +1872,61 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"hash", schema::string("sha256:<hex> of the document's canonical JSON text")}},
                        {"document", "content", "hash"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
-            app::Engine& engine = ctx.engine();
             const std::string which = args.at("document").get<std::string>();
             json content;
-            if (which == "scene") {
-                const scene::Composition* comp = engine.composition();
-                if (comp == nullptr) {
-                    return ToolResult::failure(ToolErrorCode::FailedPrecondition, "no composition is loaded",
-                                               "project.create {scene: \"empty\"} or open a project with a scene");
-                }
-                content = comp->toJson();
-            } else {
-                // Built for the project's own path (asset paths relative to its folder), or a scratch path when
-                // it was never saved. projectDocument writes nothing.
-                const ScratchDir scratch;
-                const fs::path at = engine.projectPath().empty() ? scratch.path / "project.json" : engine.projectPath();
-                content = engine.projectDocument(at);
-                // The effects a patch applies to are the engine's whole list, every owner's. The save writes the key only
-                // when the list differs from the scene's own, so a read that took the saved document alone would hide an
-                // effect the scene file declares, and a whole-list patch built from it would drop that effect.
-                if (const json live = engine.projectBlock("effects"); live.is_array() && !live.empty()) {
-                    content["effects"] = live;
-                }
+            if (auto refusal = currentDocument(which, ctx, content)) {
+                return std::move(*refusal);
             }
             std::string hash = contentHash(content);
             const std::string summary = fmt::format("{} document, {}", which, hash.substr(0, 19));
             return ToolResult::ok(json{{"document", which}, {"content", std::move(content)}, {"hash", std::move(hash)}},
                                   summary);
+        });
+
+    add(registry, "document.read", "Read values from a document",
+        "The values at one or more JSON pointers of the scene (or project) document, as document.patch addresses them: "
+        "\"/nodes/3/position\", \"/environment/fogDensity\", \"/lights\". Use it to read a value before or after a "
+        "change. Ask for several pointers in one call. A long value comes shortened (`shortened` true): an object "
+        "shows its short members and says what the others are, an array gives its `length`, the `names` of its items "
+        "where they have them, and its first items; read a longer pointer (\"/nodes/3\", \"/nodes/3/material\") to go "
+        "deeper. A pointer the document does not have answers `found` false with `nearest` (the closest key that exists) and "
+        "the `keys` at that level; a key that is absent has its default (document.schema gives it). It reads the "
+        "scene as it is now, saved or not. Read-only.",
+        schema::object({{"pointers", schema::array(schema::string("A JSON pointer; \"\" is the whole document, shortened"),
+                                                   "What to read", 1, kMaxReadPointers)},
+                        {"document", schema::string("scene (the default) or project", {"scene", "project"})}},
+                       {"pointers"}),
+        ai::withLive(readAnnotations(), ai::LiveShow::Never, ai::kLiveWhyWholeDocument),
+        schema::object({{"document", schema::string("scene or project")},
+                        {"values", schema::array(anything("{pointer, found, type, value, shortened, length, names, "
+                                                          "keysNotShown, reached, nearest, keys}"),
+                                                 "One answer per pointer, in the order asked")}},
+                       {"document", "values"}, true),
+        [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            const std::string which = args.value("document", std::string("scene"));
+            const json& pointers = args.at("pointers");
+            for (const json& p : pointers) {
+                const std::string text = p.get<std::string>();
+                if (!text.empty() && text.front() != '/') {
+                    return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                               fmt::format("'{}' is not a JSON pointer", text),
+                                               "start it with '/' (\"/nodes/0/position\"), or send \"\" for the whole document");
+                }
+            }
+            json content;
+            if (auto refusal = currentDocument(which, ctx, content)) {
+                return std::move(*refusal);
+            }
+            // The answer has to fit one reply (api::kMcpAnswerBudgetChars), however many pointers were asked for.
+            const std::size_t each = std::min<std::size_t>(4000, 16000 / pointers.size());
+            json values = json::array();
+            std::size_t found = 0;
+            for (const json& p : pointers) {
+                values.push_back(readPointer(content, p.get<std::string>(), each));
+                found += values.back().at("found").get<bool>() ? 1 : 0;
+            }
+            const std::string summary = fmt::format("{} document: {} of {} value(s)", which, found, pointers.size());
+            return ToolResult::ok(json{{"document", which}, {"values", std::move(values)}}, summary);
         });
 
     // ADR-2681: the key lookup. What an object of the scene (or project) document takes, from the schema the refusals
@@ -1583,6 +2086,10 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
         "entity simulations; a live host refuses it while a show runs. A patched scene is unsaved work: renders "
         "read it as patched, and the next project.save writes the scene document beside the project "
         "(<project name>.scene.json) so the edit persists. "
+        "`gait.firstStep` keeps a character's feet from sliding when it sets off from standing; leave it off for one that "
+        "glides or has not two legs. A patch that adds a character with `clips.walk` turns it on unless the patch sets it. A "
+        "`motionScript` walk then gains its speed at `gait.accel` and still arrives on time where the clip can keep up; "
+        "`arrivals` gives the new time where it cannot. Crowds do not have it. "
         "`document: project` patches the project document the same way, block by block (ADR-2397): `live`, `feeds`, "
         "`assets.stems`, `assets.audioClips` / `assets.audio`, `transport` (loop, tempo override, beat anchor), "
         "`render`, `pathtrace`, `cameraShotSpans`, `parkedDirector` (the director's cut set aside, ADR-582), `autoDirector`, `effects`, `sources` (the source rack), `sequence` (an actor's clip cue takes `adjust`: fit, height or final, how far the scene may change the clip's pose) and `timelineGroups` (how the timeline's tracks are grouped: "
@@ -1620,6 +2127,8 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"hashBefore", schema::string("The scene document's hash before")},
                         {"hashAfter", schema::string("Its hash after (equal to hashBefore on a dry run)")},
                         {"predictedHash", schema::string("dryRun: the hash of the patched document as sent")},
+                        {"warnings", schema::array(schema::string("warning"), "What the patch wrote that will not show, and set values that were lost though the patch "
+                                                     "did not remove what they belong to")},
                         {"changed", schema::array(anything("{op, path}: a JSON pointer that changed"),
                                                   "What changed in the scene document (scene patches)")},
                         {"blocks", schema::array(anything("{key, changed: [{op, path}]}: a project block this patch changed"),
@@ -1630,6 +2139,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                                             "Parameters that no longer exist")},
                         {"overrides", anything("{kept, yielded, dropped}: the session's overrides after the rebuild")},
                         {"findings", findingsSchema()},
+                        {"arrivals", schema::array(anything("{entity, segment, written, arrives}: a `motionScript` walk that ends later "
+                                                            "than written, and when, in script seconds"),
+                                                   "Scripted walks this patch made late: move what is timed to them")},
                         {"counts", anything("Each list's full length, by its name (`overrides.kept`, `blocks.changed` "
                                             "for the blocks' changes together); a list longer than 20 is cut to its "
                                             "first 20 unless detail is set")}},
@@ -1658,28 +2170,39 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"loaded", anything("{parameters, routes, hasComposition} when the load succeeded, else null")}},
                        {"valid", "file", "findings", "counts"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
-            json report;
+            // ADR-3356: the load runs on the offline worker while the caller waits; the host thread only resolves the
+            // path or takes the copy of the open project, so the window and the other tools are not held.
+            const auto answer = [](json report) {
+                const auto summary = fmt::format("{}: {} ({} error, {} warning)", report.at("file").get<std::string>(),
+                                                 report.at("valid").get<bool>() ? "valid" : "invalid",
+                                                 report.at("counts").at("error").get<int>(),
+                                                 report.at("counts").at("warning").get<int>());
+                return ToolResult::ok(std::move(report), summary);
+            };
             if (args.contains("path")) {
                 const auto file = ctx.paths().forRead(args.at("path").get<std::string>());
                 if (!file) {
                     return ToolResult::failure(file.error());
                 }
-                report = validateProjectFile(*file, file->string());
-            } else {
-                app::Engine& engine = ctx.engine();
-                const ScratchDir scratch;
-                const fs::path stem = engine.projectPath().empty() ? fs::path("session") : engine.projectPath().stem();
-                const fs::path copy = scratch.path / (stem.string() + ".json");
-                if (auto r = engine.writeProjectCopy(copy); !r) {
+                return ctx.look([file = *file, answer](app::OfflineEnv& env) {
+                    env.views.clear(); // one engine at a time: the kept look's goes before this one is built
+                    return answer(validateProjectFile(file, file.string()));
+                });
+            }
+            app::Engine& engine = ctx.engine();
+            auto scratch = std::make_shared<ScratchDir>();
+            const fs::path stem = engine.projectPath().empty() ? fs::path("session") : engine.projectPath().stem();
+            const fs::path copy = scratch->path / (stem.string() + ".json");
+            auto document = std::make_shared<app::Engine::AutosaveSnapshot>(engine.recoveryDocument(copy));
+            return ctx.look([scratch, copy, document, answer](app::OfflineEnv& env) {
+                env.views.clear(); // one engine at a time: the kept look's goes before this one is built
+                const std::string text = app::Engine::snapshotText(std::move(*document));
+                *document = {};
+                if (auto r = api::writeFileAtomic(copy, text); !r) {
                     return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);
                 }
-                report = validateProjectFile(copy, "(session)");
-            }
-            const auto summary = fmt::format("{}: {} ({} error, {} warning)", report.at("file").get<std::string>(),
-                                             report.at("valid").get<bool>() ? "valid" : "invalid",
-                                             report.at("counts").at("error").get<int>(),
-                                             report.at("counts").at("warning").get<int>());
-            return ToolResult::ok(std::move(report), summary);
+                return answer(validateProjectFile(copy, "(session)"));
+            });
         });
 
     // ADR-2443: the same validation as a CPU job. The tool body does what needs the Engine (resolving the path, or

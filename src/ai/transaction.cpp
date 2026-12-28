@@ -48,6 +48,9 @@ nlohmann::json ProjectSnapshot::describe() const {
 nlohmann::json SnapshotStore::captureDocument(const app::Engine& engine) {
     // The source rack is in the snapshot since ADR-2397 (`projectBlocks.sources`, restored by `setSourcesDocument`).
     auto& mutableEngine = const_cast<app::Engine&>(engine); // NOLINT: the accessors below are non-const
+    // A held key is somebody playing: no restore should bring its value back.
+    const params::RunWrites::Authored keys(mutableEngine.keyWrites(), mutableEngine.params(),
+                                           params::RunWrites::Authored::KeysOnly{});
     // ADR-3276: a restore builds the scene again and its scenarios play again from their start.
     std::optional<scene::Composition::AuthoredValues> authored;
     if (const scene::Composition* comp = mutableEngine.composition(); comp != nullptr) {
@@ -387,6 +390,7 @@ void SnapshotTransactionSink::beginValues(const std::string& label, const std::v
     // ADR-2409: no document capture, no snapshot id: a few hundred bytes for the named parameters.
     openId_.clear();
     valuesBefore_.clear();
+    const params::RunWrites::Authored keys(engine_->keyWrites(), engine_->params(), params::RunWrites::Authored::KeysOnly{});
     for (const std::string& path : paths) {
         if (const params::IParameter* p = engine_->params().find(path); p != nullptr) {
             std::vector<float> components(p->componentCount());

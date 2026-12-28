@@ -17,7 +17,10 @@
 //     A tool that reports the value it was asked for rather than the value that landed is how a
 //     clamp, an automated override or a Replace-mode route becomes invisible.
 
+#include "ai/tool_api.hpp"
 #include "api/path_policy.hpp"
+#include "app/offline_worker.hpp"
+#include "app/picture_evenness.hpp"
 #include "core/error.hpp"
 
 #include <atomic>
@@ -97,6 +100,8 @@ struct PerformanceSnapshot {
     std::uint32_t shadowDraws = 0;
     std::uint32_t particleSystems = 0;
     std::uint32_t proceduralObjects = 0;
+
+    app::PictureReport pictures; // ADR-3364: the pictures' times on the display
 
     std::vector<PassTime> gpuPasses; // largest first; empty without timestamp queries
 };
@@ -225,6 +230,9 @@ public:
 
     [[nodiscard]] const CancelToken& cancel() const { return cancel_; }
     void setCancelToken(CancelToken token) { cancel_ = std::move(token); }
+    // `project.save` may answer before the files are written: the caller follows Engine::pendingSaveTicket.
+    void setSaveOffFrame(bool on) { saveOffFrame_ = on; }
+    [[nodiscard]] bool saveOffFrame() const { return saveOffFrame_; }
     [[nodiscard]] bool cancelled() const { return cancel_.cancelled(); }
 
     // ADR-2153: where a client-supplied path may resolve, and the one way it is resolved. Set by the
@@ -301,6 +309,38 @@ public:
     [[nodiscard]] const EvaluationHook& evaluationHook() const { return evaluationHook_; }
     void setProfileHook(ProfileHook hook) { profileHook_ = std::move(hook); } // ADR-1106
     [[nodiscard]] const ProfileHook& profileHook() const { return profileHook_; }
+    // ADR-3356: a read that has to look at a private copy of the project (an offline engine built, replayed and read:
+    // seconds on a large project) takes its copy on the host thread, here, and hands the looking over. The session runs
+    // `fn` on the offline worker while the caller waits, so the call still answers once, and the host thread is free
+    // meanwhile. Only for a tool that changes nothing: its answer arrives with an empty `changes`.
+    using OffloadFn = std::function<ToolResult(app::OfflineEnv&)>;
+    void offload(OffloadFn fn) { offload_ = std::move(fn); }
+    // The session that calls the tool says it will run an offered look off the host thread (`Session::call`). Without
+    // it (a bare context, a test) `look` runs the work here, on a private worker state, and returns its answer.
+    void setCanOffload(bool on) { canOffload_ = on; }
+    [[nodiscard]] ToolResult look(OffloadFn fn) {
+        if (canOffload_ && !app::offline::runInline()) {
+            offload_ = std::move(fn);
+            return ToolResult::ok(nlohmann::json::object(), "looking at the project");
+        }
+        core::ReplayControl control;
+        app::OfflineViews views;
+        app::OfflineEnv env{control, views};
+        return fn(env);
+    }
+    [[nodiscard]] OffloadFn takeOffload() { return std::exchange(offload_, nullptr); }
+    // ADR-3362: the part of a read that needs no engine (walking folders, parsing files). The body does what needs the
+    // host thread, hands the rest here and returns; `Session::call` runs it on the caller's thread and its answer is the
+    // call's. False (a bare context): the body runs it itself.
+    [[nodiscard]] bool finishElsewhere(std::function<ToolResult()> rest) {
+        if (!canFinishElsewhere_) {
+            return false;
+        }
+        rest_ = std::move(rest);
+        return true;
+    }
+    void setCanFinishElsewhere(bool can) { canFinishElsewhere_ = can; }
+    [[nodiscard]] std::function<ToolResult()> takeRest() { return std::exchange(rest_, {}); }
     void deferResult(std::shared_ptr<DeferredResult> handle) { deferredResult_ = std::move(handle); }
     [[nodiscard]] const std::shared_ptr<DeferredResult>& deferredResult() const { return deferredResult_; }
     // The last observation this task's watch returned (its `observation` object), attached to a plan
@@ -371,7 +411,12 @@ private:
     WatchHook watchHook_;
     EvaluationHook evaluationHook_;
     ProfileHook profileHook_;
+    bool saveOffFrame_ = false;
     std::shared_ptr<DeferredResult> deferredResult_;
+    OffloadFn offload_;
+    bool canOffload_ = false;
+    bool canFinishElsewhere_ = false;
+    std::function<ToolResult()> rest_; // ADR-3362
     nlohmann::json observation_;
     ChangeLog changes_;
     std::optional<Proposal> proposal_;

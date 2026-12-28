@@ -1,5 +1,8 @@
 #include "app/engine.hpp"
 #include "api/open_for_write.hpp"
+#include "app/seen_copy.hpp"
+#include "app/take_run.hpp"
+#include "take/replay_input.hpp"
 #include "core/grid_instant.hpp"
 #include "audio/capture_coreaudio.hpp"
 #include "app/contact_scan.hpp"
@@ -17,6 +20,9 @@
 #include "core/phase_profiler.hpp"
 #include "core/interaction_latency.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
+#include <unistd.h>
+#include <stdexcept>
+#include <atomic>
 #include <bit>
 #include <optional>
 
@@ -34,6 +40,7 @@
 #include "core/log.hpp"
 #include "core/vortex.hpp"
 #include "core/wind.hpp"
+#include "params/limited.hpp"
 #include "params/serialization.hpp"
 #include "world/effects/distortion_frame.hpp"
 #include "world/effects/effect_params.hpp"
@@ -259,7 +266,9 @@ public:
         if (!onGrid) {
             last = static_cast<std::uint64_t>(std::floor(exactSteps));
         }
-        for (std::uint64_t k = 0; k <= last; ++k) {
+        const std::uint64_t first = engine_.firstReplayed(last, 1.0 / dt);
+        core::replayBegins(engine_.replayControl_, last + 1 - first);
+        for (std::uint64_t k = first; k <= last && core::replayProceeds(engine_.replayControl_); ++k) {
             build(instant(k), k == 0 ? 0.0 : instant(k) - instant(k - 1));
         }
         if (!onGrid) {
@@ -621,6 +630,7 @@ Engine::Engine(EngineMode mode)
     : mode_(mode), shaderLayers_(params_),
       timePolicy_(mode == EngineMode::Offline ? TimePolicy::Offline : TimePolicy::StoppedAmbient) {
     contactScans_ = std::make_shared<ContactScans>();
+    offlineWorker_ = std::make_unique<OfflineWorker>();
     // Generators that scenes can name (ADR-175). Registering here rather than from a static
     // initialiser keeps the order explicit and keeps `scene` free of any knowledge of what a
     // mushroom is; re-registering a name is defined to replace it, so calling this per Engine is
@@ -665,6 +675,9 @@ void Engine::ensureControlSource() {
     auto* control = dynamic_cast<signals::ControlSource*>(existing);
     for (const auto& channel : controlHub_.map().channels()) {
         control->addChannel(channel.name, channel.event);
+        if (channel.bound) {
+            control->setEventChannel(channel.name, channel.event); // ADR-3321: a saved kind may be wrong
+        }
         if (!channel.event) {
             control->setRest(channel.name, channel.rest); // ADR-1612 (0 when undeclared: as before)
         }
@@ -781,6 +794,7 @@ void Engine::installController(std::unique_ptr<scene::SceneController> controlle
                                                             .softMax = 4.0f});
     }
     registerMeterParameters(); // ADR-896
+    syncResponseControls(); // ADR-3357: before anything puts saved values back or looks for what a route is aimed at
     if (params_.find("post/bloom/intensity") == nullptr) {
         scene::PostSettings keep = post_;
         postParams_ = scene::registerPostParameters(params_, keep);
@@ -1951,6 +1965,7 @@ void Engine::newComposition() {
     comp->attach(params_, modulator_);
     compositionPath_.clear();
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: a new document
+    sceneFileAhead_ = false;
     installController(std::move(comp));
     if (auto r = reapplyEnvironment(); !r) {
         log::warn("environment: {}", r.error().message);
@@ -1973,8 +1988,10 @@ Result<void> Engine::loadComposition(const std::filesystem::path& rawPath, const
         return std::unexpected(comp.error());
     }
     ++projectGeneration_; // ADR-1390: a scene opened on its own replaces the world as a project does
+    offlineWorker_->retire(); // ADR-3356: looks at the old one stop
     compositionPath_ = path;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the composition is what the file says
+    sceneFileAhead_ = false;
     auto installed = installComposition(std::move(*comp));
     const std::size_t released = registry_.releaseUnused();
     if (released > 0) {
@@ -2000,6 +2017,15 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
     // "the director moved my camera" report by another road. A project *load* goes through
     // `loadComposition` and does not carry it, because a viewpoint in one world means nothing in
     // another.
+    if (!rereadUnderPlayhead_) { // read twice before a frame: the first had the state
+        beforeReread_ = {.seconds = transport_.positionSeconds(), .routes = modulator_.routes(), .drawn = {}, .pressed = {}};
+        if (const scene::Composition* was = composition(); was != nullptr) {
+            for (const scene::SkinnedRig& rig : was->scene().rigs) {
+                beforeReread_.drawn[rig.name] = {rig.palette, rig.pose, rig.paletteTime};
+            }
+            beforeReread_.pressed = was->scene().presses.now;
+        }
+    }
     std::optional<scene::CameraPose> keepViewpoint;
     if (const scene::Composition* was = composition(); was != nullptr && was->editorCameraSeeded()) {
         keepViewpoint = was->editorCamera();
@@ -2007,6 +2033,7 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
     const scene::ViewportView keepView =
         composition() != nullptr ? composition()->viewportView() : scene::ViewportView{};
     auto installed = installComposition(std::move(*comp));
+    captureSceneOwnedOrigins(); // the document may name other settings than the one it replaces
     if (scene::Composition* now = composition(); now != nullptr) {
         now->setViewportView(keepView);
         if (keepViewpoint) {
@@ -2062,7 +2089,14 @@ Result<void> Engine::installComposition(std::unique_ptr<scene::Composition> comp
     }
     comp->setAimFollow(std::move(keepFollow));
     comp->setContinuousTake(keepContinuousTake);
+    const std::size_t scenes = params_.ordered().size();
     installController(std::move(comp));
+    rebuildMark_ = RebuildMark{.project = {}, .registrations = params_.registrations()};
+    for (std::size_t i = scenes; i < params_.ordered().size(); ++i) {
+        if (const std::string& path = params_.ordered()[i]->path(); !path.starts_with("fx/")) { // the scene's effects
+            rebuildMark_.project.insert(path);
+        }
+    }
     // Now the parameters exist. The project's own `parameters` block is applied at the end of the
     // project load and still overrides anything set here.
     if (auto r = scene::applyPostJson(postJson, postParams_); !r) {
@@ -2072,6 +2106,12 @@ Result<void> Engine::installComposition(std::unique_ptr<scene::Composition> comp
 }
 
 Result<void> Engine::saveComposition(const std::filesystem::path& path) {
+    finishSave();
+    return saveCompositionThrough(path, [&](const scene::Composition& comp) { return comp.saveFile(path); });
+}
+
+Result<void> Engine::saveCompositionThrough(const std::filesystem::path& path,
+                                            const std::function<Result<void>(const scene::Composition&)>& write) {
     auto* comp = composition();
     if (comp == nullptr) {
         return fail("the current scene is not a composition (use New Composition or add a node first)");
@@ -2101,7 +2141,7 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     if (!rigPath.empty()) {
         comp->rebaseLightRigPath(registry_.relativise(registry_.resolve(rigPath)));
     }
-    if (auto r = comp->saveFile(path); !r) {
+    if (auto r = write(*comp); !r) {
         return r;
     }
     if (!environmentPath_.empty()) {
@@ -2112,6 +2152,7 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     }
     compositionPath_ = path;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the file now holds the document
+    sceneFileAhead_ = false;
     sceneHoldsItsValues();
     return {};
 }
@@ -2242,6 +2283,7 @@ Result<void> Engine::loadFile(const std::filesystem::path& path) try {
 }
 
 Engine::~Engine() {
+    finishSave(); // a person's save is never dropped
     liveFeeds_.reset(); // ADR-1580: reads `channels_`
     channels_.reset(); // ADR-1521: reads the input's streams
     runner_.reset();
@@ -3128,11 +3170,15 @@ void Engine::replayComposition(double seconds, ReplaySignals* signalReplay) {
             ~ReplayedCues() { composition.setClipCueSource({}); }
         } const replayedCues{*composition};
         composition->setClipCueSource(seq::replayedCues(sequence_, sequenceReport_.events.clips, *composition));
+        const bool windowed = replayWindow_ > 0.0 && seconds > replayWindow_; // ADR-3352
+        composition->navigatedCrowd().setReplayWindow(replayWindow_);
+        composition->navigatedCrowd().setReplayControl(replayControl_);
         composition->seekWithDirector(seconds, params_,
-                                      entity::SeekBudget{.maxSeconds = 90.0,
+                                      entity::SeekBudget{.maxSeconds = windowed ? replayWindow_ : 90.0,
                                                          .maxBodySteps = seekBodyStepBudget_,
-                                                         .mode = seekMode,
-                                                         .rate = seekRate_},
+                                                         .mode = windowed ? entity::SeekMode::Window : seekMode,
+                                                         .rate = seekRate_,
+                                                         .control = replayControl_},
                                       seekStep_, signalReplay); // ADR-2239: the play's grid
     }
     // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were
@@ -3149,8 +3195,10 @@ void Engine::replayComposition(double seconds, ReplaySignals* signalReplay) {
 // they are replayed: the piece's own signals never stopped.
 void Engine::replayRereadScene() {
     rereadUnderPlayhead_ = false;
+    BeforeReread before = std::exchange(beforeReread_, {});
+    carryRouteStates(std::move(before.routes));
     scene::Composition* comp = composition();
-    const double seconds = transport_.positionSeconds();
+    const double seconds = before.seconds; // the last frame's: a live transport is already at this one's
     if (comp == nullptr || seconds <= 0.0) {
         return;
     }
@@ -3166,13 +3214,50 @@ void Engine::replayRereadScene() {
     }
     replayComposition(seconds, signalReplay);
     modulator_.routes() = std::move(routes);
+    // The next frame's motion is from where the last one drew them, and a character posed at a rate holds that pose until its
+    // next beat. Standing still, one is posed again at once, as the edit may be of its pose. So with the plants: how they
+    // leaned is where their motion is from.
+    comp->scene().presses.now = std::move(before.pressed);
+    for (scene::SkinnedRig& rig : comp->scene().rigs) {
+        const auto drawn = before.drawn.find(rig.name);
+        if (drawn != before.drawn.end() && !rig.palette.empty() && drawn->second.palette.size() == rig.palette.size() &&
+            drawn->second.pose.local.size() == rig.skeleton.joints.size() && drawn->second.pose.weights.size() == rig.pose.weights.size()) {
+            rig.palette = std::move(drawn->second.palette);
+            rig.pose = std::move(drawn->second.pose);
+            rig.paletteTime = isPlaying() ? drawn->second.at : -1.0;
+            rig.posedByReplay = false;
+            rig.reseedPrevious = false;
+        } else if (rig.posedByReplay) {
+            rig.reseedPrevious = false;
+        }
+    }
+}
+
+// ADR-3249: a route that is the same after the scene was read again goes on from where it was: its smoothing, its envelope,
+// its level. One that is new or was changed starts empty.
+void Engine::carryRouteStates(std::vector<params::ModRoute> before) {
+    std::vector<bool> taken(before.size(), false);
+    for (params::ModRoute& now : modulator_.routes()) {
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            const params::ModRoute& was = before[i];
+            if (!taken[i] && was.source == now.source && was.target == now.target && was.component == now.component &&
+                params::routeToJson(was).at("chain") == params::routeToJson(now).at("chain")) {
+                now.state = was.state;
+                now.lastOutput = was.lastOutput;
+                taken[i] = true;
+                break;
+            }
+        }
+    }
 }
 
 void Engine::seekSeconds(double seconds) {
     // ADR-182's control, and it is here rather than in the instrument on purpose: this is inside the
     // work a seek performs, so a calibration run slows the *pipeline* by a known amount and the
     // latency harness either sees it or is not a latency harness. Zero unless --latency-inject asked.
-    core::applyInjectedDelayForOpenInteraction();
+    if (!offMainThread_) {
+        core::applyInjectedDelayForOpenInteraction();
+    }
     // TEMPORARY (ui-responsiveness phase 2): every seek, wherever it came from.
     ++probe2::frame().seeks;
     const probe2::Add probeSeek(probe2::frame().seekMs);
@@ -3309,7 +3394,9 @@ void Engine::seekSeconds(double seconds) {
             probe.withoutRoutes();
             probe.reset();
             const auto frames = static_cast<std::uint64_t>(std::floor(std::max(seconds, 0.0) * fps + 1e-6));
-            for (std::uint64_t k = 0; k <= frames; ++k) {
+            const std::uint64_t first = firstReplayed(frames, fps);
+            core::replayBegins(replayControl_, frames + 1 - first);
+            for (std::uint64_t k = first; k <= frames && core::replayProceeds(replayControl_); ++k) {
                 const double now = static_cast<double>(k) / fps;
                 probe.build(now, k == 0 ? 0.0 : 1.0 / fps);
                 palette_.step(now, probe.bus(), true);
@@ -3337,7 +3424,9 @@ void Engine::seekSeconds(double seconds) {
     seekPending_ = false;
     // T3 for the interaction log: the authoritative state has changed. Everything above this line
     // is what a scrub costs, and the log's `input->ack` minus this is where it went.
-    core::interactions().markModel();
+    if (!offMainThread_) {
+        core::interactions().markModel();
+    }
 }
 
 // ADR-1168: the control layer, replayed. What a play from zero does to the sources, the scene states and the routes
@@ -3733,7 +3822,9 @@ void Engine::replayControl(double target) {
     replay.reset();
     modulator_.resetState();
     sources_.reset();
-    states_.reset(params_, presets_, 0.0, &runWrites_);
+    const auto frames = static_cast<std::uint64_t>(std::floor(std::max(target, 0.0) * fps + 1e-6));
+    const std::uint64_t from = firstReplayed(frames, fps);
+    states_.reset(params_, presets_, static_cast<double>(from) / fps, &runWrites_);
     signals::SignalBus scratch = bus_;
     // The finals a step must reset are the ones the routes write (everything else is never moved off its base by
     // this replay); resetting all ~4,000 of them every step was a third of the replay's cost.
@@ -3758,10 +3849,10 @@ void Engine::replayControl(double target) {
         }
     }
     std::vector<std::vector<float>> sourceKnobs;
-    const auto frames = static_cast<std::uint64_t>(std::floor(std::max(target, 0.0) * fps + 1e-6));
     // Through the frame at the target itself: the landing update that follows a seek runs at dt 0 (a render's first
     // tick after its seek), so it re-derives the outputs without stepping any integral, timer or transition again.
-    for (std::uint64_t k = 0; k <= frames; ++k) {
+    core::replayBegins(replayControl_, frames + 1 - from);
+    for (std::uint64_t k = from; k <= frames && core::replayProceeds(replayControl_); ++k) {
         const double now = static_cast<double>(k) / fps;
         const double dt = k == 0 ? 0.0 : 1.0 / fps;
         replay.build(now, dt);
@@ -3825,6 +3916,203 @@ void Engine::replayControl(double target) {
         }
     }
     ++stats_.controlReplays;
+}
+
+// ---- playing while an agent works (ADR-3342) --------------------------------------------------
+
+void Engine::setAgentWriter(bool held) {
+    agentWriter_ = held;
+    if (held) {
+        performance_.begin(params_, runWrites_); // at once: nothing played from here reaches the project
+    }
+}
+
+void Engine::setAgentTransaction(bool open) {
+    agentTransaction_ = open;
+    if (open) {
+        performance_.begin(params_, runWrites_);
+    } else {
+        agentCall_ = std::chrono::steady_clock::now(); // the quiet time runs from the end
+    }
+}
+
+void Engine::noteAgentCall() {
+    agentCall_ = std::chrono::steady_clock::now();
+    performance_.begin(params_, runWrites_);
+}
+
+bool Engine::playingHeard() const {
+    if (!performance_.active()) {
+        return false;
+    }
+    if (performance_.holding()) {
+        return true;
+    }
+    for (signals::SignalId id = 0; id < bus_.size(); ++id) {
+        const std::string_view name = bus_.info(id).name;
+        if (name.starts_with("control.")) {
+            const control::ChannelRest* rest = controlHub_.map().restFor(name.substr(8));
+            if (std::abs(bus_.value(id) - (rest != nullptr ? rest->rest : 0.0f)) > 1.0e-3f) {
+                return true;
+            }
+        } else if (liveSonic() && ((name == "response.level" && bus_.value(id) > 1.0e-3f) ||
+                                   (name == "notes.active" && bus_.value(id) > 0.5f))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Engine::liveReachesPiece() const {
+    return performance_.active() &&
+           (!performance_.empty() || controlHub_.messagesApplied() > 0 || (input_ != nullptr && liveSonic()));
+}
+
+namespace {
+
+// The copy at `position`, as a render sees it.
+void evaluateAt(Engine& engine, double position, int width, int height) {
+    FixedStepClock clock(std::max(engine.renderSettings().fps, 1.0));
+    clock.restartAt(position);
+    engine.setViewport(width, height);
+    engine.update(engine.tick(clock));
+}
+
+} // namespace
+
+SeenCopy::SeenCopy() = default;
+
+SeenCopy::~SeenCopy() {
+    if (worker.joinable()) {
+        worker.join();
+    }
+}
+
+std::string SeenCopy::collect() {
+    if (!job || building.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return {};
+    }
+    worker.join();
+    std::string error = std::move(job->error);
+    retire(std::move(engine));
+    engine = std::move(job->engine);
+    project = jobProject;
+    scene = jobScene;
+    serial = jobSerial;
+    at = std::chrono::steady_clock::now();
+    job.reset();
+    return error;
+}
+
+void SeenCopy::retire(std::unique_ptr<Engine> old) {
+    std::erase_if(retiring, [](const std::future<void>& f) {
+        return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+    if (old) {
+        retiring.push_back(std::async(std::launch::async, [dead = std::move(old)]() mutable { dead.reset(); }));
+    }
+}
+
+std::uint64_t Engine::seenCopiesStarted() const { return seen_ ? seen_->started : 0; }
+
+std::optional<std::shared_future<void>> Engine::takeSeenPending() {
+    return std::exchange(seenPending_, std::nullopt);
+}
+
+Engine& Engine::seenByAgent() {
+    if (personReading_ || !playingHeard()) {
+        return *this;
+    }
+    if (!seen_) {
+        seen_ = std::make_unique<SeenCopy>();
+    }
+    SeenCopy& s = *seen_;
+    if (const std::string error = s.collect(); !error.empty()) {
+        throw std::runtime_error(fmt::format("the scene could not be read without the live playing: {}", error));
+    }
+    const bool current = s.engine && s.project == revisions_.project && s.scene == revisions_.scene;
+    // Owed: one made since the call asked will do, though the person has edited again since. One made before it will
+    // not: it may lack the caller's own last edit.
+    const bool owed = seenOwedSince_ && s.serial > *seenOwedSince_;
+    if (s.engine && (owed || (current && std::chrono::steady_clock::now() - s.at < std::chrono::seconds(2)))) {
+        return *s.engine;
+    }
+    if (!s.job) {
+        startSeenCopy(current);
+    }
+    seenPending_ = s.building;
+    throw std::runtime_error("the scene is being read without the live playing; ask again in a moment");
+}
+
+void Engine::startSeenCopy(bool current) {
+    SeenCopy& s = *seen_;
+    auto job = std::make_shared<SeenCopy::Job>();
+    s.job = job;
+    s.building = job->done.get_future().share();
+    s.jobProject = revisions_.project;
+    s.jobScene = revisions_.scene;
+    s.jobSerial = ++s.started;
+    const double position = transport().snapshot().positionSeconds;
+    const int width = renderSettings().width;
+    const int height = renderSettings().height;
+    if (current) {
+        // Nothing was edited: the copy it has is brought to now.
+        s.worker = std::thread([job, engine = std::move(s.engine), position, width, height]() mutable {
+            try {
+                evaluateAt(*engine, position, width, height);
+                job->engine = std::move(engine);
+            } catch (const std::exception& e) {
+                job->error = e.what();
+            }
+            job->done.set_value();
+        });
+        return;
+    }
+    static std::atomic<std::uint64_t> serial{0};
+    std::error_code ec;
+    std::filesystem::path copy = std::filesystem::temp_directory_path(ec) /
+                                 fmt::format("avgen-seen-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
+    // The document is taken here, as the project stands; writing it out and loading it are the worker's.
+    nlohmann::json doc = projectDocumentImpl(copy, true, nullptr, true);
+    s.worker = std::thread([job, doc = std::move(doc), copy = std::move(copy), position, width, height] {
+        std::error_code removed;
+        try {
+            if (auto wrote = api::writeFileAtomic(copy, doc.dump(2) + "\n"); !wrote) {
+                job->error = wrote.error().message;
+            } else {
+                auto fresh = std::make_unique<Engine>(EngineMode::Offline);
+                fresh->setLiveControl(false);
+                if (auto loaded = fresh->loadProject(copy); !loaded) {
+                    job->error = loaded.error().message;
+                } else {
+                    evaluateAt(*fresh, position, width, height);
+                    job->engine = std::move(fresh);
+                }
+            }
+        } catch (const std::exception& e) {
+            job->error = e.what();
+        }
+        std::filesystem::remove(copy, removed);
+        job->done.set_value();
+    });
+}
+
+void Engine::servicePlayingApart() {
+    const bool recent = agentCall_ && std::chrono::duration<double>(std::chrono::steady_clock::now() - *agentCall_).count() <
+                                          agentQuietSeconds_;
+    if (agentWriter_ || agentTransaction_ || recent) {
+        performance_.begin(params_, runWrites_);
+    } else if (performance_.active()) {
+        agentCall_.reset();
+        if (seen_) {
+            seen_->retire(std::move(seen_->engine));
+            seen_->jobProject = ~std::uint64_t{0}; // a copy still being built is of the playing that has ended
+        }
+        playedApart_.result = performance_.end(params_, runWrites_);
+        ++playedApart_.count;
+        heldBack_ = 0;
+        controlHub_.mapper().resetPickup(); // a base may not be where its knob left it
+    }
 }
 
 // ---- the interactive seek -------------------------------------------------------------------
@@ -4245,6 +4533,13 @@ Result<void> Engine::useAudioInputBackend(std::unique_ptr<audio::CaptureBackend>
     return adoptAudioInput(std::move(input));
 }
 
+void Engine::setInputTap(audio::InputTap* tap) {
+    inputTap_ = tap;
+    if (input_) {
+        input_->setTap(tap);
+    }
+}
+
 Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     liveFeeds_.reset(); // ADR-1580: reads `channels_`
     channels_.reset(); // reads the old input's streams: goes first
@@ -4256,11 +4551,14 @@ Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     runner_ = std::make_unique<analysis::AnalysisRunner>(analyzerConfig_, input->analysisStream());
     startRunner();
     input_ = std::move(input);
+    input_->setTap(inputTap_);
     inputStopped_ = false;
     rebuildChannelAnalysis({}); // a new device: nothing carries over
-    audioFile_.reset();
-    audioPath_.clear();
-    ++audioGeneration_; // ADR-2164
+    if (takeRun_ == nullptr) { // the project's track is still its own after a take
+        audioFile_.reset();
+        audioPath_.clear();
+        ++audioGeneration_; // ADR-2164
+    }
     clock_.music.reset();
     clock_.hasFrame = false;
     clock_.beatPhase = 0.0;
@@ -4396,7 +4694,7 @@ void Engine::setInputMainChannels(std::vector<std::uint32_t> channels) {
 void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys) {
     // The render side's state per source follows its key, so an edit to one source leaves the others' latches alone.
     std::vector<analysis::LiveStemLatch> latches(inputSources_.size());
-    std::vector<std::chrono::steady_clock::time_point> last(inputSources_.size());
+    std::vector<std::int64_t> last(inputSources_.size());
     std::vector<std::uint8_t> active(inputSources_.size(), 0);
     for (std::size_t i = 0; i < inputSources_.size(); ++i) {
         for (std::size_t j = 0; j < previousKeys.size() && j < inputLatches_.size(); ++j) {
@@ -4459,7 +4757,9 @@ void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys
             liveFeeds_ = std::make_unique<analysis::LiveFeedMixer>(*channels_, std::move(slots), routing);
         }
     }
-    channels_->start();
+    if (takeRun_ == nullptr) {
+        channels_->start(); // a take steps it (ADR-3338)
+    }
 }
 
 void Engine::watchInputDevice() {
@@ -4548,11 +4848,18 @@ void Engine::reportInputSources() {
     inputReportBusy_ = busy;
 }
 
+std::int64_t Engine::sourceClockNs() const {
+    return takeRun_ != nullptr ? takeRun_->nanos
+                               : std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count();
+}
+
 void Engine::publishInputSources() {
     // A source with no frame for this long reads inactive: the device stalled, or its analysis cannot keep up. Never
     // a held value, never an event that stays asserted.
-    constexpr auto kStale = std::chrono::milliseconds(250);
-    const auto now = std::chrono::steady_clock::now();
+    constexpr std::int64_t kStale = 250'000'000; // ns
+    const std::int64_t now = sourceClockNs();
     const bool live = input_ && input_->connected();
     const int historySpectrum = liveSourceIndex(feeds_.spectrumSource()); // ADR-1631
     const int historyOnsets = liveSourceIndex(feeds_.onsetsSource());
@@ -4575,15 +4882,14 @@ void Engine::publishInputSources() {
                     liveHistoryPending_[k] = std::max(liveHistoryPending_[k], rows[k]); // until the next history row
                 }
             }
-            if (f.frame.onset && input_->sampleRate() > 0) {
+            if (takeRun_ == nullptr && f.frame.onset && input_->sampleRate() > 0) { // latency measures the machine
                 // When the newest sample of the window that found it arrived, from the input's last block stamp.
                 const audio::AudioInput::BlockStamp stamp = input_->lastBlock();
                 const double rate = static_cast<double>(input_->sampleRate());
                 const double windowEnd = f.frame.timeSeconds * rate + static_cast<double>(analyzerConfig_.windowSize) / 2.0;
                 const double arrivedNs = static_cast<double>(stamp.steadyNs) -
                                          (static_cast<double>(stamp.frameEnd) - windowEnd) / rate * 1e9;
-                const double nowNs = static_cast<double>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+                const auto nowNs = static_cast<double>(now);
                 constexpr std::size_t kLatencyRing = 1024;
                 if (inputLatencyMs_.size() < kLatencyRing) {
                     inputLatencyMs_.push_back((nowNs - arrivedNs) / 1e6);
@@ -5312,29 +5618,23 @@ class TimelineTransformAutomation final : public world::HistoryAutomation {
 public:
     explicit TimelineTransformAutomation(const params::Timeline& timeline) : timeline_(timeline) {}
 
-    [[nodiscard]] bool transformDelta(const params::IParameter& param, double seconds,
-                                      glm::vec3& delta) const override {
+    [[nodiscard]] bool transformOfBase(const params::IParameter& param, double seconds, glm::vec3& out) const override {
         if (!timeline_.enabled) {
             return false;
         }
         bool any = false;
-        delta = glm::vec3(0.0f);
         const std::size_t count = std::min<std::size_t>(param.componentCount(), 3);
+        for (std::size_t c = 0; c < count; ++c) {
+            out[static_cast<int>(c)] = param.baseComponent(c);
+        }
         for (const params::Track& track : timeline_.tracks()) {
             if (!track.enabled || track.param != &param || track.timeBase != params::TimeBase::Seconds) {
                 continue;
             }
             const params::KeyValue value = track.evaluate(seconds);
             const auto apply = [&](std::size_t c, float v) {
-                const float base = param.baseComponent(c);
-                const float current = base + delta[static_cast<int>(c)];
-                float next = current;
-                switch (track.mode) {
-                case params::TrackMode::Replace: next = v; break;
-                case params::TrackMode::Add: next = current + v; break;
-                case params::TrackMode::Multiply: next = current * v; break;
-                }
-                delta[static_cast<int>(c)] = next - base;
+                float& now = out[static_cast<int>(c)];
+                now = params::limited(param, c, params::applyTrackMode(track.mode, now, v)); // as `Timeline::apply` sets it
             };
             if (track.component >= 0) {
                 if (static_cast<std::size_t>(track.component) < count) {
@@ -5900,6 +6200,9 @@ void Engine::update(const FrameTime& time) { updateImpl(time, false); }
 void Engine::updateDrivers(const FrameTime& time) { updateImpl(time, true); }
 
 void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
+    if (beforeFrame_ && !driversOnly) {
+        beforeFrame_(time.renderTime);
+    }
     const auto start = std::chrono::steady_clock::now();
     bool newFrame = false;
     if (rereadUnderPlayhead_) {
@@ -5915,7 +6218,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     if (liveSonic_.running()) {
         // ADR-1025: the live clock's reading for this frame, taken before the MIDI is drained, so every message
         // drained this frame is at or before the instant the frame publishes.
-        liveFrameNs_ = sonic::hostNowNs();
+        liveFrameNs_ = takeRun_ != nullptr ? take::replayHostNs(takeRun_->nanos) : sonic::hostNowNs();
         liveFrameSeconds_ = liveSonic_.seconds(liveFrameNs_);
     }
 
@@ -5938,7 +6241,11 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         }
     }
 
-    if (mode_ == EngineMode::Offline) {
+    if (takeRun_ != nullptr) {
+        // ADR-3337: the take's transport lines, on the take's clock, in either mode.
+        transport_.setMode(TransportMode::Offline);
+        transport_.setOfflinePosition(takeRun_->position);
+    } else if (mode_ == EngineMode::Offline) {
         // The offline position, taken from whatever clock produced this frame. No clamp, no loop and
         // no end rule: a render of 0..120 s against 30 s of audio renders 120 seconds, and a loop
         // set for previewing must not silently become part of an export (ADR-102).
@@ -5946,7 +6253,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         transport_.setOfflinePosition(time.renderTime);
     }
 
-    if (mode_ == EngineMode::Live) {
+    if (mode_ == EngineMode::Live || (takeRun_ != nullptr && input_ != nullptr)) {
         if (runner_ && runner_->acquire()) {
             newFrame = true;
             publishFrame(clock_, bus_, runner_->latest());
@@ -6007,12 +6314,17 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
 
     // Live control first: MIDI clock messages feed this frame's beat clock, transport commands
     // move the position the time signals read, parameter writes precede modulation.
+    if (projectGeneration_ != midiKeyProjectGeneration_ && performance_.active()) {
+        // ADR-3342: what was played belonged to the other project. (A rollback rebuilds the scene, not the project.)
+        performance_.restart(params_);
+    }
     if (sceneGeneration_ != midiKeySceneGeneration_ || projectGeneration_ != midiKeyProjectGeneration_) {
         // ADR-1700: another scene or project, so another set of scene-scope MIDI mappings (asked only when one changed).
         midiKeySceneGeneration_ = sceneGeneration_;
         midiKeyProjectGeneration_ = projectGeneration_;
         controlHub_.setSceneKey(midiSceneKey());
     }
+    servicePlayingApart();
     controlHub_.update(*this, time);
     if (controlSource().needsAttach()) {
         sources_.attach(bus_, params_); // new control channels: declare and rebind routes
@@ -6047,7 +6359,25 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         const double bpm = sourceContext_.tempoBpm > 1.0f ? static_cast<double>(sourceContext_.tempoBpm) : 120.0;
         beat.beatSeconds = 60.0 / bpm;
         beat.barSeconds = beat.beatSeconds * static_cast<double>(meter().beatsPerBar);
-        states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_, &runWrites_);
+        const auto step = [&] {
+            states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_, &runWrites_);
+        };
+        if (!states_.empty() && liveReachesPiece()) {
+            // ADR-3342: a state a live signal brings on changes the picture, not the project.
+            std::vector<std::string> paths;
+            for (const SceneState& state : states_.states) {
+                if (const params::Preset* preset = presets_.find(state.preset); preset != nullptr) {
+                    for (const auto& [path, values] : preset->values) {
+                        paths.push_back(path);
+                    }
+                }
+            }
+            std::sort(paths.begin(), paths.end());
+            paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+            performance_.playPiece(params_, paths, step, [this] { return states_.writesByRun(); });
+        } else {
+            step();
+        }
         bus_.set(stateProgressSignal_, states_.progress());
         bus_.set(stateIndexSignal_, static_cast<float>(std::max(0, states_.currentIndex())));
     }
@@ -6056,6 +6386,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         refreshCrowdMotion(); // ADR-2225: the navigated crowd's parameters over the song, before it walks
     }
     params_.resetFinals();
+    performance_.apply(params_); // ADR-3342: what is played while an agent works, over the bases
     timeline_.apply(timelineClock_); // automation: the first modulation layer (ADR-018)
     // Spatial reactivity, between automation and the routes (ADR-097). After timeline_.apply so a
     // field that follows a baked actor reads the position that actor has *at this instant* --
@@ -6144,6 +6475,9 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
             }
         }
         comp->setSimulationInputKey(key);
+    }
+    if (scene::Composition* const comp = composition()) {
+        comp->holdContacts(performing_);
     }
     controller_->update(time);
     // ADR-703: this step's drawn transforms into HIST, after the flattening and before the effects
@@ -6267,7 +6601,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     // Note what this implies and do not paper over it: a UI edit happens inside `ui.build`, which
     // runs after this, so the evaluated consequence of an edit is always one frame later than the
     // edit. That one frame is real and belongs in `input->final visual`.
-    if (!seekPending_) {
+    if (!seekPending_ && !offMainThread_) {
         core::interactions().markPresentation();
     }
     const auto end = std::chrono::steady_clock::now();
@@ -6544,7 +6878,9 @@ void Engine::startRunner() {
                                                       sonic_ ? sonic_->timbreConfig : sonic::TimbreConfig{});
     liveTimbre_->setEnabled(liveSonic_.running());
     runner_->setTap(liveTimbre_.get());
-    runner_->start();
+    if (takeRun_ == nullptr) {
+        runner_->start(); // a take steps it (ADR-3338)
+    }
 }
 
 Result<void> Engine::setLiveSonic(bool enabled) {

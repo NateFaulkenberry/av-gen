@@ -1,5 +1,7 @@
 #include "ui/settings_panel.hpp"
 
+#include "footage/reader.hpp"
+
 #include "ui/style.hpp"
 #include "app/engine.hpp"
 #include "app/interactive_resolution.hpp"
@@ -27,7 +29,7 @@ namespace avgen::ui {
 namespace {
 
 constexpr std::array<const char*, static_cast<std::size_t>(SettingsPanel::Section::Count)>
-    kSectionNames{{"General", "Rendering", "Claude", "Advanced"}};
+    kSectionNames{{"General", "Rendering", "Claude", "Filmed takes", "Advanced"}};
 
 void resizableBuffer(std::string& buffer, std::size_t capacity) {
     if (buffer.size() < capacity) {
@@ -106,6 +108,7 @@ void SettingsPanel::draw(app::Engine& engine) {
         case Section::General: drawGeneral(); break;
         case Section::Rendering: drawRendering(); break;
         case Section::Claude: drawClaude(); break;
+        case Section::FilmedTakes: drawFilmReader(); break;
         case Section::Advanced: drawAdvanced(); break;
         default: break;
         }
@@ -123,6 +126,7 @@ void SettingsPanel::drawGeneral() {
     if (settings != nullptr) {
         int appearance = static_cast<int>(settings->appearance);
         propertyLabel("Theme", "System follows macOS");
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::Combo("##appearance-theme", &appearance, "System\0Dark\0Light\0")) {
             settings->appearance = static_cast<app::AppearanceTheme>(std::clamp(appearance, 0, 2));
             if (onAppearanceChanged) {
@@ -148,6 +152,21 @@ void SettingsPanel::drawGeneral() {
         }
         hint("Create leaves the workspace bar, and new projects open in Inspect.");
     }
+    // ADR-3351.
+    if (settings != nullptr) {
+        sectionHeading("Saving", "Autosave");
+        if (ImGui::Checkbox("Save automatically", &settings->studio.autosave) && onChanged) {
+            onChanged();
+        }
+        propertyLabel("Every (minutes)");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputInt("##autosave-minutes", &settings->studio.autosaveMinutes)) {
+            settings->studio.autosaveMinutes = std::clamp(settings->studio.autosaveMinutes, 1, 60);
+            if (onChanged) {
+                onChanged();
+            }
+        }
+    }
     sectionHeading("Workspace", "Editor layout");
     // ADR-3010: the timeline's track height for projects that have not chosen their own.
     if (settings != nullptr) {
@@ -159,6 +178,7 @@ void SettingsPanel::drawGeneral() {
             }
         }
         propertyLabel("Timeline track height", "A project can choose its own");
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::Combo("##timeline-density", &density, "Compact\0Normal\0Expanded\0")) {
             settings->timelineDensity = kNames[std::clamp(density, 0, 2)];
             if (onChanged) {
@@ -180,6 +200,7 @@ void SettingsPanel::drawRendering() {
     hint("Offline render settings remain per-project in the Render workspace.");
     propertyLabel("Render scale", "Performance / sharpness");
     float scale = *canvasRenderScale;
+    ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::SliderFloat("##canvas-render-scale", &scale, 0.25f, 1.0f, "%.2f")) {
         *canvasRenderScale = scale;
         if (settings != nullptr) {
@@ -204,6 +225,7 @@ void SettingsPanel::drawRendering() {
         propertyLabel("Live quality", "Auto holds the target frame rate");
         static const char* levels[] = {"Auto", "Ultra", "High", "Medium", "Low", "Emergency"};
         int level = settings->liveQualityPinned ? 1 + static_cast<int>(*settings->liveQualityPinned) : 0;
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::Combo("##live-quality", &level, levels, 6)) {
             if (level == 0) {
                 settings->liveQualityPinned.reset();
@@ -224,6 +246,7 @@ void SettingsPanel::drawRendering() {
         propertyLabel("Target frame rate", "What Auto aims at");
         char target[16];
         std::snprintf(target, sizeof(target), "%d fps", settings->liveTargetFps);
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##live-target", target)) {
             for (const int fps : app::kLiveTargetChoices) {
                 char label[16];
@@ -248,6 +271,7 @@ void SettingsPanel::drawRendering() {
         propertyLabel("Lowest scale", "How far Auto may go");
         char current[16];
         std::snprintf(current, sizeof(current), "%.2fx", static_cast<double>(settings->adaptiveCanvasFloor));
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##adaptive-canvas-floor", current)) {
             for (const float choice : app::kLiveScaleFloorChoices) {
                 char label[16];
@@ -274,6 +298,7 @@ void SettingsPanel::drawRendering() {
         propertyLabel("Anti-aliasing", "Live viewport edges");
         const char* modes[] = {"Off", "FXAA"};
         int mode = settings->liveAntialias ? 1 : 0;
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::Combo("##live-antialias", &mode, modes, 2)) {
             settings->liveAntialias = mode == 1;
             if (onChanged) {
@@ -899,6 +924,131 @@ void SettingsPanel::drawClaudeAgents() {
     if (changed && onChanged) {
         onChanged();
     }
+}
+
+void SettingsPanel::poll() {
+    if (filmTaken_ || settings == nullptr) {
+        return;
+    }
+    const footage::InstallState s = filmInstaller_.state();
+    if (s.stage != footage::InstallState::Stage::Done) {
+        return;
+    }
+    filmTaken_ = true; // whole and agreed to: from here on the agents may use it
+    settings->claude.agents.filmReader = s.folder.string();
+    settings->claude.agents.filmReaderAgreed = true;
+    filmCheckedAt_ = -100.0;
+    if (onChanged) {
+        onChanged();
+    }
+}
+
+void SettingsPanel::drawFilmReader() {
+    using Stage = footage::InstallState::Stage;
+    if (settings == nullptr) {
+        return;
+    }
+    const Palette& p = palette();
+    app::claude::AgentSettings& a = settings->claude.agents;
+    const auto shown = [this] {
+        const std::string t(filmFolder_.c_str());
+        const auto from = t.find_first_not_of(" \t\r\n");
+        return from == std::string::npos ? std::string{} : t.substr(from, t.find_last_not_of(" \t\r\n") - from + 1);
+    };
+    if (!filmSeeded_) {
+        filmFolder_ = a.filmReader;
+        filmAgreed_ = a.filmReaderAgreed;
+        filmSeeded_ = true;
+    }
+    resizableBuffer(filmFolder_, 1024);
+    const footage::InstallState s = filmInstaller_.state();
+    const bool running = s.stage == Stage::Running;
+    if (const double now = ImGui::GetTime(); now - filmCheckedAt_ > 2.0) { // whether it is still there
+        filmCheckedAt_ = now;
+        const footage::ReaderCheck c = a.filmReader.empty() || !a.filmReaderAgreed ? footage::ReaderCheck{} : footage::checkReader(a.filmReader, false);
+        filmReady_ = c.ready;
+        filmProblem_ = c.problems.empty() ? std::string{} : c.problems.front();
+    }
+
+    sectionHeading("Filmed takes", "Film yourself acting, and a character does what you did");
+    ImGui::TextWrapped("Attach a video in Create and say what you do in it: the agents find the parts, read your movement from them and put it on "
+                       "a character. Reading needs GEM-X, a separate program that is not part of AV Gen. It takes about 9 GB, runs on this "
+                       "Mac with the network off, and is slow: about a minute for each second of video.");
+    ImGui::Spacing();
+    const std::string state = filmReady_                                      ? "Ready"
+                              : !a.filmReader.empty() && a.filmReaderAgreed ? "Not complete: " + filmProblem_
+                                                                             : std::string("Not set up");
+    // A disabled row, not bare text, so it is something the E2E suite can find by its words.
+    ImGui::Selectable((state + "##film-state").c_str(), false, ImGuiSelectableFlags_Disabled);
+
+    ImGui::TextUnformatted("What its licences ask of you");
+    if (ImGui::BeginChild("##film-licences", ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * 10.0f), ImGuiChildFlags_Borders)) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(footage::licencesText());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::EndChild();
+    if (ImGui::Button("SAM License") && openUrl) {
+        openUrl("https://github.com/facebookresearch/sam-3d-body/blob/main/LICENSE");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("NVIDIA Open Model License") && openUrl) {
+        openUrl("https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Apache License 2.0") && openUrl) {
+        openUrl("https://github.com/NVlabs/GEM-X/blob/main/LICENSE");
+    }
+    ImGui::BeginDisabled(running);
+    if (ImGui::Checkbox("I have read the licences and agree to them", &filmAgreed_) && !filmAgreed_ && a.filmReaderAgreed) {
+        a.filmReaderAgreed = false; // taken back: the agents stop using it at once
+        filmCheckedAt_ = -100.0;
+        if (onChanged) {
+            onChanged();
+        }
+    }
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Folder");
+    ImGui::SameLine();
+    ImGui::TextDisabled("Outside any project. Delete the folder to remove it");
+    const float chooseWidth = ImGui::CalcTextSize("Choose...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SetNextItemWidth(-(chooseWidth + ImGui::GetStyle().ItemSpacing.x));
+    ImGui::InputTextWithHint("##film-folder", "where to install it, or where it already is", filmFolder_.data(), filmFolder_.size());
+    ImGui::SameLine();
+    if (ImGui::Button("Choose...##film-folder") && pickFolder) {
+        pickFolder([this](std::string chosen) {
+            if (!chosen.empty() && chosen.front() == '/') {
+                filmFolder_ = chosen;
+                filmFolder_.resize(1024);
+            }
+        });
+    }
+    ImGui::EndDisabled();
+    const std::string folder = shown();
+    const bool may = !running && filmAgreed_ && !folder.empty() && folder.front() == '/';
+    ImGui::BeginDisabled(!may || (filmReady_ && folder == a.filmReader));
+    if (ImGui::Button("Install##film")) {
+        filmTaken_ = false;
+        filmInstaller_.install(folder, filmAgreed_);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Use an existing one##film")) {
+        filmTaken_ = false;
+        filmInstaller_.check(folder, filmAgreed_);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!running);
+    if (ImGui::Button("Stop##film")) {
+        filmInstaller_.stop();
+    }
+    ImGui::EndDisabled();
+    const std::string words = running ? s.doing : s.stage == Stage::Done ? "Installed" : s.stage == Stage::Stopped ? "Stopped. What arrived is kept; Install goes on from there" : std::string{};
+    ImGui::ProgressBar(static_cast<float>(s.progress), ImVec2(-FLT_MIN, 0.0f), words.c_str());
+    if (s.stage == Stage::Failed) {
+        colouredText(p.error, s.message);
+    }
+    ImGui::Dummy(ImVec2(0.0f, ImGui::GetTextLineHeight()));
 }
 
 void SettingsPanel::drawAdvanced() {
