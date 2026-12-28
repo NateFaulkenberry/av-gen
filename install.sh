@@ -440,6 +440,9 @@ tools() {
     if have brew; then good "Homebrew"; else
         yes_no tools_brew "Install Homebrew now? It asks for your Mac password." yes || stop "This installer needs Homebrew for the other tools."
         record homebrew
+        say "Type your Mac password when it asks (nothing shows while you type), then press Return to go on."
+        say "You can ignore the \"Next steps\" it prints at the end: this installer does them."
+        gap
         by_hand homebrew "Install Homebrew (it asks for the Mac password)." '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
         [ $REHEARSE = 1 ] || brew_env
         [ $REHEARSE = 1 ] || have brew || stop "Homebrew is not there yet. Read its last lines above, then run this again."
