@@ -443,6 +443,12 @@ fn mediumEmissionAt(s: u32, p: vec3<f32>, shape: f32, t: f32) -> vec3<f32> {
         let c = mix(thin.rgb, thick.rgb, smoothstep(0.0, 0.85, shape));
         return c * (shape * thick.w);
     }
+    return mediumGlowAt(s, p, shape, fogColourKeys(shape));
+}
+
+// The vortex's and the fog's own light, with the two colour keys given (ADR-3366: a fog read over a
+// whole step hands in the keys averaged over it).
+fn mediumGlowAt(s: u32, p: vec3<f32>, shape: f32, keys: vec2<f32>) -> vec3<f32> {
     let l3 = mediaLane(s, 3u);
     if (shape <= 0.0 || l3.z <= 0.0) {
         return vec3<f32>(0.0);
@@ -450,8 +456,8 @@ fn mediumEmissionAt(s: u32, p: vec3<f32>, shape: f32, t: f32) -> vec3<f32> {
     // Colour hierarchy: DARK -> MID -> LUMINOUS ACCENT, keyed on density, so the bright colour
     // appears only in the dense filaments and the bulk of the cloud stays deep. Saturating
     // everything is the failure mode the brief names.
-    var c = mix(mediaLane(s, 9u).rgb, mediaLane(s, 10u).rgb, smoothstep(0.0, 0.45, shape));
-    let filament = smoothstep(0.62, 0.95, shape) * clamp(l3.w, 0.0, 4.0);
+    var c = mix(mediaLane(s, 9u).rgb, mediaLane(s, 10u).rgb, keys.x);
+    let filament = keys.y * clamp(l3.w, 0.0, 4.0);
     c = c + mediaLane(s, 11u).rgb * filament;
     // ADR-575 (§26): the emission's own height influence, as a per-kind ARM rather than a lane
     // read. `mediumEmissionAt` is a shared accessor and lane 12's meaning is per-kind, which is
@@ -1243,10 +1249,7 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
                     let d = shape * mediumDensityCoeff(s);
                     mediumDensity = mediumDensity + d;
                     mediumScatter = mediumScatter + (d * mediumScatterWeight(s)) * mediumAlbedo(s);
-                    // The emission is a colour keyed on the density times the density, so the key is
-                    // the density where the fog is and the amount is the step's own mean.
-                    mediumEmission = mediumEmission + mediumEmissionAt(s, origin + direction * at, cell.colour,
-                                                                      vol.noiseParams.w) * (shape / cell.colour);
+                    mediumEmission = mediumEmission + mediumGlowAt(s, origin + direction * at, shape, cell.keys);
                     cometLit = cometLit + shape * mediumCometResponse(s);
                     cellDensity = cellDensity + d;
                     cellMoment = cellMoment + d * at;

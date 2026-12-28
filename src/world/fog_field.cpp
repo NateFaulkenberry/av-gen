@@ -339,6 +339,10 @@ float fogShapeBase(const MediumSlot& m, const glm::vec3& rel) {
 
 // ---- ADR-3366: the shape read finer than the march's step, transliterated from `shaders/fog.wgsl` --
 
+glm::vec2 fogColourKeys(float shape) {
+    return {smoothstepf(0.0f, 0.45f, shape), smoothstepf(0.62f, 0.95f, shape)};
+}
+
 std::uint32_t fogCellSamples(const MediumSlot& m, const glm::vec3& span) {
     const float c = m.lane[13].z;
     const float s = m.lane[13].w;
@@ -393,17 +397,17 @@ FogCell fogCellAt(const MediumSlot& m, const glm::vec3& p0, const glm::vec3& spa
     }
     const float detail = fogMacroDetail(m, q, t);
     float sum = 0.0f;
-    float square = 0.0f;
+    glm::vec2 keys(0.0f);
     for (std::uint32_t k = 0; k < count; ++k) {
         const float s = fogDensityRemap(m, std::max(base[k] * detail, 0.0f));
         sum += s;
-        square += s * s;
+        keys += fogColourKeys(s) * s;
     }
     if (sum <= 1e-6f) {
         return out;
     }
     out.shape = sum / static_cast<float>(count);
-    out.colour = square / sum;
+    out.keys = keys / sum;
     return out;
 }
 

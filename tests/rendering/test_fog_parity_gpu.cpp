@@ -105,8 +105,8 @@ fn cs_sample(@builtin(global_invocation_id) gid: vec3<u32>) {
     // ADR-3366: SEVEN vec4s. The step read as a cell starting at the sample, with an off-centre jitter.
     let n = fogCellSamples(f, step);
     let cell = fogCellAt(f, p, step, n, 0.3, t, step);
-    results[i * 7u + 5u] = vec4<f32>(cell.shape, cell.colour, cell.at, f32(n));
-    results[i * 7u + 6u] = vec4<f32>(fogShapeBase(f, rel), 0.0, 0.0, 0.0);
+    results[i * 7u + 5u] = vec4<f32>(cell.shape, cell.keys, cell.at);
+    results[i * 7u + 6u] = vec4<f32>(fogShapeBase(f, rel), f32(n), 0.0, 0.0);
 }
 )";
 
@@ -258,8 +258,8 @@ public:
             g.tinted = glm::vec3(r[3]);
             g.structureX = r[3].w;
             g.band = glm::vec2(r[4]);
-            g.cell = world::FogCell{r[5].x, r[5].y, r[5].z};
-            g.cellSamples = static_cast<std::uint32_t>(r[5].w + 0.5f);
+            g.cell = world::FogCell{r[5].x, glm::vec2(r[5].y, r[5].z), r[5].w};
+            g.cellSamples = static_cast<std::uint32_t>(r[6].y + 0.5f);
             g.base = r[6].x;
             out[i] = g;
         }
@@ -579,7 +579,8 @@ TEST_CASE("the fog shader agrees about a step read finer than the march", "[gpu]
                           Approx(world::fogShapeBase(slot, pts[i] - glm::vec3(slot.lane[0]))).margin(1e-4));
                     CHECK(gpu[i].cell.shape == Approx(cell.shape).margin(2e-3));
                     if (cell.shape > 1e-3f) { // the other two are ratios: undefined where there is no fog
-                        CHECK(gpu[i].cell.colour == Approx(cell.colour).margin(5e-3));
+                        CHECK(gpu[i].cell.keys.x == Approx(cell.keys.x).margin(1e-2));
+                        CHECK(gpu[i].cell.keys.y == Approx(cell.keys.y).margin(1e-2));
                         CHECK(gpu[i].cell.at == Approx(cell.at).margin(2e-3));
                         ++inside;
                     }

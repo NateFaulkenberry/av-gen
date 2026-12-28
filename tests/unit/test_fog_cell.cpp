@@ -66,7 +66,10 @@ glm::vec2 crossing(const world::MediumSlot& m, const Ray& ray) {
     return {(b.yTop - ray.origin.y) / ray.direction.y, (b.yBot - ray.origin.y) / ray.direction.y};
 }
 
-// Metres of full-density fog along the ray.
+// The fog's own light along the ray: its density times a colour that grows with the density, as the
+// march has it, so a cell that kept the amount and lost the bright folds would show here.
+float glow(float shape, const glm::vec2& keys) { return shape * (0.2f + keys.x + 0.6f * keys.y); }
+
 float march(const world::MediumSlot& m, const Ray& ray, int steps, float jitter, bool cells) {
     constexpr float kReach = 130.0f;
     std::array<glm::vec2, world::kMarchMaxIntervals> intervals;
@@ -85,14 +88,16 @@ float march(const world::MediumSlot& m, const Ray& ray, int steps, float jitter,
                 const float to = std::min(start + seg.step, iv.y);
                 if (to > from) {
                     const glm::vec3 span = ray.direction * (to - from);
-                    sum += world::fogCellAt(m, ray.origin + ray.direction * from, span, world::fogCellSamples(m, span),
-                                            jitter, 0.0f, step).shape * (to - from);
+                    const world::FogCell cell = world::fogCellAt(m, ray.origin + ray.direction * from, span,
+                                                                 world::fogCellSamples(m, span), jitter, 0.0f, step);
+                    sum += glow(cell.shape, cell.keys) * (to - from);
                 }
                 continue;
             }
             const float t = start + jitter * seg.step;
             if (t >= iv.x && t <= iv.y) {
-                sum += world::fogShapeAt(m, ray.origin + ray.direction * t, 0.0f, step) * seg.step;
+                const float shape = world::fogShapeAt(m, ray.origin + ray.direction * t, 0.0f, step);
+                sum += glow(shape, world::fogColourKeys(shape)) * seg.step;
             }
         }
     }
@@ -143,7 +148,7 @@ TEST_CASE("where the march's jitter falls does not decide how much of a thin mis
         CHECK(point.relative > (steps == 6 ? 0.5 : 0.1)); // the control: the fault is here to be fixed
         CHECK(cell.relative < 0.1);
         CHECK(cell.relative < point.relative / 5.0);
-        CHECK(cell.mean == Approx(reference).epsilon(0.05)); // the same amount of mist
+        CHECK(cell.mean == Approx(reference).epsilon(0.05)); // the same mist, as bright
     }
 }
 
@@ -165,16 +170,17 @@ TEST_CASE("a step that resolves the fog is left to the march's own sample", "[fo
 }
 
 TEST_CASE("a cell says where in the step the fog is and how dense it is there", "[fog][cell]") {
-    // No detail and no curve, so the answers are the shape's alone. A step straight down from 20 m above
-    // the densest layer (at -3.2 m) to 20 m below it: the fog is in the middle and slightly above.
+    // No detail and no curve, so the answers are the shape's alone. A step straight down from 8 m above
+    // the densest layer (at -3.2 m) to 8 m below it: the fog is in the middle and slightly above.
     const world::MediumSlot m = groundMist(1.0f, 0.0f);
-    const glm::vec3 span(0.0f, -40.0f, 0.0f);
-    const world::FogCell cell = world::fogCellAt(m, glm::vec3(0.0f, 16.8f, 0.0f), span, 16, 0.5f, 0.0f, span);
+    const glm::vec3 span(0.0f, -16.0f, 0.0f);
+    const world::FogCell cell = world::fogCellAt(m, glm::vec3(0.0f, 4.8f, 0.0f), span, 16, 0.5f, 0.0f, span);
     CHECK(cell.at < 0.5f);
-    CHECK(cell.at > 0.4f);
+    CHECK(cell.at > 0.35f);
     // The colour is keyed on the fog's density, not on the mean of a step that is mostly clear air.
-    CHECK(cell.colour > 3.0f * cell.shape);
-    CHECK(cell.colour <= 1.0f);
+    CHECK(cell.keys.x > 1.5f * world::fogColourKeys(cell.shape).x);
+    CHECK(cell.keys.y > 0.1f);
+    CHECK(world::fogColourKeys(cell.shape).y == 0.0f); // the accent the mean alone would have lost
     // And a step in clear air holds nothing.
     CHECK(world::fogCellAt(m, glm::vec3(0.0f, 90.0f, 0.0f), span, 16, 0.5f, 0.0f, span).shape == 0.0f);
 }

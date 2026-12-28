@@ -647,16 +647,22 @@ fn fogCellSamples(f: FogUniformsWgsl, span: vec3<f32>) -> u32 {
 }
 
 struct FogCell {
-    shape: f32,  // the field's mean over the span
-    colour: f32, // the density its colour is keyed on: the mean weighted by density, so thin mist keeps its hue
-    at: f32,     // where in the span the fog is, 0..1: its centre of density
+    shape: f32,       // the field's mean over the span
+    keys: vec2<f32>,  // `fogColourKeys` averaged over the fog in the span, weighted by its density
+    at: f32,          // where in the span the fog is, 0..1: its centre of density
 };
+
+// How far a density is from the deep colour to the middle one (x), and into the accent (y). Averaged
+// over a cell rather than read at its mean, because the accent lives only in the densest part.
+fn fogColourKeys(shape: f32) -> vec2<f32> {
+    return vec2<f32>(smoothstep(0.0, 0.45, shape), smoothstep(0.62, 0.95, shape));
+}
 
 // The fog over `[p0, p0 + span]` in `n` samples offset by `jitter`. `step` is the march's own step,
 // which the flow band-limits itself to exactly as `fogShapeAt` does (ADR-718).
 fn fogCellAt(f: FogUniformsWgsl, p0: vec3<f32>, span: vec3<f32>, n: u32, jitter: f32, t: f32,
              step: vec3<f32>) -> FogCell {
-    var out = FogCell(0.0, 0.0, 0.5);
+    var out = FogCell(0.0, vec2<f32>(0.0), 0.5);
     if (f.f0.w <= 0.0) {
         return out;
     }
@@ -691,16 +697,16 @@ fn fogCellAt(f: FogUniformsWgsl, p0: vec3<f32>, span: vec3<f32>, n: u32, jitter:
     }
     let detail = fogMacroDetail(f, q, t);
     var sum = 0.0;
-    var square = 0.0;
+    var keys = vec2<f32>(0.0);
     for (var k = 0u; k < count; k = k + 1u) {
         let s = fogDensityRemap(f, max(base[k] * detail, 0.0));
         sum = sum + s;
-        square = square + s * s;
+        keys = keys + fogColourKeys(s) * s;
     }
     if (sum <= 1e-6) {
         return out;
     }
     out.shape = sum / f32(count);
-    out.colour = square / sum;
+    out.keys = keys / sum;
     return out;
 }

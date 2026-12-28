@@ -762,9 +762,11 @@ inline constexpr float kFogCellFeature = 1.0f;
 inline constexpr std::uint32_t kFogCellMax = 16;
 struct FogCell {
     float shape = 0.0f;  // the field's mean over the span
-    float colour = 0.0f; // the density its colour is keyed on (the mean weighted by density)
+    glm::vec2 keys{0.0f}; // `fogColourKeys` averaged over the fog in the span, weighted by its density
     float at = 0.5f;     // where in the span the fog is, 0..1: its centre of density
 };
+// How far a density is from the deep colour to the middle one (x), and into the accent (y).
+[[nodiscard]] glm::vec2 fogColourKeys(float shape);
 [[nodiscard]] std::uint32_t fogCellSamples(const MediumSlot& m, const glm::vec3& span);
 // The fog over [p0, p0 + span] in `n` samples offset by `jitter`; `step` is the march's own step,
 // for the turbulence's band-limit.
