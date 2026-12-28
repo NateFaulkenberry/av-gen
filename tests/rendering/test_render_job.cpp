@@ -1223,7 +1223,13 @@ TEST_CASE("A render job renders a take, the same every time", "[gpu][render][tak
         s.codec = "h264";
         s.backend = "native";
         s.muxAudio = true;
-        app::RenderJob job(*ctx, shaders, loadOffline(f.project), s, f.dir);
+        // On a project with no song of its own, so that any sound in the video is the take's.
+        const fs::path quiet = f.dir / "quiet.json";
+        {
+            app::Engine engine(app::EngineMode::Offline);
+            REQUIRE(engine.saveProject(quiet).has_value());
+        }
+        app::RenderJob job(*ctx, shaders, loadOffline(quiet), s, f.dir);
         const auto ran = job.run();
         INFO((ran ? std::string() : ran.error().message));
         REQUIRE(ran.has_value());
@@ -1231,6 +1237,6 @@ TEST_CASE("A render job renders a take, the same every time", "[gpu][render][tak
         CHECK(fs::file_size(f.dir / "night.mov") > 1024);
         const auto video = assets::openVideoReader(f.dir / "night.mov");
         REQUIRE(video.has_value());
-        CHECK((*video)->info().hasAudio); // the project has no song: the sound is the take's
+        CHECK((*video)->info().hasAudio);
     }
 }
