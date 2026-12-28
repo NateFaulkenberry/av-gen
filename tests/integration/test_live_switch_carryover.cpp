@@ -64,6 +64,7 @@ TEST_CASE("A live scene switch carries no parameter from the scene before it", "
             switched.setLiveControl(false);
             REQUIRE(switched.loadProject(ex / "sonic-vfx" / "feedback-mirror.json").has_value());
             play(switched, 30);
+            const double beatsBefore = switched.musicalBeats();
             REQUIRE(switched.loadProject(ex / to).has_value());
             app::Engine fresh(mode);
             fresh.setLiveControl(false);
@@ -71,6 +72,14 @@ TEST_CASE("A live scene switch carries no parameter from the scene before it", "
             const std::string afterLoad = differences(switched.params(), fresh.params(), false);
             INFO("after the load: " << afterLoad);
             CHECK(afterLoad.empty());
+            // ADR-3359: the beat is the show's, not the scene's. While live it keeps its place across the switch, so
+            // the engine that played has to be given the fresh one's beat before what follows it can be compared:
+            // "beat 1 now" on both.
+            if (switched.liveTempo()) {
+                CHECK(beatsBefore > 0.0);
+                switched.beatOneNow();
+                fresh.beatOneNow();
+            }
             play(switched, 30);
             play(fresh, 30);
             const std::string base = differences(switched.params(), fresh.params(), false);
