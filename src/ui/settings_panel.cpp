@@ -781,6 +781,9 @@ void SettingsPanel::drawClaudeAgents() {
     ImGui::SetNextItemWidth(120.0f);
     changed |= ImGui::SliderInt("##agents-at-once", &cs.agents.atOnce, cl::kAgentsAtOnceMin, cl::kAgentsAtOnceMax);
     cs.agents.atOnce = std::clamp(cs.agents.atOnce, cl::kAgentsAtOnceMin, cl::kAgentsAtOnceMax);
+    // The number is fixed when Claude Code starts; the next message after the running work ends starts it again
+    // (ControlPlane compares maxConcurrentAgents) and resumes the same conversation.
+    kit::muted("A change takes effect with your next message after all running agents have finished.");
 
     // ---- Blender, for the art agent ----
     if (!blenderPathsSeeded_) {
