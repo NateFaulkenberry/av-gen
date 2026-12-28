@@ -70,8 +70,6 @@ struct PerformHost {
     std::function<void()> stopProjection;
     // ADR-3342: the status bar's line about playing while the assistant works; Perform has no status bar.
     std::function<std::string()> playingLine;
-    // ADR-3359: the live tempo, its source, Tap and "Beat 1 now".
-    std::function<void()> drawTempo;
     kit::ModalPolicy* modals = nullptr;
 };
 

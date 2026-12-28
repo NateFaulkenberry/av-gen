@@ -236,6 +236,53 @@ void addPerformTests(std::vector<TestDef>& out) {
             })
             .cleanup("stop the film", stopTransport)
             .take());
+    // ADR-3359: the three places a person meets the live tempo and the clock device, captured to be looked at.
+    out.push_back(
+        T("perform.midi-sync-rows", "perform", "The tempo row and the clock device are where a person looks for them")
+            .screen("Show setup, Perform, MIDI")
+            .component("Tempo, Tap, Beat 1 now, Clock from")
+            .expect("Show setup and Perform draw the tempo, Tap and Beat 1 now, and the MIDI panel's Devices tab draws "
+                    "the Clock from box; nothing is pressed that changes a setting")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .click("the Perform menu", byPartOfId(kProjectBar, "##perform-menu"))
+            .frames("open", 4)
+            .click("Show setup", in("##Popup_", "Show setup"))
+            .frames("settle", 20)
+            .check("Show setup has the row",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.present(in("###setup.body", "Beat 1 now"))
+                                  ? std::nullopt
+                                  : std::optional<std::string>("no Beat 1 now in sight on Show setup");
+                   })
+            .capture("midi-sync-show-setup")
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("View, MIDI", [](Driver& d) { return openMenuItem(d, "View", "MIDI"); })
+            .frames("the panel opens", 20)
+            .click("Devices", in("MIDI", "Devices"))
+            .frames("settle", 10)
+            .capture("midi-sync-clock-device")
+            .key("go live", "Cmd+Shift+L")
+            .frames("the sheet", 6)
+            .step("confirm", confirmGoLive)
+            .waitFor("Perform", [](Driver& d) { return d.workspace() == "perform"; }, "the show", 20.0)
+            .frames("settle", 20)
+            .check("Perform has the row",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.present(in(kPerform, "Beat 1 now"))
+                                  ? std::nullopt
+                                  : std::optional<std::string>("no Beat 1 now in sight in Perform");
+                   })
+            .capture("midi-sync-perform")
+            .click("leave", in(kPerform, "Leave Perform"))
+            .step("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+            })
+            .cleanup("leave the show", [](Driver& d) {
+                return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
+            })
+            .cleanup("stop the film", stopTransport)
+            .take());
     out.push_back(
         T("perform.shows-the-film", "perform", "A show draws the film's camera at the output's shape, and gives the viewpoint back")
             .screen("Perform")

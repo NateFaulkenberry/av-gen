@@ -1523,7 +1523,7 @@ void MidiPanel::drawDevices(app::Engine& engine) {
                         static_cast<unsigned long long>(status.midi.coalesced),
                         static_cast<unsigned long long>(status.midi.dropped), static_cast<unsigned long long>(status.ignored));
 
-    drawClockDevice(engine, onClockDeviceChanged); // ADR-3359
+    drawClockDevice(engine, onClockDeviceChanged, &clockBox_); // ADR-3359
 
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit |
                                   ImGuiTableFlags_ScrollY;

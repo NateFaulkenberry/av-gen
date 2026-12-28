@@ -1,5 +1,6 @@
 #include "ui/workspace/perform_workspace.hpp"
 
+#include "ui/live_tempo_row.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
@@ -502,10 +503,8 @@ void PerformWorkspace::drawControls() {
     heading("Live input");
     muted(studio::kNotUndoneLabel, false);
     ImGui::Spacing();
-    if (host.drawTempo) {
-        host.drawTempo();
-        ImGui::Spacing();
-    }
+    drawLiveTempo(port_->engine()); // ADR-3359
+    ImGui::Spacing();
     for (const studio::PerformerState& s : controls_.read()) {
         const studio::PerformerSpec& spec = studio::performerSpec(s.id);
         ImGui::PushID(spec.label);

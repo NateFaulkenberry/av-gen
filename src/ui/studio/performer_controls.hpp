@@ -117,6 +117,7 @@ public:
     // ADR-2416: true during a show. A write then changes the value and nothing else: no revision moves, so the project
     // is not marked unsaved (the show's end asks whether to keep the values: `ShowRides`).
     bool quiet = false;
+    [[nodiscard]] app::Engine& engine() { return *engine_; }
 
 private:
     app::Engine* engine_;

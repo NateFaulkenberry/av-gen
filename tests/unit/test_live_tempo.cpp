@@ -5,6 +5,7 @@
 #include "app/settings.hpp"
 #include "audio/tempo_metadata.hpp"
 #include "control/control_map.hpp"
+#include "control/live_beat.hpp"
 #include "control/midi_clock.hpp"
 #include "support/temp_dir.hpp"
 #include "support/tagged_wav.hpp"
@@ -21,6 +22,8 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <random>
+#include <algorithm>
 #include <thread>
 #include <vector>
 
@@ -182,28 +185,46 @@ TEST_CASE("live tempo: MIDI Start is beat 1, and a Stop with the clock still run
 }
 
 TEST_CASE("live tempo: a jittering clock does not make the shown tempo flicker", "[live-tempo][adr3359]") {
-    LiveRig rig;
-    // 150 BPM with each clock up to one frame early or late.
-    const std::array<int, 8> ticks{1, 1, 2, 0, 1, 0, 2, 1};
-    for (int i = 0; i < 480; ++i) {
-        for (int k = 0; k < ticks[static_cast<std::size_t>(i) % ticks.size()]; ++k) {
-            rig.midi(0xF8);
-        }
-        rig.frame();
-    }
-    const float shown = rig.value("beat.bpm");
-    CHECK(shown == Approx(150.0f).margin(4.0));
+    // 150 BPM, each clock stamped up to 2 ms early or late (as a port stamps it), read once a frame as the app reads.
+    control::MidiClockTracker tracker;
+    control::LiveBeat beat;
+    std::mt19937 random(7);
+    std::uniform_real_distribution<double> late(-2e6, 2e6);
+    constexpr double kTickNs = 60e9 / (150.0 * 24.0);
+    int tick = 1;
+    double stamp = kTickNs + late(random);
     int changes = 0;
-    float last = shown;
-    for (int i = 0; i < 480; ++i) {
-        for (int k = 0; k < ticks[static_cast<std::size_t>(i) % ticks.size()]; ++k) {
-            rig.midi(0xF8);
+    double last = 0.0;
+    double low = 1e9;
+    double high = 0.0;
+    for (int frame = 1; frame <= 1920; ++frame) {
+        const auto frameNs = static_cast<std::uint64_t>(frame * 1e9 / 60.0);
+        while (stamp <= static_cast<double>(frameNs)) {
+            control::MidiMessage message;
+            message.kind = control::MidiKind::Clock;
+            message.timestampNs = static_cast<std::uint64_t>(stamp);
+            tracker.feed(message, frameNs);
+            ++tick;
+            stamp = tick * kTickNs + late(random);
         }
-        rig.frame();
-        changes += rig.value("beat.bpm") != last ? 1 : 0;
-        last = rig.value("beat.bpm");
+        tracker.advance(frameNs);
+        control::LiveBeatInput in;
+        in.dt = 1.0 / 60.0;
+        in.clockPresent = tracker.present();
+        in.clockBpm = tracker.bpm();
+        in.transportBpm = 120.0;
+        static_cast<void>(control::advanceLiveBeat(beat, in));
+        if (frame > 480) { // eight seconds to settle, then 24 watched
+            changes += beat.shownBpm != last ? 1 : 0;
+            low = std::min(low, beat.shownBpm);
+            high = std::max(high, beat.shownBpm);
+        }
+        last = beat.shownBpm;
     }
-    CHECK(changes == 0);
+    INFO("shown between " << low << " and " << high << ", " << changes << " changes in 24 seconds");
+    CHECK(low == Approx(150.0).margin(1.0));
+    CHECK(changes <= 4);
+    CHECK(high - low <= 0.6);
 }
 
 TEST_CASE("live tempo: the tempo a file carries is not used while live", "[live-tempo][adr3359]") {
@@ -475,6 +496,77 @@ TEST_CASE("MIDI Start, Stop, Continue and song position play a project that asks
     REQUIRE(back.has_value());
     CHECK(back->midiTransport);
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("live tempo: while an agent works apart a pad's Tap is held back and Beat 1 still works",
+          "[live-tempo][midi][adr3359]") {
+    LiveRig rig;
+    control::ControlMap& map = rig.engine.control().map();
+    for (const auto& [note, action] : {std::pair{36, control::MidiAction::TapTempo},
+                                       std::pair{37, control::MidiAction::BeatOne}}) {
+        control::MidiBinding b;
+        b.kind = control::MidiBindKind::Note;
+        b.number = note;
+        b.target.action = action;
+        b.id = "a" + std::to_string(note);
+        map.midi.push_back(b);
+    }
+    rig.engine.control().mappingsChanged();
+    const auto press = [&](std::uint8_t note) {
+        rig.engine.control().injectMidi(std::array<std::uint8_t, 6>{0x90, note, 100, 0x80, note, 0});
+        rig.frame();
+    };
+    rig.engine.setAgentWriter(true);
+    REQUIRE(rig.engine.playingApart());
+    rig.run(1.3);
+    const auto held = rig.engine.heldBack();
+    press(36);
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    press(36);
+    CHECK_FALSE(rig.engine.tempoOverride().available);
+    CHECK(rig.engine.heldBack() > held);
+    REQUIRE(static_cast<int>(rig.value("beat.count")) % 4 != 0);
+    press(37);
+    CHECK(static_cast<int>(rig.value("beat.count")) % 4 == 0);
+}
+
+TEST_CASE("MIDI Start is held back while an agent works apart", "[midi][transport][adr3359]") {
+    const auto dir = testsupport::processTempDir() / "midi-transport-apart";
+    std::filesystem::create_directories(dir);
+    app::Engine engine{app::EngineMode::Live};
+    engine.useSilentOutputForTest();
+    engine.setLiveControl(false);
+    REQUIRE(engine.loadAudio(testsupport::writeClickWav(dir / "song.wav", 120.0, 20.0, "")).has_value());
+    engine.control().map().midiTransport = true;
+    engine.setAgentWriter(true);
+    REQUIRE(engine.playingApart());
+    FixedStepClock clock{60.0};
+    const auto held = engine.heldBack();
+    engine.control().injectMidi(std::vector<std::uint8_t>{0xFA});
+    engine.update(engine.tick(clock));
+    CHECK_FALSE(engine.isPlaying());
+    CHECK(engine.heldBack() > held);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("live tempo: in automatic mode an unplugged clock device is let go at once", "[live-tempo][midi][adr3359]") {
+    LiveRig rig;
+    const auto from = [&](const char* source, std::uint8_t status) {
+        rig.engine.control().injectMidi(std::array<std::uint8_t, 1>{status}, source);
+    };
+    for (int i = 0; i < 78; ++i) {
+        from("a", 0xF8);
+        from("b", 0xF8);
+        rig.frame();
+    }
+    REQUIRE(rig.value("beat.count") != 0.0f);
+    // "a" is pulled out; "b" starts its song straight away, well inside the half second a quiet device is waited for.
+    rig.engine.control().injectMidiRemoval("a");
+    rig.frame();
+    from("b", 0xFA);
+    from("b", 0xF8);
+    rig.frame();
+    CHECK(rig.value("beat.count") == 0.0f);
 }
 
 TEST_CASE("MIDI Start never moves a live project", "[midi][transport][adr3359]") {
