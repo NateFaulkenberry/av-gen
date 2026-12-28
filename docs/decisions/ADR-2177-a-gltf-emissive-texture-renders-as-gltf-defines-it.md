@@ -112,7 +112,9 @@ What was genuinely wrong with emissive textures, found while proving the above:
 - **Fixing the prepass culling here.** Rejected: see Consequences; it is outside emissive textures and moves every
   inside-out mesh in every project.
 
-## Owner decision on culling (2026-11-27)
+## Owner decision on culling (2026-11-27) -- superseded by ADR-3365 (2026-12-28)
+
+What follows was the rule until ADR-3365. The prepass now culls as the colour pass does, for every model.
 
 Keep the current behaviour. A single-sided mesh whose triangles are wound inside out still draws nothing: the depth
 prepass does not cull, while the colour pass culls back faces. A mirrored (negative-determinant) transform still does
@@ -120,11 +122,8 @@ not flip the front face. The cure stays on the asset side, as `docs/api/gltf-exp
 the normals pointing outward, or mark the material `doubleSided`. Changing the culling would alter every such mesh in
 every project, so it is not done here.
 
-Taken up again in ADR-3365.
-
 ## Revisit triggers
 
 - An asset that needs two UV sets in one material (a lightmap-style emissive on `TEXCOORD_1` beside a base colour on
   `TEXCOORD_0`): add the second UV stream as an opt-in vertex buffer, like the skin influences.
 - An asset whose textures need different samplers within one material.
-- The winding decision above, when it is taken.

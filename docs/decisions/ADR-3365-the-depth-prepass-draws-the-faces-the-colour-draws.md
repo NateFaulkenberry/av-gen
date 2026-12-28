@@ -1,7 +1,10 @@
 # ADR-3365: The depth prepass draws the faces the colour pass draws
 
-Status: built, waiting for the owner's look at the pictures it changes. It takes back the owner's decision of 2026-11-27
-recorded in ADR-2177 ("keep the current behaviour"), so it does not merge without their word.
+- Status: Accepted (the owner's decision, 2026-12-28): the fix holds for every model in every scene, with no setting to
+  keep the old picture; a scene it makes worse is repaired. It replaces the decision of 2026-11-27 in ADR-2177 ("keep the
+  current behaviour").
+- Tests: `tests/unit/test_face_culling.cpp` (`[face-culling]`), `tests/rendering/test_prepass_faces_gpu.cpp`
+  (`[gpu][prepass-faces]`)
 
 ## Context
 
