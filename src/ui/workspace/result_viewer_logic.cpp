@@ -209,25 +209,47 @@ PairChoice defaultPair(const std::vector<ResultGroup>& groups, std::string_view 
     return out;
 }
 
-void reconcile(ViewerState& state, const std::vector<ResultGroup>& groups) {
+void reconcile(ViewerState& state, const std::vector<ResultGroup>& groups, bool hold) {
     const PairChoice want = defaultPair(groups);
     const bool aGone = !state.a.empty() && findCard(groups, state.a) == nullptr;
     const bool bGone = !state.b.empty() && findCard(groups, state.b) == nullptr;
     const bool another = want.iteration != state.defaultFor;
-    if (state.a.empty() || aGone || bGone || another) {
+    const bool completes = !state.picked && state.b.empty() && !want.b.empty() && state.a == want.a;
+    const auto jobs = [&groups] {
+        std::set<std::string> out;
+        for (const ResultGroup& g : groups) {
+            for (const ResultCard& c : g.cards) {
+                out.insert(c.job);
+            }
+        }
+        return out;
+    };
+    if (hold && !state.a.empty() && !aGone && !bGone) {
+        if (another || completes || state.behind) {
+            state.defaultFor = want.iteration;
+            state.behind = true;
+            state.seen = jobs();
+        }
+        return;
+    }
+    const bool caughtUp = state.behind && std::ranges::any_of(jobs(), [&state](const std::string& job) {
+                              return !state.seen.contains(job);
+                          });
+    if (state.a.empty() || aGone || bGone || another || (caughtUp && (want.a != state.a || want.b != state.b))) {
         if (want.a.empty() && state.a.empty()) {
             return; // nothing to show yet
         }
         state.a = want.a;
         state.b = want.b;
         state.picked = false;
+        state.behind = false;
         state.defaultFor = want.iteration;
         state.view = {};
         state.flipB = false;
         state.mode = state.b.empty() ? ViewMode::Single : ViewMode::Wipe;
         return;
     }
-    if (!state.picked && state.b.empty() && !want.b.empty() && state.a == want.a) {
+    if (completes && !state.behind) {
         // The previous iteration's counterpart arrived (a review frame finished): the default completes itself.
         state.b = want.b;
         if (state.mode == ViewMode::Single) {
@@ -236,12 +258,19 @@ void reconcile(ViewerState& state, const std::vector<ResultGroup>& groups) {
     }
 }
 
+bool personComparing(const ViewerState& state) {
+    const ViewMode mode = effectiveMode(state);
+    return mode != ViewMode::Single && (state.picked || mode != ViewMode::Wipe || state.wipe != 0.5f);
+}
+
 void pickA(ViewerState& state, std::string job) {
+    state.behind = false;
     state.a = std::move(job);
     state.picked = true;
 }
 
 void pickB(ViewerState& state, std::string job) {
+    state.behind = false;
     state.b = std::move(job);
     state.picked = true;
     if (state.mode == ViewMode::Single && !state.b.empty()) {
@@ -250,6 +279,7 @@ void pickB(ViewerState& state, std::string job) {
 }
 
 void swapAB(ViewerState& state) {
+    state.behind = false;
     std::swap(state.a, state.b);
     state.picked = true;
 }

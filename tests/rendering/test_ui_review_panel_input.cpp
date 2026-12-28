@@ -13,9 +13,13 @@
 // In this binary because it needs the interface fonts (avgen_platform). A headless ImGui context, no window, no GPU:
 // the image cache writes to a sink that only hands back a texture id.
 
+#include "ai/agent_task.hpp"
+#include "ai/control_plane.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "app/job_system.hpp"
 #include "app/workspace_journal.hpp"
+#include "integration/fake_claude_rig.hpp"
 #include "assets/image.hpp"
 #include "support/clip_fixture.hpp"
 #include "ui/kit/fonts.hpp"
@@ -24,6 +28,7 @@
 #include "ui/theme.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
+#include "ui/workspace/create_workspace.hpp"
 #include "ui/workspace/drawing_export.hpp"
 #include "ui/workspace/notes_panel.hpp"
 #include "ui/workspace/notes_viewer_logic.hpp"
@@ -35,12 +40,15 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <thread>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <fstream>
+#include <map>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -635,6 +643,7 @@ struct ClipRig {
         notes.host.seekClip = [this](const std::string& job, std::uint64_t f) { viewer.seekClip(job, f); };
         viewer.images = &cache;
         viewer.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes.drawViewerPane(dl, pane); };
+        viewer.holds = [this](const std::string& job) { return notes.holds(job); };
         viewer.clipSink = [this]() -> std::unique_ptr<kit::TextureSink> {
             auto s = std::make_unique<ClipSink>();
             sink = s.get();
@@ -1333,4 +1342,394 @@ TEST_CASE("Pencil: the layout holds at 1280x800 and a drawing lists with the ope
     const float height = r.notes.listHeight(200.0f);
     CHECK(height > 0.0f); // a drawing alone is listed above the message box
     CHECK(height <= 200.0f);
+}
+
+namespace {
+
+// Create's viewer and rail over a project folder, the groups made as Create makes them: the outputs as `output.list`
+// answers them, and the project's own `references/web` folder read from disk. Results arrive the way they do there.
+struct Assistant {
+    app::Engine engine{app::EngineMode::Offline};
+    app::JobSystem jobs{2};
+    fake::Rig rig;
+    ai::ControlPlane plane{engine, &jobs};
+    Assistant() {
+        rig.apply(plane, "acc-notes");
+        rig.script(std::vector<fake::Turn>{fake::Turn{"Done.", {}, {}, nlohmann::json{{"delayMs", 10}}}});
+    }
+    ~Assistant() { plane.shutdown(); }
+};
+
+struct ArrivalRig {
+    Harness h;
+    std::filesystem::path dir = scratch("arrival");
+    kit::ImageCache cache{std::make_unique<NullSink>()};
+    nlohmann::json outputs = nlohmann::json::array();
+    std::map<std::string, ResultAttachment> attached;
+    std::vector<IterationWindow> windows;
+    std::vector<ResultGroup> groups;
+    std::map<std::string, ImVec2> cards; // where each card is, by job
+    studio::StudioStore store;
+    std::unique_ptr<Assistant> assistant;
+    CreateWorkspace workspace{"s-arrival"}; // the real one: its wiring of viewer, notes and model, and its Send
+    CreateModel& model = workspace.model();
+    NotesController& notes = workspace.notes();
+    ResultViewer& viewer = workspace.viewer();
+
+    void picture(const std::filesystem::path& file) {
+        std::filesystem::create_directories(file.parent_path());
+        std::vector<std::uint8_t> rgba(320 * 180 * 4, 128);
+        REQUIRE(assets::writePng(file, 320, 180, rgba).has_value());
+    }
+    void addOutput(const std::string& job, const std::string& iteration, double time) {
+        const auto file = dir / "renders" / (job + ".png");
+        picture(file);
+        outputs.insert(outputs.begin(),
+                       nlohmann::json{{"manifest", (dir / (job + ".avgen-render.json")).string()},
+                                      {"job", job},
+                                      {"tool", "render.capture"},
+                                      {"kind", "capture"},
+                                      {"state", "completed"},
+                                      {"created", "2026-12-06T10:00:00Z"},
+                                      {"current", true},
+                                      {"files", nlohmann::json::array({nlohmann::json{{"path", file.string()},
+                                                                                      {"bytes", 10},
+                                                                                      {"sha256", job},
+                                                                                      {"present", true}}})}});
+        attached[job] = {iteration, "chorus", time};
+    }
+    void regroup() {
+        groups = groupResults(parseOutputs(nlohmann::json{{"outputs", outputs}}), windows, ResultFilter::Everything, {},
+                              attached, referenceCards(dir, windows));
+    }
+    // A newer iteration's render arrives.
+    void renderArrives() {
+        addOutput("job-new-" + std::to_string(outputs.size()), "it2", 30.0);
+        regroup();
+        h.frames(4);
+    }
+    // A reference picture is fetched into the project while iteration 2 runs.
+    void referenceArrives(const std::string& name) {
+        picture(dir / "references" / "web" / (name + ".png"));
+        regroup();
+        h.frames(4);
+    }
+
+    ArrivalRig() {
+        REQUIRE(h.fontsOk);
+        const auto now = std::chrono::system_clock::now();
+        windows = {{"it1", 1, now - std::chrono::hours(3), now - std::chrono::hours(2)},
+                   {"it2", 2, now - std::chrono::hours(1), std::nullopt}};
+        addOutput("job-first", "it1", 10.0);
+        addOutput("job-second", "it1", 20.0);
+        regroup();
+        workspace.store = &store;
+        store.applyInfo(openProject(dir));
+        workspace.update();
+        viewer.images = &cache;
+        h.body = [this] {
+            cache.pump();
+            if (assistant) {
+                assistant->plane.pump();
+            }
+            workspace.update();
+            viewer.drawControls(groups);
+            viewer.draw(groups, ImVec2(0.0f, 480.0f));
+            notes.drawViewerField(viewer);
+            cards.clear();
+            ResultCardEnv env{&cache, &viewer.state(), &notes};
+            int i = 0;
+            for (const ResultGroup& g : groups) {
+                for (const ResultCard& c : g.cards) {
+                    ImGui::PushID(c.job.c_str());
+                    if (i++ % 6 != 0) {
+                        ImGui::SameLine();
+                    }
+                    drawResultCard(c, 130.0f, env);
+                    cards[c.job] = ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
+                                          (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+                    ImGui::PopID();
+                }
+            }
+        };
+        for (const ResultCard& c : groups.front().cards) {
+            (void)cache.get(c.image, c.imageHash);
+        }
+        REQUIRE(cache.waitIdle(std::chrono::milliseconds(5000)));
+        h.frames(4);
+        REQUIRE(viewer.state().a == "job-first");
+        REQUIRE(viewer.panes().front().ready);
+    }
+    ~ArrivalRig() {
+        assistant.reset();
+        std::filesystem::remove_all(dir);
+    }
+
+    void withAssistant() {
+        assistant = std::make_unique<Assistant>();
+        workspace.plane = &assistant->plane;
+        h.frames(2);
+    }
+    // Send, as the button does it, and everything the assistant was then given.
+    std::string send(const std::string& message) {
+        workspace.setDraft(message);
+        workspace.send();
+        for (int i = 0; i < 3000 && assistant->rig.userMessages().empty(); ++i) {
+            h.frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        std::string all;
+        for (const std::string& text : assistant->rig.userMessages()) {
+            all += text + "\n";
+        }
+        return all;
+    }
+    void showJob(const std::string& job) {
+        h.click(cards.at(job));
+        h.frames(4);
+        REQUIRE(viewer.state().a == job);
+    }
+    ViewRect picture_() const { return viewer.panes().front().image; }
+    void box(float u0, float v0, float u1, float v1) {
+        h.move(at(picture_(), u0, v0));
+        h.spaceDown();
+        h.press();
+        for (int i = 1; i <= 4; ++i) {
+            const float k = static_cast<float>(i) / 4.0f;
+            h.move(at(picture_(), u0 + (u1 - u0) * k, v0 + (v1 - v0) * k));
+        }
+        h.release();
+        h.spaceUp();
+        h.frames(3);
+    }
+    std::vector<std::string> words() const {
+        std::vector<std::string> out;
+        for (const Note* n : model.notes().live()) {
+            out.push_back(n->outputJob + ": " + n->text);
+        }
+        return out;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Results arriving: a note being written stays on its picture", "[ui][notes][arrival][real-input]") {
+    ArrivalRig r;
+    r.box(0.2f, 0.2f, 0.6f, 0.6f);
+    REQUIRE(r.notes.composing());
+    r.h.type("move the tree");
+
+    SECTION("a fetched reference") {
+        r.referenceArrives("lake");
+        CHECK(r.viewer.state().a == "job-first");
+        CHECK(r.notes.composing());
+        r.h.type(" left");
+        r.h.key(ImGuiKey_Enter);
+        CHECK(r.words() == std::vector<std::string>{"job-first: move the tree left"});
+        r.h.frames(4);
+        CHECK(r.viewer.state().a == "job-first"); // not at that moment
+        r.referenceArrives("hill");
+        CHECK(r.viewer.state().a != "job-first"); // follows from the next one
+    }
+    SECTION("a newer render; Esc drops the note and following resumes") {
+        r.renderArrives();
+        CHECK(r.viewer.state().a == "job-first");
+        r.h.key(ImGuiKey_Escape);
+        CHECK_FALSE(r.notes.composing());
+        CHECK(r.words().empty());
+        r.h.frames(4);
+        CHECK(r.viewer.state().a == "job-first");
+        r.renderArrives();
+        CHECK(r.viewer.state().a != "job-first");
+    }
+    SECTION("another card is clicked, and back") {
+        r.h.click(r.cards.at("job-second"));
+        r.h.frames(4);
+        CHECK(r.viewer.state().a == "job-second");
+        CHECK_FALSE(r.notes.composing()); // not shown over another picture
+        CHECK(r.words().empty());         // and not turned into a note
+        r.renderArrives();
+        r.h.click(r.cards.at("job-first"));
+        r.h.frames(4);
+        REQUIRE(r.notes.composing());
+        r.h.key(ImGuiKey_Escape);
+        CHECK(r.words().empty());
+    }
+}
+
+TEST_CASE("Results arriving: a box with no words yet survives a click elsewhere", "[ui][notes][arrival][real-input]") {
+    ArrivalRig r;
+    r.box(0.2f, 0.2f, 0.6f, 0.6f);
+    REQUIRE(r.notes.composing());
+    r.h.click(ImVec2(1270.0f, 790.0f));
+    r.referenceArrives("lake");
+    CHECK(r.notes.composing());
+    CHECK(r.viewer.state().a == "job-first");
+}
+
+TEST_CASE("Results arriving: a stroke, a zoomed view and a comparison stay as they are",
+          "[ui][notes][arrival][real-input]") {
+    ArrivalRig r;
+    SECTION("the pencil, mid-stroke") {
+        r.h.move(at(r.picture_(), 0.2f, 0.3f));
+        r.h.keyDown(ImGuiKey_D);
+        r.h.press();
+        r.h.move(at(r.picture_(), 0.4f, 0.4f));
+        r.referenceArrives("lake");
+        CHECK(r.viewer.state().a == "job-first");
+        r.h.move(at(r.picture_(), 0.6f, 0.5f));
+        r.h.release();
+        r.h.keyUp(ImGuiKey_D);
+        REQUIRE(r.model.notes().openDrawings().size() == 1);
+        CHECK(r.model.notes().openDrawings().front()->outputJob == "job-first");
+    }
+    SECTION("zoomed in") {
+        r.h.move(at(r.picture_(), 0.5f, 0.5f));
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, 3.0f);
+        r.h.frames(3);
+        const ViewTransform view = r.viewer.state().view;
+        REQUIRE(view.zoom > 1.0f);
+        r.renderArrives();
+        CHECK(r.viewer.state().a == "job-first");
+        CHECK(r.viewer.state().view == view);
+        r.h.key(ImGuiKey_F); // fitted again
+        r.renderArrives();
+        CHECK(r.viewer.state().a != "job-first");
+    }
+    SECTION("comparing side by side") {
+        setMode(r.viewer.state(), ViewMode::Single);
+        pickB(r.viewer.state(), "job-second");
+        setMode(r.viewer.state(), ViewMode::SideBySide);
+        r.h.frames(3);
+        r.renderArrives();
+        CHECK(r.viewer.state().a == "job-first");
+        CHECK(r.viewer.state().b == "job-second");
+        CHECK(r.viewer.state().mode == ViewMode::SideBySide);
+    }
+}
+
+TEST_CASE("Results arriving: a playing clip keeps playing", "[ui][notes][arrival][clip-player][real-input]") {
+    ClipRig r;
+    r.h.click(r.centreOf(1));
+    REQUIRE(r.settle());
+    r.h.click(r.inRect(r.viewer.transportRects().play, 0.5f));
+    r.h.frames(2);
+    REQUIRE(r.player().playing());
+    ResultGroup newer = r.groups.front();
+    newer.iteration = "it2";
+    newer.n = 2;
+    newer.cards.resize(1);
+    newer.cards.front().job = "job-newer";
+    newer.cards.front().iteration = "it2";
+    r.groups.insert(r.groups.begin(), newer);
+    r.h.frames(3);
+    CHECK(r.viewer.state().a == "job-clip");
+}
+
+namespace {
+bool says(const std::string& all, const char* words) { return all.find(words) != std::string::npos; }
+} // namespace
+
+TEST_CASE("Sending a message takes every note still being written", "[ui][notes][send][real-input]") {
+    ArrivalRig r;
+    r.withAssistant();
+    r.box(0.2f, 0.2f, 0.6f, 0.6f);
+    r.h.type("alpha words");
+    r.showJob("job-second");
+
+    SECTION("one put away on another picture, with no words in the message box") {
+        const std::string sent = r.send("");
+        CHECK(says(sent, "alpha words"));
+        CHECK(r.model.notes().openCount() == 0);
+    }
+    SECTION("that one and the one on screen, each on its own picture; an empty box is not sent") {
+        r.box(0.3f, 0.3f, 0.7f, 0.7f);
+        REQUIRE(r.notes.composing());
+        r.h.type("beta words");
+        r.showJob("job-first"); // puts the second away
+        r.showJob("job-second");
+        const std::string sent = r.send("do both");
+        CHECK(says(sent, "do both"));
+        CHECK(says(sent, "alpha words"));
+        CHECK(says(sent, "beta words"));
+        std::map<std::string, std::string> on;
+        for (const Note& n : r.model.notes().all()) {
+            on[n.text] = n.outputJob;
+        }
+        CHECK(on == std::map<std::string, std::string>{{"alpha words", "job-first"}, {"beta words", "job-second"}});
+    }
+    SECTION("its picture is no longer listed") {
+        for (auto it = r.outputs.begin(); it != r.outputs.end(); ++it) {
+            if ((*it)["job"] == "job-first") {
+                r.outputs.erase(it);
+                break;
+            }
+        }
+        r.regroup();
+        r.h.frames(4);
+        CHECK(says(r.send("go"), "alpha words"));
+    }
+    SECTION("a second note begun on the picture while the first is still away") {
+        r.box(0.3f, 0.3f, 0.7f, 0.7f);
+        r.h.type("beta words");
+        setMode(r.viewer.state(), ViewMode::SideBySide);
+        pickB(r.viewer.state(), "job-first");
+        setMode(r.viewer.state(), ViewMode::SideBySide);
+        r.h.frames(4);
+        REQUIRE(r.viewer.panes().size() == 2);
+        // Leave the words' box first: while it is typed in, Space is a space, not a mark.
+        r.h.click(ImVec2(1270.0f, 790.0f));
+        r.h.frames(2);
+        const ViewRect other = r.viewer.panes()[1].image;
+        r.h.move(at(other, 0.2f, 0.2f));
+        r.h.spaceDown();
+        r.h.press();
+        r.h.move(at(other, 0.5f, 0.5f));
+        r.h.release();
+        r.h.spaceUp();
+        r.h.frames(3);
+        REQUIRE(r.words() == std::vector<std::string>{"job-second: beta words"}); // the new mark kept it first
+        r.h.type("gamma words");
+        setMode(r.viewer.state(), ViewMode::Single);
+        r.h.frames(4);
+        const std::string sent = r.send("all three");
+        CHECK(says(sent, "alpha words"));
+        CHECK(says(sent, "beta words"));
+        CHECK(says(sent, "gamma words"));
+    }
+}
+
+TEST_CASE("A note being written is saved when the project changes or Studio closes",
+          "[ui][notes][send][real-input]") {
+    ArrivalRig r;
+    r.box(0.2f, 0.2f, 0.6f, 0.6f);
+    r.h.type("alpha words");
+    r.showJob("job-second");
+    r.box(0.3f, 0.3f, 0.7f, 0.7f);
+    r.h.type("beta words");
+    const std::vector<std::string> both{"job-first: alpha words", "job-second: beta words"};
+
+    SECTION("another project, and back") {
+        const auto elsewhere = scratch("elsewhere");
+        r.store.applyInfo(openProject(elsewhere));
+        r.h.frames(3);
+        CHECK(r.words().empty()); // nothing crossed into the other project
+        r.store.applyInfo(openProject(r.dir));
+        r.h.frames(3);
+        std::vector<std::string> back = r.words();
+        std::sort(back.begin(), back.end());
+        CHECK(back == both);
+        std::filesystem::remove_all(elsewhere);
+    }
+    SECTION("closing") {
+        r.workspace.keepDrafts();
+        const auto journal = app::readJournal(app::journalPath(r.dir));
+        REQUIRE(journal.has_value());
+        std::vector<std::string> saved;
+        for (const auto& n : journal->notes) {
+            saved.push_back(n.outputJob + ": " + n.text);
+        }
+        std::sort(saved.begin(), saved.end());
+        CHECK(saved == both);
+    }
 }

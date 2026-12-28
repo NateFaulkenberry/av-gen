@@ -218,11 +218,13 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     };
     model_.host.notesSent = [this] { pruneDrawingUndo(nullptr); }; // a sent drawing is no longer undoable
     model_.host.typingNote = [this] { return notes_.typing(); };
+    model_.host.leaving = [this] { notes_.keepDrafts(); }; // while the journal is still the old project's
     // The result viewer draws the notes over its panes (ADR-2360 amendment).
     viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
     viewer_.addNote = [this](const std::string& job, float x, float y) { notes_.requestPin(job, x, y); };
     viewer_.timeNote = [this] { notes_.beginTimeNote(); };
     // ADR-3271: the pencil. A drawing is a note; its undo steps are the app's own.
+    viewer_.holds = [this](const std::string& job) { return notes_.holds(job); };
     viewer_.hasDrawings = [this](const std::string& job) { return notes_.hasDrawings(job); };
     viewer_.eraseDrawings = [this](const std::string& job) { notes_.eraseDrawings(job); };
     notes_.host.recordEdit = [this](const std::string& label, std::vector<std::string> owners,
@@ -368,6 +370,7 @@ void CreateWorkspace::send() {
         status_ = "Still importing an attached file";
         return;
     }
+    notes_.keepDrafts(); // every note still being written goes with the message
     std::string text = sendBody();
     if (text.empty() && facts.waiting == 0 && model_.notes().openCount() == 0) {
         draft_.clear();
