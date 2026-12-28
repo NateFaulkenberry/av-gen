@@ -51,13 +51,6 @@ std::vector<StepFn> confirmGoLiveParts() {
 }
 // A show plays the film, and leaving it does not stop the transport (the person chooses). The next test in a full run
 // starts from a stopped transport, so a test that went live stops it on the way out.
-StepResult stopTransport(Driver& d) {
-    if (Engine* engine = d.engine(); engine != nullptr && engine->isPlaying()) {
-        d.note("the show left the transport playing; stopped it");
-        engine->stop();
-    }
-    return StepResult::done();
-}
 StepResult confirmGoLive(Driver& d) {
     if (d.workspace() == "perform") {
         return StepResult::done("no sheet");
@@ -120,6 +113,25 @@ bool toasted(Driver& d, std::string_view words) {
 }
 
 } // namespace
+
+StepResult stopTransport(Driver& d) {
+    if (Engine* engine = d.engine(); engine != nullptr && engine->isPlaying()) {
+        d.note("the show left the transport playing; stopped it");
+        engine->stop();
+    }
+    return StepResult::done();
+}
+
+StepResult goLiveFromAnywhere(Driver& d) {
+    if (d.workspace() == "perform") {
+        return StepResult::done("already");
+    }
+    std::vector<StepFn> parts{[](Driver& x) { return x.key("Cmd+Shift+L"); }, [](Driver& x) { return x.wait(6); }};
+    for (StepFn& part : confirmGoLiveParts()) {
+        parts.push_back(std::move(part));
+    }
+    return d.seq(parts);
+}
 
 // The sheet's two Stop buttons on a task that is still working.
 TestDef stopFromSheet(const char* id, const char* title, const char* request, const char* node, const char* button,

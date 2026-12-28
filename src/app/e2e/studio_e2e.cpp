@@ -3,10 +3,13 @@
 #include "app/e2e/studio_e2e.hpp"
 
 #include "app/application.hpp"
+#include "app/take_control.hpp"
+#include "app/take_playback.hpp"
 #include "assets/image.hpp"
 #include "core/log.hpp"
 #include "platform/window.hpp"
 #include "ui/workspace/perform_workspace.hpp"
+#include "ui/workspace/render_workspace.hpp"
 #include "gpu/readback.hpp"
 #include "params/parameter.hpp"
 #include "scene/composition.hpp"
@@ -411,6 +414,31 @@ ContactSoundPreview::State Driver::contactSounds() const { return app_.contactSo
 
 Engine* Driver::engine() { return app_.engine_.get(); }
 void Driver::setSavedAudioInput(const std::string& name) { app_.settings_.live.audioInput = name; }
+std::string Driver::openSyntheticInput() {
+    app_.settings_.live.audioInput = "synthetic:2";
+    const auto r = app_.openAudioInput(app_.settings_.live.audioInput);
+    return r ? std::string() : r.error().message;
+}
+void Driver::closeSyntheticInput() {
+    app_.settings_.live.audioInput.clear();
+    if (app_.engine_ != nullptr) {
+        app_.engine_->stopAudioInput();
+    }
+}
+Driver::TakeNow Driver::takeNow() const {
+    TakeNow n;
+    if (app_.takes_ != nullptr) {
+        n.recording = app_.takes_->recording();
+        n.countIn = app_.takes_->countIn();
+        n.seconds = app_.takes_->seconds();
+        n.directory = app_.takes_->directory();
+    }
+    if (app_.watching_ != nullptr) {
+        n.watching = app_.watching_->name();
+    }
+    return n;
+}
+std::string Driver::renderTake() const { return app_.render_ != nullptr ? app_.render_->form().take : std::string(); }
 std::vector<std::string> Driver::historyLabels() const { return app_.edits_.history().labels(); }
 std::string Driver::newestAuthor() const {
     const auto entries = app_.edits_.history().undoEntries();

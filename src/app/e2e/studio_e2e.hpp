@@ -210,6 +210,20 @@ public:
     // This machine's saved live audio input (Show setup's choice), for a case about who may open it. Scratch settings
     // only: a run has its own preferences folder.
     void setSavedAudioInput(const std::string& name);
+    // ADR-3336: Studio's generated test signal as this machine's chosen input, opened the way Show setup opens one (no
+    // device is in its list and none is touched); and both put back.
+    [[nodiscard]] std::string openSyntheticInput(); // "" when it opened
+    void closeSyntheticInput();
+    // ADR-3335..3338: what is being recorded or watched, and the take the Render page has been given.
+    struct TakeNow {
+        bool recording = false;
+        double countIn = 0.0;
+        double seconds = 0.0;
+        std::filesystem::path directory; // of the take being recorded, or the last one
+        std::string watching;            // the take playing in Studio, "" when none
+    };
+    [[nodiscard]] TakeNow takeNow() const;
+    [[nodiscard]] std::string renderTake() const;
     [[nodiscard]] ContactSoundPreview::State contactSounds() const; // ADR-3241
     // The edit history's undo stack, labels oldest first, and who made the newest entry ("" is the person).
     [[nodiscard]] std::vector<std::string> historyLabels() const;
