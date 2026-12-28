@@ -646,7 +646,7 @@ cd \"\$t/c\"; \"\$u\" \$g checkout $BLENDER_MCP_COMMIT
 
 houdini_step() {
     step "Houdini Apprentice (optional, free)"
-    say "Claude can use Houdini for complex shapes: erosion, crystals, broken stone, simulations."
+    say "Claude can use Houdini for complex shapes: crystals, broken stone, simulations."
     say "Apprentice is SideFX's free edition. It is for ${B}non-commercial work only${R} and needs a free"
     say "SideFX account. Its licence renews every month, online. It takes several GB."
     gap
