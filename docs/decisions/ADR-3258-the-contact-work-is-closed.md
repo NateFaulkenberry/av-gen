@@ -41,7 +41,7 @@ The tools' descriptions and the skills say these in plain words.
 
 **What is seen**
 - A wide plant blade under a thing that moves can be pulled into a sheet (ADR-3254). A branch of its own is to follow.
-- Contacts on ground that floats by itself are wrong (ADR-3254). A branch of its own is to follow.
+- On ground that floats, what a route adds to its lift is in a play and not after a jump (ADR-3260).
 - Prints go from sharp to soft a few metres from the camera, where one map ends and the next begins.
 - Feet that slide in their own clip slide out of their prints.
 - Now and then a crowd's walker turns on the spot.

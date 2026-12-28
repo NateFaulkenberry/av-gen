@@ -353,6 +353,14 @@ void Composition::refreshContacts() {
     if (contacts_ == nullptr) {
         return;
     }
+    // ADR-3260: what floats is set up where it rests, the same whatever second it is.
+    struct AtRest {
+        bool& is;
+        explicit AtRest(bool& rests) : is(rests) { is = true; }
+        ~AtRest() { is = false; }
+        AtRest(const AtRest&) = delete;
+        AtRest& operator=(const AtRest&) = delete;
+    } const atRest(bobsRest_);
     const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
     std::set<std::string_view> crowd;
     for (const crowd::AgentInit& a : crowd_.agents()) {
@@ -422,6 +430,58 @@ void Composition::refreshContacts() {
         return -1;
     };
 
+    // ---- what stays, but floats (ADR-3260) ----
+    std::vector<std::vector<DriftTerm>> drifts;
+    std::vector<contact::Floating> floats;
+    std::map<const CompositionNode*, std::uint32_t> driftOfNode;
+    const auto floating = [&](std::size_t i) -> contact::Floating {
+        const auto known = [&](const std::string& bob) {
+            return std::find_if(clouds_.bobs.begin(), clouds_.bobs.end(), [&](const CloudBob& b) { return b.name == bob; });
+        };
+        int first = static_cast<int>(i);
+        for (std::size_t guard = 0; first >= 0 && guard <= nodes_.size(); ++guard) {
+            const CompositionNode& n = *nodes_[static_cast<std::size_t>(first)];
+            if (!n.bob.empty() && known(n.bob) != clouds_.bobs.end()) {
+                break;
+            }
+            first = parentOf[static_cast<std::size_t>(first)];
+        }
+        if (first < 0 || nodes_[i]->kind == NodeKind::Terrain || movingRoot(i) >= 0) {
+            return {};
+        }
+        const auto [at, fresh] = driftOfNode.try_emplace(nodes_[static_cast<std::size_t>(first)].get(), static_cast<std::uint32_t>(drifts.size() + 1));
+        if (!fresh) {
+            return floats[at->second - 1];
+        }
+        contact::Floating& out = floats.emplace_back();
+        std::vector<DriftTerm>& terms = drifts.emplace_back();
+        out.drift = at->second;
+        const auto print = [&](float v) { out.way = (out.way ^ std::bit_cast<std::uint32_t>(v)) * 0x9e3779b97f4a7c15ull + (out.way >> 29) + 1; };
+        for (std::size_t guard = 0; first >= 0 && guard <= nodes_.size(); ++guard) {
+            const CompositionNode& n = *nodes_[static_cast<std::size_t>(first)];
+            first = parentOf[static_cast<std::size_t>(first)];
+            const auto bob = known(n.bob);
+            if (n.bob.empty() || bob == clouds_.bobs.end()) {
+                continue;
+            }
+            DriftTerm& term = terms.emplace_back();
+            term.bob = n.bob;
+            term.by = glm::mat3((first >= 0 ? composed(root, nodeWorldTransform(*nodes_[static_cast<std::size_t>(first)])) : root).matrix());
+            const glm::vec3 most = cloudBobReach(*bob);
+            for (int c = 0; c < 3; ++c) {
+                out.reach += glm::abs(term.by[c]) * most[c];
+                print(term.by[c].x);
+                print(term.by[c].y);
+                print(term.by[c].z);
+                print(bob->amplitude[c]);
+            }
+            print(bob->period);
+            print(bob->phase);
+            print(bob->liftMax);
+        }
+        return out;
+    };
+
     // Feet that are planted ask what models they stand on (ADR-3236), whether their owner goes anywhere or not.
     const bool feet = std::any_of(nodes_.begin(), nodes_.end(), [&](const auto& node) {
         return std::any_of(node->rigs.begin(), node->rigs.end(), [&](RigId id) {
@@ -476,6 +536,7 @@ void Composition::refreshContacts() {
             mixVec(t.position);
             mixVec(t.scale);
             mixVec({t.rotation.x, t.rotation.y, t.rotation.z});
+            mix(floating(i).way);
         }
     }
     // Copies as authored. The scene's own are as the last frame shown left them, which is the same unless something
@@ -564,6 +625,8 @@ void Composition::refreshContacts() {
     }
     contactKey_ = h;
     contactsStale_ = false;
+    contactDrifts_ = drifts;
+    driftByName_.clear();
     for (ProceduralGeometry& pg : made) {
         pg.rebuild(making);
     }
@@ -676,6 +739,17 @@ void Composition::refreshContacts() {
 
         // ---- what stays: models ----
         const Transform world = composed(root, nodeWorldTransform(node));
+        const contact::Floating rides = floating(i);
+        const auto placedAt = [&](std::size_t e) { // of a range's entities, at rest
+            const Entity& entity = scene_.entities[range.firstEntity + e];
+            return (e < range.restTransforms.size() ? composed(world, range.restTransforms[e]) : entity.transform).matrix();
+        };
+        const auto named = [&](const std::string& name) -> const std::string& {
+            if (rides.drift != 0) {
+                driftByName_[name] = rides.drift;
+            }
+            return name;
+        };
         if (node.kind == NodeKind::Gltf || node.kind == NodeKind::Scene || node.kind == NodeKind::City) {
             Box whole;
             std::string plantMaterial;
@@ -689,7 +763,7 @@ void Composition::refreshContacts() {
             const auto leans = [&](const Box& box, const std::vector<std::size_t>& meshes) {
                 for (const std::size_t e : meshes) {
                     Entity& entity = scene_.entities[e];
-                    entity.press = {1.0f, box.lo.y - entity.transform.matrix()[3].y, std::max(box.size().y, 1e-3f)};
+                    entity.press = {1.0f, box.lo.y - placedAt(e - range.firstEntity)[3].y, std::max(box.size().y, 1e-3f)};
                     entity.unmarked = true;
                 }
             };
@@ -699,8 +773,7 @@ void Composition::refreshContacts() {
                     scene_.meshes[entity.mesh].indices.empty()) {
                     continue;
                 }
-                const glm::mat4 m =
-                    (e < range.restTransforms.size() ? composed(world, range.restTransforms[e]) : entity.transform).matrix();
+                const glm::mat4 m = placedAt(e);
                 const auto [lo, hi] = scene_.meshBounds(entity.mesh);
                 Box box;
                 box.grow(m, lo, hi);
@@ -725,27 +798,26 @@ void Composition::refreshContacts() {
                 }
                 const bool water = entity.style == MeshStyle::Water;
                 solids.addPiece(solidMesh(entity.mesh), m,
-                                {range.entityCount > 1 ? entity.name : node.name,
+                                {named(range.entityCount > 1 ? entity.name : node.name),
                                  water ? "water" : surfaceNamed(node, entity.materialName, node.name + " " + std::string(own), "ground"),
-                                 -1, water});
+                                 -1, water, rides});
             }
             if (whole.valid()) {
                 if (isSheet(whole)) {
                     for (std::size_t e = 0; e < range.entityCount; ++e) {
                         const Entity& entity = scene_.entities[range.firstEntity + e];
                         if (entity.mesh < scene_.meshes.size() && entity.rig == kInvalidRig) {
-                            solids.addPiece(solidMesh(entity.mesh),
-                                            (e < range.restTransforms.size() ? composed(world, range.restTransforms[e]) : entity.transform).matrix(),
-                                            {node.name, surfaceNamed(node, entity.materialName, node.name, "ground"), -1, false});
+                            solids.addPiece(solidMesh(entity.mesh), placedAt(e),
+                                            {named(node.name), surfaceNamed(node, entity.materialName, node.name, "ground"), -1, false, rides});
                         }
                     }
                 } else {
-                    plants.add(plantIn(whole, plants.addKind({node.name, surfaceNamed(node, plantMaterial, node.name, "plant"), scene_.entities[wholeMeshes.front()].sway.motion.givesWay}), -1));
+                    plants.add(plantIn(whole, plants.addKind({named(node.name), surfaceNamed(node, plantMaterial, node.name, "plant"), scene_.entities[wholeMeshes.front()].sway.motion.givesWay, rides}), -1));
                     leans(whole, wholeMeshes);
                 }
             }
             for (const auto& [name, part] : parts) {
-                plants.add(plantIn(part.box, plants.addKind({node.name + "/" + name, surfaceNamed(node, part.material, name, "plant"), scene_.entities[part.meshes.front()].sway.motion.givesWay}), -1));
+                plants.add(plantIn(part.box, plants.addKind({named(node.name + "/" + name), surfaceNamed(node, part.material, name, "plant"), scene_.entities[part.meshes.front()].sway.motion.givesWay, rides}), -1));
                 leans(part.box, part.meshes);
             }
             continue;
@@ -754,8 +826,7 @@ void Composition::refreshContacts() {
             for (std::size_t e = 0; e < range.entityCount; ++e) {
                 const Entity& entity = scene_.entities[range.firstEntity + e];
                 if (entity.mesh < scene_.meshes.size()) {
-                    solids.addPiece(solidMesh(entity.mesh), (e < range.restTransforms.size() ? composed(world, range.restTransforms[e]) : entity.transform).matrix(),
-                                    {node.name, surfaceNamed(node, {}, "ground", "ground"), -1, false});
+                    solids.addPiece(solidMesh(entity.mesh), placedAt(e), {named(node.name), surfaceNamed(node, {}, "ground", "ground"), -1, false, rides});
                 }
             }
             continue;
@@ -786,7 +857,7 @@ void Composition::refreshContacts() {
                 return t.matrix();
             };
             if (plant) {
-                const std::uint32_t kind = plants.addKind({what, surfaceNamed(node, {}, surfaceFrom, "plant"), lead.motion.givesWay});
+                const std::uint32_t kind = plants.addKind({named(what), surfaceNamed(node, {}, surfaceFrom, "plant"), lead.motion.givesWay, rides});
                 for (std::size_t k = 0; k < lead.instances.size(); ++k) {
                     Box box;
                     box.grow(placeOf(lead.instances[k]), local.lo, local.hi);
@@ -818,7 +889,7 @@ void Composition::refreshContacts() {
                 const std::string surface = surfaceNamed(node, {}, surfaceFrom, "ground");
                 for (std::size_t n = 0; n < lead.instances.size(); ++n) {
                     solids.addPiece(mesh, placeOf(lead.instances[n]) * part.sourceTransform.matrix(),
-                                    {what, surface, static_cast<std::int32_t>(n), false});
+                                    {named(what), surface, static_cast<std::int32_t>(n), false, rides});
                 }
             }
         };
@@ -941,7 +1012,7 @@ void Composition::refreshContacts() {
                                        plant ? contact::With::Plant : contact::With::Object, -1});
             }
             if (range.proceduralIndex >= 0 && node.kind == NodeKind::Procedural) {
-                addCopies(thing, node, movingRoot(i) >= 0 ? static_cast<int>(i) : -1, static_cast<std::size_t>(range.proceduralIndex), 1 + range.proceduralSubCount,
+                addCopies(thing, node, movingRoot(i) >= 0 || floating(i).drift != 0 ? static_cast<int>(i) : -1, static_cast<std::size_t>(range.proceduralIndex), 1 + range.proceduralSubCount,
                           node.name + " " + stemOf(node.procedural.source.asset), growthOf(node, node.procedural.source.asset) == Growth::Plant);
             }
         }
@@ -1104,7 +1175,7 @@ contact::Ground Composition::contactGround(const glm::vec3& from, float reach) c
     }
     if (const contact::GroundHit hit = contacts_->solids().below(from, down); hit.found) {
         const contact::SolidMeshes::Piece& piece = contacts_->solids().piece(hit.piece);
-        out = contact::Ground{true, hit.point, hit.normal, piece.node, piece.surface, piece.instance, piece.water};
+        out = contact::Ground{true, hit.point, hit.normal, piece.node, piece.surface, piece.instance, piece.water, piece.floats.drift};
     }
     return out;
 }
@@ -1236,10 +1307,40 @@ contact::Surface Composition::surfaceOf(const contact::Plan& plan, const glm::ve
     return out;
 }
 
+void Composition::floatContacts() {
+    if (contacts_ == nullptr || contactDrifts_.empty()) {
+        return;
+    }
+    driftsNow_.assign(contactDrifts_.size(), glm::vec3(0.0f));
+    for (std::size_t i = 0; i < contactDrifts_.size(); ++i) {
+        for (const DriftTerm& t : contactDrifts_[i]) {
+            driftsNow_[i] += t.by * cloudBobFor(t.bob);
+        }
+    }
+    contacts_->floatTo(driftsNow_);
+}
+
+glm::vec3 Composition::driftAt(std::uint32_t drift, double seconds) const {
+    glm::vec3 out(0.0f);
+    if (drift > 0 && drift <= contactDrifts_.size()) {
+        const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
+        for (const DriftTerm& t : contactDrifts_[drift - 1]) {
+            out += t.by * cloudBobAt(t.bob, seconds, automation);
+        }
+    }
+    return out;
+}
+
+std::uint32_t Composition::driftNamed(std::string_view other) const {
+    const auto it = driftByName_.find(other);
+    return it == driftByName_.end() ? 0u : it->second;
+}
+
 void Composition::recordContacts(double now, const world::HistoryAutomation* automation) {
     if (contacts_ == nullptr) {
         return;
     }
+    floatContacts();
     const Transform root = rootFold();
     for (std::size_t i = 0; i < contactSlots_.size(); ++i) {
         const ContactSlot& slot = contactSlots_[i];
@@ -1350,7 +1451,8 @@ void Composition::pressPlants(const FrameTime& time) {
         const float lies = n.flatten * (1.0f - glm::smoothstep(60.0f, 80.0f, far));
         if (lies > 0.0f) {
             contact::Press p;
-            p.at = glm::vec2(m.point.x, m.point.z);
+            const glm::vec3 drift = driftAt(m.drift, time.renderTime);
+            p.at = glm::vec2(m.point.x + drift.x, m.point.z + drift.z);
             p.along = 0.8f * glm::vec2(m.direction.x, m.direction.z);
             p.radius = std::max(0.75f * std::max(m.length, m.width), 0.5f);
             p.amount = lies;
@@ -1474,6 +1576,12 @@ void Composition::syncCrowdFeet() {
     const auto feet = std::make_shared<contact::CrowdFeet>(crowdMembers());
     crowd_.setFeet(
         [this, feet](const crowd::CrowdWorld& world, crowd::Footfalls& out) {
+            if (!contactDrifts_.empty()) { // ADR-3260: the crowd's own second, which is not the one drawn
+                const auto was = replayed_;
+                replayed_ = Replayed{static_cast<double>(world.step()) / crowd::kStepsPerSecond, historyBank_ != nullptr ? historyBank_->automation() : nullptr};
+                floatContacts();
+                replayed_ = was;
+            }
             feet->step(world, [&](const contact::CrowdFeet::Down& down) {
                 crowd::Footfall f;
                 f.at = down.at;
@@ -1552,19 +1660,27 @@ void Composition::growMarks(double now) {
         marksFrom_ = from;
     }
     const contact::ContactLog& log = contacts_->log();
+    const auto add = [&](contact::Cause cause, std::string_view on) { // on what floats, where that rests
+        cause.drift = driftNamed(on);
+        cause.point -= driftAt(cause.drift, cause.at);
+        marks_.add(cause, responder_);
+    };
     for (; markRecords_ < log.records().size(); ++markRecords_) {
         const contact::Record& r = log.records()[markRecords_];
         if (r.state == contact::State::Touched && r.kind != contact::Kind::Foot) {
-            marks_.add(contact::causeOf(log, static_cast<std::uint32_t>(markRecords_), contactRules_), responder_);
+            const contact::Cause cause = contact::causeOf(log, static_cast<std::uint32_t>(markRecords_), contactRules_);
+            add(cause, cause.other);
         }
     }
     for (; markPrints_ < log.prints().size(); ++markPrints_) {
-        marks_.add(contact::causeOf(log, log.prints()[markPrints_], contactRules_), responder_);
+        const contact::Cause print = contact::causeOf(log, log.prints()[markPrints_], contactRules_);
+        add(print, print.other);
     }
     contact::Cause cause;
     for (; markSamples_ < log.path().size(); ++markSamples_) {
         if (contact::causeOf(log, static_cast<std::uint32_t>(markSamples_), contactRules_, cause)) {
-            marks_.add(cause, responder_);
+            const contact::NameId on = log.path()[markSamples_].on;
+            add(cause, on == contact::kNoName ? std::string_view{} : std::string_view(log.name(on)));
         }
     }
     const crowd::Footfalls& feet = crowd_.state().feet;
@@ -1598,16 +1714,20 @@ void Composition::answerContacts(const FrameTime& time) {
             const contact::Mark& m = *n.mark;
             const glm::vec2 way(m.direction.x, m.direction.z);
             const float far = glm::length(way);
-            out.marks.push_back({m.point, m.normal, far > 1e-4f ? way / far : glm::vec2(0.0f, 1.0f), m.length, m.width, n.depth, n.rim, n.wet, n.stain,
+            const glm::vec3 at = m.point + driftAt(m.drift, now);
+            out.marks.push_back({at, m.normal, far > 1e-4f ? way / far : glm::vec2(0.0f, 1.0f), m.length, m.width, n.depth, n.rim, n.wet, n.stain,
                                  n.glow, m.color, static_cast<std::uint32_t>(m.shape), m.storey, n.trodden, m.tread});
             if (n.glow > 0.0f) {
-                out.glows.push_back({m.point, 0.62f * std::max(m.length, m.width) + 0.05f, m.color * n.glow});
+                out.glows.push_back({at, 0.62f * std::max(m.length, m.width) + 0.05f, m.color * n.glow});
             }
         }
     }
     contactCauses(now - responder_.longest(), now, causes_);
     responder_.at(causes_, now, answers_);
-    for (const contact::Answer& a : answers_) {
+    for (contact::Answer& a : answers_) {
+        if (const std::uint32_t drift = driftNamed(a.cause.other); drift != 0) { // it goes with what it is on
+            a.cause.point += driftAt(drift, now) - driftAt(drift, a.cause.at);
+        }
         const contact::Response& r = a.what;
         const contact::Cause& c = a.cause;
         const double age = now - c.at;

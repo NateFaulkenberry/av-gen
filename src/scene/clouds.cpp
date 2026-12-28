@@ -903,6 +903,7 @@ CloudParameters registerCloudParameters(params::ParameterSet& params, const Clou
         addFloat(prefix + "beam/" + std::to_string(i) + "/yaw", rest.beams[i].yaw, -1e6f, 1e6f, -360.0f, 360.0f);
     }
     // ADR-2112: per formation, its lift (metres; clamped to +-liftMax where it is applied)
+    out.lifts = out.all.size();
     for (std::size_t i = 0; i < rest.bobs.size(); ++i) {
         const float m = std::max(rest.bobs[i].liftMax, 0.01f);
         addFloat(prefix + "bob/" + std::to_string(i) + "/lift", rest.bobs[i].lift, -500.0f, 500.0f, -m, m);
