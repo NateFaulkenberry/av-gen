@@ -66,11 +66,14 @@ public:
     // Something to tell the person, once.
     [[nodiscard]] std::optional<std::string> takeNotice();
     [[nodiscard]] const std::filesystem::path& recoveryWritten() const { return recovery_; }
+    // Unsaved changes this long past their due time with nothing written: the log says why, once per reason.
+    static constexpr double kSayHeldSeconds = 300.0;
 
 private:
     struct Outcome {
         std::string error;
         bool sceneUnreadable = false;            // nothing was written: a recovery copy is owed
+        bool dropped = false;                    // nothing was written: the project was saved or replaced meanwhile
         std::optional<autosave::Version> before; // the version a save kept
         bool saved = false;                      // the project's files were replaced
         std::filesystem::path recovery;          // the copy written
@@ -104,6 +107,9 @@ private:
     [[nodiscard]] bool changedOnDisk() const;
     void removeRecovery();
     void writeRecovery(const Conditions& now);
+    // What was marked as written is not on disk: still owed, an interval from the attempt.
+    void owe() { written_ = 0; }
+    void sayHeld(const Conditions& now, const char* why);
 
     Engine& engine_;
     std::filesystem::path elsewhere_;
@@ -113,7 +119,9 @@ private:
     bool following_ = false;
     autosave::Stamp projectStamp_, sceneStamp_;
     double lastWrite_ = 0.0;
-    std::uint64_t written_ = 0;
+    std::uint64_t written_ = 0;      // the revision at the last write; 0: whatever is there is still owed
+    std::uint64_t writtenEdits_ = 0; // Engine::transactionEdits then
+    std::string saidHeld_;           // the reason last logged since the last write
     bool request_ = false;
     bool recoveryDue_ = false;
     bool replaced_ = false;      // the files on disk are an autosave's (or a request's), not what Don't Save means

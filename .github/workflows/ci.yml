@@ -2,12 +2,15 @@
 #
 #   push (any branch) ─▶ build (Release) ─┬─▶ cpu-tests   avgen_tests, full default set, 3 shards   GATES
 #                                         ├─▶ gpu-hosted  avgen_render_tests + headless smoke        INFORMATIONAL,
-#                                         │               main / nightly / dispatch: the hosted VM's paravirtual
+#                                         │               nightly / dispatch: the hosted VM's paravirtual
 #                                         │               Metal cannot compile the renderer's pipelines
 #                                         ├─▶ cpu-assets  avgen_tests WITH the private test assets   GATES; nightly
 #                                         │               and dispatch only, once the owner has enabled it
 #                                         │               (vars.AVGEN_TEST_ASSETS == 'true')
 #                                         └─▶ report      the "# AV Gen CI" run summary; prunes caches on main
+#   package   "AV Gen.app", beside build (main and dispatch); signing and publishing are rehearsed  ─▶ sign (main push only, after build
+#             and cpu-tests passed; the only job with signing secrets) ─▶ publish (the only job with write access):
+#             the rolling pre-release `preview`
 #   gpu   self-hosted Apple GPU + private assets, builds for itself   GATES; main push, nightly and
 #         dispatch, only once a runner is registered (vars.AVGEN_GPU_RUNNER == 'true')
 #
@@ -56,7 +59,9 @@ concurrency:
   # One live run per branch (or PR). A new push cancels the stale run, except on main, where every
   # commit's result is kept. A dispatched run is its own group: a targeted `test_filter` request
   # must not cancel the branch's full push run, nor be cancelled by the next push.
-  group: ci-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  # The nightly has a group too: GitHub keeps one waiting run per group, and a nightly that arrives
+  # while a push run waits would replace it, and a nightly does not sign.
+  group: ci-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.event_name == 'schedule' && 'nightly' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -188,9 +193,9 @@ jobs:
   gpu-hosted:
     name: GPU tests (hosted, informational)
     needs: build
-    # Not on branch pushes: 363 of 443 cases fail on the hosted VM's GPU for reasons unrelated to
-    # the change under test, so it would add ~15 minutes of wall time to every run for no verdict.
-    if: github.ref == 'refs/heads/main' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.gpu)
+    # Nightly and on dispatch, not on pushes: 363 of 443 cases fail on the hosted VM's GPU for reasons
+    # unrelated to the change under test, it never gates, and every Mac job is another one to wait for.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.gpu)
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -345,9 +350,172 @@ jobs:
         # The clone stays beside the workspace for the next run; the links inside it do not.
         run: git clean -fdxq assets/ || true
 
+  # "AV Gen.app", the download (tools/package_app.sh). Beside the build, not after it: it is its own configuration (no
+  # source paths, no tests), with its own ccache. No secret reaches this job. It rehearses signing (ad-hoc) and
+  # publishing (dry run). On main and on dispatch only: Mac runners are short, and each job is another one to wait for.
+  # To try it on a branch: gh workflow run ci.yml --ref <branch>
+  package:
+    name: App package
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "::error title=Pinned Xcode missing::$DEVELOPER_DIR is not on this runner image."
+            exit 1
+          fi
+          brew install ccache >/dev/null
+      - name: Restore dependency cache (CPM)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/cpm
+          key: cpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake', 'cmake/patches/**') }}
+      - name: Restore compiler cache (ccache)
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ runner.arch }}-xcode${{ env.XCODE_VERSION }}-package-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-xcode${{ env.XCODE_VERSION }}-package-
+      - name: Build and check the app
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+        run: |
+          export CPM_SOURCE_CACHE="$GITHUB_WORKSPACE/.cache/cpm"
+          tools/package_app.sh --jobs 3 --out "$RUNNER_TEMP/package"
+          ccache --show-stats
+      - name: Rehearse signing and publishing (ad-hoc, nothing uploaded)
+        env:
+          AVGEN_SIGN_IDENTITY: "-"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/ci/sign-app.sh "$RUNNER_TEMP/package/handoff" "$RUNNER_TEMP/rehearsal"
+          tools/ci/publish-preview.sh --dry-run "$RUNNER_TEMP/rehearsal"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: app-unsigned
+          path: ${{ runner.temp }}/package/handoff
+          retention-days: 1
+          compression-level: 0
+      - name: Save compiler cache (main only)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+  # The ONLY job that sees the signing secrets, and only for a push to main whose build and CPU tests passed. It builds
+  # nothing: it takes the finished unsigned app and runs one script. A missing secret is said plainly, and nothing is
+  # published.
+  sign:
+    name: Sign and notarize
+    needs: [build, cpu-tests, package]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: release
+    outputs:
+      signed: ${{ steps.secrets.outputs.present }}
+    steps:
+      - name: Are the signing secrets there?
+        id: secrets
+        env:
+          HAVE_P12: ${{ secrets.MACOS_APPLICATION_P12 != '' }}
+          HAVE_P12_PASSWORD: ${{ secrets.MACOS_APPLICATION_P12_PASSWORD != '' }}
+          HAVE_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY != '' }}
+          HAVE_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAVE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD != '' }}
+          HAVE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          missing=""
+          [ "$HAVE_P12" = true ] || missing="$missing MACOS_APPLICATION_P12"
+          [ "$HAVE_P12_PASSWORD" = true ] || missing="$missing MACOS_APPLICATION_P12_PASSWORD"
+          [ "$HAVE_IDENTITY" = true ] || missing="$missing MACOS_CODESIGN_IDENTITY"
+          [ "$HAVE_APPLE_ID" = true ] || missing="$missing APPLE_ID"
+          [ "$HAVE_APP_PASSWORD" = true ] || missing="$missing APPLE_APP_PASSWORD"
+          [ "$HAVE_TEAM_ID" = true ] || missing="$missing APPLE_TEAM_ID"
+          if [ -z "$missing" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=NOTHING PUBLISHED::signing secrets are missing:$missing"
+            echo "### NOTHING was published: signing secrets are missing:$missing" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.secrets.outputs.present == 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci
+            cmake
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: steps.secrets.outputs.present == 'true'
+        with:
+          name: app-unsigned
+          path: ${{ runner.temp }}/handoff
+      - name: Sign, notarize, staple, archive
+        if: steps.secrets.outputs.present == 'true'
+        env:
+          MACOS_APPLICATION_P12: ${{ secrets.MACOS_APPLICATION_P12 }}
+          MACOS_APPLICATION_P12_PASSWORD: ${{ secrets.MACOS_APPLICATION_P12_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: tools/ci/sign-app.sh "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/signed"
+      # The script deletes its keychain when it ends; this catches a step that was killed before it could.
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          find "${RUNNER_TEMP:?}" -name signing.keychain-db -exec security delete-keychain {} \; || true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.secrets.outputs.present == 'true'
+        with:
+          name: app-signed
+          path: ${{ runner.temp }}/signed
+          retention-days: 1
+          compression-level: 0
+
+  # The only job with write access to the repository; it holds no signing secret.
+  publish:
+    name: Publish the preview build
+    needs: [sign]
+    # Held back until the repository variable PUBLISH_PREVIEW is 'true': until then main signs and notarizes only.
+    if: vars.PUBLISH_PREVIEW == 'true' && needs.sign.outputs.signed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-preview
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: app-signed
+          path: package
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/ci/publish-preview.sh package
+      - name: Download it again and check it
+        run: tools/ci/verify-download.sh "$GITHUB_SHA"
+
   report:
     name: Report
-    needs: [build, cpu-tests, gpu-hosted, cpu-assets, gpu]
+    needs: [build, cpu-tests, gpu-hosted, cpu-assets, gpu, package, sign, publish]
     if: always() && needs.build.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -371,7 +539,10 @@ jobs:
         env:
           R_BUILD: ${{ needs.build.result }}
           R_CPU: ${{ needs.cpu-tests.result }}
-          R_GPU_HOSTED: "${{ needs.gpu-hosted.result == 'skipped' && 'not run: branch push (runs on main, nightly and dispatch; hosted GPU is not authoritative)' || needs.gpu-hosted.result }}"
+          R_PACKAGE: "${{ needs.package.result == 'skipped' && 'not run: main pushes and dispatch only' || needs.package.result }}"
+          R_SIGN: "${{ needs.sign.result == 'skipped' && 'not run: main push only, after build and CPU tests pass' || needs.sign.outputs.signed == 'false' && 'NOT SIGNED: signing secrets are missing' || needs.sign.result }}"
+          R_PUBLISH: "${{ needs.publish.result == 'skipped' && (vars.PUBLISH_PREVIEW == 'true' && 'not run: nothing was published' || 'held back: the variable PUBLISH_PREVIEW is not true') || needs.publish.result }}"
+          R_GPU_HOSTED: "${{ needs.gpu-hosted.result == 'skipped' && 'not run: pushes skip it (runs nightly and on dispatch; hosted GPU is not authoritative)' || needs.gpu-hosted.result }}"
           R_ASSETS: "${{ needs.cpu-assets.result == 'skipped' && (vars.AVGEN_TEST_ASSETS == 'true' && 'not run: nightly and dispatch only' || 'not enabled: the private test assets are not set up (docs/development/gpu-ci-private-assets.md)') || needs.cpu-assets.result }}"
           R_GPU: "${{ needs.gpu.result == 'skipped' && (vars.AVGEN_GPU_RUNNER == 'true' && 'not run: main push, nightly and dispatch only' || 'not enabled: no self-hosted GPU runner registered (docs/development/gpu-ci-private-assets.md)') || needs.gpu.result }}"
         run: |
@@ -380,6 +551,9 @@ jobs:
           print(json.dumps({
               "Build (Release)": os.environ["R_BUILD"],
               "CPU tests (avgen_tests, full)": os.environ["R_CPU"],
+              "App package": os.environ["R_PACKAGE"],
+              "Sign and notarize": os.environ["R_SIGN"],
+              "Publish the preview build": os.environ["R_PUBLISH"],
               "GPU tests (hosted, informational, not gating)": os.environ["R_GPU_HOSTED"],
               "CPU tests with private assets": os.environ["R_ASSETS"],
               "GPU tests (self-hosted Apple GPU)": os.environ["R_GPU"],

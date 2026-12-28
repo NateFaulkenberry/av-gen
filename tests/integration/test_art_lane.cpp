@@ -437,8 +437,8 @@ TEST_CASE("The art role names Blender only when the lane is on; the prelude keep
           "[ai][art][adr2419]") {
     const auto off = ai::agentRoles(ai::ArtApps{});
     const auto on = ai::agentRoles(ai::ArtApps::blenderOnly(true));
-    REQUIRE(off.size() == 2);
-    REQUIRE(on.size() == 2);
+    REQUIRE(off.size() == 3);
+    REQUIRE(on.size() == 3);
     CHECK(off == ai::defaultAgentRoles());
     CHECK(on[0] == off[0]); // the engine agent is the same
     CHECK(off[1].prompt.find("Blender") == std::string::npos);

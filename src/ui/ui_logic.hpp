@@ -5,6 +5,7 @@
 #include "params/modulation.hpp"
 #include "scene/procedural.hpp"
 #include "signals/signal_bus.hpp"
+#include "ui/shell/workspaces.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -335,6 +336,16 @@ enum class ViewportIntent : std::uint8_t {
         return false; // Cmd+arrow belongs to whoever wants it; the transport takes neither.
     }
     return !typing && !widgetActive && !popupOpen;
+}
+
+// Whether the project's transport may take this key in this workspace, before anything else is asked (ADR-3373).
+// A clip playing in Create's result viewer takes Space and the frame arrows.
+[[nodiscard]] inline bool workspaceGivesKeyToTransport(shell::WorkspaceId workspace, bool isSpace, bool isLeftOrRight,
+                                                       bool clipOwnsKeys) {
+    if (isSpace && workspace == shell::WorkspaceId::Create) {
+        return false; // Create's Space is its own: a text field's, or the result viewer's tap
+    }
+    return !(clipOwnsKeys && (isSpace || isLeftOrRight));
 }
 
 // Whether an arrow key belongs to the *editor* -- nudging the selection -- rather than the

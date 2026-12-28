@@ -13,35 +13,56 @@
 #
 # Nothing under assets/, examples/, docs/help or labs is installed: `serve` reads none of them, and the
 # repository's assets include commercial and third-party files that must never leave it (the repo is
-# public). A packaged editor is out of scope. tools/package_poc.sh checks the staged tree against this
-# list and fails on anything else.
+# public). tools/package_poc.sh checks the staged tree against this list and fails on anything else.
+#
+# -DAVGEN_PACKAGE_APP=ON installs "AV Gen.app" instead, with what Studio reads at run time (cmake/InstallApp.cmake,
+# tools/package_app.sh): the download. It never carries Open Image Denoise or the Beat This! model.
 
-install(TARGETS avgen RUNTIME DESTINATION bin)
+if(AVGEN_PACKAGE_APP)
+    set(_avgen_shaders_dir "${AVGEN_APP_RESOURCES}/shaders")
+    set(_avgen_schemas_dir "${AVGEN_APP_RESOURCES}/schemas")
+    set(_avgen_version_dir "${AVGEN_APP_RESOURCES}")
+else()
+    set(_avgen_shaders_dir bin/shaders)
+    set(_avgen_schemas_dir share/avgen/schemas)
+    set(_avgen_version_dir .)
+endif()
+
+install(TARGETS avgen RUNTIME DESTINATION "${AVGEN_INSTALL_BINDIR}")
 # ADR-2259: a development install of a build with Open Image Denoise keeps the rpath to its prebuilt dylibs (an install
 # drops the build tree's rpath, and the installed avgen then cannot start). A package refuses OIDN below.
 if(AVGEN_HAVE_OIDN)
     set_property(TARGET avgen APPEND PROPERTY INSTALL_RPATH "${oidn_prebuilt_SOURCE_DIR}/lib")
 endif()
 # shaders/examples/ holds the sample shader layers the example projects use, not the engine's library: not installed.
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/" DESTINATION bin/shaders
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/" DESTINATION "${_avgen_shaders_dir}"
         FILES_MATCHING PATTERN "*.wgsl" PATTERN "examples" EXCLUDE)
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/schemas/" DESTINATION share/avgen/schemas
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/schemas/" DESTINATION "${_avgen_schemas_dir}"
         FILES_MATCHING PATTERN "*.json")
-install(FILES "${CMAKE_SOURCE_DIR}/docs/api/README.md" DESTINATION share/avgen/docs)
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/docs/api/" DESTINATION share/avgen/docs/api
-        FILES_MATCHING PATTERN "*.md" PATTERN "README.md" EXCLUDE)
+if(AVGEN_PACKAGE_APP)
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/docs/api/" DESTINATION "${AVGEN_APP_RESOURCES}/docs/api"
+            FILES_MATCHING PATTERN "*.md")
+else()
+    install(FILES "${CMAKE_SOURCE_DIR}/docs/api/README.md" DESTINATION share/avgen/docs)
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/docs/api/" DESTINATION share/avgen/docs/api
+            FILES_MATCHING PATTERN "*.md" PATTERN "README.md" EXCLUDE)
+endif()
 
 # VERSION.json from the installed binary itself, so the file and the executable cannot disagree and the
-# install proves the binary starts. DESTDIR-aware, like the rules above.
+# install proves the binary starts. DESTDIR-aware, like the rules above. Read into a variable and written by CMake: in
+# "AV Gen.app" the file is inside the bundle of the program being run, where macOS drops what that program writes to it
+# (its stdout redirected there arrived as 0 bytes, with exit status 0).
+install(CODE "set(_avgen_bindir \"${AVGEN_INSTALL_BINDIR}\")\nset(_avgen_version_dir \"${_avgen_version_dir}\")")
 install(CODE [[
     set(_avgen_prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
-    execute_process(COMMAND "${_avgen_prefix}/bin/avgen" --describe version
+    execute_process(COMMAND "${_avgen_prefix}/${_avgen_bindir}/avgen" --describe version
         WORKING_DIRECTORY /
-        OUTPUT_FILE "${_avgen_prefix}/VERSION.json"
+        OUTPUT_VARIABLE _avgen_version_json
         RESULT_VARIABLE _avgen_status)
     if(NOT _avgen_status EQUAL 0)
         message(FATAL_ERROR "avgen --describe version failed (${_avgen_status}); VERSION.json not written")
     endif()
+    file(WRITE "${_avgen_prefix}/${_avgen_version_dir}/VERSION.json" "${_avgen_version_json}")
 ]])
 
 # The Beat This! model, only when tools/models/fetch_beat_this.py has written it. It is third-party data (MIT, with the
@@ -49,7 +70,9 @@ install(CODE [[
 set(AVGEN_BEAT_THIS_DIR "${CMAKE_SOURCE_DIR}/models/beat_this")
 file(STRINGS "${CMAKE_SOURCE_DIR}/src/music/providers/beat_this_model.hpp" _bt_pin REGEX "kShippedWeightsSha256")
 string(REGEX MATCH "[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+" AVGEN_BEAT_THIS_WEIGHTS_SHA256 "${_bt_pin}")
-include(BeatThisModel)
+if(NOT AVGEN_PACKAGE_APP)
+    include(BeatThisModel)
+endif()
 
 # ---- THIRD-PARTY.md ------------------------------------------------------------------------------
 # CREDITS.md says the libraries' licence texts must travel with a redistributed binary. Each statically
@@ -77,13 +100,17 @@ if(AVGEN_HAVE_BEAT_THIS)
 else()
     set(_avgen_models_sentence "No third-party models are in this package. ")
 endif()
+set(_avgen_assets_sentence "No third-party assets (textures, audio, motion data) are in this package.")
+if(AVGEN_PACKAGE_APP)
+    set(_avgen_assets_sentence "The only third-party assets are the meshes and textures under assets/: Kenney's Nature Kit (kenney.nl) and three models of Quaternius' Stylized Nature MegaKit (quaternius.com; assets/quaternius/License_Standard.txt), both CC0 1.0.")
+endif()
 string(CONCAT _avgen_tp "# Third-party notices for this AV Gen package\n\n"
     "This file has three parts: AV Gen's credits (CREDITS.md, verbatim), the licence of each library linked "
     "into `bin/avgen`, and the notices for the components whose fetched sources carry no licence file.\n\n"
     "`bin/avgen` links every library below statically. It links no other third-party code: NDI and ffmpeg are "
     "loaded or started only if the user has installed them, and their licences stay the user's. "
     "${_avgen_oidn_sentence} ${_avgen_models_sentence}"
-    "No third-party assets (textures, audio, motion data) are in this package. The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `bin/avgen`; their "
+    "${_avgen_assets_sentence} The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `bin/avgen`; their "
     "licences are below.\n\n---\n\n${_avgen_credits}\n\n---\n\n# Library licences\n\n")
 set(_avgen_tp_missing "")
 # name | licence | version | source dir | licence file(s), relative to the source dir
@@ -149,4 +176,8 @@ endif()
 file(WRITE "${AVGEN_THIRD_PARTY_FILE}.tmp" "${_avgen_tp}")
 file(COPY_FILE "${AVGEN_THIRD_PARTY_FILE}.tmp" "${AVGEN_THIRD_PARTY_FILE}" ONLY_IF_DIFFERENT)
 file(REMOVE "${AVGEN_THIRD_PARTY_FILE}.tmp")
-install(FILES "${AVGEN_THIRD_PARTY_FILE}" DESTINATION .)
+install(FILES "${AVGEN_THIRD_PARTY_FILE}" DESTINATION "${_avgen_version_dir}")
+
+if(AVGEN_PACKAGE_APP)
+    include(InstallApp)
+endif()

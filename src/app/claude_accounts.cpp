@@ -252,6 +252,7 @@ json ClaudeSettings::toJson() const {
                 {"effort", effort},
                 {"agents", json{{"engine", choiceJson(agents.engine)},
                                 {"art", choiceJson(agents.art)},
+                                {"reviewer", choiceJson(agents.reviewer)},
                                 {"atOnce", agents.atOnce},
                                 {"blender", agents.blender},
                                 {"blenderMcp", agents.blenderMcp},
@@ -294,6 +295,7 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
     if (const auto it = doc.find("agents"); it != doc.end() && it->is_object()) {
         readChoice(*it, "engine", out.agents.engine);
         readChoice(*it, "art", out.agents.art);
+        readChoice(*it, "reviewer", out.agents.reviewer); // ADR-3371: on when an older file does not name it
         if (const auto n = it->find("atOnce"); n != it->end() && n->is_number_integer()) {
             out.agents.atOnce = std::clamp(n->get<int>(), kAgentsAtOnceMin, kAgentsAtOnceMax);
         }

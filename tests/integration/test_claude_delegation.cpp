@@ -155,7 +155,7 @@ TEST_CASE("Delegation is on by default: the child gets --agents, the subagent va
     REQUIRE(allowed != argv.end());
     CHECK((*(allowed + 1)).find("mcp__avgen-art__*") != std::string::npos);
     const json rec = r.rig.records("agents").at(0);
-    CHECK(rec.at("names") == json::array({"art", "engine"}));
+    CHECK(rec.at("names") == json::array({"art", "engine", "reviewer"}));
     CHECK(rec.at("spawnDepth") == "1");
     CHECK(rec.at("maxConcurrent") == "2");
     CHECK(rec.at("backgroundDisabled") == "");
@@ -175,9 +175,30 @@ TEST_CASE("Delegation is on by default: the child gets --agents, the subagent va
     }
 }
 
+TEST_CASE("A reviewer looks and reports: its edit is refused and the project is as it was", "[integration][ai][claude][adr3371]") {
+    Rig r("reviewer");
+    const std::uint64_t revision = r.engine.revisions().project;
+    r.rig.script({delegate("I'll have it looked at.",
+                           json::array({delegation("toolu_R", "reviewer",
+                                                   json::array({call("toolu_r1", "scene.get_summary"),
+                                                                call("toolu_r2", "scene.create_node", json{{"name", "sneaked"}, {"kind", "group"}}),
+                                                                call("toolu_r3", "project.approve", json{{"thing", "x"}, {"words", "y"}})}))})),
+                  fake::Turn{"It found two things."}});
+    auto task = r.plane.submit("does it look right?");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    REQUIRE(task->outcome().delegations.size() == 1);
+    CHECK(task->outcome().delegations[0].at("state") == "completed");
+    CHECK(Rig::startsOf(task, "scene.get_summary") == std::vector<std::pair<std::string, std::string>>{{"reviewer", "toolu_R"}});
+    CHECK(Rig::startsOf(task, "scene.create_node").empty()); // never offered, so it never reached the engine
+    CHECK(Rig::startsOf(task, "project.approve").empty());
+    CHECK_FALSE(r.nodeExists("sneaked"));
+    CHECK(r.engine.approved().empty());
+    CHECK(r.engine.revisions().project == revision);
+}
+
 TEST_CASE("Delegation off launches the child as before", "[integration][ai][claude][adr2413]") {
     Rig r("off");
-    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2});
+    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2, {false, "", ""}});
     r.rig.script({fake::Turn{"Plain."}});
     auto task = r.plane.submit("hello");
     REQUIRE(r.runUntil(task, ai::TaskState::Completed));
@@ -337,10 +358,10 @@ TEST_CASE("One decision holds the whole task, reads go on, and Stop mid-art ends
     REQUIRE(decision);
     CHECK(decision->tool == "test.discard_work");
 
-    // session.info.assistant.agents: the orchestrator, then each role; the held task holds them all.
+    // session.info.assistant.agents: the orchestrator, then each role that is on; the held task holds them all.
     const json info = r.plane.assistantInfo();
     REQUIRE(info.at("agents").is_array());
-    CHECK(info.at("agents").size() == 3);
+    CHECK(info.at("agents").size() == 4);
     CHECK(info.at("agents")[0].at("role") == "avgen");
     json engine;
     json art;
@@ -397,7 +418,7 @@ TEST_CASE("A usage limit inside a subagent is a pause, not a failure", "[integra
 TEST_CASE("The concurrency cap refuses an agent over it, and the refused delegation is a failed one",
           "[integration][ai][claude][adr2413]") {
     Rig r("cap");
-    r.plane.setAgents(ai::AgentPlan{{}, {}, 1});
+    r.plane.setAgents(ai::AgentPlan{{}, {}, 1, {}});
     r.rig.script({
         delegate("Two at once.",
                  json::array({delegation("toolu_E", "engine",
@@ -543,7 +564,7 @@ TEST_CASE("Skills: with the plugin the engine and art agents preload them and no
 TEST_CASE("Skills: with agents off the launch has no plugin even when one was found", "[integration][ai][claude][adr2452]") {
     Rig r("skills_off");
     r.plane.setStudioPluginDir(ai::studioPluginDir(fs::path(AVGEN_SOURCE_DIR) / "build" / "avgen"));
-    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2});
+    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2, {false, "", ""}});
     r.rig.script({fake::Turn{"Plain."}});
     auto task = r.plane.submit("hello");
     REQUIRE(r.runUntil(task, ai::TaskState::Completed));
