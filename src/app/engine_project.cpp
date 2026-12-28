@@ -2246,6 +2246,15 @@ std::uint64_t Engine::bumpProjectRevisionFromHistory(RevisionScope scope) {
     return revisions_.project;
 }
 
+void Engine::setApproved(params::ApprovedList next) {
+    if (next == approved_) {
+        return;
+    }
+    approved_ = std::move(next);
+    ++approvedChanges_;
+    bumpProjectRevision();
+}
+
 void Engine::noteAuthoredWriteWithoutUndo(RevisionScope scope) { bumpProjectRevision(scope); }
 
 bool Engine::setAuthoredBaseWithoutUndo(params::IParameter& param, std::size_t component, float value) {

@@ -482,6 +482,8 @@ bool ProjectController::keepDirection(const std::string& field) {
     return writeDirection(json{{"field", field}, {"keep", true}});
 }
 
+bool ProjectController::withdrawApproval(const std::string&) { return false; }
+
 // Several of these can be in flight at once (the person leaves one box and goes straight into the next): the client runs
 // them in the order they were made.
 bool ProjectController::writeDirection(json args) {

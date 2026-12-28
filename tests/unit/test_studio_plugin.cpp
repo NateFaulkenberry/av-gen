@@ -125,7 +125,7 @@ TEST_CASE("The plugin folder is found from the app's location, and a folder that
 TEST_CASE("agents.json lists the skills for the engine and art agents only", "[ai][skills][adr2452]") {
     const std::map<std::string, std::string> tickets{{"engine", "a"}, {"art", "b"}};
     const auto withSkills = ai::agentRoles(ai::ArtApps{}, {}, true);
-    REQUIRE(withSkills.size() == 2);
+    REQUIRE(withSkills.size() == 3);
     const json file = json::parse(ai::agentsFileText(withSkills, "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
     const json base{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"};
     CHECK(file.at("art").at("skills") == base);
@@ -143,7 +143,7 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     // The art lane's text carries them too, and the application chooser once any application can run; the engine agent
     // never preloads the art skills.
     const auto blender = ai::agentRoles(ai::ArtApps::blenderOnly(true), {}, true);
-    CHECK(blender.back().skills ==
+    CHECK(blender[1].skills ==
           std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:art-apps",
                                    "avgen-studio:rigged-models", "avgen-studio:character-performance", "avgen-studio:filmed-takes"});
     CHECK(blender.front().skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff",
@@ -153,7 +153,7 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     ai::AgentPlan plan;
     plan.engine.enabled = false;
     const auto onlyArt = ai::agentRoles(ai::ArtApps{}, plan, true);
-    REQUIRE(onlyArt.size() == 1);
+    REQUIRE(onlyArt.size() == 2); // and the reviewer (ADR-3371), which preloads none
     CHECK(onlyArt[0].skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"});
 }
 

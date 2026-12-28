@@ -49,6 +49,8 @@ std::vector<DirectionRow> directionRows(const json& projectState) {
     return rows;
 }
 
+std::vector<ApprovedRow> approvedRows(const json&) { return {}; }
+
 OverviewModel buildOverview(const AppState& state, const json& ps, const std::filesystem::path& home,
                             bool manualOnly) {
     OverviewModel m;

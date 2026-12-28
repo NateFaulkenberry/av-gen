@@ -43,6 +43,7 @@
 #include "music/song_answers.hpp"
 #include "music/song_job.hpp"
 #include "params/base_record.hpp"
+#include "params/approved_list.hpp"
 #include "params/creative_direction.hpp"
 #include "params/modulation.hpp"
 #include "params/palette.hpp"
@@ -1455,6 +1456,12 @@ public:
     // ADR-3203: the project's creative direction (five short texts; "creativeDirection" is a snapshot-only block, so
     // document.patch cannot write it and only `project.set_creative_direction` and the person's own route do).
     [[nodiscard]] const params::CreativeDirection& creativeDirection() const { return creativeDirection_; }
+    // ADR-3371: what the person has approved ("approved" in the project file). No snapshot, undo or patch carries it; the
+    // approval tools own it. `setApproved` marks the project edited when the list changed.
+    [[nodiscard]] const params::ApprovedList& approved() const { return approved_; }
+    void setApproved(params::ApprovedList next);
+    // Moves on each change of the list, so that a rollback can tell the project is still unsaved.
+    [[nodiscard]] std::uint64_t approvedChanges() const { return approvedChanges_; }
     // ADR-3204: the answers the project stored about its song ("songAnalysis" is a snapshot-only block too: document.patch
     // cannot write it and `audio.use_analysis` does). Nothing here analyses or asks a provider.
     [[nodiscard]] const std::optional<music::SongAnswers>& songAnalysis() const { return songAnalysis_; }
@@ -1885,6 +1892,8 @@ private:
     rendering::EditorDraft editorDraft_; // ADR-2203
     seq::TimelineGroups timelineGroups_;   // ADR-2900
     params::CreativeDirection creativeDirection_; // ADR-3203
+    params::ApprovedList approved_;               // ADR-3371
+    std::uint64_t approvedChanges_ = 0;
     std::optional<music::SongAnswers> songAnalysis_; // ADR-3204
     music::SongProviders songProviders_;             // ADR-3204: empty slots until a host installs some
     mutable Hash128 songHash_;                       // ADR-3204: of audioFile_, when songHashRevision_ matches

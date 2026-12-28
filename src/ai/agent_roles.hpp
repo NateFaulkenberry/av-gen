@@ -33,6 +33,9 @@
 
 namespace avgen::ai {
 
+// ADR-3371: looks at the pictures and says what is wrong with them. It changes nothing.
+inline constexpr std::string_view kReviewerRole = "reviewer";
+
 struct AgentRole {
     std::string name;        // the ticket's role, and the `subagent_type`: "engine", "art"
     std::string description; // what Claude Code tells the orchestrator the agent is for
@@ -58,6 +61,7 @@ struct AgentPlan {
     AgentChoice engine;
     AgentChoice art;
     int maxConcurrent = 2;
+    AgentChoice reviewer; // ADR-3371
     [[nodiscard]] bool operator==(const AgentPlan&) const = default;
 };
 
