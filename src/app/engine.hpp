@@ -1794,9 +1794,6 @@ private:
         double midiPhase = 0.0;
         std::uint32_t midiCount = 0;
         bool midiPulse = false;
-        // ADR-1581: live input with a beat feed on an active input source: its tracker instead of the mix's.
-        const analysis::BeatState* sourceBeat = nullptr;
-        bool sourceBeatHeld = false; // the beat feed is a live source that is inactive now: free-run, no resync
         double position = 0.0;
         double duration = 0.0;
         bool playing = false;
@@ -2327,11 +2324,6 @@ private:
     [[nodiscard]] std::optional<app::MusicRuntime::BeatFields> gridBeatAt(std::size_t frameIndex) const;
     // Live (ADR-1580/1581): the fed input sources' feeds for the live Sonic step, and the beat feed's source's tracker.
     std::unique_ptr<analysis::LiveFeedMixer> liveFeeds_;
-    int liveBeatSource_ = -1;           // index into inputSources_ of the beat feed's source, -1 none
-    analysis::BeatState liveBeat_{};    // its tracker after the newest hop the render thread took
-    bool liveBeatValid_ = false;        // ...while the source is active
-    mutable std::uint32_t liveGridCount_ = 0;
-    [[nodiscard]] std::optional<app::MusicRuntime::BeatFields> liveGridBeat() const;
     // The stems at `to` onto `bus` (the engine's own, or a seek replay's engine-shaped scratch bus), events since `from`;
     // then the role aliases (publishRoles).
     void publishStems(signals::SignalBus& bus, double from, double to) const;

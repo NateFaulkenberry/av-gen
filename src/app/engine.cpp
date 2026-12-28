@@ -2718,15 +2718,6 @@ std::optional<MusicRuntime::BeatFields> Engine::gridBeatAt(std::size_t frameInde
                                     .beatCount = count};
 }
 
-std::optional<MusicRuntime::BeatFields> Engine::liveGridBeat() const {
-    if (!liveBeatValid_) {
-        return std::nullopt;
-    }
-    const bool landed = liveBeat_.beatCount != liveGridCount_;
-    liveGridCount_ = liveBeat_.beatCount;
-    return MusicRuntime::BeatFields{.beat = landed, .beatCount = liveBeat_.beatCount};
-}
-
 // ---- the stored song answers (ADR-3204) ----
 
 Hash128 Engine::songHash() const {
@@ -4207,11 +4198,7 @@ std::pair<audio::TempoProvenance, double> Engine::resolvedTempo(const SignalCloc
     if (embeddedTempo_.available) {
         return {audio::TempoProvenance::EmbeddedMetadata, embeddedTempo_.bpm};
     }
-    // ADR-1581: a beat feed's source has its own tempo (the mix's frames carry the mix's): live, the input source's
-    // tracker; offline, the stem's grid.
-    if (input_ != nullptr && liveBeatSource_ >= 0 && liveBeat_.tempoBpm > 0.0f) {
-        return {audio::TempoProvenance::Detected, static_cast<double>(liveBeat_.tempoBpm)};
-    }
+    // ADR-1581: a beat feed's stem has its own tempo (the mix's frames carry the mix's).
     if (input_ == nullptr && (!grid_.sourceKey.empty() || !grid_.stored.empty()) && grid_.beats.tempoBpm > 0.0f) {
         return {audio::TempoProvenance::Detected, static_cast<double>(grid_.beats.tempoBpm)};
     }
@@ -4592,8 +4579,6 @@ void Engine::stopAudioInput() {
         return;
     }
     liveFeeds_.reset(); // ADR-1580: reads `channels_`
-    liveBeatSource_ = -1;
-    liveBeatValid_ = false;
     channels_.reset();
     runner_.reset();
     input_.reset();
@@ -4726,9 +4711,6 @@ void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys
     inputLastFrame_ = std::move(last);
     inputActive_ = std::move(active);
     liveFeeds_.reset(); // it reads `channels_`
-    liveBeatSource_ = -1;
-    liveBeatValid_ = false;
-    liveBeat_ = {};
     std::unique_ptr<analysis::ChannelAnalysis> previous = std::move(channels_);
     if (!input_ || inputSources_.empty()) {
         return; // `previous` goes, stopping its thread
@@ -4737,15 +4719,10 @@ void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys
     for (std::size_t i = 0; i < inputSources_.size(); ++i) {
         const audio::InputSource& s = inputSources_[i];
         const bool fed = fedForResponse(feeds_, s.key, s.role); // ADR-1580: needs the hits tier
-        const bool beat = liveBeatSource_ < 0 && static_cast<int>(i) == liveSourceIndex(feeds_.beat);
-        if (beat) {
-            liveBeatSource_ = static_cast<int>(i);
-        }
         sources.push_back({.stream = input_->sourceStream(i),
                            .pair = s.pair,
                            .hits = fed,
                            .gainDb = s.gainDb,
-                           .beat = beat,
                            .feed = fed});
     }
     channels_ = std::make_unique<analysis::ChannelAnalysis>(std::move(sources), input_->sampleRate(), analyzerConfig_,
@@ -4885,10 +4862,6 @@ void Engine::publishInputSources() {
         if (live && channels_ && i < channels_->size() && channels_->acquire(i)) {
             analysis::LiveStemFrame f = channels_->latest(i);
             inputLatches_[i].apply(f);
-            if (static_cast<int>(i) == liveBeatSource_ && f.tracked) {
-                liveBeat_ = f.beat; // ADR-1581
-                liveBeatValid_ = true;
-            }
             ids.publish(bus_, f.frame);
             if (static_cast<int>(i) == historySpectrum) {
                 liveHistoryRow_ = f.frame.spectrumRow; // ADR-1631
@@ -4922,9 +4895,6 @@ void Engine::publishInputSources() {
         } else {
             ids.publishInactive(bus_);
             inputActive_[i] = 0;
-            if (static_cast<int>(i) == liveBeatSource_) {
-                liveBeatValid_ = false; // the clock free-runs at the last tempo it was given
-            }
         }
     }
 }
@@ -5096,8 +5066,6 @@ void Engine::publishFrame(SignalClock& clock, signals::SignalBus& bus, const ana
     } else if (input_ == nullptr && !gridBeatCount_.empty() && track_ != nullptr && !track_->empty()) {
         const analysis::AnalysisFrame& here = track_->at(published.timeSeconds);
         gridBeat = gridBeatAt(static_cast<std::size_t>(&here - track_->frames().data()));
-    } else if (input_ != nullptr) {
-        gridBeat = liveGridBeat();
     }
     clock.music.consume(published, meter(), gridBeat);
 }
@@ -5205,17 +5173,13 @@ bool Engine::advanceClock(SignalClock& clock, signals::SignalBus& bus, const Fra
         }
     } else if (bpm > 0.0) {
         source = 3.0f;
-        // Live input: advance the per-frame beat clock; re-sync to the analyzer whenever it reports
-        // a beat.
+        // No grid: advance the per-frame beat clock at the tempo, re-synced to the song's frames when they
+        // carry beats.
         clock.beatPhase += time.deltaTime * bpm / 60.0;
-        // ADR-1581: the beat feed's input source's tracker when it has one, else the mix's.
-        const bool fromSource = in.sourceBeat != nullptr;
-        const std::uint32_t trackedCount = fromSource ? in.sourceBeat->beatCount : clock.latest.beatCount;
-        const float trackedPhase = fromSource ? in.sourceBeat->phase : clock.latest.beatPhase;
-        if (!in.sourceBeatHeld && (newAnalysisFrame || fromSource) && trackedCount != clock.lastAnalysisBeatCount) {
-            clock.beatPhase = static_cast<double>(trackedPhase);
-            clock.beatCount = trackedCount;
-            clock.lastAnalysisBeatCount = trackedCount;
+        if (newAnalysisFrame && clock.latest.beatCount != clock.lastAnalysisBeatCount) {
+            clock.beatPhase = static_cast<double>(clock.latest.beatPhase);
+            clock.beatCount = clock.latest.beatCount;
+            clock.lastAnalysisBeatCount = clock.latest.beatCount;
             pulse = true;
         } else if (clock.beatPhase >= 1.0) {
             clock.beatPhase -= 1.0;
@@ -5341,10 +5305,6 @@ void Engine::updateTimeSignals(const FrameTime& time, bool newAnalysisFrame) {
         in.midiPhase = midiClock.beatPhase();
         in.midiCount = midiClock.beatCount();
         in.midiPulse = midiClock.beatEvent();
-    }
-    if (input_ != nullptr && liveBeatSource_ >= 0) { // ADR-1581
-        in.sourceBeat = liveBeatValid_ ? &liveBeat_ : nullptr;
-        in.sourceBeatHeld = !liveBeatValid_;
     }
     in.position = positionSeconds();
     in.duration = durationSeconds();

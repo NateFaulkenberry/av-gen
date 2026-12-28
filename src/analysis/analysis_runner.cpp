@@ -8,12 +8,10 @@
 
 namespace avgen::analysis {
 
-AnalysisRunner::AnalysisRunner(AnalyzerConfig config, audio::AnalysisStream& stream,
-                               BeatTrackerConfig beatConfig)
+AnalysisRunner::AnalysisRunner(AnalyzerConfig config, audio::AnalysisStream& stream)
     : config_(std::move(config))
     , stream_(stream)
-    , analyzer_(config_)
-    , beatTracker_(beatConfig, static_cast<float>(config_.hopSize) / static_cast<float>(config_.sampleRate)) {
+    , analyzer_(config_) {
     history_.reserve(kHistorySize);
 }
 
@@ -110,20 +108,13 @@ bool AnalysisRunner::step(std::vector<float>& chunk, AnalysisFrame& frame, std::
     }
     const auto started = clock::now();
     if (result.discontinuity) {
-        // Seek or restart: the analyzer restamps and the beat tracker starts from unknown.
+        // Seek or restart: the analyzer restamps.
         analyzer_.reset(result.startFrame);
-        beatTracker_.reset();
         causal_.reset();
     }
     analyzer_.push(std::span<const float>(chunk.data(), result.count));
 
     while (analyzer_.pop(frame)) {
-        const BeatState beat = beatTracker_.push(frame.beatStrength, frame.beatLowStrength, frame.onset, frame.rms);
-        frame.tempoBpm = beat.tempoBpm;
-        frame.tempoConfidence = beat.confidence;
-        frame.beat = beat.beat;
-        frame.beatPhase = beat.phase;
-        frame.beatCount = beat.beatCount;
         // ADR-1060: the causal onsets (low, onset), the same detector a file's pass runs.
         causal_.process(frame, static_cast<float>(config_.sampleRate) / static_cast<float>(config_.windowSize),
                         static_cast<double>(config_.hopSize) / static_cast<double>(config_.sampleRate));

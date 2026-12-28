@@ -12,7 +12,6 @@
 // Events are carried until the render thread has taken a frame that holds them (the ADR-1060 pattern): a source's
 // onset between two render frames is not lost, and `LiveStemLatch` fires it exactly once.
 
-#include "analysis/beat_tracker.hpp"
 #include "analysis/response_feed.hpp"
 #include "analysis/stem_analysis.hpp"
 #include "audio/analysis_stream.hpp"
@@ -35,10 +34,6 @@ struct LiveStemFrame {
     StemFrame frame;
     std::uint64_t serial = 0;
     std::uint64_t stamp = 0;
-    // ADR-1581: on the beat feed's source, its causal beat tracker after this hop (as the mix's runner stamps its
-    // frames); `tracked` false on every other source.
-    BeatState beat;
-    bool tracked = false;
 };
 
 // The render thread's half of the event carry for one source: fires a carried event once.
@@ -55,16 +50,15 @@ public:
         bool pair = false;
         bool hits = false;
         float gainDb = 0.0f; // ADR-1582: the trim, before analysis
-        bool beat = false;   // ADR-1581: run the causal beat tracker (the beat feed's source)
         bool feed = false;   // ADR-1580: queue every hop's response feed (a response feed's source; needs `hits`)
     };
     // Room for about 5 s of one source's hops (the Sonic timbre queue's size).
     static constexpr std::size_t kFeedCapacity = 512;
     // `previous` (stopped here) hands over the state of every source whose stream and tier are unchanged, so editing
-    // one source does not reset the others' analysis (its trim, beat and feed roles are taken from `sources`). Its other
+    // one source does not reset the others' analysis (its trim and feed roles are taken from `sources`). Its other
     // sources' streams may already be gone: they are not read.
     ChannelAnalysis(std::vector<Source> sources, std::uint32_t sampleRate, AnalyzerConfig base = {},
-                    std::unique_ptr<ChannelAnalysis> previous = nullptr, BeatTrackerConfig beatConfig = {});
+                    std::unique_ptr<ChannelAnalysis> previous = nullptr);
     ~ChannelAnalysis();
     ChannelAnalysis(const ChannelAnalysis&) = delete;
     ChannelAnalysis& operator=(const ChannelAnalysis&) = delete;
@@ -107,7 +101,6 @@ private:
         std::vector<float> read, mono, side;
         std::atomic<float> gainDb{0.0f};      // ADR-1582: wanted; `appliedGainDb` is what the analyzer runs
         float appliedGainDb = 0.0f;
-        std::unique_ptr<BeatTracker> tracker; // ADR-1581
         SpscQueue<TimedFeed, kFeedCapacity> feeds; // ADR-1580
     };
     void threadMain(std::stop_token token);
@@ -121,7 +114,6 @@ private:
     std::atomic<std::uint64_t> hops_{0};
     std::atomic<double> busy_{0.0};
     std::atomic<std::uint64_t> feedsDropped_{0};
-    BeatTrackerConfig beatConfig_;
 };
 
 // ADR-1580: the live response feeds -- each fed source's queued hops folded into the mix's hops by the input's frame

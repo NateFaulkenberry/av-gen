@@ -7,7 +7,7 @@
 //                      summed over each candidate period's first four multiples (a comb, Scheirer / Davies-Plumbley),
 //                      times a log-Gaussian prior around 120 BPM. A syncopated sub-period (three sixteenths) or a
 //                      half-time period has to win on the whole metrical evidence, not on one autocorrelation peak.
-//   BeatTracker        causal, for live use (ADR-1781): a fast first estimate from 2 s of history, refined as the
+//   BeatTracker        causal (ADR-1781); the app does not run it (ADR-3359), the audio lab's replay does: a fast first estimate from 2 s of history, refined as the
 //                      history grows to 8 s; a lock that holds unless another tempo wins twice running; a phase-locked
 //                      predictor that snaps to nearby onsets; and a silence gate that stops the beat and drops the
 //                      confidence within half a second, holding the phase so a short break resumes the lock.

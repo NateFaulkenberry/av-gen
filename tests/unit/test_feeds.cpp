@@ -214,7 +214,7 @@ TEST_CASE("feeds: a stem's trim is exactly nothing at 0 dB and brings a quiet st
     CHECK(analysis::trimGain(100.0f) == Catch::Approx(std::pow(10.0f, 24.0f / 20.0f)));
 }
 
-TEST_CASE("feeds: a live source runs the beat tracker and queues its feed; its trim moves without a reset",
+TEST_CASE("feeds: a live source queues its feed; its trim moves without a reset",
           "[feeds][multichannel][threading]") {
     constexpr std::uint32_t kRate = 48000;
     audio::AudioInput input;
@@ -226,7 +226,7 @@ TEST_CASE("feeds: a live source runs the beat tracker and queues its feed; its t
     auto backend = std::make_unique<audio::SyntheticCapture>(cfg);
     audio::SyntheticCapture* device = backend.get();
     REQUIRE(input.openBackend(std::move(backend)).has_value());
-    analysis::ChannelAnalysis channels({{.stream = input.sourceStream(0), .hits = true, .beat = true, .feed = true},
+    analysis::ChannelAnalysis channels({{.stream = input.sourceStream(0), .hits = true, .feed = true},
                                         {.stream = input.sourceStream(1)}},
                                        kRate);
     channels.start();
@@ -234,7 +234,6 @@ TEST_CASE("feeds: a live source runs the beat tracker and queues its feed; its t
     routing.hit[static_cast<std::size_t>(analysis::HitClass::Onset)] = 0;
     analysis::LiveFeedMixer mixer(channels, {0}, routing);
     std::vector<double> fedOnsets;
-    analysis::BeatState beat;
     const int hops = 12 * kRate / 512; // 12 s
     for (int h = 0; h < hops; ++h) {
         device->pump(4);
@@ -243,14 +242,8 @@ TEST_CASE("feeds: a live source runs the beat tracker and queues its feed; its t
         while (channels.hopsProduced() + 3 * 2 < want && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::microseconds(200));
         }
-        if (channels.acquire(0)) {
-            const analysis::LiveStemFrame& f = channels.latest(0);
-            REQUIRE(f.tracked);
-            beat = f.beat;
-        }
-        if (channels.acquire(1)) {
-            CHECK_FALSE(channels.latest(1).tracked);
-        }
+        static_cast<void>(channels.acquire(0));
+        static_cast<void>(channels.acquire(1));
         // The mix hop at this time (the mix's own onsets are empty: everything fed comes from the source).
         const double t = static_cast<double>(h * 512 + 1024) / kRate - 0.03;
         analysis::ResponseFeed out;
@@ -263,9 +256,7 @@ TEST_CASE("feeds: a live source runs the beat tracker and queues its feed; its t
         }
     }
     channels.stop();
-    INFO("tempo " << beat.tempoBpm << ", beats " << beat.beatCount << ", fed onsets " << fedOnsets.size());
-    CHECK(beat.tempoBpm == Catch::Approx(120.0f).margin(2.0f));
-    CHECK(beat.beatCount >= 15);
+    INFO("fed onsets " << fedOnsets.size());
     // Each fed onset is one of channel 1's clicks (every 0.5 s from frame 0): within the analyser's 35 ms of window-centre
     // timing plus a hop, the stem fixture's tolerance. (Channel 4's clicks, 94 ms later, never reach it.)
     CHECK(fedOnsets.size() >= 18);
