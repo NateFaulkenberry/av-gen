@@ -5422,6 +5422,7 @@ void Engine::updateTimeSignals(const FrameTime& time, bool newAnalysisFrame) {
                        .transportBpm = tempoOverride_.available ? tempoOverride_.bpm : kDefaultLiveBpm,
                        .clockPresent = midiClock.present(),
                        .clockBpm = midiClock.bpm(),
+                       .clockShownBpm = midiClock.shownBpm(),
                        .clockPlaced = midiClock.placed(),
                        .clockPosition = midiClock.position(),
                        .relocations = midiClock.relocations(),

@@ -16,7 +16,9 @@ Live means a live audio input, or a live project with no song loaded. While live
   `music.*` metre events, the shaders' beat phase and the agent tools. It moves at the current tempo and is drawn onto
   the clock's ticks at a quarter of that rate at most, so a clock arriving, leaving or jittering never makes it jump,
   go backwards or beat twice. Start and Continue put it at the sender's position.
-- The shown tempo is smoothed and moves only past a quarter BPM.
+- The clock's tempo is a line fitted to the times of the last eight beats of ticks, not a gate on single intervals: a
+  5 ms jitter at 200 BPM put 13% of intervals outside the gate and the tempo read 117 to 631. The shown tempo moves only
+  when the fit moves by more than its own doubt.
 - A take records the typed tempo, its changes, where the beat stood and each mark of beat 1, and replays them.
 - The player can tap the tempo (the first tap of a run is beat 1) and say "beat 1 now" (the nearest bar line moves to
   that instant). On a followed clock Tap does nothing and a mark moves by whole beats. Live, the transport bar's Mark beat

@@ -17,6 +17,7 @@ struct LiveBeatInput {
     double transportBpm = 120.0;
     bool clockPresent = false;     // clocks are arriving and give a tempo (running or not)
     double clockBpm = 0.0;
+    double clockShownBpm = 0.0;    // the clock's steady number for the screen (MidiClockTracker::shownBpm)
     bool clockPlaced = false;      // running, with a tick received: its position means something
     double clockPosition = 0.0;    // beats
     std::uint64_t relocations = 0; // grows when the clock's position was set from outside
@@ -36,8 +37,7 @@ struct LiveBeat {
     std::uint64_t relocations = 0;
     std::int64_t lastPulsed = -1;
     bool fromClock = false;
-    double shownBpm = 0.0;    // the tempo to display and publish: steady under jitter
-    double smoothedBpm = 0.0;
+    double shownBpm = 0.0;    // the tempo to display and publish
     double markedBar = 0.0;   // where the last mark of beat 1 put the position
     double sincePulse = 1e9;  // beats since the last pulse
 };
@@ -51,22 +51,7 @@ inline bool advanceLiveBeat(LiveBeat& s, const LiveBeatInput& in) {
     const double bpm = present ? in.clockBpm : in.transportBpm;
     s.fromClock = present;
 
-    const auto tenth = [](double v) { return std::round(v * 10.0) / 10.0; };
-    if (!present) {
-        s.shownBpm = bpm;
-        s.smoothedBpm = 0.0;
-    } else if (s.smoothedBpm <= 0.0 || std::abs(bpm - s.smoothedBpm) > 2.0) {
-        s.smoothedBpm = bpm;
-        s.shownBpm = tenth(bpm);
-    } else {
-        s.smoothedBpm += (bpm - s.smoothedBpm) * std::min(1.0, in.dt);
-        const double whole = std::round(s.smoothedBpm);
-        if (std::abs(s.smoothedBpm - s.shownBpm) > 0.25) {
-            s.shownBpm = tenth(s.smoothedBpm);
-        } else if (std::abs(s.smoothedBpm - whole) < 0.1 && std::abs(s.smoothedBpm - s.shownBpm) > 0.15) {
-            s.shownBpm = whole;
-        }
-    }
+    s.shownBpm = present && in.clockShownBpm > 0.0 ? in.clockShownBpm : bpm;
 
     const double step = s.started ? std::max(in.dt, 0.0) * bpm / 60.0 : 0.0;
     s.started = true;

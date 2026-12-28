@@ -11,29 +11,20 @@ using avgen::control::LiveBeat;
 using avgen::control::LiveBeatInput;
 using Catch::Approx;
 
-TEST_CASE("live beat: the shown tempo is steady under a clock's jitter and follows a real change",
+TEST_CASE("live beat: the shown tempo is the clock's steady number, and the transport's without a clock",
           "[live-tempo][adr3359]") {
     LiveBeat beat;
     LiveBeatInput in;
     in.dt = 1.0 / 60.0;
+    in.transportBpm = 100.0;
     in.clockPresent = true;
-    std::mt19937 random(7);
-    std::uniform_real_distribution<double> jitter(-0.45, 0.45);
-    const auto run = [&](double bpm, int frames) {
-        int changes = 0;
-        for (int i = 0; i < frames; ++i) {
-            const double before = beat.shownBpm;
-            in.clockBpm = bpm + jitter(random);
-            advanceLiveBeat(beat, in);
-            changes += beat.shownBpm != before ? 1 : 0;
-        }
-        return changes;
-    };
-    run(120.0, 300);
-    CHECK(beat.shownBpm == Approx(120.0).margin(0.25));
-    CHECK(run(120.0, 3000) <= 1);
-    run(96.0, 1);
-    CHECK(beat.shownBpm == Approx(96.0).margin(0.5));
+    in.clockBpm = 150.3;
+    in.clockShownBpm = 150.0;
+    advanceLiveBeat(beat, in);
+    CHECK(beat.shownBpm == Approx(150.0));
+    in.clockPresent = false;
+    advanceLiveBeat(beat, in);
+    CHECK(beat.shownBpm == Approx(100.0));
 }
 
 TEST_CASE("live beat: the position never goes backwards unless the clock relocates", "[live-tempo][adr3359]") {
