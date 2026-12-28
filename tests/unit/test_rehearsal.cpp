@@ -499,8 +499,8 @@ TEST_CASE("a rehearsal plans its pictures: every key held, one probe per set of 
     for (const auto& t : p.takes) {
         takes.push_back(t.name);
     }
-    CHECK(takes == std::vector<std::string>{"strongest", "strongest-without", "all-keys", "all-keys-without", "hidden",
-                                            "hidden-without", "clip"});
+    CHECK(takes == std::vector<std::string>{"strongest", "strongest-without", "all-keys", "all-keys-without", "clip",
+                                            "hidden", "hidden-without"});
     CHECK(p.probes.size() <= 16);
     CHECK(p.probes.size() >= 8);
     std::set<int> seen(p.notJudged.begin(), p.notJudged.end());
@@ -526,4 +526,52 @@ TEST_CASE("made-up playing arrives in a take drawn at ten frames a second", "[re
         copy.update(copy.tick(clock));
     }
     CHECK(copy.params().find("macros/a")->finalComponent(0) > 0.5f);
+}
+
+TEST_CASE("a rehearsal out of time answers with what it tried and names the rest", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a", "b", "c"}, 60);
+    rig.route("macro.a", kFocal);
+    rig.route("macro.b", kFocal);
+    rig.route("macro.c", kFocal);
+    json request = sweep();
+    const json whole = rig.rehearse(request);
+    CHECK(whole.at("keys").at("tested") == 3);
+    CHECK_FALSE(whole.contains("partial"));
+    request["maxSeconds"] = 0.0001; // nothing but the first key has time
+    const json report = rig.rehearse(request);
+    INFO(report.dump(2));
+    CHECK(report.at("keys").at("tested") == 1);
+    CHECK(report.at("keys").at("dead").at("count") == 0); // a key not tried is not dead
+    REQUIRE(report.contains("partial"));
+    CHECK(report.at("partial").at("notTried").at("notes") == json::array({61, 62}));
+}
+
+TEST_CASE("a rehearsal says what it is doing while it loads and plays", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a", "b"}, 60);
+    rig.route("macro.a", kFocal);
+    std::vector<std::pair<double, std::string>> said;
+    const auto r = app::analyseRehearsal(rig.snapshot(), sweep(), nullptr,
+                                         [&](double at, const std::string& what) { said.emplace_back(at, what); });
+    REQUIRE(r.has_value());
+    REQUIRE(said.size() >= 3);
+    CHECK(std::is_sorted(said.begin(), said.end(), [](const auto& a, const auto& b) { return a.first < b.first; }));
+    CHECK(said.front().second.find("loading") != std::string::npos);
+    CHECK(std::any_of(said.begin(), said.end(),
+                      [](const auto& s) { return s.second.find("playing") != std::string::npos; }));
+}
+
+TEST_CASE("pictures there is no time for are left out by name, a pair together", "[rehearsal]") {
+    app::RehearsalPictures pictures;
+    for (const char* name : {"strongest", "strongest-without", "all-keys", "all-keys-without", "clip", "hidden",
+                             "hidden-without"}) {
+        app::RehearsalTake take;
+        take.name = name;
+        pictures.takes.push_back(take);
+    }
+    pictures.probes.push_back({{60}, 3});
+    CHECK(app::leaveOut(pictures, 4) == std::vector<std::string>{"clip", "hidden"});
+    CHECK(pictures.takes.size() == 4);
+    CHECK(pictures.probes.empty());
 }

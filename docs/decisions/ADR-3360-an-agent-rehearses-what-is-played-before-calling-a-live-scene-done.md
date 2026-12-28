@@ -65,6 +65,16 @@ every mapped key held, each with and without the keys (share near white); one ke
 small, for brightness jumps between frames and a contact sheet. Frame time is not measured: `loudest.values` is for the
 performance tools.
 
+## Time
+
+A rehearsal of a heavy project did not finish within 90 s: four project loads, two runs of the phrase at about 4 ms a
+frame, a load for every picture, and on an empty pipeline cache most of a minute of shader compiling before the first
+one. It now has a budget (`maxSeconds`, 60 by default). The first run of the phrase stops between notes once a little
+over a third of it has gone, and the second run plays the same length; keys and pairs never pressed are named in
+`partial`. Pictures are drawn strongest moment, every key held, the clip, then hidden keys, and a picture not started
+in time is named in `notDrawn`. The pair at the strongest moment is always drawn, so a slow machine can run past the
+budget. The job says what it is doing while it loads, plays and draws.
+
 ## Not yet
 
 Replaying a recorded take's notes, curves over time, scene switches, and whether neighbouring keys look different in the

@@ -363,6 +363,21 @@ Result<void> conclude(ConcludedPictures& out, const RehearsalPictures& pictures,
 
 } // namespace
 
+std::vector<std::string> leaveOut(RehearsalPictures& pictures, std::size_t from) {
+    std::vector<std::string> left;
+    for (std::size_t i = from; i < pictures.takes.size(); ++i) {
+        const std::string& name = pictures.takes[i].name;
+        if (!name.ends_with("-without")) {
+            left.push_back(name);
+        }
+        if (name == "hidden") {
+            pictures.probes.clear();
+        }
+    }
+    pictures.takes.resize(std::min(from, pictures.takes.size()));
+    return left;
+}
+
 std::filesystem::path rehearsalTakeDir(const std::filesystem::path& staging, const std::string& take) {
     return take == "strongest" ? staging : staging / take;
 }
@@ -511,6 +526,7 @@ struct Trace {
     std::vector<std::pair<float, float>> other;
     // Every value a route or a key drives, by frame: what the motion check reads.
     std::vector<std::pair<std::string, std::vector<float>>> driven;
+    double cut = 0.0; // the run stopped here for lack of time; 0: it played it all
 };
 
 bool beatRoute(const std::string& source) {
@@ -573,19 +589,85 @@ Watch watchOf(Engine& engine) {
     return watch;
 }
 
+using Clock = std::chrono::steady_clock;
+
+struct Pace {
+    bool loaded = false;                   // `engine` already holds a fresh copy that has played nothing
+    std::optional<Clock::time_point> until; // stop at the next break in the playing after this
+    std::function<void(double)> tell;      // how far through the phrase, 0..1
+};
+
+// The first note after `now` with nothing still sounding when it starts; 0 when there is none, or nothing has been
+// played yet: the first thing asked for is always tried.
+double cleanBreak(const Phrase& phrase, double now) {
+    std::vector<std::pair<double, double>> notes; // start, end
+    for (const Played& n : phrase.notes) {
+        notes.emplace_back(n.at, n.at + n.length);
+    }
+    std::sort(notes.begin(), notes.end());
+    double sounding = 0.0;
+    for (std::size_t i = 0; i < notes.size(); ++i) {
+        if (i > 0 && notes[i].first > now && notes[i].first > sounding) {
+            return notes[i].first - 0.02;
+        }
+        sounding = std::max(sounding, notes[i].second);
+    }
+    return 0.0;
+}
+
+// Takes out what starts at or after `cut`, and says which keys were then never pressed.
+std::vector<int> cutPhrase(Phrase& phrase, double cut) {
+    std::set<int> gone, kept;
+    for (const Played& n : phrase.notes) {
+        (n.at < cut ? kept : gone).insert(n.note);
+    }
+    std::erase_if(phrase.notes, [&](const Played& n) { return n.at >= cut; });
+    std::erase_if(phrase.events, [&](const RehearsalEvent& e) { return e.at >= cut; });
+    for (const Swept& k : phrase.swept) {
+        if (k.to > cut) {
+            phrase.knobsNotTried.push_back(k.name);
+        }
+    }
+    std::erase_if(phrase.swept, [&](const Swept& k) { return k.to > cut; });
+    if (phrase.plainNoteOffAt + 0.7 > cut) {
+        phrase.pedalUpAt = 0.0;
+    }
+    std::size_t pairs = 0;
+    while (pairs < phrase.pairAt.size() && phrase.pairAt[pairs] < cut) {
+        ++pairs;
+    }
+    phrase.pairs.resize(pairs);
+    phrase.pairAt.resize(pairs);
+    phrase.seconds = cut;
+    std::vector<int> never;
+    for (const int k : gone) {
+        if (kept.count(k) == 0) {
+            never.push_back(k);
+        }
+    }
+    if (phrase.ordinary) {
+        phrase.keysNotTried.insert(phrase.keysNotTried.end(), never.begin(), never.end());
+    }
+    return never;
+}
+
 Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, const std::vector<RehearsalEvent>& events,
                   const std::shared_ptr<const RehearsalSound>& sound, Watch& watch, bool fillWatch,
-                  std::unique_ptr<Engine>& engine, const std::atomic<bool>* stop) {
+                  std::unique_ptr<Engine>& engine, const std::atomic<bool>* stop, const Pace& pace) {
     const auto stopped = [&] { return stop != nullptr && stop->load(); };
-    engine.reset(); // the other copy goes first
+    if (!pace.loaded) {
+        engine.reset(); // the other copy goes first
+    }
     if (stopped()) {
         return fail("the rehearsal was stopped");
     }
-    auto made = makeOfflineRenderEngine(project);
-    if (!made) {
-        return std::unexpected(made.error());
+    if (!pace.loaded) {
+        auto made = makeOfflineRenderEngine(project);
+        if (!made) {
+            return std::unexpected(made.error());
+        }
+        engine = std::move(*made);
     }
-    engine = std::move(*made);
     RehearsalInput::install(*engine, std::make_shared<RehearsalInput>(events, sound));
     if (fillWatch) {
         watch = watchOf(*engine);
@@ -599,7 +681,7 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
         }
         targets.push_back(p);
     }
-    const auto frames = static_cast<std::size_t>(std::ceil(phrase.seconds * kFps)) + 1;
+    auto frames = static_cast<std::size_t>(std::ceil(phrase.seconds * kFps)) + 1;
     trace.outputs.assign(watch.outputs.size(), std::vector<float>(frames, 0.0f));
     for (std::size_t t = 0; t < targets.size(); ++t) {
         const int only = watch.targets[t].component;
@@ -636,6 +718,19 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
         if (stopped()) {
             return fail("the rehearsal was stopped");
         }
+        if (f % 30 == 0 && pace.tell) {
+            pace.tell(static_cast<double>(f) / static_cast<double>(frames));
+        }
+        // Out of time: the playing already under way is finished, and nothing after it is started.
+        if (pace.until && trace.cut == 0.0 && Clock::now() > *pace.until) {
+            trace.cut = cleanBreak(phrase, static_cast<double>(f) / kFps);
+            if (trace.cut > 0.0) {
+                frames = std::min(frames, static_cast<std::size_t>(std::ceil(trace.cut * kFps)) + 1);
+            }
+        }
+        if (f >= frames) {
+            break;
+        }
         engine->update(engine->tick(clock));
         const auto& routes = engine->modulator().routes();
         trace.other.resize(routes.size(), {1e30f, -1e30f});
@@ -669,6 +764,12 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
                 }
             }
         }
+    }
+    const auto shorten = [frames](std::vector<float>& row) { row.resize(std::min(row.size(), frames)); };
+    std::for_each(trace.outputs.begin(), trace.outputs.end(), shorten);
+    std::for_each(trace.targets.begin(), trace.targets.end(), shorten);
+    for (auto& [path, row] : trace.driven) {
+        shorten(row);
     }
     return trace;
 }
@@ -1133,7 +1234,6 @@ void plan(RehearsalPictures& pictures, const Phrase& phrase, const RehearsalSoun
         all.start = kLeadSeconds + 0.75;
         both(pictures, std::move(all));
     }
-    probe(pictures, phrase, results);
 
     // Four seconds round the busiest moment at a show's own rate, small.
     RehearsalTake clip;
@@ -1145,10 +1245,21 @@ void plan(RehearsalPictures& pictures, const Phrase& phrase, const RehearsalSoun
     clip.frames = 120;
     clip.width = 240;
     pictures.takes.push_back(std::move(clip));
+    probe(pictures, phrase, results); // the longest to draw for what it says, so the last
 }
 
 Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, const json& request,
-                                         const std::atomic<bool>* stop) {
+                                         const std::atomic<bool>* stop, const RehearsalSaid& said) {
+    const Clock::time_point began = Clock::now();
+    const double budget = request.value("maxSeconds", kRehearsalBudgetSeconds);
+    const auto after = [&](double share) {
+        return began + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(budget * share));
+    };
+    const auto say = [&](double at, const std::string& what) {
+        if (said) {
+            said(at, what);
+        }
+    };
     const bool sweep = request.contains("sweep") && request.at("sweep") != json(false);
     const bool ordinary = !sweep && request.value("phrase", std::string{}) == "ordinary";
     if (!sweep && request.contains("phrase") && !ordinary) {
@@ -1169,12 +1280,14 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
     }
     std::unique_ptr<Engine> engine;
     Watch watch;
+    say(0.01, "loading a copy of the project");
     if (ordinary) {
         auto made = makeOfflineRenderEngine(project);
         if (!made) {
             return std::unexpected(made.error());
         }
-        ordinaryOf(**made, *phrase);
+        engine = std::move(*made);
+        ordinaryOf(*engine, *phrase);
         if (phrase->events.empty()) {
             return fail("no key, pad, knob or wheel is mapped to anything, so there is nothing to play");
         }
@@ -1191,7 +1304,8 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         if (velocity < 1 || velocity > 127 || !(length > 0.0) || length > 0.8) {
             return fail("a sweep's velocity is 1 to 127 and its length at most 0.8 s");
         }
-        sweepOf(**made, velocity, length, *phrase);
+        engine = std::move(*made);
+        sweepOf(*engine, velocity, length, *phrase);
         if (phrase->keys.empty()) {
             return fail("no key is mapped to anything, so there is nothing to sweep");
         }
@@ -1202,14 +1316,35 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
     if (phrase->events.empty()) {
         return fail("give `notes` or `knobs` to play, `phrase: \"ordinary\"`, or `sweep: true`");
     }
-    auto with = run(project, *phrase, phrase->events, *sound, watch, true, engine, stop);
+    const auto playing = [&](double from, double span, const char* what) {
+        return [&, from, span, what](double x) {
+            const auto begun = std::count_if(phrase->notes.begin(), phrase->notes.end(),
+                                             [&](const Played& n) { return n.at < x * phrase->seconds; });
+            say(from + span * x, fmt::format("{}: {} of {} notes", what, begun, phrase->notes.size()));
+        };
+    };
+    // Playing takes two runs of one length, so the first stops early enough to leave room for the second and the
+    // pictures.
+    auto with = run(project, *phrase, phrase->events, *sound, watch, true, engine, stop,
+                    Pace{engine != nullptr, after(0.35), playing(0.05, 0.22, "playing the keys")});
     if (!with) {
         return std::unexpected(with.error());
     }
-    auto rest = run(project, *phrase, {}, *sound, watch, false, engine, stop);
+    const bool cut = with->cut > 0.0;
+    std::vector<int> neverPressed;
+    std::size_t pairsDropped = 0;
+    if (cut) {
+        const std::size_t pairs = phrase->pairs.size();
+        neverPressed = cutPhrase(*phrase, with->cut);
+        pairsDropped = pairs - phrase->pairs.size();
+    }
+    say(0.28, "loading a second copy, to compare without the keys");
+    auto rest = run(project, *phrase, {}, *sound, watch, false, engine, stop,
+                    Pace{false, std::nullopt, playing(0.3, 0.2, "playing it again without the keys")});
     if (!rest) {
         return std::unexpected(rest.error());
     }
+    say(0.5, "comparing");
     std::vector<std::pair<int, int>> everyKey; // note, channel
     std::vector<RehearsalEvent> everyKnob;
     {
@@ -1370,6 +1505,14 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
                                {"rows", std::move(rows)}};
     }
 
+    if (cut) {
+        report["partial"] = json{
+            {"why", "the time ran out before all of it was played; ask again with a higher `maxSeconds`, or give the "
+                    "rest as `notes`"},
+            {"notTried", json{{"count", neverPressed.size()}, {"notes", listed(neverPressed, 88)}}},
+            {"pairsNotTried", pairsDropped}};
+    }
+
     // Motion, from the values themselves: a stop dead at speed, and whether anything still moves once the playing is
     // over. Animation a scene does on its own, which no route or key drives, is not seen here.
     {
@@ -1399,7 +1542,7 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         }
         report["motion"] = json{{"judged", with->driven.size()},
                                 {"hardStops", json{{"count", stops.size()}, {"first", std::move(first)}}}};
-        if (!sweep && !with->driven.empty()) {
+        if (!sweep && !cut && !with->driven.empty()) {
             report["motion"]["holdsStillAfter"] = !moving;
         }
     }
@@ -1489,6 +1632,7 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         return out;
     }
     out.sound = *sound;
+    out.drawBy = after(1.0);
     plan(out.pictures, *phrase, **sound, moment, everyKey, everyKnob, results);
     return out;
 }

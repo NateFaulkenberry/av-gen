@@ -156,6 +156,7 @@ struct FakeStats {
     std::atomic<int> createdOnHost{0};
     std::atomic<int> createdElsewhere{0};
     std::atomic<int> createSleepMs{0};
+    std::string createSays; // what create says it is doing, before it sleeps
     std::string createWarning;
     // ADR-2341: a renderer "hybrid" frame traces (progress().tracing) until the test clears this.
     std::atomic<bool> traceHold{false};
@@ -311,6 +312,11 @@ public:
     Result<std::unique_ptr<api::GpuRenderJob>> create(const api::RenderRequest& q) override {
         ++stats_.created;
         (std::this_thread::get_id() == stats_.hostThread ? stats_.createdOnHost : stats_.createdElsewhere)++;
+        if (!stats_.createSays.empty() && q.note != nullptr) {
+            const std::lock_guard lock(q.note->mutex);
+            q.note->text = stats_.createSays;
+            q.note->progress = 0.3;
+        }
         if (stats_.createSleepMs > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(stats_.createSleepMs.load()));
         }
@@ -2458,6 +2464,35 @@ TEST_CASE("rehearsal.run: one at a time, and a show stops it and frees its copy 
     const api::CallResult third = rig.call("rehearsal.run", json{{"sweep", true}});
     INFO(third.toWire().dump());
     CHECK(third.success);
+}
+
+TEST_CASE("rehearsal.run takes the ordinary playing with no notes, and a time budget (ADR-3360)",
+          "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_ordinary");
+    rig.stats.last = {};
+    const api::CallResult r = rig.call("rehearsal.run", json{{"phrase", "ordinary"}, {"maxSeconds", 120}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+    REQUIRE(rig.stats.last.rehearsal != nullptr);
+    CHECK(rig.stats.last.rehearsal->value("phrase", "") == "ordinary");
+    CHECK(rig.stats.last.rehearsal->value("maxSeconds", 0) == 120);
+}
+
+TEST_CASE("a job being prepared shows what it says it is doing (ADR-3360)", "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_said", true, [](api::EngineHostOptions& o) { o.prepareOnWorker = true; });
+    rig.stats.createSleepMs = 600;
+    rig.stats.createSays = "playing: 3 of 24 notes";
+    const api::CallResult r = rig.call("rehearsal.run", json{{"sweep", true}});
+    REQUIRE(r.success);
+    (void)rig.host->stepJobs();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    (void)rig.host->stepJobs();
+    const json record = recordOf(rig, *r.job);
+    INFO(record.dump());
+    CHECK(record.value("phase", "") == "playing: 3 of 24 notes");
+    CHECK(record.value("progress", 0.0) > 0.2);
+    REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
 }
 
 TEST_CASE("rehearsal.run takes a sound file from the project's folder only (ADR-3360)", "[api][jobs][rehearsal]") {

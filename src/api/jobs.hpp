@@ -151,6 +151,13 @@ struct RenderTrace {
     bool denoise = false;
 };
 
+// What a job that is still being prepared says it is doing; written by the worker, read by the host each frame.
+struct JobNote {
+    std::mutex mutex;
+    std::string text;
+    double progress = 0.0; // 0..1 of the whole job
+};
+
 struct RenderRequest {
     std::string jobId;
     bool capture = false;                 // one frame, written to `file`
@@ -182,6 +189,7 @@ struct RenderRequest {
     // draws the strongest moment with them (`file`) and without (beside it). Null for any other job.
     std::shared_ptr<const nlohmann::json> rehearsal;
     std::shared_ptr<std::atomic<bool>> stop; // set when the rehearsal must end: a cancel, or a show starting
+    std::shared_ptr<JobNote> note;           // null: the job says nothing while it is prepared
 };
 
 // ADR-3352. What is replayed before a preview's frame when it is not all of it, and how far in a still keeps the frame a
@@ -209,6 +217,9 @@ struct GpuJobProgress {
     std::uint64_t framesWritten = 0;
     // ADR-2341, a hybrid job: a frame's trace runs on the CPU (the job has settled its GPU work and keeps the
     // machine's GPU lock), in TraceJob's stage names, with the frame's samples so far.
+    // A job of several parts says which it is on, and how far through the whole of it is.
+    std::string note;
+    double overall = 0.0;
     bool tracing = false;
     std::string traceStage;          // building scene, building acceleration, rendering, denoising
     std::uint64_t framesTraced = 0;

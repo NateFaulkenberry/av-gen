@@ -11,8 +11,10 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -87,12 +89,22 @@ struct RehearsalReport {
     nlohmann::json report;                    // the answer's `rehearsal`
     RehearsalPictures pictures;                // what to draw; no takes: nothing changed, so there is nothing to see
     std::shared_ptr<const RehearsalSound> sound;
+    // Pictures not started by then are left out and named; the pair at the strongest moment is always drawn.
+    std::chrono::steady_clock::time_point drawBy;
 };
+
+// How long a rehearsal takes before it answers with what it has, unless the request says (`maxSeconds`).
+inline constexpr double kRehearsalBudgetSeconds = 60.0;
+// How far through, 0..1, and what is being done, in words for whoever waits.
+using RehearsalSaid = std::function<void(double, const std::string&)>;
+
+// Leaves out the takes from `from` on, and says which by name (without the "-without" twins).
+std::vector<std::string> leaveOut(RehearsalPictures& pictures, std::size_t from);
 
 // The CPU half: loads `project` twice (with the notes and without them) and compares. `request` is the tool's arguments.
 // Stops with an error as soon as `stop` is set.
 [[nodiscard]] Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, const nlohmann::json& request,
-                                                       const std::atomic<bool>* stop);
+                                                       const std::atomic<bool>* stop, const RehearsalSaid& said = {});
 
 // Memory this machine can give without swapping, and what a rehearsal asks for before it loads anything.
 [[nodiscard]] std::uint64_t availableMemoryBytes();
