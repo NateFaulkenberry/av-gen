@@ -63,6 +63,15 @@ Start, Stop and song position of other devices are ignored. **Clock from**, on t
 device instead. The choice belongs to this computer, not to the project. A device that is switched off is never
 followed.
 
+**Sending the clock from Logic Pro.** Logic has its own MIDI output for this; nothing has to be set up in macOS.
+
+1. In Logic, open **File > Project Settings > Synchronization** and choose the **MIDI** tab.
+2. On an empty row, set **Destination** to **Logic Pro Virtual Out**.
+3. Tick **Clock** on that row. Leave its delay at 0 ms.
+4. In AV Gen, **Logic Pro Virtual Out** is then listed among the inputs on the MIDI panel's Devices tab. AV Gen listens to
+   all inputs unless told otherwise, and follows an arriving clock without being asked. If something else also sends a
+   clock, choose **Logic Pro Virtual Out** in **Clock from**.
+
 **Playing a song from a DAW.** **MIDI Start and Stop control playback**, on the Modulation tab's Control section and off
 by default, is saved with the project. Start plays from the beginning, Stop pauses where it is, Continue goes on from
 there, and a song position moves the playhead, counting beats at the clock's tempo. It never acts while the tempo is
