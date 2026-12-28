@@ -137,6 +137,22 @@ they are skipped, and the Jobs table says so.
   - `avgen_render_tests` in one process (one GPU; see `RESOURCE_LOCK` in `tests/CMakeLists.txt`);
   - then the headless smoke test (`avgen --headless --example Hyperspace --frames 1`), the same
     command ctest registers as `gpu.the-binary-renders-a-frame-headless`.
+- **App package** (`package`): `tools/package_app.sh` on every push, beside the build: `AV Gen.app`, checked (tracked
+  files only, no home paths, system libraries only, macOS 26.0, finds its own files), then an ad-hoc rehearsal of
+  signing and a dry run of publishing. No secret reaches it. It adds no time to the test jobs.
+- **Sign and notarize** (`sign`): a push to `main` only, after the build, the CPU tests and the package passed, in the
+  `release` environment, and the one job with the signing secrets (`tools/ci/sign-app.sh`; `MACOS_APPLICATION_P12`,
+  `MACOS_APPLICATION_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`).
+  With any of them missing it says so and nothing is published: there is no unsigned release.
+- **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It replaces the rolling
+  pre-release `preview` (`tools/ci/publish-preview.sh`): the archive first, `preview.json` last, the last 3 archives
+  kept, and an older commit's late run changes nothing. Then it downloads the build again and checks it
+  (`tools/ci/verify-download.sh`).
+  The `preview` tag follows the build when GitHub allows it. It refuses the Actions token a tag on a commit whose
+  `.github/workflows/` differ from main's newest commit (a later push changed a workflow while this run was going). The
+  run then warns and still publishes; on the very first publish the release is created with its tag on main's newest
+  commit. Only the tag (and the release page's source archive) is behind: `preview.json` and the notes name the commit
+  built. Remedy: the next publish moves the tag, or move it by hand with `git push -f origin <commit>:refs/tags/preview`.
 - **Report:** a Linux job that merges each job's `result.json` into the run summary.
 
 A same-repository pull request doesn't run CI a second time: its branch push already did, and
