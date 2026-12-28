@@ -66,4 +66,10 @@ The tools' descriptions and the skills say these in plain words.
 
 ## A crowd for a whole song
 
-CROWD
+200 walkers walked for 239 s at 30 frames a second, with a rule that marks and one that sends. Processor only, nothing drawn, on a machine busy
+with other builds, so the times are an upper bound and not a budget.
+
+- A frame's update took 2.0 ms in the middle at the start of the song and 3.4 ms at the end. The slowest 1 % took 25 to 43 ms, the worst 70 ms
+  after the first frame.
+- Marks levelled off at about 3,700 and never passed 3,808. The log held 0.06 MB. The process stayed between 156 and 220 MB and did not grow.
+- Jumps to 60.5, 148.8 and 239 s gave the same bodies, marks, footfalls, hit envelope and light as the play. They took 3.2, 6.9 and 9.5 s.

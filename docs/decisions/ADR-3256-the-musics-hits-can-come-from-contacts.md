@@ -34,6 +34,10 @@ What contacts and set pieces send was put on the bus after the sources and the s
 ends. An envelope or a state change set to such a signal never came. Both are now told first. A frame that is drawn again, as a paused window
 does, tells them nothing, or each drawing would count.
 
+A jump did not count them at all: the pass that replays envelopes and states knew the song and nothing else. It is now told the same contacts and
+set pieces at the same seconds. Set pieces are remembered for a minute or 128 events, so one older than that is not counted after a jump. With no
+analysed track there is no such pass, as before.
+
 ## Checked
 
 CHECKED
