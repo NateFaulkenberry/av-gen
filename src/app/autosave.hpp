@@ -35,7 +35,8 @@ struct Facts {
     bool sceneRewrite = false;    // saving would rewrite the scene file
     bool request = false;         // an agent request is running
     bool show = false;            // a live show is running
-    bool gesture = false;         // a drag or an edit is under the person's hand
+    bool held = false;            // a mouse button is down: a click or a drag under the person's hand
+    bool editing = false;         // an edit is open: its values are in the project and may yet be taken back
     bool busy = false;            // playing, or input in the last moments: taking the copy would be felt
 };
 

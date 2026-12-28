@@ -13,7 +13,9 @@ person's last one can lose something they meant to keep.
 Autosave is on by default, every 5 minutes, with one switch and the interval in Settings.
 
 **When it writes the project's own files.** The project has a file, has unsaved changes, and something changed since the last
-write. It waits while a drag or a field is under the person's hand. During a live show nothing is written, neither the
+write. While a mouse button
+is held or an edit is open it waits, two minutes past due at most, and then writes the recovery copy instead. A text field
+with the cursor left in it is not a hand: only input counts. During a live show nothing is written, neither the
 files nor a recovery copy.
 
 **Quiet moments.** A due write (of either kind) waits until nothing is playing and there has been no input for 2 seconds.

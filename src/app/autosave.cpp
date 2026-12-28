@@ -70,15 +70,21 @@ std::optional<Version> readVersion(const fs::path& folder) {
 } // namespace
 
 Action decide(const Facts& f) {
-    if (!f.enabled || f.show || f.gesture || !f.dirty || f.revision == f.written ||
-        f.now - f.lastWrite < f.intervalSeconds ||
-        (f.busy && f.now - f.lastWrite < f.intervalSeconds + kQuietWaitSeconds)) {
+    if (!f.enabled || f.show || !f.dirty || f.revision == f.written || f.now - f.lastWrite < f.intervalSeconds) {
+        return Action::Nothing;
+    }
+    const bool overdue = f.now - f.lastWrite >= f.intervalSeconds + kQuietWaitSeconds;
+    if ((f.held || f.busy) && !overdue) {
         return Action::Nothing;
     }
     if (f.request || !f.hasFile || !f.writable || f.example || f.changedOnDisk) {
-        return Action::Recovery;
+        return Action::Recovery; // a copy takes nothing from anyone: an open edit does not hold it back
     }
-    return Action::Save;
+    if (f.editing && !overdue) {
+        return Action::Nothing;
+    }
+    // Under a hand or an open edit the files are left alone, however long it lasts.
+    return f.held || f.editing ? Action::Recovery : Action::Save;
 }
 
 Stamp stampOf(const fs::path& file) {

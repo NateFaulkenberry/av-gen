@@ -221,7 +221,7 @@ void Autosaver::service(const Conditions& c) {
     const bool dirty = engine_.revisions().dirty();
     if (!dirty) {
         removeRecovery(); // undone back to what is saved
-        if (replaced_ && !c.request && !c.gesture) {
+        if (replaced_ && !c.request && !c.held && !c.editing) {
             // The person is back at their last save, so closing will not ask: the files must say the same.
             if (auto r = discard(); !r) {
                 notice_ = "Your last save could not be put back: " + r.error().message;
@@ -242,7 +242,8 @@ void Autosaver::service(const Conditions& c) {
     f.example = c.example;
     f.request = c.request;
     f.show = c.show;
-    f.gesture = c.gesture;
+    f.held = c.held;
+    f.editing = c.editing;
     f.busy = c.busy;
     autosave::Action action = autosave::decide(f);
     if (action == autosave::Action::Nothing) {
@@ -259,7 +260,12 @@ void Autosaver::service(const Conditions& c) {
         }
     }
     lastWrite_ = c.now;
-    written_ = f.revision;
+    // A copy written only because of a hand or an open edit still owes the files their save.
+    autosave::Facts free = f;
+    free.held = free.editing = false;
+    if (action != autosave::Action::Recovery || autosave::decide(free) != autosave::Action::Save) {
+        written_ = f.revision;
+    }
     if (action == autosave::Action::Recovery) {
         writeRecovery(c);
         return;
