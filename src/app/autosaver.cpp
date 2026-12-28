@@ -260,7 +260,12 @@ void Autosaver::service(const Conditions& c) {
         }
     }
     lastWrite_ = c.now;
-    written_ = f.revision;
+    // A copy written only because of a hand or an open edit still owes the files their save.
+    autosave::Facts free = f;
+    free.held = free.editing = false;
+    if (action != autosave::Action::Recovery || autosave::decide(free) != autosave::Action::Save) {
+        written_ = f.revision;
+    }
     if (action == autosave::Action::Recovery) {
         writeRecovery(c);
         return;

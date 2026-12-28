@@ -6,7 +6,7 @@ namespace avgen::ui::studio {
 
 Hands handsNow() {
     Hands h;
-    h.held = ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown();
+    h.held = ImGui::IsAnyMouseDown(); // not IsAnyItemActive: a field with the cursor left in it is nobody's hand
     const ImGuiIO& io = ImGui::GetIO();
     h.input = h.held || io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || io.MouseWheel != 0.0f ||
               io.MouseWheelH != 0.0f || !io.InputQueueCharacters.empty();
