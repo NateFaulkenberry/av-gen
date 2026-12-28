@@ -1149,6 +1149,12 @@ TEST_CASE("The Takes list says each take's length and state", "[take][library]")
     CHECK(view.rows[4].status == "Recording");
     CHECK(view.rows[4].busy);
     CHECK(view.rows[4].length.empty());
+    // Only a finished or recovered take can be played or rendered.
+    CHECK(view.rows[0].canPlay);
+    CHECK(view.rows[1].canPlay);
+    CHECK_FALSE(view.rows[2].canPlay);
+    CHECK(view.rows[3].canPlay);
+    CHECK_FALSE(view.rows[4].canPlay);
 }
 
 TEST_CASE("Save As carries the takes, and a bundle leaves them out", "[take][library][saveas]") {
