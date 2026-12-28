@@ -536,7 +536,7 @@ TEST_CASE("What is recorded about a model is shown with it, comes with an import
     REQUIRE(s.engine.saveProject(s.open / "Mine.json").has_value());
     const fs::path elsewhere = s.root / "work" / "Copy" / "Copy.json";
     fs::create_directories(elsewhere.parent_path());
-    const auto saved = s.engine.saveProjectAs(elsewhere);
+    const auto saved = s.engine.saveProjectAs(elsewhere, app::Engine::SaveAsOptions{});
     INFO((saved ? std::string("saved") : saved.error().message));
     REQUIRE(saved.has_value());
     CHECK(bytesOf(elsewhere.parent_path() / "assets" / "models" / "lantern" / "lantern.gltf.notes.txt") ==

@@ -382,11 +382,41 @@ std::optional<ai::ToolError> EngineHost::submitJob(JobSubmission submission) {
         std::count_if(pending_.begin(), pending_.end(), [](const std::unique_ptr<Pending>& p) { return !p->local; }) +
         (active_ && !active_->local ? 1 : 0));
     if (apiInFlight >= options_.queueCapacity) {
+        // What is in the queue, the running one first, and which to wait for.
+        json jobs = json::array();
+        std::string first, tool, wait;
+        double progress = 0.0;
+        const auto add = [&](const Pending& p) {
+            const auto record = p.table->get(p.id());
+            if (p.local || !record) {
+                return;
+            }
+            jobs.push_back(json{{"id", record->id}, {"tool", record->tool}, {"state", jobStateName(record->state)},
+                                {"phase", record->phase}, {"progress", record->progress}});
+            if (first.empty()) {
+                first = record->id;
+                tool = record->tool;
+                progress = record->progress;
+                wait = p.table == submission.table ? "" : " (another client's)";
+            }
+        };
+        if (active_) {
+            add(*active_);
+        }
+        for (const auto& p : pending_) {
+            add(*p);
+        }
         return jobError(ai::ToolErrorCode::Busy,
-                        fmt::format("the render queue is full: {} job(s) queued or running (capacity {})", apiInFlight,
-                                    options_.queueCapacity),
-                        "job.wait for one of them, or job.cancel one, then submit again",
-                        json{{"field", "queue"}, {"capacity", options_.queueCapacity}});
+                        fmt::format("the render queue is full: {} job(s) queued or running (capacity {}); first is {} "
+                                    "({}{}, {}% done)",
+                                    apiInFlight, options_.queueCapacity, first, tool, wait,
+                                    static_cast<int>(progress * 100.0)),
+                        wait.empty() ? fmt::format("do not send it again yet: job.wait {{\"id\": \"{}\"}}, and submit "
+                                                   "when it answers (job.cancel one you no longer need)",
+                                                   first)
+                                     : std::string("do not send it again at once: the jobs are not yours to wait on; try "
+                                                   "again in a minute"),
+                        json{{"field", "queue"}, {"capacity", options_.queueCapacity}, {"jobs", std::move(jobs)}});
     }
     if (auto r = ensureBackend(); !r) {
         return jobError(ai::ToolErrorCode::Unavailable, r.error().message);

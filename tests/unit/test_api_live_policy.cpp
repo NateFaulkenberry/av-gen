@@ -134,6 +134,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"project.write_creative_direction", LiveShow::Never}, // ADR-3203: the person's own typing and Keep
     {"scene.set_parent", LiveShow::Never},
     {"asset.import", LiveShow::Never},
+    {"asset.set_notes", LiveShow::Never},
     {"asset.import_audio", LiveShow::Never},
     {"audio.import_stem", LiveShow::Never},
     {"project.localize_assets", LiveShow::Never}, // ADR-2791: copies files, rewrites what the project points at
