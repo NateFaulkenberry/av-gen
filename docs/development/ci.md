@@ -102,7 +102,7 @@ lands on `main`, dispatch is unavailable and CI starts on push only.
 
 ```
 push ─▶ Build (Release) ─┬─▶ CPU tests (avgen_tests, full)                         GATES
-                         ├─▶ GPU tests (hosted, informational)                      main / nightly / dispatch
+                         ├─▶ GPU tests (hosted, informational)                      nightly / dispatch
                          ├─▶ CPU tests with private assets (Glowmere tier)          nightly / dispatch, once enabled
                          └─▶ Report  (writes the "# AV Gen CI" summary; prunes caches on main)
       GPU tests (self-hosted Apple GPU, authoritative)                              once a runner exists
@@ -137,7 +137,7 @@ they are skipped, and the Jobs table says so.
   - `avgen_render_tests` in one process (one GPU; see `RESOURCE_LOCK` in `tests/CMakeLists.txt`);
   - then the headless smoke test (`avgen --headless --example Hyperspace --frames 1`), the same
     command ctest registers as `gpu.the-binary-renders-a-frame-headless`.
-- **App package** (`package`): `tools/package_app.sh` on every push, beside the build: `AV Gen.app`, checked (tracked
+- **App package** (`package`): `tools/package_app.sh` on a push to `main` or a dispatch, beside the build: `AV Gen.app`, checked (tracked
   files only, no home paths, system libraries only, macOS 26.0, finds its own files), then an ad-hoc rehearsal of
   signing and a dry run of publishing. No secret reaches it. It adds no time to the test jobs.
 - **Sign and notarize** (`sign`): a push to `main` only, after the build, the CPU tests and the package passed, in the
@@ -221,6 +221,26 @@ report     one row per sanitizer in the run summary; prunes caches on main
   which run and are reported, not skipped. The ASan plan skips two cases it cannot finish; UBSan runs
   them.
 - **Locally:** `tools/ci/run-suite.sh ubsan --build`, `tsan --build`, `asan:<job> --build`.
+
+## Runner supply
+
+GitHub's standard arm64 Mac runners (`macos-26`, the same as `macos-latest`) are short of capacity: a job can be
+cancelled after 15 minutes with "The job was not acquired by Runner of type hosted", having run no step (GitHub expects
+this to ease over January and February 2027; actions/runner-images#15291, community discussion 211885). Our own limit is
+5 Mac jobs at once, which a push does not reach. The faster `macos-26-xlarge` is paid even for a public repository and
+needs a Team or Enterprise organisation. So each run asks for as few Mac jobs as it can, and
+`.github/workflows/rerun-unacquired.yml` runs a refused one again: after 20 minutes, up to 4 attempts in all, only for
+this repository's own push and scheduled CI runs, and never when a job had started, was cancelled for another reason, or
+a newer run exists.
+
+That workflow **only works once it is on `main`** (GitHub runs a `workflow_run` workflow from the default branch alone).
+Tested before that: its step, run locally against this repository's real runs with `gh run rerun` stubbed (a refused job
+is rerun; a job that had started, a job cancelled without a recorded refusal, and a run a newer one replaced are left
+alone). Not tested: the trigger itself, whether the job's `actions: write` token can read the refusal annotation, and
+whether a rerun made with that token triggers it again for the next attempt. If it cannot read the annotation the job
+fails and reruns nothing.
+
+No self-hosted runner: the repository is public, and a self-hosted runner can be made to run a stranger's code.
 
 ## Generated inputs
 
@@ -377,8 +397,8 @@ locally with the assets present.
 This is the VM's paravirtualized Metal (MTLGPUFamilyMac2 only), not the change under test. So:
 
 - The GPU job is labelled **informational**. It never gates the run.
-- It runs on `main`, nightly and on dispatch, and its results are still uploaded and summarised.
-- A branch push shows it as "not run: branch push" in the Jobs table.
+- It runs nightly and on dispatch, and its results are still uploaded and summarised.
+- A push shows it as "not run" in the Jobs table.
 
 **Every GPU verdict still has to come from a real Mac.** Until the self-hosted runner exists, run
 `tools/ci/run-suite.sh gpu` locally. [gpu-ci-private-assets.md](gpu-ci-private-assets.md) is the

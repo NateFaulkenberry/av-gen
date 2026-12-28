@@ -2,13 +2,13 @@
 #
 #   push (any branch) ─▶ build (Release) ─┬─▶ cpu-tests   avgen_tests, full default set, 3 shards   GATES
 #                                         ├─▶ gpu-hosted  avgen_render_tests + headless smoke        INFORMATIONAL,
-#                                         │               main / nightly / dispatch: the hosted VM's paravirtual
+#                                         │               nightly / dispatch: the hosted VM's paravirtual
 #                                         │               Metal cannot compile the renderer's pipelines
 #                                         ├─▶ cpu-assets  avgen_tests WITH the private test assets   GATES; nightly
 #                                         │               and dispatch only, once the owner has enabled it
 #                                         │               (vars.AVGEN_TEST_ASSETS == 'true')
 #                                         └─▶ report      the "# AV Gen CI" run summary; prunes caches on main
-#   package   "AV Gen.app", beside build; signing and publishing are rehearsed  ─▶ sign (main push only, after build
+#   package   "AV Gen.app", beside build (main and dispatch); signing and publishing are rehearsed  ─▶ sign (main push only, after build
 #             and cpu-tests passed; the only job with signing secrets) ─▶ publish (the only job with write access):
 #             the rolling pre-release `preview`
 #   gpu   self-hosted Apple GPU + private assets, builds for itself   GATES; main push, nightly and
@@ -191,9 +191,9 @@ jobs:
   gpu-hosted:
     name: GPU tests (hosted, informational)
     needs: build
-    # Not on branch pushes: 363 of 443 cases fail on the hosted VM's GPU for reasons unrelated to
-    # the change under test, so it would add ~15 minutes of wall time to every run for no verdict.
-    if: github.ref == 'refs/heads/main' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.gpu)
+    # Nightly and on dispatch, not on pushes: 363 of 443 cases fail on the hosted VM's GPU for reasons
+    # unrelated to the change under test, it never gates, and every Mac job is another one to wait for.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.gpu)
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -350,10 +350,11 @@ jobs:
 
   # "AV Gen.app", the download (tools/package_app.sh). Beside the build, not after it: it is its own configuration (no
   # source paths, no tests), with its own ccache. No secret reaches this job. It rehearses signing (ad-hoc) and
-  # publishing (dry run), so a branch push tries everything that needs no certificate.
+  # publishing (dry run). On main and on dispatch only: Mac runners are short, and each job is another one to wait for.
+  # To try it on a branch: gh workflow run ci.yml --ref <branch>
   package:
     name: App package
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -535,10 +536,10 @@ jobs:
         env:
           R_BUILD: ${{ needs.build.result }}
           R_CPU: ${{ needs.cpu-tests.result }}
-          R_PACKAGE: ${{ needs.package.result }}
+          R_PACKAGE: "${{ needs.package.result == 'skipped' && 'not run: main pushes and dispatch only' || needs.package.result }}"
           R_SIGN: "${{ needs.sign.result == 'skipped' && 'not run: main push only, after build and CPU tests pass' || needs.sign.outputs.signed == 'false' && 'NOT SIGNED: signing secrets are missing' || needs.sign.result }}"
           R_PUBLISH: "${{ needs.publish.result == 'skipped' && 'not run: nothing was published' || needs.publish.result }}"
-          R_GPU_HOSTED: "${{ needs.gpu-hosted.result == 'skipped' && 'not run: branch push (runs on main, nightly and dispatch; hosted GPU is not authoritative)' || needs.gpu-hosted.result }}"
+          R_GPU_HOSTED: "${{ needs.gpu-hosted.result == 'skipped' && 'not run: pushes skip it (runs nightly and on dispatch; hosted GPU is not authoritative)' || needs.gpu-hosted.result }}"
           R_ASSETS: "${{ needs.cpu-assets.result == 'skipped' && (vars.AVGEN_TEST_ASSETS == 'true' && 'not run: nightly and dispatch only' || 'not enabled: the private test assets are not set up (docs/development/gpu-ci-private-assets.md)') || needs.cpu-assets.result }}"
           R_GPU: "${{ needs.gpu.result == 'skipped' && (vars.AVGEN_GPU_RUNNER == 'true' && 'not run: main push, nightly and dispatch only' || 'not enabled: no self-hosted GPU runner registered (docs/development/gpu-ci-private-assets.md)') || needs.gpu.result }}"
         run: |
