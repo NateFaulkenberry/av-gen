@@ -144,7 +144,8 @@ they are skipped, and the Jobs table says so.
   `release` environment, and the one job with the signing secrets (`tools/ci/sign-app.sh`; `MACOS_APPLICATION_P12`,
   `MACOS_APPLICATION_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`).
   With any of them missing it says so and nothing is published: there is no unsigned release.
-- **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It replaces the rolling
+- **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It runs only while the
+  repository variable `PUBLISH_PREVIEW` is `true`; without it main signs and notarizes, and publishes nothing. It replaces the rolling
   pre-release `preview` (`tools/ci/publish-preview.sh`): the archive first, `preview.json` last, the last 3 archives
   kept, and an older commit's late run changes nothing. Then it downloads the build again and checks it
   (`tools/ci/verify-download.sh`).
@@ -216,10 +217,11 @@ report     one row per sanitizer in the run summary; prunes caches on main
   The Release run gates correctness. Each report appears in the summary as `SANITIZER FAILURE` with
   its type, first frame and a stack excerpt, and every job uploads its shard logs and XML
   (`sanitizer-logs-*`, 14 days).
-- **Exclusions:** none. `tools/ci/hosted-runner-exceptions.txt` has no `exclude` entry (the two crash
-  exclusions were fixed and removed on 2026-09-28, `e9681785`); its 27 entries are all `needs-assets`,
-  which run and are reported, not skipped. The ASan plan skips two cases it cannot finish; UBSan runs
-  them.
+- **Exclusions:** one. `tools/ci/hosted-runner-exceptions.txt` excludes the navigation grid's build-time
+  ceiling (`the navigation grid builds in under its wall-clock ceiling`): a hosted runner takes about
+  four times as long as a developer's Mac and cannot hold it, so only a local run proves it. The other
+  27 entries are `needs-assets`, which run and are reported, not skipped. The ASan plan skips two cases
+  it cannot finish; UBSan runs them.
 - **Locally:** `tools/ci/run-suite.sh ubsan --build`, `tsan --build`, `asan:<job> --build`.
 
 ## Runner supply
@@ -358,7 +360,7 @@ suite behaves in four ways without the packs (census 2026-09-24):
 | crashes for lack of the asset | 2 at the census; **0 today** | were **excluded** by name until 2026-09-28; both were test defects and are fixed (below), so nothing is excluded |
 
 `tools/ci/hosted-runner-exceptions.txt` lists every case in the "fails" row, with the asset it
-needs, taken from observed CI failures. It has no `exclude` entries.
+needs, taken from observed CI failures. Its one `exclude` entry is a wall-clock ceiling, not an asset.
 The three CC0 Quaternius fixtures (`CommonTree_1`, `Rock_Medium_1`, `Mushroom_Common`) have been
 tracked since 2026-09-28, so the 16 CPU cases that need only them no longer skip on the runner.
 None of them was in the exceptions file. A needs-assets case that starts passing is flagged as a
@@ -498,8 +500,8 @@ reference, if it were private (macOS billed at 10× Linux):
 
 The ASan/UBSan run covers the default CPU set, the same set as the per-push job, minus:
 
-- nothing excluded by name: `tools/ci/hosted-runner-exceptions.txt` has had no `exclude` entry since
-  2026-09-28 (it held two crash exclusions before that);
+- the one `exclude` entry in `tools/ci/hosted-runner-exceptions.txt`, the navigation grid's build-time
+  ceiling;
 - two cases that no hosted job can finish under ASan, skipped by name (below).
 
 Where every case runs is decided by one file, `tools/ci/sanitizer-plan.txt`, read by
