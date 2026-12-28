@@ -123,6 +123,29 @@ struct ThreadInputs {
 };
 [[nodiscard]] std::vector<ThreadRow> buildThread(const ThreadInputs& in);
 
+// ADR-3374: what `buildThread` is made from, as counters, so that equal stamps mean equal rows without looking.
+struct ThreadStamp {
+    std::uint64_t log = 0;     // `IterationLog::revision`
+    std::uint64_t tasks = 0;   // `AgentTask::changes`
+    std::uint64_t notes = 0;   // `NotesModel::revision`
+    std::size_t notices = 0;   // lines of notices (they are only added, until the log itself changes)
+    std::int64_t second = -1;  // `liveSecond`: a running row shows how long it has run
+    friend bool operator==(const ThreadStamp&, const ThreadStamp&) = default;
+};
+// The rows, made again only when the stamp, the held messages or an account's label changed.
+class ThreadCache {
+public:
+    const std::vector<ThreadRow>& get(const ThreadInputs& in, const ThreadStamp& stamp);
+    [[nodiscard]] std::uint64_t builds() const { return builds_; } // a test counts them over unchanged frames
+
+private:
+    ThreadStamp stamp_;
+    std::vector<std::string> waiting_;
+    std::map<std::string, std::string> labels_; // the accounts asked about, and what each was called
+    std::vector<ThreadRow> rows_;
+    std::uint64_t builds_ = 0;
+};
+
 // What "Copy chat" (and an error's copied text) uses: one row's text (a Person, Orchestrator or Waiting message, an error's title and
 // text, a status line), and the whole conversation as plain text with a speaker on each message and a heading per
 // iteration. Both are verbatim: nothing is rewritten for the clipboard.

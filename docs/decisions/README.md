@@ -1575,4 +1575,5 @@ confirm the citation you are about to change is your own.
 | [3371](ADR-3371-a-reviewer-looks-at-the-pictures.md) | A third agent looks at pictures and changes nothing, on a fixed list of tools; what the person approved is kept in the project, outside undo, and locks nothing; `picture.crop`. |
 | [3373](ADR-3373-notes-are-made-with-cmd-click-and-space-never-plays-the-project-in-create.md) | Notes are made with Cmd + click and Cmd + drag (not Space), and Space never plays the project in Create. | Accepted |
 | [3374](ADR-3374-work-moved-out-of-the-windows-frame.md) | A render's mip chains are built on worker threads and uploaded in pieces, so starting a render no longer holds the window's frames. |
+| [3374](ADR-3374-work-moved-out-of-the-windows-frame.md) | What the window's frame no longer does: a render's textures and frame hashes are taken on other threads, and Create rebuilds only what changed. |
 | [3375](ADR-3375-a-live-input-sets-the-song-aside.md) | While a live input is open the project's song is set aside: not played, still the project's, shown and removable. An offline render still uses it. | Accepted |

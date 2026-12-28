@@ -207,6 +207,15 @@ ReadAccess ControlPlane::readAccessLocked() const {
     return access;
 }
 
+std::map<std::string, std::string> ControlPlane::agentModelsNow() const {
+    const std::lock_guard lock(configMutex_);
+    std::map<std::string, std::string> out;
+    for (const AgentRole& r : agentRoles(ArtApps{}, agentPlan_, false)) {
+        out[r.name] = r.model;
+    }
+    return out;
+}
+
 std::vector<AgentRole> ControlPlane::agentRolesNow() const {
     const std::lock_guard lock(configMutex_);
     return agentRoles(artLane_->status().apps, agentPlan_, !pluginDir_.empty()); // ADR-3091: the art text names only the apps that can run
