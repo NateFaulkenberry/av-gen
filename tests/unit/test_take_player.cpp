@@ -814,3 +814,62 @@ TEST_CASE("Recording needs a saved project, and ends with its control", "[take][
     CHECK(stage.engine.takeRecorder() == nullptr);
     CHECK(take::loadTake(taken).has_value());
 }
+
+TEST_CASE("Takes are listed, finished after a crash, and renamed without overwriting", "[take][library]") {
+    Rig rig;
+    const fs::path takes = rig.dir / "takes";
+    makeTake(rig.dir, "first", playing());
+    makeTake(rig.dir, "second", playing());
+    // A take cut short: its description still says it is being recorded and nothing holds it.
+    const fs::path cut = makeTake(rig.dir, "cut", playing());
+    auto header = nlohmann::json::parse(std::ifstream(cut / take::kHeaderFile));
+    header["state"] = "recording";
+    std::ofstream(cut / take::kHeaderFile) << header.dump();
+    REQUIRE_FALSE(take::loadTake(cut).has_value());
+    take::recoverCutTakes(takes);
+    CHECK(take::loadTake(cut).has_value());
+
+    const std::vector<take::TakeSummary> list = take::listTakes(takes);
+    REQUIRE(list.size() == 3);
+    CHECK(list[0].name == "cut");
+    CHECK(list[0].state == "recovered");
+    CHECK(list[0].sound);
+    CHECK(list[0].seconds == Approx(kSeconds));
+
+    CHECK_FALSE(take::renameTake(takes / "first", "second").has_value());
+    CHECK_FALSE(take::renameTake(takes / "first", "../out").has_value());
+    const auto renamed = take::renameTake(takes / "first", "opening number");
+    REQUIRE(renamed.has_value());
+    CHECK_FALSE(fs::exists(takes / "first"));
+    const auto loaded = take::loadTake(*renamed);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->header.name == "opening number");
+
+    Stage stage(rig.project.path);
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "live"));
+    REQUIRE(recorder.has_value());
+    CHECK(take::takeBeingRecorded(takes / "live"));
+    CHECK_FALSE(take::renameTake(takes / "live", "other").has_value());
+    take::recoverCutTakes(takes); // leaves the one being recorded alone
+    CHECK((*recorder)->recording());
+    REQUIRE((*recorder)->stop().has_value());
+    CHECK_FALSE(take::takeBeingRecorded(takes / "live"));
+}
+
+TEST_CASE("Save As carries the takes, and a bundle leaves them out", "[take][library][saveas]") {
+    Rig rig;
+    makeTake(rig.dir, "kept", playing());
+    const fs::path other = rig.dir / "elsewhere";
+    fs::create_directories(other);
+    const auto saved = rig.engine.saveProjectAs(other / "copy.json", app::Engine::SaveAsOptions{});
+    INFO((saved ? std::string() : saved.error().message));
+    REQUIRE(saved.has_value());
+    const auto copied = take::loadTake(other / "takes" / "kept");
+    REQUIRE(copied.has_value());
+    CHECK(copied->header.frames == static_cast<std::uint64_t>(kRate * kSeconds));
+    CHECK(fs::exists(rig.dir / "takes" / "kept")); // the old project keeps its own
+
+    const fs::path bundle = rig.dir / "bundle";
+    REQUIRE(rig.engine.exportBundle(bundle).has_value());
+    CHECK_FALSE(fs::exists(bundle / "takes"));
+}
