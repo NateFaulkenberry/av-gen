@@ -10,6 +10,7 @@
 #include "api/describe.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
+#include "scene/procedural.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -220,6 +221,81 @@ TEST_CASE("document.validate carries the same advice for an unknown key", "[api]
         }
     }
     CHECK(found);
+}
+
+namespace {
+
+std::vector<std::string> unknownKeysOf(Rig& rig, const json& scene) {
+    std::vector<std::string> out;
+    const auto r = rig.ok("document.validate", json{{"document", "scene"}, {"content", scene}});
+    for (const json& f : r.result.at("findings")) {
+        if (f.at("code") == "scene.unknownKey") {
+            out.push_back(f.at("pointer").get<std::string>());
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+// A geometry is written with every kind's settings, whichever kind it is, and read the same way. A box placed once was
+// checked against the box's own handful of keys, so a scene the engine had written was full of keys "the engine does not
+// read", and any patch that moved such a node (the removal of an earlier one) was refused.
+TEST_CASE("Every key the engine writes for a geometry is one it says it reads", "[api][documents][guidance][patch-known-keys]") {
+    Rig rig("written");
+    json scene = rig.scene();
+    json nodes = json::array();
+    const auto add = [&](json geometry) {
+        geometry["source"]["kind"] = "box"; // the kinds whose keys are listed
+        geometry["distribution"]["kind"] = "single";
+        nodes.push_back(json{{"name", "n" + std::to_string(nodes.size())}, {"kind", "procedural"}, {"procedural", geometry}});
+    };
+    for (const scene::PrimitiveKind k : scene::allPrimitiveKinds()) {
+        scene::ProceduralGeometry g;
+        g.source.kind = k;
+        add(g.toJson());
+    }
+    for (const scene::DistributionKind k : scene::allDistributionKinds()) {
+        scene::ProceduralGeometry g;
+        g.distribution.kind = k;
+        add(g.toJson());
+    }
+    scene::ProceduralGeometry glossy;
+    glossy.material.thinFilm.thickness = 400.0f;
+    glossy.material.anisotropy.strength = 0.5f;
+    glossy.material.refraction.strength = 0.5f;
+    const json material = glossy.toJson().at("material");
+    REQUIRE((material.contains("thinFilm") && material.contains("anisotropy") && material.contains("refraction")));
+    add(glossy.toJson());
+    scene["nodes"] = nodes;
+    CHECK(unknownKeysOf(rig, scene) == std::vector<std::string>{});
+
+    // A key no reader has is still found, in both blocks.
+    scene["nodes"][0]["procedural"]["source"]["assett"] = "x";
+    scene["nodes"][1]["procedural"]["distribution"]["alignSpline"] = true;
+    CHECK(unknownKeysOf(rig, scene) == std::vector<std::string>{"/nodes/0/procedural/source/assett",
+                                                                "/nodes/1/procedural/distribution/alignSpline"});
+}
+
+TEST_CASE("A node can be removed from before a box placed once", "[api][documents][guidance][patch-known-keys]") {
+    Rig rig("shift");
+    const auto box = [](const char* name) {
+        return json{{"name", name}, {"kind", "procedural"},
+                    {"procedural", {{"source", {{"kind", "box"}}}, {"distribution", {{"kind", "single"}}}}}};
+    };
+    REQUIRE(rig.patch("/nodes", json::array({json{{"name", "first"}, {"kind", "group"}}, box("a"), box("b")})).success);
+    const auto removed = rig.s->call("document.patch", json{{"document", "scene"},
+                                                            {"patch", json::array({{{"op", "remove"}, {"path", "/nodes/0"}}})}});
+    INFO((removed.error ? removed.error->message : std::string("ok")));
+    CHECK(removed.success);
+    // And a copy of a node as the engine writes it, which is how a scene is read and edited.
+    const auto copied = rig.patch("/nodes/-", [&] {
+        json n = rig.scene().at("nodes").back();
+        n["name"] = "c";
+        return n;
+    }());
+    INFO((copied.error ? copied.error->message : std::string("ok")));
+    CHECK(copied.success);
 }
 
 // ---- the guide table ------------------------------------------------------------------------------------------------
