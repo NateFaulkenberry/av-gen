@@ -32,3 +32,20 @@ render of the same tier still agree.
 
 Not taken: turning the jitter down (stripes); more steps for the whole march (every step also pays for noise and light);
 accumulation over frames (ADR-143, ADR-2212).
+
+## Measured
+
+One project at 1080p, camera about 45 m up. Flicker is the mean change of a pixel against its two neighbours in time, in
+8-bit levels, over the mist's pixels. The same pixels with the mist off read 1.4 to 1.5.
+
+| Tier, camera | Before | After | Mist brightness, before and after |
+|---|---|---|---|
+| Preview, still | 10.22 | 0.89 | 46.1, 46.3 |
+| Preview, moving | 9.87 | 1.38 | 44.0, 44.4 |
+| Realtime, still | 2.08 | 0.82 | 44.7, 46.0 |
+| Realtime, moving | 2.44 | 1.29 | 43.6, 44.3 |
+
+In the GPU test the mist's brightness is within 1.8% of a 256-step march at Preview and 0.3% at Realtime.
+
+A camera low inside the mist sees almost no change, because its rays cross few of the shape's features in a step. An
+offline render of the project's own camera is identical, to the hash.
