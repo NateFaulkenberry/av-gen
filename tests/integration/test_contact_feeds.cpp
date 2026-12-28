@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <array>
+#include <cmath>
 #include <map>
 #include <set>
 #include <string>
@@ -156,6 +158,8 @@ TEST_CASE("feeds: the music's hits come from the footfalls, and its levels still
     CHECK_FALSE(fed.warned("feeds."));
     std::vector<float> env;
     std::size_t events = 0, mixEvents = 0;
+    const char* const registers[] = {"response.onsetLow", "response.onsetMid", "response.onsetHigh"};
+    float mixRegisters = 0.0f;
     for (int f = 0; f <= 480; ++f) {
         plain.tick();
         fed.tick();
@@ -163,6 +167,11 @@ TEST_CASE("feeds: the music's hits come from the footfalls, and its levels still
         for (const char* level : kLevels) {
             INFO(level << " at frame " << f);
             CHECK(fed.signal(level) == plain.signal(level));
+        }
+        for (const char* name : registers) { // the song's own hits are gone, not only covered
+            INFO(name << " at frame " << f);
+            CHECK(fed.signal(name) == 0.0f);
+            mixRegisters = std::max(mixRegisters, plain.signal(name));
         }
         CHECK(low.signal("response.lowEnv") == fed.signal("response.lowEnv"));
         CHECK(low.signal("response.onsetEnv") == plain.signal("response.onsetEnv")); // the class that was not named
@@ -174,6 +183,7 @@ TEST_CASE("feeds: the music's hits come from the footfalls, and its levels still
     REQUIRE(steps.size() > 8);
     CHECK(events >= 6);
     CHECK(mixEvents > 200);
+    CHECK(mixRegisters > 0.0f);
     // It rises where a foot came down one or two frames before, and nowhere else.
     for (const double t : rises(env)) {
         INFO("rises at " << t);
@@ -338,7 +348,8 @@ TEST_CASE("feeds: an agent sets a contact feed, and it follows the rules as they
 
 TEST_CASE("a contact's signal sets off an envelope and changes the scene's state, once each", "[feeds][contact][sources][adr3238][adr3256]") {
     const json told = json::parse(R"({
-        "sources": [{"kind": "envelope", "name": "tread", "settings": {"trigger": "contact.step"}}],
+        "sources": [{"kind": "envelope", "name": "tread", "settings": {"trigger": "contact.step"}},
+                    {"kind": "random", "name": "tally", "settings": {"trigger": "contact.step"}}],
         "presets": [{"name": "one", "values": {}}, {"name": "two", "values": {}}],
         "states": {"initial": "One", "states": [
             {"name": "One", "preset": "one", "transition": {"seconds": 0.0}, "triggers": [{"kind": "signal", "signal": "contact.step", "threshold": 0.001, "from": "Two"}]},
@@ -354,26 +365,48 @@ TEST_CASE("a contact's signal sets off an envelope and changes the scene's state
         most = std::max(most, show.signal("env.tread"));
     }
     CHECK(most > 0.3f);
-    // The frame a step is heard in, drawn again and again as a paused window does, does not count it again.
-    while (show.signal("contact.step") <= 0.0f || show.signal("state.index") != 1.0f) {
-        REQUIRE(show.frame < 1200);
-        show.tick();
+    // The frame a step is heard in, drawn again as a paused window does, does not count it again. A state needs the signal to have been away
+    // before it comes again, so a play hears steps on two neighbouring frames as one: the frame between such a pair is not drawn again here.
+    std::vector<int> turned[2];
+    std::vector<float> tally[2]; // a new value for every step told
+    std::set<int> heard;
+    for (const bool again : {false, true}) {
+        Show one(project(again ? "states4" : "states1", {.song = false, .more = told}));
+        float was = 0.0f;
+        for (int f = 0; f < 300; ++f) {
+            one.tick();
+            tally[again].push_back(one.signal("random.tally"));
+            if (const float is = one.signal("state.index"); is != was) {
+                turned[again].push_back(f);
+                was = is;
+            }
+            if (again && !(heard.contains(f) && heard.contains(f + 1))) {
+                --one.frame;
+                one.tick(true);
+            }
+        }
+        for (const double at : one.steps()) {
+            heard.insert(static_cast<int>(std::ceil(at * kFps - 1e-6)) + 1); // touched in the step to that frame, told on the next
+        }
     }
-    for (int i = 0; i < 5; ++i) {
-        --show.frame;
-        show.tick(true);
-        CHECK(show.signal("state.index") == 1.0f);
+    CHECK(std::set<float>(tally[0].begin(), tally[0].end()).size() > 5);
+    CHECK(tally[1] == tally[0]);
+    INFO("changed at " << json(turned[0]).dump() << " and, drawn twice, at " << json(turned[1]).dump() << "; heard at " << json(heard).dump());
+    CHECK(turned[0].size() >= 2);
+    REQUIRE(turned[1].size() == turned[0].size());
+    for (std::size_t i = 0; i < turned[0].size(); ++i) {
+        CHECK(std::abs(turned[1][i] - turned[0][i]) <= 1); // the index is said a frame after the change, or by the drawing in between
     }
     // A jump counts every step up to where it lands.
-    std::map<long long, std::pair<float, float>> played;
+    std::map<long long, std::array<float, 3>> played;
     Show play(project("states2", {.more = told}));
     for (int f = 0; f <= 420; ++f) {
         play.tick();
-        played[f] = {play.signal("state.index"), play.signal("env.tread")};
+        played[f] = {play.signal("state.index"), play.signal("env.tread"), play.signal("random.tally")};
     }
     std::set<float> seen;
     for (const auto& [f, was] : played) {
-        seen.insert(was.first);
+        seen.insert(was[0]);
     }
     CHECK(seen.size() == 2);
     Show scrub(project("states3", {.more = told}));
@@ -381,8 +414,9 @@ TEST_CASE("a contact's signal sets off an envelope and changes the scene's state
         scrub.seekTo(to);
         for (int i = 0; i < 15; ++i) {
             INFO("jumped to " << to << ", at frame " << scrub.frame - 1);
-            CHECK(scrub.signal("state.index") == played.at(scrub.frame - 1).first);
-            CHECK(std::abs(scrub.signal("env.tread") - played.at(scrub.frame - 1).second) < 1e-5f);
+            CHECK(scrub.signal("state.index") == played.at(scrub.frame - 1)[0]);
+            CHECK(std::abs(scrub.signal("env.tread") - played.at(scrub.frame - 1)[1]) < 1e-5f);
+            CHECK(scrub.signal("random.tally") == played.at(scrub.frame - 1)[2]);
             scrub.tick();
         }
     }
