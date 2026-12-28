@@ -165,7 +165,7 @@
             "description": "The repairs on offer, as project.list_fixes lists them"
           },
           "hasAudio": {
-            "description": "The project has audio",
+            "description": "A song is loaded and in use",
             "type": "boolean"
           },
           "modulationRoutes": {
@@ -188,6 +188,9 @@
           "sceneKind": {
             "description": "composition, gltf or orb",
             "type": "string"
+          },
+          "songNotInUse": {
+            "description": "{file, why}: the project's song, set aside while a live input is on"
           },
           "timePolicy": {
             "description": "The world clock's policy",
@@ -1763,7 +1766,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Copy an audio file into the open project and make it the session's track, then analyze it. Copied rather than referenced on purpose: a project that points at a file on somebody's desktop stops working the day that file moves, and the project format stores a relative path and a hash precisely so it does not have to. Reports the duration, rate and channel count read back from the decoder, because an import that silently decoded nothing is the failure worth catching. One undoable edit (assets.audio): an undo or a rollback puts the previous track back, so a copy never overwrites a file -- the same bytes already in the project's audio folder are the track, and different bytes under the same name go beside it as <name>-2.<ext>.",
+      "description": "Copy an audio file into the open project and make it the session's track, then analyze it. Copied rather than referenced on purpose: a project that points at a file on somebody's desktop stops working the day that file moves, and the project format stores a relative path and a hash precisely so it does not have to. Reports the duration, rate and channel count read back from the decoder, because an import that silently decoded nothing is the failure worth catching. One undoable edit (assets.audio): an undo or a rollback puts the previous track back, so a copy never overwrites a file -- the same bytes already in the project's audio folder are the track, and different bytes under the same name go beside it as <name>-2.<ext>. Use it only when the person asked for this sound in this project, never to test a music link, a meter or anything else: if the project has no audio of its own, say there is nothing to test against.",
       "domain": "asset",
       "inputSchema": {
         "additionalProperties": false,
@@ -1811,6 +1814,9 @@
           "sampleRate": {
             "description": "Hz",
             "type": "integer"
+          },
+          "songNotInUse": {
+            "description": "{file, why}: set aside because a live input is on"
           },
           "source": {
             "description": "The file it came from",
@@ -5469,7 +5475,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Copy a stem (one part of the song: drums, bass, ...) into the open project's audio/ folder, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it.",
+      "description": "Copy a stem (one part of the song: drums, bass, ...) into the open project's audio/ folder, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it. Use it only when the person asked for this sound in this project, never to test a music link, a meter or anything else: if the project has no audio of its own, say there is nothing to test against.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
