@@ -62,6 +62,7 @@ set(AVGEN_TOOL_ENGINE_APP_SOURCES
     "${CMAKE_SOURCE_DIR}/src/app/render_settings.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_recorder.cpp" # control_hub.cpp records takes through it
     "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/world_director.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/music_runtime.cpp"
