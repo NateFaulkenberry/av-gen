@@ -3373,6 +3373,7 @@ void Application::runInspectDemo(int lastStage) {
 std::string Application::playingStatusLine() {
     ui::studio::PlayingFacts f;
     f.apart = engine_->playingApart();
+    f.played = engine_->performance().played();
     f.heldBack = engine_->heldBack();
     const Engine::PlayedApart& last = engine_->playedApart();
     const auto now = std::chrono::steady_clock::now();
