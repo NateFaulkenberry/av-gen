@@ -227,6 +227,20 @@ TEST_CASE("Inspect: Remove main track removes the song as one undoable step", "[
     }
 }
 
+TEST_CASE("Inspect: the Main track follows a live input opened and closed while it is shown",
+          "[ui][inspect][song][live-input]") {
+    Rig rig;
+    rig.addSong();
+    REQUIRE(rig.ready(Bottom::Stems));
+    CHECK(rig.shows("night-song.wav"));
+    CHECK(rig.text.find("not in use") == std::string::npos);
+    rig.openInput();
+    CHECK(rig.shows("not in use"));
+    rig.engine.stopAudioInput();
+    CHECK(rig.until([&] { return rig.text.find("not in use") == std::string::npos; }, 200));
+    CHECK(rig.text.find("night-song.wav") != std::string::npos);
+}
+
 TEST_CASE("Inspect: Remove main track is shown and does nothing without a song", "[ui][inspect][song]") {
     Rig rig;
     REQUIRE(rig.ready(Bottom::Stems));

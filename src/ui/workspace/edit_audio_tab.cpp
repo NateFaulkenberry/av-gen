@@ -76,7 +76,7 @@ void AudioTab::readAll(Clock::time_point) {
     const session::RevisionKey key = cache.key();
     stems_ = stemsParsed_.get(cache.read(tool::audio_list_stems, json::object(), session::Refetch::OnProject), key,
                               [](const json& r) { return edit::parseStems(r); });
-    main_ = mainParsed_.get(cache.read(tool::sequence_get_state, json{{"limit", 1}}, session::Refetch::OnProject), key,
+    main_ = mainParsed_.get(cache.read(tool::sequence_get_state, json{{"limit", 1}}, session::Refetch::Watched), key,
                             [](const json& r) { return edit::parseMainTrack(r); });
     // The feeds, the tempo override and the beat anchor: `audio.get_feeds` (ADR-2434), a light Read the live policy
     // allows in a show, so the controls are known whenever the project is.

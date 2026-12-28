@@ -300,6 +300,22 @@ TEST_CASE("The read cache reads once per revision, debounces values, and drops e
         CHECK(r.fresh);
         CHECK(cache.fetches() == 3);
     }
+    SECTION("a watched read is asked again after its interval with no revision moving") {
+        const json watched{{"limit", 1}};
+        const std::uint64_t before = cache.fetches();
+        client.beginFrame();
+        r = cache.read(tool::sequence_get_state, watched, us::Refetch::Watched);
+        REQUIRE(r.value != nullptr);
+        const std::uint64_t serial = r.serial;
+        cache.update(key, t += ms{400});
+        r = cache.read(tool::sequence_get_state, watched, us::Refetch::Watched);
+        CHECK(cache.fetches() == before + 1);
+        cache.update(key, t += ms{200});
+        client.beginFrame();
+        r = cache.read(tool::sequence_get_state, watched, us::Refetch::Watched);
+        CHECK(cache.fetches() == before + 2);
+        CHECK(r.serial == serial + 1);
+    }
     SECTION("another project drops every entry") {
         key.generation = 2;
         cache.update(key, t += ms{16});
