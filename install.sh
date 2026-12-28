@@ -728,6 +728,8 @@ probe() { # required(1|0) "name" "fix" command...
     if [ "$need" = 1 ]; then bad "$name: $fix"; PROBLEMS=$((PROBLEMS + 1)); else warn "$name: $fix"; fi
 }
 claude_new_enough() { at_least "$("$(claude_bin)" --version 2>/dev/null | awk '{print $1}')" $MIN_CLAUDE; }
+# AV Gen's sandbox reads the connector's Python from its first line, so that has to name it.
+connector_ok() { head -1 "$HOME/.local/bin/blender-mcp" | /usr/bin/grep -q '^#!/.*python'; }
 draws() { # one real picture of the built-in scene, without a window
     rm -f "$ST/first.png"
     "$DIR/build/release/src/avgen" --headless --frames 10 --capture "$ST/first.png" > "$ST/log/first-picture.log" 2>&1
@@ -748,7 +750,7 @@ check_all() {
     fi
     if app Blender || [ $REHEARSE = 1 ]; then
         probe 0 "Blender runs for the agents" "open Blender once, then run this check again" /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --version
-        probe 0 "The Blender connector" "run bash install.sh again and say yes to it" test -x "$HOME/.local/bin/blender-mcp"
+        probe 0 "The Blender connector" "run bash install.sh again and say yes to it" connector_ok
     fi
     if [ $REHEARSE = 0 ] && [ -x "$HYTHON" ]; then
         probe 0 "Houdini has a licence" "open Houdini once and install the Apprentice licence" "$HYTHON" -c 'import hou; hou.licenseCategory()'
