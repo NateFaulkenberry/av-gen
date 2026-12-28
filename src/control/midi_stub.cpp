@@ -39,6 +39,10 @@ std::unique_ptr<MidiVirtualSourceBackend> makeMidiVirtualSourceBackend() {
     return std::make_unique<StubVirtualSourceBackend>();
 }
 
+void midiDropSetupNotifications(bool) {}
+void midiFailConnects(const std::string&, int) {}
+MidiReconcileStats midiReconcileStats() { return {}; }
+
 } // namespace detail
 
 std::vector<MidiDeviceInfo> listMidiInputs() {

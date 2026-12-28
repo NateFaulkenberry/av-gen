@@ -1625,6 +1625,7 @@ namespace {
 // person's session reads it; Studio's agents are offered none of it (ADR-3101 amendment).
 std::vector<std::filesystem::path> appContentFolders(const std::filesystem::path& executablePath) {
     std::vector<std::filesystem::path> folders = exampleSearchDirs(executablePath);
+    folders.push_back(executablePath.parent_path() / ".." / "Resources" / "assets"); // the app bundle's library
 #ifdef AVGEN_SOURCE_DIR // ADR-2160: a package build has no source tree to read assets from
     folders.push_back(std::filesystem::path(AVGEN_SOURCE_DIR) / "assets");
 #endif

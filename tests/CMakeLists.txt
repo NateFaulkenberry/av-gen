@@ -328,6 +328,15 @@ target_compile_definitions(avgen_tests PRIVATE AVGEN_BINARY_DIR="${CMAKE_BINARY_
 # ADR-3204: whether this build's package carries the Beat This! model (cmake/BeatThisModel.cmake).
 set_property(SOURCE unit/test_install_layout.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              AVGEN_PACKAGE_HAS_BEAT_THIS=$<BOOL:${AVGEN_HAVE_BEAT_THIS}>)
+# Every program avgen_tests spawns is declared through avgen_test_helper, and only through it: the call bakes the path
+# into the binary and puts the same target on the list tools/ci/test-support.sh packs for CI's test jobs, which run on
+# other machines. Two lists kept by hand went stale (CI's build job was red from 2026-12-20: hython is not named
+# avgen_fake_hython on disk). test_install_layout fails a helper path baked in any other way.
+function(avgen_test_helper definition target)
+    add_dependencies(avgen_tests ${target})
+    target_compile_definitions(avgen_tests PRIVATE ${definition}="$<TARGET_FILE:${target}>")
+    set_property(GLOBAL APPEND PROPERTY AVGEN_TEST_HELPERS ${target})
+endfunction()
 # ADR-2321: the attach endpoint's stand-in process tree (the relay, a "claude" parent, a sleeper). Tests only.
 if(UNIX)
     # The relay's own file and nothing else: it needs no engine, and linking one would prove less.
@@ -336,20 +345,17 @@ if(UNIX)
                                        "${CMAKE_SOURCE_DIR}/src/ai/read_guard.cpp")
     target_include_directories(avgen_attach_helper PRIVATE "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(avgen_attach_helper PRIVATE nlohmann_json::nlohmann_json fmt::fmt)
-    add_dependencies(avgen_tests avgen_attach_helper)
-    target_compile_definitions(avgen_tests PRIVATE AVGEN_ATTACH_HELPER="$<TARGET_FILE:avgen_attach_helper>")
+    avgen_test_helper(AVGEN_ATTACH_HELPER avgen_attach_helper)
     # U-20: the stand-in for `claude -p` (stream-json, the mcp.json relay, a script). Tests and `--ai-script` only;
     # it links nothing of AV Gen's, as Claude Code does not.
     add_executable(avgen_fake_claude "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_claude.cpp")
     target_link_libraries(avgen_fake_claude PRIVATE nlohmann_json::nlohmann_json)
-    add_dependencies(avgen_tests avgen_fake_claude)
-    target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_CLAUDE="$<TARGET_FILE:avgen_fake_claude>")
+    avgen_test_helper(AVGEN_FAKE_CLAUDE avgen_fake_claude)
     # ADR-2419: the stand-in for `blender-mcp` (and for Blender's one-off empty file), run under the art lane's real
     # sandbox profile. It links nothing of AV Gen's.
     add_executable(avgen_fake_blender_mcp "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_blender_mcp.cpp")
     target_link_libraries(avgen_fake_blender_mcp PRIVATE nlohmann_json::nlohmann_json)
-    add_dependencies(avgen_tests avgen_fake_blender_mcp)
-    target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_BLENDER_MCP="$<TARGET_FILE:avgen_fake_blender_mcp>")
+    avgen_test_helper(AVGEN_FAKE_BLENDER_MCP avgen_fake_blender_mcp)
     if(APPLE)
         target_link_libraries(avgen_fake_blender_mcp PRIVATE "-framework IOKit" "-framework CoreFoundation"
                                                              "-framework CoreServices")
@@ -363,43 +369,43 @@ if(UNIX)
     endif()
     set_target_properties(avgen_fake_hython PROPERTIES OUTPUT_NAME hython
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fake-houdini/bin")
-    add_dependencies(avgen_tests avgen_fake_hython)
-    target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_HYTHON="$<TARGET_FILE:avgen_fake_hython>")
+    avgen_test_helper(AVGEN_FAKE_HYTHON avgen_fake_hython)
     # The stand-in for Substance 3D Designer's sbsrender, sbscooker and substance3d_baker (one program, three names), run
     # under the Designer lane's real sandbox profile. It links nothing of AV Gen's; IOKit only to try the GPU.
     if(APPLE)
         add_executable(avgen_fake_substance "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_substance.cpp")
         target_link_libraries(avgen_fake_substance PRIVATE nlohmann_json::nlohmann_json "-framework IOKit"
                                                            "-framework CoreFoundation")
-        add_dependencies(avgen_tests avgen_fake_substance)
-        target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_SUBSTANCE="$<TARGET_FILE:avgen_fake_substance>")
+        avgen_test_helper(AVGEN_FAKE_SUBSTANCE avgen_fake_substance)
         # ADR-3130: the stand-in for Substance 3D Painter's remote scripting (it serves /run.json; it never runs Python).
         add_executable(avgen_fake_painter "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_painter.cpp")
         target_link_libraries(avgen_fake_painter PRIVATE nlohmann_json::nlohmann_json)
-        add_dependencies(avgen_tests avgen_fake_painter)
-        target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_PAINTER="$<TARGET_FILE:avgen_fake_painter>")
+        avgen_test_helper(AVGEN_FAKE_PAINTER avgen_fake_painter)
         # ADR-3131: the stand-in for Substance 3D Sampler's --run-script-silent job (it reads the job; never runs Python).
         add_executable(avgen_fake_sampler "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_sampler.cpp")
         target_link_libraries(avgen_fake_sampler PRIVATE nlohmann_json::nlohmann_json)
-        add_dependencies(avgen_tests avgen_fake_sampler)
-        target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_SAMPLER="$<TARGET_FILE:avgen_fake_sampler>")
+        avgen_test_helper(AVGEN_FAKE_SAMPLER avgen_fake_sampler)
         # Saves a preference through cfprefsd, for the art sandbox's negative test. Links nothing of AV Gen's.
         add_executable(avgen_pref_writer "${CMAKE_CURRENT_SOURCE_DIR}/tools/pref_writer.cpp")
         target_link_libraries(avgen_pref_writer PRIVATE "-framework CoreFoundation")
-        add_dependencies(avgen_tests avgen_pref_writer)
-        target_compile_definitions(avgen_tests PRIVATE AVGEN_PREF_WRITER="$<TARGET_FILE:avgen_pref_writer>")
+        avgen_test_helper(AVGEN_PREF_WRITER avgen_pref_writer)
     endif()
 endif()
 if(TARGET avgen_audio_lab_replay)
-    add_dependencies(avgen_tests avgen_audio_lab_replay)
-    target_compile_definitions(avgen_tests PRIVATE AVGEN_AUDIO_LAB_REPLAY="$<TARGET_FILE:avgen_audio_lab_replay>")
+    avgen_test_helper(AVGEN_AUDIO_LAB_REPLAY avgen_audio_lab_replay)
 endif()
 # ADR-2300: one GpuLock waiter, for tests/tools/test_gpu_lock_queue.sh (run by the [gpulock] case). Test-only.
 add_executable(avgen_gpulock_probe tools/gpulock_probe.cpp)
 target_link_libraries(avgen_gpulock_probe PRIVATE avgen_core)
 avgen_set_warnings(avgen_gpulock_probe)
-add_dependencies(avgen_tests avgen_gpulock_probe)
-target_compile_definitions(avgen_tests PRIVATE AVGEN_GPULOCK_PROBE="$<TARGET_FILE:avgen_gpulock_probe>")
+avgen_test_helper(AVGEN_GPULOCK_PROBE avgen_gpulock_probe)
+# The list itself: one absolute path per line, read by tools/ci/test-support.sh.
+get_property(_avgen_helpers GLOBAL PROPERTY AVGEN_TEST_HELPERS)
+set(_avgen_helper_lines "")
+foreach(_h IN LISTS _avgen_helpers)
+    string(APPEND _avgen_helper_lines "$<TARGET_FILE:${_h}>\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/test-helpers.txt" CONTENT "${_avgen_helper_lines}")
 catch_discover_tests(avgen_tests
     TEST_PREFIX "unit."
     PROPERTIES LABELS "unit"

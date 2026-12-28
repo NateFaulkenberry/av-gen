@@ -6,8 +6,9 @@
 #   needs-assets   The case RUNS on CI. If it fails, the failure is reported under
 #                  "Needs local assets", NOT counted as a pass and NOT hidden, and it does not fail
 #                  the job. If it passes, the report says the entry is stale so it can be removed.
-#   exclude        The case is NOT run on CI (it would take its whole shard down with it). Every
-#                  exclusion is named in the run summary. Use only for a crash. The name becomes a
+#   exclude        The case is NOT run on CI. Every exclusion is named in the run summary. Use only for a
+#                  crash (it would take its whole shard down), or for a wall-clock ceiling the hosted
+#                  runner cannot hold, split into a case of its own. The name becomes a
 #                  Catch2 spec, so it may not contain a comma: use a unique prefix ending in `*`
 #                  instead. catch2_run.py refuses to run unless each one matches exactly one case.
 #
@@ -21,8 +22,11 @@
 # --- crashes without the asset: a test defect; excluded so the shard lives. None today: the body
 # compensation case skips without its alien since 20de27ac, and the night-shift case since 2026-09-28.
 
+# --- wall clock a hosted VM cannot hold (3 cores, three shards at once). Run it locally.
+# Run 52276657448: the grid built in 1072 ms there against the 900 ms ceiling; about 280 ms on the owner's Mac.
+exclude | the navigation grid builds in under its wall-clock ceiling | wall-clock ceiling; a hosted runner is too slow for it
+
 # --- assets/aliens/*.glb (the film's five aliens, the scout, the diver, the pilot)
-needs-assets | an object deleted from the owner's own film stays deleted | assets/aliens
 needs-assets | The squad stands three on one bank and two on the other | assets/aliens
 needs-assets | the motion context reaches the alien, in the alien's own space | assets/aliens
 needs-assets | the Glowmere alien stands on terrain with its feet on the ground | assets/aliens (first seen on 36065418960; the crash hid it before)

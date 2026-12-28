@@ -478,10 +478,6 @@ TEST_CASE("navigation costs what it claims to", "[integration][glowmere][navigat
     const entity::NavGridStats& grid = nav.grid()->stats();
     INFO("grid built in " << grid.buildMs << " ms for " << grid.cells << " cells");
     CHECK(grid.cells > 0);
-    // One-time, at scene load, next to a 50 ms terrain build and a second of glTF decoding.
-    if (kOptimised) {
-        CHECK(grid.buildMs < 900.0);
-    }
 
     SECTION("the obstacle index is an index, not a scan") {
         const auto begin = std::chrono::steady_clock::now();
@@ -539,6 +535,27 @@ TEST_CASE("navigation costs what it claims to", "[integration][glowmere][navigat
         // rest start or end inside an obstacle, which is a legitimate refusal. A grid that silently
         // became impassable would still satisfy every ceiling above by doing no work at all.
         CHECK(routed >= 90);
+    }
+}
+
+// The one ceiling on a single long wall-clock build, in a case of its own so that a machine that cannot hold it (the
+// hosted CI runner: tools/ci/hosted-runner-exceptions.txt) still runs every other navigation check above.
+TEST_CASE("the navigation grid builds in under its wall-clock ceiling",
+          "[integration][glowmere][navigation][performance][needs-lock]") {
+    const fs::path root = AVGEN_SOURCE_DIR;
+    if (!glowmereAvailable(root)) {
+        SKIP("Glowmere's assets are not installed");
+    }
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadProject(root / "examples/world/glowmere-stylized.json"));
+    const entity::Navigator& nav = engine.composition()->entityWorld().navigator();
+    REQUIRE(nav.grid() != nullptr);
+    const entity::NavGridStats& grid = nav.grid()->stats();
+    INFO("grid built in " << grid.buildMs << " ms for " << grid.cells << " cells");
+    CHECK(grid.cells > 0);
+    // One-time, at scene load, next to a 50 ms terrain build and a second of glTF decoding.
+    if (kOptimised) {
+        CHECK(grid.buildMs < 900.0);
     }
 }
 
