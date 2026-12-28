@@ -1904,9 +1904,9 @@ TEST_CASE("Designer on the art lane: its tools are the art agent's, offered whil
     CHECK_FALSE(none.apps.find("designer")->installed);
     CHECK_FALSE(lane.offers("designer.render"));
     const auto roleOff = ai::agentRoles(none.apps, {}, true);
-    CHECK(roleOff.back().prompt.find("designer") == std::string::npos);
-    CHECK(std::find(roleOff.back().skills.begin(), roleOff.back().skills.end(), "avgen-studio:designer-authoring") ==
-          roleOff.back().skills.end());
+    CHECK(roleOff[1].prompt.find("designer") == std::string::npos);
+    CHECK(std::find(roleOff[1].skills.begin(), roleOff[1].skills.end(), "avgen-studio:designer-authoring") ==
+          roleOff[1].skills.end());
 
     // Every designer tool is an art tool of the app "designer", registered with the Designer lane's schema.
     for (const ai::DesignerToolSpec& d : ai::designerToolSpecs()) {
@@ -1952,14 +1952,14 @@ TEST_CASE("Designer on the art lane: its tools are the art agent's, offered whil
     CHECK(s.available); // the art lane runs with Designer alone
     CHECK(lane.offers("designer.render"));
     const auto roleOn = ai::agentRoles(s.apps, {}, true);
-    CHECK(roleOn.back().prompt.find("designer_render") != std::string::npos);
+    CHECK(roleOn[1].prompt.find("designer_render") != std::string::npos);
     // Authoring a graph: the docs tools and the cook of a graph it writes are named, with when to author at all.
-    CHECK(roleOn.back().prompt.find("designer_search_docs") != std::string::npos);
-    CHECK(roleOn.back().prompt.find("designer_cook") != std::string::npos);
+    CHECK(roleOn[1].prompt.find("designer_search_docs") != std::string::npos);
+    CHECK(roleOn[1].prompt.find("designer_cook") != std::string::npos);
     CHECK(lane.offers("designer.search_docs"));
     CHECK(lane.offers("designer.read_doc"));
-    CHECK(std::find(roleOn.back().skills.begin(), roleOn.back().skills.end(), "avgen-studio:designer-authoring") !=
-          roleOn.back().skills.end());
+    CHECK(std::find(roleOn[1].skills.begin(), roleOn[1].skills.end(), "avgen-studio:designer-authoring") !=
+          roleOn[1].skills.end());
     CHECK(std::find(roleOn.front().skills.begin(), roleOn.front().skills.end(), "avgen-studio:designer-authoring") ==
           roleOn.front().skills.end()); // never the engine agent's
 

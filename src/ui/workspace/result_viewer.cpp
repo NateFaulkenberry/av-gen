@@ -5,6 +5,7 @@
 #include "ui/kit/widgets.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_compose_logic.hpp"
+#include "ui/workspace/notes_overlay.hpp"
 
 #include <fmt/format.h>
 #include <imgui_internal.h>
@@ -437,28 +438,26 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         const ViewRect fit = fitRect(pane, sz.x, sz.y);
         state_.view = oneToOne(pane, fit.w, fit.h, sz.x);
     };
-    // The left button pans the picture, except on the wipe's divider (it moves that). With Space held it marks instead
+    // The left button pans the picture, except on the wipe's divider (it moves that). With Cmd held it marks instead
     // (the notes'): a click pins, a drag boxes. The right and middle buttons pan. A Space tap, with no press between,
-    // keeps its old job (flip, or play and pause), done on the release.
+    // flips, or plays and pauses, done on the release.
     const bool wipe = mode == ViewMode::Wipe;
-    const bool spaceScope = (hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) ||
-                             ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) &&
-                            !io.WantTextInput && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt;
+    const bool keysScope = (hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) ||
+                            ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) &&
+                           !io.WantTextInput;
+    const bool spaceScope = keysScope && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt;
+    const bool markHeld = keysScope && noteModifierHeld(io);
     const bool pencilScope = spaceScope;
     const bool spaceTap = spaceStep(space_, spaceScope && ImGui::IsKeyDown(ImGuiKey_Space), spaceScope,
                                     ImGui::IsMouseDown(ImGuiMouseButton_Left));
-    if (spaceScope && ImGui::IsKeyDown(ImGuiKey_Space) &&
-        !(space_.pressed && !ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
-        // Space belongs to the viewer while it is held here, up to the end of a Space + click or drag: keyboard
-        // navigation must not press the button it last focused (that button would take the press of the click). Once the
-        // click is over the note's field is opening and asks navigation for its focus, so that is left alone.
+    if (spaceScope && ImGui::IsKeyDown(ImGuiKey_Space)) {
+        // Space belongs to the viewer while it is held here: keyboard navigation must not press the button it last
+        // focused.
         ImGuiContext& g = *ImGui::GetCurrentContext();
         g.NavActivateId = g.NavActivateDownId = g.NavActivatePressedId = 0;
     }
-    const bool spaceNow = spaceHeld(space_);
-    // ADR-3271: D is the pencil, held the way Space is held for notes: only on the viewer, never while typing or with Cmd,
-    // Ctrl or Alt; a tap does nothing.
-    (void)spaceStep(pencil_, pencilScope && ImGui::IsKeyDown(ImGuiKey_D) && !spaceNow, pencilScope,
+    // ADR-3271: D is the pencil, held over the viewer, never while typing or with Cmd, Ctrl or Alt; a tap does nothing.
+    (void)spaceStep(pencil_, pencilScope && ImGui::IsKeyDown(ImGuiKey_D), pencilScope,
                     ImGui::IsMouseDown(ImGuiMouseButton_Left));
     const bool pencilNow = spaceHeld(pencil_);
     pencilHeld_ = pencilNow;
@@ -466,7 +465,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         arrow_ = io.KeyShift;
     }
     const auto leftPress = [&]() {
-        return viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false, spaceNow, 8.0f, pencilNow);
+        return viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false, markHeld, 8.0f, pencilNow);
     };
     if (hovered) {
         if (leftPress() == ViewerPress::Pan) {
@@ -508,7 +507,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         ImGui::OpenPopup("##viewer-menu");
     }
     if (ImGui::BeginPopup("##viewer-menu")) {
-        if (ImGui::MenuItem("Add note here", "Space+Click", false, !menuJob_.empty() && static_cast<bool>(addNote))) {
+        if (ImGui::MenuItem("Add note here", "Cmd+Click", false, !menuJob_.empty() && static_cast<bool>(addNote))) {
             addNote(menuJob_, menuAt_.x, menuAt_.y);
         }
         if (ImGui::MenuItem("Fit", "F")) {
@@ -535,7 +534,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         drawLatched_ = false;
     }
     if (markStarts) {
-        markLatched_ = true; // the mark belongs to the notes until the button comes up, even if Space is let go first
+        markLatched_ = true; // the mark belongs to the notes until the button comes up, even if Cmd is let go first
     }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         markLatched_ = false;
@@ -554,7 +553,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     if (drag_ == Drag::Pan) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     }
-    // The notes may take a left press this frame when it is a mark's: Space held, and not on the divider.
+    // The notes may take a left press this frame when it is a mark's: Cmd held, and not on the divider.
     marking_ = hovered && drag_ == Drag::None && (markLatched_ || leftPress() == ViewerPress::Mark);
     // A stroke is the pencil's while it lasts: not the notes', not a pan. The pencil replaces the pointer over the picture.
     drawing_ = hovered && drag_ == Drag::None && (drawLatched_ || leftPress() == ViewerPress::Draw);

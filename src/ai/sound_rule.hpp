@@ -1,8 +1,8 @@
 #pragma once
 
-// The owner's rule on sound: an agent never brings in a song, stem or sound to test with. Every role's text carries
-// kSoundImportRule, and the two tools that bring sound in carry kSoundImportToolRule. Macros, so that they join the
-// string literals around them.
+// The owner's rule on sound: an agent never brings in a song, stem or sound to test with. The text of every role
+// that can import carries AVGEN_SOUND_IMPORT_RULE, and the two tools that bring sound in carry
+// AVGEN_SOUND_IMPORT_TOOL_RULE. Macros, so that they join the string literals around them.
 
 #define AVGEN_SOUND_IMPORT_RULE                                                                                         \
     "Never bring a song, stem or sound into a project to test with. Import sound only when the person asked for that "   \

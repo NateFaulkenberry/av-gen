@@ -7672,6 +7672,138 @@
       "annotations": {
         "destructive": false,
         "deterministic": false,
+        "executionClass": "session",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "it changes the project the show is playing from",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "Record one thing in the picture that the person has said is right, in their own words. Only when they have said so: never on your own judgement, and never because a review passed it. It keeps a reviewer or an agent from reopening the thing on its own; it locks nothing, and the person's newest request always wins. The same thing again renews its entry. Undoing a request does not take an approval back; project.withdraw_approval does. The list is in project.get_state (`approved`) and in Studio's Overview, where the person can remove an entry.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "picture": {
+            "description": "The picture they said it about: a file in the project",
+            "type": "string"
+          },
+          "thing": {
+            "description": "What is approved, named so that anyone finds it in the picture: \"the glass dome beside the water\" (at most 200 characters)",
+            "type": "string"
+          },
+          "words": {
+            "description": "What the person said, in their own words (at most 1000 characters)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thing",
+          "words"
+        ],
+        "type": "object"
+      },
+      "mcpName": "project_approve",
+      "name": "project.approve",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "approved": {
+            "description": "The entry: {id, thing, words, picture?, at}",
+            "type": "object"
+          },
+          "count": {
+            "description": "How many things are approved now",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "approved",
+          "count"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Record what the person approved"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "session",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "it changes the project the show is playing from",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "Remove one entry from what the person has approved: when they ask for that thing to be changed (their request replaces the approval), or say they no longer like it. The thing is then judged like any other.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The entry's id, from project.get_state's `approved`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "project_withdraw_approval",
+      "name": "project.withdraw_approval",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "approved": {
+            "description": "What is still approved",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "withdrawn": {
+            "description": "The id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "withdrawn",
+          "approved"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Take an approval away"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
         "executionClass": "read",
         "expensive": false,
         "idempotent": true,
@@ -12667,7 +12799,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, <file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/ and dot folders. `current` says whether the output shows the scene as it is now (its provenance's scene hash equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
+      "description": "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, <file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
       "domain": "output",
       "inputSchema": {
         "additionalProperties": false,
@@ -13601,6 +13733,104 @@
       },
       "since": 4,
       "title": "Make a reference board from saved reference images"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "job",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "making the picture competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Cut a part out of a picture in the project (a still, a clip's frame, a reference) and save it enlarged, to look closely at it with Read. The part is given as 0 to 1 from the picture's top-left corner. Saved as a new PNG under renders/visual-review/crops/, which Studio's results leave out; the picture itself is not changed and nothing is overwritten. PNG and JPEG. A CPU job: returns {job} at once; job.wait gives {path, relativePath, width, height, scale, pixels}. To show the person a view, render it with render.capture instead.",
+      "domain": "picture",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "The picture, relative to the project folder",
+            "type": "string"
+          },
+          "scale": {
+            "description": "How much larger (default 2; the longest side stays under 2048 pixels)",
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "type": "number"
+          },
+          "x0": {
+            "description": "Left edge of the part, 0 to 1",
+            "type": "number"
+          },
+          "x1": {
+            "description": "Right edge, 0 to 1",
+            "type": "number"
+          },
+          "y0": {
+            "description": "Top edge, 0 to 1",
+            "type": "number"
+          },
+          "y1": {
+            "description": "Bottom edge, 0 to 1",
+            "type": "number"
+          }
+        },
+        "required": [
+          "file",
+          "x0",
+          "y0",
+          "x1",
+          "y1"
+        ],
+        "type": "object"
+      },
+      "mcpName": "picture_crop",
+      "name": "picture.crop",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result",
+            "type": "string"
+          },
+          "kind": {
+            "description": "crop",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Enlarge a part of a picture"
     },
     {
       "annotations": {

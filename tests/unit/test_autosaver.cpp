@@ -5,6 +5,7 @@
 #include "app/autosaver.hpp"
 #include "app/engine.hpp"
 #include "scene/composition.hpp"
+#include "support/log_capture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -15,6 +16,7 @@
 #include <future>
 #include <functional>
 #include <iterator>
+#include <sstream>
 #include <unistd.h>
 
 using namespace avgen;
@@ -426,4 +428,115 @@ TEST_CASE("a drag that outlasts the wait gets a copy, and the files are still sa
     rig.now.held = false;
     rig.tick(722.0); // an interval later, with nothing changed since the copy
     CHECK((read(rig.project()) + read(rig.scene())).find("dragged") != std::string::npos);
+}
+
+TEST_CASE("a long request gets a copy of every later edit, not only of its first", "[autosave][engine][request]") {
+    // The assistant's whole request is one transaction, and the project's revision moves once for all of it.
+    Rig rig("long_request");
+    const std::string saved = read(rig.project()) + read(rig.scene());
+    rig.now.request = true;
+    const api::CallResult begun = rig.s->call("transaction.begin", {{"label", "a long request"}});
+    REQUIRE(begun.success);
+    const std::string id = begun.result.at("id").get<std::string>();
+    api::CallOptions inside;
+    inside.transaction = id;
+    const auto call = [&](const char* tool, const json& args) {
+        const api::CallResult r = rig.s->call(tool, args, inside);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+    };
+    call("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}});
+    rig.tick(301.0);
+    REQUIRE(fs::exists(rig.recovery()));
+    const std::string first = read(rig.recovery());
+    rig.tick(1000.0);
+    CHECK(read(rig.recovery()) == first); // nothing new to copy
+
+    rig.edit("later", id);
+    rig.tick(1700.0); // long past due
+    CHECK(read(rig.recovery()).find("later") != std::string::npos);
+    call("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 77.0}});
+    rig.tick(1701.0);
+    CHECK(read(rig.recovery()).find("77.0") == std::string::npos); // not yet
+    rig.tick(2001.0);
+    CHECK(read(rig.recovery()).find("77.0") != std::string::npos);
+    CHECK(read(rig.project()) + read(rig.scene()) == saved);
+
+    // A Save in the middle holds everything so far; what comes after it is copied again.
+    REQUIRE(rig.engine.beginSave(rig.project()).has_value()); // the person's Cmd+S
+    rig.engine.finishSave();
+    CHECK_FALSE(rig.engine.revisions().dirty());
+    CHECK((read(rig.project()) + read(rig.scene())).find("later") != std::string::npos);
+    rig.tick(2002.0);
+    CHECK_FALSE(fs::exists(rig.recovery()));
+    rig.edit("after the save", id);
+    rig.tick(2303.0);
+    CHECK(read(rig.recovery()).find("after the save") != std::string::npos);
+}
+
+TEST_CASE("a copy dropped for a save that then failed is written again", "[autosave][engine][request]") {
+    Rig rig("dropped");
+    rig.now.request = true;
+    rig.edit("owed");
+    auto hold = std::make_shared<Hold>();
+    rig.saver->whileWritingForTest = holding(hold);
+    rig.now.now = 301.0;
+    rig.saver->service(rig.now);
+    REQUIRE(hold->entered.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    rig.engine.beforeSaveRenameForTest = [] { return std::string("the disk is full"); };
+    REQUIRE(rig.engine.beginSave(rig.project()).has_value());
+    hold->release.set_value();
+    rig.engine.finishSave();
+    rig.saver->flush();
+    rig.saver->whileWritingForTest = nullptr;
+    REQUIRE(rig.engine.revisions().dirty());
+    REQUIRE_FALSE(fs::exists(rig.recovery()));
+    rig.tick(302.0);
+    rig.tick(603.0); // nothing was edited in between
+    CHECK(read(rig.recovery()).find("owed") != std::string::npos);
+}
+
+TEST_CASE("a copy that could not be written is tried again", "[autosave][engine][request]") {
+    Rig rig("retried");
+    rig.now.request = true;
+    rig.edit("owed");
+    fs::create_directories(rig.recovery() / "in the way");
+    rig.tick(301.0);
+    CHECK(rig.saver->takeNotice().has_value());
+    fs::remove_all(rig.recovery());
+    rig.tick(400.0);
+    CHECK_FALSE(fs::exists(rig.recovery())); // not every frame
+    rig.tick(602.0);
+    CHECK(read(rig.recovery()).find("owed") != std::string::npos);
+}
+
+TEST_CASE("the log says once why unsaved changes are not being written", "[autosave][engine][log]") {
+    const test::LogCapture log(spdlog::level::info);
+    const auto count = [&](std::string_view needle) {
+        int n = 0;
+        std::istringstream lines(log.str());
+        for (std::string line; std::getline(lines, line);) {
+            n += line.find("nothing written for") != std::string::npos && line.find(needle) != std::string::npos ? 1 : 0;
+        }
+        return n;
+    };
+    Rig rig("held_log");
+    rig.tick(5000.0);
+    CHECK(count("") == 0); // nothing unsaved
+    rig.saver.reset();
+    rig.saver = std::make_unique<app::Autosaver>(rig.engine, rig.root / "prefs");
+    rig.tick(0.0);
+    rig.edit("before");
+    rig.now.show = true;
+    rig.tick(500.0);
+    CHECK(count("") == 0); // not long yet
+    rig.tick(601.0);
+    rig.tick(602.0);
+    CHECK(count("a show or Perform is open") == 1);
+    rig.now.show = false;
+    rig.tick(603.0);
+    rig.tick(1204.0);
+    rig.tick(1205.0);
+    CHECK(count("nothing has changed since the last one") == 1);
+    CHECK(count("") == 2);
 }

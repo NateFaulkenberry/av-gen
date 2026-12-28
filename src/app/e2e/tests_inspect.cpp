@@ -275,7 +275,7 @@ StepResult goInspect(Driver& d) { return goToWorkspace(d, "Inspect", "inspect");
 
 } // namespace
 
-// Steps that leave one scene note made with Space + click on an object the camera was framed on: the object's row in
+// Steps that leave one scene note made with Cmd + click on an object the camera was framed on: the object's row in
 // vars["row"], the note's id in vars["noteId"].
 T& withSceneNote(T& t, bool cleanView = false) {
     t.step("no notes from an earlier case", [cleanView](Driver& d) {
@@ -290,12 +290,12 @@ T& withSceneNote(T& t, bool cleanView = false) {
             const auto c = d.canvasCentre();
             return d.moveTo(c[0], c[1]);
         })
-        .step("Space + click the object", [](Driver& d) {
+        .step("Cmd + click the object", [](Driver& d) {
             const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
             if (!at) {
                 return StepResult::fail("the object is not in the picture to put a note on");
             }
-            return d.dragHeld("Space", (*at)[0], (*at)[1], (*at)[0], (*at)[1], 0);
+            return d.cmdClickAt((*at)[0], (*at)[1]);
         })
         .frames("the field opens", 6)
         .step("type the note", [](Driver& d) { return d.typeText("move this left"); })
@@ -1182,7 +1182,7 @@ void addInspectTests(std::vector<TestDef>& out) {
         withSceneNote(T("inspect.scene-note-anchors", "inspect", "A note made on an object marks a place in the scene and stays on it as the camera moves")
             .screen("Inspect > Viewport")
             .component("notes, viewport")
-            .expect("a note made on an object with Space + click is anchored to a world point on that object, it shows in "
+            .expect("a note made on an object with Cmd + click is anchored to a world point on that object, it shows in "
                     "the picture there, and when the camera moves its pin moves with the place")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -1477,7 +1477,7 @@ void addInspectTests(std::vector<TestDef>& out) {
         withSceneNote(T("inspect.note-in-clean-view", "inspect", "A note is taken with the clean view on")
                           .screen("Inspect > Viewport")
                           .component("notes, clean view")
-                          .expect("with the clean view on, a note is still taken: Space + click on an object, "
+                          .expect("with the clean view on, a note is still taken: Cmd + click on an object, "
                                   "typing and Enter add a note anchored in the scene, and the clean view stays on")
                           .tag("real-input")
                           .step("project", needProject, 20.0)
@@ -1697,10 +1697,10 @@ void addInspectTests(std::vector<TestDef>& out) {
             })
             .take());
 
-    // ADR-2898, ADR-3169. In Inspect a left-drag off the gizmo (and Cmd + left-drag) turns the free camera in place; a click
+    // ADR-2898, ADR-3169. In Inspect a left-drag off the gizmo turns the free camera in place; a click
     // that never travels does nothing to the camera; the right and middle buttons do not turn it.
     {
-        enum class How : std::uint8_t { Left, Cmd, Right, Middle };
+        enum class How : std::uint8_t { Left, Right, Middle };
         struct Case {
             const char* id;
             const char* title;
@@ -1712,9 +1712,6 @@ void addInspectTests(std::vector<TestDef>& out) {
         for (const Case c : {Case{"inspect.left-drag-looks", "A left-drag turns the free camera in place", How::Left, false, false, true},
                              Case{"inspect.left-drag-looks-clean", "A left-drag turns the free camera in the clean view", How::Left, true, false, true},
                              Case{"inspect.left-click-does-not-look", "A left-click without travel leaves the camera alone", How::Left, false, true, false},
-                             Case{"inspect.cmd-drag-looks", "Cmd + left-drag turns the free camera in place", How::Cmd, false, false, true},
-                             Case{"inspect.cmd-drag-looks-clean", "Cmd + left-drag turns the free camera in the clean view", How::Cmd, true, false, true},
-                             Case{"inspect.cmd-click-does-nothing", "A Cmd-click without travel leaves the camera alone", How::Cmd, false, true, false},
                              Case{"inspect.right-drag-does-nothing", "A right-drag no longer turns the camera, and opens no menu", How::Right, false, false, false},
                              Case{"inspect.middle-drag-does-nothing", "A middle-drag does nothing to the camera", How::Middle, false, false, false}}) {
             out.push_back(
@@ -1749,7 +1746,6 @@ void addInspectTests(std::vector<TestDef>& out) {
                         switch (c.how) {
                         case How::Right: return d.dragRight(ctr[0] - 60.0f, y, x1, y, steps);
                         case How::Middle: return d.dragButton(2, ctr[0] - 60.0f, y, x1, y, steps);
-                        case How::Cmd: return d.cmdDrag(ctr[0] - 60.0f, y, x1, y, steps);
                         case How::Left: break;
                         }
                         return d.drag(ctr[0] - 60.0f, y, x1, y, steps);
@@ -1954,14 +1950,13 @@ void addInspectTests(std::vector<TestDef>& out) {
             })
             .take());
 
-    // ADR-3169. Space + click and Space + drag make a note; Space does not play the transport while it is held over the
-    // picture; a tap of Space still does.
+    // ADR-3373. Cmd + click and Cmd + drag make a note and never turn the camera or select; Space plays and pauses.
     out.push_back(
-        withSceneNote(T("inspect.space-click-notes-without-playing", "inspect", "Space + click on an object makes a note there; the camera stays and nothing plays")
+        withSceneNote(T("inspect.cmd-click-notes", "inspect", "Cmd + click on an object makes a note there; the camera stays and nothing plays")
                           .screen("Inspect > Viewport")
                           .component("notes, viewport")
-                          .expect("Space + click on an object opens a note field, Enter adds a note anchored on it; the camera did not turn, "
-                                  "and the transport did not start while Space was held")
+                          .expect("Cmd + click on an object opens a note field, Enter adds a note anchored on it; the camera did not turn, "
+                                  "and the transport did not start")
                           .tag("real-input")
                           .step("project", needProject, 20.0)
                           .step("go to Inspect", goInspect)
@@ -1973,7 +1968,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                           .frames("settle", 20),
                       false)
             .check("the transport did not play", [](Driver& d) -> std::optional<std::string> {
-                return d.engine()->isPlaying() ? std::optional<std::string>("Space over the picture started the transport")
+                return d.engine()->isPlaying() ? std::optional<std::string>("Cmd + click on the picture started the transport")
                                                : std::nullopt;
             })
             .cleanup("notes cleared", [](Driver& d) {
@@ -1983,10 +1978,10 @@ void addInspectTests(std::vector<TestDef>& out) {
             .take());
 
     out.push_back(
-        T("inspect.space-drag-notes-a-region", "inspect", "Space + drag makes a note and does not turn the camera or select")
+        T("inspect.cmd-drag-notes-a-region", "inspect", "Cmd + drag makes a note and does not turn the camera or select")
             .screen("Inspect > Viewport")
             .component("notes, viewport")
-            .expect("Space + drag across the picture opens a note field; Enter adds a scene note; the camera did not turn and "
+            .expect("Cmd + drag across the picture opens a note field; Enter adds a scene note; the camera did not turn and "
                     "nothing was selected")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -2011,14 +2006,14 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return d.moveTo(c[0] - 80.0f, c[1] - 50.0f);
             })
             .frames("the picture is hovered", 8)
-            .step("Space + drag a box", [](Driver& d) {
+            .step("Cmd + drag a box", [](Driver& d) {
                 const auto c = d.canvasCentre();
-                return d.dragHeld("Space", c[0] - 80.0f, c[1] - 50.0f, c[0] + 80.0f, c[1] + 50.0f, 10);
+                return d.cmdDrag(c[0] - 80.0f, c[1] - 50.0f, c[0] + 80.0f, c[1] + 50.0f, 10);
             })
             .frames("the field opens", 6)
             .check("a note field is open", [](Driver& d) -> std::optional<std::string> {
                 return d.create()->notes().composing() ? std::nullopt
-                                                       : std::optional<std::string>("Space + drag opened no note field");
+                                                       : std::optional<std::string>("Cmd + drag opened no note field");
             })
             .step("type the note", [](Driver& d) { return d.typeText("a region"); })
             .key("Enter adds it", "Enter")
@@ -2029,10 +2024,10 @@ void addInspectTests(std::vector<TestDef>& out) {
                 }
                 const auto p = d.viewportPose();
                 if (std::abs(std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]) - d.num("yaw0")) > 0.001) {
-                    return std::string("Space + drag turned the camera");
+                    return std::string("Cmd + drag turned the camera");
                 }
                 if (!d.store().workspace.project.selection.empty()) {
-                    return std::string("Space + drag selected something");
+                    return std::string("Cmd + drag selected something");
                 }
                 return std::nullopt;
             })
@@ -2043,10 +2038,10 @@ void addInspectTests(std::vector<TestDef>& out) {
             .take());
 
     out.push_back(
-        T("inspect.space-tap-plays-over-viewport", "inspect", "A tap of Space over the viewport still plays and pauses")
+        T("inspect.space-tap-plays-over-viewport", "inspect", "Space over the viewport plays and pauses")
             .screen("Inspect > Viewport")
             .component("transport keys")
-            .expect("Space pressed and released with no click between plays the transport; again, it pauses")
+            .expect("Space plays the transport; again, it pauses")
             .tag("real-input")
             .step("project", needProject, 20.0)
             .step("go to Inspect", goInspect)

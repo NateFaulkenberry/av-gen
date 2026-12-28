@@ -448,7 +448,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     // The movement keys along the bottom edge, wrapped to the viewport's width; the x puts it away (the Keys button brings it back).
     bool onTip = false;
     if (tipShown_) {
-        const char* text = "WASD fly  \xc2\xb7  Q/E down/up  \xc2\xb7  Arrows nudge  \xc2\xb7  1-4 tools  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  Space+click note  \xc2\xb7  Right-click menu  \xc2\xb7  F frame  \xc2\xb7  H clean";
+        const char* text = "WASD fly  \xc2\xb7  Q/E down/up  \xc2\xb7  Arrows nudge  \xc2\xb7  1-4 tools  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  Cmd+click note  \xc2\xb7  Right-click menu  \xc2\xb7  F frame  \xc2\xb7  H clean";
         const float pad = 6.0f;
         const float wrap = std::max(80.0f, image.width - 16.0f - pad * 2.0f - 22.0f);
         const ImVec2 size = ImGui::CalcTextSize(text, nullptr, false, wrap);
@@ -482,7 +482,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
             if (ImGui::MenuItem("Frame selection", "F", false, !store_->workspace.project.selection.empty()) && host.frame) {
                 host.frame(false);
             }
-            if (ImGui::MenuItem("Add note here", "Space+Click", false, static_cast<bool>(host.noteHere))) {
+            if (ImGui::MenuItem("Add note here", "Cmd+Click", false, static_cast<bool>(host.noteHere))) {
                 host.noteHere(image, menuAt_.x, menuAt_.y);
             }
             if (ImGui::MenuItem("Reset view", "Shift+F") && host.frame) {

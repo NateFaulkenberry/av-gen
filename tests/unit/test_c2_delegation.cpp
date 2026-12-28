@@ -169,7 +169,7 @@ TEST_CASE("A rate-limited subagent is flagged; per-message usage is summed once 
 
 TEST_CASE("The agents file: tools is an array, each agent has its own server and its own ticket", "[ai][delegation][adr2413]") {
     const auto& roles = ai::defaultAgentRoles();
-    REQUIRE(roles.size() == 2);
+    REQUIRE(roles.size() == 3);
     const std::map<std::string, std::string> tickets{{"engine", std::string(64, 'a')}, {"art", std::string(64, 'b')}};
     const json file = json::parse(ai::agentsFileText(roles, "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
     REQUIRE(file.contains("engine"));
@@ -289,6 +289,9 @@ TEST_CASE("No Claude role brings in a song to test with", "[ai][delegation]") {
     says(ai::claudeRoleText()); // the orchestrator
     for (const bool blender : {false, true}) {
         for (const ai::AgentRole& r : ai::agentRoles(ai::ArtApps::blenderOnly(blender), ai::AgentPlan{}, false)) {
+            if (r.name == ai::kReviewerRole) {
+                continue; // ADR-3371: it can import nothing (below)
+            }
             says(r.prompt);
         }
     }
@@ -300,6 +303,7 @@ TEST_CASE("No Claude role brings in a song to test with", "[ai][delegation]") {
         REQUIRE(tool != nullptr);
         CHECK(tool->definition.description.find("only when the person asked for this sound") != std::string::npos);
         CHECK(tool->definition.description.find("never to test") != std::string::npos);
+        CHECK_FALSE(ai::roleMayCall(ai::kReviewerRole, name, tools));
     }
 }
 
@@ -313,6 +317,10 @@ TEST_CASE("Every Claude role may research on the web, and is told how (ADR-2880)
     says(ai::claudeRoleText()); // the orchestrator
     for (const bool blender : {false, true}) {
         for (const ai::AgentRole& r : ai::agentRoles(ai::ArtApps::blenderOnly(blender), ai::AgentPlan{}, false)) {
+            if (r.name == ai::kReviewerRole) {
+                CHECK(r.prompt.find("WebSearch") == std::string::npos); // ADR-3371: it looks at what it is given
+                continue;
+            }
             says(r.prompt); // the engine agent, and the art agent with and without its Blender lane
         }
     }

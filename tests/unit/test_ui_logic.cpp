@@ -975,3 +975,19 @@ TEST_CASE("A short list needs no scroll and draws every row", "[ui][strip][adr29
     CHECK(lanes.visibleRows() == std::pair<std::size_t, std::size_t>{0, 3});
     CHECK(lanes.rowSlotAt(lanes.rowTop(2) + lanes.rowPitch() + 1.0f) == 3); // below the last row
 }
+
+TEST_CASE("In Create, Space never reaches the project's transport; elsewhere it does", "[ui][transport][create-space]") {
+    using avgen::ui::shell::WorkspaceId;
+    // With no clip playing: nothing focused, a result card focused, a still under the pointer, a note just placed.
+    CHECK_FALSE(avgen::ui::workspaceGivesKeyToTransport(WorkspaceId::Create, true, false, false));
+    // With a clip in the viewer, Space and the arrows are the clip's.
+    CHECK_FALSE(avgen::ui::workspaceGivesKeyToTransport(WorkspaceId::Create, true, false, true));
+    CHECK_FALSE(avgen::ui::workspaceGivesKeyToTransport(WorkspaceId::Create, false, true, true));
+    // Create keeps the rest of the transport's keys.
+    CHECK(avgen::ui::workspaceGivesKeyToTransport(WorkspaceId::Create, false, true, false));
+    CHECK(avgen::ui::workspaceGivesKeyToTransport(WorkspaceId::Create, false, false, false));
+    for (const WorkspaceId other : {WorkspaceId::Home, WorkspaceId::Overview, WorkspaceId::Inspect, WorkspaceId::Render,
+                                    WorkspaceId::Advanced, WorkspaceId::Setup}) {
+        CHECK(avgen::ui::workspaceGivesKeyToTransport(other, true, false, false));
+    }
+}
