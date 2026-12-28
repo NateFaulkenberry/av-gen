@@ -19,8 +19,8 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 | Rule-based geometry: scatter and arrangements, many variations, fracture, terrain and rock forms, growth, arrays | Houdini | Blender (geometry nodes or a bpy loop) |
 | Simulation or effects: smoke, fire, liquid, destruction, volumes | Houdini (CPU solvers only); a cloud, smoke or fog volume (still or playing on the clock) reaches the scene as chain 9, a wall shattering or debris falling (rigid pieces) as chain 11, and a bending shape (cloth, a flag, a growth) as chain 12 | Blender; or say it cannot be brought into the scene yet |
 | Converting, fixing or checking a model (OBJ to GLB, decimating, applying transforms) | Blender | Houdini |
-| A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`) | Blender shader nodes, baked to maps |
-| A surface no library material can make (a specific pattern or layout) | Designer: write your own graph and `designer.cook` it (designer-authoring, "Your own graph"); only after `designer.list_materials` found nothing that fits | Blender shader nodes, baked to maps |
+| A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`) | Blender: `avgen_tile` (the tiling-materials skill) |
+| A surface no library material can make (a specific pattern or layout) | Designer: write your own graph and `designer.cook` it (designer-authoring, "Your own graph"); only after `designer.list_materials` found nothing that fits | Blender: `avgen_tile` (tiling-materials), or shader nodes baked to maps |
 | Texturing one specific model: worn, rusty, painted, dirty; wear and dirt that follow its edges and cavities | Substance 3D Painter (`painter.texture` with a smart material, chain 8) | Designer's wear route (chain 7), then Blender (bake AO, mix by hand) |
 | A material from a photo or scan of a real surface (a brick wall, bark, a stone floor) | Substance 3D Sampler (`sampler.image_to_material`) | Designer: a similar library material |
 | The person supplied a model that already fits the brief | no application: `asset.import` | |
@@ -35,7 +35,8 @@ Where a surface comes from, in this order, stopping at the first that fits:
 2. **A procedural Designer graph** you write and `designer.cook` (designer-authoring: building a layered natural
    surface).
 3. **A CC0 texture set** from Poly Haven or ambientCG (`reference.fetch_texture_set`), only when 1 and 2 do not fit (below).
-4. **Stitching the surface together in Blender**, as the last resort.
+4. **A tile made in Blender** (tiling-materials). When Designer is not offered this comes right after the library: make it
+   yourself, and fetch a set only for a natural surface that has to look photographed.
 
 **Fetching a CC0 texture set.** `reference.fetch_texture_set` takes one `.zip` (ambientCG's
 `https://ambientcg.com/get?file=<Name>_2K-PNG.zip`) or a Poly Haven set's image files one by one (from `dl.polyhaven.org`:
@@ -79,7 +80,7 @@ open.
 
 ```
 art/src/<app>/          editable sources, one folder per application (below)
-art/materials/<name>/   tileable texture maps not tied to one model (Designer), with their handoff.json
+art/materials/<name>/   tileable texture maps not tied to one model (Designer, Sampler, Blender), with their handoff.json
 art/work/<asset>/       what one application hands the next: <asset>.obj (or .glb, .fbx), maps/, handoff.json
 art/out/<asset>.glb     FINAL: the only model file asset.import takes
 art/preview/            medium pictures (about 1024 px) the person sees as cards in Create: <asset>_<app>.png
@@ -90,7 +91,7 @@ or `art/materials`; those hold only what the engine or the next step reads.
 
 | Application | Source in `art/src/<app>/` |
 |---|---|
-| Blender | `<asset>.blend`, saved by Studio after every `blender.run` that makes an asset, textures packed |
+| Blender | `<asset>.blend`, saved by Studio after every `blender.run` that makes an asset, textures packed; for a repeating material also its script, `<name>.py` |
 | Houdini | `<asset>.py` (the source of truth) and the scene beside it, `<asset>.hipnc` (`.hiplc`, `.hip`, as the licence writes); Studio keeps both after every `houdini.run` that makes an asset |
 | Substance 3D Designer | `<material>.sbs`, an editable graph; for a material from Adobe's bundled library, `<material>.recipe.json` (the library material and its settings; Studio writes it on every `designer.render` and `designer.blend_maps`), never a copy of the library `.sbsar` |
 | Substance 3D Painter | `<asset>.spp`, saved by Studio on every `painter.texture` |

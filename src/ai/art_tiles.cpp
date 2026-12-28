@@ -318,9 +318,9 @@ class _AvgenTile:
                 f.write(script)
         slope = float(np.degrees(np.arctan(np.percentile(np.hypot(gu, gv), 95))))
         report = avgen_tile_check(self.name, self.size)
-        if slope > 45.0:
-            report["notes"].append("steep: a twentieth of the surface leans more than %d degrees in the normal map; lower "
-                                   "the height's fine detail or `relief`" % slope)
+        if slope > 55.0:
+            report["notes"].append("steep: a twentieth of the surface leans more than %d degrees in the normal map; if "
+                                   "that is not the shape itself, make the height's fine detail lower" % slope)
         if high - low > 0.5:
             report["problems"].append("height spans %.2f m; a height map's depth is at most 0.5" % (high - low))
             report["ok"] = False
@@ -430,7 +430,9 @@ def avgen_tile_check(name, size=None):
             lean = lambda d: np.abs(cut(d).mean(1)).max(1)         # one that does not average out: a shift under fine grain
             inside = np.diff(b, axis=0)[::max(1, len(b) // 64)]
             for kind, least in ((step, 0.02), (lean, 0.01)):
-                over, near = kind(b[0] - b[-1]), np.maximum(kind(b[1] - b[0]), kind(b[-1] - b[-2]))
+                # The least of a few pixels either side: a thin joint lying on the edge differs only there, a cut goes on.
+                over = np.min([kind(b[k] - b[-1 - k]) for k in range(6)], axis=0)
+                near = np.maximum(kind(b[1] - b[0]), kind(b[-1] - b[-2]))
                 usual = float(np.mean([kind(d) for d in inside]))
                 if (over > 3.0 * np.maximum(near, usual) + least).any():
                     problems.append("%s does not tile: its %s edges do not meet (step %.3f, usually %.3f)" % (slot, sides, float(over.max()), usual))
