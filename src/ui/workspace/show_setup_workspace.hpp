@@ -18,10 +18,13 @@
 #include "ui/studio/set_list_view.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/workspace/show_setup_logic.hpp"
+#include "ui/workspace/takes_logic.hpp"
 
 #include <imgui.h>
 
+#include <array>
 #include <functional>
+#include <string>
 
 namespace avgen::ui::workspace {
 
@@ -43,6 +46,10 @@ struct ShowSetupHost {
     std::function<void(std::size_t index)> removeEntry;
     std::function<void()> addOpenProject;
     std::function<void()> addFromFile; // a file dialog
+    // The takes of the open project. Rename and Delete are a person's; each returns why it was refused, or nothing.
+    std::function<TakesView()> takes;
+    std::function<std::string(const std::string& name, const std::string& to)> renameTake;
+    std::function<std::string(const std::string& name)> trashTake;
     // The Go-live gate (Perform's sheet).
     std::function<void()> goLive;
     // Brackets the hosted legacy sections: the host sets the panel's compact flag for the call.
@@ -60,9 +67,15 @@ private:
     static constexpr float kColumnWidth = 900.0f; // a readable column, left with a margin, not the whole window
     void section(const char* title, const SectionState& state);
     void drawSetList(const SectionState& state);
+    void drawTakes();
     void drawGoLive(const SetupFacts& facts);
 
     studio::StudioStore* store_;
+    std::string renaming_;            // the take whose name is being typed
+    std::array<char, 80> newName_{};  // as typed
+    bool focusName_ = false;
+    std::string trashing_;            // the take the person is being asked about
+    std::string takeProblem_;         // why the last Rename or Delete did not happen
 };
 
 } // namespace avgen::ui::workspace

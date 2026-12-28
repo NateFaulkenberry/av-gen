@@ -5,6 +5,7 @@
 #include "take/take_format.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,5 +42,13 @@ void recoverCutTakes(const std::filesystem::path& takesDir);
 
 // A new name for a take: its folder and its description. Never over another take; refused while it is recorded.
 [[nodiscard]] Result<std::filesystem::path> renameTake(const std::filesystem::path& takeDir, const std::string& name);
+
+// Removes a take through `trash` (the platform's Trash). Refused while it is recorded, and for a folder that is not a
+// take.
+[[nodiscard]] Result<void> trashTake(const std::filesystem::path& takeDir,
+                                     const std::function<Result<void>(const std::filesystem::path&)>& trash);
+
+// "4:12", "1:02:07".
+[[nodiscard]] std::string takeTimeText(double seconds);
 
 } // namespace avgen::take

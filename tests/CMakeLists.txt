@@ -237,6 +237,7 @@ target_sources(avgen_tests PRIVATE
     # ADR-2398 (E-11): the Render workspace's form, queue, job rows and output rows.
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/render_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/show_setup_logic.cpp" # ADR-2426 (F-8): Show setup's decisions
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/takes_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/image_cache.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/clip_pacing.cpp" # ADR-2730: the clip player's clock, read-ahead and frame ring
     "${CMAKE_SOURCE_DIR}/src/ui/shell/usage_meter_logic.cpp"

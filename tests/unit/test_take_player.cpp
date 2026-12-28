@@ -12,6 +12,7 @@
 #include "take/take_reader.hpp"
 #include "take/take_writer.hpp"
 #include "ui/studio/performer_controls.hpp"
+#include "ui/workspace/takes_logic.hpp"
 
 #include "support/synth.hpp"
 #include "support/temp_dir.hpp"
@@ -854,6 +855,51 @@ TEST_CASE("Takes are listed, finished after a crash, and renamed without overwri
     CHECK((*recorder)->recording());
     REQUIRE((*recorder)->stop().has_value());
     CHECK_FALSE(take::takeBeingRecorded(takes / "live"));
+}
+
+TEST_CASE("Deleting a take hands its folder to the Trash, and never a take being recorded", "[take][library]") {
+    Rig rig;
+    const fs::path takes = rig.dir / "takes";
+    makeTake(rig.dir, "kept", playing());
+    std::vector<fs::path> binned;
+    const auto bin = [&](const fs::path& p) -> Result<void> {
+        binned.push_back(p);
+        return {};
+    };
+    fs::create_directories(takes / "not a take");
+    CHECK_FALSE(take::trashTake(takes / "not a take", bin).has_value());
+    CHECK_FALSE(take::trashTake(takes / "missing", bin).has_value());
+
+    Stage stage(rig.project.path);
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "live"));
+    REQUIRE(recorder.has_value());
+    CHECK_FALSE(take::trashTake(takes / "live", bin).has_value());
+    CHECK(binned.empty());
+    REQUIRE((*recorder)->stop().has_value());
+
+    CHECK(take::trashTake(takes / "kept", bin).has_value());
+    CHECK(binned == std::vector<fs::path>{takes / "kept"});
+}
+
+TEST_CASE("The Takes list says each take's length and state", "[take][library]") {
+    namespace ws = avgen::ui::workspace;
+    const std::vector<take::TakeSummary> found = {{"a", "complete", 252.4, true},
+                                                  {"b", "recovered", 3727.0, true},
+                                                  {"c", "failed", 1.0, true},
+                                                  {"d", "complete", 9.0, false},
+                                                  {"e", "recording", 0.0, true}};
+    const ws::TakesView view = ws::takesView(found, "e");
+    REQUIRE(view.rows.size() == 5);
+    CHECK(view.rows[0].length == "4:12");
+    CHECK(view.rows[0].status.empty());
+    CHECK(view.rows[1].length == "1:02:07");
+    CHECK(view.rows[1].status == "Recovered");
+    CHECK(view.rows[2].status == "Unfinished");
+    CHECK(view.rows[2].warn);
+    CHECK(view.rows[3].status == "No sound");
+    CHECK(view.rows[4].status == "Recording");
+    CHECK(view.rows[4].busy);
+    CHECK(view.rows[4].length.empty());
 }
 
 TEST_CASE("Save As carries the takes, and a bundle leaves them out", "[take][library][saveas]") {

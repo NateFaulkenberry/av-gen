@@ -96,6 +96,7 @@
 #include <optional>
 #include "directing/compiler.hpp"
 #include "app/director_stills.hpp"
+#include "ui/workspace/takes_logic.hpp"
 #include <map>
 #include <string>
 #include <utility>
@@ -724,6 +725,9 @@ private:
     void serviceLiveQuality();
     Projection projection_;
     SetList setList_;                               // ADR-2425: the performer's own projects, in play order
+    std::vector<take::TakeSummary> takesFound_;     // what the last reading of the takes folder held
+    std::filesystem::path takesReadFolder_;
+    std::chrono::steady_clock::time_point takesRead_{};
     WarmLedger warmLedger_;                         // ADR-2425: the loads this machine has done (cold or warm)
     std::int64_t exeStamp_ = 0;                     // the executable's modification time, one half of a warm stamp
     std::optional<ResponseCarry> carryResponse_;    // ADR-1063: the performer's response, across a switch
@@ -735,6 +739,8 @@ private:
     void setListChanged();      // the list was edited: saved, the legacy panel's labels refreshed
     void noteWarmProject();     // the open project is in the list and loaded: this machine has compiled it now
     [[nodiscard]] ui::studio::SetListView setListView() const;
+    [[nodiscard]] std::filesystem::path takesFolder() const;
+    [[nodiscard]] ui::workspace::TakesView takesList(); // Show setup's list of the project's takes
     void serviceLiveScenes();
     std::vector<ProjectionDisplay> projectionDisplays_;
     std::chrono::steady_clock::time_point projectionLastScan_{};

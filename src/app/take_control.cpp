@@ -1,5 +1,7 @@
 #include "app/take_control.hpp"
 
+#include "take/take_reader.hpp"
+
 #include "app/engine.hpp"
 #include "sonic/live.hpp"
 
@@ -12,14 +14,6 @@
 namespace avgen::app {
 
 namespace fs = std::filesystem;
-
-std::string takeTimeText(double seconds) {
-    const auto s = static_cast<long long>(std::max(0.0, seconds));
-    if (s >= 3600) {
-        return fmt::format("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
-    }
-    return fmt::format("{}:{:02}", s / 60, s % 60);
-}
 
 TakeControl::TakeControl(Engine& engine, TakeControlOptions options) : engine_(engine), options_(std::move(options)) {}
 
@@ -101,7 +95,7 @@ void TakeControl::stop(const std::string& why) {
     const std::string name = directory_.filename().string();
     const auto stopped = recorder_->stop();
     recorder_.reset();
-    const std::string saved = fmt::format("Saved {} ({})", name, takeTimeText(length));
+    const std::string saved = fmt::format("Saved {} ({})", name, take::takeTimeText(length));
     if (!stopped) {
         notice_ = fmt::format("Recording stopped: {}. {} has what was written before that", stopped.error().message, name);
     } else {

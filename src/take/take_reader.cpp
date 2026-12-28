@@ -2,6 +2,8 @@
 
 #include "take/wav_file.hpp"
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <fstream>
 #include <iterator>
@@ -205,6 +207,28 @@ Result<std::filesystem::path> renameTake(const std::filesystem::path& takeDir, c
         return std::unexpected(r.error());
     }
     return to;
+}
+
+Result<void> trashTake(const std::filesystem::path& takeDir,
+                       const std::function<Result<void>(const std::filesystem::path&)>& trash) {
+    if (auto header = readHeader(takeDir); !header) {
+        return std::unexpected(header.error());
+    }
+    if (takeBeingRecorded(takeDir)) {
+        return fail("the take is being recorded");
+    }
+    if (!trash) {
+        return fail("this computer has no Trash to move it to");
+    }
+    return trash(takeDir);
+}
+
+std::string takeTimeText(double seconds) {
+    const auto s = static_cast<long long>(std::max(0.0, seconds));
+    if (s >= 3600) {
+        return fmt::format("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+    }
+    return fmt::format("{}:{:02}", s / 60, s % 60);
 }
 
 } // namespace avgen::take

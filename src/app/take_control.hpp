@@ -75,7 +75,4 @@ private:
     std::uint64_t measuredNs_ = 0;
 };
 
-// "4:12", "1:02:07".
-[[nodiscard]] std::string takeTimeText(double seconds);
-
 } // namespace avgen::app

@@ -9,6 +9,8 @@
 #include "app/application.hpp"
 
 #include "app/take_control.hpp"
+#include "platform/trash.hpp"
+#include "take/take_reader.hpp"
 #include "app/demo_driver.hpp" // ADR-2520: ~Application destroys the demo driver
 #include "app/e2e/studio_e2e.hpp" // ADR-2690: and the E2E driver
 #include "ai/studio_plugin.hpp"
@@ -2305,6 +2307,17 @@ void Application::initShowSetup() {
                 setListChanged();
             }
         });
+    };
+    h.takes = [this] { return takesList(); };
+    h.renameTake = [this](const std::string& name, const std::string& to) {
+        const auto r = take::renameTake(takesFolder() / name, to);
+        takesRead_ = {};
+        return r ? std::string() : r.error().message;
+    };
+    h.trashTake = [this](const std::string& name) {
+        const auto r = take::trashTake(takesFolder() / name, platform::moveToTrash);
+        takesRead_ = {};
+        return r ? std::string() : r.error().message;
     };
     h.goLive = [this] { perform_->requestGoLive(); };
     h.setCompact = [this](bool compact) { panel_->liveCompact = compact; };
@@ -11365,13 +11378,38 @@ ui::workspace::RecordFacts Application::recordFacts() {
         return f;
     }
     f.countIn = takes_->countIn();
-    f.status = fmt::format("REC {}  {:.0f} MB  {:.1f} GB free", takeTimeText(takes_->seconds()),
+    f.status = fmt::format("REC {}  {:.0f} MB  {:.1f} GB free", take::takeTimeText(takes_->seconds()),
                            static_cast<double>(takes_->bytes()) / 1.0e6,
                            static_cast<double>(takes_->freeBytes()) / 1.0e9);
     if (const auto rms = engine_->signals().find("audio.rms")) {
         f.level = engine_->signals().value(*rms);
     }
     return f;
+}
+
+std::filesystem::path Application::takesFolder() const {
+    const std::filesystem::path project = engine_ != nullptr ? engine_->projectPath() : std::filesystem::path();
+    return project.empty() ? std::filesystem::path() : project.parent_path() / "takes";
+}
+
+ui::workspace::TakesView Application::takesList() {
+    const std::filesystem::path folder = takesFolder();
+    const std::string busy = takes_ != nullptr && takes_->recording() ? takes_->directory().filename().string() : "";
+    const auto now = std::chrono::steady_clock::now();
+    // The folder is read once a second, not once a frame. Opening the list finishes a take a crash cut short.
+    if (folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(1)) {
+        const bool opened = folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(3);
+        takesReadFolder_ = folder;
+        takesRead_ = now;
+        takesFound_.clear();
+        if (!folder.empty()) {
+            if (opened) {
+                take::recoverCutTakes(folder);
+            }
+            takesFound_ = take::listTakes(folder);
+        }
+    }
+    return ui::workspace::takesView(takesFound_, busy);
 }
 
 void Application::serviceTakes() {

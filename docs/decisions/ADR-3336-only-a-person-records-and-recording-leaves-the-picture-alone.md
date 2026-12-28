@@ -66,3 +66,9 @@ The replay's first seconds can still differ from the night's, whose analysis had
 **During a show** recording is allowed. Playback, rendering and rehearsal are refused. Playing a take needs live input off, so live and recorded input never mix.
 
 **A recording is not an edit.** Undo never deletes one. Deleting goes to the Trash. Agents have no tool that changes a take.
+
+## The list of takes
+
+Show setup lists the open project's takes with each one's length and state. A take cut short by a crash is finished
+when the list is opened. Rename and Delete are the person's: Delete asks first and moves the folder to the Trash, and
+neither works on the take being recorded. No tool an agent can call does either.
