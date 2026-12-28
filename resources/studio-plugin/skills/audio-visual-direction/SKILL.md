@@ -160,6 +160,10 @@ to nothing: `modulation.list` shows whether each route is bound.
 
 You cannot watch it play. These checks catch most of what goes wrong.
 
+If the project has no audio of its own (no song, stems or live input the person set up), never import any to check
+with. Wire what was asked, say that there is nothing to test it against, and ask for the song or offer to check once
+there is one.
+
 - `render.capture {history: "play"}` in the quietest passage, the loudest, and just before and just after each planned
   moment. The before and after must differ in the way you planned; the quiet frame must be good on its own.
 - Read what your responses do over the whole song before you render any of it: `sequencer.set_playhead` to 0, then

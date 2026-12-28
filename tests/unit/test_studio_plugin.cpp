@@ -80,6 +80,17 @@ TEST_CASE("The Blender hand-off skill warns that a second UV map read in Cycles 
     CHECK(text.find("CORNER") != std::string::npos);
 }
 
+TEST_CASE("The skills never have an agent bring in a song to test with", "[ai][skills][music]") {
+    const auto text = [](const char* name) {
+        // Joined into one line, so that a wording check does not depend on where a sentence wraps.
+        return std::regex_replace(slurp(sourcePlugin() / "skills" / name / "SKILL.md"), std::regex("\\s+"), " ");
+    };
+    CHECK(text("audio-analysis").find("never import one to try the tools or a link on") != std::string::npos);
+    CHECK(text("audio-visual-direction").find("never import any to check with") != std::string::npos);
+    CHECK(text("scene-authoring").find("never import a song or sound to stand in for the input") != std::string::npos);
+    CHECK(text("scene-authoring").find("only when the person asked for that sound in this project") != std::string::npos);
+}
+
 TEST_CASE("The plugin's tracked files name no user, machine or ADR", "[ai][skills][adr2452][security]") {
     for (const auto& entry : fs::recursive_directory_iterator(sourcePlugin())) {
         if (!entry.is_regular_file()) {

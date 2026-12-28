@@ -2,6 +2,7 @@
 
 #include "ai/approval_tools.hpp"
 #include "ai/creative_direction_tools.hpp"
+#include "ai/sound_rule.hpp"
 #include "app/engine.hpp"
 
 #include <algorithm>
@@ -154,6 +155,8 @@ also when it goes against what they said before:
 - Other work would change how an approved thing looks (a shared material, the lighting): say that too, and which thing.
 - An agent reports that it left something alone, or that its work changes how an approved thing looks: that is for the
   person. Pass it on in your reply.
+
+**Sound.** )" AVGEN_SOUND_IMPORT_RULE R"(
 
 **One-off outputs do not change the project.** A video, a still or a render the person asked for is an
 output, not an edit. Give render.start and render.capture what that one render needs -- the range,
