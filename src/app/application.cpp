@@ -3,6 +3,7 @@
 #include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/studio/hands.hpp"
 #include "ui/studio/perform_preview.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
@@ -3934,15 +3935,12 @@ void Application::serviceAutosave() {
     // The live answer: the store's copy of the show state trails it by a frame.
     c.show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active ||
              (store_ != nullptr && store_->show.performanceMode);
-    c.gesture = ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown();
+    const ui::studio::Hands hands = ui::studio::handsNow();
+    c.held = hands.held;
+    // An edit open through the session: its values are in the project, and Escape would take them back.
+    c.editing = store_ != nullptr && store_->session.transaction.has_value();
     // A due write waits for a quiet moment (nothing playing, no input for two seconds), for a bounded time.
-    const ImGuiIO& io = ImGui::GetIO();
-    bool input = c.gesture || io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || io.MouseWheel != 0.0f ||
-                 io.MouseWheelH != 0.0f || !io.InputQueueCharacters.empty();
-    for (int key = ImGuiKey_NamedKey_BEGIN; !input && key < ImGuiKey_NamedKey_END; ++key) {
-        input = ImGui::IsKeyDown(static_cast<ImGuiKey>(key));
-    }
-    if (input) {
+    if (hands.input) {
         lastInputSeconds_ = c.now;
     }
     c.busy = engine_->isPlaying() || c.now - lastInputSeconds_ < 2.0;

@@ -70,7 +70,7 @@ std::optional<Version> readVersion(const fs::path& folder) {
 } // namespace
 
 Action decide(const Facts& f) {
-    if (!f.enabled || f.show || f.gesture || !f.dirty || f.revision == f.written ||
+    if (!f.enabled || f.show || f.held || !f.dirty || f.revision == f.written ||
         f.now - f.lastWrite < f.intervalSeconds ||
         (f.busy && f.now - f.lastWrite < f.intervalSeconds + kQuietWaitSeconds)) {
         return Action::Nothing;
