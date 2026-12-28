@@ -82,7 +82,9 @@ me what to keep."
 - **AV Gen has its own Claude sign-in** (Settings > Claude > Accounts), apart from the one in Terminal.
 - **Claude in AV Gen can read** the open project and `Documents/AV Gen`. You can add folders in Settings >
   Claude > Readable folders. What it reads is sent to Anthropic.
-- **If you already have Substance 3D**, AV Gen finds it and uses it. You don't need it.
+- **Adobe Substance 3D is optional and paid.** If Designer, Painter or Sampler is in Applications, Claude can use
+  it for richer materials. You don't need them, and a normal Creative Cloud plan does not include them. The
+  installer explains this and can open Adobe's page; it never installs them.
 - **Houdini Apprentice** is for non-commercial work only.
 - **A self-built copy has two extras** the download leaves out: the denoiser for path-traced pictures and the
   Beat This! beat finder.
