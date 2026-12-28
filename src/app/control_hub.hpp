@@ -25,6 +25,7 @@
 #include "core/time.hpp"
 #include "params/parameter.hpp"
 
+#include <map>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -129,6 +130,12 @@ public:
         const int steps = liveSceneSteps_;
         liveSceneSteps_ = 0;
         return steps;
+    }
+    // The mapped Record / stop presses since the last call, taken once. The app performs them, in Perform only.
+    [[nodiscard]] int takeRecordToggles() {
+        const int presses = recordToggles_;
+        recordToggles_ = 0;
+        return presses;
     }
     // Actions fired through mappings since construction (tests and the panel).
     [[nodiscard]] std::uint64_t actionsFired() const { return actionsFired_; }
@@ -236,6 +243,10 @@ private:
     std::vector<std::string> disabledDevices_;
     std::vector<bool> deviceDisabled_; // by slot
     std::set<std::pair<std::uint16_t, std::uint8_t>> pedals_; // sustain pedals down: device, channel
+    // What is down or away from rest now, as the message that put it there: held notes, pitch bend, the mod wheel and
+    // channel pressure. A take that starts now begins with these (ADR-3335).
+    std::map<std::uint64_t, control::MidiMessage> held_;
+    void noteHeld(const control::MidiMessage& message);
     std::string sceneKey_;
     bool rebuildPending_ = true;
     bool freshRebuild_ = true;  // a new map or scene: gates released, runtime state forgotten
@@ -247,6 +258,7 @@ private:
     std::string rigFingerprint_;
     std::uint64_t rigRevision_ = 0;
     int liveSceneSteps_ = 0;
+    int recordToggles_ = 0;
     int pendingPlayToggles_ = 0;
     bool pendingReturnToStart_ = false;
     std::uint64_t actionsFired_ = 0;

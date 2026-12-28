@@ -1,6 +1,7 @@
 #include "ui/studio/performer_controls.hpp"
 
 #include "app/engine.hpp"
+#include "app/take_recorder.hpp"
 #include "params/parameter.hpp"
 
 #include <fmt/format.h>
@@ -137,6 +138,9 @@ bool EnginePerformerPort::write(PerformerControl id, double value) {
         const float v = static_cast<float>(value);
         const bool changed = std::abs(engine_->liveSonicSmoothing() - v) > 1e-6f;
         engine_->setLiveSonicSmoothing(v);
+        if (changed) {
+            record(id);
+        }
         if (onSmoothing_) {
             onSmoothing_(v);
         }
@@ -151,9 +155,17 @@ bool EnginePerformerPort::write(PerformerControl id, double value) {
         // ADR-2416: a ride during a show does not mark the project unsaved; the show's end asks what to keep.
         const float before = p->baseComponent(0);
         p->setBaseComponent(0, static_cast<float>(linear));
-        return p->baseComponent(0) != before;
+        const bool changed = p->baseComponent(0) != before;
+        if (changed) {
+            record(id);
+        }
+        return changed;
     }
-    return engine_->setAuthoredBaseWithoutUndo(*p, 0, static_cast<float>(linear));
+    const bool changed = engine_->setAuthoredBaseWithoutUndo(*p, 0, static_cast<float>(linear));
+    if (changed) {
+        record(id);
+    }
+    return changed;
 }
 
 void EnginePerformerPort::reset(PerformerControl id) {
@@ -167,6 +179,21 @@ void EnginePerformerPort::reset(PerformerControl id) {
     }
     if (params::IParameter* p = engine_->params().find(performerSpec(id).path)) {
         engine_->resetAuthoredToDefaultWithoutUndo(*p);
+        record(id);
+    }
+}
+
+void EnginePerformerPort::record(PerformerControl id) const {
+    app::TakeRecorder* recorder = engine_->takeRecorder();
+    if (recorder == nullptr) {
+        return;
+    }
+    if (id == PerformerControl::Smoothing) {
+        const std::array<float, 1> v{engine_->liveSonicSmoothing()};
+        recorder->moved(app::kSmoothingPath, v);
+    } else if (const params::IParameter* p = engine_->params().find(performerSpec(id).path)) {
+        const std::array<float, 1> v{p->baseComponent(0)};
+        recorder->moved(p->path(), v);
     }
 }
 

@@ -2,6 +2,7 @@
 // made-up messages. No capture device, no MIDI input, no rig.
 
 #include "app/engine.hpp"
+#include "app/take_control.hpp"
 #include "app/take_player.hpp"
 #include "app/take_recorder.hpp"
 #include "control/control_map.hpp"
@@ -10,6 +11,7 @@
 #include "take/replay_input.hpp"
 #include "take/take_reader.hpp"
 #include "take/take_writer.hpp"
+#include "ui/studio/performer_controls.hpp"
 
 #include "support/synth.hpp"
 #include "support/temp_dir.hpp"
@@ -686,4 +688,129 @@ TEST_CASE("Recording is refused while a take plays, twice at once, and over a ta
     rig.open(take);
     rig.seek(1);
     CHECK_FALSE(app::TakeRecorder::start(rig.engine, stage.options(rig.dir, "three")).has_value());
+}
+
+TEST_CASE("A key already down when recording starts is down when the take plays", "[take][recorder]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    stage.key(0x90, 60, 100);
+    stage.step();
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "down"));
+    REQUIRE(recorder.has_value());
+    for (int f = 0; f < 6; ++f) {
+        stage.step();
+    }
+    stage.key(0x80, 60, 0);
+    stage.step();
+    stage.step();
+    const float released = stage.base(rig.project.gate); // what letting go wrote that night
+    REQUIRE((*recorder)->stop().has_value());
+
+    rig.open((*recorder)->directory());
+    rig.seek(2);
+    CHECK(rig.base(rig.project.gate) == Approx(0.9f));
+    rig.seek(9);
+    CHECK(rig.base(rig.project.gate) == Approx(released));
+}
+
+TEST_CASE("A slider moved in Perform is in the take at its time", "[take][recorder]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    ui::studio::EnginePerformerPort port(stage.engine);
+    port.quiet = true; // as during a show
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "rides"));
+    REQUIRE(recorder.has_value());
+    const float gainAtStart = stage.base("audio/inputGain");
+    const float smoothingAtStart = stage.engine.liveSonicSmoothing();
+    for (int f = 0; f < 6; ++f) {
+        stage.step();
+    }
+    REQUIRE(port.write(ui::studio::PerformerControl::Gain, 6.0));
+    REQUIRE(port.write(ui::studio::PerformerControl::Smoothing, 2.0));
+    const float gainAfter = stage.base("audio/inputGain");
+    for (int f = 0; f < 6; ++f) {
+        stage.step();
+    }
+    port.reset(ui::studio::PerformerControl::Gain);
+    for (int f = 0; f < 6; ++f) {
+        stage.step();
+    }
+    REQUIRE((*recorder)->stop().has_value());
+
+    const float authored = rig.base("audio/inputGain");
+    rig.open((*recorder)->directory());
+    rig.seek(3);
+    CHECK(rig.base("audio/inputGain") == Approx(gainAtStart));
+    CHECK(rig.engine.liveSonicSmoothing() == Approx(smoothingAtStart));
+    rig.seek(9);
+    CHECK(rig.base("audio/inputGain") == Approx(gainAfter));
+    CHECK(rig.engine.liveSonicSmoothing() == Approx(2.0f));
+    rig.seek(17);
+    CHECK(rig.base("audio/inputGain") == Approx(1.0f));
+    rig.player->stop();
+    CHECK(rig.base("audio/inputGain") == Approx(authored));
+    CHECK(rig.engine.liveSonicSmoothing() == Approx(smoothingAtStart));
+}
+
+TEST_CASE("Recording names its takes, keeps them, and stops itself before the disk is full", "[take][control]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    std::uint64_t free = 50ull * app::kTakeBytesToStart;
+    app::TakeControlOptions options;
+    options.freeBytes = [&](const fs::path&) { return free; };
+    options.wallClock = [] { return std::time_t{1'800'000'000}; };
+    options.now = [&] { return stage.now; };
+    app::TakeControl control(stage.engine, options);
+    REQUIRE(control.refusal().empty());
+    REQUIRE(control.start().has_value());
+    CHECK_FALSE(control.start().has_value());
+    CHECK(control.countIn() == Approx(3.0));
+    const std::string first = control.directory().filename().string();
+    CHECK(first.starts_with("Take 2027-01-1"));
+    CHECK(control.directory().parent_path() == rig.project.path.parent_path() / "takes");
+    for (int f = 0; f < 120; ++f) {
+        stage.step();
+        control.service();
+    }
+    CHECK(control.countIn() == 0.0);
+    CHECK(control.bytes() > 100'000);
+    control.stop();
+    CHECK(control.notice() == "Saved " + first + " (0:04)");
+    CHECK(take::loadTake(control.directory()).has_value());
+
+    REQUIRE(control.start().has_value());
+    CHECK(control.directory().filename().string() == first + " 2");
+    free = app::kTakeBytesToRun - 1;
+    for (int f = 0; f < 31; ++f) {
+        stage.step();
+        control.service();
+    }
+    CHECK_FALSE(control.recording());
+    CHECK(control.notice().starts_with("Recording stopped: the disk is nearly full. Saved "));
+    CHECK(take::loadTake(control.directory()).has_value());
+
+    free = app::kTakeBytesToStart - 1;
+    CHECK(control.refusal() == "The disk is nearly full");
+    CHECK_FALSE(control.start().has_value());
+}
+
+TEST_CASE("Recording needs a saved project, and ends with its control", "[take][control]") {
+    app::Engine unsaved(app::EngineMode::Live);
+    app::TakeControl none(unsaved);
+    CHECK(none.refusal() == "Save the project first");
+    CHECK_FALSE(none.start().has_value());
+
+    Rig rig;
+    Stage stage(rig.project.path);
+    fs::path taken;
+    {
+        app::TakeControlOptions options;
+        options.now = [&] { return stage.now; };
+        app::TakeControl control(stage.engine, options);
+        REQUIRE(control.start().has_value());
+        taken = control.directory();
+        stage.step();
+    }
+    CHECK(stage.engine.takeRecorder() == nullptr);
+    CHECK(take::loadTake(taken).has_value());
 }

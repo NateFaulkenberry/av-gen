@@ -105,6 +105,7 @@ Result<std::unique_ptr<TakeRecorder>> TakeRecorder::start(Engine& engine, TakeRe
     setup["toggles"] = hub.mapper_.latchedToggles();
     setup["control"] = map.toJson();
     setup["liveSonic"] = engine.liveSonic_.running();
+    setup["smoothing"] = engine.liveSonicSmoothing();
     recorder->scene_ = engine.midiSceneKey();
     setup["scene"] = recorder->scene_;
     if (recorder->options_.countInSeconds > 0.0) {
@@ -126,6 +127,12 @@ Result<std::unique_ptr<TakeRecorder>> TakeRecorder::start(Engine& engine, TakeRe
     }
     recorder->writer_ = std::move(*made);
     recorder->recording_ = true;
+    // Keys already down, and a bend, wheel or pressure away from rest: from what has arrived, no device is asked.
+    for (const auto& [key, held] : hub.held_) {
+        control::MidiMessage m = held;
+        m.timestampNs = recorder->startNs_;
+        recorder->midi(m);
+    }
     recorder->frame(); // the transport as it is at the start
     engine.takeRecorder_ = recorder.get();
     if (recorder->hasAudio()) {
@@ -225,6 +232,15 @@ void TakeRecorder::osc(const control::OscMessage& message) {
             },
             arg);
     }
+    event(e, options_.now());
+}
+
+void TakeRecorder::moved(std::string_view path, std::span<const float> values) {
+    take::TakeEvent e;
+    e.kind = take::TakeEventKind::Set;
+    e.setText(path);
+    e.argCount = static_cast<std::uint8_t>(std::min(values.size(), take::TakeEvent::kMaxArgs));
+    std::copy_n(values.begin(), e.argCount, e.args.begin());
     event(e, options_.now());
 }
 

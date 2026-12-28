@@ -1,5 +1,6 @@
 #include "app/take_player.hpp"
 
+#include "app/take_recorder.hpp"
 #include "app/engine.hpp"
 #include "audio/audio_input.hpp"
 #include "control/control_map.hpp"
@@ -46,7 +47,7 @@ TakePlayer::TakePlayer(Engine& engine, take::Take taken, TakePlayerOptions optio
     events_.reserve(take_.events.size());
     for (const take::TakeEvent& e : take_.events) {
         if (e.kind == take::TakeEventKind::Midi || e.kind == take::TakeEventKind::Osc ||
-            e.kind == take::TakeEventKind::Transport) {
+            e.kind == take::TakeEventKind::Transport || e.kind == take::TakeEventKind::Set) {
             events_.push_back({clock.nanos(e.hostNs), e});
         }
     }
@@ -137,6 +138,11 @@ Result<void> TakePlayer::begin() {
         }
     }
 
+    smoothingBefore_ = engine_.liveSonicSmoothing();
+    if (setup.contains("smoothing")) {
+        engine_.setLiveSonicSmoothing(setup.value("smoothing", 1.0f));
+    }
+
     // Knobs that move a control channel and no parameter.
     for (const auto& [channel, value] : setup.value("controls", nlohmann::json::object()).items()) {
         if (value.is_number()) {
@@ -207,6 +213,18 @@ void TakePlayer::step() {
             control::MidiMessage m = e.midi;
             m.timestampNs = take::replayHostNs(timed.nanos);
             run_.midi.push_back(m);
+        } else if (e.kind == take::TakeEventKind::Set) {
+            const std::vector<float> values(e.args.begin(), e.args.begin() + e.argCount);
+            if (e.textView() == kSmoothingPath) {
+                if (!values.empty()) {
+                    engine_.setLiveSonicSmoothing(values.front());
+                }
+            } else if (params::IParameter* p = engine_.params_.find(std::string(e.textView())); p != nullptr) {
+                const auto write = engine_.runWrites_.before(*p);
+                params::setBaseOf(*p, values);
+                write->last = params::baseOf(*p);
+                written_.insert(p->path());
+            }
         } else if (e.kind == take::TakeEventKind::Osc) {
             control::OscMessage m;
             m.address = std::string(e.textView());
@@ -324,6 +342,7 @@ void TakePlayer::stop() {
             engine_.setInputSources(sourcesBefore_);
         }
     }
+    engine_.setLiveSonicSmoothing(smoothingBefore_);
     engine_.controlHub_.setPlayingMap(std::nullopt);
     engine_.takeRun_ = nullptr;
     engine_.controlHub_.deviceGeneration_ = ~0ull; // this machine's devices again

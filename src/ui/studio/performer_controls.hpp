@@ -119,6 +119,8 @@ public:
     bool quiet = false;
 
 private:
+    // What a take being recorded keeps of a ride: the value it became.
+    void record(PerformerControl id) const;
     app::Engine* engine_;
     std::function<void(float)> onSmoothing_;
 };

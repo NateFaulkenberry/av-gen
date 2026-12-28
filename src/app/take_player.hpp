@@ -74,6 +74,7 @@ private:
     double positionBase_ = 0.0;
     std::int64_t playingSince_ = 0;
     bool running_ = false;
+    float smoothingBefore_ = 1.0f;
     std::vector<audio::InputSource> sourcesBefore_;
     std::vector<std::uint32_t> mainBefore_;
     std::vector<audio::InputSource> takeSources_; // what the take installed
