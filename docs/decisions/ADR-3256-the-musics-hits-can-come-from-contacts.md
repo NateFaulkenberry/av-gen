@@ -40,4 +40,14 @@ analysed track there is no such pass, as before.
 
 ## Checked
 
-CHECKED
+`tests/integration/test_contact_feeds.cpp`, seven cases, each seen failing with the part it guards switched off: the feed itself, the feed in a
+jump's replay, the order, the frame drawn again, what a jump's envelopes and states are told, the half hit, the song's own hits kept out, the feeds that
+refuse a contact, and a name that no rule sends.
+Played and jumped values are compared at every frame for a quarter of a second after four jumps.
+
+Not tried: a show on a stage, and a live window on its own clock.
+
+## Limits
+
+- A state changes when its signal comes after having been away. Two steps on neighbouring frames are one to it. An envelope and a random source hear both.
+- Frames on which only the drivers are worked out, as a particle system's warm-up does, see no contact signals.
