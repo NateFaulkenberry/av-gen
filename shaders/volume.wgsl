@@ -1196,6 +1196,7 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
         }
         let segmentStep = schedule.step[segment];
         let t = schedule.start[segment] + (f32(inSegment) + jitter) * segmentStep;
+        let cellStart = schedule.start[segment] + f32(inSegment) * segmentStep; // ADR-3366
         inSegment = inSegment + 1;
         let p = origin + direction * t;
         // ADR-371/562: every placed medium is part of ONE medium as far as the march is
@@ -1218,7 +1219,40 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
         var mediumScatter = vec3<f32>(0.0); // ADR-3176: per channel, so a placed volume can scatter in its own colour
         var mediumEmission = vec3<f32>(0.0);
         var cometLit = 0.0;
+        var cellDensity = 0.0; // ADR-3366: the density read finer than the step, and where on the ray it is
+        var cellMoment = 0.0;
         for (var s = 0u; s < mediumCount; s = s + 1u) {
+            // ADR-3366: a fog this step is too long to resolve is read over the whole of the step
+            // that lies inside its bound, not at the one jittered point.
+            if (mediumKind(s) == kMediumKindFog && slotMax[s] > slotMin[s]) {
+                let f = mediumFogUniforms(s);
+                if (fogCellSamples(f, direction * segmentStep) > 1u) {
+                    let from = max(cellStart, slotMin[s]);
+                    let to = min(cellStart + segmentStep, slotMax[s]);
+                    if (to <= from) {
+                        continue;
+                    }
+                    let span = direction * (to - from);
+                    let cell = fogCellAt(f, origin + direction * from, span, fogCellSamples(f, span), jitter,
+                                         vol.noiseParams.w, direction * segmentStep);
+                    if (cell.shape <= 0.0) {
+                        continue;
+                    }
+                    let shape = cell.shape * ((to - from) / segmentStep);
+                    let at = from + cell.at * (to - from);
+                    let d = shape * mediumDensityCoeff(s);
+                    mediumDensity = mediumDensity + d;
+                    mediumScatter = mediumScatter + (d * mediumScatterWeight(s)) * mediumAlbedo(s);
+                    // The emission is a colour keyed on the density times the density, so the key is
+                    // the density where the fog is and the amount is the step's own mean.
+                    mediumEmission = mediumEmission + mediumEmissionAt(s, origin + direction * at, cell.colour,
+                                                                      vol.noiseParams.w) * (shape / cell.colour);
+                    cometLit = cometLit + shape * mediumCometResponse(s);
+                    cellDensity = cellDensity + d;
+                    cellMoment = cellMoment + d * at;
+                    continue;
+                }
+            }
             if (t < slotMin[s] || t > slotMax[s]) {
                 continue;
             }
@@ -1320,8 +1354,16 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
         }
         // The particle glow arrives as light to scatter, not as fog emission, so denser dust
         // catches more of it - which is what reads as "the sparks are lighting the dust".
-        let local = localInScatterAt(p, screenUv, max(t * depthAlongRay, 1e-3), direction, anisotropy);
-        let source = scattering * (inScatterAt(p, direction, anisotropy, lightMask) + particleGlowAt(p) + local) + emission;
+        // ADR-3366: and the light is taken where the density is, so a step crossing a thin fog beside a
+        // lamp is lit at the fog rather than at a point that moves metres every frame.
+        var litT = t;
+        var lit = p;
+        if (cellDensity > 0.0) {
+            litT = mix(t, cellMoment / cellDensity, cellDensity / density);
+            lit = origin + direction * litT;
+        }
+        let local = localInScatterAt(lit, screenUv, max(litT * depthAlongRay, 1e-3), direction, anisotropy);
+        let source = scattering * (inScatterAt(lit, direction, anisotropy, lightMask) + particleGlowAt(lit) + local) + emission;
         scattered = scattered + transmittance * source * segmentStep;
         transmittance = transmittance * exp(-extinction * segmentStep);
         if (transmittance < 0.002) {

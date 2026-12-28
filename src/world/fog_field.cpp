@@ -15,6 +15,7 @@
 #include "world/atmospherics.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace avgen::world {
@@ -311,6 +312,14 @@ float fogShapeAt(const MediumSlot& m, const glm::vec3& p, float t, const glm::ve
 }
 
 float fogShapeFrom(const MediumSlot& m, const glm::vec3& q, const glm::vec3& rel, float t) {
+    const float base = fogShapeBase(m, rel);
+    if (base <= 0.0f) {
+        return 0.0f;
+    }
+    return fogDensityRemap(m, std::max(base * fogMacroDetail(m, q, t), 0.0f));
+}
+
+float fogShapeBase(const MediumSlot& m, const glm::vec3& rel) {
     const float rr = fogPrimitiveDistance(m, rel);
     if (rr > 1.35f) {
         return 0.0f;
@@ -325,7 +334,77 @@ float fogShapeFrom(const MediumSlot& m, const glm::vec3& q, const glm::vec3& rel
         const float influence = std::clamp(m.lane[12].z, 0.0f, 1.0f);
         profile = 1.0f + (profile - 1.0f) * influence;
     }
-    return fogDensityRemap(m, std::max(rim * profile * fogMacroDetail(m, q, t), 0.0f));
+    return rim * profile;
+}
+
+// ---- ADR-3366: the shape read finer than the march's step, transliterated from `shaders/fog.wgsl` --
+
+std::uint32_t fogCellSamples(const MediumSlot& m, const glm::vec3& span) {
+    const float c = m.lane[13].z;
+    const float s = m.lane[13].w;
+    const glm::vec3 v = glm::vec3(span.x * c + span.z * s, span.y, -span.x * s + span.z * c) / fogSemiAxes(m);
+    const float contrast = std::max(m.lane[6].x, 1.0f);
+    const float rate = std::max(3.0f * std::sqrt(contrast), std::max(m.lane[14].z, 0.01f) * contrast);
+    const float soft = std::clamp(m.lane[14].x, 0.02f, 1.0f);
+    const float vertical = std::abs(span.y) / std::max(m.lane[13].x, 1e-3f) * rate;
+    const float features = fogShapeKindOf(m) == FogShape::Bank
+                               ? glm::length(glm::vec2(v.x, v.z)) / soft + vertical
+                               : glm::length(v) / soft + vertical * std::clamp(m.lane[12].z, 0.0f, 1.0f);
+    return static_cast<std::uint32_t>(
+        std::clamp(std::ceil(features / kFogCellFeature), 1.0f, static_cast<float>(kFogCellMax)));
+}
+
+FogCell fogCellAt(const MediumSlot& m, const glm::vec3& p0, const glm::vec3& span, std::uint32_t n, float jitter,
+                  float t, const glm::vec3& step) {
+    FogCell out;
+    if (m.lane[0].w <= 0.0f) {
+        return out;
+    }
+    const std::uint32_t count = std::clamp(n, 1u, kFogCellMax);
+    const glm::vec3 centre(m.lane[0]);
+    const float swell = fogSwell(m, t);
+    const auto along = [&](std::uint32_t k) {
+        return (static_cast<float>(k) + jitter) / static_cast<float>(count);
+    };
+    std::array<float, kFogCellMax> base{};
+    float mass = 0.0f;
+    float moment = 0.0f;
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const float u = along(k);
+        base[k] = fogShapeBase(m, fogSwellOffset(m, p0 + span * u - centre, swell));
+        mass += base[k];
+        moment += base[k] * u;
+    }
+    const float turbulence = std::clamp(m.lane[7].y, 0.0f, 1.0f);
+    if (mass > 1e-6f) {
+        out.at = moment / mass;
+    } else if (turbulence <= 0.0f) {
+        return out;
+    }
+    glm::vec3 q = p0 + span * out.at;
+    if (turbulence > 0.0f) {
+        const glm::vec3 d = fogTurbulence(m, q, t, step);
+        if (d != glm::vec3(0.0f)) {
+            q += d;
+            for (std::uint32_t k = 0; k < count; ++k) {
+                base[k] = fogShapeBase(m, fogSwellOffset(m, p0 + d + span * along(k) - centre, swell));
+            }
+        }
+    }
+    const float detail = fogMacroDetail(m, q, t);
+    float sum = 0.0f;
+    float square = 0.0f;
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const float s = fogDensityRemap(m, std::max(base[k] * detail, 0.0f));
+        sum += s;
+        square += s * s;
+    }
+    if (sum <= 1e-6f) {
+        return out;
+    }
+    out.shape = sum / static_cast<float>(count);
+    out.colour = square / sum;
+    return out;
 }
 
 } // namespace avgen::world

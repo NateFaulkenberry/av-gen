@@ -576,6 +576,16 @@ fn fogShapeAt(f: FogUniformsWgsl, p: vec3<f32>, t: f32, step: vec3<f32>) -> f32 
 // swelled) primitive frame is `rel`. Everything from here down is what `fogShapeAt` was before
 // ADR-713.
 fn fogShapeFrom(f: FogUniformsWgsl, q: vec3<f32>, rel: vec3<f32>, t: f32) -> f32 {
+    let base = fogShapeBase(f, rel);
+    if (base <= 0.0) {
+        return 0.0;
+    }
+    return fogDensityRemap(f, max(base * fogMacroDetail(f, q, t), 0.0));
+}
+
+// The analytic part of the field at `rel`: the rim times the vertical profile, before the detail and
+// the response curve. No noise, so `fogCellAt` can take it many times for the price of one detail read.
+fn fogShapeBase(f: FogUniformsWgsl, rel: vec3<f32>) -> f32 {
     let rr = fogPrimitiveDistance(f, rel);
     if (rr > 1.35) {
         return 0.0;
@@ -601,5 +611,96 @@ fn fogShapeFrom(f: FogUniformsWgsl, q: vec3<f32>, rel: vec3<f32>, t: f32) -> f32
     if (fogShapeKind(f) != kFogShapeBank) {
         profile = mix(1.0, profile, clamp(f.f4.z, 0.0, 1.0));
     }
-    return fogDensityRemap(f, max(rim * profile * fogMacroDetail(f, q, t), 0.0));
+    return rim * profile;
+}
+
+// ---- ADR-3366: the shape is read finer than the march's step ------------------------------------
+//
+// A march step can be longer than the fog is thick. A 3 m mist seen from 50 m up is crossed by one
+// or two samples of a six-step march, so whether a pixel shows mist at all was decided by where its
+// jittered sample fell: a new answer every frame. The shape is analytic and cheap, so where a step
+// does not resolve it the march reads it several times inside the step, and reads everything that
+// costs (the flow, the detail, the light) once, at the height the ray really meets the fog.
+//
+// No history and no new randomness: a pure function of the ray, the second and the march's own jitter.
+const kFogCellFeature: f32 = 1.0; // the most of a feature one sample may cross
+const kFogCellMax: u32 = 16u;
+
+// How many samples the shape needs over `span`, a vector along the ray. 1 means the march's own
+// sample resolves it. A feature is the rim's width, or the height over which the profile changes: a
+// third of the thickness below the densest layer, 1 / falloff of it above, both narrowed by contrast.
+fn fogCellSamples(f: FogUniformsWgsl, span: vec3<f32>) -> u32 {
+    let c = f.f1.z;
+    let s = f.f1.w;
+    let semi = fogSemiAxes(f);
+    let v = vec3<f32>(span.x * c + span.z * s, span.y, -span.x * s + span.z * c) / semi;
+    let contrast = max(f.f6.x, 1.0);
+    let rate = max(3.0 * sqrt(contrast), max(f.f2.z, 0.01) * contrast);
+    let soft = clamp(f.f2.x, 0.02, 1.0);
+    var features = 0.0;
+    if (fogShapeKind(f) == kFogShapeBank) {
+        features = length(v.xz) / soft + abs(span.y) / max(f.f1.x, 1e-3) * rate;
+    } else {
+        features = length(v) / soft + abs(span.y) / max(f.f1.x, 1e-3) * rate * clamp(f.f4.z, 0.0, 1.0);
+    }
+    return u32(clamp(ceil(features / kFogCellFeature), 1.0, f32(kFogCellMax)));
+}
+
+struct FogCell {
+    shape: f32,  // the field's mean over the span
+    colour: f32, // the density its colour is keyed on: the mean weighted by density, so thin mist keeps its hue
+    at: f32,     // where in the span the fog is, 0..1: its centre of density
+};
+
+// The fog over `[p0, p0 + span]` in `n` samples offset by `jitter`. `step` is the march's own step,
+// which the flow band-limits itself to exactly as `fogShapeAt` does (ADR-718).
+fn fogCellAt(f: FogUniformsWgsl, p0: vec3<f32>, span: vec3<f32>, n: u32, jitter: f32, t: f32,
+             step: vec3<f32>) -> FogCell {
+    var out = FogCell(0.0, 0.0, 0.5);
+    if (f.f0.w <= 0.0) {
+        return out;
+    }
+    let count = clamp(n, 1u, kFogCellMax);
+    let swell = fogSwell(f, t);
+    var base: array<f32, 16>;
+    var mass = 0.0;
+    var moment = 0.0;
+    for (var k = 0u; k < count; k = k + 1u) {
+        let u = (f32(k) + jitter) / f32(count);
+        let b = fogShapeBase(f, fogSwellOffset(f, p0 + span * u - f.f0.xyz, swell));
+        base[k] = b;
+        mass = mass + b;
+        moment = moment + b * u;
+    }
+    let turbulence = clamp(f.f3.y, 0.0, 1.0);
+    if (mass > 1e-6) {
+        out.at = moment / mass;
+    } else if (turbulence <= 0.0) {
+        return out; // nothing here, and no flow that could bring any in
+    }
+    var q = p0 + span * out.at;
+    if (turbulence > 0.0) {
+        let d = fogTurbulence(f, q, t, step);
+        if (any(d != vec3<f32>(0.0))) {
+            q = q + d;
+            for (var k = 0u; k < count; k = k + 1u) {
+                let u = (f32(k) + jitter) / f32(count);
+                base[k] = fogShapeBase(f, fogSwellOffset(f, p0 + d + span * u - f.f0.xyz, swell));
+            }
+        }
+    }
+    let detail = fogMacroDetail(f, q, t);
+    var sum = 0.0;
+    var square = 0.0;
+    for (var k = 0u; k < count; k = k + 1u) {
+        let s = fogDensityRemap(f, max(base[k] * detail, 0.0));
+        sum = sum + s;
+        square = square + s * s;
+    }
+    if (sum <= 1e-6) {
+        return out;
+    }
+    out.shape = sum / f32(count);
+    out.colour = square / sum;
+    return out;
 }

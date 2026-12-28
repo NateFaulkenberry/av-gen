@@ -751,6 +751,25 @@ inline constexpr float kFogBandZero = 1.0f;
 // The field at the (possibly displaced) point `q` with primitive-frame offset `rel`: the pre-ADR-713
 // body of `fogShapeAt`, which calls it on both of its paths.
 [[nodiscard]] float fogShapeFrom(const MediumSlot& m, const glm::vec3& q, const glm::vec3& rel, float t);
+// The analytic part of that: the rim times the vertical profile, before the detail and the curve.
+[[nodiscard]] float fogShapeBase(const MediumSlot& m, const glm::vec3& rel);
+
+// ADR-3366: the fog's shape read several times inside a march step too long to resolve it, with the
+// flow, the detail and the light read once where the fog is. `fogCellSamples` is how many samples
+// `span` (a vector along the ray) needs; 1 means the march's own sample resolves it and the field is
+// read as it always was. The constants must equal the WGSL ones.
+inline constexpr float kFogCellFeature = 1.0f;
+inline constexpr std::uint32_t kFogCellMax = 16;
+struct FogCell {
+    float shape = 0.0f;  // the field's mean over the span
+    float colour = 0.0f; // the density its colour is keyed on (the mean weighted by density)
+    float at = 0.5f;     // where in the span the fog is, 0..1: its centre of density
+};
+[[nodiscard]] std::uint32_t fogCellSamples(const MediumSlot& m, const glm::vec3& span);
+// The fog over [p0, p0 + span] in `n` samples offset by `jitter`; `step` is the march's own step,
+// for the turbulence's band-limit.
+[[nodiscard]] FogCell fogCellAt(const MediumSlot& m, const glm::vec3& p0, const glm::vec3& span, std::uint32_t n,
+                                float jitter, float t, const glm::vec3& step);
 
 // ADR-714 (§25): height and distance colour. Luminance-preserving by construction: the tint moves
 // hue and saturation and leaves the luminance the density hierarchy set exactly where it was.

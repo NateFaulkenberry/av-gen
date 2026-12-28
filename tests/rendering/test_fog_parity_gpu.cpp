@@ -90,18 +90,23 @@ fn cs_sample(@builtin(global_invocation_id) gid: vec3<u32>) {
     // evaluates on the GPU, and a parity harness that does not read it is a pair with a gap --
     // which was found by breaking the shader and watching this test pass.
     let step = args.step.xyz;
-    results[i * 5u] = vec4<f32>(fogShapeAt(f, p, t, step), fogPrimitiveDistance(f, rel),
+    results[i * 7u] = vec4<f32>(fogShapeAt(f, p, t, step), fogPrimitiveDistance(f, rel),
                                 fogVerticalProfile(f, rel.y), fogMacroDetail(f, p, t));
     // ADR-713/714: FOUR vec4s per sample. ADR-575's lesson, applied before rather than after: every
     // term the march evaluates is a quantity this harness reads, or the pair has a gap.
     let camDist = distance(p, args.time.yzw);
-    results[i * 5u + 1u] = vec4<f32>(fogEmissionHeight(f, rel.y), fogSwell(f, t),
+    results[i * 7u + 1u] = vec4<f32>(fogEmissionHeight(f, rel.y), fogSwell(f, t),
                                      fogHeightColourWeight(f, rel.y), fogDistanceColourWeight(f, camDist));
-    results[i * 5u + 2u] = vec4<f32>(fogTurbulence(f, p, t, step), 0.0);
-    results[i * 5u + 3u] = vec4<f32>(fogTintedColour(f, args.base.rgb, rel.y, camDist),
+    results[i * 7u + 2u] = vec4<f32>(fogTurbulence(f, p, t, step), 0.0);
+    results[i * 7u + 3u] = vec4<f32>(fogTintedColour(f, args.base.rgb, rel.y, camDist),
                                      fogStructureFrame(f, p, t).x);
     // ADR-718: FIVE vec4s. The band-limit's two octave weights, as their own quantity.
-    results[i * 5u + 4u] = vec4<f32>(fogTurbulenceBand(f, t, step), 0.0, 0.0);
+    results[i * 7u + 4u] = vec4<f32>(fogTurbulenceBand(f, t, step), 0.0, 0.0);
+    // ADR-3366: SEVEN vec4s. The step read as a cell starting at the sample, with an off-centre jitter.
+    let n = fogCellSamples(f, step);
+    let cell = fogCellAt(f, p, step, n, 0.3, t, step);
+    results[i * 7u + 5u] = vec4<f32>(cell.shape, cell.colour, cell.at, f32(n));
+    results[i * 7u + 6u] = vec4<f32>(fogShapeBase(f, rel), 0.0, 0.0, 0.0);
 }
 )";
 
@@ -121,6 +126,10 @@ struct Gpu {
     glm::vec3 tinted{0.0f};
     // ADR-718
     glm::vec2 band{0.0f};
+    // ADR-3366
+    world::FogCell cell;
+    std::uint32_t cellSamples = 0;
+    float base = 0.0f;
 };
 
 // The camera the distance colour is measured from, and the base colour the tint is applied to.
@@ -201,7 +210,7 @@ public:
         ctx_.queue().WriteBuffer(samples, 0, padded.data(), sdesc.size);
 
         wgpu::BufferDescriptor rdesc{};
-        rdesc.size = padded.size() * sizeof(glm::vec4) * 5; // ADR-713/714/718: five vec4s per sample
+        rdesc.size = padded.size() * sizeof(glm::vec4) * 7; // ADR-713/714/718/3366: seven vec4s per sample
         rdesc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc;
         wgpu::Buffer results = device.CreateBuffer(&rdesc);
 
@@ -231,11 +240,11 @@ public:
         ctx_.queue().Submit(1, &commands);
         auto bytes = gpu::readBuffer(ctx_, results, 0, rdesc.size);
         REQUIRE(bytes.has_value());
-        std::vector<glm::vec4> raw(padded.size() * 5);
+        std::vector<glm::vec4> raw(padded.size() * 7);
         std::memcpy(raw.data(), bytes->data(), rdesc.size);
         std::vector<Gpu> out(padded.size());
         for (std::size_t i = 0; i < padded.size(); ++i) {
-            const glm::vec4* r = &raw[i * 5];
+            const glm::vec4* r = &raw[i * 7];
             Gpu g;
             g.shape = r[0].x;
             g.distance = r[0].y;
@@ -249,6 +258,9 @@ public:
             g.tinted = glm::vec3(r[3]);
             g.structureX = r[3].w;
             g.band = glm::vec2(r[4]);
+            g.cell = world::FogCell{r[5].x, r[5].y, r[5].z};
+            g.cellSamples = static_cast<std::uint32_t>(r[5].w + 0.5f);
+            g.base = r[6].x;
             out[i] = g;
         }
         return out;
@@ -531,5 +543,52 @@ TEST_CASE("the fog shader agrees about the turbulence's band-limit", "[gpu][fog]
         CHECK(silenced > 20);
         CHECK(kept > 20);
         CHECK(displaced > 100);
+    }
+}
+
+TEST_CASE("the fog shader agrees about a step read finer than the march", "[gpu][fog][parity][cell]") {
+    // ADR-3366. How many samples a step needs, and the cell's three answers, on every primitive, with
+    // the flow off and on. The steps go from one the shape resolves to one longer than the fog is thick.
+    auto ctx = makeContext();
+    Harness harness(*ctx);
+    const std::vector<glm::vec3> pts = positions();
+    for (int shape = 0; shape < world::kFogShapeCount; ++shape) {
+        for (const float turbulence : {0.0f, 0.4f}) {
+            INFO("shape index " << shape << " turbulence " << turbulence);
+            world::MediumSlot slot = shippedBank(0.6f, shape, 0.65f);
+            slot.lane[3].x = 0.21f; // swell
+            slot.lane[3].y = 0.37f;
+            slot.lane[7].y = turbulence;
+            slot.lane[7].w = 1.1f;
+            int one = 0;
+            int many = 0;
+            int inside = 0;
+            for (const glm::vec3 step : {glm::vec3(4.0f, -3.0f, 2.0f), glm::vec3(60.0f, -110.0f, 25.0f),
+                                         glm::vec3(-250.0f, -330.0f, 180.0f)}) {
+                const std::uint32_t n = world::fogCellSamples(slot, step);
+                one += n == 1 ? 1 : 0;
+                many += n > 1 ? 1 : 0;
+                const std::vector<Gpu> gpu = harness.run(slot, 7.5f, pts, step);
+                REQUIRE(gpu.size() == pts.size());
+                for (std::size_t i = 0; i < pts.size(); ++i) {
+                    INFO("step=(" << step.x << ", " << step.y << ", " << step.z << ") p=(" << pts[i].x << ", "
+                                  << pts[i].y << ", " << pts[i].z << ")");
+                    const world::FogCell cell = world::fogCellAt(slot, pts[i], step, n, 0.3f, 7.5f, step);
+                    CHECK(gpu[i].cellSamples == n);
+                    CHECK(gpu[i].base ==
+                          Approx(world::fogShapeBase(slot, pts[i] - glm::vec3(slot.lane[0]))).margin(1e-4));
+                    CHECK(gpu[i].cell.shape == Approx(cell.shape).margin(2e-3));
+                    if (cell.shape > 1e-3f) { // the other two are ratios: undefined where there is no fog
+                        CHECK(gpu[i].cell.colour == Approx(cell.colour).margin(5e-3));
+                        CHECK(gpu[i].cell.at == Approx(cell.at).margin(2e-3));
+                        ++inside;
+                    }
+                }
+            }
+            INFO("one " << one << " many " << many << " inside " << inside);
+            CHECK(one > 0);
+            CHECK(many > 0);
+            CHECK(inside > 40);
+        }
     }
 }
