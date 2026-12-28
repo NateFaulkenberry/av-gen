@@ -102,7 +102,7 @@ lands on `main`, dispatch is unavailable and CI starts on push only.
 
 ```
 push ─▶ Build (Release) ─┬─▶ CPU tests (avgen_tests, full)                         GATES
-                         ├─▶ GPU tests (hosted, informational)                      main / nightly / dispatch
+                         ├─▶ GPU tests (hosted, informational)                      nightly / dispatch
                          ├─▶ CPU tests with private assets (Glowmere tier)          nightly / dispatch, once enabled
                          └─▶ Report  (writes the "# AV Gen CI" summary; prunes caches on main)
       GPU tests (self-hosted Apple GPU, authoritative)                              once a runner exists
@@ -137,6 +137,22 @@ they are skipped, and the Jobs table says so.
   - `avgen_render_tests` in one process (one GPU; see `RESOURCE_LOCK` in `tests/CMakeLists.txt`);
   - then the headless smoke test (`avgen --headless --example Hyperspace --frames 1`), the same
     command ctest registers as `gpu.the-binary-renders-a-frame-headless`.
+- **App package** (`package`): `tools/package_app.sh` on a push to `main` or a dispatch, beside the build: `AV Gen.app`, checked (tracked
+  files only, no home paths, system libraries only, macOS 26.0, finds its own files), then an ad-hoc rehearsal of
+  signing and a dry run of publishing. No secret reaches it. It adds no time to the test jobs.
+- **Sign and notarize** (`sign`): a push to `main` only, after the build, the CPU tests and the package passed, in the
+  `release` environment, and the one job with the signing secrets (`tools/ci/sign-app.sh`; `MACOS_APPLICATION_P12`,
+  `MACOS_APPLICATION_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`).
+  With any of them missing it says so and nothing is published: there is no unsigned release.
+- **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It replaces the rolling
+  pre-release `preview` (`tools/ci/publish-preview.sh`): the archive first, `preview.json` last, the last 3 archives
+  kept, and an older commit's late run changes nothing. Then it downloads the build again and checks it
+  (`tools/ci/verify-download.sh`).
+  The `preview` tag follows the build when GitHub allows it. It refuses the Actions token a tag on a commit whose
+  `.github/workflows/` differ from main's newest commit (a later push changed a workflow while this run was going). The
+  run then warns and still publishes; on the very first publish the release is created with its tag on main's newest
+  commit. Only the tag (and the release page's source archive) is behind: `preview.json` and the notes name the commit
+  built. Remedy: the next publish moves the tag, or move it by hand with `git push -f origin <commit>:refs/tags/preview`.
 - **Report:** a Linux job that merges each job's `result.json` into the run summary.
 
 A same-repository pull request doesn't run CI a second time: its branch push already did, and
@@ -206,6 +222,26 @@ report     one row per sanitizer in the run summary; prunes caches on main
   them.
 - **Locally:** `tools/ci/run-suite.sh ubsan --build`, `tsan --build`, `asan:<job> --build`.
 
+## Runner supply
+
+GitHub's standard arm64 Mac runners (`macos-26`, the same as `macos-latest`) are short of capacity: a job can be
+cancelled after 15 minutes with "The job was not acquired by Runner of type hosted", having run no step (GitHub expects
+this to ease over January and February 2027; actions/runner-images#15291, community discussion 211885). Our own limit is
+5 Mac jobs at once, which a push does not reach. The faster `macos-26-xlarge` is paid even for a public repository and
+needs a Team or Enterprise organisation. So each run asks for as few Mac jobs as it can, and
+`.github/workflows/rerun-unacquired.yml` runs a refused one again: after 20 minutes, up to 4 attempts in all, only for
+this repository's own push and scheduled CI runs, and never when a job had started, was cancelled for another reason, or
+a newer run exists.
+
+That workflow **only works once it is on `main`** (GitHub runs a `workflow_run` workflow from the default branch alone).
+Tested before that: its step, run locally against this repository's real runs with `gh run rerun` stubbed (a refused job
+is rerun; a job that had started, a job cancelled without a recorded refusal, and a run a newer one replaced are left
+alone). Not tested: the trigger itself, whether the job's `actions: write` token can read the refusal annotation, and
+whether a rerun made with that token triggers it again for the next attempt. If it cannot read the annotation the job
+fails and reruns nothing.
+
+No self-hosted runner: the repository is public, and a self-hosted runner can be made to run a stranger's code.
+
 ## Generated inputs
 
 Some inputs of `avgen_tests` are generated rather than committed: they are deterministic, bulky, or
@@ -223,13 +259,13 @@ and TSan jobs) first runs the composite action `.github/actions/test-inputs`:
   jobs call the action without `bin:`, so on them the Rift cases SKIP.
 
 - **The test helpers and install rules** (`tools/ci/test-support.sh`): `avgen_tests` bakes in absolute paths to the helper
-  programs it spawns (`avgen_attach_helper`, `avgen_fake_claude`, `avgen_fake_blender_mcp`, `avgen_gpulock_probe`,
-  `avgen_audio_lab_replay`) and reads the generated `cmake_install.cmake` files of its build tree (`AVGEN_BINARY_DIR`).
-  The build job packs them into a tar (`test-support-release`; `test-support-asan` for the ASan build) and the CPU and ASan test
-  jobs unpack it at the repository root, which is where the binary looks (the jobs share one workspace path). Shipping
-  `avgen_tests` alone, as the workflow did until 2026-12-15, left every case that spawns a helper failing at once (ENOENT), each
-  after waiting out its timeout, and `test_install_layout` with no rules to parse: CI was red from 2026-11-26. A new
-  `AVGEN_*="$<TARGET_FILE:...>"` helper needs a line in the script's list; `pack` fails when a listed one was not built.
+  programs it spawns (the attach relay, the stand-ins for Claude, Blender, Houdini and Substance, the GPU-lock probe, the
+  audio-lab replay), reads the fixtures the build generates (`test-fixtures/`) and the generated `cmake_install.cmake`
+  files of its build tree (`AVGEN_BINARY_DIR`). The build job packs them into a tar (`test-support-release`;
+  `test-support-asan` for the ASan build) and the CPU and ASan test jobs unpack it at the repository root, which is where
+  the binary looks (the jobs share one workspace path). A helper is declared only with `avgen_test_helper()` in
+  `tests/CMakeLists.txt`, which writes the list `pack` reads (`test-helpers.txt`); a `[package]` case fails a path baked in
+  any other way. Before that the list was kept by hand: CI was red from 2026-11-26, and again from 2026-12-20.
 
 What is generated, and by what:
 
@@ -361,8 +397,8 @@ locally with the assets present.
 This is the VM's paravirtualized Metal (MTLGPUFamilyMac2 only), not the change under test. So:
 
 - The GPU job is labelled **informational**. It never gates the run.
-- It runs on `main`, nightly and on dispatch, and its results are still uploaded and summarised.
-- A branch push shows it as "not run: branch push" in the Jobs table.
+- It runs nightly and on dispatch, and its results are still uploaded and summarised.
+- A push shows it as "not run" in the Jobs table.
 
 **Every GPU verdict still has to come from a real Mac.** Until the self-hosted runner exists, run
 `tools/ci/run-suite.sh gpu` locally. [gpu-ci-private-assets.md](gpu-ci-private-assets.md) is the
