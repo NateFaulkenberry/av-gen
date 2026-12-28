@@ -53,9 +53,9 @@ void dump(const gpu::Image8& img, const std::string& stem) {
     }
 }
 
-enum class Kind { Static, Masked, Skinned, Procedural, ProceduralCulled, MeshedSdf };
-constexpr Kind kKinds[] = {Kind::Static,     Kind::Masked,           Kind::Skinned,
-                           Kind::Procedural, Kind::ProceduralCulled, Kind::MeshedSdf};
+enum class Kind { Static, Masked, Skinned, Procedural, ProceduralCulled, ProceduralBent, MeshedSdf };
+constexpr Kind kKinds[] = {Kind::Static,     Kind::Masked,           Kind::Skinned,        Kind::Procedural,
+                           Kind::ProceduralCulled, Kind::ProceduralBent, Kind::MeshedSdf};
 const char* nameOf(Kind k) {
     switch (k) {
     case Kind::Static: return "static";
@@ -63,10 +63,13 @@ const char* nameOf(Kind k) {
     case Kind::Skinned: return "skinned";
     case Kind::Procedural: return "procedural";
     case Kind::ProceduralCulled: return "procedural-culled";
+    case Kind::ProceduralBent: return "procedural-bent";
     case Kind::MeshedSdf: return "meshed-sdf";
     }
     return "";
 }
+
+bool isProcedural(Kind k) { return k == Kind::Procedural || k == Kind::ProceduralCulled || k == Kind::ProceduralBent; }
 
 // A 2 x 2 card in the XY plane, its front to +z (the camera) or away from it.
 scene::MeshData card(bool facing) {
@@ -115,7 +118,7 @@ void addCard(scene::Scene& s, Kind kind, bool facing, bool mirrored) {
     red.baseColor = {0.8f, 0.05f, 0.05f};
     red.roughness = 0.9f;
     const glm::vec3 scale{mirrored ? -1.0f : 1.0f, 1.0f, 1.0f};
-    if (kind == Kind::Procedural || kind == Kind::ProceduralCulled) {
+    if (isProcedural(kind)) {
         scene::ProceduralGeometry g;
         g.name = "card";
         g.source.kind = scene::PrimitiveKind::Mesh;
@@ -125,6 +128,13 @@ void addCard(scene::Scene& s, Kind kind, bool facing, bool mirrored) {
         g.meshHash = facing ? 0xCA4Du : 0xCA4Eu;
         g.lod.cull = kind == Kind::ProceduralCulled;
         g.material = red;
+        if (kind == Kind::ProceduralBent) {
+            scene::Deformer d;
+            d.kind = scene::DeformerKind::Twist;
+            d.space = scene::DeformSpace::Local;
+            d.amount = 0.05f;
+            g.deformers.push_back(d);
+        }
         s.procedurals.push_back(std::move(g));
         return;
     }
@@ -181,6 +191,14 @@ gpu::Image8 draw(rendering::SceneRenderer& renderer, const scene::Scene& s) {
     return std::move(*img);
 }
 
+std::uint32_t pickOf(Kind kind, const scene::Scene& s) {
+    if (isProcedural(kind)) {
+        return scene::packPickId(scene::PickSpace::Procedural, 0);
+    }
+    return kind == Kind::MeshedSdf ? scene::packPickId(scene::PickSpace::Sdf, 0)
+                                   : scene::packPickId(scene::PickSpace::Entity, static_cast<std::uint32_t>(s.entities.size() - 1));
+}
+
 char seenAt(const gpu::Image8& img, std::uint32_t x, std::uint32_t y) {
     const auto* p = img.pixel(x, y);
     if (p[0] > 60 && p[0] > 2 * p[1]) {
@@ -214,9 +232,43 @@ TEST_CASE("A wall whose front faces away hides nothing behind it, with the depth
                     dump(img, std::string("faces-") + nameOf(kind) + (facing ? "-front" : "-back") +
                                   (mirrored ? "-mirrored" : "") + (prepass ? "-prepass" : ""));
                     CHECK(seenAt(img, kSize / 2, kSize / 2) == (facing ? 'R' : 'G'));
+                    // What a click there picks is what is seen there.
+                    const auto ids = gpu::readTextureR32Uint(*ctx, renderer.identifierTexture(), kSize, kSize);
+                    REQUIRE(ids.has_value());
+                    const std::uint32_t picked = (*ids)[std::size_t{kSize} * (kSize / 2) + kSize / 2] & 0xffffu;
+                    CHECK(picked == (facing ? pickOf(kind, s) : scene::packPickId(scene::PickSpace::Entity, 0)));
                     CHECK(renderer.stats().procedural.objects ==
-                          (kind == Kind::Procedural || kind == Kind::ProceduralCulled ? 1u : 0u));
+                          (isProcedural(kind) ? 1u : 0u));
                 }
+            }
+        }
+    }
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("A double-sided card is seen from both sides, and a cut-out one only where it is not cut",
+          "[gpu][prepass-faces]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    renderer.setQuality(rendering::QualityTier::Offline);
+    for (const Kind kind : kKinds) {
+        for (const bool facing : {false, true}) {
+            INFO(nameOf(kind) << ", front to the camera " << facing);
+            scene::Scene s = stage();
+            addCard(s, kind, facing, false);
+            s.environment.ambientOcclusion = true;
+            scene::Material& m = isProcedural(kind)       ? s.procedurals.back().material
+                                 : kind == Kind::MeshedSdf ? s.sdfs.back().material
+                                                           : s.entities.back().material;
+            m.doubleSided = true;
+            // Double-sided or not is the whole answer: the light is behind the camera, so either side is lit.
+            CHECK(seenAt(draw(renderer, s), kSize / 2, kSize / 2) == 'R');
+            if (kind == Kind::Masked) {
+                m.opacity = 0.2f;
+                m.alphaCutoff = 0.5f;
+                CHECK(seenAt(draw(renderer, s), kSize / 2, kSize / 2) == 'G');
             }
         }
     }
