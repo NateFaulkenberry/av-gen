@@ -306,13 +306,16 @@ TEST_CASE("ordinary playing names what only answers when hit hard or held", "[re
     CHECK(keys.at("onlyHeld") == json::array({64}));
     CHECK(keys.at("nothing") == json::array());
     CHECK(report.at("ordinary").at("chords").at("tried").get<int>() >= 1);
-    // A key mapping does not hear the sustain pedal, and a long release is not the pedal either.
-    CHECK(report.at("ordinary").at("pedal").at("listens") == false);
+    // A key mapping hears the sustain pedal: the pedal holds its gate.
+    CHECK(report.at("ordinary").at("pedal").at("listens") == true);
 }
 
 TEST_CASE("ordinary playing says when something hears the sustain pedal", "[rehearsal]") {
     Rig rig;
-    rig.keys({"a"}, 60);
+    // A toggle: a key the pedal does not hold. Its long release is not the pedal either.
+    rig.ok("signal.create_source",
+           {{"kind", "macro"}, {"name", "k"}, {"settings", {{"knobs", json::array({{{"name", "a"}, {"default", 0.0}}})}}}});
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 60}, {"parameter", "macros/a"}, {"toggle", true}});
     rig.route("macro.a", kFocal, {{"decayMs", 2000.0}});
     json report = rig.rehearse({{"phrase", "ordinary"}});
     INFO(report.dump(2));
