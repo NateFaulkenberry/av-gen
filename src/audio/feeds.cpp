@@ -64,7 +64,7 @@ std::string feedValue(const std::string& key) {
     if (key.empty()) {
         return "audio";
     }
-    return feedRole(key) ? key : "stem." + key;
+    return feedRole(key) || feedIsContact(key) ? key : "stem." + key;
 }
 
 std::optional<SourceRole> feedRole(std::string_view key) {
@@ -72,6 +72,10 @@ std::optional<SourceRole> feedRole(std::string_view key) {
         return std::nullopt;
     }
     return sourceRoleFromName(key.substr(5));
+}
+
+bool feedIsContact(std::string_view key) {
+    return key.starts_with("contact.") && key.size() > 8;
 }
 
 std::string roleFeedKey(SourceRole role) {
@@ -88,7 +92,11 @@ Result<std::string> feedKey(std::string_view value) {
     if (feedRole(value)) {
         return std::string(value); // ADR-1630
     }
-    return fail("'{}' is neither \"audio\" (the mix), \"stem.<key>\" nor \"role.<drums|bass|synth|vocal|other>\"",
+    if (feedIsContact(value)) {
+        return std::string(value); // ADR-3256
+    }
+    return fail("'{}' is neither \"audio\" (the mix), \"stem.<key>\", \"role.<drums|bass|synth|vocal|other>\" nor, for hits, "
+                "\"contact.<name>\"",
                 value);
 }
 
@@ -104,6 +112,11 @@ Result<Feeds> Feeds::fromJson(const nlohmann::json& j) {
         auto key = feedKey(value.get<std::string>());
         if (!key) {
             return fail("feeds.{}: {}", name, key.error().message);
+        }
+        if (feedIsContact(*key) && name != "hits" && std::find(kFeedHitNames.begin(), kFeedHitNames.end(), name) == kFeedHitNames.end()) {
+            return fail("feeds.{}: contacts can feed hits, low and onset only: '{}' says when something touches, and has no tempo, "
+                        "loudness or spectrum",
+                        name, *key);
         }
         if (name == "beat") {
             f.beat = std::move(*key);

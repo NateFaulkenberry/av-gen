@@ -307,7 +307,7 @@ Output schema: `{"additionalProperties":true,"properties":{"contrasts":{"descrip
 
 MCP name `audio_set_feeds`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
 
-Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, historyOnsets. A value is "audio" or "" (the mix), a stem key (or stem.<key>), or role.<role>. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid names. One undoable step. Refused in a live show: it rebuilds the beat grid.
+Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, historyOnsets. A value is "audio" or "" (the mix), a stem key (or stem.<key>), or role.<role>. hits, low and onset also take contact.<name>, a signal that a contact rule of the scene sends (contact.set_rule): then steps, landings or touches drive all that follows the music's hits, and the sound does not. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid names. One undoable step. Refused in a live show: it rebuilds the beat grid.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -315,10 +315,10 @@ Choose which source drives each feed: beat (the beat clock), hits, low, onset, l
 | `history` | string |  |  | Source for history: audio or "" (the mix), a stem key, or role.<role> |
 | `historyOnsets` | string |  |  | Source for historyOnsets: audio or "" (the mix), a stem key, or role.<role> |
 | `historySpectrum` | string |  |  | Source for historySpectrum: audio or "" (the mix), a stem key, or role.<role> |
-| `hits` | string |  |  | Source for hits: audio or "" (the mix), a stem key, or role.<role> |
+| `hits` | string |  |  | Source for hits: audio or "" (the mix), a stem key, role.<role>, or contact.<name> |
 | `levels` | string |  |  | Source for levels: audio or "" (the mix), a stem key, or role.<role> |
-| `low` | string |  |  | Source for low: audio or "" (the mix), a stem key, or role.<role> |
-| `onset` | string |  |  | Source for onset: audio or "" (the mix), a stem key, or role.<role> |
+| `low` | string |  |  | Source for low: audio or "" (the mix), a stem key, role.<role>, or contact.<name> |
+| `onset` | string |  |  | Source for onset: audio or "" (the mix), a stem key, role.<role>, or contact.<name> |
 
 Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"The feeds block now"},"changed":{"description":"The feeds whose value changed","items":{"description":"A feed name","type":"string"},"type":"array"},"notes":{"description":"Worth knowing, e.g. a role no stem has","items":{"description":"A note","type":"string"},"type":"array"},"previous":{"description":"The feeds block before; {} means the mix feeds everything"}},"required":["previous","applied","changed"],"type":"object"}`
 
@@ -557,7 +557,7 @@ One question about one thing. With part and at: was this foot on the ground then
 | `start` | number |  | >= 0.0 | Seconds; the start of the piece when omitted |
 | `target` | string |  |  | A node or entity: did it touch this, and if not, how near did it come |
 
-Output schema: `{"additionalProperties":true,"properties":{"answer":{"description":"yes, no, touched, not touched or not attempted","type":"string"},"carry":{"description":"For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the ground, gap in metres (under zero: into it), on}}"},"detail":{"description":"The answer in a sentence","type":"string"},"exact":{"description":"The same contacts a render of the piece has","type":"boolean"},"gap":{"description":"Metres from the ground at its nearest","type":"number"},"job":{"description":"The job reading the piece, while scanning","type":"string"},"lastContact":{"description":"The part's contact before"},"live":{"description":"How a live show can differ, when characters find their own way","type":"string"},"nearest":{"description":"{at, gap, point}: the closest it came to the target"},"nextContact":{"description":"And after"},"range":{"description":"[start, end] in seconds"},"reason":{"description":"Why not","type":"string"},"state":{"description":"'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood","type":"string"},"suggest":{"description":"What would change it","type":"string"},"tolerance":{"description":"Metres within which a foot counts as on the ground","type":"number"}},"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"answer":{"description":"yes, no, touched, not touched or not attempted","type":"string"},"carry":{"description":"For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the ground, gap in metres (under zero: into it), on}, release, when it was to fall or be thrown: {flies, why, passes: the second it is where it was thrown to, when that is in the air, lands: {at, place, on}, missed: metres from there, taken: by a hand, rests: {at, place}}}"},"detail":{"description":"The answer in a sentence","type":"string"},"exact":{"description":"The same contacts a render of the piece has","type":"boolean"},"gap":{"description":"Metres from the ground at its nearest","type":"number"},"job":{"description":"The job reading the piece, while scanning","type":"string"},"lastContact":{"description":"The part's contact before"},"live":{"description":"How a live show can differ, when characters find their own way","type":"string"},"nearest":{"description":"{at, gap, point}: the closest it came to the target"},"nextContact":{"description":"And after"},"range":{"description":"[start, end] in seconds"},"reason":{"description":"Why not","type":"string"},"state":{"description":"'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood","type":"string"},"suggest":{"description":"What would change it","type":"string"},"tolerance":{"description":"Metres within which a foot counts as on the ground","type":"number"}},"type":"object"}`
 
 ### `contact.responses`: What answered the contacts
 
@@ -579,7 +579,7 @@ Output schema: `{"additionalProperties":true,"properties":{"contacts":{"descript
 
 MCP name `contact_set_rule`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
 
-Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.
+Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does (and, through audio.set_feeds, all that follows the music's hits), and a pulse moves a parameter for a moment. A path-traced picture shows no glows, bursts, ripples or marks. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

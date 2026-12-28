@@ -2887,7 +2887,7 @@
                     },
                     "glow": {
                       "additionalProperties": true,
-                      "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock.",
+                      "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock. It does not light the things near it.",
                       "properties": {
                         "color": {
                           "description": "Its colour, red green blue, 0 to 1",

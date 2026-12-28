@@ -14,6 +14,7 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
   and where it is left from the hand at `to`. So play, seek, scrub, a loop and a render from part-way have the thing in one place, and a jump past the end needs nothing played.
 - **A seek has a keyed thing at the key's own value**, as a play does. It used to add the key's distance from the authored value to that value, a rounding away, and the two records of
   contacts then differed in their last bits. The value is held to the parameter's limits, as setting it does (`params/limited.hpp`): a size keyed to 0 is a thousandth in both.
+  A thing of that size, or that hangs from one, is not there for the contacts: it touches nothing, nothing touches it, and no hand takes it.
 - **Nothing is written to a parameter.** The one function that says where a node is answers with the carried place; saves, undo steps and presets hold the authored one. What edits a
   place (the gizmo, a move, grouping) starts from the authored place as well.
 - **It needs the touch.** The gap is measured as ADR-3250 does, at the planned second. A hand that stopped short takes nothing.
@@ -46,7 +47,6 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
 - Contacts on ground that floats by itself (a cloud formation's `bob`) are wrong, played or after a jump: a jump works the float out at the second it starts from, and contacts take
   such ground to be where it was when they were set up. Older than carrying. A box keyed along a deck, both with the same `bob` (1 m, 7 s), has five contacts in a play to 8.3 s and
   four after a jump there; without `bob` it has the same two.
-- Whether a thing keyed to no size should touch anything is open. It does, as the speck it is drawn as.
 - An edit during a show is looked for when the show is over (ADR-3251), so a carry edited then is worked out again only afterwards.
 
 ## Cost

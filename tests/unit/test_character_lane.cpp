@@ -397,6 +397,31 @@ TEST_CASE("a thing that is carried is one contact, from the first touch to the l
     NO(actor("fetch", {{"carry", "box"}}), "`carry` is not a list");
     NO(actor("fetch", {{"carry", {3}}}), "`carry` is not a list");
 
+    // Dropped or thrown (ADR-3255), it needs no second touch, and is let go at the second that is said.
+    const json near{{"things", {{"here", "box"}, {"there", "shelf"}}}, {"carry", {"box"}}};
+    const auto letGo = [&](const json& how) {
+        json more = near;
+        more["release"] = how;
+        return actor("fetch", more);
+    };
+    const auto dropped = letGo({{"box", {{"at", 1.2}}}});
+    OK(dropped);
+    REQUIRE(contacts(dropped).size() == 2); // the shelf's too
+    const json gone = contacts(dropped)[0].contains("carry") ? contacts(dropped)[0] : contacts(dropped)[1];
+    CHECK(gone.at("from") == 0.2);
+    CHECK(gone.at("to") == 1.2);
+    CHECK(gone.at("release") == "fall");
+    const auto thrown = letGo({{"box", {{"at", 1.2}, {"to", {2.0, 0.0, 1.0}}, {"height", 0.6}, {"spin", 1.0}}}});
+    OK(thrown);
+    const json away = contacts(thrown)[0].contains("carry") ? contacts(thrown)[0] : contacts(thrown)[1];
+    CHECK(away.at("release").at("to") == json({2.0, 0.0, 1.0}));
+    CHECK_FALSE(away.at("release").contains("at"));
+    NO(letGo({{"box", "fall"}}), "needs `at`");
+    NO(letGo({{"box", {{"at", 0.1}}}}), "needs `at`");
+    NO(letGo({{"lamp", {{"at", 1.2}}}}), "`carry` does not");
+    NO(letGo({{"box", {{"at", 1.2}, {"force", 3}}}}), "a release has no 'force'");
+    NO(letGo("fall"), "`release` is not");
+
     // In the scene it goes with the hand and comes back with it.
     OK(d.call("performance.publish", {{"character", "body"}, {"name", "fetch"}}));
     app::Engine engine{app::EngineMode::Offline};

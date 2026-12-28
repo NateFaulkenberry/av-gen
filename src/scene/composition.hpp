@@ -50,6 +50,7 @@
 #include "scene/pose_layers.hpp"
 #include "scene/root_motion.hpp"
 #include "contact/crowd_tally.hpp"
+#include "contact/flight.hpp"
 #include "contact/recorder.hpp"
 #include "contact/marks.hpp"
 #include "contact/rules.hpp"
@@ -1094,6 +1095,7 @@ public:
     // While held, a thing that is moved is not looked for where it now is: that costs a frame. It is once it is let go (ADR-3251).
     void holdContacts(bool on);
     [[nodiscard]] std::uint64_t contactSetUps() const { return contactSetUps_; } // how often what could be touched was looked over
+    [[nodiscard]] std::uint64_t flightsWorkedOut() const { return flightsWorkedOut_; } // ADR-3255
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
     // ---- ADR-3254: things a hand carries ----
@@ -1113,6 +1115,23 @@ public:
         std::optional<float> below;     // metres from its lowest point down to the ground where it was let go; under zero: in it
         std::string ground;             // what that is
         enum class Down : std::uint8_t { NotAsked, Rests, InTheAir, InTheGround } down = Down::NotAsked;
+        // ADR-3255: it was to fall or to be thrown.
+        struct Flight {
+            bool asked = false;
+            bool flies = false;
+            bool taken = false;        // a hand takes it before it lies still
+            std::string why;           // it does not, and stays where the hand left it
+            bool lands = false;        // and meets something
+            double landsAt = 0.0;      // the second, and where
+            glm::vec3 landsOn{0.0f};
+            std::string ground;        // what it meets first
+            double rests = 0.0;        // the second from which it lies still
+            glm::vec3 place{0.0f};     // where its middle is then
+            std::optional<double> passesAt; // of a throw to a place in the air: the second its middle is there
+            std::optional<float> missed; // of a throw: metres from the place it was aimed at
+            std::vector<std::pair<double, std::string>> later; // notes by when they come true: a hand may take it before
+            [[nodiscard]] bool operator==(const Flight&) const = default;
+        } flight;
         [[nodiscard]] bool operator==(const CarryReport&) const = default;
     };
     [[nodiscard]] const std::vector<CarryReport>& carryReports() const { return carryReports_; }
@@ -2716,7 +2735,8 @@ private:
         double to = 0.0;
         Place grip; // the thing in the hand's own space
         Place left; // the thing in the scene, from `to` on
-        [[nodiscard]] bool operator==(const Carry&) const = default;
+        std::shared_ptr<const contact::Flight> flight; // or its way from there (ADR-3255), in the world as contacts see it
+        [[nodiscard]] bool operator==(const Carry& o) const;
     };
     struct Reached { // what was measured of a plan that carries, for its record
         std::string who;
@@ -2740,7 +2760,19 @@ private:
     [[nodiscard]] const Carry* carryOf(const std::string& thing, double seconds) const;
     [[nodiscard]] static Transform putAt(Transform own, const Place& world, const Transform& parent);
     [[nodiscard]] bool carryTracksEdited() const;
-    void resolveCarries(const world::HistoryAutomation* automation);
+    void resolveCarries(const world::HistoryAutomation* automation, const contact::SolidMeshes& solids, std::span<const contact::Body> bodies);
+    // ADR-3255: how `carry` goes on once it is let go. All of it is worked out here, when the contacts are set up.
+    void letGo(Carry& carry, CarryReport& report, const world::HistoryAutomation& automation, const contact::SolidMeshes& solids, std::span<const contact::Body> bodies);
+    [[nodiscard]] Place leftAt(const Carry& carry, double seconds) const; // from `carry.to` on
+    struct WorkedOut {
+        std::shared_ptr<const contact::Flight> flight;
+        std::optional<double> passes; // where nothing stops it, when it is where it was thrown to
+        glm::vec2 lo{0.0f}, hi{0.0f}; // the piece of the ground over which anything was asked
+        std::uint64_t stood = 0;      // and what stood there
+    };
+    std::map<std::uint64_t, WorkedOut> flights_; // by all they were worked out from
+    std::map<std::uint64_t, WorkedOut> flightsBefore_;
+    std::uint64_t flightsWorkedOut_ = 0;
     void measurePutDowns(const world::HistoryAutomation* automation);
     void placeCarried(double seconds);
     [[nodiscard]] contact::Surface surfaceOf(const contact::Plan& plan, const glm::vec3& from, double now,

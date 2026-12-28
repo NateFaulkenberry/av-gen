@@ -135,6 +135,77 @@ std::size_t SolidMeshes::indexed() const {
         std::count_if(meshes_.begin(), meshes_.end(), [](const Mesh& m) { return m.bvh != nullptr; }));
 }
 
+const scene::route::TriBvh& SolidMeshes::treeOf(const Mesh& m) {
+    if (m.bvh == nullptr) {
+        const std::shared_ptr<const scene::MeshData> data = m.load();
+        std::vector<glm::vec3> positions;
+        std::vector<std::uint32_t> indices;
+        if (data != nullptr) {
+            positions.reserve(data->vertices.size());
+            for (const scene::Vertex& v : data->vertices) {
+                positions.push_back(v.position);
+            }
+            indices = data->indices;
+        }
+        m.bvh = std::make_unique<scene::route::TriBvh>(positions, indices);
+    }
+    return *m.bvh;
+}
+
+bool SolidMeshes::anyWater() const {
+    return std::any_of(pieces_.begin(), pieces_.end(), [](const Placed& p) { return p.piece.water; });
+}
+
+bool SolidMeshes::clearOf(const glm::vec3& at, float radius) const {
+    bool clear = true;
+    grid_.visit({at.x - radius, at.z - radius}, {at.x + radius, at.z + radius}, [&](std::uint32_t i) {
+        const Placed& p = pieces_[i];
+        if (!clear || p.piece.water || p.bottom > at.y + radius || p.top < at.y - radius) {
+            return;
+        }
+        // As far in the model's own space as it can be, whichever way that is.
+        const glm::mat3 m(p.toLocal);
+        const float scale = std::sqrt(glm::dot(m[0], m[0]) + glm::dot(m[1], m[1]) + glm::dot(m[2], m[2]));
+        clear = !treeOf(meshes_[p.mesh]).nearest(glm::vec3(p.toLocal * glm::vec4(at, 1.0f)), radius * scale, scene::route::TriFilter::All).found;
+    });
+    return clear;
+}
+
+GroundHit SolidMeshes::along(const glm::vec3& from, const glm::vec3& to, bool water) const {
+    GroundHit best;
+    const glm::vec3 aside(2.7e-5f, 1.9e-5f, 3.9e-5f); // as in `below`
+    const glm::vec3 way = to - from;
+    float nearest = 1.0f;
+    const glm::vec3 lo = glm::min(from, to);
+    const glm::vec3 hi = glm::max(from, to);
+    grid_.visit({lo.x, lo.z}, {hi.x, hi.z}, [&](std::uint32_t i) {
+        const Placed& p = pieces_[i];
+        if (p.piece.water != water || p.bottom > hi.y || p.top < lo.y) {
+            return;
+        }
+        const scene::route::TriBvh& tree = treeOf(meshes_[p.mesh]);
+        const glm::vec3 origin(p.toLocal * glm::vec4(from + aside, 1.0f));
+        const glm::vec3 dir(p.toLocal * glm::vec4(way, 0.0f));
+        const float scale = glm::length(dir);
+        if (scale < 1e-9f) {
+            return;
+        }
+        const scene::route::TriBvh::Hit hit = tree.ray(origin, dir / scale, nearest * scale, scene::route::TriFilter::All);
+        if (!hit.found || hit.t / scale > nearest) {
+            return;
+        }
+        nearest = hit.t / scale;
+        best.found = true;
+        best.point = from + nearest * way;
+        best.piece = i;
+        const glm::vec3 n = glm::transpose(glm::mat3(p.toLocal)) * tree.normal(hit.triangle);
+        const float len = glm::length(n);
+        best.normal = len > 1e-12f ? n / len : glm::vec3(0.0f, 1.0f, 0.0f);
+        best.normal = glm::dot(best.normal, way) > 0.0f ? -best.normal : best.normal;
+    });
+    return best;
+}
+
 GroundHit SolidMeshes::below(const glm::vec3& straight, float reach) const {
     GroundHit best;
     // A few hundredths of a millimetre aside: models are full of edges at round numbers, and a ray exactly along one
@@ -146,26 +217,13 @@ GroundHit SolidMeshes::below(const glm::vec3& straight, float reach) const {
         if (p.bottom > from.y || p.top < from.y - nearest) {
             return;
         }
-        const Mesh& m = meshes_[p.mesh];
-        if (m.bvh == nullptr) {
-            const std::shared_ptr<const scene::MeshData> data = m.load();
-            std::vector<glm::vec3> positions;
-            std::vector<std::uint32_t> indices;
-            if (data != nullptr) {
-                positions.reserve(data->vertices.size());
-                for (const scene::Vertex& v : data->vertices) {
-                    positions.push_back(v.position);
-                }
-                indices = data->indices;
-            }
-            m.bvh = std::make_unique<scene::route::TriBvh>(positions, indices);
-        }
+        const scene::route::TriBvh& tree = treeOf(meshes_[p.mesh]);
         // The ray in the model's own space, unnormalised, so that one unit of `t` is one metre of world.
         const glm::vec3 origin(p.toLocal * glm::vec4(from, 1.0f));
         const glm::vec3 down(p.toLocal * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f));
         const float scale = glm::length(down);
         const scene::route::TriBvh::Hit hit =
-            m.bvh->ray(origin, down / scale, nearest * scale, scene::route::TriFilter::All);
+            tree.ray(origin, down / scale, nearest * scale, scene::route::TriFilter::All);
         if (!hit.found || hit.t / scale > nearest) {
             return;
         }
@@ -173,7 +231,7 @@ GroundHit SolidMeshes::below(const glm::vec3& straight, float reach) const {
         best.found = true;
         best.point = straight - glm::vec3(0.0f, nearest, 0.0f);
         best.piece = i;
-        const glm::vec3 local = m.bvh->normal(hit.triangle);
+        const glm::vec3 local = tree.normal(hit.triangle);
         glm::vec3 n = glm::transpose(glm::mat3(p.toLocal)) * local;
         const float len = glm::length(n);
         n = len > 1e-12f ? n / len : glm::vec3(0.0f, 1.0f, 0.0f);
@@ -219,6 +277,18 @@ void mix(std::uint64_t& h, const glm::vec3& v) {
 }
 } // namespace
 
+void SolidMeshes::mixPlaced(std::uint64_t& h, const Placed& p) const {
+    const Mesh& mesh = meshes_[p.mesh];
+    mix(h, mesh.shape);
+    mix(h, mesh.lo);
+    mix(h, mesh.hi);
+    for (int c = 0; c < 4; ++c) {
+        mix(h, glm::vec3(p.toWorld[c]));
+    }
+    mix(h, std::hash<std::string>{}(p.piece.surface));
+    mix(h, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(p.piece.instance)) << 1) | (p.piece.water ? 1u : 0u));
+}
+
 void SolidMeshes::fingerprint(Fingerprints& out) const {
     std::uint64_t* h = nullptr;
     const std::string* of = nullptr;
@@ -227,16 +297,18 @@ void SolidMeshes::fingerprint(Fingerprints& out) const {
             h = &out[p.piece.node];
             of = &p.piece.node;
         }
-        const Mesh& mesh = meshes_[p.mesh];
-        mix(*h, mesh.shape);
-        mix(*h, mesh.lo);
-        mix(*h, mesh.hi);
-        for (int c = 0; c < 4; ++c) {
-            mix(*h, glm::vec3(p.toWorld[c]));
-        }
-        mix(*h, std::hash<std::string>{}(p.piece.surface));
-        mix(*h, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(p.piece.instance)) << 1) | (p.piece.water ? 1u : 0u));
+        mixPlaced(*h, p);
     }
+}
+
+std::uint64_t SolidMeshes::print(glm::vec2 lo, glm::vec2 hi) const {
+    std::uint64_t out = 0;
+    grid_.visit(lo, hi, [&](std::uint32_t i) {
+        std::uint64_t h = 0;
+        mixPlaced(h, pieces_[i]);
+        out += h; // in whatever order they are found
+    });
+    return out;
 }
 
 void PlantField::fingerprint(Fingerprints& out) const {

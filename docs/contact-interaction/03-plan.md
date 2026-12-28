@@ -1,5 +1,7 @@
 # Contact and interaction: plan
 
+The work is closed. ADR-3258 says what was built, what was left out and what is known and not mended. This is the plan it was built from, with what changed on the way.
+
 ## 1. Architecture
 
 ```
@@ -109,7 +111,7 @@ The foot gap is worked out on a scratch copy of the rig when asked, so it costs 
 - **Agents.** One new skill section: read contacts before judging a shot, name surfaces, add a rule, override for a shot, set tiers. Response kinds appear in the generated catalogues.
 - **Timeline.** A read-only contact lane for the selected character, filled from the scan. Clicking a contact seeks to it. The lane is always present and is empty or disabled when there is nothing to show.
 - **Signals.** A rule's `signal` publishes an event signal such as `contact.moss`, usable wherever signals are today and derivable after a seek.
-- **Music feeds.** The music work on its own branch plans feeds that accept known sources only. Contact signals register there as a named event source after that branch lands. No file of theirs is changed here.
+- **Music feeds.** `feeds.hits`, `low` and `onset` take the name of a contact rule's signal, and `response.low` and `response.onset` are then those contacts (ADR-3256).
 - **Musical sync.** The scan knows contacts in advance, so a tool can report how far footfalls sit from the beat. Moving characters to match the beat is not in this plan.
 
 ## 5. Milestones
@@ -199,6 +201,8 @@ Touch points, approach, look, reach, hold, release; arm limits; attempts and fai
 Pick up, carry, put down; sit and lean where a clip suits; dropped and thrown objects on computed arcs with a few bounces, each a contact.
 **Seen:** the alien picks up a lantern, throws it, and the grass and ground answer where it lands.
 
+**Built** (ADR-3254, ADR-3255, ADR-3257): picking up, carrying, putting down, handing over, dropping, throwing and catching. Sitting and leaning are a planned contact of the hips or the back (ADR-3250). The clip closes the fingers.
+
 ## 6. Tests
 
 | Test | From |
@@ -247,7 +251,7 @@ If M1's GPU numbers miss by more than double, reduce map size before M2.
 | Large casts exceed the live seek budget | Existing fallback, reported as inexact |
 | Existing `Stance` foot lock is not scrub exact | Near-miss gaps for those characters are marked approximate; fix with the clock if small |
 | Reach looks stiff | Judge on the M4 demo before widening |
-| Overlap with the music branch | Only the source registration touches it, after it lands |
+| Overlap with the music branch | Done after it landed (ADR-3256) |
 
 ## 9. Left out and postponed
 

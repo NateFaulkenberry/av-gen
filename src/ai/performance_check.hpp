@@ -191,8 +191,13 @@ struct StageBox {
     glm::vec3 size{1.0f}; // wide (x), high, deep (z)
     float up = 0.0f;      // its underside over the floor
     float turn = 0.0f;    // degrees about +Y
+    // A thing that is caught gives way: from its place by `gives`, fast at first and slowing to a stop (ADR-3257).
+    glm::vec3 gives{0.0f};
+    double givesFrom = 0.0;
+    double givesTo = 0.0;
+    [[nodiscard]] glm::vec3 gone(double t) const;
 };
-// The same for a hand and a box, and how far the hand moves from where it first lay. `second` is a place on the stage.
+// The same for a hand and a box, and how far the hand moves on it from where it first lay. `second` is a place on the stage.
 [[nodiscard]] Result<PalmMeeting> measurePalm(const Palm& hand, const StageBox& box, double from, double to);
 // How deep the whole skin goes into the box, over the clip (`body.joints` is not looked at).
 [[nodiscard]] Result<PalmMeeting::Moment> measureThrough(const Palm& body, const StageBox& box);

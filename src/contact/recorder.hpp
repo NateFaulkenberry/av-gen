@@ -7,6 +7,7 @@
 
 #include "contact/contact_log.hpp"
 #include "contact/feet.hpp"
+#include "contact/flight.hpp"
 #include "contact/planned.hpp"
 #include "contact/statics.hpp"
 
@@ -70,6 +71,8 @@ struct BodyStep {
     bool active = true;
     bool feetPlanted = false; // the feet are put on the ground after the clip has placed them
     Playing playing;
+    const Flight* flight = nullptr; // it was let go and is on its way, or lies where that ended: its landings are known
+    double letGo = 0.0;             // the second it was
 };
 
 class Recorder {
@@ -162,6 +165,7 @@ private:
     void stepBodies(double now, std::span<const BodyStep> bodies);
     void stepPlans(double now, std::span<const BodyStep> bodies, const SurfaceFn& surface); // planned.cpp
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
+    void stepFlight(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground, bool onGround);
     void samplePath(std::size_t body, double now, const Shape& shape, const GroundFn& ground);
     void leave(std::size_t body, double now);
     void carryOn(const Fingerprints& before, const Fingerprints& plannedBefore, const PlantField& plantsBefore);

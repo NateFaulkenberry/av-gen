@@ -98,6 +98,10 @@ struct ResponseSettings {
 // The two effective sensitivities the controls give: hits and levels, 0..1.
 [[nodiscard]] float hitSensitivity(const ResponseControls& c);
 [[nodiscard]] float levelSensitivity(const ResponseControls& c);
+// What the performer's controls make of a hit of `strength`; 0 when they drop it.
+[[nodiscard]] float shapeHit(float strength, const ResponseControls& c);
+// The seconds in which a hit's envelope falls to 1/e.
+[[nodiscard]] double hitRelease(ResponseHit h, const ResponseControls& c, const ResponseSettings& s);
 // The level chain for one dB value (ADR-1510): the gate, the window below the reference (`referenceDb`, held at or above
 // `referenceMinDb`), moved by the sensitivity, then the curve.
 [[nodiscard]] float conditionLevel(float db, float referenceDb, const ResponseSettings::LevelWindow& window,

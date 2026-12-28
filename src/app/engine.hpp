@@ -2133,6 +2133,15 @@ private:
     void declareContactSignals();
     // What the step before `renderTime` touched, by signal, and the hardest of it.
     [[nodiscard]] std::vector<std::pair<signals::SignalId, float>> contactEventsBefore(double renderTime, double step);
+    // ADR-3256: the hits of `response.*` that the project's feeds take from contacts: the signal each hit class (low, onset)
+    // follows, empty for one that the sound drives.
+    std::array<std::string, audio::kFeedHitNames.size()> contactFeeds_;
+    std::array<signals::SignalId, audio::kFeedHitNames.size()> contactFeedHits_{signals::kInvalidSignal, signals::kInvalidSignal};
+    std::array<signals::SignalId, audio::kFeedHitNames.size()> contactFeedEnvs_{signals::kInvalidSignal, signals::kInvalidSignal};
+    [[nodiscard]] std::string contactFeedOf(std::size_t hit) const; // what the feeds name, when a rule sends it
+    [[nodiscard]] int feedElsewhere(std::size_t hit) const;         // the routing of a class: elsewhere, or the mix
+    void publishContactFeeds(signals::SignalBus& bus, double renderTime, double step);
+    void restartLiveFeeds();
     void declareStagingSignals();
     void publishStagingSignals(const FrameTime& time);
     [[nodiscard]] std::vector<signals::SignalId> stagingEventsBefore(double renderTime, double step) const;

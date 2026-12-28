@@ -2209,6 +2209,10 @@
                             },
                             "type": "array"
                           },
+                          "release": {
+                            "description": "With carry: what the thing does once let go. fall: it leaves with the hand's speed, falls, bounces a little and comes to rest. Or an object: to ([x, y, z] in the scene, where a throw first comes down; without it, it falls), height (metres a throw rises over the hand), bounce (0 to 1, default 0.25), spin (turns a second, forwards). Only against what stays where it is; in water it sinks.",
+                            "x-avgen-untyped": true
+                          },
                           "to": {
                             "type": "number"
                           },

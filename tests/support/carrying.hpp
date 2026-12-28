@@ -65,6 +65,7 @@ struct Scene {
     json rules; // the scene's "contacts"
     bool entity = false;
     bool carry = true;
+    bool walks = true;
     double from = kTake;
     double to = kLet;
 };
@@ -126,9 +127,11 @@ inline seq::Sequence piece(const Scene& s) {
         keys.push_back({{"time", t}, {"position", {at.x, at.y, at.z}}, {"rotation", {0.0, faces, 0.0}}, {"interp", "linear"}});
     };
     key(0.0, kStands, kFaces);
-    key(1.8, kStands, kFaces);
-    key(4.5, kGoes, kFacesThen); // still walking as it lets go
-    key(9.0, kGoes, kFacesThen);
+    if (s.walks) {
+        key(1.8, kStands, kFaces);
+        key(4.5, kGoes, kFacesThen); // still walking as it lets go
+        key(9.0, kGoes, kFacesThen);
+    }
     json actors = s.actors;
     actors.push_back({{"id", "A"}, {"node", "one"}, {"clips", clips}, {"keys", keys}});
     auto made = seq::Sequence::fromJson(json{{"duration", 8.0}, {"actors", actors}});

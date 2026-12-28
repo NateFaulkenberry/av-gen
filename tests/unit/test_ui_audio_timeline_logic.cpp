@@ -131,6 +131,7 @@ TEST_CASE("Feed choices are the mix, each stem and each role", "[ui][edit][audio
     CHECK(feedLabel("role.bass", stems) == "Any bass");
     CHECK(feedLabel("", stems) == "Mix");
     CHECK(feedLabel("stem.gone", stems) == "gone (stem)");
+    CHECK(feedLabel("contact.landing", stems) == "Contacts: landing");
 }
 
 TEST_CASE("Stem and feed edits are patches that test what they replace", "[ui][edit][audio][adr2427]") {
