@@ -319,7 +319,7 @@ TEST_CASE("A Sampler that lingers after its job is killed; an error or a cancel 
     }
 }
 
-TEST_CASE("Sampler stopped by cancelRunning ends Cancelled, not as a failure of Sampler's", "[ai][art][sampler][adr3371]") {
+TEST_CASE("Sampler stopped by cancelRunning ends Cancelled, not as a failure of Sampler's", "[ai][art][sampler][adr3382]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox here");
     }

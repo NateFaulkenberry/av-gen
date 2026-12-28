@@ -23,6 +23,7 @@
 //
 // Painter updates its own preferences and folders as it does when the person opens it. Nothing here reads a credential.
 
+#include "ai/lane_stops.hpp"
 #include "ai/art_apps.hpp"
 #include "ai/run_processes.hpp"
 #include "ai/tool_api.hpp"
@@ -146,6 +147,7 @@ private:
     PainterConfig config_;
     std::filesystem::path scratch_;
     int runs_ = 0;
+    LaneStops stops_; // ADR-3382
     mutable std::mutex handleMutex_;
     pid_t running_ = -1; // Painter's process group while a job runs
     RunProcesses runningRun_; // and what else is its

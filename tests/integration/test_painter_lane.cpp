@@ -453,7 +453,7 @@ TEST_CASE("A cancel mid-export kills Painter's process group: Cancelled, nothing
     CHECK(artFiles(r.project) == std::vector<std::string>{"art/work/crate/crate.obj"});
 }
 
-TEST_CASE("Painter stopped by cancelRunning ends Cancelled, not as a failure of Painter's", "[ai][art][painter][adr3371]") {
+TEST_CASE("Painter stopped by cancelRunning ends Cancelled, not as a failure of Painter's", "[ai][art][painter][adr3382]") {
     Rig r("stopped", "hang-on-export");
     ai::PainterLane lane;
     lane.configure(r.config);
