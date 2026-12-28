@@ -82,6 +82,7 @@ struct EngineHost::Pending {
     // ADR-2165: the operator's own job (Studio's Render panel and queue, headless --render/--queue): its CPU half
     // is `prepare`, it does not count against an API client's capacity, and it may wait HELD for Run queue.
     std::function<Result<std::unique_ptr<GpuRenderJob>>()> prepare;
+    std::string said; // the last thing the preparing job said it was doing
     bool local = false;
     bool held = false;
     bool lockTaken = false;
@@ -680,6 +681,22 @@ bool EngineHost::stepJobs() {
             }
             if (p.preparing.valid() &&
                 p.preparing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                if (p.request.note != nullptr) {
+                    std::string text;
+                    double progress = 0.0;
+                    {
+                        const std::lock_guard lock(p.request.note->mutex);
+                        text = p.request.note->text;
+                        progress = p.request.note->progress;
+                    }
+                    if (!text.empty() && text != p.said) {
+                        p.said = text;
+                        p.table->update(p.id(), [&](JobRecord& r) {
+                            r.phase = text;
+                            r.progress = progress;
+                        });
+                    }
+                }
                 return true;
             }
             Result<std::unique_ptr<GpuRenderJob>> made = std::unexpected(Error{"not prepared"});
@@ -879,6 +896,11 @@ void EngineHost::reportRunning(Pending& a, const GpuJobProgress& g) {
     a.table->update(a.id(), [&](JobRecord& r) {
         r.framesDone = g.framesDone;
         r.framesTotal = g.framesTotal;
+        if (!g.note.empty()) {
+            r.phase = g.note;
+            r.progress = g.overall;
+            return;
+        }
         r.progress = work == 0 ? 0.0
                                : std::min(1.0, (static_cast<double>(g.historyDone + g.framesDone) + tracedPart) /
                                                    static_cast<double>(work));

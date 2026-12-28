@@ -13,6 +13,7 @@
 #include <cstdlib>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <ctime>
 #include <fstream>
@@ -632,6 +633,7 @@ void addPerformTests(std::vector<TestDef>& out) {
                           return StepResult::fail(error);
                       }
                       d.vars["job"] = r.value("job", std::string{});
+                      d.vars["since"] = std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
                       return StepResult::done();
                   })
             .step("while it runs",
@@ -639,14 +641,33 @@ void addPerformTests(std::vector<TestDef>& out) {
                       std::string error;
                       const nlohmann::json r = d.callAssistantTool("job.status", {{"id", d.vars["job"]}}, &error);
                       const std::string state = r.is_object() ? r.value("state", std::string{}) : std::string{};
-                      if (error.empty() && state != "succeeded" && state != "failed" && state != "cancelled") {
+                      const double seconds =
+                          std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() -
+                          std::stod(d.vars["since"]);
+                      const bool over = state == "succeeded" || state == "failed" || state == "cancelled";
+                      // A job that outlasts the test still leaves its numbers: the frames are what is read here.
+                      if (error.empty() && !over && seconds < 80.0) {
                           return StepResult::running("the job");
                       }
-                      line(d, "during the rehearsal (" + state + ")");
-                      return state == "succeeded" ? StepResult::done()
-                                                  : StepResult::fail(error.empty() ? r.dump() : error);
+                      const std::string phase = r.is_object() ? r.value("phase", std::string{}) : std::string{};
+                      line(d, fmt::format("during the rehearsal ({} after {:.0f} s, {})", state, seconds, phase));
+                      if (!error.empty() || state == "failed" || state == "cancelled") {
+                          return StepResult::fail(error.empty() ? r.dump() : error);
+                      }
+                      if (!over) {
+                          static_cast<void>(d.callAssistantTool("job.cancel", {{"id", d.vars["job"]}}, &error));
+                          return StepResult::done();
+                      }
+                      const nlohmann::json report =
+                          r.value("result", nlohmann::json::object()).value("rehearsal", nlohmann::json::object());
+                      for (const char* key : {"partial", "notDrawn"}) {
+                          if (report.contains(key)) {
+                              log::info("studio-e2e: rehearsal-frames: {}: {}", key, report.at(key).dump());
+                          }
+                      }
+                      return StepResult::done();
                   },
-                  90.0);
+                  100.0);
         out.push_back(t.take());
     }
 

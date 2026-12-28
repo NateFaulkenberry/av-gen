@@ -356,8 +356,9 @@ class RehearsalJob final : public api::GpuRenderJob {
 public:
     using Load = std::function<Result<std::unique_ptr<api::GpuRenderJob>>()>;
     RehearsalJob(json report, RehearsalPictures pictures, std::unique_ptr<api::GpuRenderJob> first,
-                 std::vector<Load> rest, fs::path staging, fs::path picture)
-        : report_(std::move(report)), pictures_(std::move(pictures)), job_(std::move(first)), rest_(std::move(rest)),
+                 std::vector<Load> rest, fs::path staging, fs::path picture,
+                 std::chrono::steady_clock::time_point drawBy = std::chrono::steady_clock::time_point::max())
+        : drawBy_(drawBy), report_(std::move(report)), pictures_(std::move(pictures)), job_(std::move(first)), rest_(std::move(rest)),
           staging_(std::move(staging)), picture_(std::move(picture)) {}
 
     Result<void> start(const api::CompileWaitFn& onCompileWait) override {
@@ -425,6 +426,12 @@ public:
             first_.cancelled = out.cancelled;
             return true;
         }
+        // Out of time: a take not yet started is left out and named. A take's twin is always drawn with it.
+        if (next_ < rest_.size() && std::chrono::steady_clock::now() > drawBy_ &&
+            !pictures_.takes[next_ + 1].name.ends_with("-without")) {
+            report_["notDrawn"] = leaveOut(pictures_, next_ + 1);
+            rest_.resize(next_);
+        }
         if (next_ < rest_.size()) {
             loading_ = std::async(std::launch::async, std::move(rest_[next_++]));
             return false;
@@ -456,7 +463,20 @@ public:
         }
     }
     std::string startPhase() const override { return job_ ? job_->startPhase() : std::string{}; }
-    api::GpuJobProgress progress() const override { return job_ ? job_->progress() : api::GpuJobProgress{}; }
+    api::GpuJobProgress progress() const override {
+        api::GpuJobProgress g = job_ ? job_->progress() : api::GpuJobProgress{};
+        const std::size_t of = pictures_.takes.size();
+        if (of == 0) {
+            return g;
+        }
+        const std::uint64_t work = g.historyTotal + g.framesTotal;
+        const double within = work == 0 ? 0.0 : static_cast<double>(g.historyDone + g.framesDone) / static_cast<double>(work);
+        g.note = comparing_.valid() ? std::string("putting the pictures together")
+                                    : fmt::format("drawing picture {} of {} ({})", std::min(next_ + 1, of), of,
+                                                  pictures_.takes[std::min(next_, of - 1)].name);
+        g.overall = std::min(1.0, 0.5 + 0.5 * (static_cast<double>(next_) + within) / static_cast<double>(of));
+        return g;
+    }
     api::GpuJobOutcome outcome() const override {
         api::GpuJobOutcome out = first_;
         out.cancelled = out.cancelled || cancelled_;
@@ -467,6 +487,7 @@ public:
     std::optional<api::GpuJobRefusal> refusal() const override { return job_ ? job_->refusal() : std::nullopt; }
 
 private:
+    std::chrono::steady_clock::time_point drawBy_;
     json report_;
     RehearsalPictures pictures_;
     std::unique_ptr<api::GpuRenderJob> job_;
@@ -485,7 +506,14 @@ private:
 } // namespace
 
 Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::createRehearsal(const api::RenderRequest& q) {
-    auto analysed = analyseRehearsal(q.project, *q.rehearsal, q.stop.get());
+    auto analysed = analyseRehearsal(q.project, *q.rehearsal, q.stop.get(),
+                                     [note = q.note](double at, const std::string& what) {
+                                         if (note != nullptr) {
+                                             const std::lock_guard lock(note->mutex);
+                                             note->text = what;
+                                             note->progress = at;
+                                         }
+                                     });
     if (!analysed) {
         return std::unexpected(analysed.error());
     }
@@ -527,7 +555,7 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::createRehearsal(con
     }
     return std::unique_ptr<api::GpuRenderJob>(std::make_unique<RehearsalJob>(
         std::move(analysed->report), std::move(analysed->pictures), std::move(*first), std::move(rest), q.outputDir,
-        q.file));
+        q.file, analysed->drawBy));
 }
 
 Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::RenderRequest& q) {

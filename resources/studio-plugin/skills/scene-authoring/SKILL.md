@@ -342,7 +342,9 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    limit and settle, never arrive at full speed and freeze), and keep some idle motion so the scene does not hold still
    after a phrase. Look at `clip.contactSheet`. Fix what `bright` shows washing out to white, `flashing` steps you
    did not mean, and `hidden` keys (covered, off screen or lost in a glow). For the cost of the loudest moment, set
-   `loudest.values`, run `performance.profile_scene`, and set them back. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the
+   `loudest.values`, run `performance.profile_scene`, and set them back. It takes about a minute at most: read `partial`
+   (keys not tried) and `notDrawn` (pictures not made), and run again with `notes` for those keys or a higher
+   `maxSeconds` before saying it was rehearsed. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the
    timing.
 
 ### Playing a scene from a keyboard

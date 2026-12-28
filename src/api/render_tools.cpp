@@ -1110,7 +1110,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "`hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, "
         "one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use "
         "performance.profile_scene to see what that moment costs. The open project, its history and every device are left "
-        "alone. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: "
+        "alone. It takes about a minute at most: on a heavy project some keys or pictures are left out and named "
+        "(`partial`, `notDrawn`), so read those before saying it was rehearsed. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: "
         "job.wait for the result's `rehearsal`.",
         schema::object({{"sweep", schema::boolean("Press every mapped key, one at a time (ignores `notes`)")},
                         {"velocity", schema::integer("The sweep's velocity (default 64)", 1.0, 127.0)},
@@ -1133,6 +1134,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"sound", anything("What plays under the keys: \"synthetic\" (default: a made-up loop of "
                                                "kick, bass, hats, a chord and a rising tone) or {\"file\": path} for a "
                                                "sound file in the project's folder. Never a device or a recorded take")},
+                        {"maxSeconds", schema::number("About how long it may take (default 60). What there was no time "
+                                                      "for is named in `partial` and `notDrawn`",
+                                                      10.0, 600.0)},
                         {"details", schema::boolean("Every route's peak and every note, not only the summary")},
                         {"capture", schema::boolean("Draw the pair of pictures (default true)")},
                         {"width", schema::integer("The pictures' width (default 960)", 64.0, 3840.0)},
@@ -1189,9 +1193,10 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             }
             if (args.value("sweep", false)) {
                 play["sweep"] = json{{"velocity", args.value("velocity", 64)}, {"length", args.value("length", 0.15)}};
-            } else if (args.value("notes", json::array()).empty() && args.value("knobs", json::array()).empty()) {
+            } else if (args.value("phrase", std::string{}) != "ordinary" && args.value("notes", json::array()).empty() &&
+                       args.value("knobs", json::array()).empty()) {
                 return ToolResult::failure(ToolErrorCode::InvalidArguments, "there is nothing to play",
-                                           "give `notes` or `knobs`, or `sweep: true`", json{{"field", "notes"}});
+                                           "give `notes` or `knobs`, `phrase: \"ordinary\"`, or `sweep: true`", json{{"field", "notes"}});
             }
             RenderRequest request;
             request.capture = true;
@@ -1200,6 +1205,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             request.endSeconds = 1.0 / 60.0; // the job picks its own moment
             request.rehearsal = std::make_shared<const json>(std::move(play));
             request.stop = std::make_shared<std::atomic<bool>>(false);
+            request.note = std::make_shared<JobNote>();
             running = request.stop;
             json size = args;
             size["fps"] = 60.0;
