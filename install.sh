@@ -380,6 +380,20 @@ clt_ok() {
     [ "${v%%.*}" -ge $MIN_CLT ] 2>/dev/null
 }
 
+# Some Macs that were upgraded over the years keep an old, half-empty folder of C++ headers in Apple's tools, and it hides
+# the good one. Compile one line; when that fails, see whether naming the good folder helps. Sets CXX_FIX.
+CXX_FIX=""
+compiles() { printf '#include <cstddef>\n#include <expected>\nint main() {}\n' | /usr/bin/c++ -std=c++23 "$@" -x c++ -fsyntax-only - >/dev/null 2>&1; }
+compiler_ok() {
+    CXX_FIX=""
+    [ $REHEARSE = 1 ] && return 0
+    compiles && return 0
+    local h
+    h="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)/usr/include/c++/v1"
+    compiles -nostdinc++ -isystem "$h" || return 1
+    CXX_FIX="-nostdinc++ -isystem $h"
+}
+
 tools() {
     step "Tools AV Gen is built with (required)"
     say "You get AV Gen's source code and your Mac turns it into an app. That takes four free tools:"
@@ -413,6 +427,12 @@ tools() {
         fi
         good "Apple Command Line Tools, with git"
     fi
+    if ! compiler_ok; then
+        say "Apple's compiler is here but cannot compile C++, so the build would fail. Reinstalling it helps:"
+        say "  sudo mv /Library/Developer/CommandLineTools ~/.Trash/ && xcode-select --install"
+        stop "Reinstall Apple's Command Line Tools, then run this again."
+    fi
+    [ -z "$CXX_FIX" ] || dim "Old headers were found in Apple's tools; the build goes around them."
     [ $REHEARSE = 1 ] || brew_env
     if have brew; then good "Homebrew"; else
         yes_no tools_brew "Install Homebrew now? It asks for your Mac password." yes || stop "This installer needs Homebrew for the other tools."
@@ -645,10 +665,12 @@ jobs_wanted() { # about 2 GB of memory for each compiler
 }
 
 configure_and_build() {
-    local den=AUTO
+    local den=AUTO fix=""
+    compiler_ok
+    [ -z "$CXX_FIX" ] || fix=" -DCMAKE_CXX_FLAGS='$CXX_FIX' -DCMAKE_OBJCXX_FLAGS='$CXX_FIX'"
     [ "$(saved denoiser)" = yes ] && den=ON
     job configure "Download the libraries and prepare the build" \
-        "cd \"$DIR\" && cmake --preset release -DAVGEN_BUILD_TESTS=OFF -DAVGEN_PATHTRACE_DENOISE=$den" || return 1
+        "cd \"$DIR\" && cmake --preset release -DAVGEN_BUILD_TESTS=OFF -DAVGEN_PATHTRACE_DENOISE=$den$fix" || return 1
     job build "Build AV Gen" "cd \"$DIR\" && nice cmake --build --preset release --target avgen -j $(jobs_wanted)" || return 1
 }
 
