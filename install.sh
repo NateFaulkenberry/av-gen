@@ -1167,7 +1167,7 @@ find_items() {
     [ -e "$LAUNCHER" ] || [ -e "$HOME/Desktop/AV Gen.command" ] && item starters 1 "The avgen command and the Desktop icon" ""
     [ -d "$HOME/Library/Application Support/avgen" ] && item settings 1 "AV Gen's settings, chats and Claude sign-in" ""
     caches="$(getconf DARWIN_USER_CACHE_DIR)com.avgen.avgen"
-    [ -d "$caches" ] || [ -d "$HOME/Library/Caches/avgen-models" ] && item caches 1 "AV Gen's caches" "made again when needed"
+    [ -d "$caches" ] || [ -d "$HOME/Library/Caches/avgen" ] || [ -d "$HOME/Library/Caches/avgen-models" ] && item caches 1 "AV Gen's caches" "made again when needed"
     f=$(take_reader)
     [ -n "$f" ] && [ -f "$f/INSTALLED" ] && item takes 1 "Movement from video (GEM-X)" "$(du -sh "$f" 2>/dev/null | cut -f1 | tr -d ' ')"
     if [ -e "$HOME/.local/bin/blender-mcp" ]; then
@@ -1295,7 +1295,7 @@ EOF
         drop "AV Gen's settings" "$HOME/Library/Application Support/avgen"
         dim "To end AV Gen's Claude sign-in everywhere as well: claude.ai > Settings > Claude Code."
     fi
-    chosen caches && drop "caches" "$(getconf DARWIN_USER_CACHE_DIR)com.avgen.avgen" "$HOME/Library/Caches/avgen-models"
+    chosen caches && drop "caches" "$(getconf DARWIN_USER_CACHE_DIR)com.avgen.avgen" "$HOME/Library/Caches/avgen" "$HOME/Library/Caches/avgen-models"
     if chosen blender-mcp; then
         job remove-mcp "Removed: the Blender connector" "\"$(uv_bin)\" tool uninstall blender-mcp" && [ $REHEARSE = 0 ] && rm -f "$ST/installed/blender-mcp"
     fi
