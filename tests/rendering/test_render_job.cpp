@@ -7,6 +7,7 @@
 #include "take/replay_input.hpp"
 #include "assets/exr.hpp"
 #include "assets/image.hpp"
+#include "assets/video_reader.hpp"
 #include "assets/video_writer.hpp"
 #include "audio/audio_file.hpp"
 #include "core/log.hpp"
@@ -1228,5 +1229,8 @@ TEST_CASE("A render job renders a take, the same every time", "[gpu][render][tak
         REQUIRE(ran.has_value());
         CHECK(job.progress().framesWritten == 10);
         CHECK(fs::file_size(f.dir / "night.mov") > 1024);
+        const auto video = assets::openVideoReader(f.dir / "night.mov");
+        REQUIRE(video.has_value());
+        CHECK((*video)->info().hasAudio); // the project has no song: the sound is the take's
     }
 }

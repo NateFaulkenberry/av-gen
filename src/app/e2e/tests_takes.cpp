@@ -355,7 +355,15 @@ void addTakeTests(std::vector<TestDef>& out) {
             });
         openShowSetup(t);
         play(t);
-        t.frames("it plays", 40).click("Stop", byPartOfId(kPlaying, "###take.stop"));
+        t.check("a tool's edit is refused while it plays",
+                [](Driver& d) -> std::optional<std::string> {
+                    std::string err;
+                    (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 71.0}}, &err);
+                    return err.empty() ? std::optional<std::string>("parameter.set was accepted during playback")
+                                       : std::nullopt;
+                })
+            .frames("it plays", 40)
+            .click("Stop", byPartOfId(kPlaying, "###take.stop"));
         waitStopped(t, "stopped");
         t.check("the edit and the history are as they were",
                 [](Driver& d) -> std::optional<std::string> {
