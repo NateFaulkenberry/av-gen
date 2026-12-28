@@ -9,6 +9,9 @@
 // the run loop of the thread that created the client, so the client lives on a small dedicated
 // thread that runs a CFRunLoop for the lifetime of the process (verified: without it,
 // kMIDIMsgObjectAdded/Removed never arrive and hot-plugged sources could not be auto-connected).
+// A notification is not the only way in (ADR-3370): the same thread compares the system's sources
+// with every open input about once a second and on kMIDIMsgSetupChanged, so a notification that is
+// lost or a connection that fails once does not leave a device unheard until the input is reopened.
 
 #include "control/midi.hpp"
 
@@ -368,6 +371,7 @@ private:
 
     void runLoopThread();
     void onNotification(const MIDINotification* message);
+    void reconcile(); // run-loop thread only
 
     std::atomic<MIDIClientRef> client_{0};
     std::atomic<OSStatus> status_{noErr};
@@ -378,6 +382,7 @@ private:
     bool ready_ = false;
     std::mutex listenersMutex_;
     std::vector<CoreMidiInput*> listeners_;
+    std::vector<MIDIEndpointRef> present_; // reconcile()'s list, kept so a pass allocates nothing
 };
 
 // ---- input ---------------------------------------------------------------------------------
@@ -511,6 +516,7 @@ public:
         }
         connections_.clear();
         graveyard_.clear();
+        refused_.clear();
         open_ = false;
     }
 
@@ -526,9 +532,9 @@ public:
         return names;
     }
 
-    // Called from the client host's run-loop thread.
+    // Called from the client host's run-loop thread. Both the notification and reconcile() may report one source.
     void onSourceAdded(MIDIEndpointRef endpoint) {
-        if (open_ && wildcard_ && connectIfMatching(endpoint)) {
+        if (open_ && wildcard_ && !isConnected(endpoint) && connectIfMatching(endpoint)) {
             log::info("MIDI source connected: '{}'", endpointName(endpoint));
         }
     }
@@ -537,6 +543,7 @@ public:
             return;
         }
         const std::lock_guard lock(mutex_);
+        std::erase_if(refused_, [&](const Refused& r) { return r.endpoint == endpoint; });
         auto it = std::find_if(connections_.begin(), connections_.end(),
                                [&](const auto& c) { return c->endpoint == endpoint; });
         if (it != connections_.end()) {
@@ -550,7 +557,59 @@ public:
         }
     }
 
+    // ADR-3370, run-loop thread: make the connections match the sources the system lists now. What is gone is
+    // released whatever the filter; only a wildcard input takes what is new, as with the notification.
+    void reconcile(std::span<const MIDIEndpointRef> present, std::uint64_t now) {
+        if (!open_) {
+            return;
+        }
+        const auto listed = [&](MIDIEndpointRef e) { return std::find(present.begin(), present.end(), e) != present.end(); };
+        for (;;) {
+            MIDIEndpointRef gone = 0;
+            {
+                const std::lock_guard lock(mutex_);
+                std::erase_if(refused_, [&](const Refused& r) { return !listed(r.endpoint); });
+                for (const auto& conn : connections_) {
+                    if (!listed(conn->endpoint)) {
+                        gone = conn->endpoint;
+                        break;
+                    }
+                }
+            }
+            if (gone == 0) {
+                break;
+            }
+            onSourceRemoved(gone);
+        }
+        if (!wildcard_) {
+            return;
+        }
+        for (const MIDIEndpointRef endpoint : present) {
+            {
+                const std::lock_guard lock(mutex_);
+                if (std::any_of(refused_.begin(), refused_.end(),
+                                [&](const Refused& r) { return r.endpoint == endpoint && now < r.retryNs; })) {
+                    continue;
+                }
+            }
+            onSourceAdded(endpoint);
+        }
+    }
+
 private:
+    // A source CoreMIDI would not connect: tried again after 1 s, then twice as long each time, at most a minute.
+    struct Refused {
+        MIDIEndpointRef endpoint = 0;
+        int times = 0;
+        std::uint64_t retryNs = 0;
+    };
+
+    [[nodiscard]] bool isConnected(MIDIEndpointRef endpoint) const {
+        const std::lock_guard lock(mutex_);
+        return std::any_of(connections_.begin(), connections_.end(),
+                           [&](const auto& c) { return c->endpoint == endpoint; });
+    }
+
     // Built by the thread that connects it (open() or the hot-plug thread) and published before
     // MIDIPortConnectSource; after that only the receive thread touches `parser` and the scratch,
     // and the Connection outlives the port (graveyard, then close()).
@@ -587,10 +646,21 @@ private:
         publishForReceive(); // the Connection is complete; only now may CoreMIDI see it
         const OSStatus st = failThisConnect(name) ? kMIDIUnknownError
                                                   : MIDIPortConnectSource(port_, endpoint, conn.get());
+        auto refused = std::find_if(refused_.begin(), refused_.end(),
+                                    [&](const Refused& r) { return r.endpoint == endpoint; });
         if (st != noErr) {
-            log::warn("cannot connect MIDI source '{}': {}", name, statusText(st));
+            if (refused == refused_.end()) { // said once, not at every retry
+                log::warn("cannot connect MIDI source '{}': {}; it will be tried again", name, statusText(st));
+                refused = refused_.insert(refused_.end(), Refused{endpoint});
+            }
+            refused->retryNs = nowNs() + (1'000'000'000ULL << std::min(refused->times, 6));
+            refused->retryNs = std::min(refused->retryNs, nowNs() + 60'000'000'000ULL);
+            ++refused->times;
             inbox_.disconnectDevice(conn->device);
             return false;
+        }
+        if (refused != refused_.end()) {
+            refused_.erase(refused);
         }
         connections_.push_back(std::move(conn));
         return true;
@@ -626,6 +696,7 @@ private:
     mutable std::mutex mutex_;
     std::vector<std::unique_ptr<Connection>> connections_;
     std::vector<std::unique_ptr<Connection>> graveyard_;
+    std::vector<Refused> refused_; // under mutex_
     std::shared_ptr<ReceiveGate> gate_; // the current port's; null while closed
 };
 
@@ -644,10 +715,12 @@ void ClientHost::runLoopThread() {
     if (st != noErr) {
         return;
     }
-    // Keep the run loop alive even when CoreMIDI has not (yet) installed its source.
-    CFRunLoopTimerRef keepAlive = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 3600.0,
-                                                       3600.0, 0, 0, nullptr, nullptr);
-    CFRunLoopAddTimer(CFRunLoopGetCurrent(), keepAlive, kCFRunLoopDefaultMode);
+    // ADR-3370: the once-a-second comparison. It also keeps the run loop alive when CoreMIDI has not (yet)
+    // installed its source.
+    CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 1.0,
+                                                              1.0, 0, 0, ^(CFRunLoopTimerRef) { reconcile(); });
+    CFRunLoopTimerSetTolerance(timer, 0.25);
+    CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopDefaultMode);
     for (;;) {
         CFRunLoopRun();
     }
@@ -655,6 +728,10 @@ void ClientHost::runLoopThread() {
 
 void ClientHost::onNotification(const MIDINotification* message) {
     if (message == nullptr || gDropNotifications.load()) {
+        return;
+    }
+    if (message->messageID == kMIDIMsgSetupChanged) {
+        reconcile();
         return;
     }
     if (message->messageID != kMIDIMsgObjectAdded && message->messageID != kMIDIMsgObjectRemoved) {
@@ -673,6 +750,28 @@ void ClientHost::onNotification(const MIDINotification* message) {
             input->onSourceRemoved(endpoint);
         }
     }
+}
+
+void ClientHost::reconcile() {
+    const std::lock_guard lock(listenersMutex_);
+    if (listeners_.empty()) {
+        return;
+    }
+    const std::uint64_t began = nowNs();
+    present_.clear();
+    const ItemCount count = MIDIGetNumberOfSources();
+    for (ItemCount i = 0; i < count; ++i) {
+        if (const MIDIEndpointRef endpoint = MIDIGetSource(i); endpoint != 0) {
+            present_.push_back(endpoint);
+        }
+    }
+    for (CoreMidiInput* input : listeners_) {
+        input->reconcile(present_, began);
+    }
+    const std::uint64_t took = nowNs() - began;
+    gReconcileTotalNs.fetch_add(took);
+    gReconcileMaxNs.store(std::max(gReconcileMaxNs.load(), took)); // one writer: this thread
+    gReconcilePasses.fetch_add(1);
 }
 
 // ---- virtual source ------------------------------------------------------------------------

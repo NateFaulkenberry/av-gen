@@ -649,8 +649,9 @@ TEST_CASE("a MIDI source found by both the notification and the comparison is co
         SKIP("cannot create a virtual MIDI source here: " << created.error().message);
     }
     REQUIRE(midiWait([&] { return connectionsTo(input, name) == 1; }));
-    const std::uint64_t before = detail::midiReconcileStats().passes;
-    REQUIRE(midiWait([&] { return detail::midiReconcileStats().passes >= before + 3; }));
+    const auto before = detail::midiReconcileStats();
+    REQUIRE(midiWait([&] { return detail::midiReconcileStats().passes >= before.passes + 3; }));
+    const auto after = detail::midiReconcileStats(); // passes with nothing to change
     CHECK(connectionsTo(input, name) == 1);
     REQUIRE(source.send(Bytes{0xB0, 7, 5}).has_value());
     sleepMs(500); // a second connection would deliver the message a second time
@@ -658,8 +659,9 @@ TEST_CASE("a MIDI source found by both the notification and the comparison is co
     input.drain(got);
     CHECK(std::count_if(got.begin(), got.end(), [&](const MidiMessage& m) { return m.kind == MidiKind::ControlChange && nameOf(input, m) == name; }) == 1);
     CHECK(std::none_of(got.begin(), got.end(), [&](const MidiMessage& m) { return m.kind == MidiKind::DeviceRemoved && nameOf(input, m) == name; }));
-    const auto cost = detail::midiReconcileStats();
-    WARN("source comparison: " << cost.passes << " passes, mean " << cost.totalNs / cost.passes / 1000.0 << " us, max " << cost.maxNs / 1000.0 << " us");
+    WARN("source comparison with nothing to change: mean "
+         << static_cast<double>(after.totalNs - before.totalNs) / static_cast<double>(after.passes - before.passes) / 1000.0
+         << " us over " << after.passes - before.passes << " passes");
 }
 
 // ADR-880: the CoreMIDI receive thread and the thread that opens, drains and destroys the input
