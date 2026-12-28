@@ -5,6 +5,7 @@
 #include "app/engine.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
+#include "pathtrace/snapshot.hpp"
 
 #include <fmt/format.h>
 #include <spdlog/sinks/base_sink.h>
@@ -897,6 +898,11 @@ void EngineHost::finishActive() {
         hashes.push_back(hashHex(h));
     }
     const double total = secondsSince(a.submitted);
+    // ADR-3345: among the warnings too, where a render's reader looks, and which the file beside the output keeps.
+    if (out.trace.is_object() && out.trace.contains("drawnPlain") && !out.trace["drawnPlain"].empty()) {
+        a.warnings.push_back("drawn with the model's own material, because a surface shader does not run in a traced render: " +
+                             pathtrace::namesText(out.trace["drawnPlain"].get<std::vector<std::string>>()));
+    }
     json result{
         {"kind", q.capture ? "capture" : "sequence"},
         {"format", renderFormatName(q.format)},

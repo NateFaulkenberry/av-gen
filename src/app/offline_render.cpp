@@ -292,6 +292,7 @@ api::GpuJobOutcome GpuJob::outcome() const {
                                  {"traceSeconds", t.traceSeconds},
                                  {"denoiseSeconds", t.denoiseSeconds},
                                  {"interruptions", t.interruptions},
+                                 {"drawnPlain", tracer_->drawnPlain()}, // ADR-3345
                                  {"coverage", report ? api::traceCoverageJson(*report) : nlohmann::json(nullptr)}};
     }
     return o;

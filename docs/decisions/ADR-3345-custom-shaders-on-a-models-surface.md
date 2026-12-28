@@ -30,7 +30,7 @@ It gets the position, normal, uv, view direction, time, audio, beat, object iden
 Programs share one shader for the whole scene, so one that fails to compile takes the others back to the interpreter. A custom material gets a module and pipelines of its own: one for plain meshes and
 one for skinned, each only if used. Its transparency and sidedness come from the material. Existing materials keep their pipelines and pictures.
 
-- **How many:** eight custom materials in a scene, up to sixteen pipelines. The ninth is refused with a reason.
+- **How many:** eight custom materials in a scene, up to sixteen pipelines. The ninth is refused with a reason, by the check as by adding it and switching it on.
 - **Compile time:** a program variant recompiles the same shader, and those took 1 to 46 s cold and 12 to 20 ms once cached (ADR-1812, ADR-1815). Metal compiles two at a time, so eight new materials could
   take minutes, once per machine.
 - **Memory:** not measured anywhere in the code or records. Step 1 measures it, and the limit of eight stands or falls on it.
@@ -92,7 +92,7 @@ materials are drawn solid there today, so a see-through custom material is refus
 - **Failure:** the material falls back to the last good version or the plain one, with the author's line. Invalid numbers are replaced, so one bad pixel cannot
   spread through bloom.
 - **Not reached:** shadows and cutouts follow the model's own shape and texture. Glass refraction and the extra glossy reflection pass skip a custom material, which keeps environment reflections.
-- **Path-traced and hybrid renders:** they cannot run it. They use the plain material, and the render says which materials were replaced.
+- **Path-traced and hybrid renders:** they cannot run it. They use the plain material, and say which models that was: `render.coverage` before the render, and the result's warnings and `trace.drawnPlain` after it, over all its frames. A glass model that wears a shader is traced as glass: the raster has it among its opaque surfaces, which a traced picture stands in for, so leaving it to the raster would lose it.
 
 ## What version 1 cannot do, and how it says so
 

@@ -4,12 +4,14 @@
 // tests/rendering/test_surface_shader_gpu.cpp.
 
 #include "ai/tool_api.hpp"
+#include "api/engine_host.hpp"
 #include "api/jobs.hpp"
 #include "api/session.hpp"
 #include "app/edit_capture.hpp"
 #include "app/engine.hpp"
 #include "core/hash.hpp"
 #include "params/parameter_set.hpp"
+#include "pathtrace/snapshot.hpp"
 #include "scene/composition.hpp"
 #include "scene/route_liveness.hpp"
 #include "shaders/shader_format.hpp"
@@ -495,4 +497,87 @@ TEST_CASE("a ninth surface shader is refused where it is switched on, and one of
     REQUIRE(code(rig.call("shader.set", json{{"name", "s1"}, {"enabled", false}})) == "none");
     CHECK(code(rig.add("s9", json{{"node", "shell"}})) == "none");
     CHECK_FALSE(rig.call("shader.set", json{{"name", "s1"}, {"enabled", true}}).success);
+    // The check answers the same, before it takes the GPU: a host that could render, with the same project open.
+    REQUIRE(code(rig.call("project.save", json::object())) == "none");
+    api::EngineHostOptions o;
+    o.renderBackend = []() -> std::unique_ptr<api::RenderBackend> { return nullptr; };
+    o.gpuLockPath = rig.root / "avgen-gpu.lock";
+    api::EngineHost able(std::move(o));
+    able.bindHostThread();
+    api::SessionOptions so;
+    so.client = api::ClientInfo{api::ClientKind::Test, "ninth", "1"};
+    so.permissions.readRoots = {rig.root};
+    so.permissions.writeRoots = {rig.root};
+    auto session = api::Session::create(std::move(so), able);
+    REQUIRE(session.has_value());
+    REQUIRE((*session)->call("project.open", json{{"path", rig.project.string()}}).success);
+    const auto check = [&](const char* name) {
+        return (*session)->call("shader.check", json{{"name", name}, {"source", kRipple}, {"node", "shell"}});
+    };
+    for (const char* name : {"s10", "s1"}) { // a new one, and one that is switched off
+        const auto r = check(name);
+        INFO(name << ": " << r.toWire().dump().substr(0, 600));
+        REQUIRE_FALSE(r.success);
+        CHECK(r.error->code == ai::ToolErrorCode::FailedPrecondition);
+        CHECK(r.error->message == ninth.error->message);
+    }
+    const auto version = check("s3");
+    INFO(version.toWire().dump().substr(0, 600));
+    // A new version of one that is on is past the limit: what stops it is this host's missing GPU half.
+    REQUIRE_FALSE(version.success);
+    CHECK(version.error->code == ai::ToolErrorCode::Unavailable);
+    (*session)->close();
+}
+
+// ---- a traced render, which cannot run one ---------------------------------------------------------------------------
+
+namespace {
+
+const pathtrace::Capability* surfaceRow(const pathtrace::CapabilityReport& report) {
+    for (const auto& c : report.entries) {
+        if (c.feature == "surface shader") {
+            return &c;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("a trace names the models whose surface shader it draws plain", "[surface-shader][pathtrace]") {
+    Rig rig("traced");
+    REQUIRE(rig.worn().empty());
+    CHECK(surfaceRow(pathtrace::buildSnapshot(rig.engine.scene()).capabilities) == nullptr);
+    REQUIRE(code(rig.add("ripple", json{{"node", "shell"}, {"material", "skin"}})) == "none");
+    REQUIRE(rig.worn() == Names{"skin"});
+    pathtrace::SnapshotOptions hybrid;
+    hybrid.rasterOwnedPassThrough = true;
+    for (const auto& options : {pathtrace::SnapshotOptions{}, hybrid}) {
+        const pathtrace::Snapshot snap = pathtrace::buildSnapshot(rig.engine.scene(), nullptr, 0.0, options);
+        const pathtrace::Capability* row = surfaceRow(snap.capabilities);
+        REQUIRE(row != nullptr);
+        INFO(row->detail);
+        CHECK(row->support == pathtrace::Support::Unsupported);
+        CHECK(row->count == 1);
+        CHECK(row->detail.find("shell") != std::string::npos);
+        CHECK(row->detail.find("(skin)") != std::string::npos);
+        CHECK(row->detail.find("metal") == std::string::npos);
+    }
+    // Before a render: render.coverage of the open project.
+    const auto coverage = rig.call("render.coverage", json{{"time", 0.0}});
+    INFO(coverage.toWire().dump().substr(0, 3000));
+    REQUIRE(coverage.success);
+    CHECK(std::ranges::any_of(coverage.result.at("findings"), [](const json& f) {
+        return f.at("feature") == "surface shader" && f.at("message").get<std::string>().find("(skin)") != std::string::npos;
+    }));
+}
+
+TEST_CASE("glass that wears a surface shader is traced, not passed through and lost", "[surface-shader][pathtrace]") {
+    scene::Entity glass;
+    glass.material.refraction.transmission = 1.0f;
+    CHECK(pathtrace::rasterOwnedEntity(glass, false)); // the raster draws glass over the traced frame
+    glass.surfaceShader = 1;
+    CHECK_FALSE(pathtrace::rasterOwnedEntity(glass, false)); // with a shader it is not drawn as glass there
+    glass.material.alphaMode = scene::AlphaMode::Blend;
+    CHECK(pathtrace::rasterOwnedEntity(glass, false)); // see-through: the raster draws it, shader and all
 }

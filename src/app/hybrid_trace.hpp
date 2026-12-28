@@ -28,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace avgen::app {
 
@@ -74,6 +75,9 @@ public:
     // The capability report of the first frame traced: what the trace drew, approximated, dropped or left to the
     // raster (render.coverage's rows, for this job). Empty before a frame has been traced.
     [[nodiscard]] std::optional<pathtrace::CapabilityReport> firstReport() const;
+    // ADR-3345: every surface traced so far, over all the frames, that a surface shader draws in the raster and the trace
+    // drew with the model's own material.
+    [[nodiscard]] std::vector<std::string> drawnPlain() const;
     [[nodiscard]] const pathtrace::TraceSettings& settings() const { return trace_; }
     [[nodiscard]] bool denoise() const { return denoise_; }
 
@@ -96,6 +100,7 @@ private:
     mutable std::mutex mutex_; // stage_, report_, the counters below
     std::string stage_;
     std::optional<pathtrace::CapabilityReport> report_;
+    std::vector<std::string> drawnPlain_;
     std::uint64_t framesTraced_ = 0;
     double traceSeconds_ = 0.0;
     double denoiseSeconds_ = 0.0;

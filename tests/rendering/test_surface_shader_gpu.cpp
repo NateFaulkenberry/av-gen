@@ -6,9 +6,11 @@
 #include "api/engine_host.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
+#include "app/hybrid_trace.hpp"
 #include "app/offline_render.hpp"
 #include "assets/image.hpp"
 #include "core/log.hpp"
+#include "core/process_memory.hpp"
 #include "gpu/context.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
@@ -37,6 +39,7 @@
 #include <memory>
 #include <regex>
 #include <string>
+#include <vector>
 
 using namespace avgen;
 using nlohmann::json;
@@ -459,6 +462,34 @@ TEST_CASE("a render of a project whose surface shader is broken stops with its n
     CHECK(done.dump().find("missingThing") != std::string::npos);
 }
 
+// Draws nothing on the GPU: it is here because the hybrid's tracer is built into this binary only.
+TEST_CASE("a hybrid render's list of plain models covers every frame, not only the first", "[surface-shader][pathtrace]") {
+    const json block = json::array(
+        {{{"name", "one"}, {"path", "shaders/skin.wgsl"}, {"stage", "surface"}, {"node", "left"}},
+         {{"name", "two"}, {"path", "shaders/skin.wgsl"}, {"stage", "surface"}, {"node", "right"}, {"enabled", false}}});
+    Host h("traced", block, surfaceSource("s.color = vec3f(1.0, 0.0, 0.0);"));
+    app::PathTraceSettings project;
+    project.samplesPerPixel = 1;
+    project.maxDepth = 1;
+    auto settings = app::hybridTraceSettings(project, 16, 8);
+    REQUIRE(settings.has_value());
+    app::HybridFrameTracer tracer(*settings, false);
+    CHECK(tracer.drawnPlain().empty());
+    std::uint64_t frame = 0;
+    const auto trace = [&] {
+        h.host->engine().update(FrameTime{static_cast<double>(frame) / 30.0, 1.0 / 30.0, frame});
+        ++frame;
+        REQUIRE(tracer.trace(h.host->engine(), 0.0).has_value());
+    };
+    trace();
+    REQUIRE(tracer.drawnPlain() == std::vector<std::string>{"left/left (skin)"});
+    h.require("shader.set", json{{"name", "one"}, {"enabled", false}});
+    h.require("shader.set", json{{"name", "two"}, {"enabled", true}});
+    trace();
+    trace(); // the same model again is one entry
+    CHECK(tracer.drawnPlain() == std::vector<std::string>{"left/left (skin)", "right/right (skin)"});
+}
+
 TEST_CASE("the skill's surface examples compile and draw", "[gpu][shader-layer-tool][surface-shader][skills]") {
     Host h("skill");
     std::ifstream in(fs::path(AVGEN_SOURCE_DIR) / "resources/studio-plugin/skills/shader-layers/SKILL.md");
@@ -483,4 +514,125 @@ TEST_CASE("the skill's surface examples compile and draw", "[gpu][shader-layer-t
         CHECK(changed(preview, before) > 0.01);
     }
     CHECK(n >= 1);
+}
+
+// ---- what one costs (run alone, on a quiet machine): avgen_render_tests "[surface-cost]" -----------------------------
+//
+// Hidden, and without the tags the suites select by. Each prints its numbers; none holds a limit.
+
+namespace {
+
+std::string ringsSource() {
+    std::ifstream in(fs::path(AVGEN_SOURCE_DIR) / "resources/studio-plugin/skills/shader-layers/SKILL.md");
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::size_t at = text.find("fn surface(p: SurfacePoint, base: Surface) -> Surface {");
+    const std::size_t from = text.rfind("```wgsl\n", at) + 8;
+    REQUIRE(at != std::string::npos);
+    return text.substr(from, text.find("```", from) - from);
+}
+
+double middleOf(std::vector<double> v, double where = 0.5) {
+    std::ranges::sort(v);
+    return v.empty() ? -1.0 : v[std::min(v.size() - 1, static_cast<std::size_t>(where * static_cast<double>(v.size())))];
+}
+
+double secondsSince(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+}
+
+} // namespace
+
+TEST_CASE("what a surface shader adds to a frame at 1920x1080", "[.perf][surface-cost][surface-cost-frame]") {
+    Bench b;
+    b.scene.entities[1].visible = false;
+    b.scene.entities[0].transform.position = {0.0f, 0.0f, 0.0f};
+    const auto time = [&] {
+        const FrameTime t{};
+        b.layers.update(t, shaders::StdUniforms{});
+        const rendering::ShaderFrameInputs inputs{&b.layers, nullptr};
+        REQUIRE(b.renderer->renderToImageFloat(b.scene, t, 1920, 1080, &inputs).has_value());
+        return b.renderer->stats().gpuFrameMs;
+    };
+    const std::string base = surfaceSource("return base;");
+    const std::string rings = ringsSource();
+    for (const auto& [size, distance] : {std::pair{"fills the picture", 1.15f}, std::pair{"small (about 1.5% of it)", 13.0f}}) {
+        b.scene.camera.position = {0.0f, 0.0f, distance};
+        std::vector<double> plain;
+        std::vector<double> asBase;
+        std::vector<double> asRings;
+        for (int round = 0; round < 4; ++round) { // in turn, so a drift of the machine is in all three
+            for (auto* arm : {&plain, &asBase, &asRings}) {
+                if (arm == &plain) {
+                    b.takeOff();
+                } else {
+                    b.wear(arm == &asBase ? base : rings);
+                }
+                for (int i = 0; i < 28; ++i) {
+                    const double ms = time();
+                    if (i >= 8 && ms > 0.0) { // the timer answers some frames late
+                        arm->push_back(ms);
+                    }
+                }
+            }
+        }
+        const double from = middleOf(plain);
+        for (const auto& [name, arm] : {std::pair{"its own material", &plain}, std::pair{"returns its base", &asBase},
+                                        std::pair{"the skill's rings", &asRings}}) {
+            fmt::print("COST {} | {}: {:.3f} ms GPU (10% {:.3f}, 90% {:.3f}, {} frames), {:+.3f} ms\n", size, name, middleOf(*arm),
+                       middleOf(*arm, 0.1), middleOf(*arm, 0.9), arm->size(), middleOf(*arm) - from);
+        }
+        CHECK(!plain.empty());
+    }
+    CHECK(b.ctx->errorCount() == 0);
+}
+
+TEST_CASE("what a surface shader takes to compile and to keep", "[.perf][surface-cost][surface-cost-compile]") {
+    Bench b;
+    static_cast<void>(b.draw());
+    // A number of this run in each source, or the system's own shader cache answers for an earlier run.
+    const auto run = static_cast<double>(std::chrono::system_clock::now().time_since_epoch().count() % 1'000'000'007);
+    std::vector<fs::path> files;
+    const auto wearMore = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            const fs::path path = testsupport::processTempDir() / fmt::format("cost_{}.wgsl", files.size());
+            std::ofstream(path) << surfaceSource(fmt::format("s.color = base.color * (0.5 + 0.5 * sin(p.local.x * {:.3f} + {:.1f}));",
+                                                             run, static_cast<double>(files.size()) + 1.0));
+            files.push_back(path);
+            const auto added = b.layers.add(path, shaders::LayerStage::Surface);
+            REQUIRE(added.has_value());
+            auto& e = b.scene.addEntity(fmt::format("worn{}", files.size()), b.scene.entities[0].mesh);
+            e.transform.position = {static_cast<float>(files.size()) - 5.0f, 2.0f, 0.0f};
+            e.surfaceShader = *added;
+        }
+        const auto before = core::processMemory().footprint;
+        const auto began = std::chrono::steady_clock::now();
+        static_cast<void>(b.draw()); // waits for every pipeline
+        const double took = secondsSince(began);
+        for (int i = 0; i < 8; ++i) {
+            static_cast<void>(b.draw());
+        }
+        fmt::print("COMPILE {} more, {} in all: {:.2f} s, memory {:+.1f} MB\n", count, files.size(), took,
+                   (static_cast<double>(core::processMemory().footprint) - static_cast<double>(before)) / 1e6);
+        return took;
+    };
+    const auto began = std::chrono::steady_clock::now();
+    const double one = wearMore(1);
+    if (one * 3.5 < 90.0) { // the driver compiles two at a time
+        wearMore(7);
+    }
+    while (files.size() < 8 && secondsSince(began) < 100.0) {
+        wearMore(1);
+    }
+    // The same eight again on a new device: what the system's cache leaves.
+    Bench again;
+    static_cast<void>(again.draw());
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        const auto added = again.layers.add(files[i], shaders::LayerStage::Surface);
+        REQUIRE(added.has_value());
+        again.scene.addEntity(fmt::format("worn{}", i), again.scene.entities[0].mesh).surfaceShader = *added;
+    }
+    const auto warm = std::chrono::steady_clock::now();
+    static_cast<void>(again.draw());
+    fmt::print("COMPILE the same {} on a new device: {:.2f} s\n", files.size(), secondsSince(warm));
+    CHECK(b.ctx->errorCount() == 0);
 }

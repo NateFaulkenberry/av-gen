@@ -146,7 +146,8 @@ json jobRecordSchema(bool withTimedOut) {
                             "(the size it was drawn at inside: the project's render supersample multiplies both sides), "
                             "timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace "
                             "(hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, "
-                            "denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for "
+                            "denoiseSeconds, interruptions, drawnPlain: the models whose surface shader the trace "
+                            "could not run, by name (their own material was drawn), coverage: render.coverage's {rows, caveats, findings} for "
                             "the first traced frame}; null for raster); null before")},
         {"cancelRequested", schema::boolean("job.cancel was called")},
         {"created", schema::string("UTC, ISO 8601")},

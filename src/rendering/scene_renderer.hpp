@@ -1323,7 +1323,6 @@ private:
     // OpaqueCull, OpaqueNoCull, Blend; 3-5 the same with program textures, present only when a program samples one.
     std::unique_ptr<CompiledMaterialVariants> entityMaterials_;
     std::unique_ptr<SurfaceShaders> surfaceShaders_; // ADR-3345
-    bool surfaceTracedWarned_ = false;
     CompiledMaterialsMode compiledMode_ = CompiledMaterialsMode::Off;
     // ADR-1815: the lit features this scene has used since it opened. Sticky, so a feature that comes and goes with the
     // music (a wave on the beat) costs one more variant once, not a variant switch every time it appears.

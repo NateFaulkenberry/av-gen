@@ -206,7 +206,7 @@ struct GpuJobOutcome {
     std::uint64_t pipelinesCreated = 0; // pipeline creations that landed during start, compiled or from a cache
     std::vector<rendering::DraftFeatureState> draftFeatures; // ADR-2206: the treatments a Draft render drew with
     // ADR-2341, a hybrid job: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds,
-    // denoiseSeconds, interruptions} and `coverage`, the first traced frame's capability rows as render.coverage reports them.
+    // denoiseSeconds, interruptions, drawnPlain (ADR-3345: names)} and `coverage`, the first traced frame's capability rows as render.coverage reports them.
     // Null for a raster job.
     nlohmann::json trace = nullptr;
     std::uint64_t preRollFrames = 0;    // ADR-2235: frames played and discarded before a seek range

@@ -6,6 +6,7 @@
 #include "pathtrace/trace_job.hpp"
 #include "rendering/scene_renderer.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -87,6 +88,11 @@ std::optional<pathtrace::CapabilityReport> HybridFrameTracer::firstReport() cons
     return report_;
 }
 
+std::vector<std::string> HybridFrameTracer::drawnPlain() const {
+    std::lock_guard lock(mutex_);
+    return drawnPlain_;
+}
+
 Result<std::shared_ptr<const rendering::TracedFrame>> HybridFrameTracer::trace(const Engine& engine, double seconds) {
     const auto t0 = std::chrono::steady_clock::now();
     samplesDone_.store(0, std::memory_order_relaxed);
@@ -99,6 +105,11 @@ Result<std::shared_ptr<const rendering::TracedFrame>> HybridFrameTracer::trace(c
         if (!report_) {
             report_ = snapshot.capabilities;
             first = true;
+        }
+        for (const std::string& name : snapshot.drawnPlain) {
+            if (std::find(drawnPlain_.begin(), drawnPlain_.end(), name) == drawnPlain_.end()) {
+                drawnPlain_.push_back(name);
+            }
         }
     }
     if (first) {

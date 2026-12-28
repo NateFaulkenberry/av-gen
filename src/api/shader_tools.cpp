@@ -265,8 +265,8 @@ constexpr const char* kSurfaceContract =
     "space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; "
     "there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline "
     "does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and "
-    "shapes made from primitives are refused for now; and a path-traced render draws the model's own material. At most 8 in a "
-    "scene.";
+    "shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 "
+    "switched on in a scene.";
 
 struct SurfaceTarget {
     std::string node;
@@ -435,6 +435,9 @@ void registerShaderTools(ai::ToolRegistry& registry) {
             const SurfaceTarget target{args.value("node", std::string{}), args.value("material", std::string{})};
             if (surface) {
                 if (auto bad = readSurfaceTarget(engine, target)) {
+                    return *bad;
+                }
+                if (auto bad = refuseNinthSurface(engine, name)) { // its preview would show the model plain
                     return *bad;
                 }
             } else if (!target.node.empty() || !target.material.empty()) {
@@ -671,10 +674,8 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                 }
                 entry["node"] = on.node;
                 entry["material"] = on.material;
-                if (!replaced || block[static_cast<std::size_t>(at)].value("enabled", true)) {
-                    if (auto bad = refuseNinthSurface(engine, name)) {
-                        return *bad;
-                    }
+                if (auto bad = refuseNinthSurface(engine, name)) {
+                    return *bad;
                 }
             }
             json values = shader.value("inputs", json::object());

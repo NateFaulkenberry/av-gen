@@ -5410,11 +5410,6 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                     return fail("surface shader {}", why);
                 }
             }
-            if (traced && !used.empty() && !surfaceTracedWarned_) {
-                log::warn("a path-traced picture draws {} model surface(s) with their own material: a surface shader runs only "
-                          "in the live renderer", used.size());
-                surfaceTracedWarned_ = true;
-            }
         }
         // Mesh-mode SDF objects draw through the entity lit pipelines (ADR-027), so they take the variant too.
         const wgpu::RenderPipeline cull = entityMaterials_ ? entityMaterials_->pipeline(0) : wgpu::RenderPipeline{};
