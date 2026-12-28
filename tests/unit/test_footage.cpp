@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <signal.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include <array>
@@ -705,7 +706,10 @@ TEST_CASE("footage.read runs the reader shut in: no network, nothing of the home
     CHECK(said.find("home shut") != std::string::npos);
     CHECK(said.find("outside shut") != std::string::npos);
     CHECK(said.find("net 1\n") != std::string::npos); // not permitted, rather than refused by the port
-    CHECK(std::ranges::any_of(std::array{"nice 15", "nice 16", "nice 17", "nice 18", "nice 19", "nice 20"}, [&](const char* n) { return said.find(n) != std::string::npos; })); // on top of the test's own
+    // 15 below the test's own priority, which is not 0 everywhere (a hosted CI runner starts below it); 20 is the floor.
+    const int own = getpriority(PRIO_PROCESS, 0);
+    INFO("the test's own niceness " << own);
+    CHECK(said.find("nice " + std::to_string(std::min(own + 15, 20)) + "\n") != std::string::npos);
     CHECK_FALSE(fs::exists(outside));
     CHECK(takesLeft().empty());
     const json note = json::parse(slurp(rig.project / "art" / "footage" / "wave" / "take.json"));
