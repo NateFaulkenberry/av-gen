@@ -45,7 +45,7 @@ for them. Do not get around a failed minimum requirement without their yes.
 
 | | |
 |---|---|
-| Start | double-click **AV Gen** on the Desktop, or `avgen` in Terminal |
+| Start | open **AV Gen** in Applications, or `avgen` in Terminal (built it yourself: the icon on the Desktop) |
 | Update | `avgen update` |
 | Check | `avgen check` |
 | First scene, sound, MIDI, playing live | `avgen guide` |
@@ -73,9 +73,12 @@ me what to keep."
 
 ## Good to know
 
-- **macOS asks for the microphone in Terminal's name,** because Terminal starts AV Gen. BlackHole and
-  audio interfaces need that permission too. Without it the input is silent.
-- **A rebuild can make macOS ask again** for folders such as the Desktop.
+- **macOS asks for the microphone** when AV Gen first listens. BlackHole and audio interfaces need that
+  permission too. Without it the input is silent.
+- **The download is signed and checked by Apple.** The installer checks the signature before it replaces anything.
+  NDI output does not work in it.
+- **A copy you build yourself** asks for the microphone in Terminal's name, because Terminal starts it, and a
+  rebuild can make macOS ask again for folders such as the Desktop.
 - **AV Gen has its own Claude sign-in** (Settings > Claude > Accounts), apart from the one in Terminal.
 - **Claude in AV Gen can read** the open project and `Documents/AV Gen`. You can add folders in Settings >
   Claude > Readable folders. What it reads is sent to Anthropic.

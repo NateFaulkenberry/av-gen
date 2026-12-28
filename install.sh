@@ -18,20 +18,21 @@ export LC_CTYPE=en_US.UTF-8
 REPO_URL="https://github.com/NateFaulkenberry/av-gen.git"
 ISSUES_URL="https://github.com/NateFaulkenberry/av-gen/issues"
 RELEASE_URL="${AVGEN_RELEASE_URL:-https://github.com/NateFaulkenberry/av-gen/releases/download/preview}" # ci.yml puts each passing build here
-RAW_URL="https://raw.githubusercontent.com/NateFaulkenberry/av-gen/main/install.sh"
 BLENDER_MCP_REPO="https://projects.blender.org/lab/blender_mcp"
 BLENDER_MCP_COMMIT="ff54e4d8f6b09502f2f466189cca0e52b4a91643"
 HYTHON="/Applications/Houdini/Current/Frameworks/Houdini.framework/Versions/Current/Resources/bin/hython"
 BLACKHOLE="/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver"
 MIN_MACOS=26
 MIN_CLT=26
+TEAM_ID="QS3SZF6HDB" # the Developer ID team that signs the ready-built app
 MIN_CLAUDE="2.1.318" # src/app/claude_accounts.hpp, kMinimumVersion
 NEED_FREE_GB=25
 STEPS=11 # 13 when AV Gen is built here
 
 ST="$HOME/.avgen-install"
 DIR="${AVGEN_DIR:-$HOME/Developer/av-gen}"
-APP="${AVGEN_APP:-$HOME/Applications/AV-Gen}"
+APP="${AVGEN_APP:-/Applications/AV Gen.app}"
+if [ -z "${AVGEN_APP:-}" ] && [ ! -e "$APP" ] && { [ -d "$HOME/Applications/AV Gen.app" ] || [ ! -w /Applications ]; }; then APP="$HOME/Applications/AV Gen.app"; fi
 WAY=app # app: the ready-built download | build: the code, built on this Mac
 PROJECTS="$HOME/Documents/AV Gen"
 LAUNCHER="$HOME/.local/bin/avgen"
@@ -281,7 +282,7 @@ job() {
 
 # Where the app and this script live, for either way of installing.
 paths() {
-    if [ $WAY = build ]; then BIN="$DIR/build/release/src/avgen" SELF="$DIR/install.sh"; else BIN="$APP/bin/avgen" SELF="$APP/install.sh"; fi
+    if [ $WAY = build ]; then BIN="$DIR/build/release/src/avgen" SELF="$DIR/install.sh"; else BIN="$APP/Contents/MacOS/avgen" SELF="$APP/Contents/Resources/install.sh"; fi
 }
 find_way() { # what is installed here
     if [ -f "$ST/way" ]; then WAY=$(cat "$ST/way"); elif [ -d "$DIR/.git" ] && [ ! -d "$APP" ]; then WAY=build; fi
@@ -348,7 +349,7 @@ terms() {
     say "Mac password; macOS asks for that, and nothing shows while you type. You can stop with"
     say "Control-C and run it again later: it carries on from what is already there."
     gap
-    yes_no accept_prerelease "Do you understand this and want to continue?" no accept || stop "Nothing was installed."
+    yes_no accept_prerelease "Do you understand this and want to continue?" no accept || { rm -f "$ST/answers/accept_prerelease"; stop "Nothing was installed."; }
 }
 
 # ---- 2: the Mac -----------------------------------------------------------------------------------------------------
@@ -410,7 +411,7 @@ machine() {
     fi
     if [ -n "$BELOW" ]; then
         say "Below the minimum: ${BELOW%, }. AV Gen may not start, or may be too slow to use."
-        yes_no below_minimum "Install anyway, at your own risk?" no accept || stop "Nothing was installed."
+        yes_no below_minimum "Install anyway, at your own risk?" no accept || { rm -f "$ST/answers/below_minimum"; stop "Nothing was installed."; }
     else
         good "This Mac can run AV Gen."
     fi
@@ -797,18 +798,25 @@ newest() { # reads it into N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
     N_DATE=$(plutil -extract date raw -o - "$m") N_SIZE=$(plutil -extract size raw -o - "$m") N_OS=$(plutil -extract minMacOS raw -o - "$m")
     case "$N_FILE$N_SHA$N_COMMIT$N_SIZE" in *[!A-Za-z0-9._-]*) return 1 ;; esac
 }
-put_app() { # the new app takes the old one's place, which stays beside it as AV-Gen.previous
+put_app() { # the new app takes the old one's place; the old one waits in $ST/previous
     if pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run this again."; fi
+    local notarized="spctl --assess --type execute \"\$n\"
+[ \"\$(codesign -dvv \"\$n\" 2>&1 | sed -n 's/^TeamIdentifier=//p')\" = $TEAM_ID ] || { echo 'This app was not signed by AV Gen.'; exit 1; }"
+    case "$RELEASE_URL" in file://*) notarized=true ;; esac # a tester's own local build has no Apple signature
     job download "Download AV Gen ($((N_SIZE / 1000000)) MB)" "set -e
-w=\"$APP.new\"; rm -rf \"\$w\"; mkdir -p \"\$w\"
-curl -fL --retry 3 \"$RELEASE_URL/$N_FILE\" -o \"\$w/a.tar.gz\"
-[ \"\$(shasum -a 256 < \"\$w/a.tar.gz\" | cut -d' ' -f1)\" = \"$N_SHA\" ] || { echo 'The download is damaged: its checksum is wrong.'; exit 1; }
-tar -xzf \"\$w/a.tar.gz\" -C \"\$w\"
-\"\$w/AV-Gen/bin/avgen\" --version
-if [ -d \"$APP\" ]; then rm -rf \"$APP.previous\"; mv \"$APP\" \"$APP.previous\"; fi
-mv \"\$w/AV-Gen\" \"$APP\"; rm -rf \"\$w\"
-printf '%s' $N_COMMIT > \"$APP/.commit\"" || return 1
-    [ -f "$SELF" ] || curl -fsSL "$RAW_URL" -o "$SELF" 2>/dev/null || cp "$0" "$SELF"
+w=\"$ST/new\"; n=\"\$w/AV Gen.app\"; rm -rf \"\$w\"; mkdir -p \"\$w\" \"$(dirname "$APP")\"
+curl -fL --retry 3 \"$RELEASE_URL/$N_FILE\" -o \"\$w/a.zip\"
+[ \"\$(shasum -a 256 < \"\$w/a.zip\" | cut -d' ' -f1)\" = \"$N_SHA\" ] || { echo 'The download is damaged: its checksum is wrong.'; exit 1; }
+ditto -x -k \"\$w/a.zip\" \"\$w\"
+codesign --verify --deep --strict \"\$n\"
+$notarized
+\"\$n/Contents/MacOS/avgen\" --version
+if [ -d \"$APP\" ]; then
+  rm -rf \"$ST/previous\"; mkdir -p \"$ST/previous\"
+  mv \"$APP\" \"$ST/previous/AV Gen.app\" || { echo 'macOS did not let Terminal replace the app. System Settings > Privacy & Security > App Management: turn Terminal on, then try again.'; exit 1; }
+fi
+mv \"\$n\" \"$APP\"; rm -rf \"\$w\"
+printf '%s' $N_COMMIT > \"$ST/commit\""
 }
 
 download_step() {
@@ -819,13 +827,14 @@ download_step() {
         [ -x "$BIN" ] && { warn "The newest version could not be looked up. The one you have stays."; return; }
         stop "The ready-built app cannot be downloaded right now. Check the internet connection and try again, or run this again and choose to build it. Still stuck: $ISSUES_URL"
     fi
-    if [ "$(cat "$APP/.commit" 2>/dev/null)" = "$N_COMMIT" ]; then good "AV Gen is here and up to date"; return; fi
+    if [ -x "$BIN" ] && [ "$(cat "$ST/commit" 2>/dev/null)" = "$N_COMMIT" ]; then good "AV Gen is here and up to date"; return; fi
     at_least "$(sw_vers -productVersion)" "$N_OS" || stop "This version needs macOS $N_OS or newer."
     put_app || stop "The download did not finish. Run the installer again. If it keeps failing: $ISSUES_URL"
     good "In $APP"
 }
 
 setup_step() {
+    local start=""
     step "Setting things up"
     if [ $REHEARSE = 1 ]; then
         pretend "make $PROJECTS for your projects"
@@ -836,11 +845,13 @@ setup_step() {
         if [ -e "$LAUNCHER" ] && ! /usr/bin/grep -qs 'AV Gen launcher' "$LAUNCHER"; then
             warn "$LAUNCHER already exists and is not ours. It was left alone."
         else
+            [ $WAY = app ] && start="[ \$# = 0 ] && exec open \"$APP\""
             cat > "$LAUNCHER" <<EOF
 #!/bin/bash
 # AV Gen launcher, written by install.sh
 export PATH="\$HOME/.local/bin:/opt/homebrew/bin:\$PATH"
 if [ "\${1:-}" = update ] || [ "\${1:-}" = check ] || [ "\${1:-}" = guide ] || [ "\${1:-}" = uninstall ]; then exec bash "$SELF" "\$@"; fi
+$start
 exec "$BIN" "\$@"
 EOF
             chmod +x "$LAUNCHER"
@@ -851,6 +862,7 @@ EOF
             dim "New Terminal windows will know the command." ;;
         esac
     fi
+    [ $WAY = app ] && return 0 # it is in Applications like any other app
     [ $REHEARSE = 1 ] || { printf '#!/bin/bash\nexec "%s"\n' "$LAUNCHER" > "$ST/start.command"; chmod +x "$ST/start.command"; }
     if yes_no desktop_icon "Put an \"AV Gen\" icon on your Desktop? Double-click it to start the app." yes; then
         if [ $REHEARSE = 1 ]; then pretend "write ~/Desktop/AV Gen.command"; else
@@ -892,6 +904,7 @@ check_all() {
         probe 1 "AV Gen draws a picture" "see $ST/log/first-picture.log" draws
     fi
     probe 1 "The avgen command" "run bash install.sh again" test -x "$LAUNCHER"
+    [ $WAY = build ] || probe 1 "Everything the app needs is inside it" "run bash install.sh again" "$BIN" --check-install
     if [ "$(saved accept_claude)" = yes ] || [ $REHEARSE = 1 ]; then
         probe 0 "Claude Code is new enough" "run: claude update" claude_new_enough
     fi
@@ -914,20 +927,26 @@ check_step() {
 
 # ---- after ------------------------------------------------------------------------------------------------------------
 
+where() { case "$APP" in /Applications/*) echo "your Applications folder" ;; *) echo "$(dirname "$APP")" ;; esac; }
 first_run() {
     gap
-    say "${B}Start AV Gen${R}   double-click ${B}AV Gen${R} on the Desktop, or type ${B}avgen${R} in a new Terminal window."
+    if [ $WAY = app ]; then say "${B}Start AV Gen${R}   open ${B}AV Gen${R} in $(where), or type ${B}avgen${R} in a new Terminal window."
+    else say "${B}Start AV Gen${R}   double-click ${B}AV Gen${R} on the Desktop, or type ${B}avgen${R} in a new Terminal window."; fi
     say "${B}Update it${R}      avgen update        ${B}Check it${R}  avgen check        ${B}Help${R}  avgen guide"
     dim "Remove it: avgen uninstall"
-    dim "Keep the Terminal window open while AV Gen runs: closing it closes the app."
+    [ $WAY = app ] || dim "Keep the Terminal window open while AV Gen runs: closing it closes the app."
     gap
     say "${B}The first time you open it${R}"
     say "1. ${B}Claude:${R} press Cmd+, for Settings, choose Claude, then Accounts, add an account and sign in."
     say "2. ${B}Readable folders,${R} on the same page: Claude can read Documents/AV Gen. Add a folder if you"
     say "   want it to use your songs or pictures from there."
     say "3. ${B}Microphone:${R} macOS asks when AV Gen first listens. Choose Allow, even for BlackHole or an"
-    say "   interface. The question names ${B}Terminal${R}, because Terminal started AV Gen."
-    say "   Missed it? System Settings > Privacy & Security > Microphone, turn Terminal on, restart AV Gen."
+    if [ $WAY = app ]; then
+        say "   interface. Missed it? System Settings > Privacy & Security > Microphone, turn AV Gen on, restart it."
+    else
+        say "   interface. The question names ${B}Terminal${R}, because Terminal started AV Gen."
+        say "   Missed it? System Settings > Privacy & Security > Microphone, turn Terminal on, restart AV Gen."
+    fi
     say "4. ${B}The first minutes are slow.${R} Each new scene stutters while its graphics code is prepared."
 }
 
@@ -1033,11 +1052,11 @@ finish() {
     gap
     if [ "$MODE" = agent ]; then
         flush
-        echo "@@DONE Show the person the text above. Ask whether to start AV Gen; it is best started from their own Terminal or the Desktop icon."
+        echo "@@DONE Show the person the text above. Ask whether to start AV Gen; they start it themselves, the way the text says."
         return
     fi
     if yes_no run_now "Open AV Gen now?" yes; then
-        if [ $REHEARSE = 1 ]; then pretend "$LAUNCHER"; else open -a Terminal "$HOME/.avgen-install/start.command" 2>/dev/null || say "Type: avgen"; fi
+        if [ $REHEARSE = 1 ]; then pretend "open AV Gen"; elif [ $WAY = app ]; then open "$APP"; else open -a Terminal "$HOME/.avgen-install/start.command" 2>/dev/null || say "Type: avgen"; fi
     fi
     printf '\n  %sHave fun, and tell us what breaks.%s\n\n' "$C3" "$R"
 }
@@ -1059,7 +1078,7 @@ update_app() {
     [ -x "$BIN" ] || stop "AV Gen is not at $APP. Run the installer first."
     newest || stop "The update could not be looked up. Check the internet connection."
     local old
-    old=$(cat "$APP/.commit" 2>/dev/null)
+    old=$(cat "$ST/commit" 2>/dev/null)
     if [ "$old" = "$N_COMMIT" ]; then good "AV Gen is up to date."; flush; return; fi
     say "There is a new version, from $N_DATE ($((N_SIZE / 1000000)) MB)."
     [ -z "$old" ] || say "What changed: https://github.com/NateFaulkenberry/av-gen/compare/${old:0:9}...${N_COMMIT:0:9}"
@@ -1068,8 +1087,9 @@ update_app() {
     put_app || stop "The download did not finish. The version you have is unchanged."
     check_all
     if [ $PROBLEMS != 0 ]; then
-        mv "$APP" "$APP.failed" && mv "$APP.previous" "$APP"
-        rm -rf "$APP.failed"
+        rm -rf "$ST/failed"
+        mv "$APP" "$ST/failed" && mv "$ST/previous/AV Gen.app" "$APP" && printf '%s' "$old" > "$ST/commit"
+        rm -rf "$ST/failed"
         stop "The new version did not work on this Mac, so the one you had is back. Please tell us: $ISSUES_URL"
     fi
     good "AV Gen is updated."
@@ -1134,7 +1154,7 @@ take_reader() { plutil -extract claude.agents.filmReader raw -o - "$HOME/Library
 
 find_items() {
     local note mine caches f
-    [ -x "$APP/bin/avgen" ] && item app-ready 1 "AV Gen" "$(du -sh "$APP" 2>/dev/null | cut -f1 | tr -d ' ')"
+    [ -x "$APP/Contents/MacOS/avgen" ] && item app-ready 1 "AV Gen" "$(du -sh "$APP" 2>/dev/null | cut -f1 | tr -d ' ')"
     if [ -d "$DIR/.git" ]; then
         note="$(du -sh "$DIR" 2>/dev/null | cut -f1 | tr -d ' ')"
         mine=1
@@ -1307,7 +1327,7 @@ EOF
         [ $REHEARSE = 1 ] || brewed --formula uv || to_trash "$HOME/.local/bin/uvx"
         brew_remove uv uv formula uv "$HOME/.local/bin/uv"
     fi
-    chosen app-ready && drop "AV Gen" "$APP" "$APP.previous"
+    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/commit"; }
     chosen app && drop "AV Gen's code" "$DIR"
     chosen projects && drop "your projects" "$PROJECTS"
     if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && [ ! -e "$LAUNCHER" ]; then
@@ -1339,8 +1359,9 @@ EOF
         warn "$LEFT thing(s) stayed, as said above. Run this again to retry."
     fi
     say "Empty the Trash when you are sure, to get the space back."
-    dim "Terminal keeps its microphone permission: System Settings > Privacy & Security > Microphone."
+    dim "macOS may still list AV Gen or Terminal under Privacy & Security > Microphone. You can switch it off there."
     rm -f "$ST/answers/remove" "$ST/answers/remove_sure" "$ST/answers/remove_projects" "$ST/answers/remove_houdini"
+    rmdir "$ST/answers" "$ST" 2>/dev/null
     flush
 }
 
