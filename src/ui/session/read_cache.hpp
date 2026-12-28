@@ -9,6 +9,8 @@
 //   Refetch::OnProject   values (a node's facts, a parameter): refetched when `revisions.project` moves, debounced by
 //                        250 ms so a drag elsewhere does not re-read every frame
 //   Refetch::OnOpen      facts that change only with the project (its asset catalogue): refetched on another project
+//   Refetch::Watched     OnProject, and again every `watchInterval`: light reads of state that can change with no
+//                        revision moving (whether a live input has set the project's song aside)
 //
 // Another project open (the GENERATION moves) drops every entry: a value from the last project is wrong and
 // plausible, which is worse than none. While a refetch is in flight the stale value is still returned, marked stale.
@@ -27,7 +29,7 @@
 
 namespace avgen::ui::session {
 
-enum class Refetch : std::uint8_t { OnScene, OnProject, OnOpen };
+enum class Refetch : std::uint8_t { OnScene, OnProject, OnOpen, Watched };
 
 struct RevisionKey {
     std::uint64_t generation = 0; // the open project (studio store's `session.generation`)
@@ -41,6 +43,7 @@ public:
     using Clock = std::chrono::steady_clock;
     struct Options {
         std::chrono::milliseconds valuesDebounce{250};
+        std::chrono::milliseconds watchInterval{500};
         std::size_t capacity = 256;
     };
 
@@ -48,6 +51,7 @@ public:
         const nlohmann::json* value = nullptr; // the last successful result, or null
         bool fresh = false;                    // valid for the current revisions
         bool pending = false;                  // a fetch is in flight
+        std::uint64_t serial = 0;              // moves each time a new result lands
         std::optional<ai::ToolError> error;    // the last fetch's refusal (the value, if any, is older)
     };
 
@@ -72,6 +76,8 @@ private:
         std::optional<ai::ToolError> error;
         std::optional<RevisionKey> failedFor; // a refused read is not retried until the revisions move
         std::uint64_t lastUsed = 0;
+        std::uint64_t serial = 0;
+        Clock::time_point askedAt{};
     };
     [[nodiscard]] bool stale(const Entry& e, Refetch rule) const;
     void evictIfFull();

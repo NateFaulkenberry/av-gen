@@ -274,7 +274,7 @@ void InspectModel::updateAssets(Clock::time_point now, const Visible& visible) {
     }
     if (visible.assets) {
         const session::ReadCache::Read r =
-            cache_.read(tool::sequence_get_state, json{{"limit", 1}}, session::Refetch::OnProject);
+            cache_.read(tool::sequence_get_state, json{{"limit", 1}}, session::Refetch::Watched);
         if (r.value != nullptr) {
             mainTrack_ = edit::parseMainTrack(*r.value);
         }
