@@ -20,7 +20,7 @@ ISSUES_URL="https://github.com/NateFaulkenberry/av-gen/issues"
 RELEASE_URL="${AVGEN_RELEASE_URL:-https://github.com/NateFaulkenberry/av-gen/releases/download/preview}" # ci.yml puts each passing build here
 RAW_URL="https://raw.githubusercontent.com/NateFaulkenberry/av-gen/main/install.sh"
 BLENDER_MCP_REPO="https://projects.blender.org/lab/blender_mcp"
-BLENDER_MCP_COMMIT="ff54e4d"
+BLENDER_MCP_COMMIT="ff54e4d8f6b09502f2f466189cca0e52b4a91643"
 HYTHON="/Applications/Houdini/Current/Frameworks/Houdini.framework/Versions/Current/Resources/bin/hython"
 BLACKHOLE="/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver"
 MIN_MACOS=26
@@ -302,7 +302,7 @@ fetch_cask() { # TOKEN: shell lines that leave the checked download at $t/f
     cat <<EOF
 set -e
 t=\$(mktemp -d)
-trap 'hdiutil detach "\$t/m" >/dev/null 2>&1; rm -rf "\$t"' EXIT
+trap 'hdiutil detach "\$t/m" >/dev/null 2>&1 || true; rm -rf "\$t"' EXIT
 curl -fsSL --retry 3 https://formulae.brew.sh/api/cask/$1.json -o "\$t/c.json"
 u=\$(plutil -extract url raw -o - "\$t/c.json")
 s=\$(plutil -extract sha256 raw -o - "\$t/c.json")
@@ -628,7 +628,13 @@ blender_step() {
     say "AV Gen's agents need it; people don't. It runs only while an agent is working."
     if have blender-mcp || { [ $REHEARSE = 0 ] && [ -x "$HOME/.local/bin/blender-mcp" ]; }; then good "Blender MCP"
     elif yes_no blender_mcp "Install the Blender connector?" yes; then
-        get_uv && job blender-mcp "Blender MCP" "\"$(uv_bin)\" tool install --python 3.12 'blender-mcp @ $BLENDER_MCP_REPO/archive/$BLENDER_MCP_COMMIT.tar.gz#subdirectory=mcp'" && record blender-mcp
+        # Its site gives the files over git only; dulwich is a git client that does not need Apple's tools.
+        get_uv && job blender-mcp "Blender MCP" "set -e
+t=\$(mktemp -d); trap 'rm -rf \"\$t\"' EXIT
+u=\"$(uv_bin)\"; g='tool run --python 3.12 --from dulwich==0.24.10 dulwich'
+\"\$u\" \$g clone '$BLENDER_MCP_REPO.git' \"\$t/c\"
+cd \"\$t/c\"; \"\$u\" \$g checkout $BLENDER_MCP_COMMIT
+\"\$u\" tool install --force --python 3.12 ./mcp" && record blender-mcp
         dim "AV Gen finds it by itself. Nothing has to be set in Blender."
     fi
     dim "Only if you also want Claude to control a Blender window you have open (outside AV Gen):"
@@ -1301,7 +1307,7 @@ EOF
     chosen app-ready && drop "AV Gen" "$APP" "$APP.previous"
     chosen app && drop "AV Gen's code" "$DIR"
     chosen projects && drop "your projects" "$PROJECTS"
-    if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && chosen starters; then
+    if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && [ ! -e "$LAUNCHER" ]; then
         cp "$HOME/.zprofile" "$HOME/.zprofile.before-avgen-uninstall"
         # Homebrew's line stays while Homebrew does.
         /usr/bin/grep -v 'local/bin.*# AV Gen installer$' "$HOME/.zprofile.before-avgen-uninstall" > "$HOME/.zprofile"
@@ -1338,6 +1344,7 @@ EOF
 find_left() { # when nothing we installed is left, our notes go too
     [ $REHEARSE = 1 ] && return 0
     [ -d "$DIR" ] || [ -d "$APP" ] && return 0
+    [ -d "$BLACKHOLE" ] || rm -f "$ST/installed/blackhole"
     [ -z "$(ls "$ST/installed" 2>/dev/null)" ] && to_trash "$ST" && mkdir -p "$ST/answers"
     return 0
 }
