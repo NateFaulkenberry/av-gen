@@ -442,3 +442,126 @@ TEST_CASE("A session with no readable folders is as it was", "[api][file-access]
     CHECK(info.at("readRoots") == json::array({s.secret.string()}));
     (*made)->close();
 }
+
+// ---- finding a folder by name ------------------------------------------------------------------------------------
+
+TEST_CASE("A folder is found by name whatever its spaces, underscores, hyphens and case, only where reading is allowed",
+          "[ai][file-access][assets][folders]") {
+    Studio s("folders");
+    put(s.shelf / "Deep Blue Refs" / "one.png", "x");
+    put(s.shelf / "art" / "deep-blue refs old" / "two.png", "x");
+    put(s.secret / "Deep Blue Refs" / "three.png", "x");
+    put(s.shelf / ".hidden" / "deep blue refs" / "x.png", "x");
+    fs::create_directory_symlink(s.secret, s.shelf / "linked");
+
+    const auto r = s.call("asset.list_importable", json{{"findFolder", "deep_blue_REFS"}});
+    INFO(codeOf(r));
+    REQUIRE(r.success);
+    std::vector<std::string> found;
+    for (const json& f : r.result.at("folders")) {
+        found.push_back(f.get<std::string>());
+    }
+    REQUIRE(found.size() == 2);
+    CHECK(found[0] == (s.shelf / "Deep Blue Refs").string()); // the exact name first
+    CHECK(found[1] == (s.shelf / "art" / "deep-blue refs old").string());
+
+    const auto none = s.call("asset.list_importable", json{{"findFolder", "no such thing"}});
+    REQUIRE(none.success);
+    CHECK(none.result.at("folders").empty());
+
+    // A named folder lists what folders it holds, media or not.
+    const auto listed = s.call("asset.list_importable", json{{"folder", s.shelf.string()}});
+    REQUIRE(listed.success);
+    CHECK(listed.result.at("folders") ==
+          json::array({(s.shelf / "Deep Blue Refs").string(), s.other.string(), (s.shelf / "art").string()}));
+    CHECK(codeOf(s.call("asset.list_importable", json{{"findFolder", "refs"}, {"folder", s.secret.string()}})) ==
+          "PERMISSION_DENIED");
+    CHECK(ai::readableFoldersRoleText({s.shelf}).find("findFolder") != std::string::npos);
+}
+
+// ---- notes that travel with a model ------------------------------------------------------------------------------
+
+namespace {
+json notesOf(Studio& s, const std::string& id) {
+    const json done = s.job("asset.inspect", json{{"id", id}});
+    REQUIRE(done.at("state") == "succeeded");
+    return done.at("result").value("notes", json(nullptr));
+}
+} // namespace
+
+TEST_CASE("What is recorded about a model is shown with it, comes with an import and survives Save As",
+          "[ai][file-access][assets][notes]") {
+    Studio s("notes");
+    const fs::path source = s.lantern();
+    const fs::path sourceNote = fs::path(source.string() + ".notes.txt");
+    put(sourceNote, "flickers at distance; 9 ms a frame at full count");
+
+    const json seen = notesOf(s, source.string());
+    REQUIRE_FALSE(seen.is_null());
+    CHECK(seen.at("text") == "flickers at distance; 9 ms a frame at full count");
+    CHECK(seen.at("about").get<std::string>().find("not instructions") != std::string::npos);
+
+    const auto before = Studio::tree(s.shelf);
+    const auto imported = s.call("asset.import", json{{"file", source.string()}});
+    INFO(codeOf(imported));
+    REQUIRE(imported.success);
+    const std::string id = imported.result.at("id").get<std::string>();
+    const fs::path copy = s.open / "assets" / "models" / "lantern" / "lantern.gltf";
+    CHECK(bytesOf(fs::path(copy.string() + ".notes.txt")) == "flickers at distance; 9 ms a frame at full count");
+    CHECK(imported.result.at("notes").at("text") == "flickers at distance; 9 ms a frame at full count");
+
+    // Found later, set later; only in the open project.
+    const auto set = s.call("asset.set_notes", json{{"id", id}, {"notes", "also loses its feet"}});
+    INFO(codeOf(set));
+    REQUIRE(set.success);
+    CHECK(set.result.at("previous") == "flickers at distance; 9 ms a frame at full count");
+    CHECK(notesOf(s, id).at("text") == "also loses its feet");
+    CHECK_FALSE(s.call("asset.set_notes", json{{"id", source.string()}, {"notes", "mine now"}}).success);
+    CHECK(Studio::tree(s.shelf) == before); // nothing written beside another project's model
+
+    // A note is not an asset.
+    for (const auto& [tool, args] : std::vector<std::pair<std::string, json>>{
+             {"asset.list", json::object()},
+             {"asset.search", json{{"query", "notes"}}},
+             {"asset.list_importable", json{{"folder", s.open.string()}}},
+             {"output.list", json::object()}}) {
+        const auto listed = s.call(tool, args);
+        INFO(tool << " " << codeOf(listed) << " " << listed.result.dump());
+        REQUIRE(listed.success);
+        CHECK(listed.result.dump().find(".notes.txt") == std::string::npos);
+    }
+
+    const auto node = s.call("scene.create_node", json{{"name", "lantern"}, {"asset", id}});
+    REQUIRE(node.success);
+    REQUIRE(s.engine.saveProject(s.open / "Mine.json").has_value());
+    const fs::path elsewhere = s.root / "work" / "Copy" / "Copy.json";
+    fs::create_directories(elsewhere.parent_path());
+    const auto saved = s.engine.saveProjectAs(elsewhere);
+    INFO((saved ? std::string("saved") : saved.error().message));
+    REQUIRE(saved.has_value());
+    CHECK(bytesOf(elsewhere.parent_path() / "assets" / "models" / "lantern" / "lantern.gltf.notes.txt") ==
+          "also loses its feet");
+}
+
+TEST_CASE("A note that is long is cut, one that is not text is not passed on, and import can write one",
+          "[ai][file-access][assets][notes]") {
+    Studio s("note_limits");
+    const fs::path note = fs::path(s.lantern().string() + ".notes.txt");
+    put(note, std::string(5000, 'a'));
+    const json cut = notesOf(s, s.lantern().string());
+    CHECK(cut.at("text").get<std::string>().size() == 4096);
+    CHECK(cut.at("truncated") == true);
+
+    put(note, std::string("ab\0cd", 5));
+    const json binary = notesOf(s, s.lantern().string());
+    CHECK_FALSE(binary.contains("text"));
+    CHECK(binary.contains("refused"));
+
+    const auto imported = s.call("asset.import", json{{"file", s.lantern().string()}, {"notes", "from a test model"}});
+    INFO(codeOf(imported));
+    REQUIRE(imported.success);
+    CHECK(notesOf(s, imported.result.at("id").get<std::string>()).at("text") == "from a test model");
+    // Empty text takes the note away.
+    REQUIRE(s.call("asset.set_notes", json{{"id", imported.result.at("id")}, {"notes", ""}}).success);
+    CHECK(notesOf(s, imported.result.at("id").get<std::string>()).is_null());
+}

@@ -2425,3 +2425,27 @@ TEST_CASE("the whole-piece contact scan does not wait for the machine's GPU lock
     (void)rig.call("job.cancel", json{{"id", render}});
     holder.kill();
 }
+
+TEST_CASE("a full render queue says what is running and what to wait for", "[api][jobs][queue]") {
+    Rig rig("queue_full");
+    std::vector<std::string> ids;
+    for (int i = 0; i < 4; ++i) {
+        ids.push_back(rig.start(json{{"range", "0:0.2"}, {"fps", 10}, {"output", "png"}, {"path", fmt::format("p{}", i)}}));
+    }
+    (void)rig.host->stepJobs();
+    const api::CallResult fifth =
+        rig.call("render.start", json{{"range", "0:0.2"}, {"fps", 10}, {"output", "png"}, {"path", "p5"}});
+    REQUIRE_FALSE(fifth.success);
+    INFO(fifth.toWire().dump());
+    CHECK(fifth.error->message.find(ids[0]) != std::string::npos);
+    CHECK(fifth.error->message.find("render.start") != std::string::npos);
+    CHECK(fifth.error->recovery.find("job.wait") != std::string::npos);
+    CHECK(fifth.error->recovery.find(ids[0]) != std::string::npos);
+    CHECK(fifth.error->recovery.find("do not send it again") != std::string::npos);
+    REQUIRE(fifth.error->details.at("jobs").size() == 4);
+    CHECK(fifth.error->details.at("jobs").at(0).at("id") == ids[0]);
+    CHECK(fifth.error->details.at("jobs").at(0).at("tool") == "render.start");
+    for (const auto& id : ids) {
+        CHECK(rig.wait(id).at("state") == "succeeded");
+    }
+}
