@@ -27,7 +27,7 @@ MIN_CLT=26
 TEAM_ID="QS3SZF6HDB" # the Developer ID team that signs the ready-built app
 MIN_CLAUDE="2.1.318" # src/app/claude_accounts.hpp, kMinimumVersion
 NEED_FREE_GB=25
-STEPS=11 # 13 when AV Gen is built here
+STEPS=10 # 12 when AV Gen is built here
 
 ST="$HOME/.avgen-install"
 DIR="${AVGEN_DIR:-$HOME/Developer/av-gen}"
@@ -429,7 +429,7 @@ way_step() {
     local d=no
     find_way
     [ $WAY = build ] && [ $REHEARSE = 0 ] && d=yes
-    if yes_no build_self "Do you want to build AV Gen from its code?" $d; then WAY=build STEPS=13; else WAY=app; fi
+    if yes_no build_self "Do you want to build AV Gen from its code?" $d; then WAY=build STEPS=12; else WAY=app; fi
     [ $REHEARSE = 1 ] || echo $WAY > "$ST/way"
     paths
 }
@@ -576,7 +576,8 @@ claude_step() {
     say "• ${B}Changes it makes:${R} it edits the open project and writes 3D files into that project."
     say "  It has no general file editing and no Terminal. Undo works, but keep copies."
     say "• ${B}Scripts:${R} it writes and runs scripts in Blender and Houdini, closed off from your other"
-    say "  files and the internet. Substance 3D Painter is driven with fixed steps, without that wall."
+    say "  files and the internet. If you have Substance 3D Painter, it runs with fixed steps instead,"
+    say "  without that wall."
     say "• ${B}The web:${R} it can search and read web pages. A page can contain text that tries to"
     say "  mislead it, so check results and don't leave private files in the folders above."
     say "• It makes mistakes, and it can work for a long time and use your allowance while you are away."
@@ -668,26 +669,7 @@ houdini_step() {
     fi
 }
 
-# ---- 8: Adobe ---------------------------------------------------------------------------------------------------------
-
-adobe_step() {
-    step "Adobe Substance 3D (optional, paid)"
-    say "Claude can use Substance 3D ${B}Painter${R}, ${B}Designer${R} and ${B}Sampler${R} for richer materials."
-    say "They are not needed: AV Gen has its own materials, and Blender can paint."
-    gap
-    local a missing=""
-    for a in Painter Designer Sampler; do
-        if app "Adobe Substance 3D $a" || { [ $REHEARSE = 0 ] && ls -d /Applications/Adobe\ Substance\ 3D\ $a*/*.app >/dev/null 2>&1; }; then good "Substance 3D $a"; else missing="$missing $a"; fi
-    done
-    [ -z "$missing" ] && { say "Open each one once and sign in, so it is ready when Claude starts it."; return; }
-    say "Not here:$missing. They need Adobe's ${B}Substance 3D Texturing${R} plan (or its larger Collection"
-    say "plan). A Creative Cloud plan does not include them, and you do not need one."
-    say "With that plan, Adobe's own page lets you download them; this installer does not install them."
-    yes_no adobe_open "Open Adobe's Substance 3D page?" no && open_page "https://www.adobe.com/products/substance3d.html"
-    return 0
-}
-
-# ---- 9: extras --------------------------------------------------------------------------------------------------------
+# ---- 8: extras --------------------------------------------------------------------------------------------------------
 
 blackhole_waits() { # installed, but macOS has not loaded it yet
     [ $REHEARSE = 0 ] && [ -d "$BLACKHOLE" ] &&
@@ -1426,7 +1408,6 @@ main() {
     claude_step
     blender_step
     houdini_step
-    adobe_step
     extras
     if [ $WAY = build ]; then build_step; else download_step; fi
     setup_step
