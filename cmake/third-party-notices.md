@@ -1,6 +1,6 @@
 # Components whose fetched sources carry no licence file
 
-These are linked into `bin/avgen` but the files AV Gen fetches for them hold no licence text, so the notice is
+These are linked into `avgen` but the files AV Gen fetches for them hold no licence text, so the notice is
 stated here (cmake/third-party-notices.md, read by cmake/Install.cmake, ADR-2160). Each was checked against its
 project's published licence when this file was written; check again before a public release.
 The last entry is not fetched: it is our own code written after another project's.

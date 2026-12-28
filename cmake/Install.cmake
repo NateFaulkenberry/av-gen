@@ -81,13 +81,19 @@ endif()
 # simdjson) are stated in cmake/third-party-notices.md. A package build (AVGEN_DEV_SOURCE_PATHS=OFF) fails
 # when a licence file is missing; a development build only warns.
 set(AVGEN_THIRD_PARTY_FILE "${CMAKE_BINARY_DIR}/THIRD-PARTY.md")
+# The program, by its place in the package being built.
+if(AVGEN_PACKAGE_APP)
+    set(_avgen_program "Contents/MacOS/avgen")
+else()
+    set(_avgen_program "bin/avgen")
+endif()
 file(READ "${CMAKE_SOURCE_DIR}/CREDITS.md" _avgen_credits)
 file(READ "${CMAKE_SOURCE_DIR}/cmake/third-party-notices.md" _avgen_notices)
 # Open Image Denoise (ADR-353, optional, -DAVGEN_PATHTRACE_DENOISE=ON): dynamically linked from its prebuilt archive,
 # so its licence and its bundled oneTBB's are listed when it is in the build (ADR-2259). A package does not ship it yet:
 # the build links it by an absolute rpath into the CPM cache, which a package cannot carry.
 if(AVGEN_HAVE_OIDN)
-    set(_avgen_oidn_sentence "`bin/avgen` also links Open Image Denoise 2.3.3 dynamically (its licence and oneTBB's below).")
+    set(_avgen_oidn_sentence "`${_avgen_program}` also links Open Image Denoise 2.3.3 dynamically (its licence and oneTBB's below).")
     if(NOT AVGEN_DEV_SOURCE_PATHS)
         message(FATAL_ERROR "avgen: a package build does not ship Open Image Denoise yet (its dylibs are linked by an "
                             "absolute rpath into the CPM cache); configure the package with AVGEN_PATHTRACE_DENOISE=OFF")
@@ -106,11 +112,11 @@ if(AVGEN_PACKAGE_APP)
 endif()
 string(CONCAT _avgen_tp "# Third-party notices for this AV Gen package\n\n"
     "This file has three parts: AV Gen's credits (CREDITS.md, verbatim), the licence of each library linked "
-    "into `bin/avgen`, and the notices for the components whose fetched sources carry no licence file.\n\n"
-    "`bin/avgen` links every library below statically. It links no other third-party code: NDI and ffmpeg are "
+    "into `${_avgen_program}`, and the notices for the components whose fetched sources carry no licence file.\n\n"
+    "`${_avgen_program}` links every library below statically. It links no other third-party code: NDI and ffmpeg are "
     "loaded or started only if the user has installed them, and their licences stay the user's. "
     "${_avgen_oidn_sentence} ${_avgen_models_sentence}"
-    "${_avgen_assets_sentence} The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `bin/avgen`; their "
+    "${_avgen_assets_sentence} The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `${_avgen_program}`; their "
     "licences are below.\n\n---\n\n${_avgen_credits}\n\n---\n\n# Library licences\n\n")
 set(_avgen_tp_missing "")
 # name | licence | version | source dir | licence file(s), relative to the source dir

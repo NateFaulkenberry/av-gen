@@ -108,6 +108,8 @@ nsrc="$(find "$ROOT/shaders" -name '*.wgsl' -not -path "$ROOT/shaders/examples/*
 nlooks="$(find "$RES/looks" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
 ntracked="$(git -C "$ROOT" ls-files 'resources/looks/*.json' | wc -l | tr -d ' ')"
 [ "$nlooks" != 0 ] && [ "$nlooks" = "$ntracked" ] || die "the app has $nlooks looks; resources/looks tracks $ntracked"
+# The notices name the program by its place in this package, not the engine package's.
+if grep -n 'bin/avgen' "$RES/THIRD-PARTY.md"; then die "THIRD-PARTY.md names bin/avgen; the app has Contents/MacOS/avgen"; fi
 echo "  ok: $(find "$APP" -type f | wc -l | tr -d ' ') files, $nshaders shaders, $nlooks looks"
 
 # Scratch of this run's own, under the system temporary folder; macOS clears it.
