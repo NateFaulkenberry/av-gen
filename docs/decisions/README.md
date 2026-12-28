@@ -1573,3 +1573,4 @@ confirm the citation you are about to change is your own.
 | [3357](ADR-3357-a-scene-rebuild-keeps-what-is-not-the-scenes.md) | A scene edit keeps the live input's Response settings, says which set values went with it, predicts honestly in a dry run, and a removed route leaves its group. | Accepted |
 | [3370](ADR-3370-midi-sources-are-compared-not-only-announced.md) | MIDI sources are compared with the open inputs about once a second, not only announced by a notification. |
 | [3373](ADR-3373-notes-are-made-with-cmd-click-and-space-never-plays-the-project-in-create.md) | Notes are made with Cmd + click and Cmd + drag (not Space), and Space never plays the project in Create. | Accepted |
+| [3374](ADR-3374-work-moved-out-of-the-windows-frame.md) | A render's mip chains are built on worker threads and uploaded in pieces, so starting a render no longer holds the window's frames. |

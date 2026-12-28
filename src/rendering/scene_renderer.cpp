@@ -1,4 +1,6 @@
 #include "rendering/scene_renderer.hpp"
+
+#include "core/mip_prep.hpp"
 #include "rendering/lit_features.hpp"
 #include "gpu/frame_input_hash.hpp"
 #include "gpu/work_slicer.hpp"
@@ -3350,25 +3352,96 @@ void SceneRenderer::pollCompressedTextures() {
     }
 }
 
+namespace {
+
+std::vector<image::MipSource> mipSources(const scene::Scene& scene) {
+    std::vector<image::MipSource> out(scene.textures.size());
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const scene::TextureData& data = scene.textures[i];
+        if (!data.isHdr() && data.valid()) {
+            out[i] = {&data.data, data.width, data.height, data.format == scene::TextureFormat::Rgba8Srgb};
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+struct SceneMips {
+    std::uint64_t identity = 0;
+    std::uint64_t version = 0;
+    std::size_t count = 0;
+    image::MipPrep prep;
+    explicit SceneMips(const scene::Scene& scene)
+        : identity(scene.identity), version(scene.textureVersion), count(scene.textures.size()), prep(mipSources(scene)) {}
+    [[nodiscard]] bool of(const scene::Scene& scene) const {
+        return identity == scene.identity && version == scene.textureVersion && count == scene.textures.size();
+    }
+};
+
+bool SceneRenderer::texturesUploaded(const scene::Scene& scene) const {
+    return &scene == textureScene_ && scene.identity == textureIdentity_ && scene.textureVersion == textureVersion_ &&
+           textures_.size() == scene.textures.size();
+}
+
 void SceneRenderer::uploadTextures(const scene::Scene& scene) {
-    if (&scene == textureScene_ && scene.identity == textureIdentity_ &&
-        scene.textureVersion == textureVersion_ && textures_.size() == scene.textures.size()) {
+    if (texturesUploaded(scene)) {
         pollCompressedTextures();
         return;
     }
     // TEMPORARY (ui-responsiveness phase 2): same shape as the mesh probe above.
     const probe2::Add probeTexUpload(probe2::frame().textureUploadMs);
     probe2::frame().texturesUploaded += scene.textures.size();
+    // The chains on several threads, waited for here: nothing is drawn with a texture missing (ADR-3374).
+    image::MipPrep mips(mipSources(scene));
+    mips.wait();
+    beginTextureUpload(scene);
+    for (std::size_t i = 0; i < scene.textures.size(); ++i) {
+        uploadNextTexture(scene, &mips.chain(i));
+        mips.chain(i) = {};
+    }
+    finishTextureUpload(scene);
+}
+
+bool SceneRenderer::prepareTextures(const scene::Scene& scene, std::shared_ptr<SceneMips>& mips,
+                                    std::chrono::steady_clock::time_point deadline) {
+    if (texturesUploaded(scene)) {
+        return true;
+    }
+    if (!mips || !mips->of(scene)) {
+        textureUploadFor_ = nullptr;
+        mips = std::make_shared<SceneMips>(scene);
+    }
+    if (!mips->prep.ready()) {
+        return false;
+    }
+    if (textureUploadFor_ != mips.get() || textureScene_ != nullptr) {
+        beginTextureUpload(scene);
+        textureUploadFor_ = mips.get();
+    }
+    while (textures_.size() < scene.textures.size()) {
+        uploadNextTexture(scene, &mips->prep.chain(textures_.size()));
+        if (textures_.size() < scene.textures.size() && std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+    }
+    finishTextureUpload(scene);
+    return true;
+}
+
+void SceneRenderer::beginTextureUpload(const scene::Scene& scene) {
+    textureScene_ = nullptr; // until it is finished, a `render` starts it again, whole
+    textureUploadFor_ = nullptr;
     textures_.clear();
     textures_.reserve(scene.textures.size());
     textureSlots_.assign(scene.textures.size(), TextureSlot{});
     // ADR-3124: a texture any material reads as its normal map is encoded as one (more effort, never sRGB).
-    std::vector<bool> isNormal(scene.textures.size(), false);
+    textureIsNormal_.assign(scene.textures.size(), false);
     const bool compress = compressionActive();
     if (compress) {
         const auto mark = [&](const scene::Material& m) {
-            if (m.normalTexture.valid() && m.normalTexture.texture < isNormal.size()) {
-                isNormal[m.normalTexture.texture] = true;
+            if (m.normalTexture.valid() && m.normalTexture.texture < textureIsNormal_.size()) {
+                textureIsNormal_[m.normalTexture.texture] = true;
             }
         };
         for (const auto& e : scene.entities) {
@@ -3381,42 +3454,49 @@ void SceneRenderer::uploadTextures(const scene::Scene& scene) {
             mark(o.material);
         }
     }
-    for (std::size_t i = 0; i < scene.textures.size(); ++i) {
-        // Environment maps are consumed by the EnvironmentProcessor, not bound as material textures.
-        const scene::TextureData& data = scene.textures[i];
-        if (data.isHdr()) {
-            textures_.push_back(gpu::GpuTexture{});
-            continue;
-        }
-        if (compress && assets::compressible(data)) {
-            const assets::TextureRole role = isNormal[i] && data.format != scene::TextureFormat::Rgba8Srgb
-                                                 ? assets::TextureRole::Normal
-                                                 : assets::defaultRole(data);
-            TextureSlot& slot = textureSlots_[i];
-            slot.key = assets::compressionKey(data, {role, compressionSettings_.quality});
-            slot.eligible = true;
-            auto ready = compressor_->find(slot.key);
-            if (!ready) {
-                ready = compressor_->request(slot.key, std::make_shared<const scene::TextureData>(data), role);
-            }
-            if (ready) {
-                if (auto tex = gpu::uploadCompressedTexture(context_, *ready, data.name.c_str())) {
-                    textures_.push_back(std::move(*tex));
-                    slot.compressed = true;
-                    continue;
-                }
-                slot.eligible = false;
-            }
-        }
-        auto tex = gpu::uploadTexture(context_, data, true);
-        if (!tex) {
-            log::warn("texture {} not uploaded: {}", i, tex.error().message);
-            textures_.push_back(gpu::GpuTexture{});
-            continue;
-        }
-        textures_.push_back(std::move(*tex));
+}
+
+void SceneRenderer::uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain) {
+    const std::size_t i = textures_.size();
+    const bool compress = compressionActive();
+    // Environment maps are consumed by the EnvironmentProcessor, not bound as material textures.
+    const scene::TextureData& data = scene.textures[i];
+    if (data.isHdr()) {
+        textures_.push_back(gpu::GpuTexture{});
+        return;
     }
+    if (compress && assets::compressible(data)) {
+        const assets::TextureRole role = textureIsNormal_[i] && data.format != scene::TextureFormat::Rgba8Srgb
+                                             ? assets::TextureRole::Normal
+                                             : assets::defaultRole(data);
+        TextureSlot& slot = textureSlots_[i];
+        slot.key = assets::compressionKey(data, {role, compressionSettings_.quality});
+        slot.eligible = true;
+        auto ready = compressor_->find(slot.key);
+        if (!ready) {
+            ready = compressor_->request(slot.key, std::make_shared<const scene::TextureData>(data), role);
+        }
+        if (ready) {
+            if (auto tex = gpu::uploadCompressedTexture(context_, *ready, data.name.c_str())) {
+                textures_.push_back(std::move(*tex));
+                slot.compressed = true;
+                return;
+            }
+            slot.eligible = false;
+        }
+    }
+    auto tex = gpu::uploadTexture(context_, data, true, chain);
+    if (!tex) {
+        log::warn("texture {} not uploaded: {}", i, tex.error().message);
+        textures_.push_back(gpu::GpuTexture{});
+        return;
+    }
+    textures_.push_back(std::move(*tex));
+}
+
+void SceneRenderer::finishTextureUpload(const scene::Scene& scene) {
     materialBindGroups_.clear();
+    textureUploadFor_ = nullptr;
     textureScene_ = &scene;
     textureIdentity_ = scene.identity;
     textureVersion_ = scene.textureVersion;

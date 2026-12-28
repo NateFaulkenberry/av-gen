@@ -348,11 +348,13 @@ private:
         return replayWindow_ > 0.0 && history_ == RenderHistory::Seek && settings_.startSeconds > replayWindow_;
     }
     enum class StartStage : std::uint8_t {
-        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Started
+        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Textures, Started
     };
     int initPart_ = 0; // yielding: the next SceneRenderer::initPart of the renderer being made
     StartStage stage_ = StartStage::Setup;
     std::unique_ptr<rendering::SceneRenderer> warm_; // the warm-up's throwaway renderer, between yielding stages
+    // ADR-3374, yielding: the scene's mip chains, built once on worker threads and given to both renderers.
+    std::shared_ptr<rendering::SceneMips> mips_;
     FrameTime warmTime_{};
     int warmFrames_ = 0;
     std::chrono::steady_clock::time_point warmCompileBegan_{}; // yielding: when the warm-up's variants were first waited on

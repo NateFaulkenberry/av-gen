@@ -654,8 +654,19 @@ struct TextureCompressionStats {
     std::size_t pending = 0;                // encodes or cache reads not yet finished
 };
 
+// The mip chains of one state of a scene's textures, built on worker threads (ADR-3374).
+struct SceneMips;
+
 class SceneRenderer {
 public:
+    // ADR-3374, for a job stepped by a window's frame loop: the texture upload `render` would make for `scene`, in pieces.
+    // The mip chains are built on worker threads into `mips` (made here when it is null or of another state of the scene;
+    // keep it to give a second renderer the same chains), then uploaded until `deadline`, at least one texture a call.
+    // True when `scene`'s textures are all uploaded, so a `render` of it uploads none. `scene`'s textures must not change
+    // while `mips` is being built.
+    [[nodiscard]] bool prepareTextures(const scene::Scene& scene, std::shared_ptr<SceneMips>& mips,
+                                       std::chrono::steady_clock::time_point deadline);
+
     SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders);
     ~SceneRenderer();
 
@@ -1268,6 +1279,10 @@ private:
     Result<wgpu::RenderPipeline> finishPipeline(const wgpu::RenderPipelineDescriptor& desc, const char* label);
     void uploadMeshes(const scene::Scene& scene);
     void uploadTextures(const scene::Scene& scene);
+    [[nodiscard]] bool texturesUploaded(const scene::Scene& scene) const;
+    void beginTextureUpload(const scene::Scene& scene);
+    void uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain);
+    void finishTextureUpload(const scene::Scene& scene);
     // ADR-1642: the material programs' images as one array per colour space, rebuilt when the scene's table changes.
     void uploadProgramTextures(const scene::Scene& scene);
     // ADR-715: uploads the scene's terrain height bake when it is not the one already resident.
@@ -1677,6 +1692,8 @@ private:
     std::uint64_t meshVersion_ = ~0ull;
     std::vector<gpu::GpuTexture> textures_;
     const scene::Scene* textureScene_ = nullptr;
+    std::vector<bool> textureIsNormal_;             // of the upload under way
+    const SceneMips* textureUploadFor_ = nullptr;   // the prep a piecewise upload is taking its chains from
     std::uint64_t textureIdentity_ = 0;
     std::uint64_t textureVersion_ = ~0ull;
     std::unordered_map<std::uint64_t, wgpu::BindGroup> materialBindGroups_;

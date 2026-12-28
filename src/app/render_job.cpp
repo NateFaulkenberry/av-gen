@@ -210,12 +210,16 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
         return budgetSeconds > 0.0 &&
                std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() >= budgetSeconds;
     };
+    const auto deadline = budgetSeconds > 0.0
+                              ? begin + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                            std::chrono::duration<double>(budgetSeconds))
+                              : std::chrono::steady_clock::time_point::max();
     for (;;) {
         {
             static const char* const names[] = {"start:setup",         "start:warm-renderer", "start:warm-engine",
                                                 "start:warm-submit",   "start:warm-wait",     "start:warm-compile",
                                                 "start:renderer",      "start:renderer-setup", "start:outputs",
-                                                "start:position",      "start:started"};
+                                                "start:position",      "start:textures",      "start:started"};
             const auto index = static_cast<std::size_t>(stage_);
             gpu::setPipelinePhase(index < std::size(names) ? names[index] : "start:?");
         }
@@ -279,6 +283,10 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             stage_ = StartStage::WarmSubmit;
             break;
         case StartStage::WarmSubmit: {
+            // The textures first, off this thread and in pieces, so that the warm-up frame uploads none (ADR-3374).
+            if (!warm_->prepareTextures(engine_->scene(), mips_, deadline)) {
+                return false;
+            }
             // `start()`'s warm-up frame exactly (`renderToImage` is `render` into an RGBA8 target, submitted), without
             // its readback: the frame is thrown away, and only the pipelines it ran matter.
             const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
@@ -366,6 +374,14 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             } else if (!*r) {
                 return false;
             }
+            stage_ = StartStage::Textures;
+            break;
+        case StartStage::Textures:
+            // The job's own renderer takes the chains the warm-up built, when the scene's textures are still those.
+            if (!renderer_->prepareTextures(engine_->scene(), mips_, deadline)) {
+                return false;
+            }
+            mips_.reset();
             startEncoders();
             stage_ = StartStage::Started;
             return true;
