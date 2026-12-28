@@ -799,6 +799,11 @@ bool Application::noteLiveProfileFrame(const LiveProfileFrame& frame) {
             if (o.projection && (out == nullptr || !out->open())) {
                 s.record.notes.push_back("the projection window did not open; the editor canvas was measured");
             }
+            // A window under others is not shown and is slowed down by the system: what is measured has to be seen.
+            if (platform::Window* w = out != nullptr ? out->window() : nullptr; w != nullptr && !w->fullscreen()) {
+                w->setAlwaysOnTop(true);
+                w->bringToFront();
+            }
             s.phase = P::Warmup;
             s.phaseStart = Clock::now();
         }
@@ -822,6 +827,12 @@ bool Application::noteLiveProfileFrame(const LiveProfileFrame& frame) {
                                              : (settled && !moving && elapsed >= std::min(1.0, o.warmupSeconds)) ||
                                                    elapsed >= cap;
         if (done) {
+            if (const Output* out = outputs_.find(kProjectionOutputName);
+                out != nullptr && out->window() != nullptr && out->window()->covered()) {
+                s.refused = "the projection window cannot be seen (other windows are over it, or the display is off), so "
+                            "its pictures are not shown and nothing was measured";
+                return false;
+            }
             s.record.cold.steadyReached = settled;
             s.record.cold.warmupFrames = s.warmFrames;
             s.record.cold.warmupSeconds = elapsed;
@@ -844,6 +855,7 @@ bool Application::noteLiveProfileFrame(const LiveProfileFrame& frame) {
         f.atSeconds = msSince(s.measureStart) / 1000.0;
         s.frames.push_back(std::move(f));
         s.pictures.shown(shownTimes_, pictureTurnMs_, pictureRefreshMs_);
+        s.coveredFrames += pictures_.handover.covered ? 1 : 0;
         s.stats.push_back(renderer_->stats());
         if (msSince(s.measureStart) / 1000.0 < o.measureSeconds) {
             return true;
@@ -876,6 +888,11 @@ bool Application::noteLiveProfileFrame(const LiveProfileFrame& frame) {
         r.pictures.total = s.pictures.total();
         r.pictures.recent = s.pictures.recent();
         r.pictures.measured = r.pictures.total.pictures > 0;
+        if (s.coveredFrames > 0) {
+            r.notes.push_back(fmt::format("the measured window was covered in {} of {} frames: its pictures were not shown "
+                                          "then, and the evenness is not that of a window in front",
+                                          s.coveredFrames, s.frames.size()));
+        }
         fillLiveProfileResources(r, s.stats);
         fillLiveProfileEntities(r);
         r.candidates = optimizationCandidates(candidateInputs(r, renderer_->qualitySettings(), renderer_->glossySsrDrawn()));
@@ -984,6 +1001,10 @@ bool Application::noteLiveProfileFrame(const LiveProfileFrame& frame) {
 
 int Application::finishLiveProfile() {
     LiveProfileSession& s = *liveProfileSession_;
+    if (!s.refused.empty()) {
+        log::error("live profile: {}", s.refused);
+        return 4;
+    }
     if (s.phase != LiveProfileSession::Phase::Done) {
         s.record.notes.push_back("the run ended before measurement finished (the window was closed?)");
         if (s.frames.empty()) {

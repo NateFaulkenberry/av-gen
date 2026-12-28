@@ -29,6 +29,8 @@ struct Application::LiveProfileSession {
     LiveProfileRecord record;
     std::vector<LiveProfileFrame> frames;
     PictureEvenness pictures; // ADR-3364: over the measured time only
+    int coveredFrames = 0;    // measured frames in which the projection could not be seen
+    std::string refused;      // why nothing was measured
     std::string trace; // --trace's rows (ADR-1362), written when measurement ends
     std::vector<rendering::RenderStats> stats;
     gpu::PipelineCounters compilesBefore;

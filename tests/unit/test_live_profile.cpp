@@ -248,9 +248,13 @@ TEST_CASE("live profile: the report says how evenly the pictures were shown", "[
     buildLiveProfile(r, frames, true);
     CHECK(r.budget.deadlineMisses == 0);
     CHECK(liveProfileJson(r).at("pictures").is_null());
-    CHECK(liveProfileText(r).find("even pictures: not measured") != std::string::npos);
+    CHECK(liveProfileText(r).find("even pictures: not measured: no picture has been timed yet") != std::string::npos);
+    r.pictures.handover = {true, false, 450, 0, 0};
+    CHECK(liveProfileText(r).find("the system has not said when any picture was shown (450 handed over, 0 reported, 0 of "
+                                  "those never shown)") != std::string::npos);
+    CHECK(liveProfileJson(r).at("picturesHandover").at("given") == 450);
 
-    r.pictures = {true, "projection", 33.3, {}, {300, 40, 38, 2, 83.4, 10.0}};
+    r.pictures = {true, "projection", 33.3, {}, {300, 40, 38, 2, 83.4, 10.0}, {}, 0};
     const nlohmann::json j = liveProfileJson(r);
     CHECK(j.at("pictures").at("evenPercent") == 74.0);
     CHECK(j.at("pictures").at("missed") == 2);

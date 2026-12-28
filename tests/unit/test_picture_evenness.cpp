@@ -4,6 +4,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <string>
 #include <vector>
 
 using namespace avgen;
@@ -74,6 +75,31 @@ TEST_CASE("the times may arrive in pieces, and one never shown is not a picture"
     e.shown(std::vector<double>{times.back() + 60.0 + 8 * kRefresh / 1000.0}, kTurn, kRefresh);
     CHECK(e.total().pictures == 7);
     CHECK(e.total().missed == 1);
+}
+
+TEST_CASE("no times is said to be a covered window, a silent system or a window that cannot be asked", "[pictures][adr3364]") {
+    app::PictureReport r;
+    CHECK(r.times() == app::PictureTimes::Waiting);
+    r.handover = {true, false, 60, 0, 0}; // handed over, and no word
+    CHECK(r.times() == app::PictureTimes::Silent);
+    r.handover = {false, false, 0, 0, 0};
+    CHECK(r.times() == app::PictureTimes::Unsupported);
+
+    // The system reports, and every picture was never shown.
+    app::PictureEvenness e;
+    e.shown(std::vector<double>(20, 0.0), kTurn, kRefresh);
+    r.handover = {true, false, 60, 20, 20};
+    r.neverShownInARow = e.neverShownInARow();
+    CHECK(r.times() == app::PictureTimes::Covered);
+    // It was measured until it was covered: the last numbers are no longer the window's.
+    r.measured = true;
+    CHECK(r.times() == app::PictureTimes::Covered);
+    e.shown(held({2}), kTurn, kRefresh);
+    r.neverShownInARow = e.neverShownInARow();
+    CHECK(r.times() == app::PictureTimes::Measured);
+    CHECK(std::string(r.whyNot()).empty());
+    r.handover.covered = true; // the system's own word, before any picture is late
+    CHECK(r.times() == app::PictureTimes::Covered);
 }
 
 TEST_CASE("the recent count forgets, the total does not, and a new window starts again", "[pictures][adr3364]") {

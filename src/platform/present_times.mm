@@ -15,9 +15,16 @@ struct PresentTimes::State {
     static constexpr std::size_t kMost = 512;
     std::mutex mutex;
     std::vector<double> times;
+    Counts counts;
 
+    void give() {
+        const std::lock_guard lock(mutex);
+        ++counts.given;
+    }
     void push(double seconds) {
         const std::lock_guard lock(mutex);
+        ++counts.reported;
+        counts.neverShown += seconds > 0.0 ? 0 : 1;
         if (times.size() >= kMost) {
             times.erase(times.begin());
         }
@@ -35,6 +42,7 @@ const char kStateKey = 0;
 @interface AVGenPresentState : NSObject {
 @public
     std::function<void(double)> push;
+    std::function<void()> give;
 }
 @end
 @implementation AVGenPresentState
@@ -51,6 +59,7 @@ const char kStateKey = 0;
         [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
             state->push(shown.presentedTime);
         }];
+        state->give();
     }
     return drawable;
 }
@@ -70,6 +79,7 @@ std::unique_ptr<PresentTimes> PresentTimes::watch(void* metalLayer) {
     self->layer_ = metalLayer;
     AVGenPresentState* holder = [[AVGenPresentState alloc] init];
     holder->push = [state = self->state_](double seconds) { state->push(seconds); };
+    holder->give = [state = self->state_] { state->give(); };
     objc_setAssociatedObject(layer, &kStateKey, holder, OBJC_ASSOCIATION_RETAIN);
     object_setClass(layer, [AVGenWatchedMetalLayer class]);
     return self;
@@ -79,6 +89,11 @@ PresentTimes::~PresentTimes() {
     if (layer_ != nullptr) {
         objc_setAssociatedObject((__bridge CAMetalLayer*)layer_, &kStateKey, nil, OBJC_ASSOCIATION_RETAIN);
     }
+}
+
+PresentTimes::Counts PresentTimes::counts() const {
+    const std::lock_guard lock(state_->mutex);
+    return state_->counts;
 }
 
 std::vector<double> PresentTimes::take() {

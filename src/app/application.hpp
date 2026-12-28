@@ -854,6 +854,7 @@ private:
     // ADR-3364: when the pictures of the window the audience sees (the projection, else the editor) went up.
     PictureEvenness pictureEvenness_;
     PictureReport pictures_;
+    platform::PresentTimes::Counts pictureCountsFrom_; // the window's counts when it became the one measured
     std::vector<double> shownTimes_; // the times that arrived this frame, for a live profile's own count
     double pictureTurnMs_ = 0.0, pictureRefreshMs_ = 0.0;
     void notePictures(double turnMs, double refreshHz);

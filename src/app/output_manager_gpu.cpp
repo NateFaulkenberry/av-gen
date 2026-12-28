@@ -23,6 +23,8 @@ std::optional<std::vector<double>> Output::takeShownTimes() const {
     return times != nullptr ? std::optional(times->take()) : std::nullopt;
 }
 
+platform::Window* Output::window() const { return runtime ? runtime->window.get() : nullptr; }
+
 std::uint32_t Output::pixelHeight() const { return runtime ? runtime->surface->height() : 0; }
 
 Result<void> OutputManager::open(gpu::Context& context, gpu::ShaderLibrary& shaders) {

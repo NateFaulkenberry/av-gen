@@ -232,7 +232,7 @@ TEST_CASE("Inspection tools read the real engine", "[ai][tools]") {
             ai::PerformanceSnapshot s;
             s.available = true;
             s.fps = 30.0;
-            s.pictures = {true, "projection", 33.3, {300, 40, 38, 2, 83.4, 10.0}, {3000, 400, 380, 9, 254.0, 100.0}};
+            s.pictures = {true, "projection", 33.3, {300, 40, 38, 2, 83.4, 10.0}, {3000, 400, 380, 9, 254.0, 100.0}, {}, 0};
             return s;
         });
         const auto result = f.call("performance.get_stats");

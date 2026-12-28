@@ -991,9 +991,14 @@ json liveProfileJson(const LiveProfileRecord& r) {
         json p = pictureCountsJson(r.pictures.total);
         p["window"] = r.pictures.window;
         p["turnMs"] = r.pictures.turnMs;
+        p["handover"] = pictureHandoverJson(r.pictures.handover);
         j["pictures"] = std::move(p);
     } else {
         j["pictures"] = nullptr;
+        if (r.budget.refreshMs > 0.0) {
+            j["picturesWhyNot"] = r.pictures.whyNot();
+            j["picturesHandover"] = pictureHandoverJson(r.pictures.handover);
+        }
     }
     json worst = json::array();
     for (const auto& w : r.worst) {
@@ -1205,7 +1210,9 @@ std::string liveProfileText(const LiveProfileRecord& r) {
         line("  even pictures: {:.1f}% of {} on the display; {} held too long, {} too short, {} missed, longest {:.1f} ms",
              p.evenPercent(), p.pictures, p.tooLong, p.tooShort, p.missed, p.longestMs);
     } else if (r.budget.refreshMs > 0.0) {
-        line("  even pictures: not measured (the display reported no times)");
+        const PictureHandover& h = r.pictures.handover;
+        line("  even pictures: not measured: {} ({} handed over, {} reported, {} of those never shown)", r.pictures.whyNot(),
+             h.given, h.reported, h.neverShown);
     }
     line("  critical path: {} -- {}", r.critical.verdict, r.critical.explanation);
     if (!r.worst.empty()) {
