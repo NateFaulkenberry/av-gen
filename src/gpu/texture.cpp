@@ -184,7 +184,8 @@ wgpu::TextureFormat toWgpuFormat(scene::TextureFormat format) {
     }
 }
 
-Result<GpuTexture> uploadTexture(Context& context, const scene::TextureData& data, bool mips) {
+Result<GpuTexture> uploadTexture(Context& context, const scene::TextureData& data, bool mips,
+                                 const std::vector<std::vector<std::uint8_t>>* chain) {
     if (!data.valid()) {
         return fail("texture '{}' is invalid ({}x{}, {} bytes)", data.name, data.width, data.height, data.data.size());
     }
@@ -208,18 +209,22 @@ Result<GpuTexture> uploadTexture(Context& context, const scene::TextureData& dat
         return fail("failed to create texture '{}'", data.name);
     }
 
-    std::vector<std::uint8_t> level = data.data;
     std::uint32_t w = data.width;
     std::uint32_t h = data.height;
-    writeLevel(context, out.texture, 0, w, h, bpp, level);
+    writeLevel(context, out.texture, 0, w, h, bpp, data.data);
+    const bool built = chain != nullptr && !isFloat && chain->size() + 1 >= out.mipLevels;
+    std::vector<std::uint8_t> level;
     for (std::uint32_t mip = 1; mip < out.mipLevels; ++mip) {
         const std::uint32_t dw = std::max(1u, w / 2);
         const std::uint32_t dh = std::max(1u, h / 2);
-        level = isFloat ? downsampleF(level, w, h, dw, dh)
-                        : downsample8(level, w, h, dw, dh, data.format == scene::TextureFormat::Rgba8Srgb);
+        if (!built) {
+            const std::vector<std::uint8_t>& above = mip == 1 ? data.data : level;
+            level = isFloat ? downsampleF(above, w, h, dw, dh)
+                            : downsample8(above, w, h, dw, dh, data.format == scene::TextureFormat::Rgba8Srgb);
+        }
         w = dw;
         h = dh;
-        writeLevel(context, out.texture, mip, w, h, bpp, level);
+        writeLevel(context, out.texture, mip, w, h, bpp, built ? (*chain)[mip - 1] : level);
     }
     wgpu::TextureViewDescriptor viewDesc{};
     viewDesc.label = data.name.c_str();
