@@ -144,7 +144,8 @@ they are skipped, and the Jobs table says so.
   `release` environment, and the one job with the signing secrets (`tools/ci/sign-app.sh`; `MACOS_APPLICATION_P12`,
   `MACOS_APPLICATION_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`).
   With any of them missing it says so and nothing is published: there is no unsigned release.
-- **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It replaces the rolling
+- **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It runs only while the
+  repository variable `PUBLISH_PREVIEW` is `true`; without it main signs and notarizes, and publishes nothing. It replaces the rolling
   pre-release `preview` (`tools/ci/publish-preview.sh`): the archive first, `preview.json` last, the last 3 archives
   kept, and an older commit's late run changes nothing. Then it downloads the build again and checks it
   (`tools/ci/verify-download.sh`).

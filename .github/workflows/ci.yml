@@ -486,7 +486,8 @@ jobs:
   publish:
     name: Publish the preview build
     needs: [sign]
-    if: needs.sign.outputs.signed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Held back until the repository variable PUBLISH_PREVIEW is 'true': until then main signs and notarizes only.
+    if: vars.PUBLISH_PREVIEW == 'true' && needs.sign.outputs.signed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
@@ -538,7 +539,7 @@ jobs:
           R_CPU: ${{ needs.cpu-tests.result }}
           R_PACKAGE: "${{ needs.package.result == 'skipped' && 'not run: main pushes and dispatch only' || needs.package.result }}"
           R_SIGN: "${{ needs.sign.result == 'skipped' && 'not run: main push only, after build and CPU tests pass' || needs.sign.outputs.signed == 'false' && 'NOT SIGNED: signing secrets are missing' || needs.sign.result }}"
-          R_PUBLISH: "${{ needs.publish.result == 'skipped' && 'not run: nothing was published' || needs.publish.result }}"
+          R_PUBLISH: "${{ needs.publish.result == 'skipped' && (vars.PUBLISH_PREVIEW == 'true' && 'not run: nothing was published' || 'held back: the variable PUBLISH_PREVIEW is not true') || needs.publish.result }}"
           R_GPU_HOSTED: "${{ needs.gpu-hosted.result == 'skipped' && 'not run: pushes skip it (runs nightly and on dispatch; hosted GPU is not authoritative)' || needs.gpu-hosted.result }}"
           R_ASSETS: "${{ needs.cpu-assets.result == 'skipped' && (vars.AVGEN_TEST_ASSETS == 'true' && 'not run: nightly and dispatch only' || 'not enabled: the private test assets are not set up (docs/development/gpu-ci-private-assets.md)') || needs.cpu-assets.result }}"
           R_GPU: "${{ needs.gpu.result == 'skipped' && (vars.AVGEN_GPU_RUNNER == 'true' && 'not run: main push, nightly and dispatch only' || 'not enabled: no self-hosted GPU runner registered (docs/development/gpu-ci-private-assets.md)') || needs.gpu.result }}"
