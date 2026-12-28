@@ -276,7 +276,8 @@ struct Host {
     std::unique_ptr<api::EngineHost> host;
     std::unique_ptr<api::Session> session;
 
-    explicit Host(const std::string& name, const json& shadersBlock = nullptr, const std::string& file = {}) {
+    explicit Host(const std::string& name, const json& shadersBlock = nullptr, const std::string& file = {},
+                  const json& leftMaterial = nullptr) {
         initLog();
         root = testsupport::processTempDir() / ("surface_shader_gpu_" + name);
         std::error_code ec;
@@ -285,6 +286,18 @@ struct Host {
         root = fs::weakly_canonical(root);
         test::writeTinyGltf(root / "left.gltf", {test::tinyBox("left", "skin", {-2.4f, -1, -1}, {-0.4f, 1, 1})});
         test::writeTinyGltf(root / "right.gltf", {test::tinyBox("right", "skin", {0.4f, -1, -1}, {2.4f, 1, 1})});
+        if (!leftMaterial.is_null()) {
+            std::ifstream in(root / "left.gltf");
+            json model = json::parse(in);
+            in.close();
+            model["materials"][0].update(leftMaterial);
+            if (leftMaterial.contains("extensions")) {
+                for (const auto& extension : leftMaterial.at("extensions").items()) {
+                    model["extensionsUsed"].push_back(extension.key());
+                }
+            }
+            std::ofstream(root / "left.gltf") << model.dump(1);
+        }
         const json scene = json::parse(R"({"format": "avgen-scene", "version": 1, "name": "two",
             "camera": {"mode": 1, "position": [0.0, 1.0, 7.0], "target": [0.0, 0.0, 0.0], "fov": 45.0},
             "environment": {"background": [0.02, 0.02, 0.05]},
@@ -335,9 +348,10 @@ struct Host {
         REQUIRE(w.success);
         return w.result;
     }
-    json captured(const std::string& file) {
-        return waited(require("render.capture", json{{"frame", 0}, {"fps", 24}, {"width", 320}, {"height", 160},
-                                                     {"history", "seek"}, {"tier", "realtime"}, {"path", file}}));
+    json captured(const std::string& file, const json& more = json::object()) {
+        json args{{"frame", 0}, {"fps", 24}, {"width", 320}, {"height", 160}, {"history", "seek"}, {"tier", "realtime"}, {"path", file}};
+        args.update(more);
+        return waited(require("render.capture", args));
     }
     fs::path capture(const std::string& file) {
         const json done = captured(file);
@@ -488,6 +502,26 @@ TEST_CASE("a hybrid render's list of plain models covers every frame, not only t
     trace();
     trace(); // the same model again is one entry
     CHECK(tracer.drawnPlain() == std::vector<std::string>{"left/left (skin)", "right/right (skin)"});
+}
+
+TEST_CASE("a hybrid picture shows a glass model that wears a surface shader, in its own material",
+          "[gpu][surface-shader][surface-hybrid-glass]") {
+    const json glass{{"pbrMetallicRoughness", {{"baseColorFactor", {0.9, 0.05, 0.05, 1.0}}, {"metallicFactor", 0.0}, {"roughnessFactor", 0.8}}},
+                     {"extensions", {{"KHR_materials_transmission", {{"transmissionFactor", 0.3}}}}}};
+    const json block = json::array({{{"name", "skin"}, {"path", "shaders/skin.wgsl"}, {"stage", "surface"}, {"node", "left"}}});
+    Host h("hybrid_glass", block, surfaceSource("s.color = inputs.tint.rgb;"), glass); // green
+    const json done = h.captured("renders/hybrid.png", json{{"renderer", "hybrid"},
+                                                            {"pathtrace", {{"samples", 16}, {"bounces", 2}, {"threads", 4}}}});
+    INFO(done.dump().substr(0, 3000));
+    REQUIRE(done.at("state") == "succeeded");
+    CHECK(done.at("result").at("trace").at("drawnPlain") == json::array({"left/left (skin)"}));
+    const fs::path picture = done.at("outputs").at(0).at("path").get<std::string>();
+    dump(picture, "hybrid-glass.png");
+    const glm::dvec3 left = leftOf(picture);
+    INFO("left " << left.r << " " << left.g << " " << left.b);
+    CHECK(left.r > 0.15); // the background is 0.02 0.02 0.05: a model that is missing shows that
+    CHECK(left.r > 2.0 * left.g);
+    CHECK(left.r > 2.0 * left.b);
 }
 
 TEST_CASE("the skill's surface examples compile and draw", "[gpu][shader-layer-tool][surface-shader][skills]") {
