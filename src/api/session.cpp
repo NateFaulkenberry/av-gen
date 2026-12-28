@@ -640,6 +640,16 @@ std::optional<std::vector<std::string>> valuePathsOf(app::Engine& engine, const 
 } // namespace
 
 std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, const json* args, bool showApproved) {
+    // ADR-3337: while a take plays, only reads are answered. Refused for every client and tier: the change would land in
+    // the take's state and be thrown away when it stops.
+    if (!tool.definition.annotations.readOnly && host_->watchingTake()) {
+        return err(ai::ToolErrorCode::Busy,
+                   fmt::format("'{}' is refused while a recorded take is playing in Studio: the change would be lost "
+                               "when the take stops",
+                               tool.definition.name),
+                   "reads stay available; stop the take and call again; the call is not queued",
+                   json{{"field", "policy"}});
+    }
     // ADR-2397: a patch of the project document rewrites the audio, the source rack or the sequence, none of which a
     // show can take mid-frame. Refused for every client, Studio's own sessions and an approval included: this rule has
     // no exemption. A dry run builds a patched document (tens of milliseconds on a large project), so it is refused too.

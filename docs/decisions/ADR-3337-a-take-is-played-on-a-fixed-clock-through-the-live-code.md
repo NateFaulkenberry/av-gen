@@ -48,4 +48,5 @@ The frame's time is what the live app made it: the transport's second while the 
 
 Play, in Show setup's list, plays a take on the open project, with its sound, from where the performance starts. It is watch-only: a small bar says what is playing and Stop, Escape or Space end it; nothing else can be edited or opened meanwhile.
 The player keeps to the sound's position (the clock, for a take without sound). Live input, if it was on, is turned off for the take and comes back at Stop. Autosave and set-list cues wait.
+Tools may read while a take plays and may change nothing: a call that is not read-only is refused as busy, for every client, because what it changed would be thrown away at Stop.
 The take is played in the engine that holds the project, which loads it again; the interface keeps its Undo history across that load, because the document is the same. It is refused during a show, while recording and while a request holds the project.

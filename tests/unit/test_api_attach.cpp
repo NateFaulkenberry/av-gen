@@ -1002,6 +1002,33 @@ TEST_CASE("Only the person's session may set performance mode", "[api][session][
     }
 }
 
+TEST_CASE("while a take plays every client may read and none may change anything", "[api][session][live][take]") {
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadFile(helixScene()).has_value());
+    api::LocalHost host(engine);
+    bool watching = true;
+    host.setWatchingTake([&watching] { return watching; });
+    for (const api::ClientKind kind : {api::ClientKind::Studio, api::ClientKind::StudioAgent, api::ClientKind::Mcp}) {
+        api::SessionOptions o;
+        o.client = api::ClientInfo{kind, "k", "1"};
+        auto s = api::Session::create(std::move(o), host);
+        REQUIRE(s.has_value());
+        (*s)->pump();
+        INFO(api::clientKindName(kind));
+        watching = true;
+        const api::CallResult held = (*s)->call("scene.create_node", json{{"name", "held"}, {"kind", "group"}});
+        REQUIRE_FALSE(held.success);
+        CHECK(held.error->code == ai::ToolErrorCode::Busy);
+        CHECK(held.error->message.find("take is playing") != std::string::npos);
+        CHECK(engine.composition()->findNode("held") == nullptr);
+        CHECK((*s)->call("session.info").success);
+        CHECK_FALSE((*s)->availability("scene.create_node").available);
+        watching = false;
+        const std::string name = std::string("made-") + api::clientKindName(kind);
+        CHECK((*s)->call("scene.create_node", json{{"name", name}, {"kind", "group"}}).success);
+    }
+}
+
 TEST_CASE("E5: the assistant is under the live policy, and only the person's session is exempt or may approve",
           "[api][session][live][adr2412]") {
     app::Engine engine(app::EngineMode::Offline);

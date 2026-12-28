@@ -4765,6 +4765,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // GPU job starts -- the assistant's included -- and the host holds the machine GPU lock (updateShow, in
         // the frame loop).
         host_->local().setShowState([this] { return currentShowState(); });
+        host_->local().setWatchingTake([this] { return watching_ != nullptr; });
         host_->local().setViewHost(&viewHost_); // ADR-2204
         // G-9 D6: camera.direct and its siblings act on the director state the Camera menu acts on.
         host_->local().setDirectorSeam(ai::DirectorSeam{

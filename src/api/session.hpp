@@ -221,6 +221,9 @@ public:
     // ADR-2167: the show with its reasons (api/show_state.hpp). The default is the two answers above, with no
     // reasons; a host that knows them says so. `showRunning()` is `showState().active` on every host here.
     [[nodiscard]] virtual ShowState showState();
+    // ADR-3337: Studio is playing a recorded take, so what the engine holds is the take's, not the project: it is put
+    // back when the take stops, and a change made now would be lost with it.
+    [[nodiscard]] virtual bool watchingTake() { return false; }
     // U-4 (ADR-2391): the assistant's current task, its hold and the decision it waits on, for `session.info`. Null:
     // none (a host with no assistant, or no task).
     [[nodiscard]] virtual nlohmann::json assistantInfo() { return nullptr; }
@@ -314,6 +317,8 @@ public:
     }
     // ADR-2167: the show with its reasons (Studio's: transport, live input, outputs, share).
     void setShowState(std::function<ShowState()> show) { show_ = std::move(show); }
+    void setWatchingTake(std::function<bool()> watching) { watchingTake_ = std::move(watching); }
+    [[nodiscard]] bool watchingTake() override { return watchingTake_ && watchingTake_(); }
     // ADR-2176: explicit performance mode, the operator's statement that this is a show whatever is open. Host
     // thread. The live workspace will set it; no tool sets it yet (ADR-2176 proposes the contract of one).
     void setPerformanceMode(bool on); // and tells the engine, which then puts off what would hold up a frame
@@ -331,6 +336,7 @@ private:
     ai::DirectorSeam ownSeam_{&ownDirector_, {}, {}};
     ai::DirectorSeam director_;
     std::function<ShowState()> show_;
+    std::function<bool()> watchingTake_;
     std::function<nlohmann::json()> assistantInfo_;
     bool performanceMode_ = false;
     std::vector<app::TimePolicy> offered_;
