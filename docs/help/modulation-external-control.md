@@ -54,8 +54,9 @@ parameter's units.
 ### Clock
 
 `Clock`, `Start`, `Continue` and `Stop` never bind and never count as unmatched — they feed the
-tempo tracker. Set `tempo source` to `MIDI clock` to let an incoming clock own the tempo instead of
-the analyzer.
+tempo tracker. While live, a clock that has a tempo drives the beat by itself, and the transport bar's
+tempo does when there is none. For a loaded file, set `tempo source` to `MIDI clock` to let an
+incoming clock own the tempo instead of the analysis.
 
 ## OSC
 

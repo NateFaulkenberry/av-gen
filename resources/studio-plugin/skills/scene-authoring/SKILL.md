@@ -308,7 +308,9 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    `response.bass` for weight, `response.onset` for hits, `response.sustain` for held sound; `notes.velocity`,
    `notes.active`, `notes.pitch` and `notes.noteOn` for what is played on a keyboard. They follow the loudness of
    whatever comes in, so they need no tuning for the level of an input. `signal.list` gives `cannotRun` for a signal
-   that holds still in this project.
+   that holds still in this project. The beat (`beat.pulse`, `beat.phase`, `beat.bar`) is never guessed from the
+   input while live: it is the person's MIDI clock, or else the transport's tempo (120 until one is saved). Say so when
+   the piece depends on the beat.
 3. **Give the person knobs.** A macro knob (`signal.create_source` kind `macro`, with `settings: {knobs: [{name}]}`; each
    knob is the parameter `macros/<name>` and the signal `macro.<name>`) is one control that routes fan out to many
    targets. `midi.add_mapping {number: 1, parameter: "macros/<name>"}` puts it on controller 1. A named control

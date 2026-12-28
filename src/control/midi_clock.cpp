@@ -15,6 +15,10 @@ void MidiClockTracker::reset() {
     lastStampNs_ = 0;
     lastTickFrameNs_ = 0;
     haveLastTick_ = false;
+    tickSeen_ = false;
+    relocatePending_ = false;
+    anyTickFrameNs_ = 0;
+    nowNs_ = 0;
     intervals_.clear();
     intervalCursor_ = 0;
     rejectedRun_ = 0;
@@ -36,11 +40,13 @@ bool MidiClockTracker::feed(const MidiMessage& message, std::uint64_t frameNs) {
         phase_ = 0.0;
         pendingBeat_ = false;
         haveLastTick_ = false;
+        relocatePending_ = true;
         return true;
     case MidiKind::Continue:
         running_ = true;
         started_ = true;
         haveLastTick_ = false; // the pause left a hole: do not measure across it
+        relocatePending_ = true;
         return true;
     case MidiKind::Stop:
         running_ = false;
@@ -69,6 +75,9 @@ void MidiClockTracker::onTick(std::uint64_t stampNs, std::uint64_t frameNs) {
     lastStampNs_ = stampNs;
     lastTickFrameNs_ = frameNs;
     haveLastTick_ = true;
+    tickSeen_ = true;
+    anyTickFrameNs_ = frameNs;
+    nowNs_ = frameNs;
     if (!running_) {
         return; // a stopped device still refines the tempo; the beat clock waits for Start
     }
@@ -76,6 +85,10 @@ void MidiClockTracker::onTick(std::uint64_t stampNs, std::uint64_t frameNs) {
         ++ticks_;
     } else {
         haveTick_ = true; // tick 0: the downbeat
+    }
+    if (relocatePending_) {
+        relocatePending_ = false;
+        ++relocations_;
     }
     if (ticks_ % static_cast<std::uint64_t>(kTicksPerBeat) == 0) {
         pendingBeat_ = true;
@@ -124,6 +137,7 @@ void MidiClockTracker::recomputeTempo() {
 }
 
 void MidiClockTracker::advance(std::uint64_t frameNs) {
+    nowNs_ = frameNs;
     beatEvent_ = pendingBeat_;
     pendingBeat_ = false;
     if (!running_) {

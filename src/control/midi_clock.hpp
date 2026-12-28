@@ -27,6 +27,7 @@ public:
     static constexpr std::uint64_t kTimeoutNs = 2'000'000'000ull;
     static constexpr std::size_t kGateMinIntervals = 8; // the median gate needs some history
     static constexpr int kTempoJumpRun = 4;             // gated intervals in a row = tempo change
+    static constexpr double kPresenceSeconds = 0.5;     // without a tick for this long the live tempo lets go of it
 
     // Feeds one message; anything but Clock/Start/Continue/Stop is ignored. `frameNs` is the
     // engine's frame time (used as the timestamp when the message carries none, and as the base
@@ -45,6 +46,18 @@ public:
     [[nodiscard]] std::uint64_t tickCount() const { return ticks_ + (haveTick_ ? 1 : 0); }
     [[nodiscard]] bool hasTempo() const { return bpm_ > 0.0; }
 
+    // ---- the live beat clock's reading (ADR-3359) ----
+    // Clocks are arriving (a Stop does not end this: many senders keep their clock running) and give a tempo.
+    [[nodiscard]] bool present() const { return bpm_ > 0.0 && tickSeen_ && sinceTickSeconds() <= kPresenceSeconds; }
+    [[nodiscard]] double sinceTickSeconds() const {
+        return nowNs_ > anyTickFrameNs_ ? static_cast<double>(nowNs_ - anyTickFrameNs_) * 1e-9 : 0.0;
+    }
+    // Running with a tick received, so `position` means something.
+    [[nodiscard]] bool placed() const { return running_ && haveTick_; }
+    [[nodiscard]] double position() const { return static_cast<double>(ticks_ / kTicksPerBeat) + phase_; }
+    // Grows at the first tick after a Start or Continue: the sender has said where the song is.
+    [[nodiscard]] std::uint64_t relocations() const { return relocations_; }
+
 private:
     void onTick(std::uint64_t stampNs, std::uint64_t frameNs);
     void acceptInterval(std::uint64_t intervalNs);
@@ -59,6 +72,11 @@ private:
     std::uint64_t lastStampNs_ = 0;   // message time base
     std::uint64_t lastTickFrameNs_ = 0; // frame time base
     bool haveLastTick_ = false;
+    bool tickSeen_ = false;
+    bool relocatePending_ = false;
+    std::uint64_t anyTickFrameNs_ = 0;
+    std::uint64_t nowNs_ = 0;
+    std::uint64_t relocations_ = 0;
     std::vector<std::uint64_t> intervals_; // ring of recent tick intervals (ns)
     std::size_t intervalCursor_ = 0;
     int rejectedRun_ = 0;

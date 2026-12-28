@@ -328,7 +328,7 @@ LiveRun runLive(const audio::Feeds& feeds, double seconds) {
 
 } // namespace
 
-TEST_CASE("feeds: live, the beat clock and response.onset come from the input source the feeds name",
+TEST_CASE("feeds: live, response.onset comes from the input source the feeds name, and no source sets the tempo",
           "[feeds][multichannel][threading][engine]") {
     audio::Feeds fed;
     fed.beat = "click";
@@ -341,6 +341,6 @@ TEST_CASE("feeds: live, the beat clock and response.onset come from the input so
     CHECK(a.onsetHits <= 22);
     // The mix averages eight staggered clicks: it hears more attacks than the one channel has.
     CHECK(b.onsetHits > a.onsetHits);
-    CHECK(a.provenance == audio::TempoProvenance::Detected);
-    CHECK(a.tempo == Catch::Approx(120.0).margin(2.0));
+    CHECK(a.provenance == audio::TempoProvenance::TransportDefault); // ADR-3359
+    CHECK(a.tempo == Catch::Approx(120.0));
 }

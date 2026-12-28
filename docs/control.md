@@ -85,11 +85,16 @@ beat count since Start and a running flag (Stop, or two seconds without a tick, 
 device that sends clocks without a Start free-runs). Messages without a timestamp use the
 engine's frame time.
 
-`Engine::setTempoSource(TempoSource::MidiClock)` (project `control.tempoSource: "midi"`) makes
-`beat.phase/pulse/count/bpm/bar`, the `SourceContext` tempo fields and the timeline's beat clock
-follow the MIDI clock while it is running and has a tempo; otherwise, and with `"analysis"`
-(default), the analyzer's beat tracker drives them. The analyzer keeps running either way, so
-switching back is instant.
+While live (a live audio input, or a live project with no song loaded) there is no choice to make
+(ADR-3359): a clock that is arriving and has a tempo drives `beat.*` (running or not, so a Stop from
+a sender that keeps its clock going changes nothing), and otherwise the transport's tempo does, 120
+when none is set. The beat keeps its place when one hands over to the other; a Start or Continue
+puts it at the sender's position. Nothing detects a tempo from the input.
+
+For a loaded file, `Engine::setTempoSource(TempoSource::MidiClock)` (project
+`control.tempoSource: "midi"`) makes `beat.*`, the `SourceContext` tempo fields and the timeline's
+beat clock follow the MIDI clock while it is running and has a tempo; with `"analysis"` (default) the
+song's analysed grid drives them.
 
 ## Project JSON
 
@@ -115,8 +120,8 @@ reported and not read.
 ## Live audio input
 
 `--input [name]` (or the transport's input selector) opens a capture device instead of a file;
-`--list-audio-devices` and `--list-midi` enumerate. Analysis, signals and the beat clock run
-unchanged; the render clock is the wall clock and there is no transport. The input gain is the
+`--list-audio-devices` and `--list-midi` enumerate. Analysis and signals run
+unchanged, the beat clock is the live one above; the render clock is the wall clock and there is no transport. The input gain is the
 `audio/inputGain` parameter.
 
 ## Testing

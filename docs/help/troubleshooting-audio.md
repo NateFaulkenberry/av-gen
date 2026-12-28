@@ -34,8 +34,8 @@ the band is telling you about *relative* energy. See [Audio analysis](help://aud
 ## `audio.tempo` reads 0
 
 The tempo is unknown. Confidence is below its floor. Offline, that also means no beats were
-produced at all. Live, it means the tracker has fewer than four picked onsets in its six-second
-window, or has not locked yet.
+produced at all. It does not happen while live: there the tempo is a MIDI clock's or the transport
+bar's.
 
 ## Everything froze at its last value when I paused
 

@@ -12,41 +12,41 @@ features: subsystem.analysis
 
 # Beats, Tempo and Musical Structure
 
-## Two different beat trackers
+## Playing live: no tempo detection
 
-AV Gen uses one of two algorithms depending on whether it can see the whole track. Both read the same
+While live (audio comes from a live input, or a live project has no song loaded) AV Gen does not try
+to hear the tempo. The beat is:
+
+1. a **MIDI clock**, whenever one is arriving and has a tempo;
+2. otherwise the **tempo on the transport bar**. It is saved with the project. Until one is set it is
+   120 BPM.
+
+There is nothing to switch on, and the `tempo source` choice does not apply while live. When a clock
+starts, stops or is unplugged the beat carries on from where it was: it is drawn onto the clock's
+ticks, or keeps counting at the transport's tempo. A clock keeps its tempo after a Stop if it goes on
+sending. MIDI Start is beat 1. Levels, bands and hits still follow the sound.
+
+## Finding the beats of a song
+
+A loaded file is analysed as a whole. The analysis reads the
 **beat strength**: how fast each band's level rises, weighted towards the bass, where a kick or a bass
 note marks the beat.
 
-**Offline** — for a loaded file — first finds the tempo through the file: an estimate every second
-from the eight seconds around it, joined into one path that changes tempo only when the music holds a
-new one. It then finds the beat sequence that best explains the onsets at that local tempo. So it
-**follows a tempo change**, and `beat.bpm` reads the tempo where the playhead is. Where the low
-register keeps time, it places the beats on it, so a syncopated hat on the "and" does not pull the grid
-half a beat off.
+It first finds the tempo through the file: an estimate every second from the eight seconds around
+it, joined into one path that changes tempo only when the music holds a new one. It then finds the
+beat sequence that best explains the onsets at that local tempo. So it **follows a tempo change**,
+and `beat.bpm` reads the tempo where the playhead is. Where the low register keeps time, it places the
+beats on it, so a syncopated hat on the "and" does not pull the grid half a beat off.
 
-**Live** — for a capture device — makes a first estimate after **2 seconds** of music, refines it as
-its history grows to 8 seconds, and holds a lock unless another tempo wins twice running. It follows a
-tempo change in a few seconds.
-
-**Silence.** When the input falls below -60 dBFS and the next beat does not come, the live tracker
-stops the beat (no `beat.pulse`, `beat.bpm` 0) and its confidence falls under 0.1 within about half a
-second. It keeps the phase: if the music comes back on it within 8 seconds, the lock resumes with no
-new acquisition.
-
-Both score each candidate tempo on its whole bar of evidence (the autocorrelation at 1, 2, 3 and 4
+Each candidate tempo is scored on its whole bar of evidence (the autocorrelation at 1, 2, 3 and 4
 beats), with a preference for tempi near 120 BPM, over 60 to 200 BPM. That is what stops a syncopated
 pattern reading at 4:3 or a backbeat reading at half tempo.
 
 ## Tempo confidence
 
-`audio.tempoConfidence` is **not a probability.** It measures how much the best tempo stands out from
-the rest. A genuinely periodic envelope gives a high value; a noisy one gives a low one. Below a floor
-of 0.15 the tempo is reported as **0, meaning unknown**, and the offline tracker returns no beats at
-all. On a file it is one number for the whole file (`beat.source` 2): it cannot show lock.
-
-The live tracker additionally needs at least four picked onsets in its window, and forgets the
-tempo after a full window of sound with no rhythm in it.
+`audio.tempoConfidence` is **not a probability.** For a file it measures how much the best tempo
+stands out from the rest. Below a floor of 0.15 the tempo is reported as **0, meaning unknown**, and
+there are no beats. It is one number for the whole file. While live it reads 1.
 
 ## Setting the beat by hand
 
@@ -60,22 +60,21 @@ Which clock `beat.*` follows, highest first:
 
 | `beat.source` | Clock | When |
 |---|---|---|
-| 1 | MIDI clock | MIDI clock is selected and running |
+| 1 | MIDI clock | live: a clock with a tempo. A file: `tempo source` is MIDI clock and it is running |
 | 4 | manual | a file, with a tempo and a marked beat |
 | 2 | file grid | a file (the beat feed's stem, else the mix) |
-| 3 | live tracker | a live input |
+| 3 | transport tempo | live, with no clock |
 | 0 | none | nothing knows the beat |
 
 The manual clock is saved in the project, with the tempo (`transport.tempo`: `bpm`, `anchor` in
-seconds). It does not apply to live input, which keeps its tracker.
+seconds).
 
 ## The beat clock
 
-`audio.beat` fires on the tracker's own beat, which only moves when a new analysis frame arrives —
-about 94 times a second. `beat.pulse` is the engine's clock: with a loaded file, the analysed beat
-grid read at the playhead (so a seek lands on the beat a play reaches); with live input,
-extrapolated smoothly between analysis frames and resynchronised whenever the tracker reports a
-beat.
+`audio.beat` fires with a new analysis frame, about 94 times a second. `beat.pulse` is the engine's
+clock: with a loaded file, the analysed beat grid read at the playhead (so a seek lands on the beat a
+play reaches); while live, the live clock above, and `audio.beat`, `audio.beatPhase` and
+`audio.tempo` carry the same clock.
 
 **For anything continuous, prefer `beat.phase` to `audio.beatPhase`**, and for a pulse at a high
 frame rate prefer `beat.pulse` to `audio.beat`.
@@ -149,5 +148,5 @@ render and a 120 fps editor session agree about where the drop is.
 
 ## Choosing a tempo source
 
-The `tempo source` combo on **Modulation ▸ Control** selects `analysis` or `MIDI clock`. With MIDI clock
-selected, an incoming 24-ppqn clock owns the tempo outright and the analyzer's estimate is ignored.
+For a loaded file, the `tempo source` combo on **Modulation ▸ Control** selects `analysis` or
+`MIDI clock`. With MIDI clock selected, a running 24-ppqn clock owns the tempo and the analyzer's estimate is ignored.

@@ -49,6 +49,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <span>
 #include <vector>
 #include <cstddef>
@@ -154,6 +155,43 @@ public:
         }
     }
 
+    // The live beat clock's events (ADR-3359), which come from the clock and not from an analysis frame. Call once a
+    // frame before `publish`; `position` is the clock's, 0 on beat 1 of bar 1 before the meter's downbeat.
+    void liveBeat(bool pulse, const analysis::Meter& meter, double position, double timeSeconds) {
+        const std::int64_t beat = meter.beat(static_cast<std::int64_t>(std::floor(position + 1e-9)));
+        const auto bar = static_cast<std::int64_t>(meter.bar(beat));
+        const auto phrase = static_cast<std::int64_t>(meter.phrase(beat));
+        const auto section = static_cast<std::int64_t>(meter.section(beat));
+        const auto fire = [&](signals::MusicalEvent event, float strength) {
+            const auto i = static_cast<std::size_t>(event);
+            fired_[i] = true;
+            pending_[i] = std::max(pending_[i], strength);
+            lastTime_[i] = timeSeconds;
+        };
+        if (pulse) {
+            const float strength = std::clamp(detector_.shortEnergy(), 0.0f, 1.0f);
+            fire(signals::MusicalEvent::Beat, strength);
+            if (meter.beatInBar(beat) == 0) {
+                fire(signals::MusicalEvent::Downbeat, strength);
+            }
+        }
+        if (liveCounted_) {
+            if (bar != liveBar_) {
+                fire(signals::MusicalEvent::BarStart, 1.0f);
+            }
+            if (phrase != livePhrase_) {
+                fire(signals::MusicalEvent::PhraseStart, 1.0f);
+            }
+            if (section != liveSection_) {
+                fire(signals::MusicalEvent::SectionChange, 1.0f);
+            }
+        }
+        liveCounted_ = true;
+        liveBar_ = bar;
+        livePhrase_ = phrase;
+        liveSection_ = section;
+    }
+
     // Writes this render frame's events and clears the accumulators. Call once per frame,
     // unconditionally: with no audio nothing was consumed, every signal goes to false, and that is
     // the answer -- silence is not an absence of an answer.
@@ -176,6 +214,7 @@ public:
         haveFrame_ = false;
         lastFrameIndex_ = 0;
         consumedFrames_ = 0;
+        liveCounted_ = false;
     }
 
     [[nodiscard]] signals::SignalId signal(signals::MusicalEvent event) const {
@@ -198,6 +237,10 @@ public:
     [[nodiscard]] signals::MusicalEventDetector& detector() { return detector_; }
 
 private:
+    bool liveCounted_ = false;
+    std::int64_t liveBar_ = 0;
+    std::int64_t livePhrase_ = 0;
+    std::int64_t liveSection_ = 0;
     static float band(const analysis::AnalysisFrame& frame, std::size_t index) {
         return index < frame.bandCount && index < analysis::kMaxBands ? frame.bands[index] : 0.0f;
     }

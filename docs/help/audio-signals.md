@@ -38,7 +38,7 @@ through the `envelope` stage to give them a shape.
 | `audio.tempoConfidence` | 0 – 1 | | peak prominence, not a probability |
 | `audio.beat` | 0 – 1 | yes | the predicted beat grid; strength is always 1 |
 | `audio.beatPhase` | 0 – 1 | | position within the beat, stepped at analysis rate |
-| `audio.beatCount` | 0 – 100000 | | tracked beats since the start (the tracker's own count) |
+| `audio.beatCount` | 0 – 100000 | | beats since the start (while live, the live beat clock's count) |
 
 The auto-gained bands above are each divided by their own recent peak, so a passage 5 dB quieter
 reads full scale again within seconds. For levels that stay where the music puts them, use:
@@ -94,7 +94,7 @@ last frame, so none is lost at 30 fps. A source with no audio reads 0 and fires 
 the same set for the first active source of that role (a live input first, then the stems), and reads 0 when none is
 active. It exists once a source has the role. No source names an instrument: there is no kick, snare or hat signal.
 
-A project's **feeds** can make a source drive the beat clock, `response.*` (the low attacks and onsets from the drum
+A project's **feeds** can make a source drive the beat clock (for a loaded song), `response.*` (the low attacks and onsets from the drum
 stem, the levels from the bass) and the history fields hear, without changing any route. See [Audio Input](help://audio/input).
 
 ## The beat clock

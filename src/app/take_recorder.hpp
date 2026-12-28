@@ -86,6 +86,7 @@ private:
 
     std::uint64_t stampedNs_ = 0; // the last Clock line's time
     bool framed_ = false;
+    double tempo_ = 0.0; // the typed live tempo last written (0 none)
     bool playing_ = false;
     double position_ = 0.0;
     double rate_ = 1.0;

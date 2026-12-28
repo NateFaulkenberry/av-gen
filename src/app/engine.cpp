@@ -110,7 +110,7 @@ void declareFrameSignals(signals::SignalBus& bus, signals::AudioSignals& audio, 
     // ADR-1724: after everything older, for the same reason.
     time.clockSource = bus.declare("beat.source", 0.0f, 4.0f);
     bus.setLabel(time.clockSource, "which clock the beat is (0 none, 1 MIDI clock, 2 analysed file grid: no lock state, "
-                                   "3 live tracker, 4 manual: the tempo override and a marked beat)");
+                                   "3 live with no MIDI clock: the transport tempo, 4 manual: the tempo override and a marked beat)");
 }
 
 } // namespace
@@ -187,6 +187,11 @@ public:
         in.position = now; // the offline transport sits at the frame's instant
         in.duration = duration_;
         in.playing = playing_;
+        if (engine_.liveTempo()) { // ADR-3359: a replay hears no clock
+            in.live = true;
+            in.liveBeat.dt = dt;
+            in.liveBeat.transportBpm = in.bpm;
+        }
         const bool pulse = engine_.advanceClock(state_, bus_, time, fresh, in);
         lastPulse_ = pulse;
         lastBpm_ = in.bpm;
@@ -4181,6 +4186,16 @@ std::pair<audio::TempoProvenance, double> Engine::resolvedTempo(const SignalCloc
     // so a lower source can never overwrite a higher one. That is the whole point -- an import
     // must not silently replace a tempo the artist typed, and making it structural beats making it
     // a rule somebody has to remember.
+    if (liveTempo()) { // ADR-3359: its own short chain -- a clock, else the transport
+        if (midiActive) {
+            return {audio::TempoProvenance::ExternalClock, clock.live.fromClock ? clock.live.shownBpm
+                                                                                : controlHub_.midiClock().bpm()};
+        }
+        if (tempoOverride_.available) {
+            return {audio::TempoProvenance::UserOverride, tempoOverride_.bpm};
+        }
+        return {audio::TempoProvenance::TransportDefault, kDefaultLiveBpm};
+    }
     if (tempoOverride_.available) {
         return {audio::TempoProvenance::UserOverride, tempoOverride_.bpm};
     }
@@ -4223,6 +4238,8 @@ audio::AudioTempo Engine::tempo() const {
                                  .bpm = bpm,
                                  .source = source,
                                  .confidence = static_cast<double>(clock_.latest.tempoConfidence)};
+    case audio::TempoProvenance::TransportDefault:
+        return audio::AudioTempo{.available = true, .bpm = bpm, .source = source, .confidence = 1.0};
     case audio::TempoProvenance::None:
         break;
     }
@@ -4564,6 +4581,7 @@ Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     clock_.beatCount = 0;
     clock_.lastAnalysisBeatCount = 0;
     clock_.haveClockBeats = false;
+    clock_.live = {};
     clock_.lastPhraseIndex = SignalClock::kNoIndex;
     log::info("live audio input '{}' at {} Hz", input_->deviceName(), input_->sampleRate());
     return {};
@@ -5073,7 +5091,9 @@ void Engine::publishFrame(SignalClock& clock, signals::SignalBus& bus, const ana
     // ADR-1581: music.* takes its beat from the clock's grid when that is a stem's (playback of a file: the track
     // frame at this instant) or a live source's.
     std::optional<MusicRuntime::BeatFields> gridBeat;
-    if (input_ == nullptr && !gridBeatCount_.empty() && track_ != nullptr && !track_->empty()) {
+    if (liveTempo()) {
+        gridBeat = MusicRuntime::BeatFields{}; // ADR-3359: the metre's events come from the live beat clock
+    } else if (input_ == nullptr && !gridBeatCount_.empty() && track_ != nullptr && !track_->empty()) {
         const analysis::AnalysisFrame& here = track_->at(published.timeSeconds);
         gridBeat = gridBeatAt(static_cast<std::size_t>(&here - track_->frames().data()));
     } else if (input_ != nullptr) {
@@ -5153,8 +5173,17 @@ bool Engine::advanceClock(SignalClock& clock, signals::SignalBus& bus, const Fra
     // loaded (not live input) and no MIDI clock is running. In both engine modes, so the editor's
     // bars are the render's bars.
     // ADR-1581: the mix's grid, or the beat feed's stem's (`grid_`).
-    const std::vector<double>* grid = !in.midi && input_ == nullptr && !grid_.empty() ? &grid_.beats.beatTimes : nullptr;
-    if (in.midi) {
+    const std::vector<double>* grid =
+        !in.live && !in.midi && input_ == nullptr && !grid_.empty() ? &grid_.beats.beatTimes : nullptr;
+    if (in.live) {
+        // ADR-3359: one clock, its own position. The analyser's beat is not read.
+        pulse = control::advanceLiveBeat(clock.live, in.liveBeat);
+        clockBeats = clock.live.position;
+        clock.beatPhase = clockBeats - std::floor(clockBeats);
+        clock.beatCount = static_cast<std::uint32_t>(clockBeats);
+        source = clock.live.fromClock ? 1.0f : 3.0f;
+        publishedBpm = clock.live.shownBpm;
+    } else if (in.midi) {
         // The MIDI clock owns the beat clock: phase and count come straight from the tracker
         // (already extrapolated to this frame by the hub). Its beat 0 is the song's first beat.
         clock.beatPhase = in.midiPhase;
@@ -5256,6 +5285,17 @@ bool Engine::advanceClock(SignalClock& clock, signals::SignalBus& bus, const Fra
                      clock.lastSectionIndex != SignalClock::kNoIndex && index != clock.lastSectionIndex, 1.0f);
         clock.lastSectionIndex = index;
     }
+    if (in.live) {
+        // ADR-3359: what would have carried a detected beat carries the clock's.
+        analysis::AnalysisFrame& f = clock.latest;
+        f.beat = pulse;
+        f.tempoBpm = static_cast<float>(publishedBpm);
+        f.tempoConfidence = 1.0f;
+        f.beatPhase = static_cast<float>(clock.beatPhase);
+        f.beatCount = clock.beatCount + 1; // beats that have landed
+        audioSignals_.publishBeat(bus, f);
+        clock.music.liveBeat(pulse, m, clockBeats, time.renderTime);
+    }
     // The classifier's events, after the clock as they always were. Unconditional: no audio
     // consumed means every music.* signal is false.
     clock.music.publish(bus);
@@ -5276,13 +5316,26 @@ bool Engine::advanceClock(SignalClock& clock, signals::SignalBus& bus, const Fra
 void Engine::updateTimeSignals(const FrameTime& time, bool newAnalysisFrame) {
     syncResponseControls(); // ADR-1062: before the clock steps the response model
     const auto& midiClock = controlHub_.midiClock();
-    midiClockActive_ = tempoSource_ == TempoSource::MidiClock && midiClock.running() && midiClock.hasTempo();
+    const bool live = liveTempo();
+    // ADR-3359: live, a clock that is there is followed; a file keeps to what the project asked for.
+    midiClockActive_ = live ? midiClock.present()
+                            : tempoSource_ == TempoSource::MidiClock && midiClock.running() && midiClock.hasTempo();
     // The same resolution the transport readout uses, so the picture and the display cannot be
     // driven by different numbers (ADR-394). The *phase* still comes from the analyzer even
     // when the bpm came from a tag, because a BPM tag has no phase in it.
     ClockInputs in;
     in.bpm = resolvedTempo().second;
-    if (midiClockActive_) {
+    if (live) {
+        in.live = true;
+        in.liveBeat = {.dt = time.deltaTime,
+                       .transportBpm = tempoOverride_.available ? tempoOverride_.bpm : kDefaultLiveBpm,
+                       .clockPresent = midiClock.present(),
+                       .clockBpm = midiClock.bpm(),
+                       .clockPlaced = midiClock.placed(),
+                       .clockPosition = midiClock.position(),
+                       .relocations = midiClock.relocations(),
+                       .sinceTickSeconds = midiClock.sinceTickSeconds()};
+    } else if (midiClockActive_) {
         in.midi = true;
         in.bpm = midiClock.bpm();
         in.midiPhase = midiClock.beatPhase();
@@ -5309,7 +5362,7 @@ void Engine::updateTimeSignals(const FrameTime& time, bool newAnalysisFrame) {
     sourceContext_.playing = in.playing;
     sourceContext_.beatPhase = static_cast<float>(clock_.beatPhase);
     sourceContext_.musicalBeats = clock_.haveClockBeats ? meter().beats(clock_.clockBeats) : 0.0;
-    sourceContext_.tempoBpm = static_cast<float>(in.bpm);
+    sourceContext_.tempoBpm = static_cast<float>(live ? clock_.live.shownBpm : in.bpm);
     sourceContext_.beatEvent = pulse;
 }
 

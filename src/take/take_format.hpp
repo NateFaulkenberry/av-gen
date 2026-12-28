@@ -30,7 +30,7 @@ inline constexpr const char* kHeaderFile = "take.json";
 inline constexpr const char* kEventsFile = "events.log";
 inline constexpr const char* kAudioFile = "audio.wav";
 
-enum class TakeEventKind : std::uint8_t { Midi, Osc, Transport, Scene, Device, Clock, Gap };
+enum class TakeEventKind : std::uint8_t { Midi, Osc, Transport, Scene, Device, Clock, Gap, Tempo };
 enum class TransportAction : std::uint8_t { Play, Pause, Stop, Seek, LoopOn, LoopOff };
 
 // One thing that happened. Plain data of a fixed size, so it crosses from the engine thread to the writer without
@@ -43,7 +43,7 @@ struct TakeEvent {
     std::uint64_t hostNs = 0;            // the MIDI host clock (sonic::hostNowNs); unused by Gap
     control::MidiMessage midi{};         // Midi: as drained, before NRPN decoding; its device is the slot
     TransportAction action = TransportAction::Play; // Transport
-    double position = 0.0;               // Transport: seconds
+    double position = 0.0;               // Transport: seconds. Tempo: the transport's BPM, 0 when cleared
     std::uint64_t sample = 0;            // Clock: the input frame that arrived at hostNs. Gap: where it starts
     std::uint64_t frames = 0;            // Gap: how many frames of silence stand for lost input
     std::uint16_t slot = 0;              // Device: the input's device slot

@@ -323,6 +323,8 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     }
     const bool changed = ImGui::DragFloat("##tempo", &bpm, 0.1f, static_cast<float>(audio::kMinPlausibleBpm),
                                           static_cast<float>(audio::kMaxPlausibleBpm), "%.2f bpm");
+    tempoField_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x,
+                   ImGui::GetItemRectMax().y};
     if (!overridden) {
         ImGui::PopStyleColor();
     }
@@ -375,6 +377,7 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     case audio::TempoProvenance::Detected:
         ImGui::TextDisabled("analysis");
         break;
+    case audio::TempoProvenance::TransportDefault: // nothing typed: the number needs no origin
     case audio::TempoProvenance::None:
         break;
     }
@@ -396,7 +399,7 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     if (ImGui::IsItemHovered()) {
         tooltipUnformatted(anchor ? "The manual beat clock: beats every 60 / bpm seconds through this marked beat, "
                                     "which is beat 1 of a bar. It overrides the analysed grid; a running MIDI clock "
-                                    "still wins, and live input keeps its tracker.\n\n"
+                                    "still wins. While live the mark is not used.\n\n"
                                     "Click to mark the playhead instead. Right-click to clear the mark."
                                   : "Mark the playhead as beat 1 of a bar. With the tempo, that makes a manual beat\n"
                                     "clock that replaces the analysed grid (for a track the analysis gets wrong).\n"

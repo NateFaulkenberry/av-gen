@@ -687,3 +687,18 @@ TEST_CASE("Recording is refused while a take plays, twice at once, and over a ta
     rig.seek(1);
     CHECK_FALSE(app::TakeRecorder::start(rig.engine, stage.options(rig.dir, "three")).has_value());
 }
+
+TEST_CASE("A take replays the live tempo it was played with, its changes included", "[take][live-tempo][adr3359]") {
+    Rig rig; // the project has no tempo of its own
+    take::TakeEvent change;
+    change.kind = take::TakeEventKind::Tempo;
+    change.hostNs = take::kReplayOriginNs + 1'000'000'000ull;
+    change.position = 150.0;
+    rig.open(makeTake(rig.dir, "tempo", {change}, {{"tempo", 90.0}, {"liveSonic", true}}));
+    const auto bpm = [&] { return rig.engine.signals().value(*rig.engine.signals().find("beat.bpm")); };
+    REQUIRE(rig.player->seek(0).has_value());
+    REQUIRE(rig.player->seek(15).has_value());
+    CHECK(bpm() == 90.0f);
+    REQUIRE(rig.player->seek(45).has_value());
+    CHECK(bpm() == 150.0f);
+}

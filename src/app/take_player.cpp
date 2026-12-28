@@ -46,7 +46,7 @@ TakePlayer::TakePlayer(Engine& engine, take::Take taken, TakePlayerOptions optio
     events_.reserve(take_.events.size());
     for (const take::TakeEvent& e : take_.events) {
         if (e.kind == take::TakeEventKind::Midi || e.kind == take::TakeEventKind::Osc ||
-            e.kind == take::TakeEventKind::Transport) {
+            e.kind == take::TakeEventKind::Transport || e.kind == take::TakeEventKind::Tempo) {
             events_.push_back({clock.nanos(e.hostNs), e});
         }
     }
@@ -55,6 +55,14 @@ TakePlayer::TakePlayer(Engine& engine, take::Take taken, TakePlayerOptions optio
     // The frames whose time is within the take.
     const double seconds = take_.header.seconds();
     frames_ = static_cast<std::uint64_t>(seconds * options_.rate.numerator / options_.rate.denominator) + 1;
+}
+
+void TakePlayer::useTempo(double bpm) {
+    if (bpm > 0.0) {
+        engine_.setTempoOverride(bpm);
+    } else {
+        engine_.clearTempoOverride();
+    }
 }
 
 TakePlayer::~TakePlayer() {
@@ -126,6 +134,15 @@ Result<void> TakePlayer::begin() {
     hub.deviceGeneration_ = hub.midi_.deviceGeneration();
     hub.mapper_.setDevices(hub.devices_);
     hub.latchToggles(engine_, setup.value("toggles", std::vector<std::string>{}));
+    if (setup.contains("tempo")) {
+        useTempo(setup.value("tempo", 0.0));
+    }
+    engine_.clock_.live = {};
+    if (const double beat = setup.value("beat", 0.0); beat > 0.0) {
+        engine_.clock_.live.started = true;
+        engine_.clock_.live.position = beat;
+        engine_.clock_.live.lastPulsed = static_cast<std::int64_t>(beat);
+    }
 
     // Where the knobs and toggles were. Recorded as the run's writes, so a save keeps the author's (ADR-3339).
     for (const auto& [path, values] : setup.value("values", nlohmann::json::object()).items()) {
@@ -214,6 +231,8 @@ void TakePlayer::step() {
                 m.args.emplace_back(e.args[i]);
             }
             run_.osc.push_back(std::move(m));
+        } else if (e.kind == take::TakeEventKind::Tempo) {
+            useTempo(e.position);
         } else {
             switch (e.action) {
             case take::TransportAction::Play: playing_ = true; break;

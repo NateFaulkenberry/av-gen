@@ -12,6 +12,7 @@
 #include "core/hash.hpp"
 #include "app/camera_director.hpp"
 #include "app/control_hub.hpp"
+#include "control/live_beat.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/music_runtime.hpp"
 #include "app/offline_worker.hpp"
@@ -184,6 +185,7 @@ struct SignalClock {
     std::uint32_t lastAnalysisBeatCount = 0;
     double clockBeats = 0.0;
     bool haveClockBeats = false;
+    control::LiveBeat live; // ADR-3359: the beat clock while live
     std::int64_t lastPhraseIndex = kNoIndex;
     // ADR-899: which section of the sequence's section timeline the previous frame was in (-1 = none).
     std::int64_t lastSectionIndex = kNoIndex;
@@ -1012,6 +1014,10 @@ public:
     // --sonic-live-log). Indexed by SignalId: the event's strength, or 0 when it did not fire. Off unless asked for.
     void setKeepFrameEvents(bool keep) { keepFrameEvents_ = keep; }
     [[nodiscard]] const std::vector<float>& frameEvents() const { return frameEvents_; }
+    // ADR-3359: live audio input, or a live project with no song loaded. The beat is then a MIDI clock that has a
+    // tempo and otherwise the transport's tempo (`kDefaultLiveBpm` when none was set), whatever `tempoSource` says.
+    static constexpr double kDefaultLiveBpm = 120.0;
+    [[nodiscard]] bool liveTempo() const { return input_ != nullptr || (projectIsLive() && !(audioDurationSeconds() > 0.0)); }
     // Tempo source (saved in the project's "control" block as "tempoSource").
     void setTempoSource(TempoSource source);
     [[nodiscard]] TempoSource tempoSource() const { return tempoSource_; }
@@ -1794,6 +1800,8 @@ private:
         double position = 0.0;
         double duration = 0.0;
         bool playing = false;
+        bool live = false;            // ADR-3359: `liveBeat` is the clock, and nothing else
+        control::LiveBeatInput liveBeat;
     };
     // The time and beat signals of `time`, advancing the beat clock. Returns the beat pulse.
     bool advanceClock(SignalClock& clock, signals::SignalBus& bus, const FrameTime& time,
