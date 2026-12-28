@@ -120,6 +120,8 @@ not flip the front face. The cure stays on the asset side, as `docs/api/gltf-exp
 the normals pointing outward, or mark the material `doubleSided`. Changing the culling would alter every such mesh in
 every project, so it is not done here.
 
+Taken up again in ADR-3365.
+
 ## Revisit triggers
 
 - An asset that needs two UV sets in one material (a lightmap-style emissive on `TEXCOORD_1` beside a base colour on

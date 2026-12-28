@@ -98,6 +98,7 @@ struct TriangleMesh {
     // object space and the transform is identity", which is what a hand-assembled mesh is.
     std::vector<glm::vec3> objectPositions;
     glm::mat4 objectToWorld{1.0f};
+    bool mirrored = false; // ADR-3365: that transform is a mirror, so the triangles above are wound inside out
     // The vertices are posed by a rig, so they may change in place every frame. Such a mesh gets
     // an acceleration structure of its own rather than sharing one with static meshes that happen
     // to have the same transform -- one walking character must not rebuild the scenery.

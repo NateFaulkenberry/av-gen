@@ -1182,7 +1182,13 @@ private:
         // mesh, which is every mesh in every scene that has no character in it.
         wgpu::Buffer skin;
         std::uint32_t indexCount = 0;
+        // Where its indices came from: the scene mesh's own, or a level of its LOD chain (ADR-3365).
+        int sourceLevel = -1;
     };
+    // ADR-3365: the same triangles wound the other way, for a mirrored entity. Built the first time one is drawn and
+    // dropped with the meshes, so a scene with nothing mirrored holds none.
+    const wgpu::Buffer& mirroredIndices(const scene::Scene& scene, std::uint32_t mesh, const GpuMesh& geometry);
+    std::unordered_map<const GpuMesh*, wgpu::Buffer> mirroredIndices_;
     // ADR-351: one mesh's coarser rungs on the GPU, and what the selector needs to cost them.
     // `levels[0]` is LOD1 -- LOD0 is `meshes_[base]` and is never copied, which is what keeps the
     // source mesh the only source mesh. Empty for every mesh with no chain, which is all of them
@@ -1217,7 +1223,8 @@ private:
     Result<void> createAuxTargets(std::uint32_t width, std::uint32_t height);
     Result<void> createLightResources();
     // ADR-1813: `withNormal` builds the prepass variant that also writes `prepassNormal_` (fs_depth_normal).
-    Result<wgpu::RenderPipeline> createDepthOnlyPipeline(const wgpu::ShaderModule& module, bool withNormal = false);
+    Result<wgpu::RenderPipeline> createDepthOnlyPipeline(const wgpu::ShaderModule& module, bool withNormal = false,
+                                                         bool cullBack = false);
     Result<wgpu::RenderPipeline> createLinearDepthPipeline(const wgpu::ShaderModule& module);
     Result<void> createAuxDebugResources(const wgpu::ShaderModule& module);
     [[nodiscard]] Result<wgpu::RenderPipeline> auxDebugPipelineFor(wgpu::TextureFormat format);
@@ -1479,6 +1486,7 @@ private:
     wgpu::RenderPipeline entityRefractCull_;   // ADR-1819
     wgpu::RenderPipeline entityRefractNoCull_; // ADR-1819
     wgpu::RenderPipeline entityRefractDepth_;  // ADR-1819: the depth lay-down
+    wgpu::RenderPipeline entityRefractDepthCull_; // ADR-3365: the same without back faces
     bool entityRefractFailed_ = false;
     std::uint32_t entityRefractFeatures_ = 0x3FFu; // ADR-1819: the lit features the refraction pipelines keep
     std::unique_ptr<GlossySsr> glossySsr_;  // ADR-1820: the pyramid and the SSR draws' group 3
@@ -1513,6 +1521,9 @@ private:
     bool drawFogSky_ = false;     // written when the frame block is packed, read before the scene pass
     wgpu::RenderPipeline depthOnlyPipeline_;   // entities and meshed SDFs, depth prepass and shadows
     wgpu::RenderPipeline depthNormalPipeline_; // ADR-1813: the same, writing the prepass normal for GTAO
+    // ADR-3365: the prepass's pair for a surface whose back faces the colour pass leaves out.
+    wgpu::RenderPipeline depthCullPipeline_;
+    wgpu::RenderPipeline depthNormalCullPipeline_;
     wgpu::RenderPipeline linearDepthPipeline_; // Depth24Plus -> R32Float view-space distance
     // ADR-2254: traced-opaque mode. Created on the first traced frame, so a renderer that never gets one compiles
     // nothing more and binds nothing more.
