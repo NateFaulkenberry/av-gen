@@ -67,7 +67,7 @@ void SliceBook::learnBands(std::string_view label, double pixels, double ms, dou
     c.peakWidth = width;
 }
 
-BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning) : tuning_(tuning), height_(height), unmeasured_(!(rowMs > 0.0)) {
+BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost) : tuning_(tuning), height_(height), unmeasured_(!(rowMs > 0.0)) {
     // Unmeasured: a 64th of the picture. A frame that would take 5 s whole starts with about 80 ms.
     rows_ = rowMs > 0.0 ? aligned(tuning_.targetMs / rowMs) : aligned(static_cast<double>(height) / 64.0);
 }

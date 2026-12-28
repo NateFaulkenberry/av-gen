@@ -10,6 +10,7 @@
 #include <vector>
 
 using avgen::gpu::BandWalk;
+using avgen::gpu::RowCost;
 using avgen::gpu::SliceBook;
 using avgen::gpu::SliceTuning;
 
@@ -29,8 +30,8 @@ struct Drawn {
 
 // A pass whose rows cost what `row` says, plus `fixed` for every band; the rest drawn at once when the walk allows it.
 Drawn draw(std::uint32_t height, double known, const SliceTuning& t, double fixed,
-           const std::function<double(std::uint32_t)>& row) {
-    BandWalk walk(height, known, t);
+           const std::function<double(std::uint32_t)>& row, RowCost cost_ = RowCost::Uneven) {
+    BandWalk walk(height, known, t, cost_);
     Drawn d;
     const auto cost = [&](BandWalk::Band b) {
         double ms = fixed;
@@ -89,7 +90,7 @@ TEST_CASE("A dear pass is cut so no band runs long, from the first frame", "[gpu
 
 TEST_CASE("A cheap pass is not cut, and an unmeasured one costs a thin band to find out", "[gpu][slices][adr3274]") {
     const SliceTuning t = SliceTuning::render();
-    const auto cheap = draw(1080, 0.0, t, 0.2, [](std::uint32_t) { return 2.0 / 1080.0; });
+    const auto cheap = draw(1080, 0.0, t, 0.2, [](std::uint32_t) { return 2.0 / 1080.0; }, RowCost::Even);
     CHECK(cheap.covered == 1080);
     CHECK(cheap.bands == 1);
 
@@ -151,7 +152,70 @@ TEST_CASE("The live window cuts only what would hold the display up", "[gpu][sli
     CHECK(book.decide("scene", 2000, 1000, SliceTuning::render()) == SliceBook::How::Whole);
     CHECK(book.decide("scene", 2000, 1000, SliceTuning::render().underPressure()) == SliceBook::How::Bands);
     // a waited submission takes 11 ms there whatever it holds: that is not the pass's cost
-    const auto d = draw(1200, 0.0, live, 11.0, [](std::uint32_t) { return 2.0 / 1200.0; });
+    const auto d = draw(1200, 0.0, live, 11.0, [](std::uint32_t) { return 2.0 / 1200.0; }, RowCost::Even);
     CHECK(d.bands == 1);
     CHECK(d.whole < 90.0);
+}
+
+TEST_CASE("Empty rows say nothing about the rows below them", "[gpu][slices][adr3367]") {
+    // sky over something heavy: 42% of the picture is free, and 600 ms are in the rest
+    for (const SliceTuning& t : {SliceTuning::render(), SliceTuning::live()}) {
+        const double wait = t.waitMs > 5.0 ? t.waitMs : 0.3;
+        for (const std::uint32_t height : {540u, 1080u, 2160u, 4320u}) {
+            CAPTURE(height, wait);
+            const auto row = [height](std::uint32_t y) { return y < 0.42 * height ? 0.0 : 600.0 / (0.58 * height); };
+            const auto first = draw(height, 0.0, t, wait, row);
+            CHECK(first.covered == height);
+            CHECK(first.contiguous);
+            CHECK(first.aligned);
+            CHECK(first.longest < 170.0); // pieces have been stopped from 400 ms (ADR-3274)
+            CHECK(first.whole > 500.0); // learned as dear, so the next frame cuts it too
+            // the next frame knows its dearest row, and the sky does not make it forget
+            const auto next = draw(height, first.peakRow, t, wait, row);
+            CHECK(next.covered == height);
+            CHECK(next.longest < 170.0);
+            CHECK(next.bands <= 16);
+        }
+    }
+    // 360 rows, the size the march was at: a band is 32 rows or more, so 64 heavy ones are the least to hope for
+    const auto small = draw(360, 0.0, SliceTuning::render(), 0.3, [](std::uint32_t y) { return y < 150 ? 0.0 : 600.0 / 210.0; });
+    CHECK(small.longest < 200.0);
+}
+
+TEST_CASE("A frame of cheap passes gains its pieces once, and none after", "[gpu][slices][adr3367]") {
+    // The passes of a plain 1080p frame at the realtime tier. No single one is over 9 ms.
+    struct Pass {
+        const char* label;
+        std::uint32_t width, height;
+        double ms;
+        RowCost rows;
+    };
+    const std::vector<Pass> frame = {
+        {"shadow", 2048, 2048, 1.5, RowCost::Uneven},     {"depth-prepass", 1920, 1080, 1.0, RowCost::Uneven},
+        {"linear-depth", 1920, 1080, 0.2, RowCost::Even}, {"ao", 960, 540, 1.0, RowCost::Uneven},
+        {"scene", 1920, 1080, 9.0, RowCost::Uneven},      {"volume-march", 960, 540, 4.0, RowCost::Uneven},
+        {"volume-composite", 1920, 1080, 0.4, RowCost::Even}, {"post/bloom", 960, 540, 0.4, RowCost::Even},
+        {"post/lens", 1920, 1080, 0.4, RowCost::Even},    {"tonemap", 1920, 1080, 0.3, RowCost::Even},
+    };
+    const SliceTuning t = SliceTuning::render();
+    SliceBook book;
+    // Waited pieces: one before each pass that is cut, and one a band.
+    const auto pieces = [&] {
+        std::uint32_t n = 0;
+        for (const Pass& p : frame) {
+            if (book.decide(p.label, p.width, p.height, t) == SliceBook::How::Whole) {
+                continue;
+            }
+            const Drawn d = draw(p.height, book.peakRowMs(p.label, p.width), t, 0.3,
+                                 [&](std::uint32_t) { return p.ms / p.height; }, p.rows);
+            n += 1 + d.bands;
+            book.learnBands(p.label, static_cast<double>(p.width) * p.height, d.whole, d.peakRow, p.width);
+        }
+        return n;
+    };
+    const std::uint32_t first = pieces();
+    CAPTURE(first);
+    CHECK(first <= 80); // 20 before ADR-3367
+    CHECK(pieces() == 0); // every frame after the first, as before
+    CHECK(pieces() == 0);
 }

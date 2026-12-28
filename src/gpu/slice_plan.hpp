@@ -86,6 +86,10 @@ private:
     std::unordered_map<std::string, Cost, Hash, std::equal_to<>> costs_;
 };
 
+// Whether a pass's rows cost alike. Even: every pixel does the same few reads (a tonemap, a copy), so one band speaks for the
+// rest. Uneven, the default: geometry, a march, anything that is dear only where something stands.
+enum class RowCost : std::uint8_t { Uneven, Even };
+
 // The bands of one pass, one at a time: each is sized from how long the ones before it took.
 class BandWalk {
 public:
@@ -94,7 +98,7 @@ public:
         std::uint32_t end = 0;
     };
     // `rowMs` is the dearest row known (0: nothing is known, start thin).
-    BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning);
+    BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost = RowCost::Uneven);
     [[nodiscard]] bool finished() const { return next_ >= height_; }
     [[nodiscard]] Band next() const; // the band to draw now
     void done(double ms);            // it was drawn, in this long
