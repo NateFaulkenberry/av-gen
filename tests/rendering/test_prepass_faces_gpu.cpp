@@ -122,6 +122,7 @@ void addCard(scene::Scene& s, Kind kind, bool facing, bool mirrored) {
         scene::ProceduralGeometry g;
         g.name = "card";
         g.source.kind = scene::PrimitiveKind::Mesh;
+        g.source.asset = "card";
         g.source.assetMesh = std::make_shared<const scene::MeshData>(card(facing));
         g.instances = {record({0.0f, 0.0f, 0.0f}, mirrored), record({3.0f, 0.0f, 0.0f}, mirrored)};
         g.structureVersion = 1;
@@ -199,12 +200,13 @@ std::uint32_t pickOf(Kind kind, const scene::Scene& s) {
                                    : scene::packPickId(scene::PickSpace::Entity, static_cast<std::uint32_t>(s.entities.size() - 1));
 }
 
+// The display curve washes a bright colour out, so half as much again is enough to name it.
 char seenAt(const gpu::Image8& img, std::uint32_t x, std::uint32_t y) {
     const auto* p = img.pixel(x, y);
-    if (p[0] > 60 && p[0] > 2 * p[1]) {
+    if (2 * p[0] > 3 * p[1]) {
         return 'R';
     }
-    if (p[1] > 60 && p[1] > 2 * p[0]) {
+    if (2 * p[1] > 3 * p[0]) {
         return 'G';
     }
     return '-'; // the hole: nothing was drawn
@@ -296,6 +298,7 @@ TEST_CASE("A mirrored ball is lit as the ball it mirrors", "[gpu][prepass-faces]
                     scene::ProceduralGeometry g;
                     g.name = "ball";
                     g.source.kind = scene::PrimitiveKind::Mesh;
+                    g.source.asset = "ball";
                     g.source.assetMesh = std::make_shared<const scene::MeshData>(std::move(mesh));
                     g.instances = {record({0.0f, 0.0f, 0.0f}, mirrored)};
                     g.structureVersion = 1;
