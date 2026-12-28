@@ -1571,3 +1571,4 @@ confirm the citation you are about to change is your own.
 | [3355](ADR-3355-a-light-is-drawn-with-its-parameters-final-values.md) | The drawn light takes its parameters' final values: a riding light keeps its routes, and `enabled` and the shadow switches follow theirs. |
 | [3361](ADR-3361-no-program-defines-the-std-exception-typeinfo.md) | No program defines its own typeinfo for a standard exception: the one `-fno-rtti` file holds only its Dawn subclass, and the build checks. |
 | [3357](ADR-3357-a-scene-rebuild-keeps-what-is-not-the-scenes.md) | A scene edit keeps the live input's Response settings, says which set values went with it, predicts honestly in a dry run, and a removed route leaves its group. | Accepted |
+| [3370](ADR-3370-midi-sources-are-compared-not-only-announced.md) | MIDI sources are compared with the open inputs about once a second, not only announced by a notification. |
