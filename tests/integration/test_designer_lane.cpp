@@ -769,6 +769,20 @@ TEST_CASE("A Designer run cut off mid-render: its process group is killed and no
         REQUIRE_FALSE(r.success);
         CHECK(r.error->code == ai::ToolErrorCode::Cancelled);
     }
+    SECTION("cancelRunning while the material is still being read, as it is on a slow machine") {
+        slow["infoSleepMs"] = 30000;
+        writeFile(project / "art" / "src" / "slow.sbsar", slow.dump());
+        std::thread later([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds{800});
+            CHECK(lane.cancelRunning());
+        });
+        const api::CallResult r =
+            lane.call("designer.render", json{{"material", "art/src/slow.sbsar"}, {"name", "slow"}}, project, kNever);
+        later.join();
+        INFO(r.toWire().dump());
+        REQUIRE_FALSE(r.success);
+        CHECK(r.error->code == ai::ToolErrorCode::Cancelled);
+    }
     CHECK_FALSE(fs::exists(project / "art" / "materials" / "slow"));
     // No stand-in survives (it would still be sleeping).
     // "[F]ake" so the shell running pgrep does not match itself.

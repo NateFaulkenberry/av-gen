@@ -1577,3 +1577,5 @@ confirm the citation you are about to change is your own.
 | [3374](ADR-3374-work-moved-out-of-the-windows-frame.md) | A render's mip chains are built on worker threads and uploaded in pieces, so starting a render no longer holds the window's frames. |
 | [3374](ADR-3374-work-moved-out-of-the-windows-frame.md) | What the window's frame no longer does: a render's textures and frame hashes are taken on other threads, and Create rebuilds only what changed. |
 | [3375](ADR-3375-a-live-input-sets-the-song-aside.md) | While a live input is open the project's song is set aside: not played, still the project's, shown and removable. An offline render still uses it. | Accepted |
+| [3381](ADR-3381-a-video-reader-that-fails-is-replaced.md) | A video reader that fails part way is replaced and reading goes on; after three failures with no progress the video "cannot be decoded", with the error numbers. | Accepted |
+| [3382](ADR-3382-a-stopped-lane-says-cancelled.md) | An application lane stopped from outside ends its whole call as Cancelled and starts no further process. | Accepted |
