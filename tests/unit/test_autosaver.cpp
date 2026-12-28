@@ -5,11 +5,10 @@
 #include "app/autosaver.hpp"
 #include "app/engine.hpp"
 #include "scene/composition.hpp"
+#include "support/log_capture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
-#include <spdlog/sinks/ringbuffer_sink.h>
-#include <spdlog/spdlog.h>
 
 #include <chrono>
 #include <fstream>
@@ -17,6 +16,7 @@
 #include <future>
 #include <functional>
 #include <iterator>
+#include <sstream>
 #include <unistd.h>
 
 using namespace avgen;
@@ -511,15 +511,11 @@ TEST_CASE("a copy that could not be written is tried again", "[autosave][engine]
 }
 
 TEST_CASE("the log says once why unsaved changes are not being written", "[autosave][engine][log]") {
-    auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(256);
-    struct Attached {
-        spdlog::sink_ptr sink;
-        explicit Attached(spdlog::sink_ptr s) : sink(std::move(s)) { spdlog::default_logger()->sinks().push_back(sink); }
-        ~Attached() { std::erase(spdlog::default_logger()->sinks(), sink); }
-    } attached(sink);
+    const test::LogCapture log(spdlog::level::info);
     const auto count = [&](std::string_view needle) {
         int n = 0;
-        for (const std::string& line : sink->last_formatted()) {
+        std::istringstream lines(log.str());
+        for (std::string line; std::getline(lines, line);) {
             n += line.find("nothing written for") != std::string::npos && line.find(needle) != std::string::npos ? 1 : 0;
         }
         return n;
