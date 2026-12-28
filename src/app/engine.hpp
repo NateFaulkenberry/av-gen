@@ -659,6 +659,10 @@ public:
     // EditSystem: undo or redo landed on a history state whose revision it recorded. `sceneChanged`
     // moves `scene` too (the composition changed back, which is still a change to it).
     void setProjectRevision(std::uint64_t project, bool sceneChanged);
+    // Edits made inside an open transaction. The revision moves once for the whole of it (ADR-2154), which says
+    // "unsaved" and not "changed since": the autosaver needs the second (ADR-3351). Only ever grows.
+    void noteTransactionEdit() { ++transactionEdits_; }
+    [[nodiscard]] std::uint64_t transactionEdits() const { return transactionEdits_; }
     // A rollback: the counters recorded at its begin.
     void restoreProjectRevisions(const ProjectRevisions& revisions) { revisions_ = revisions; }
     // Moves on every bump made outside the edit history and on every new document: the edit history's
@@ -2157,6 +2161,7 @@ private:
     // ADR-2154.
     ProjectRevisions revisions_;
     std::uint64_t nextRevision_ = 1;
+    std::uint64_t transactionEdits_ = 0;
     std::uint64_t unrecordedEpoch_ = 0;
     void resetProjectRevisions();
     TimePolicy timePolicy_ = TimePolicy::StoppedAmbient; // the constructor sets Offline for an Offline engine

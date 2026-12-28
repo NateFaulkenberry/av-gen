@@ -70,7 +70,7 @@ std::optional<Version> readVersion(const fs::path& folder) {
 } // namespace
 
 Action decide(const Facts& f) {
-    if (!f.enabled || f.show || !f.dirty || f.revision == f.written || f.now - f.lastWrite < f.intervalSeconds) {
+    if (!f.enabled || f.show || !f.dirty || (f.revision == f.written && !f.edited) || f.now - f.lastWrite < f.intervalSeconds) {
         return Action::Nothing;
     }
     const bool overdue = f.now - f.lastWrite >= f.intervalSeconds + kQuietWaitSeconds;
@@ -85,6 +85,19 @@ Action decide(const Facts& f) {
     }
     // Under a hand or an open edit the files are left alone, however long it lasts.
     return f.held || f.editing ? Action::Recovery : Action::Save;
+}
+
+const char* whyNothing(const Facts& f) {
+    if (!f.enabled || !f.dirty || decide(f) != Action::Nothing) {
+        return nullptr;
+    }
+    if (f.show) {
+        return "a show or Perform is open";
+    }
+    if (f.revision == f.written && !f.edited) {
+        return "nothing has changed since the last one";
+    }
+    return "it is waiting for its time or a quiet moment";
 }
 
 Stamp stampOf(const fs::path& file) {

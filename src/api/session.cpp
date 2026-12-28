@@ -906,6 +906,9 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         engine.setPersonReading(before);
         return result;
     }();
+    if (joined != nullptr && a.mutatesProject) {
+        engine.noteTransactionEdit(); // a failed one too: nothing puts back what it did before it failed
+    }
     if (offload != nullptr && r.success && !a.mutatesProject) {
         *offload = ctx.takeOffload();
     }
