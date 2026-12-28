@@ -19,6 +19,8 @@ names the signals the scene sends when the one asked for is not among them.
 - Hit and envelope are worked out from the list of contacts and the second, as a MIDI note's already are. They are not stepped with the
   analysis, which knows no contacts. A jump builds them at every second it replays, on the bus that reactions read too.
 - The envelope is counted from a thirtieth of a second after the contact, about when a frame hears it, so that a hit begins at its full height.
+- The lightest contact is half a hit and the hardest a whole one, as with glows and bursts. A walking step touches at about 0.08 of 1, and as a hit of that size
+  nobody would see it. The signal itself keeps the contact's own strength.
 - The performer's sensitivity and release shape them with the code that shapes a song's hits.
 - An effect that starts on `response.low` or `response.onset` is given the contacts' seconds, at the piece's own settings.
 - Without a song or a `sonic` block it works too. The route check does not call such a route silent.

@@ -1366,6 +1366,11 @@ std::string Engine::contactFeedOf(std::size_t hit) const {
 
 int Engine::feedElsewhere(std::size_t hit) const { return contactFeeds_[hit].empty() ? -1 : analysis::FeedRouting::kElsewhere; }
 
+namespace {
+// The lightest contact is half a hit and the hardest a whole one, as in what else answers one: a walking step touches at 0.08.
+float hitOfContact(float strength) { return 0.5f + (0.5f * std::clamp(strength, 0.0f, 1.0f)); }
+} // namespace
+
 // ADR-3256: the response's hits, and what is left of them, from contacts. Both follow from the contact list and the second, as a
 // played note's do, so a play and a jump agree; the model has no hits of its own there.
 void Engine::publishContactFeeds(signals::SignalBus& bus, double renderTime, double step) {
@@ -1389,7 +1394,7 @@ void Engine::publishContactFeeds(signals::SignalBus& bus, double renderTime, dou
                     if (age > 8.0 * fall + kHeardAfter) {
                         break;
                     }
-                    const float shaped = sonic::shapeHit(std::max(e->strength, 0.01f), responseControls_);
+                    const float shaped = sonic::shapeHit(hitOfContact(e->strength), responseControls_);
                     left = std::max(left, shaped * static_cast<float>(std::exp(-std::max(0.0, age - kHeardAfter) / fall)));
                     if (e->at > renderTime - 2.0 * step + 1e-6) {
                         now = std::max(now, shaped);
@@ -3919,6 +3924,14 @@ void Engine::replayControl(double target) {
                 scratch.set(id, built.value(id));
             }
         }
+        // What the world sent, as a frame that plays is told it (ADR-3256): the composition has been replayed to the target by now. Set pieces
+        // are remembered for a minute, contacts for the whole piece.
+        for (const signals::SignalId id : stagingEventsBefore(now, dt)) {
+            scratch.setEvent(id, true, 1.0f);
+        }
+        for (const auto& [id, strength] : contactEventsBefore(now, dt)) {
+            scratch.setEvent(id, true, strength);
+        }
         const SignalClock& clock = replay.state();
         signals::SourceContext ctx;
         ctx.time = FrameTime{now, dt, k};
@@ -5793,7 +5806,7 @@ void Engine::serviceSignalTriggers() {
                     if (contactFeeds_[k] == signal.name) { // ADR-3256: as the piece has it, like a song's: not as the controls stand
                         std::vector<world::TriggerOnset> hits = onsets;
                         std::erase_if(hits, [&](world::TriggerOnset& o) {
-                            o.strength = sonic::shapeHit(std::max(o.strength, 0.01f), sonic_ ? sonic_->response.controls : sonic::ResponseControls{});
+                            o.strength = sonic::shapeHit(hitOfContact(o.strength), sonic_ ? sonic_->response.controls : sonic::ResponseControls{});
                             return !(o.strength > 0.0f);
                         });
                         triggerClock_.setDerivedSignal(std::string("response.") + audio::kFeedHitNames[k], std::move(hits));

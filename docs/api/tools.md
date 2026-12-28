@@ -306,7 +306,7 @@ Output schema: `{"additionalProperties":true,"properties":{"contrasts":{"descrip
 
 MCP name `audio_set_feeds`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
 
-Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, historyOnsets. A value is "audio" or "" (the mix), a stem key (or stem.<key>), or role.<role>. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid names. One undoable step. Refused in a live show: it rebuilds the beat grid.
+Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, historyOnsets. A value is "audio" or "" (the mix), a stem key (or stem.<key>), or role.<role>. hits, low and onset also take contact.<name>, a signal that a contact rule of the scene sends (contact.set_rule): then steps, landings or touches drive all that follows the music's hits, and the sound does not. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid names. One undoable step. Refused in a live show: it rebuilds the beat grid.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -314,10 +314,10 @@ Choose which source drives each feed: beat (the beat clock), hits, low, onset, l
 | `history` | string |  |  | Source for history: audio or "" (the mix), a stem key, or role.<role> |
 | `historyOnsets` | string |  |  | Source for historyOnsets: audio or "" (the mix), a stem key, or role.<role> |
 | `historySpectrum` | string |  |  | Source for historySpectrum: audio or "" (the mix), a stem key, or role.<role> |
-| `hits` | string |  |  | Source for hits: audio or "" (the mix), a stem key, or role.<role> |
+| `hits` | string |  |  | Source for hits: audio or "" (the mix), a stem key, role.<role>, or contact.<name> |
 | `levels` | string |  |  | Source for levels: audio or "" (the mix), a stem key, or role.<role> |
-| `low` | string |  |  | Source for low: audio or "" (the mix), a stem key, or role.<role> |
-| `onset` | string |  |  | Source for onset: audio or "" (the mix), a stem key, or role.<role> |
+| `low` | string |  |  | Source for low: audio or "" (the mix), a stem key, role.<role>, or contact.<name> |
+| `onset` | string |  |  | Source for onset: audio or "" (the mix), a stem key, role.<role>, or contact.<name> |
 
 Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"The feeds block now"},"changed":{"description":"The feeds whose value changed","items":{"description":"A feed name","type":"string"},"type":"array"},"notes":{"description":"Worth knowing, e.g. a role no stem has","items":{"description":"A note","type":"string"},"type":"array"},"previous":{"description":"The feeds block before; {} means the mix feeds everything"}},"required":["previous","applied","changed"],"type":"object"}`
 
@@ -578,7 +578,7 @@ Output schema: `{"additionalProperties":true,"properties":{"contacts":{"descript
 
 MCP name `contact_set_rule`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
 
-Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.
+Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does (and, through audio.set_feeds, all that follows the music's hits), and a pulse moves a parameter for a moment. A path-traced picture shows no glows, bursts, ripples or marks. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -264,8 +265,8 @@ TEST_CASE("feeds: the performer's controls shape hits from contacts, and no song
     CHECK(less.signal("response.lowEnv") == 0.0f);
 
     Show song(project("song", {.feeds = feeds}));
-    Show off(project("off", {.feeds = feeds, .more = {{"parameters", {{"sonic/response/transient", json::array({0.0})}}}}}));
-    Show slow(project("slow", {.feeds = feeds, .more = {{"parameters", {{"sonic/response/release", json::array({4.0})}}}}}));
+    Show off(project("off", {.feeds = feeds, .more = {{"parameters", {{"sonic/response/transient", 0.0}}}}}));
+    Show slow(project("slow", {.feeds = feeds, .more = {{"parameters", {{"sonic/response/release", 4.0}}}}}));
     float a = 0.0f, b = 0.0f, c = 0.0f;
     for (int f = 0; f <= 300; ++f) {
         song.tick();
@@ -336,11 +337,13 @@ TEST_CASE("feeds: an agent sets a contact feed, and it follows the rules as they
 }
 
 TEST_CASE("a contact's signal sets off an envelope and changes the scene's state, once each", "[feeds][contact][sources][adr3238][adr3256]") {
-    Show show(project("states", {.song = false, .more = json::parse(R"({
+    const json told = json::parse(R"({
         "sources": [{"kind": "envelope", "name": "tread", "settings": {"trigger": "contact.step"}}],
+        "presets": [{"name": "one", "values": {}}, {"name": "two", "values": {}}],
         "states": {"initial": "One", "states": [
-            {"name": "One", "transition": {"seconds": 0.0}, "triggers": [{"kind": "signal", "signal": "contact.step", "threshold": 0.001, "from": "Two"}]},
-            {"name": "Two", "transition": {"seconds": 0.0}, "triggers": [{"kind": "signal", "signal": "contact.step", "threshold": 0.001, "from": "One"}]}]}})")}));
+            {"name": "One", "preset": "one", "transition": {"seconds": 0.0}, "triggers": [{"kind": "signal", "signal": "contact.step", "threshold": 0.001, "from": "Two"}]},
+            {"name": "Two", "preset": "two", "transition": {"seconds": 0.0}, "triggers": [{"kind": "signal", "signal": "contact.step", "threshold": 0.001, "from": "One"}]}]}})");
+    Show show(project("states", {.song = false, .more = told}));
     float most = 0.0f;
     while (show.steps().empty()) {
         REQUIRE(show.frame < 600);
@@ -360,5 +363,27 @@ TEST_CASE("a contact's signal sets off an envelope and changes the scene's state
         --show.frame;
         show.tick(true);
         CHECK(show.signal("state.index") == 1.0f);
+    }
+    // A jump counts every step up to where it lands.
+    std::map<long long, std::pair<float, float>> played;
+    Show play(project("states2", {.more = told}));
+    for (int f = 0; f <= 420; ++f) {
+        play.tick();
+        played[f] = {play.signal("state.index"), play.signal("env.tread")};
+    }
+    std::set<float> seen;
+    for (const auto& [f, was] : played) {
+        seen.insert(was.first);
+    }
+    CHECK(seen.size() == 2);
+    Show scrub(project("states3", {.more = told}));
+    for (const long long to : {400LL, 133LL, 262LL, 200LL}) {
+        scrub.seekTo(to);
+        for (int i = 0; i < 15; ++i) {
+            INFO("jumped to " << to << ", at frame " << scrub.frame - 1);
+            CHECK(scrub.signal("state.index") == played.at(scrub.frame - 1).first);
+            CHECK(std::abs(scrub.signal("env.tread") - played.at(scrub.frame - 1).second) < 1e-5f);
+            scrub.tick();
+        }
     }
 }

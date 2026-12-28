@@ -9341,7 +9341,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, historyOnsets. A value is \"audio\" or \"\" (the mix), a stem key (or stem.<key>), or role.<role>. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid names. One undoable step. Refused in a live show: it rebuilds the beat grid.",
+      "description": "Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, historyOnsets. A value is \"audio\" or \"\" (the mix), a stem key (or stem.<key>), or role.<role>. hits, low and onset also take contact.<name>, a signal that a contact rule of the scene sends (contact.set_rule): then steps, landings or touches drive all that follows the music's hits, and the sound does not. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid names. One undoable step. Refused in a live show: it rebuilds the beat grid.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
@@ -9363,7 +9363,7 @@
             "type": "string"
           },
           "hits": {
-            "description": "Source for hits: audio or \"\" (the mix), a stem key, or role.<role>",
+            "description": "Source for hits: audio or \"\" (the mix), a stem key, role.<role>, or contact.<name>",
             "type": "string"
           },
           "levels": {
@@ -9371,11 +9371,11 @@
             "type": "string"
           },
           "low": {
-            "description": "Source for low: audio or \"\" (the mix), a stem key, or role.<role>",
+            "description": "Source for low: audio or \"\" (the mix), a stem key, role.<role>, or contact.<name>",
             "type": "string"
           },
           "onset": {
-            "description": "Source for onset: audio or \"\" (the mix), a stem key, or role.<role>",
+            "description": "Source for onset: audio or \"\" (the mix), a stem key, role.<role>, or contact.<name>",
             "type": "string"
           }
         },
@@ -15863,7 +15863,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.",
+      "description": "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does (and, through audio.set_feeds, all that follows the music's hits), and a pulse moves a parameter for a moment. A path-traced picture shows no glows, bursts, ripples or marks. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,
@@ -15948,7 +15948,7 @@
                 },
                 "glow": {
                   "additionalProperties": false,
-                  "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock.",
+                  "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock. It does not light the things near it.",
                   "properties": {
                     "color": {
                       "description": "Its colour, red green blue, 0 to 1",
