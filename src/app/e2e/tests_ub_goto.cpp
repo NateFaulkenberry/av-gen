@@ -44,14 +44,14 @@ void addUiBatchGotoTests(std::vector<TestDef>& out) {
             .step("show the clip alone", aloneStep)
             .step("seek to frame 2", [](Driver& d) { d.create()->viewer().clip()->seek(2); return StepResult::done(); })
             .waitFor("frame 2", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && c->frame() == 2; }, "frame 2", 10.0)
-            .step("Space + click pins a note",
+            .step("Cmd + click pins a note",
                   [](Driver& d) {
                       const auto& panes = d.create()->viewer().panes();
                       if (panes.empty() || !panes.front().ready) {
                           return StepResult::fail("no picture");
                       }
                       const auto& im = panes.front().image;
-                      return d.dragHeld("Space", im.x + im.w * 0.4f, im.y + im.h * 0.5f, im.x + im.w * 0.4f, im.y + im.h * 0.5f, 0);
+                      return d.cmdClickAt(im.x + im.w * 0.4f, im.y + im.h * 0.5f);
                   })
             .frames("let the field open", 6)
             .step("type the words", [](Driver& d) { return d.create()->notes().composing() ? d.typeText("the pin") : StepResult::fail("no field"); })

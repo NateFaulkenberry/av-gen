@@ -1572,3 +1572,4 @@ confirm the citation you are about to change is your own.
 | [3361](ADR-3361-no-program-defines-the-std-exception-typeinfo.md) | No program defines its own typeinfo for a standard exception: the one `-fno-rtti` file holds only its Dawn subclass, and the build checks. |
 | [3357](ADR-3357-a-scene-rebuild-keeps-what-is-not-the-scenes.md) | A scene edit keeps the live input's Response settings, says which set values went with it, predicts honestly in a dry run, and a removed route leaves its group. | Accepted |
 | [3370](ADR-3370-midi-sources-are-compared-not-only-announced.md) | MIDI sources are compared with the open inputs about once a second, not only announced by a notification. |
+| [3373](ADR-3373-notes-are-made-with-cmd-click-and-space-never-plays-the-project-in-create.md) | Notes are made with Cmd + click and Cmd + drag (not Space), and Space never plays the project in Create. | Accepted |
