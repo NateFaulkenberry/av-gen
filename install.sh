@@ -361,7 +361,7 @@ machine() {
     [ $REHEARSE = 1 ] || curl -fsI -m 15 https://github.com >/dev/null 2>&1 || stop "github.com cannot be reached. Check the internet connection (or a VPN or firewall) and run this again."
     gap
     if [ "${os%%.*}" -lt $MIN_MACOS ] && [ $REHEARSE = 0 ]; then
-        stop "AV Gen cannot be built on macOS $os. Update macOS first, then run this again."
+        stop "AV Gen needs macOS $MIN_MACOS or newer, and this Mac has $os. Update it in System Settings > General > Software Update, then run this again."
     fi
     if [ -n "$BELOW" ]; then
         say "Below the minimum: ${BELOW%, }. AV Gen may not start, or may be too slow to use."
