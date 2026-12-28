@@ -358,10 +358,10 @@ TEST_CASE("One decision holds the whole task, reads go on, and Stop mid-art ends
     REQUIRE(decision);
     CHECK(decision->tool == "test.discard_work");
 
-    // session.info.assistant.agents: the orchestrator, then each role; the held task holds them all.
+    // session.info.assistant.agents: the orchestrator, then each role that is on; the held task holds them all.
     const json info = r.plane.assistantInfo();
     REQUIRE(info.at("agents").is_array());
-    CHECK(info.at("agents").size() == 3);
+    CHECK(info.at("agents").size() == 4);
     CHECK(info.at("agents")[0].at("role") == "avgen");
     json engine;
     json art;
