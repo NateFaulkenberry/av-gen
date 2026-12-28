@@ -43,6 +43,7 @@
 #include "music/song_answers.hpp"
 #include "music/song_job.hpp"
 #include "params/base_record.hpp"
+#include "params/approved_list.hpp"
 #include "params/creative_direction.hpp"
 #include "params/modulation.hpp"
 #include "params/palette.hpp"
@@ -659,6 +660,10 @@ public:
     // EditSystem: undo or redo landed on a history state whose revision it recorded. `sceneChanged`
     // moves `scene` too (the composition changed back, which is still a change to it).
     void setProjectRevision(std::uint64_t project, bool sceneChanged);
+    // Edits made inside an open transaction. The revision moves once for the whole of it (ADR-2154), which says
+    // "unsaved" and not "changed since": the autosaver needs the second (ADR-3351). Only ever grows.
+    void noteTransactionEdit() { ++transactionEdits_; }
+    [[nodiscard]] std::uint64_t transactionEdits() const { return transactionEdits_; }
     // A rollback: the counters recorded at its begin.
     void restoreProjectRevisions(const ProjectRevisions& revisions) { revisions_ = revisions; }
     // Moves on every bump made outside the edit history and on every new document: the edit history's
@@ -1451,6 +1456,12 @@ public:
     // ADR-3203: the project's creative direction (five short texts; "creativeDirection" is a snapshot-only block, so
     // document.patch cannot write it and only `project.set_creative_direction` and the person's own route do).
     [[nodiscard]] const params::CreativeDirection& creativeDirection() const { return creativeDirection_; }
+    // ADR-3371: what the person has approved ("approved" in the project file). No snapshot, undo or patch carries it; the
+    // approval tools own it. `setApproved` marks the project edited when the list changed.
+    [[nodiscard]] const params::ApprovedList& approved() const { return approved_; }
+    void setApproved(params::ApprovedList next);
+    // Moves on each change of the list, so that a rollback can tell the project is still unsaved.
+    [[nodiscard]] std::uint64_t approvedChanges() const { return approvedChanges_; }
     // ADR-3204: the answers the project stored about its song ("songAnalysis" is a snapshot-only block too: document.patch
     // cannot write it and `audio.use_analysis` does). Nothing here analyses or asks a provider.
     [[nodiscard]] const std::optional<music::SongAnswers>& songAnalysis() const { return songAnalysis_; }
@@ -1881,6 +1892,8 @@ private:
     rendering::EditorDraft editorDraft_; // ADR-2203
     seq::TimelineGroups timelineGroups_;   // ADR-2900
     params::CreativeDirection creativeDirection_; // ADR-3203
+    params::ApprovedList approved_;               // ADR-3371
+    std::uint64_t approvedChanges_ = 0;
     std::optional<music::SongAnswers> songAnalysis_; // ADR-3204
     music::SongProviders songProviders_;             // ADR-3204: empty slots until a host installs some
     mutable Hash128 songHash_;                       // ADR-3204: of audioFile_, when songHashRevision_ matches
@@ -2157,6 +2170,7 @@ private:
     // ADR-2154.
     ProjectRevisions revisions_;
     std::uint64_t nextRevision_ = 1;
+    std::uint64_t transactionEdits_ = 0;
     std::uint64_t unrecordedEpoch_ = 0;
     void resetProjectRevisions();
     TimePolicy timePolicy_ = TimePolicy::StoppedAmbient; // the constructor sets Offline for an Offline engine

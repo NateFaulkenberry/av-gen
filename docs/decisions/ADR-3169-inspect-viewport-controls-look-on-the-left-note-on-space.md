@@ -1,6 +1,6 @@
 # ADR-3169: Inspect's viewport looks with the left button, makes notes with Space, and opens a menu on the right button
 
-Status: accepted. Supersedes the Note tool of ADR-2753 (the toolbar's Note button and the N key) and the Note button of ADR-2897 (its test is removed) and extends ADR-2898 (Cmd + left-drag looks). Follows the Results viewer's controls (ADR-2650).
+Status: accepted. Supersedes the Note tool of ADR-2753 (the toolbar's Note button and the N key) and the Note button of ADR-2897 (its test is removed) and extends ADR-2898 (Cmd + left-drag looks). Follows the Results viewer's controls (ADR-2650). The note gesture and the Space paragraph are replaced by ADR-3373.
 
 ## Context
 

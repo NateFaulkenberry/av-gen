@@ -78,13 +78,14 @@ TEST_CASE("A plan switches a role off and overrides a role's model and effort", 
     plan.engine = {false, "", ""};
     plan.art = {true, "sonnet", "low"};
     const auto roles = ai::agentRoles(ai::ArtApps{}, plan);
-    REQUIRE(roles.size() == 1);
+    REQUIRE(roles.size() == 2); // and the reviewer (ADR-3371)
     CHECK(roles[0].name == "art");
     CHECK(roles[0].model == "sonnet");
     CHECK(roles[0].effort == "low");
     CHECK(roles[0].prompt == defaults[1].prompt); // the text is Studio's, never the settings'
 
     plan.art.enabled = false;
+    plan.reviewer.enabled = false;
     CHECK(ai::agentRoles(ai::ArtApps::blenderOnly(true), plan).empty());
     CHECK(ai::delegationRoleText({}, 2).empty()); // no roles: the orchestrator is told nothing about delegation
     // An empty model or effort keeps the role's own.

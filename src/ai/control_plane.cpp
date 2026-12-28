@@ -1511,7 +1511,7 @@ void ControlPlane::syncDelegations(AgentTask& task, Drive& d) {
             Activity a;
             a.kind = ActivityKind::DelegationStarted;
             a.title = delegation.description.empty() ? "Delegated to " + delegation.role : delegation.description;
-            a.detail = "handed to the " + delegation.role + " agent";
+            a.detail = "handed to the " + delegation.role + (delegation.role == kReviewerRole ? "" : " agent");
             a.agent = delegation.role;
             a.delegation = delegation.id;
             a.data = delegation.toJson();

@@ -131,6 +131,9 @@ public:
     // Nothing has been played on a parameter since it began.
     [[nodiscard]] bool empty() const { return entries_.empty() && piece_.empty(); }
 
+    // A knob, an OSC position or a key was played on a parameter since it began, whether or not it still shows.
+    [[nodiscard]] bool played() const { return !entries_.empty(); }
+
     // Something played is over the project now: a key or a pedalled note held, a knob left turned, or what a live
     // signal made the piece do. A key played and let go leaves its entry and holds nothing.
     [[nodiscard]] bool holding() const {

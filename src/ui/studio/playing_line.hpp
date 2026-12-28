@@ -10,7 +10,8 @@
 namespace avgen::ui::studio {
 
 struct PlayingFacts {
-    bool apart = false;              // being played now is kept apart from the project
+    bool apart = false;              // an agent works: what is played now is kept apart from the project
+    bool played = false;             // ... and a knob, a key or an OSC position was, since it began
     std::size_t heldBack = 0;        // scene and transport presses not performed
     std::size_t kept = 0;            // the last time: parameters that took the knob's position
     std::vector<std::string> theirs; // the last time: names whose written value stayed
@@ -19,7 +20,11 @@ struct PlayingFacts {
 // "" when there is nothing to say.
 [[nodiscard]] inline std::string playingLine(const PlayingFacts& f) {
     if (f.apart) {
-        std::string line = "Your playing is not being saved while the assistant works";
+        if (!f.played && f.heldBack == 0) {
+            return {}; // nobody is playing: connected devices alone are nothing to report
+        }
+        // Not the word "saved": beside the save state it read as a saving fault.
+        std::string line = "Keys and knobs don't change the project while the assistant works";
         if (f.heldBack > 0) {
             line += fmt::format(" ({} scene or transport {} ignored)", f.heldBack, f.heldBack == 1 ? "press" : "presses");
         }

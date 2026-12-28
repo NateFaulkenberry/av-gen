@@ -1,9 +1,10 @@
 #include "ui/workspace/create_decision_logic.hpp"
 
+#include "ui/workspace/create_logic.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
-#include <cctype>
 #include <set>
 
 namespace avgen::ui::workspace {
@@ -45,9 +46,7 @@ std::string askingAgentName(std::string_view role) {
     if (role.empty() || role == "avgen" || role == "orchestrator" || role == "assistant") {
         return {};
     }
-    std::string out(role);
-    out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
-    return out + " agent";
+    return agentAuthor(role);
 }
 
 std::optional<HeldCard> heldCardFor(const std::optional<ai::TaskHold>& hold) {
