@@ -17,6 +17,18 @@ Live means a live audio input, or a live project with no song loaded. While live
   the clock's ticks at a quarter of that rate at most, so a clock arriving, leaving or jittering never makes it jump,
   go backwards or beat twice. Start and Continue put it at the sender's position.
 - The shown tempo is smoothed and moves only past a quarter BPM.
-- A take records the typed tempo, its changes and where the beat stood, and replays them.
+- A take records the typed tempo, its changes, where the beat stood and each mark of beat 1, and replays them.
+- The player can tap the tempo (the first tap of a run is beat 1) and say "beat 1 now" (the nearest bar line moves to
+  that instant). On a followed clock Tap does nothing and a mark moves by whole beats. Live, the transport bar's Mark beat
+  button is "Beat 1 now"; the file's marked beat is not used.
+- A song position pointer followed by Continue puts the beat there.
+- One device's clock and transport are followed: the machine's chosen one, else the first to send, held until it has been
+  quiet for half a second. A device switched off is not followed.
+- Start, Stop, Continue and song position move playback only for a project that asks (`control.midi.transport`, off by
+  default), never while live, from a take, or while an agent's work is kept apart. Stop pauses, so Continue resumes; a
+  song position is read at the clock's tempo.
+
+The sustain pedal (CC 64), by device and channel, now holds momentary key mappings, as it already held `notes.*`.
+Toggles, triggers and app actions ignore it.
 
 Levels, bands and hits still follow the sound. A loaded file and the offline analysis are as before.
