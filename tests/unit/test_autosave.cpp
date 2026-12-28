@@ -64,7 +64,28 @@ TEST_CASE("autosave writes on the interval, only what changed, and never under a
     CHECK(with([](Facts& f) { f.written = f.revision; }) == Action::Nothing);
     CHECK(with([](Facts& f) { f.dirty = false; }) == Action::Nothing);
     CHECK(with([](Facts& f) { f.show = true; }) == Action::Nothing);
-    CHECK(with([](Facts& f) { f.gesture = true; }) == Action::Nothing);
+    // now is past due by more than the two minutes a quiet moment is waited for; `soon` is just past due
+    const auto soon = [&](auto change) {
+        return with([&](Facts& f) {
+            f.lastWrite = f.now - f.intervalSeconds - 10.0;
+            change(f);
+        });
+    };
+    const auto late = [&](auto change) {
+        return with([&](Facts& f) {
+            f.lastWrite = f.now - f.intervalSeconds - kQuietWaitSeconds - 1.0;
+            change(f);
+        });
+    };
+    // a button held down: waited for, two minutes at most, and then only the copy
+    CHECK(soon([](Facts& f) { f.held = true; }) == Action::Nothing);
+    CHECK(soon([](Facts& f) { f.held = true; f.request = true; }) == Action::Nothing);
+    CHECK(late([](Facts& f) { f.held = true; }) == Action::Recovery);
+    CHECK(late([](Facts& f) { f.held = true; f.request = true; }) == Action::Recovery);
+    // an edit left open: the files wait the same way, the copy does not wait
+    CHECK(soon([](Facts& f) { f.editing = true; }) == Action::Nothing);
+    CHECK(late([](Facts& f) { f.editing = true; }) == Action::Recovery);
+    CHECK(soon([](Facts& f) { f.editing = true; f.request = true; }) == Action::Recovery);
     CHECK(with([](Facts& f) { f.request = true; }) == Action::Recovery);
     CHECK(with([](Facts& f) { f.example = true; }) == Action::Recovery);
     CHECK(with([](Facts& f) { f.writable = false; }) == Action::Recovery);
