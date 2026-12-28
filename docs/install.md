@@ -48,7 +48,7 @@ for them. Do not get around a failed minimum requirement without their yes.
 | Update | `avgen update` |
 | Check | `avgen check` |
 | First scene, sound, MIDI, playing live | `avgen guide` |
-| Remove | `bash install.sh remove` lists what to move to the Trash; it deletes nothing |
+| Uninstall | `avgen uninstall`: a checklist of what is on this Mac; you choose what goes |
 
 ### Letting Claude keep it up to date
 
@@ -59,6 +59,13 @@ Start `claude` in the AV Gen folder (`~/Developer/av-gen`) and say:
 
 Quit AV Gen first. The update never overwrites changes you made to the code: it stops and says so. If a
 new version does not build, it prints the command that goes back to the last one.
+
+### Uninstalling
+
+`avgen uninstall` lists AV Gen and every tool it came with. What the installer added is ticked; what was on the
+Mac before, Homebrew, Apple's tools and your projects are not. You change the ticks, and nothing happens before a
+last yes. Folders go to the Trash. With Claude: "Uninstall AV Gen with `bash install.sh --agent uninstall` and ask
+me what to keep."
 
 ## Good to know
 

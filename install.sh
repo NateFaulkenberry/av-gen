@@ -6,7 +6,7 @@
 #   bash install.sh check        check an installation
 #   bash install.sh update       fetch the newest version and rebuild if there is one
 #   bash install.sh guide        first scene, audio and MIDI, playing live, tips
-#   bash install.sh remove       how to remove everything (it deletes nothing itself)
+#   bash install.sh uninstall    choose what to remove; folders go to the Trash
 #   bash install.sh --agent      for Claude Code: asks one question at a time (docs/install.md)
 #
 # Written for the bash 3.2 that every Mac has. Safe to run again: what is already there is kept.
@@ -278,7 +278,7 @@ brew_env() { [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew she
 brew_get() { # KIND(formula|cask) TOKEN "Label"
     local flag=""
     [ "$1" = cask ] && flag="--cask "
-    job "brew-$2" "$3" "HOMEBREW_NO_ENV_HINTS=1 /opt/homebrew/bin/brew install $flag$2"
+    job "brew-$2" "$3" "HOMEBREW_NO_ENV_HINTS=1 /opt/homebrew/bin/brew install $flag$2" && record "$2"
 }
 
 at_least() { # version >= wanted, by numbers
@@ -381,7 +381,8 @@ clt_ok() {
 }
 
 # Some Macs that were upgraded over the years keep an old, half-empty folder of C++ headers in Apple's tools, and it hides
-# the good one. Compile one line; when that fails, see whether naming the good folder helps. Sets CXX_FIX.
+# the good one. Compile one line; when that fails, see whether naming the good folder helps. Sets CXX_FIX: that
+# folder, for CPLUS_INCLUDE_PATH, which reaches the libraries that ignore CMake's flags too.
 CXX_FIX=""
 compiles() { printf '#include <cstddef>\n#include <expected>\nint main() {}\n' | /usr/bin/c++ -std=c++23 "$@" -x c++ -fsyntax-only - >/dev/null 2>&1; }
 compiler_ok() {
@@ -390,8 +391,8 @@ compiler_ok() {
     compiles && return 0
     local h
     h="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)/usr/include/c++/v1"
-    compiles -nostdinc++ -isystem "$h" || return 1
-    CXX_FIX="-nostdinc++ -isystem $h"
+    CPLUS_INCLUDE_PATH="$h" compiles || return 1
+    CXX_FIX="$h"
 }
 
 tools() {
@@ -436,11 +437,12 @@ tools() {
     [ $REHEARSE = 1 ] || brew_env
     if have brew; then good "Homebrew"; else
         yes_no tools_brew "Install Homebrew now? It asks for your Mac password." yes || stop "This installer needs Homebrew for the other tools."
+        record homebrew
         by_hand homebrew "Install Homebrew (it asks for the Mac password)." '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
         [ $REHEARSE = 1 ] || brew_env
         [ $REHEARSE = 1 ] || have brew || stop "Homebrew is not there yet. Read its last lines above, then run this again."
         if [ $REHEARSE = 0 ] && ! /usr/bin/grep -qs 'brew shellenv' "$HOME/.zprofile"; then
-            printf '\neval "$(/opt/homebrew/bin/brew shellenv)"\n' >> "$HOME/.zprofile" # Homebrew's own "next step"
+            printf '\neval "$(/opt/homebrew/bin/brew shellenv)" # AV Gen installer\n' >> "$HOME/.zprofile" # Homebrew's own "next step"
         fi
         good "Homebrew"
     fi
@@ -518,6 +520,7 @@ claude_step() {
     fi
     if [ -z "$(claude_bin)" ]; then
         job claude "Claude Code" "curl -fsSL https://claude.ai/install.sh | bash" || { warn "Go on without it for now. Later: https://code.claude.com/docs/en/setup"; return; }
+        record claude
     fi
     local c v
     c=$(claude_bin)
@@ -559,7 +562,7 @@ blender_step() {
     say "AV Gen's agents need it; people don't. It runs only while an agent is working."
     if have blender-mcp || { [ $REHEARSE = 0 ] && [ -x "$HOME/.local/bin/blender-mcp" ]; }; then good "Blender MCP"
     elif yes_no blender_mcp "Install the Blender connector?" yes; then
-        job blender-mcp "Blender MCP" "/opt/homebrew/bin/uv tool install --python 3.12 'git+$BLENDER_MCP_REPO@$BLENDER_MCP_COMMIT#subdirectory=mcp'"
+        job blender-mcp "Blender MCP" "/opt/homebrew/bin/uv tool install --python 3.12 'git+$BLENDER_MCP_REPO@$BLENDER_MCP_COMMIT#subdirectory=mcp'" && record blender-mcp
         dim "AV Gen finds it by itself. Nothing has to be set in Blender."
     fi
     dim "Only if you also want Claude to control a Blender window you have open (outside AV Gen):"
@@ -628,6 +631,7 @@ extras() {
     say "Mac password and may need a restart."
     if [ $REHEARSE = 0 ] && [ -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ]; then good "BlackHole 2ch"
     elif yes_no blackhole "Install BlackHole 2ch?" yes; then
+        record blackhole
         by_hand blackhole "Install BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew install --cask blackhole-2ch"
         [ $REHEARSE = 1 ] || [ -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ] || warn "BlackHole is not there yet. A restart may be needed."
     fi
@@ -667,11 +671,11 @@ jobs_wanted() { # about 2 GB of memory for each compiler
 configure_and_build() {
     local den=AUTO fix=""
     compiler_ok
-    [ -z "$CXX_FIX" ] || fix=" -DCMAKE_CXX_FLAGS='$CXX_FIX' -DCMAKE_OBJCXX_FLAGS='$CXX_FIX'"
+    [ -z "$CXX_FIX" ] || fix="export CPLUS_INCLUDE_PATH='$CXX_FIX'; "
     [ "$(saved denoiser)" = yes ] && den=ON
     job configure "Download the libraries and prepare the build" \
-        "cd \"$DIR\" && cmake --preset release -DAVGEN_BUILD_TESTS=OFF -DAVGEN_PATHTRACE_DENOISE=$den$fix" || return 1
-    job build "Build AV Gen" "cd \"$DIR\" && nice cmake --build --preset release --target avgen -j $(jobs_wanted)" || return 1
+        "${fix}cd \"$DIR\" && cmake --preset release -DAVGEN_BUILD_TESTS=OFF -DAVGEN_PATHTRACE_DENOISE=$den" || return 1
+    job build "Build AV Gen" "${fix}cd \"$DIR\" && nice cmake --build --preset release --target avgen -j $(jobs_wanted)" || return 1
 }
 
 build_step() {
@@ -715,14 +719,14 @@ setup_step() {
 #!/bin/bash
 # AV Gen launcher, written by install.sh
 export PATH="\$HOME/.local/bin:/opt/homebrew/bin:\$PATH"
-if [ "\${1:-}" = update ] || [ "\${1:-}" = check ] || [ "\${1:-}" = guide ]; then exec bash "$DIR/install.sh" "\$1"; fi
+if [ "\${1:-}" = update ] || [ "\${1:-}" = check ] || [ "\${1:-}" = guide ] || [ "\${1:-}" = uninstall ]; then exec bash "$DIR/install.sh" "\$1"; fi
 exec "$DIR/build/release/src/avgen" "\$@"
 EOF
             chmod +x "$LAUNCHER"
             good "The command: avgen"
         fi
         case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *)
-            /usr/bin/grep -qs '.local/bin' "$HOME/.zprofile" || printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zprofile"
+            /usr/bin/grep -qs '.local/bin' "$HOME/.zprofile" || printf '\nexport PATH="$HOME/.local/bin:$PATH" # AV Gen installer\n' >> "$HOME/.zprofile"
             dim "New Terminal windows will know the command." ;;
         esac
     fi
@@ -792,6 +796,7 @@ first_run() {
     gap
     say "${B}Start AV Gen${R}   double-click ${B}AV Gen${R} on the Desktop, or type ${B}avgen${R} in a new Terminal window."
     say "${B}Update it${R}      avgen update        ${B}Check it${R}  avgen check        ${B}Help${R}  avgen guide"
+    dim "Remove it: avgen uninstall"
     dim "Keep the Terminal window open while AV Gen runs: closing it closes the app."
     gap
     say "${B}The first time you open it${R}"
@@ -950,15 +955,245 @@ update() {
     flush
 }
 
-remove_help() {
-    say "This deletes nothing. To remove AV Gen, move these to the Trash:"
-    say "• $DIR"
-    say "• $LAUNCHER and \"AV Gen.command\" on your Desktop"
-    say "• ~/.avgen-install and ~/Library/Application Support/avgen (settings and AV Gen's Claude sign-in)"
-    say "${B}Keep $PROJECTS${R}: those are your projects."
-    say "The tools: uv tool uninstall blender-mcp; brew uninstall --cask blender blackhole-2ch;"
-    say "brew uninstall cmake ninja uv gh. Leave any you use elsewhere."
+# ---- uninstall --------------------------------------------------------------------------------------------------------
+
+record() { [ $REHEARSE = 1 ] && return 0; mkdir -p "$ST/installed" && touch "$ST/installed/$1"; }
+ours() { [ -f "$ST/installed/$1" ]; }
+
+to_trash() { # a file or folder; it can be put back from the Trash
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    if [ $REHEARSE = 1 ]; then pretend "move $1 to the Trash"; return 0; fi
+    if /usr/bin/trash "$1" 2>/dev/null; then return 0; fi
+    local to n=1
+    to="$HOME/.Trash/$(basename "$1") $(date +%Y-%m-%d-%H%M%S)"
+    while [ -e "$to" ]; do n=$((n + 1)); to="${to% ($((n - 1)))} ($n)"; done
+    mv "$1" "$to"
+}
+
+brewed() { [ -x /opt/homebrew/bin/brew ] && /opt/homebrew/bin/brew list "$1" "$2" >/dev/null 2>&1; }
+
+IDS=() NAMES=() NOTES=() TICKS=()
+item() { # id ticked(1|0) "Name" "note"
+    IDS+=("$1"); TICKS+=("$2"); NAMES+=("$3"); NOTES+=("$4")
+}
+tool_item() { # id "Name" kind token
+    brewed "--$3" "$4" || return 0
+    if ours "$1"; then item "$1" 1 "$2" ""; else item "$1" 0 "$2" "was here before AV Gen"; fi
+}
+
+take_reader() { plutil -extract claude.agents.filmReader raw -o - "$HOME/Library/Application Support/avgen/avgen/settings.json" 2>/dev/null; }
+
+find_items() {
+    local note mine caches f
+    if [ -d "$DIR/.git" ]; then
+        note="$(du -sh "$DIR" 2>/dev/null | cut -f1 | tr -d ' ')"
+        mine=1
+        if [ -n "$(git -C "$DIR" status --porcelain --untracked-files=no 2>/dev/null)" ] || [ -n "$(git -C "$DIR" log --branches --not --remotes --oneline -1 2>/dev/null)" ]; then
+            mine=0
+            note="$note, HAS CODE CHANGES OF YOURS that are nowhere else"
+        fi
+        item app $mine "AV Gen and its code" "$note"
+    fi
+    [ -e "$LAUNCHER" ] || [ -e "$HOME/Desktop/AV Gen.command" ] && item starters 1 "The avgen command and the Desktop icon" ""
+    [ -d "$HOME/Library/Application Support/avgen" ] && item settings 1 "AV Gen's settings, chats and Claude sign-in" ""
+    caches="$(getconf DARWIN_USER_CACHE_DIR)com.avgen.avgen"
+    [ -d "$caches" ] || [ -d "$HOME/Library/Caches/avgen-models" ] && item caches 1 "AV Gen's caches" "made again when needed"
+    f=$(take_reader)
+    [ -n "$f" ] && [ -f "$f/INSTALLED" ] && item takes 1 "Movement from video (GEM-X)" "$(du -sh "$f" 2>/dev/null | cut -f1 | tr -d ' ')"
+    if [ -e "$HOME/.local/bin/blender-mcp" ]; then
+        if ours blender-mcp; then item blender-mcp 1 "The Blender connector" ""; else item blender-mcp 0 "The Blender connector" "was here before AV Gen"; fi
+    fi
+    tool_item blackhole "BlackHole (asks for your password)" cask blackhole-2ch
+    tool_item blender "Blender" cask blender
+    [ -d /Applications/Houdini ] && item houdini 0 "Houdini" "its own Launcher removes it; I show you how"
+    tool_item github "GitHub Desktop" cask github
+    tool_item visual-studio-code "Visual Studio Code" cask visual-studio-code
+    if [ -L "$HOME/.local/bin/claude" ]; then
+        if ours claude; then item claude 1 "Claude Code" "your chats in ~/.claude stay"; else item claude 0 "Claude Code" "was here before AV Gen"; fi
+    fi
+    tool_item ffmpeg "ffmpeg" formula ffmpeg
+    tool_item gh "GitHub's command (signs out too)" formula gh
+    tool_item cmake "CMake" formula cmake
+    tool_item ninja "Ninja" formula ninja
+    tool_item uv "uv" formula uv
+    if [ -x /opt/homebrew/bin/brew ]; then
+        if ours homebrew; then note="removes EVERYTHING installed with it"; else note="was here before AV Gen"; fi
+        item homebrew 0 "Homebrew" "$note"
+    fi
+    [ -d /Library/Developer/CommandLineTools ] && item apple 0 "Apple's Command Line Tools" "other developer tools need them"
+    [ -d "$PROJECTS" ] && item projects 0 "YOUR PROJECTS in Documents/AV Gen" "your own work"
+}
+
+chosen() { # is this id ticked?
+    local i
+    for ((i = 0; i < ${#IDS[@]}; i++)); do [ "${IDS[$i]}" = "$1" ] && [ "${TICKS[$i]}" = 1 ] && return 0; done
+    return 1
+}
+
+show_items() {
+    local i box
+    for ((i = 0; i < ${#IDS[@]}; i++)); do
+        if [ "${TICKS[$i]}" = 1 ]; then box="${OK}[x]$R"; else box="$D[ ]$R"; fi
+        out "$(printf '  %2d %s %s%s' $((i + 1)) "$box" "${NAMES[$i]}" "${NOTES[$i]:+  $D(${NOTES[$i]})$R}")"
+    done
+}
+
+choose_items() {
+    local i n picks
+    if [ "$MODE" = agent ]; then
+        picks=$(saved remove)
+        if [ -z "$picks" ]; then
+            say "Found on this Mac. [x] = suggested, because AV Gen's installer added it."
+            local ids=""
+            for ((i = 0; i < ${#IDS[@]}; i++)); do
+                n="[ ]"
+                [ "${TICKS[$i]}" = 1 ] && n="[x]" && ids="$ids,${IDS[$i]}"
+                out "  $n ${IDS[$i]}: ${NAMES[$i]}${NOTES[$i]:+ (${NOTES[$i]})}"
+            done
+            flush
+            printf '@@ASK remove (text)\nquestion: Which of these should be removed?\nsuggested: %s\nthen run: %s --set remove=id,id\n' "${ids#,}" "$AGAIN"
+            exit 10
+        fi
+        for ((i = 0; i < ${#IDS[@]}; i++)); do
+            case ",$picks," in *",${IDS[$i]},"*) TICKS[$i]=1 ;; *) TICKS[$i]=0 ;; esac
+        done
+        return
+    fi
+    while :; do
+        show_items
+        gap
+        printf '  %s?%s Type numbers to tick or untick (for example 3 5), or Return to go on: ' "$C1" "$R"
+        read_line
+        [ -z "$REPLY" ] && return
+        for n in $(printf '%s' "$REPLY" | tr -c '0-9' ' '); do
+            i=$((10#$n - 1))
+            [ $i -ge 0 ] && [ $i -lt ${#IDS[@]} ] && TICKS[$i]=$((1 - TICKS[i]))
+        done
+        gap
+    done
+}
+
+brew_remove() { # id "Name" kind token
+    chosen "$1" || return 0
+    job "remove-$1" "Removed: $2" "HOMEBREW_NO_AUTO_UPDATE=1 /opt/homebrew/bin/brew uninstall --$3 $4" ||
+        { LEFT=$((LEFT + 1)); dim "It was left. Another program may need it."; return 0; }
+    [ $REHEARSE = 1 ] || rm -f "$ST/installed/$1"
+}
+drop() { # "Name" path...
+    local name=$1 p
+    shift
+    for p in "$@"; do to_trash "$p" || { bad "$p could not be moved to the Trash."; LEFT=$((LEFT + 1)); return 0; }; done
+    good "To the Trash: $name"
+}
+
+uninstall() {
+    local i list="" f any=0
+    LEFT=0
+    gap
+    say "${B}Uninstall AV Gen${R}"
+    say "Folders go to the Trash, so you can still put them back. Nothing happens before your final yes."
+    gap
+    if [ $REHEARSE = 0 ] && pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run this again."; fi
+    [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
+    find_items
+    [ ${#IDS[@]} -gt 0 ] || { good "Nothing of AV Gen's was found."; flush; return 0; }
+    choose_items
+    for ((i = 0; i < ${#IDS[@]}; i++)); do
+        [ "${TICKS[$i]}" = 1 ] && any=1 && list="${list}• ${NAMES[$i]}"$'\n'
+    done
+    [ $any = 1 ] || { say "Nothing is ticked, so nothing was removed."; flush; return 0; }
+    if [ "$MODE" = person ] || [ -z "$(saved remove_sure)" ]; then
+        gap
+        say "To be removed:"
+        while IFS= read -r f; do [ -n "$f" ] && say "$f"; done <<EOF
+$list
+EOF
+    fi
+    yes_no remove_sure "Remove these now?" no accept || { say "Nothing was removed."; rm -f "$ST/answers/remove" "$ST/answers/remove_sure"; flush; return 0; }
+    if chosen projects; then
+        yes_no remove_projects "Your projects are your own work. Really move ALL of Documents/AV Gen to the Trash?" no accept ||
+            { for ((i = 0; i < ${#IDS[@]}; i++)); do [ "${IDS[$i]}" = projects ] && TICKS[$i]=0; done; }
+    fi
+    gap
+
+    # Read what a later step needs before the settings go.
+    f=$(take_reader)
+    chosen takes && [ -n "$f" ] && [ -f "$f/INSTALLED" ] && drop "Movement from video" "$f"
+    chosen starters && drop "the avgen command and the Desktop icon" "$LAUNCHER" "$HOME/Desktop/AV Gen.command"
+    if chosen settings; then
+        drop "AV Gen's settings" "$HOME/Library/Application Support/avgen"
+        dim "To end AV Gen's Claude sign-in everywhere as well: claude.ai > Settings > Claude Code."
+    fi
+    chosen caches && drop "caches" "$(getconf DARWIN_USER_CACHE_DIR)com.avgen.avgen" "$HOME/Library/Caches/avgen-models"
+    if chosen blender-mcp; then
+        job remove-mcp "Removed: the Blender connector" "/opt/homebrew/bin/uv tool uninstall blender-mcp" && [ $REHEARSE = 0 ] && rm -f "$ST/installed/blender-mcp"
+    fi
+    if chosen claude; then
+        drop "Claude Code" "$HOME/.local/bin/claude" "$HOME/.local/share/claude"
+        [ $REHEARSE = 1 ] || rm -f "$ST/installed/claude"
+    fi
+    if chosen blackhole; then
+        if [ "$MODE" = agent ] && ! brewed --cask blackhole-2ch; then good "Removed: BlackHole"; else
+            by_hand remove_blackhole "Remove BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew uninstall --cask blackhole-2ch"
+            if [ $REHEARSE = 0 ] && brewed --cask blackhole-2ch; then warn "BlackHole is still here."; LEFT=$((LEFT + 1)); else
+                good "Removed: BlackHole"
+                dim "If you made a Multi-Output Device, delete it in Audio MIDI Setup, and check the Mac's sound output."
+            fi
+        fi
+    fi
+    brew_remove blender Blender cask blender
+    brew_remove github "GitHub Desktop" cask github
+    brew_remove visual-studio-code "Visual Studio Code" cask visual-studio-code
+    if chosen gh && [ $REHEARSE = 0 ]; then gh auth logout --hostname github.com >/dev/null 2>&1; fi
+    brew_remove ffmpeg ffmpeg formula ffmpeg
+    brew_remove gh "GitHub's command" formula gh
+    brew_remove cmake CMake formula cmake
+    brew_remove ninja Ninja formula ninja
+    if chosen uv; then
+        if [ $REHEARSE = 0 ] && [ -z "$(ls "$HOME/.local/share/uv/tools" 2>/dev/null)" ]; then drop "uv's downloads" "$HOME/.local/share/uv" "$HOME/.cache/uv"; fi
+        brew_remove uv uv formula uv
+    fi
+    chosen app && drop "AV Gen and its code" "$DIR"
+    chosen projects && drop "your projects" "$PROJECTS"
+    if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && chosen starters; then
+        cp "$HOME/.zprofile" "$HOME/.zprofile.before-avgen-uninstall"
+        # Homebrew's line stays while Homebrew does.
+        /usr/bin/grep -v 'local/bin.*# AV Gen installer$' "$HOME/.zprofile.before-avgen-uninstall" > "$HOME/.zprofile"
+        good "Our line in .zprofile is gone (a copy is beside it)"
+    fi
+    if chosen houdini; then
+        manual remove_houdini "Open the Houdini Launcher, choose your Houdini version and Uninstall. Then move the Launcher to the Trash."
+    fi
+    if chosen homebrew; then
+        by_hand remove_homebrew "Remove Homebrew and everything installed with it (it asks for the Mac password)." '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)"'
+        if [ $REHEARSE = 0 ] && [ ! -x /opt/homebrew/bin/brew ] && [ -f "$HOME/.zprofile" ]; then
+            cp "$HOME/.zprofile" "$HOME/.zprofile.before-avgen-uninstall"
+            /usr/bin/grep -v '# AV Gen installer$' "$HOME/.zprofile.before-avgen-uninstall" > "$HOME/.zprofile"
+        fi
+    fi
+    if chosen apple; then
+        by_hand remove_apple "Remove Apple's Command Line Tools (it asks for the Mac password)." "sudo mv /Library/Developer/CommandLineTools \"$HOME/.Trash/CommandLineTools-$(date +%s)\""
+    fi
+
+    gap
+    if [ $LEFT = 0 ]; then
+        good "Done."
+        # Our own notes go last: they say what was here before.
+        find_left
+    else
+        warn "$LEFT thing(s) stayed, as said above. Run this again to retry."
+    fi
+    say "Empty the Trash when you are sure, to get the space back."
+    dim "Terminal keeps its microphone permission: System Settings > Privacy & Security > Microphone."
+    rm -f "$ST/answers/remove" "$ST/answers/remove_sure" "$ST/answers/remove_projects" "$ST/answers/remove_houdini"
     flush
+}
+
+find_left() { # when nothing we installed is left, our notes go too
+    [ $REHEARSE = 1 ] && return 0
+    [ -d "$DIR" ] && return 0
+    [ -z "$(ls "$ST/installed" 2>/dev/null)" ] && to_trash "$ST" && mkdir -p "$ST/answers"
+    return 0
 }
 
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -976,7 +1211,7 @@ main() {
         a=$1
         shift
         case "$a" in
-            install | check | update | guide | remove) CMD=$a ;;
+            install | check | update | guide | uninstall) CMD=$a ;;
             --agent) MODE=agent ;;
             --rehearse) REHEARSE=1 ;;
             --no-motion) MOTION=0 ;;
@@ -991,6 +1226,7 @@ main() {
             *) echo "Unknown option: $a"; usage; exit 2 ;;
         esac
     done
+    [ $CMD = install ] || AGAIN="$AGAIN $CMD"
     colours
     if [ "$MODE" = person ]; then
         # The questions are read from the keyboard even when the script itself arrives through a pipe.
@@ -1002,7 +1238,7 @@ main() {
         check) brew_env; check_all; flush; [ $PROBLEMS = 0 ]; exit $? ;;
         update) update; exit 0 ;;
         guide) first_run; guide; flush; exit 0 ;;
-        remove) remove_help; exit 0 ;;
+        uninstall) uninstall; exit 0 ;;
     esac
     logo
     terms
