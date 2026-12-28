@@ -76,14 +76,15 @@ then follows; after a reset it lets go until it comes back.
 ### MIDI clock as the tempo source
 
 System real-time messages (Clock at 24 ppqn, Start, Continue, Stop) and the song position pointer never bind or count as
-unmatched; they feed `control::MidiClockTracker`. The tracker reports the tempo (a
-median-gated mean over the last 48 tick intervals: an interval far from the window's median is a
-dropped or doubled tick and is discarded, a run of four is a tempo change; the mean of the
-accepted intervals telescopes to the window span so per-tick jitter cancels — ±1 ms jitter
-stays within ±0.5 BPM), the beat phase (extrapolated between ticks from the frame time), the
-beat count since Start and a running flag (Stop, or two seconds without a tick, clears it; a
-device that sends clocks without a Start free-runs). Messages without a timestamp use the
-engine's frame time.
+unmatched; they feed `control::MidiClockTracker`. The tracker reports the tempo (the slope of a straight line fitted to
+the times of the last 192 ticks, tick number against time; ticks far from the line, such as a late burst, are left out;
+when the newest ticks leave the older ones' line the older ones are forgotten, or one tick is counted as lost and the
+rest move up a number), a steady number for the screen (held until the estimate moves by more than its own doubt), the
+beat phase (extrapolated between ticks from the frame time), the beat count since Start and a running flag (Stop, or two
+seconds without a tick, clears it; a device that sends clocks without a Start free-runs). After eight beats, clocks up to
+5 ms early or late are shown within 0.5 BPM at 60 to 200. A tempo step is followed within about three beats (small steps
+under heavy jitter are the slow ones; large ones take under one); a ramp is followed a beat or two behind. Messages
+without a timestamp use the engine's frame time.
 
 While live (a live audio input, or a live project with no song loaded) there is no choice to make
 (ADR-3359): a clock that is arriving and has a tempo drives `beat.*` (running or not, so a Stop from

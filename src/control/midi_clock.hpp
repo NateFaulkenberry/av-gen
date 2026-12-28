@@ -2,13 +2,12 @@
 
 // MIDI clock as a tempo source (ADR-021 follow-up): consumes system real-time messages (Clock =
 // 24 pulses per quarter note, Start, Continue, Stop, and the song position pointer) and produces a tempo, a beat phase 0..1, a
-// beat count and a running flag. The tempo is a median-filtered estimate over the last 24..48
-// tick intervals: the median of the window gates each new interval (a dropped or doubled tick
-// is far from it and is discarded; a run of gated intervals is a real tempo change and flushes
-// the window), and the tempo is the mean of the accepted intervals, which telescopes to the span
-// of the window so per-tick jitter cancels instead of accumulating. Two time bases are kept
-// apart: message timestamps measure tick intervals (a message without one uses the frame time
-// passed to feed()), and the frame time extrapolates the phase between ticks.
+// beat count and a running flag. The tempo (ADR-3359) is the slope of a straight line fitted to the times of the
+// last 192 ticks (eight beats), tick number against time, so one tick's jitter counts for little and the estimate has
+// no bias. Ticks far from the line (a late burst) are left out of the fit. When the newest ticks leave the line that
+// the older ones give, either the tempo has changed, and the older ticks are forgotten, or a tick was lost on the way
+// and the later ones are one number further on. Two time bases are kept apart: message timestamps time the ticks (a
+// message without one uses the frame time passed to feed()), and the frame time extrapolates the phase between ticks.
 
 #include "control/midi.hpp"
 
@@ -21,12 +20,9 @@ namespace avgen::control {
 class MidiClockTracker {
 public:
     static constexpr int kTicksPerBeat = 24;
-    static constexpr std::size_t kMaxIntervals = 48;
-    static constexpr std::size_t kMinIntervals = 24; // until then the tempo is a plain mean
+    static constexpr std::size_t kWindowTicks = 192; // eight beats: the longest stretch the tempo is fitted over
     // Without a tick for this long the clock is considered stopped (device gone).
     static constexpr std::uint64_t kTimeoutNs = 2'000'000'000ull;
-    static constexpr std::size_t kGateMinIntervals = 8; // the median gate needs some history
-    static constexpr int kTempoJumpRun = 4;             // gated intervals in a row = tempo change
     static constexpr double kPresenceSeconds = 0.5;     // without a tick for this long the live tempo lets go of it
 
     // Feeds one message; anything but Clock/Start/Continue/Stop/SongPosition is ignored. `frameNs` is the
@@ -39,6 +35,8 @@ public:
 
     [[nodiscard]] bool running() const { return running_; }
     [[nodiscard]] double bpm() const { return bpm_; }          // 0 until two ticks were seen
+    // The number to put on a screen: `bpm()` to a tenth, held until the estimate moves by more than its own doubt.
+    [[nodiscard]] double shownBpm() const { return shownBpm_; }
     [[nodiscard]] double beatPhase() const { return phase_; }  // 0..1, extrapolated per frame
     [[nodiscard]] std::uint32_t beatCount() const { return static_cast<std::uint32_t>(ticks_ / kTicksPerBeat); }
     [[nodiscard]] bool beatEvent() const { return beatEvent_; } // a beat boundary passed since the last advance()
@@ -59,9 +57,15 @@ public:
     [[nodiscard]] std::uint64_t relocations() const { return relocations_; }
 
 private:
+    struct Tick {
+        std::int64_t number = 0; // the sender's count, as far as it can be told
+        double at = 0.0;         // ns
+    };
     void onTick(std::uint64_t stampNs, std::uint64_t frameNs);
-    void acceptInterval(std::uint64_t intervalNs);
-    void recomputeTempo();
+    void addToWindow(double atNs);
+    void forgetWindow(); // a hole in the stream: the tempo is held until the new ticks say otherwise
+    void estimate();
+    [[nodiscard]] std::size_t changedAt(std::size_t split, double at, double mean, double period, double sigma) const;
 
     bool running_ = false;
     bool started_ = false;      // a Start/Continue was seen (clocks before it free-run the clock)
@@ -77,11 +81,12 @@ private:
     std::uint64_t anyTickFrameNs_ = 0;
     std::uint64_t nowNs_ = 0;
     std::uint64_t relocations_ = 0;
-    std::vector<std::uint64_t> intervals_; // ring of recent tick intervals (ns)
-    std::size_t intervalCursor_ = 0;
-    int rejectedRun_ = 0;
-    double medianIntervalNs_ = 0.0;
-    double meanIntervalNs_ = 0.0;
+    std::vector<Tick> window_;
+    int sinceLostTick_ = 0;        // ticks since one was last found missing or doubled
+    bool transportSinceTick_ = false;
+    double periodNs_ = 0.0;        // the fitted time from one tick to the next
+    double heldBpm_ = 0.0;         // the tempo before the last hole
+    double shownBpm_ = 0.0;
     double bpm_ = 0.0;
     double phase_ = 0.0;
 };

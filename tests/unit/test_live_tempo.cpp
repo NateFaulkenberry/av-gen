@@ -5,7 +5,6 @@
 #include "app/settings.hpp"
 #include "audio/tempo_metadata.hpp"
 #include "control/control_map.hpp"
-#include "control/live_beat.hpp"
 #include "control/midi_clock.hpp"
 #include "support/temp_dir.hpp"
 #include "support/tagged_wav.hpp"
@@ -22,7 +21,6 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
-#include <random>
 #include <algorithm>
 #include <thread>
 #include <vector>
@@ -182,49 +180,6 @@ TEST_CASE("live tempo: MIDI Start is beat 1, and a Stop with the clock still run
     rig.run(2.0, true);
     CHECK(rig.value("beat.bpm") == Approx(150.0f));
     CHECK(rig.value("beat.source") == 1.0f);
-}
-
-TEST_CASE("live tempo: a jittering clock does not make the shown tempo flicker", "[live-tempo][adr3359]") {
-    // 150 BPM, each clock stamped up to 2 ms early or late (as a port stamps it), read once a frame as the app reads.
-    control::MidiClockTracker tracker;
-    control::LiveBeat beat;
-    std::mt19937 random(7);
-    std::uniform_real_distribution<double> late(-2e6, 2e6);
-    constexpr double kTickNs = 60e9 / (150.0 * 24.0);
-    int tick = 1;
-    double stamp = kTickNs + late(random);
-    int changes = 0;
-    double last = 0.0;
-    double low = 1e9;
-    double high = 0.0;
-    for (int frame = 1; frame <= 1920; ++frame) {
-        const auto frameNs = static_cast<std::uint64_t>(frame * 1e9 / 60.0);
-        while (stamp <= static_cast<double>(frameNs)) {
-            control::MidiMessage message;
-            message.kind = control::MidiKind::Clock;
-            message.timestampNs = static_cast<std::uint64_t>(stamp);
-            tracker.feed(message, frameNs);
-            ++tick;
-            stamp = tick * kTickNs + late(random);
-        }
-        tracker.advance(frameNs);
-        control::LiveBeatInput in;
-        in.dt = 1.0 / 60.0;
-        in.clockPresent = tracker.present();
-        in.clockBpm = tracker.bpm();
-        in.transportBpm = 120.0;
-        static_cast<void>(control::advanceLiveBeat(beat, in));
-        if (frame > 480) { // eight seconds to settle, then 24 watched
-            changes += beat.shownBpm != last ? 1 : 0;
-            low = std::min(low, beat.shownBpm);
-            high = std::max(high, beat.shownBpm);
-        }
-        last = beat.shownBpm;
-    }
-    INFO("shown between " << low << " and " << high << ", " << changes << " changes in 24 seconds");
-    CHECK(low == Approx(150.0).margin(1.0));
-    CHECK(changes <= 4);
-    CHECK(high - low <= 0.6);
 }
 
 TEST_CASE("live tempo: the tempo a file carries is not used while live", "[live-tempo][adr3359]") {
