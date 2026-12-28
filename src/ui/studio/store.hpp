@@ -243,6 +243,8 @@ public:
     // The engine's own project generation (Engine::projectGeneration), read once a frame by Studio: catches the same
     // file opened again, which session.info cannot. Returns true when the generation moved.
     bool noteEngineGeneration(std::uint64_t engineGeneration);
+    // The same project loaded again (a take was played): the generation moved and nothing was switched.
+    void adoptEngineGeneration(std::uint64_t engineGeneration) { engineGeneration_ = engineGeneration; }
     void applyJobs(const session::JobFeed& feed);
     void setAgentTasks(std::vector<AgentTask> tasks) { agents.tasks = std::move(tasks); }
     // Mirrors the host's performance mode (the Perform controller, app/live_mode.hpp, is the only caller). Never infers it.

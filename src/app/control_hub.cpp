@@ -262,6 +262,7 @@ void ControlHub::queueAction(control::MidiAction a) {
     case control::MidiAction::LivePreviousScene: --liveSceneSteps_; break;
     case control::MidiAction::TapTempo:
     case control::MidiAction::BeatOne: break; // done as they arrive: their time is the point
+    case control::MidiAction::RecordToggle: ++recordToggles_; break;
     }
 }
 
@@ -342,6 +343,16 @@ void ControlHub::setLiveOsc(bool enabled) {
     applyIo();
 }
 
+void ControlHub::setSystemMidi(bool enabled) {
+    if (enabled == systemMidi_) {
+        return;
+    }
+    systemMidi_ = enabled;
+    if (ioApplied_) {
+        applyIo();
+    }
+}
+
 void ControlHub::setLiveMidi(bool enabled) {
     if (enabled == liveMidi_ && ioApplied_) {
         return;
@@ -415,12 +426,12 @@ void ControlHub::applyIo() {
     }
     feedbackCache_.clear(); // re-prime: nothing is pushed until a value changes from here on
     // MIDI -- ADR-2133: likewise only on a hub that was asked to.
-    if (!liveMidi_) {
+    if (!liveMidi_ || !systemMidi_) {
         midi_.close();
         midiError_.clear();
     } else if (map_.midiEnabled && control::hasMidiBackend()) {
         midi_.close();
-        if (auto r = midi_.open(map_.midiFilter); !r) {
+        if (auto r = midiOpener_(midi_, map_.midiFilter); !r) {
             midiError_ = r.error().message;
             log::warn("midi: {}", midiError_);
         } else {
@@ -483,6 +494,9 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
                     return m.device == control::kAllMidiDevices || p.first == m.device;
                 });
             }
+            if (deviceEnabled(m.device)) {
+                noteHeld(m);
+            }
             if (engine.takeRecorder() != nullptr && deviceEnabled(m.device)) {
                 engine.takeRecorder()->midi(m); // as drained, before any decoding (ADR-3335)
             }
@@ -496,6 +510,7 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
         pendingPlayToggles_ = 0;
         pendingReturnToStart_ = false;
         liveSceneSteps_ = 0;
+        recordToggles_ = 0;
         programChange_.reset();
     }
     performActions(engine); // ADR-1705
@@ -524,6 +539,55 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
         engine.takeRecorder()->frame();
     }
     return count;
+}
+
+void ControlHub::noteHeld(const control::MidiMessage& m) {
+    using Kind = control::MidiKind;
+    const auto key = [&](Kind kind, std::uint8_t number) {
+        return (std::uint64_t{m.device} << 24) | (std::uint64_t{static_cast<std::uint8_t>(kind)} << 16) |
+               (std::uint64_t{m.channel} << 8) | number;
+    };
+    const auto keep = [&](std::uint64_t at, bool away) {
+        if (away) {
+            held_.insert_or_assign(at, m);
+        } else {
+            held_.erase(at);
+        }
+    };
+    switch (m.kind) {
+    case Kind::NoteOn:
+    case Kind::NoteOff: {
+        const std::uint64_t at = key(Kind::NoteOn, m.data1);
+        sustained_.erase(at);
+        if (const auto down = held_.find(at);
+            m.kind == Kind::NoteOff && down != held_.end() && pedals_.contains({m.device, m.channel})) {
+            sustained_.insert_or_assign(at, std::make_pair(down->second, m));
+        }
+        keep(at, m.kind == Kind::NoteOn);
+        break;
+    }
+    case Kind::PitchBend: keep(key(Kind::PitchBend, 0), m.value14 != 8192); break;
+    case Kind::ChannelPressure: keep(key(Kind::ChannelPressure, 0), m.data2 != 0); break;
+    case Kind::ControlChange:
+        if (m.data1 == 1) { // the mod wheel
+            keep(key(Kind::ControlChange, 1), m.data2 != 0);
+        }
+        if (m.data1 == 64 && m.data2 < 64) { // the pedal comes up
+            std::erase_if(sustained_, [&](const auto& s) {
+                return s.second.first.device == m.device && s.second.first.channel == m.channel;
+            });
+        }
+        break;
+    case Kind::DeviceRemoved:
+        std::erase_if(held_, [&](const auto& h) {
+            return m.device == control::kAllMidiDevices || h.second.device == m.device;
+        });
+        std::erase_if(sustained_, [&](const auto& s) {
+            return m.device == control::kAllMidiDevices || s.second.first.device == m.device;
+        });
+        break;
+    default: break;
+    }
 }
 
 void ControlHub::applyTarget(Engine& engine, const control::BindingTarget& target, const control::Match& match) {

@@ -21,6 +21,7 @@
 #include "pathtrace/denoise.hpp"
 #include "support/temp_dir.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -1029,6 +1030,36 @@ TEST_CASE("engine host jobs: output outside the write roots is refused before an
     CHECK(rig.stats.devices == 0);
     CHECK_FALSE(rig.host->jobStats().deviceCreated);
     CHECK(rig.call("job.list").result.at("jobs").empty());
+}
+
+// ADR-3340: a take is named, the job is told its folder, and the whole performance is the range.
+TEST_CASE("engine host jobs: render.start renders a take of the project by name", "[api][jobs][take]") {
+    Rig rig("take-render");
+    const fs::path project = rig.host->engine().projectPath();
+    const fs::path takeDir = project.parent_path() / "takes" / "night one";
+    fs::create_directories(takeDir);
+    json header{{"format", "avgen-take"}, {"version", 1}, {"state", "complete"}, {"name", "night one"},
+                {"startHostNs", 1'000'000'000ull}, {"endHostNs", 6'000'000'000ull}, {"setup", {{"startAt", 3.0}}}};
+    std::ofstream(takeDir / "take.json") << header.dump();
+    std::ofstream(takeDir / "events.log") << "";
+
+    const api::CallResult none = rig.call("render.start", json{{"take", "nothing"}, {"output", "png"}, {"path", "a"}});
+    CHECK_FALSE(none.success);
+    const api::CallResult outside =
+        rig.call("render.start", json{{"take", "../night one"}, {"output", "png"}, {"path", "a"}});
+    CHECK_FALSE(outside.success);
+    CHECK(rig.stats.created == 0);
+
+    const std::string id = rig.start(json{{"take", "night one"}, {"output", "png"}, {"path", "a"}, {"fps", 10},
+                                          {"offsetMs", 12.5}, {"history", "seek"}});
+    const json done = rig.wait(id);
+    CHECK(rig.stats.last.takeDir == takeDir);
+    CHECK(rig.stats.last.takeOffsetMs == 12.5);
+    CHECK(rig.stats.last.startSeconds == 0.0);
+    CHECK(rig.stats.last.endSeconds == Catch::Approx(2.0));
+    CHECK(rig.stats.last.history == api::RenderHistory::Play);
+    CHECK(done.at("provenance").at("take").at("name") == "night one");
+    CHECK(done.at("provenance").at("take").at("offsetMs") == 12.5);
 }
 
 // ADR-3279: the same for a link in the project that leads outside, to a folder or to a file.

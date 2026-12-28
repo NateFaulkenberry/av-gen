@@ -1,6 +1,6 @@
 # ADR-3335: A take keeps what was played as inputs on one clock
 
-Status: accepted (format, writer, reader, recovery and app::TakeRecorder built; no control records yet)
+Status: accepted (built)
 
 ## Context
 
@@ -12,7 +12,7 @@ A recording of the picture can do only the first.
 A take holds the inputs. It is a folder `<project>/takes/<name>/`:
 
 - `take.json`: format, version, state (`recording`, `complete`, `recovered`, `failed`), the MIDI host time of the take's start and end, the audio layout, counts of what was lost or clipped, and `setup`.
-- `events.log`: one JSON object per line, only ever appended: `midi` (the message as drained, before NRPN decoding, with its device slot), `osc` (address and numbers), `transport`, `scene`, `device`, `clock` (a sample position and the host time it arrived) and `gap`.
+- `events.log`: one JSON object per line, only ever appended: `midi` (the message as drained, before NRPN decoding, with its device slot), `osc` (address and numbers), `transport`, `scene` (a switch of project, ADR-3337), `device`, `clock` (a sample position and the host time it arrived) and `gap`.
 - `audio.wav`: 24-bit PCM, every input channel, before input gain. RF64 past 4 GB.
 
 `setup` is the state playback starts from, so that a replay does not depend on what the session holds later: devices and their slots, main channels, input sources, feeds, input gain, the response controls, the scene, the project's mappings, and every knob position, toggle state and sustain pedal that is down at the start.

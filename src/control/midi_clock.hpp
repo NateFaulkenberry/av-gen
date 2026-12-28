@@ -32,6 +32,21 @@ public:
     // Per frame: extrapolates the phase to `frameNs`, applies the timeout, latches the beat event.
     void advance(std::uint64_t frameNs);
     void reset();
+    // Where the sender's count stands, for a recording to carry: a replay that starts there places the beat as it was.
+    struct Place {
+        bool running = false;
+        bool haveTick = false;
+        std::uint64_t ticks = 0;
+    };
+    [[nodiscard]] Place place() const { return {running_, haveTick_, ticks_}; }
+    // Forgets everything, the tempo too, and counts on from `place`.
+    void resumeAt(const Place& place) {
+        reset();
+        running_ = place.running;
+        started_ = place.running;
+        haveTick_ = place.haveTick;
+        ticks_ = place.ticks;
+    }
 
     [[nodiscard]] bool running() const { return running_; }
     [[nodiscard]] double bpm() const { return bpm_; }          // 0 until two ticks were seen

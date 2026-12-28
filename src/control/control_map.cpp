@@ -492,6 +492,7 @@ const char* midiActionName(MidiAction action) {
     case MidiAction::LivePreviousScene: return "live.previous-scene";
     case MidiAction::TapTempo: return "tempo.tap";
     case MidiAction::BeatOne: return "tempo.beat-one";
+    case MidiAction::RecordToggle: return "perform.record";
     }
     return "";
 }
@@ -505,6 +506,7 @@ const char* midiActionLabel(MidiAction action) {
     case MidiAction::LivePreviousScene: return "Previous live scene";
     case MidiAction::TapTempo: return "Tap tempo";
     case MidiAction::BeatOne: return "Beat 1 now";
+    case MidiAction::RecordToggle: return "Record / stop recording";
     }
     return "None";
 }

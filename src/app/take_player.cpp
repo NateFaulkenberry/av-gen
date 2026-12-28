@@ -1,14 +1,19 @@
 #include "app/take_player.hpp"
 
+#include "app/take_recorder.hpp"
 #include "app/engine.hpp"
 #include "audio/audio_input.hpp"
 #include "control/control_map.hpp"
+#include "core/log.hpp"
+#include "sonic/live.hpp"
 #include "take/wav_file.hpp"
 
 #include <fmt/format.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <fstream>
 #include <unistd.h>
 
 // The take's header `setup` (ADR-3335), every key optional:
@@ -47,7 +52,8 @@ TakePlayer::TakePlayer(Engine& engine, take::Take taken, TakePlayerOptions optio
     for (const take::TakeEvent& e : take_.events) {
         if (e.kind == take::TakeEventKind::Midi || e.kind == take::TakeEventKind::Osc ||
             e.kind == take::TakeEventKind::Transport || e.kind == take::TakeEventKind::Tempo ||
-            e.kind == take::TakeEventKind::BeatMark) {
+            e.kind == take::TakeEventKind::BeatMark || e.kind == take::TakeEventKind::Set ||
+            e.kind == take::TakeEventKind::Scene) {
             events_.push_back({clock.nanos(e.hostNs), e});
         }
     }
@@ -66,8 +72,20 @@ void TakePlayer::useTempo(double bpm) {
     }
 }
 
+void TakePlayer::restoreTempo() {
+    engine_.tempoOverride_ = tempoBefore_;
+    engine_.beatAnchor_ = anchorBefore_;
+    if (engine_.beatAnchor_) {
+        engine_.rebuildFeeds();
+    }
+    engine_.refreshTransport();
+}
+
 TakePlayer::~TakePlayer() {
     stop();
+    if (opened_) {
+        engine_.setTakeReplaying(false);
+    }
     std::error_code ec;
     if (!keepCopy_) {
         std::filesystem::remove(projectCopy_, ec);
@@ -91,12 +109,35 @@ Result<std::unique_ptr<TakePlayer>> TakePlayer::open(Engine& engine, const std::
     std::error_code ec;
     player->projectCopy_ = std::filesystem::temp_directory_path(ec) /
                            fmt::format("avgen-take-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
+    // Every project the take goes to is read and looked for now, not in the middle of playing.
+    for (Timed& timed : player->events_) {
+        if (timed.event.kind != take::TakeEventKind::Scene) {
+            continue;
+        }
+        const std::filesystem::path kept = takeDir / std::filesystem::path(timed.event.textView()).filename();
+        std::ifstream f(kept, std::ios::binary);
+        const nlohmann::json doc = nlohmann::json::parse(f, nullptr, false);
+        if (!doc.is_object() || !doc.contains("file") || !doc.contains("setup")) {
+            return fail("the take switches projects and '{}' of it cannot be read", kept.filename().string());
+        }
+        Switch to;
+        to.file = doc.value("file", std::string{});
+        to.first = doc.value("first", false);
+        to.setup = doc.at("setup");
+        if (!to.first && !std::filesystem::exists(to.file, ec)) {
+            return fail("the take switches to '{}', which is not there", to.file.stem().string());
+        }
+        timed.project = player->switches_.size();
+        player->switches_.push_back(std::move(to));
+    }
     if (player->take_.header.hasAudio()) {
         player->wav_ = std::make_unique<take::WavReader>();
         if (auto r = player->wav_->open(takeDir / take::kAudioFile); !r) {
             return std::unexpected(r.error());
         }
     }
+    player->opened_ = true;
+    engine.setTakeReplaying(true); // until the player goes, however it goes
     return player;
 }
 
@@ -118,13 +159,6 @@ Result<void> TakePlayer::begin() {
     written_.clear();
     clock_ = std::make_unique<FixedStepClock>(static_cast<double>(options_.rate.numerator) / options_.rate.denominator);
 
-    if (options_.useTakeMappings && setup.contains("control")) {
-        auto map = control::ControlMap::fromJson(setup.at("control"));
-        if (!map) {
-            return std::unexpected(map.error());
-        }
-        engine_.controlHub_.setPlayingMap(std::move(*map));
-    }
     ControlHub& hub = engine_.controlHub_;
     hub.devices_.clear();
     for (const nlohmann::json& d : setup.value("devices", nlohmann::json::array())) {
@@ -136,35 +170,16 @@ Result<void> TakePlayer::begin() {
     hub.mapper_.setDevices(hub.devices_);
     hub.replayClockDevice_ = setup.value("clockDevice", std::string{});
     hub.clockSlot_.reset();
-    hub.latchToggles(engine_, setup.value("toggles", std::vector<std::string>{}));
-    if (setup.contains("tempo")) {
-        useTempo(setup.value("tempo", 0.0));
-    }
-    engine_.clock_.live = {};
-    if (const double beat = setup.value("beat", 0.0); beat > 0.0) {
-        engine_.clock_.live.started = true;
-        engine_.clock_.live.position = beat;
-        engine_.clock_.live.lastPulsed = static_cast<std::int64_t>(beat);
-    }
-    engine_.clock_.live.markedBar = setup.value("markedBar", 0.0);
-
-    // Where the knobs and toggles were. Recorded as the run's writes, so a save keeps the author's (ADR-3339).
-    for (const auto& [path, values] : setup.value("values", nlohmann::json::object()).items()) {
-        if (params::IParameter* p = engine_.params_.find(path); p != nullptr && values.is_array()) {
-            const auto write = engine_.runWrites_.before(*p);
-            params::setBaseOf(*p, values.get<std::vector<float>>());
-            write->last = params::baseOf(*p);
-            written_.insert(path);
-        }
-    }
-
-    // Knobs that move a control channel and no parameter.
-    for (const auto& [channel, value] : setup.value("controls", nlohmann::json::object()).items()) {
-        if (value.is_number()) {
-            engine_.controlSource().set(channel, value.get<float>());
-        }
-    }
-
+    // Nothing of the clock this Mac was following; the take's count carries on from where it stood.
+    hub.clock_.resumeAt({.running = setup.value("clockRunning", false),
+                         .haveTick = setup.value("clockHaveTick", false),
+                         .ticks = setup.value("clockTicks", std::uint64_t{0})});
+    tempoBefore_ = engine_.tempoOverride_;
+    anchorBefore_ = engine_.beatAnchor_;
+    smoothingBefore_ = engine_.liveSonicSmoothing();
+    renderTime_ = 0.0;
+    away_ = false;
+    applySetup(setup);
     if (setup.value("liveSonic", engine_.projectIsLive())) {
         engine_.liveSonic_.beginAt(take::kReplayOriginNs);
     }
@@ -205,15 +220,110 @@ Result<void> TakePlayer::begin() {
     if (engine_.liveSonic_.running() && engine_.liveTimbre_) {
         engine_.liveTimbre_->setEnabled(true);
     }
+    // Where the running beat stood. Last: adopting the take's input above starts the beat over.
+    engine_.clock_.live = {};
+    if (const double beat = setup.value("beat", 0.0); beat > 0.0) {
+        engine_.clock_.live.started = true;
+        engine_.clock_.live.position = beat;
+        engine_.clock_.live.lastPulsed = static_cast<std::int64_t>(beat);
+    }
+    engine_.clock_.live.markedBar = setup.value("markedBar", 0.0);
     return {};
 }
 
-void TakePlayer::step() {
+void TakePlayer::applySetup(const nlohmann::json& setup) {
+    if (options_.useTakeMappings && setup.contains("control")) {
+        auto map = control::ControlMap::fromJson(setup.at("control"));
+        if (map) {
+            engine_.controlHub_.setPlayingMap(std::move(*map));
+        } else {
+            log::warn("take: its mappings cannot be read: {}", map.error().message);
+        }
+    }
+    engine_.controlHub_.latchToggles(engine_, setup.value("toggles", std::vector<std::string>{}));
+    if (setup.contains("tempo")) {
+        useTempo(setup.value("tempo", 0.0));
+    }
+
+    // Where the knobs and toggles were. Recorded as the run's writes, so a save keeps the author's (ADR-3339).
+    for (const auto& [path, values] : setup.value("values", nlohmann::json::object()).items()) {
+        if (params::IParameter* p = engine_.params_.find(path); p != nullptr && values.is_array()) {
+            const auto write = engine_.runWrites_.before(*p);
+            params::setBaseOf(*p, values.get<std::vector<float>>());
+            write->last = params::baseOf(*p);
+            written_.insert(path);
+        }
+    }
+
+    if (setup.contains("smoothing")) {
+        engine_.setLiveSonicSmoothing(setup.value("smoothing", 1.0f));
+    }
+
+    // Knobs that move a control channel and no parameter.
+    for (const auto& [channel, value] : setup.value("controls", nlohmann::json::object()).items()) {
+        if (value.is_number()) {
+            engine_.controlSource().set(channel, value.get<float>());
+        }
+    }
+}
+
+Result<void> TakePlayer::switchTo(const Switch& to) {
+    engine_.controlHub_.releaseGates(engine_);
+    if (!place_) {
+        place_ = std::make_unique<Engine::ProjectPlace>(engine_.projectPlace());
+    }
+    if (!away_) {
+        // Leaving the first project: what a person has done to it goes with the copy it comes back from.
+        restoreTempo(); // the copy carries the person's tempo, not the take's
+        if (auto r = engine_.writeProjectCopy(projectCopy_); !r) {
+            return std::unexpected(r.error());
+        }
+        *place_ = engine_.projectPlace();
+    }
+    const bool wasSounding = engine_.liveSonic_.running();
+    if (auto r = to.first ? engine_.returnTo(*place_, projectCopy_) : engine_.loadProject(to.file); !r) {
+        return fail("the take switches to '{}', which did not open: {}", to.file.stem().string(), r.error().message);
+    }
+    away_ = !to.first;
+    written_.clear();
+    // The notes carry on across a switch, as they did: only a project that turns live input on or off changes it.
+    const bool wanted = to.setup.value("liveSonic", engine_.projectIsLive());
+    if (!wanted || !wasSounding) {
+        if (engine_.liveSonic_.running()) {
+            engine_.liveSonic_.end();
+        }
+        if (wanted) {
+            engine_.liveSonic_.beginAt(take::kReplayOriginNs);
+        }
+        if (engine_.liveTimbre_) {
+            engine_.liveTimbre_->setEnabled(wanted && engine_.input_ != nullptr);
+        }
+    }
+    applySetup(to.setup);
+    if (engine_.input_ != nullptr && engine_.inputGain_ != nullptr) {
+        engine_.input_->setGain(engine_.inputGain_->value());
+    }
+    return {};
+}
+
+Result<void> TakePlayer::step() {
     const std::uint64_t frame = next_++;
     const std::int64_t now = take::frameNanos(frame, options_.rate);
     run_.nanos = now;
     run_.midi.clear();
     run_.osc.clear();
+    // A switch of project due this frame is made first; what was moved in the old one before it goes with it.
+    std::size_t lastSwitch = 0;
+    for (std::size_t i = nextEvent_; i < events_.size() && events_[i].nanos <= now; ++i) {
+        if (events_[i].event.kind == take::TakeEventKind::Scene) {
+            lastSwitch = i + 1;
+        }
+    }
+    if (lastSwitch != 0) {
+        if (auto r = switchTo(switches_[events_[lastSwitch - 1].project]); !r) {
+            return r;
+        }
+    }
     if (frame == 0) {
         for (const nlohmann::json& p : take_.header.setup.value("pedals", nlohmann::json::array())) {
             run_.midi.push_back(controller(p.value("device", std::uint16_t{0}), p.value("channel", std::uint8_t{0}),
@@ -228,6 +338,22 @@ void TakePlayer::step() {
             control::MidiMessage m = e.midi;
             m.timestampNs = take::replayHostNs(timed.nanos);
             run_.midi.push_back(m);
+        } else if (e.kind == take::TakeEventKind::Scene) {
+            continue;
+        } else if (e.kind == take::TakeEventKind::Set && nextEvent_ + 1 < lastSwitch) {
+            continue;
+        } else if (e.kind == take::TakeEventKind::Set) {
+            const std::vector<float> values(e.args.begin(), e.args.begin() + e.argCount);
+            if (e.textView() == kSmoothingPath) {
+                if (!values.empty()) {
+                    engine_.setLiveSonicSmoothing(values.front());
+                }
+            } else if (params::IParameter* p = engine_.params_.find(std::string(e.textView())); p != nullptr) {
+                const auto write = engine_.runWrites_.before(*p);
+                params::setBaseOf(*p, values);
+                write->last = params::baseOf(*p);
+                written_.insert(p->path());
+            }
         } else if (e.kind == take::TakeEventKind::Osc) {
             control::OscMessage m;
             m.address = std::string(e.textView());
@@ -289,10 +415,22 @@ void TakePlayer::step() {
             watch(command->path);
         }
     }
-    engine_.update(clock_->tick());
+    // The frame's time, as the live app decides it: the song's second while the transport plays, and on from there when
+    // it does not. A jump (the take's seek, or another project) resynchronises the engine as it did that night.
+    FrameTime time = clock_->tick();
+    const double dt = static_cast<double>(options_.rate.denominator) / options_.rate.numerator;
+    const double next = frame == 0 ? 0.0 : renderTime_ + dt;
+    renderTime_ = playing_ || frame == 0 ? run_.position : next;
+    if (lastSwitch != 0 || std::abs(renderTime_ - next) > 0.25) {
+        engine_.seekSeconds(renderTime_);
+    }
+    time.renderTime = renderTime_;
+    time_ = time;
+    engine_.update(time);
     for (const auto& [p, write] : watched) {
         write->last = params::baseOf(*p);
     }
+    return {};
 }
 
 Result<void> TakePlayer::seek(std::uint64_t frame) {
@@ -307,7 +445,10 @@ Result<void> TakePlayer::seek(std::uint64_t frame) {
         }
     }
     while (next_ <= frame) {
-        step();
+        if (auto r = step(); !r) {
+            stop();
+            return r;
+        }
     }
     return {};
 }
@@ -319,6 +460,9 @@ void TakePlayer::stop() {
     running_ = false;
     // Keys the take left down let go before the values go back, and what the release writes is the take's too.
     std::vector<std::pair<params::IParameter*, std::shared_ptr<params::RunWrite>>> watched;
+    if (away_) {
+        written_.clear(); // the other project is left as it is: the first is loaded again below
+    }
     for (const std::string& path : written_) {
         if (params::IParameter* p = engine_.params_.find(path); p != nullptr) {
             watched.emplace_back(p, engine_.runWrites_.before(*p));
@@ -349,10 +493,24 @@ void TakePlayer::stop() {
             engine_.setInputSources(sourcesBefore_);
         }
     }
+    engine_.setLiveSonicSmoothing(smoothingBefore_);
+    if (!away_) {
+        restoreTempo(); // away: the copy that is loaded below has it
+    }
+    engine_.controlHub_.clockSlot_.reset(); // it named one of the take's devices
+    engine_.controlHub_.clock_.reset();     // and the take's count
     engine_.controlHub_.setPlayingMap(std::nullopt);
     engine_.takeRun_ = nullptr;
     engine_.controlHub_.deviceGeneration_ = ~0ull; // this machine's devices again
     engine_.controlHub_.mappingsChanged();
+    if (away_) {
+        away_ = false;
+        if (auto r = engine_.returnTo(*place_, projectCopy_); !r) {
+            keepCopy_ = true;
+            log::warn("take: the project did not open again: {} (it is in '{}')", r.error().message,
+                      projectCopy_.string());
+        }
+    }
 }
 
 } // namespace avgen::app

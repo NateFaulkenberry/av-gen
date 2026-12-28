@@ -161,6 +161,10 @@ struct RenderSettings {
     // quick-preview opt-out (`--no-pre-roll`, `preRoll: false` on render.start and render.capture), recorded in the
     // job's result as skipped. A run setting, not saved with the project.
     bool preRoll = true;
+    // ADR-3340: render this take (a take's folder) with its sound, `takeOffsetMs` earlier. One run's request, not
+    // saved with the project. The range is then the performance's, and `endSeconds` < 0 is all of it.
+    std::filesystem::path take;
+    double takeOffsetMs = 0.0;
     // ADR-1119: the simulation checkpoint budget for THIS render (MB), on the renderer that produces it.
     std::uint64_t simCheckpointMb = 512;
     // ADR-186: which distance-based detail reductions this render is under. "tier" (the default)

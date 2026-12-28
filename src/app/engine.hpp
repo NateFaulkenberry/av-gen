@@ -1448,6 +1448,15 @@ public:
     // waveform under the new clips. That was rare when audio changed only on an explicit load and
     // became likely the moment a clip drag started re-mixing.
     [[nodiscard]] std::uint64_t audioRevision() const { return audioRevision_; }
+    // Whether the audio of `revision` is the audio loaded now: nothing changed it, or a take that went to another
+    // project has come back and loaded it again.
+    [[nodiscard]] bool sameAudioAs(std::uint64_t revision) const {
+        return revision == audioRevision_ || (revision == audioLeftAt_ && audioRevision_ == audioBackAt_);
+    }
+    // A take is playing: what is in the engine is the take's. Work that was started before it keeps its result
+    // until the take is over.
+    [[nodiscard]] bool takeReplaying() const { return takeReplaying_; }
+    void setTakeReplaying(bool replaying) { takeReplaying_ = replaying; }
     // ---- analysis stems (ADR-1520) --------------------------------------------------------------
     //
     // Files analysed beside the mix and published as `stem.<key>.*`; never played, never mixed (the arrangement above
@@ -2256,6 +2265,21 @@ private:
         std::map<std::string, nlohmann::json> removed;
     };
     SceneDocumentEdit sceneEdit_;
+    // Which project is open and what has been done to it: what a take that switches projects comes back to.
+    struct ProjectPlace {
+        std::filesystem::path project;
+        std::filesystem::path composition;
+        SceneDocumentEdit sceneEdit;
+        bool editedThisDocument = false;
+        nlohmann::json baseline;
+        bool baselineValid = false;
+        params::ParameterBasis basis;
+        ProjectRevisions revisions;
+        std::uint64_t audioRevision = 0;
+    };
+    [[nodiscard]] ProjectPlace projectPlace() const;
+    // Loads `copy` (written by `writeProjectCopy` at that place) and is at `place` again.
+    [[nodiscard]] Result<void> returnTo(const ProjectPlace& place, const std::filesystem::path& copy);
     bool sceneFileAhead_ = false; // ADR-3351: an autosave wrote the scene file, so a save must write it again
     std::shared_ptr<FileGuard> fileGuard_ = std::make_shared<FileGuard>();
     // ADR-3278: why a project saved now would not find its scene (the file is gone, or is not one); empty when it would.
@@ -2325,6 +2349,9 @@ private:
 
     std::shared_ptr<ContactScans> contactScans_;
     std::unique_ptr<OfflineWorker> offlineWorker_; // ADR-3356
+    std::uint64_t audioLeftAt_ = 0; // `audioRevision_` before a take left the project, and after it came back
+    std::uint64_t audioBackAt_ = 0;
+    bool takeReplaying_ = false;
     std::vector<audio::AudioClip> audioClips_;
     std::uint64_t audioRevision_ = 1;
     // ADR-1520: the analysis stems, their bus ids (parallel to stems_), and every stem vocabulary ever declared and no

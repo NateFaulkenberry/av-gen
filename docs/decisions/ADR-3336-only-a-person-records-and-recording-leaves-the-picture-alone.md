@@ -1,6 +1,6 @@
 # ADR-3336: Only a person records, and recording leaves the picture alone
 
-Status: accepted (the recorder and the block on take audio built; no control records yet)
+Status: accepted (built: Record in Perform and the block on take audio; the take tools and rehearsal on a take are not built)
 
 ## Context
 
@@ -9,8 +9,13 @@ The analysis carries history (beat tracker, adaptive loudness reference, charact
 
 ## Decision
 
-**Only a person records.** Record and Stop are in Show setup and the transport bar, with a red indicator, the time, the size, the free space and the input level.
-A person may map Record to a button; agents are already refused app actions.
+**Only a person records.** Record and Stop are in Perform's top bar, and Cmd+Shift+R: a plain press each way (the owner, 2026-12-28; not yet in Show setup or the transport bar).
+They show a red dot, the time, the size, the free space and the input level.
+A person may map Record to a button; agents are already refused app actions. The script sweep that runs every command leaves this one out.
+
+**A take ends and is kept** when the show ends, when Perform is left, and when the app quits. It also stops itself when a write fails or the disk has under 200 MB free; under 1 GB it does not start.
+
+**A take holds what was done in Perform**: the values the mouse or trackpad moved (the live input sliders and their Reset), at their times, and the keys already down, the pitch bend, mod wheel and channel pressure when Record was pressed. Edits outside Perform are not in it. A knob's soft-takeover or relative position at the start is not.
 There is no tool that records, and no agent path that opens a capture device or takes samples from one.
 Tools are `take.list`, `take.get` (a summary), `take.play`, `take.stop`, `render.start {take}` and `rehearsal.run`.
 
@@ -61,3 +66,9 @@ The replay's first seconds can still differ from the night's, whose analysis had
 **During a show** recording is allowed. Playback, rendering and rehearsal are refused. Playing a take needs live input off, so live and recorded input never mix.
 
 **A recording is not an edit.** Undo never deletes one. Deleting goes to the Trash. Agents have no tool that changes a take.
+
+## The list of takes
+
+Show setup lists the open project's takes with each one's length and state. A take cut short by a crash is finished
+when the list is opened. Rename and Delete are the person's: Delete asks first and moves the folder to the Trash, and
+neither works on the take being recorded. No tool an agent can call does either.

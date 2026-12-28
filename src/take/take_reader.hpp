@@ -5,6 +5,7 @@
 #include "take/take_format.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,8 +29,26 @@ struct TakeSummary {
     std::string name;
     std::string state;
     double seconds = 0.0;
+    bool sound = false;
 };
 // The takes under `<project>/takes`, by name. Folders that are not takes are left out.
 [[nodiscard]] std::vector<TakeSummary> listTakes(const std::filesystem::path& takesDir);
+
+// Finishes every take under `takesDir` that was cut short (a crash, a failed write) and that nothing is recording.
+void recoverCutTakes(const std::filesystem::path& takesDir);
+
+// Whether something is recording the take now.
+[[nodiscard]] bool takeBeingRecorded(const std::filesystem::path& takeDir);
+
+// A new name for a take: its folder and its description. Never over another take; refused while it is recorded.
+[[nodiscard]] Result<std::filesystem::path> renameTake(const std::filesystem::path& takeDir, const std::string& name);
+
+// Removes a take through `trash` (the platform's Trash). Refused while it is recorded, and for a folder that is not a
+// take.
+[[nodiscard]] Result<void> trashTake(const std::filesystem::path& takeDir,
+                                     const std::function<Result<void>(const std::filesystem::path&)>& trash);
+
+// "4:12", "1:02:07".
+[[nodiscard]] std::string takeTimeText(double seconds);
 
 } // namespace avgen::take

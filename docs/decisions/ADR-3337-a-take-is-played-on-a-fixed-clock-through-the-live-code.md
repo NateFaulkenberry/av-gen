@@ -1,6 +1,6 @@
 # ADR-3337: A take is played on a fixed clock through the live code
 
-Status: accepted (the player is built as app::TakePlayer; nothing in the app or the tools calls it yet)
+Status: accepted (app::TakePlayer; Studio plays takes through it; no tool calls it yet)
 
 ## Decision
 
@@ -11,7 +11,7 @@ One take player feeds a take back through the code that handled it live, on a fi
 - The live clock can be given its origin (`LiveSonic::beginAt`); a replay stamps messages from a fixed, non-zero origin.
 - The replay path into the mapper skips Learn, the monitor, this machine's device filters and mapped app actions, so a recorded button cannot start a show or switch scenes. Transport comes from the take's own lines.
 - MIDI goes through the current mappings, so a changed scene responds to the old playing. Using the take's mappings is an option.
-- Mouse moves on sliders are not recorded. Scene switches are recorded; the first version replays one scene.
+- What a person moved in Perform is recorded and replayed (ADR-3336). Switches of project are replayed (below).
 - A software instrument's sound reaches the input later than its MIDI. Each take has an offset in ms that the person sets, with a suggestion from note starts against audio onsets, never applied by itself.
 
 What cannot be identical to the night: live frames have uneven lengths, the live analysis can drop or delay a hop, quality and resolution differ, and anything moved with the mouse is absent.
@@ -31,8 +31,24 @@ not carried into the take; neither is where a soft-takeover or relative knob sto
 ## Not handled
 
 - Loop on and off in the transport lines are ignored.
-- A recorded scene switch and device change are ignored. **Scene switches are to be replayed** (not built): live shows use
-  them.
-- A take with no audio does not drive `audio.*`; a project's own track is read at the render time, not at the
-  transport position the take's lines give. **It is to follow the take's transport position** (not built).
+- A recorded device change is ignored.
 - A key held by live Sonic's note model at Stop is dropped with the session.
+
+## Switches of project
+
+A set-list cue, or any other open, while a take records is kept: the recorder writes `scene-<n>.json` (the project file, and where its performed values, held pedals, toggles and mappings stood) beside the events, and a `scene` line naming it at the time of the old project's last frame.
+The player makes the switch on that frame, as the project is on disk when the take is played. The project the take was started in is played as it is loaded, unsaved edits included, and is what is open again when playback stops.
+A project that is no longer there stops the take from opening, by name. The load itself is not in the replay: the night's picture held still while it loaded, and the replay goes straight on.
+
+## The song
+
+The frame's time is what the live app made it: the transport's second while the transport plays, running on from there when it does not, and a jump resynchronises the engine. So a project's own track is read where it was that night.
+
+## Watching a take in Studio
+
+Play, in Show setup's list, plays a take on the open project, with its sound, from where the performance starts. It is watch-only: a small bar says what is playing and Stop, Escape or Space end it; nothing else can be edited or opened meanwhile.
+The player keeps to the sound's position (the clock, for a take without sound). Live input, if it was on, is turned off for the take and comes back at Stop. Autosave and set-list cues wait.
+Tools may read while a take plays and may change nothing: a call that is not read-only is refused as busy, for every client, because what it changed would be thrown away at Stop.
+
+Work started before playback keeps its result until the take is over: a song analysis or a generated world that finishes meanwhile is installed after Stop (`Engine::takeReplaying`). An analysis is still installed after a take that went to another project and loaded the song again (`Engine::sameAudioAs`), and still refused when the audio itself changed.
+The take is played in the engine that holds the project, which loads it again; the interface keeps its Undo history across that load, because the document is the same. It is refused during a show, while recording and while a request holds the project.

@@ -25,6 +25,8 @@
 #include "core/time.hpp"
 #include "params/parameter.hpp"
 
+#include <functional>
+#include <map>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -70,6 +72,12 @@ public:
     void setLiveIo(bool enabled);
     void setLiveOsc(bool enabled);
     void setLiveMidi(bool enabled);
+    // Off: no MIDI port on this Mac is opened, so a controller somebody is playing is not heard. Injected input
+    // still arrives. E2E runs turn this off.
+    void setSystemMidi(bool enabled);
+    // How a port is opened. Tests replace it to see whether one would have been.
+    using MidiOpener = std::function<Result<void>(control::MidiInput&, const std::string& filter)>;
+    void setMidiOpener(MidiOpener opener) { midiOpener_ = std::move(opener); }
     [[nodiscard]] bool liveIo() const { return liveOsc_ || liveMidi_; }
     [[nodiscard]] bool liveOsc() const { return liveOsc_; }
     [[nodiscard]] bool liveMidi() const { return liveMidi_; }
@@ -129,6 +137,12 @@ public:
         const int steps = liveSceneSteps_;
         liveSceneSteps_ = 0;
         return steps;
+    }
+    // The mapped Record / stop presses since the last call, taken once. The app performs them, in Perform only.
+    [[nodiscard]] int takeRecordToggles() {
+        const int presses = recordToggles_;
+        recordToggles_ = 0;
+        return presses;
     }
     // Actions fired through mappings since construction (tests and the panel).
     [[nodiscard]] std::uint64_t actionsFired() const { return actionsFired_; }
@@ -216,6 +230,8 @@ private:
     std::optional<control::ControlMap> playing_; // ADR-3337
     control::OscReceiver osc_;
     control::MidiInput midi_;
+    bool systemMidi_ = true;
+    MidiOpener midiOpener_ = [](control::MidiInput& input, const std::string& filter) { return input.open(filter); };
     control::MidiClockTracker clock_;
     control::OscSender feedback_;      // map().feedbackHost:feedbackPort
     std::string feedbackTarget_;       // "host:port" the feedback sender is open on
@@ -247,6 +263,12 @@ private:
     std::optional<std::uint16_t> clockSlot_;     // automatic: the device held to
     std::uint64_t clockSeenNs_ = 0;              // its last clock, on the frame clock
     std::vector<control::MidiMessage> pendingTransport_; // Start, Stop, Continue, song position to play
+    // What is down or away from rest now, as the message that put it there: held notes, pitch bend, the mod wheel and
+    // channel pressure. A take that starts now begins with these (ADR-3335).
+    std::map<std::uint64_t, control::MidiMessage> held_;
+    // Keys let go that the sustain pedal still holds: the note on and the note off, under the same key as `held_`.
+    std::map<std::uint64_t, std::pair<control::MidiMessage, control::MidiMessage>> sustained_;
+    void noteHeld(const control::MidiMessage& message);
     std::string sceneKey_;
     bool rebuildPending_ = true;
     bool freshRebuild_ = true;  // a new map or scene: gates released, runtime state forgotten
@@ -258,6 +280,7 @@ private:
     std::string rigFingerprint_;
     std::uint64_t rigRevision_ = 0;
     int liveSceneSteps_ = 0;
+    int recordToggles_ = 0;
     int pendingPlayToggles_ = 0;
     bool pendingReturnToStart_ = false;
     std::uint64_t actionsFired_ = 0;

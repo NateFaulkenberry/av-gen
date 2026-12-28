@@ -2,6 +2,8 @@
 
 #include "take/wav_file.hpp"
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <fstream>
 #include <iterator>
@@ -156,11 +158,77 @@ std::vector<TakeSummary> listTakes(const std::filesystem::path& takesDir) {
             continue;
         }
         if (auto header = readHeader(it->path())) {
-            out.push_back({it->path().filename().string(), header->state, header->seconds()});
+            out.push_back({it->path().filename().string(), header->state, header->seconds(), header->hasAudio()});
         }
     }
     std::sort(out.begin(), out.end(), [](const TakeSummary& a, const TakeSummary& b) { return a.name < b.name; });
     return out;
+}
+
+bool takeBeingRecorded(const std::filesystem::path& takeDir) {
+    const LogLock lock(takeDir / kEventsFile);
+    return !lock.held;
+}
+
+void recoverCutTakes(const std::filesystem::path& takesDir) {
+    for (const TakeSummary& take : listTakes(takesDir)) {
+        if (take.state != "complete" && take.state != "recovered") {
+            (void)recoverTake(takesDir / take.name); // one still being recorded is refused, and left
+        }
+    }
+}
+
+Result<std::filesystem::path> renameTake(const std::filesystem::path& takeDir, const std::string& name) {
+    if (!validTakeName(name)) {
+        return fail("a take's name uses letters, numbers, spaces, - and _, up to 64 characters");
+    }
+    auto header = readHeader(takeDir);
+    if (!header) {
+        return std::unexpected(header.error());
+    }
+    if (takeBeingRecorded(takeDir)) {
+        return fail("the take is being recorded");
+    }
+    const std::filesystem::path to = takeDir.parent_path() / name;
+    if (to == takeDir) {
+        return to;
+    }
+    std::error_code ec;
+    // A change of case alone names the same folder on this disk.
+    if (std::filesystem::exists(to, ec) && !std::filesystem::equivalent(to, takeDir, ec)) {
+        return fail("there is already a take called '{}'", name);
+    }
+    std::filesystem::rename(takeDir, to, ec);
+    if (ec) {
+        return fail("the take could not be renamed: {}", ec.message());
+    }
+    header->name = name;
+    if (auto r = writeHeader(to, *header); !r) {
+        return std::unexpected(r.error());
+    }
+    return to;
+}
+
+Result<void> trashTake(const std::filesystem::path& takeDir,
+                       const std::function<Result<void>(const std::filesystem::path&)>& trash) {
+    if (auto header = readHeader(takeDir); !header) {
+        return std::unexpected(header.error());
+    }
+    if (takeBeingRecorded(takeDir)) {
+        return fail("the take is being recorded");
+    }
+    if (!trash) {
+        return fail("this computer has no Trash to move it to");
+    }
+    return trash(takeDir);
+}
+
+std::string takeTimeText(double seconds) {
+    const auto s = static_cast<long long>(std::max(0.0, seconds));
+    if (s >= 3600) {
+        return fmt::format("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+    }
+    return fmt::format("{}:{:02}", s / 60, s % 60);
 }
 
 } // namespace avgen::take

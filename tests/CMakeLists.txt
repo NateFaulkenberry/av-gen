@@ -50,6 +50,9 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/rehearsal.cpp" # ADR-3360
     "${CMAKE_SOURCE_DIR}/src/app/rehearsal_sound.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/take_recorder.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_control.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_playback.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_render.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"
     # The adaptive render-scale controller (§15-§17). Deliberately GPU-free and clock-free -- it
@@ -236,6 +239,7 @@ target_sources(avgen_tests PRIVATE
     # ADR-2398 (E-11): the Render workspace's form, queue, job rows and output rows.
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/render_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/show_setup_logic.cpp" # ADR-2426 (F-8): Show setup's decisions
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/takes_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/image_cache.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/clip_pacing.cpp" # ADR-2730: the clip player's clock, read-ahead and frame ring
     "${CMAKE_SOURCE_DIR}/src/ui/shell/usage_meter_logic.cpp"
@@ -438,6 +442,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         # binaries' mtimes against your sources before trusting a green run (docs/testing.md).
         "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_job.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/take_render.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/replay_worker.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/offline_worker.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_audio.cpp"
@@ -458,6 +463,8 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
     "${CMAKE_SOURCE_DIR}/src/app/rehearsal.cpp" # ADR-3360
     "${CMAKE_SOURCE_DIR}/src/app/rehearsal_sound.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/take_recorder.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_control.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/take_playback.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/world_director.cpp"

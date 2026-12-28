@@ -96,6 +96,7 @@
 #include <optional>
 #include "directing/compiler.hpp"
 #include "app/director_stills.hpp"
+#include "ui/workspace/takes_logic.hpp"
 #include <map>
 #include <string>
 #include <utility>
@@ -452,6 +453,9 @@ namespace e2e {
 class Driver;
 }
 
+class TakeControl;
+class TakePlayback;
+
 class Application {
 public:
     Application();
@@ -699,7 +703,7 @@ private:
     // `resetProjectViewState` applies them and resets everything else the editor holds about the project it replaced.
     ProjectSwitch projectSwitch_;
     void serviceProjectSwitch();
-    void resetProjectViewState(rendering::DebugViewOptions overlays, bool fromLab);
+    void resetProjectViewState(rendering::DebugViewOptions overlays, bool fromLab, bool keepHistory = false);
     void applyOutputsFromProject();
     void storeOutputsToProject();
     // ADR-1026: the Live panel's projection. Start/stop from the panel; serviceProjection once per frame before the
@@ -709,6 +713,10 @@ private:
     void stopProjection();
     void openProjectionWindow();
     void serviceProjection();
+    // Takes (ADR-3336): Record and Stop are the person's, in Perform. A take ends and is kept when the show does.
+    void toggleRecording();
+    void serviceTakes();
+    [[nodiscard]] ui::workspace::RecordFacts recordFacts();
     // ADR-1080/1083: the live quality ladder. `liveQualitySettings` is what the controller should be
     // configured with now (this machine's settings, the run's flags, the project's hint);
     // `serviceLiveQuality` reconfigures it when that moved and applies the rung in force.
@@ -718,6 +726,12 @@ private:
     void serviceLiveQuality();
     Projection projection_;
     SetList setList_;                               // ADR-2425: the performer's own projects, in play order
+    std::vector<take::TakeSummary> takesFound_;     // what the last reading of the takes folder held
+    std::filesystem::path takesReadFolder_;
+    std::unique_ptr<TakePlayback> watching_;        // a take being played in Studio
+    bool watchingClosedInput_ = false;              // live input was on, and comes back at Stop
+    std::string watchProblem_;
+    std::chrono::steady_clock::time_point takesRead_{};
     WarmLedger warmLedger_;                         // ADR-2425: the loads this machine has done (cold or warm)
     std::int64_t exeStamp_ = 0;                     // the executable's modification time, one half of a warm stamp
     std::optional<ResponseCarry> carryResponse_;    // ADR-1063: the performer's response, across a switch
@@ -729,6 +743,14 @@ private:
     void setListChanged();      // the list was edited: saved, the legacy panel's labels refreshed
     void noteWarmProject();     // the open project is in the list and loaded: this machine has compiled it now
     [[nodiscard]] ui::studio::SetListView setListView() const;
+    [[nodiscard]] std::filesystem::path takesFolder() const;
+    [[nodiscard]] ui::workspace::TakesView takesList(); // Show setup's list of the project's takes
+    // Watching a take (ADR-3337). `playTake` returns why it cannot, or nothing.
+    [[nodiscard]] std::string playTake(const std::string& name);
+    void serviceTakePlayback();
+    void stopTakePlayback();
+    void followTakeReload(); // the engine loaded the project again: the interface follows, keeping Undo
+    void drawTakePlayback();
     void serviceLiveScenes();
     std::vector<ProjectionDisplay> projectionDisplays_;
     std::chrono::steady_clock::time_point projectionLastScan_{};
@@ -1213,6 +1235,7 @@ private:
     // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
+    std::unique_ptr<TakeControl> takes_; // made on first use
     std::uint64_t shellFrames_ = 0; // frames the Studio shell has drawn (for --capture-ui-open's timing)
     void serviceClaudeAccounts();
     // ADR-1705: the MIDI rig's file (`<preferences>/midi-rig.json`; empty in a headless run: no rig) and the hub's rig

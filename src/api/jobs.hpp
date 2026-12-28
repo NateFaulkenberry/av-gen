@@ -179,6 +179,8 @@ struct RenderRequest {
     rendering::ViewMode view = rendering::ViewMode::Full;
     Renderer renderer = Renderer::Raster;
     RenderTrace trace; // renderer: hybrid only
+    std::filesystem::path takeDir;        // ADR-3340: the take to render; empty: the project's own clock
+    double takeOffsetMs = 0.0;
     bool preRoll = true;                  // ADR-2235: false skips the seek path's pre-roll (quick previews; recorded)
     // ADR-3187 (shader.check): the shader layer of this name in the snapshot is compiled and probed alone, off-screen,
     // before the capture; a layer that fails is reported in the outcome's `shaderCheck` and nothing is rendered.

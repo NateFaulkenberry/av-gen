@@ -246,6 +246,7 @@ std::vector<TestDef> allTests() {
     addEdgeTests(out);
     addInspectTests(out);
     addPerformTests(out);
+    addTakeTests(out);
     addTimelineTests(out);
     addModulationTests(out);
     addFileAccessTests(out);

@@ -91,6 +91,10 @@ void addEdgeTests(std::vector<TestDef>& out);
 void addDropdownTests(std::vector<TestDef>& out);
 void addInspectTests(std::vector<TestDef>& out);
 void addPerformTests(std::vector<TestDef>& out); // ADR-3343
+void addTakeTests(std::vector<TestDef>& out);    // ADR-3335..3340
+// Perform's ways in and out, as the perform tests use them.
+StepResult goLiveFromAnywhere(Driver& d); // Cmd+Shift+L and the sheet; done when already in Perform
+StepResult stopTransport(Driver& d);
 void addTimelineTests(std::vector<TestDef>& out); // ADR-2900
 void addModulationTests(std::vector<TestDef>& out); // ADR-2980
 void addFileAccessTests(std::vector<TestDef>& out); // ADR-3085..3089

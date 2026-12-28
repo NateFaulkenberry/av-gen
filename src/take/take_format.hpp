@@ -30,7 +30,8 @@ inline constexpr const char* kHeaderFile = "take.json";
 inline constexpr const char* kEventsFile = "events.log";
 inline constexpr const char* kAudioFile = "audio.wav";
 
-enum class TakeEventKind : std::uint8_t { Midi, Osc, Transport, Scene, Device, Clock, Gap, Tempo, BeatMark };
+// Set: a value a person moved in the app with the mouse or trackpad (a Perform slider), as the value it became.
+enum class TakeEventKind : std::uint8_t { Midi, Osc, Transport, Scene, Device, Clock, Gap, Tempo, BeatMark, Set };
 enum class TransportAction : std::uint8_t { Play, Pause, Stop, Seek, LoopOn, LoopOff };
 
 // One thing that happened. Plain data of a fixed size, so it crosses from the engine thread to the writer without
@@ -47,9 +48,9 @@ struct TakeEvent {
     std::uint64_t sample = 0;            // Clock: the input frame that arrived at hostNs. Gap: where it starts
     std::uint64_t frames = 0;            // Gap: how many frames of silence stand for lost input
     std::uint16_t slot = 0;              // Device: the input's device slot
-    std::uint8_t argCount = 0;           // Osc
-    std::array<float, kMaxArgs> args{};  // Osc: the numeric arguments
-    std::array<char, kTextCapacity> text{}; // Osc: address. Scene: name. Device: id, '\x1f', name
+    std::uint8_t argCount = 0;           // Osc, Set
+    std::array<float, kMaxArgs> args{};  // Osc: the numeric arguments. Set: the components
+    std::array<char, kTextCapacity> text{}; // Osc: address. Set: the parameter's path. Scene: name. Device: id, '\x1f', name
 
     bool truncated = false;              // `text` was cut: the writer refuses an address or device id that was
 

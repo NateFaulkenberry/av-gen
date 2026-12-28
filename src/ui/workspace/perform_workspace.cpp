@@ -14,6 +14,7 @@
 #include <implot.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace avgen::ui::workspace {
@@ -278,6 +279,7 @@ void PerformWorkspace::drawHeader() {
         reasons += (reasons.empty() ? "" : " · ") + r;
     }
     muted(reasons.empty() ? "SHOW" : "SHOW · " + reasons, false);
+    drawRecord();
     // Right: the chord's hint and the button.
     const std::string hint = "or hold Cmd+Shift+L";
     const float buttonWidth = ImGui::CalcTextSize("Leave Perform").x + ImGui::GetStyle().FramePadding.x * 2.0f;
@@ -311,6 +313,46 @@ void PerformWorkspace::drawHeader() {
         const float w = ImGui::GetWindowWidth();
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y), ImVec2(at.x + w * static_cast<float>(chord_.progress()), at.y + 3.0f),
                                                   p.live);
+    }
+}
+
+// Record and Stop (ADR-3336): always here, a click or Cmd+Shift+R each way. What it shows is the operator's only.
+void PerformWorkspace::drawRecord() {
+    if (!host.recordFacts || !host.toggleRecord) {
+        return;
+    }
+    const RecordFacts f = host.recordFacts();
+    const Palette& p = palette();
+    ImGui::SameLine(0.0f, 24.0f);
+    ImGui::BeginDisabled(!f.recording && !f.refusal.empty());
+    const float width = ImGui::CalcTextSize("Record").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    if (ImGui::Button(f.recording ? "Stop###perform.record" : "Record###perform.record", ImVec2(width, 0.0f))) {
+        host.toggleRecord();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (f.recording) {
+        ImGui::PushStyleColor(ImGuiCol_Text, p.live);
+        ImGui::TextUnformatted(kit::icon::kDot);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (f.countIn > 0.0) {
+            ImGui::TextUnformatted(fmt::format("Starting in {}", static_cast<int>(std::ceil(f.countIn))).c_str());
+            ImGui::SameLine();
+        }
+        ImGui::TextUnformatted(f.status.c_str());
+        ImGui::SameLine();
+        if (f.noSound) {
+            muted("No sound", false);
+        } else {
+            ImGui::ProgressBar(std::clamp(f.level, 0.0f, 1.0f), ImVec2(60.0f, ImGui::GetFontSize() * 0.6f), "");
+        }
+    } else if (!f.refusal.empty()) {
+        muted(f.refusal, false);
+    } else if (!f.notice.empty()) {
+        muted(f.notice, false);
+    } else if (f.noSound) {
+        muted("No audio input: no sound", false);
     }
 }
 

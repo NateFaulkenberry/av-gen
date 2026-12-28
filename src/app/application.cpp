@@ -8,6 +8,11 @@
 #include "ui/studio/perform_target.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
+
+#include "app/take_control.hpp"
+#include "app/take_playback.hpp"
+#include "platform/trash.hpp"
+#include "take/take_reader.hpp"
 #include "app/demo_driver.hpp" // ADR-2520: ~Application destroys the demo driver
 #include "app/e2e/studio_e2e.hpp" // ADR-2690: and the E2E driver
 #include "ai/studio_plugin.hpp"
@@ -1605,6 +1610,8 @@ Application::~Application() {
     retiredPrepares_.clear();
     step("prepares");
     edits_.attach(nullptr);
+    takes_.reset(); // a take being recorded is ended and kept while its engine is there
+    watching_.reset();
     engine_.reset();
     step("engine_");
     renderer_.reset();
@@ -2213,6 +2220,15 @@ void Application::initPerformWorkspace() {
         return panel_ != nullptr && context_ != nullptr && shaders_ != nullptr && store_->session.projectOpen();
     };
     h.startProjection = [this] { startProjection(); };
+    h.toggleRecord = [this] { toggleRecording(); };
+    h.recordFacts = [this] { return recordFacts(); };
+    commands_.rebind(
+        ui::shell::cmd::kRecord, [this] { toggleRecording(); },
+        [this] {
+            return store_->show.performanceMode
+                       ? ui::session::Gate::ok()
+                       : ui::session::Gate{ui::session::GateState::Disabled, "Record in Perform", {}};
+        });
     h.stopProjection = [this] { stopProjection(); };
     h.setRung = [this](std::size_t choice) {
         settings_.liveQualityPinned = ui::studio::rungFromChoice(choice);
@@ -2297,6 +2313,23 @@ void Application::initShowSetup() {
                 setListChanged();
             }
         });
+    };
+    h.takes = [this] { return takesList(); };
+    h.renameTake = [this](const std::string& name, const std::string& to) {
+        const auto r = take::renameTake(takesFolder() / name, to);
+        takesRead_ = {};
+        return r ? std::string() : r.error().message;
+    };
+    h.trashTake = [this](const std::string& name) {
+        const auto r = take::trashTake(takesFolder() / name, platform::moveToTrash);
+        takesRead_ = {};
+        return r ? std::string() : r.error().message;
+    };
+    h.playTake = [this](const std::string& name) { return playTake(name); };
+    h.renderTake = [this](const std::string& name) {
+        if (render_ != nullptr && store_->setWorkspace(ui::shell::WorkspaceId::Render)) {
+            render_->useTake(name);
+        }
     };
     h.goLive = [this] { perform_->requestGoLive(); };
     h.setCompact = [this](bool compact) { panel_->liveCompact = compact; };
@@ -2681,7 +2714,9 @@ void Application::stepGoLiveSweep() {
         }
         g.commands.clear();
         for (const ui::shell::Command* c : commands_.all()) {
-            g.commands.push_back(c->id);
+            if (c->id != ui::shell::cmd::kRecord) { // ADR-3336: only a person records, never a script
+                g.commands.push_back(c->id);
+            }
         }
         g.index = 0;
         g.stage = 2;
@@ -3650,6 +3685,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     playingLineShown_ = facts.playingLine;
     facts.saving = engine_->savePending();
     shell_.draw(host, facts);
+    drawTakePlayback();
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
     }
@@ -3950,6 +3986,9 @@ void Application::restoreVersion(const std::string& name) {
 }
 
 void Application::serviceAutosave() {
+    if (watching_ != nullptr) {
+        return; // what is in the engine is the take's
+    }
     const bool scripted = options_.frames >= 0 || !options_.uiScript.empty() || options_.captureUi ||
                           !options_.uiAb.empty() || options_.liveProfile.enabled || options_.headless;
     if (engine_ == nullptr || window_ == nullptr || settingsPath_.empty() || (scripted && !autosaveInScripted_)) {
@@ -4563,7 +4602,8 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             .interactive = !options.headless && !options.captureUi && options.uiScript.empty() && options.uiAb.empty(),
             .oscFlag = options.oscPort.has_value() || options.oscBind.has_value(),
             .midiFlag = options.midi.has_value(),
-            .noOsc = options.noOsc});
+            .noOsc = options.noOsc,
+            .e2e = !options.e2eFilter.empty()});
         liveControlAllowed_ = live.osc || live.midi;
         if (options.oscBind) {
             if (auto r = engine_->control().setOscBind(*options.oscBind); !r) {
@@ -4573,6 +4613,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // OSC waits for the command line's port when there is one (below, after the load), so a run started with
         // --osc-port never takes the project's port -- 9000, usually the editor's -- for the moment in between.
         engine_->control().setLiveOsc(live.osc && !options.oscPort);
+        engine_->control().setSystemMidi(live.systemMidi);
         engine_->control().setLiveMidi(live.midi);
         liveOscAfterLoad_ = live.osc;
     }
@@ -4730,6 +4771,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // GPU job starts -- the assistant's included -- and the host holds the machine GPU lock (updateShow, in
         // the frame loop).
         host_->local().setShowState([this] { return currentShowState(); });
+        host_->local().setWatchingTake([this] { return watching_ != nullptr; });
         host_->local().setViewHost(&viewHost_); // ADR-2204
         // G-9 D6: camera.direct and its siblings act on the director state the Camera menu acts on.
         host_->local().setDirectorSeam(ai::DirectorSeam{
@@ -5640,6 +5682,9 @@ void Application::switchLiveScene(int index) {
 // change, a mapped step) arrive here; an assistant's or another session's would be refused, as the live policy already
 // refuses `project.open` to them during a show.
 bool Application::cue(const CueRequest& request) {
+    if (watching_ != nullptr) {
+        return false;
+    }
     if (const std::string why = cueRefusal(request.source); !why.empty()) {
         log::warn("set list: cue from {} refused: {}", cueSourceName(request.source), why);
         return false;
@@ -5686,7 +5731,7 @@ ui::studio::SetListView Application::setListView() const {
 }
 
 void Application::serviceLiveScenes() {
-    if (engine_ == nullptr) {
+    if (engine_ == nullptr || watching_ != nullptr) {
         return;
     }
     // ADR-1342: the scene a switch asked to keep playing has loaded (its load parked the transport): play it.
@@ -6010,7 +6055,7 @@ void Application::serviceProjectSwitch() {
 // ADR-1390. Everything the editor holds about the open project outside the engine, reset together when the engine
 // opens another. The engine resets its own on the load (`Engine::loadProject`); this is the rest, and the audit table
 // in docs/development/project-switch-state-2026-10.md lists what is here, what is deliberately not, and why.
-void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bool fromLab) {
+void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bool fromLab, bool keepHistory) {
     // The Layers panel's switches are about the project that was open: a new one starts with every layer showing.
     if (renderer_ != nullptr && !renderer_->draft().hidden.empty()) {
         rendering::DraftRequest keep = renderer_->draft();
@@ -6033,7 +6078,7 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
         panel_->world.focusRouteTarget.clear();
         // The world editor's history and selection; `openAny` did this already for the menu's opens, and this covers
         // the ones that do not come through it (an assistant's project tool).
-        panel_->editor.reset();
+        panel_->editor.reset(keepHistory);
         // The other panels' selections, which are names and indices into the project that is gone.
         panel_->sequence.clearSelection();
         panel_->composition.select(0);
@@ -6044,7 +6089,9 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
         perfFramesSeen_ = 0;
         perfRecord_ = LiveProfileRecord{};
     }
-    edits_.clearHistory();
+    if (!keepHistory) {
+        edits_.clearHistory();
+    }
     viewportPickPending_ = false;
     viewportGesture_ = ViewportGesture::None;
     viewportLookStarted_ = false;
@@ -7572,7 +7619,7 @@ void Application::handleInputEvent(const SDL_Event& event) {
                 // ADR-3343: except the show's own keys. A projection on this screen takes the keyboard when it opens.
                 if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && showInProgress()) {
                     switch (event.key.key) {
-                    case SDLK_PAGEUP: case SDLK_PAGEDOWN: case SDLK_L: case SDLK_LGUI: case SDLK_RGUI:
+                    case SDLK_PAGEUP: case SDLK_PAGEDOWN: case SDLK_L: case SDLK_R: case SDLK_LGUI: case SDLK_RGUI:
                     case SDLK_LCTRL: case SDLK_RCTRL: case SDLK_LSHIFT: case SDLK_RSHIFT: {
                         SDL_Event here = event;
                         here.key.windowID = window_->id();
@@ -7583,6 +7630,18 @@ void Application::handleInputEvent(const SDL_Event& event) {
                     }
                 }
                 ++uiFilteredEvents_;
+                return;
+            }
+            // While a take plays, Escape or Space stops it and no other key does anything; the pointer is for Stop.
+            if (watching_ != nullptr &&
+                (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
+                 event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                 event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL)) {
+                if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_ESCAPE || event.key.key == SDLK_SPACE)) {
+                    stopTakePlayback();
+                } else if (event.type != SDL_EVENT_KEY_DOWN) {
+                    imgui_->processEvent(event);
+                }
                 return;
             }
             // The transport's arrow keys never reach Dear ImGui (ADR-357 gave them the playhead;
@@ -8734,10 +8793,14 @@ int Application::runLive() {
         // `quitting_` carries the answer back here. A project with nothing to lose still leaves on
         // this line, because `requestClose` runs the action immediately when it is not dirty.
         if (events.quit) {
+            stopTakePlayback(); // the prompt is about the person's project, not the take's
             requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
         }
         if (quitting_) {
             break;
+        }
+        if (watching_ != nullptr) {
+            events.droppedFiles.clear();
         }
         for (const auto& dropped : events.droppedFiles) {
             if (!attachDropped(dropped)) {
@@ -9090,6 +9153,7 @@ int Application::runLive() {
             prof.add(kPhEvents,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lateStart).count());
             if (events.quit) {
+                stopTakePlayback();
                 requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
             }
             if (quitting_) {
@@ -9170,7 +9234,7 @@ int Application::runLive() {
             }
         }
 
-        const FrameTime time = engine_->tick(clock);
+        FrameTime time = watching_ != nullptr ? watching_->time() : engine_->tick(clock);
         lastTime = time;
         // The outstanding interactive seek, honoured here and nowhere else: once per frame, in a
         // named place, *before* the update that derives the scene from it -- so the frame that pays
@@ -9209,7 +9273,15 @@ int Application::runLive() {
         {
             const std::uint64_t allocsBefore = core::allocCounters().allocations;
             const auto updateStart = std::chrono::steady_clock::now();
-            engine_->update(time);
+            if (watching_ != nullptr) {
+                serviceTakePlayback(); // the take updates the engine
+                if (watching_ != nullptr) {
+                    time = watching_->time();
+                    lastTime = time;
+                }
+            } else {
+                engine_->update(time);
+            }
             contactSounds_.update(*engine_, std::chrono::duration<double>(updateStart.time_since_epoch()).count());
             prof.count(kPhAllocEngine, static_cast<double>(core::allocCounters().allocations - allocsBefore));
             const double updateMs =
@@ -9715,6 +9787,7 @@ int Application::runLive() {
         const auto outputsStart = std::chrono::steady_clock::now();
         serviceProjection();
         serviceLiveScenes();
+        serviceTakes();
         if (outputs_.openCount() > 0) {
             if (auto r = outputs_.presentAll(*context_, finalTexture_, renderWidth_, renderHeight_); !r) {
                 log::warn("outputs: {}", r.error().message);
@@ -11320,6 +11393,211 @@ void Application::stopProjection() {
     }
 }
 
+void Application::toggleRecording() {
+    if (engine_ == nullptr || store_ == nullptr) {
+        return;
+    }
+    if (takes_ == nullptr) {
+        takes_ = std::make_unique<TakeControl>(*engine_);
+    }
+    if (takes_->recording()) {
+        takes_->stop();
+        return;
+    }
+    if (!store_->show.performanceMode) {
+        return;
+    }
+    if (auto r = takes_->start(); !r) {
+        log::warn("record: {}", r.error().message);
+    }
+}
+
+ui::workspace::RecordFacts Application::recordFacts() {
+    ui::workspace::RecordFacts f;
+    if (engine_ == nullptr) {
+        return f;
+    }
+    if (takes_ == nullptr) {
+        takes_ = std::make_unique<TakeControl>(*engine_);
+    }
+    f.recording = takes_->recording();
+    f.noSound = f.recording ? !takes_->hasAudio() : !engine_->hasLiveInput();
+    if (!f.recording) {
+        f.refusal = takes_->refusal();
+        f.notice = takes_->notice();
+        return f;
+    }
+    f.countIn = takes_->countIn();
+    f.status = fmt::format("REC {}  {:.0f} MB  {:.1f} GB free", take::takeTimeText(takes_->seconds()),
+                           static_cast<double>(takes_->bytes()) / 1.0e6,
+                           static_cast<double>(takes_->freeBytes()) / 1.0e9);
+    if (const auto rms = engine_->signals().find("audio.rms")) {
+        f.level = engine_->signals().value(*rms);
+    }
+    return f;
+}
+
+std::filesystem::path Application::takesFolder() const {
+    const std::filesystem::path project = engine_ != nullptr ? engine_->projectPath() : std::filesystem::path();
+    return project.empty() ? std::filesystem::path() : project.parent_path() / "takes";
+}
+
+ui::workspace::TakesView Application::takesList() {
+    const std::filesystem::path folder = takesFolder();
+    // A take keeps recording through a switch of project, in the folder of the one it began in.
+    const std::string busy = takes_ != nullptr && takes_->recording() && takes_->directory().parent_path() == folder
+                                 ? takes_->directory().filename().string()
+                                 : std::string();
+    const auto now = std::chrono::steady_clock::now();
+    // The folder is read once a second, not once a frame. Opening the list finishes a take a crash cut short.
+    if (folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(1)) {
+        const bool opened = folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(3);
+        takesReadFolder_ = folder;
+        takesRead_ = now;
+        takesFound_.clear();
+        if (!folder.empty()) {
+            if (opened) {
+                take::recoverCutTakes(folder);
+            }
+            takesFound_ = take::listTakes(folder);
+        }
+    }
+    return ui::workspace::takesView(takesFound_, busy);
+}
+
+std::string Application::playTake(const std::string& name) {
+    if (engine_ == nullptr || store_ == nullptr || watching_ != nullptr) {
+        return "A take is already playing";
+    }
+    if (showInProgress() && store_->show.performanceMode) {
+        return "Leave Perform first";
+    }
+    if (takes_ != nullptr && takes_->recording()) {
+        return "Stop recording first";
+    }
+    if (store_->agents.writer() != nullptr) {
+        return "Wait for the request to finish";
+    }
+    if (pendingOpen_ || engine_->savePending()) {
+        return "Wait for the project to finish opening or saving";
+    }
+    const std::filesystem::path takeDir = takesFolder() / name;
+    watchingClosedInput_ = engine_->hasLiveInput();
+    if (watchingClosedInput_) {
+        engine_->stopAudioInput(); // ADR-3336: live and recorded input never mix
+    }
+    auto started = TakePlayback::start(*engine_, takeDir);
+    if (!started) {
+        const std::string why = started.error().message;
+        stopTakePlayback(); // the input comes back
+        followTakeReload();
+        return why;
+    }
+    watching_ = std::move(*started);
+    watchProblem_.clear();
+    followTakeReload();
+    (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced); // where the picture is
+    return {};
+}
+
+void Application::followTakeReload() {
+    if (engine_ == nullptr || store_ == nullptr) {
+        return;
+    }
+    const std::uint64_t generation = engine_->projectGeneration();
+    if (auto overlays = projectSwitch_.observe(generation)) {
+        resetProjectViewState(std::move(*overlays), false, true);
+        if (renderer_ != nullptr) {
+            renderer_->resetTemporalHistory();
+        }
+    }
+    store_->adoptEngineGeneration(generation);
+    if (autosaver_ != nullptr) {
+        autosaver_->adopt();
+    }
+}
+
+void Application::serviceTakePlayback() {
+    if (watching_ == nullptr) {
+        return;
+    }
+    if (!watching_->service()) {
+        watchProblem_ = watching_->problem();
+        stopTakePlayback();
+        return;
+    }
+    followTakeReload(); // a switch of project, mid-take
+}
+
+void Application::stopTakePlayback() {
+    watching_.reset(); // the project as it was
+    followTakeReload();
+    if (std::exchange(watchingClosedInput_, false) && engine_ != nullptr) {
+        if (auto r = openAudioInput(settings_.live.audioInput); !r) {
+            watchProblem_ = "Live input did not come back: " + r.error().message;
+            log::warn("take: live input '{}': {}", settings_.live.audioInput, r.error().message);
+        }
+    }
+    if (!watchProblem_.empty() && panel_ != nullptr) {
+        panel_->setStatus(std::exchange(watchProblem_, {}));
+    }
+}
+
+// The one thing that can be pressed while a take plays: nothing else edits or opens anything under it.
+void Application::drawTakePlayback() {
+    constexpr const char* kTitle = "Playing take###take.playing";
+    if (watching_ == nullptr) {
+        return;
+    }
+    if (!ImGui::IsPopupOpen(kTitle)) {
+        ImGui::OpenPopup(kTitle);
+    }
+    const ImGuiViewport* view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x + view->WorkSize.x * 0.5f, view->WorkPos.y + 48.0f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); // the picture is what is watched
+    bool stopped = false;
+    if (ImGui::BeginPopupModal(kTitle, nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+                                   ImGuiWindowFlags_NoMove)) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(fmt::format("Playing {}  {} / {}{}", watching_->name(),
+                                           take::takeTimeText(watching_->seconds()),
+                                           take::takeTimeText(watching_->length()),
+                                           watching_->hasSound() ? "" : "  No sound")
+                                   .c_str());
+        ImGui::SameLine();
+        stopped = ImGui::Button("Stop###take.stop");
+        if (stopped) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor();
+    if (stopped) {
+        stopTakePlayback();
+    }
+}
+
+void Application::serviceTakes() {
+    if (engine_ == nullptr) {
+        return;
+    }
+    const int presses = engine_->control().takeRecordToggles();
+    if (presses % 2 != 0) {
+        toggleRecording();
+    }
+    if (takes_ == nullptr || !takes_->recording()) {
+        return;
+    }
+    // Leaving Perform, or anything else that ends the show, ends the take and keeps it.
+    if (store_ == nullptr || !store_->show.performanceMode) {
+        takes_->stop();
+        return;
+    }
+    takes_->service();
+}
+
 void Application::openProjectionWindow() {
     projectionDisplays_ = connectedProjectionDisplays();
     projectionLastScan_ = std::chrono::steady_clock::now();
@@ -11702,7 +11980,7 @@ void Application::serviceLiveQuality() {
 // ---- ADR-1025: live Sonic input --------------------------------------------------------------------------------
 
 void Application::serviceLiveSonic() {
-    if (panel_ == nullptr) {
+    if (panel_ == nullptr || watching_ != nullptr) {
         return;
     }
     // ADR-3320: live input an edit switched on (the assistant's live mode, or its undo) is signals only: no MIDI input is

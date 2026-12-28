@@ -308,6 +308,9 @@ void WorldBuilderPanel::drawJobs(app::JobSystem& jobs) {
 }
 
 void WorldBuilderPanel::applyFinished(app::Engine& engine, app::WorldBuilder& builder, EditHistory& history) {
+    if (engine.takeReplaying()) {
+        return; // a take is playing: the worlds wait in the builder until the project is back
+    }
     for (const auto& world : builder.collect()) {
         if (engine.composition() == nullptr) {
             engine.newComposition();

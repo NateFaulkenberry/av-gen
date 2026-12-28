@@ -245,6 +245,16 @@ std::string RenderWorkspace::submit(const RenderForm& form, const std::string& l
     return {};
 }
 
+void RenderWorkspace::useTake(const std::string& name) {
+    update(studio::Clock::now()); // a project opened since this page was last up resets the form: before, not after
+    form_.take = name;
+    form_.takeOffsetMs = 0.0;
+    form_.output = RenderOutputKind::Video;
+    form_.camera = RenderCameraChoice::Shot;
+    form_.path = "renders/" + name + ".mp4";
+    std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", form_.path.c_str());
+}
+
 void RenderWorkspace::renderNow() {
     problem_ = submit(form_, {});
 }
@@ -565,6 +575,24 @@ void RenderWorkspace::drawSettings() {
     // ---- output: what is made, and where ----
     kit::gap(kit::Gap::Group);
     kit::strong("Output");
+    if (!form_.take.empty()) {
+        kit::formRow("Take");
+        kit::monoText(form_.take, palette().textMuted);
+        kit::flow(textWidth("Render the project instead"));
+        if (ImGui::SmallButton("Render the project instead###render.take.clear")) {
+            form_.take.clear();
+            form_.takeOffsetMs = 0.0;
+            form_.path.clear();
+            pathBuffer_[0] = '\0';
+        }
+        kit::formRow("Sound offset");
+        ImGui::SetNextItemWidth(90.0f);
+        ImGui::InputDouble("##takeoffset", &form_.takeOffsetMs, 0.0, 0.0, "%.0f ms");
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Moves the take's sound earlier");
+        }
+    }
+    if (form_.take.empty()) {
     kit::formRow("Range");
     {
         const kit::Segment seg[] = {{"Song", hasSong, true, "The project has no audio, so it has no song length", nullptr},
@@ -591,6 +619,7 @@ void RenderWorkspace::drawSettings() {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("End, in seconds. The end is not included.");
         }
+    }
     }
 
     kit::formRow("Size");
@@ -710,6 +739,7 @@ void RenderWorkspace::drawSettings() {
         const std::string current = form_.camera == RenderCameraChoice::Shot       ? "Shot (the film's director)"
                                     : form_.camera == RenderCameraChoice::Viewport ? "Viewport (as drawn now)"
                                                                                    : form_.cameraName;
+        ImGui::BeginDisabled(!form_.take.empty()); // a take is seen through the film's camera
         if (ImGui::BeginCombo("##camera", current.c_str())) {
             if (ImGui::Selectable("Shot (the film's director)", form_.camera == RenderCameraChoice::Shot)) {
                 form_.camera = RenderCameraChoice::Shot;
@@ -729,6 +759,7 @@ void RenderWorkspace::drawSettings() {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", current.c_str());
         }
+        ImGui::EndDisabled();
     }
     kit::formRow("Tier", -1.0f);
     {

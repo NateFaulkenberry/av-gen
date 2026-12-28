@@ -1372,6 +1372,8 @@ regress, inventory. Tags: smoke, home, regress, visual, edge, last.
 - **Isolation.** Each Studio gets a scratch HOME, `AVGEN_PREFS_DIR`, TMPDIR and projects under the output folder, the
   fake `claude` (`--ai-script tests/data/studio/e2e.ai-script.json`), and the OS dialogs answered by the test. The
   physical mouse and keyboard are ignored while it runs. It never presses Go Live or opens an output.
+  It opens none of this Mac's MIDI ports and no OSC listener, so a controller somebody is playing is not heard;
+  tests inject their MIDI.
 - **Two processes.** One starts at Home (tests tagged `home`). One opens a disposable copy of the Audio Response Lab
   example, plus a CC0 model in its `assets/`.
 - **Writing a test** (`src/app/e2e/tests_*.cpp`). Find controls by window and words (`in(kNewProject, "Create")`),
