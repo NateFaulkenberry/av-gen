@@ -50,6 +50,8 @@ constexpr float kFieldWidth = 330.0f;
 void NotesController::reset() {
     composer_ = InlineComposer{};
     field_.reset();
+    parked_.clear();
+    gestureJob_.clear();
     lateSnaps_.clear();
     viewportPickFor_.clear();
     selected_.clear();
@@ -60,6 +62,51 @@ void NotesController::reset() {
     paneRects_.clear();
     stroke_.reset();
     shownFrame_.clear();
+}
+
+bool NotesController::holds(const std::string& job) const {
+    if (job.empty()) {
+        return false;
+    }
+    const bool writing = field_ && field_->surface == Surface::Pane && !field_->script && composer_.draft().outputJob == job;
+    return writing || (stroke_ && stroke_->target.job == job) || (paneTool_.dragging() && gestureJob_ == job);
+}
+
+void NotesController::commitDraft() {
+    if (!field_ || field_->script || drawnAt_ < ImGui::GetFrameCount() - 1) {
+        return;
+    }
+    if (std::string_view(field_->text.data()).find_first_not_of(" \t") != std::string_view::npos) {
+        finishField(ComposeEnd::Enter);
+    }
+}
+
+void NotesController::park() {
+    composer_.setText(field_->text.data());
+    const std::string job = composer_.draft().outputJob;
+    parked_.insert_or_assign(job, Parked{std::move(composer_), std::move(*field_)});
+    composer_ = InlineComposer{};
+    field_.reset();
+}
+
+void NotesController::unpark(const ResultViewer& viewer) {
+    for (const ViewerPane& pane : viewer.panes()) {
+        const auto it = pane.card == nullptr ? parked_.end() : parked_.find(pane.card->job);
+        if (it == parked_.end()) {
+            continue;
+        }
+        // Words being edited on a note that has since been removed or sent have nothing to go back to.
+        const Note* edited = it->second.composer.editing() ? model->notes().find(it->second.composer.editId()) : nullptr;
+        if (it->second.composer.editing() && (edited == nullptr || edited->status != "open")) {
+            parked_.erase(it);
+            continue;
+        }
+        composer_ = std::move(it->second.composer);
+        field_ = std::move(it->second.field);
+        field_->focus = false;
+        parked_.erase(it);
+        return;
+    }
 }
 
 bool NotesController::snapPending() const {
@@ -117,6 +164,9 @@ void NotesController::beginField(NoteDraft draft, Surface surface, const ResultV
     if (target != nullptr) {
         next.target = *target;
     }
+    if (field_ && field_->surface == Surface::Pane && surface != Surface::Pane && !field_->script) {
+        park();
+    }
     ComposeOutcome before = composer_.begin(std::move(draft));
     if (field_) {
         apply(before, *field_);
@@ -126,6 +176,9 @@ void NotesController::beginField(NoteDraft draft, Surface surface, const ResultV
 }
 
 void NotesController::beginEdit(const Note& note, Surface surface) {
+    if (field_ && field_->surface == Surface::Pane && surface != Surface::Pane && !field_->script) {
+        park();
+    }
     ComposeOutcome before = composer_.beginEdit(note);
     if (field_) {
         apply(before, *field_);
@@ -260,7 +313,7 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
     if (!field_ || model == nullptr || field_->surface != surface || field_->script) {
         return false;
     }
-    typingAt_ = ImGui::GetFrameCount();
+    drawnAt_ = ImGui::GetFrameCount();
     Field& f = *field_;
     const bool opened = f.focus; // the frame it opened: the click that opened it is not a click away
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -294,6 +347,9 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
         enter = ImGui::InputTextWithHint("##words", composer_.editing() ? "The note's words" : "What should change here?",
                                          f.text.data(), f.text.size(), ImGuiInputTextFlags_EnterReturnsTrue);
         deactivated = ImGui::IsItemDeactivated();
+        if (opened || ImGui::IsItemActive()) {
+            typingAt_ = ImGui::GetFrameCount();
+        }
         std::string status;
         if (composer_.editing()) {
             status = "Enter saves \xc2\xb7 Esc cancels";
@@ -321,7 +377,7 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
         finishField(ComposeEnd::Enter);
     } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && (deactivated || onField)) {
         finishField(ComposeEnd::Escape);
-    } else if (!opened && !onField &&
+    } else if (surface != Surface::Pane && !opened && !onField &&
                (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
         finishField(ComposeEnd::Blur); // a click elsewhere keeps the words (and a new mark begins with its own field)
     }
@@ -337,6 +393,7 @@ void NotesController::drawListField() {
     if (!field_ || field_->surface != Surface::List || field_->script) {
         return;
     }
+    drawnAt_ = ImGui::GetFrameCount();
     typingAt_ = ImGui::GetFrameCount();
     Field& f = *field_;
     const bool opened = f.focus;
@@ -948,6 +1005,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
             beginField(std::move(*draft), Surface::Pane, &target);
         }
         paneOwner_ = paneTool_.dragging() ? pane.role : char(0);
+        gestureJob_ = paneTool_.dragging() ? card.job : std::string();
     }
 }
 
@@ -966,7 +1024,10 @@ void NotesController::drawViewerField(const ResultViewer& viewer) {
         }
         stroke_.reset();
     }
-    if (viewerHovered && !field_) {
+    if (field_ && field_->surface == Surface::Pane && !field_->script && viewerHovered && !io.WantTextInput &&
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        finishField(ComposeEnd::Escape);
+    } else if (viewerHovered && !io.WantTextInput) {
         const bool hasSelection = !selected_.empty() && model->notes().find(selected_) != nullptr;
         const auto key = [&](ImGuiKey k, NoteKey nk) {
             return ImGui::IsKeyPressed(k, false) ? viewerKey(nk, io.WantTextInput, hasSelection) : KeyAction::None;
@@ -981,17 +1042,25 @@ void NotesController::drawViewerField(const ResultViewer& viewer) {
             }
         }
     }
+    if (!field_) {
+        unpark(viewer);
+    }
     if (!field_ || field_->surface != Surface::Pane) {
         return;
     }
-    const std::string& job = composer_.draft().outputJob;
+    const std::string job = composer_.draft().outputJob;
     const auto it = paneRects_.find(job);
     if (it == paneRects_.end() || it->second.frame != ImGui::GetFrameCount()) {
         const bool shown = std::any_of(viewer.panes().begin(), viewer.panes().end(), [&](const ViewerPane& p) {
             return p.card != nullptr && p.card->job == job;
         });
         if (!shown) {
-            finishField(ComposeEnd::Blur); // its result is no longer in the viewer: keep what was typed
+            if (field_->script) {
+                finishField(ComposeEnd::Blur);
+            } else {
+                park(); // its result is not the one shown: kept until it is
+                unpark(viewer);
+            }
         }
         return; // shown but its picture is not drawn yet: the field waits for it
     }

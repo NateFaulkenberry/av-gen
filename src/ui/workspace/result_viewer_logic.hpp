@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,6 +69,8 @@ struct ViewerState {
     bool flipB = false; // flip mode shows B
     bool picked = false; // the person chose A or B since the last default
     std::string defaultFor; // the newest iteration the default was made for
+    bool behind = false;    // a new default was passed over while the person was at work: the next new result brings it
+    std::set<std::string> seen; // the results there were then (job ids)
 };
 
 // The results the viewer can show: present stills with an image and present clips that are a video file, in the groups'
@@ -90,7 +93,11 @@ struct PairChoice {
 // Every frame, with the groups as they are now: applies the default when there is no pair yet, when another iteration
 // became the newest, or when a chosen result is gone. Never replaces a pick otherwise. The mode becomes Wipe when a
 // default finds a B and Single when it does not; later it is the person's.
-void reconcile(ViewerState& state, const std::vector<ResultGroup>& groups);
+// `hold`: the person is at work on what is shown (a note, a stroke, a zoom, a playing clip, a comparison), so nothing
+// shown changes unless it is gone. Afterwards nothing moves until another result arrives.
+void reconcile(ViewerState& state, const std::vector<ResultGroup>& groups, bool hold = false);
+// The person set up a comparison: two results shown, not in the way a default shows them.
+[[nodiscard]] bool personComparing(const ViewerState& state);
 void pickA(ViewerState& state, std::string job);
 void pickB(ViewerState& state, std::string job);
 // Swaps A and B.

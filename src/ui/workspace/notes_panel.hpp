@@ -122,6 +122,10 @@ public:
     [[nodiscard]] bool composing() const { return field_.has_value(); }
     // A note is being made on screen: its words are typed, a new mark's or an edit's, or its stroke is drawn.
     [[nodiscard]] bool typing() const;
+    // A note is being written, or a box or a stroke drawn, on result `job`'s picture.
+    [[nodiscard]] bool holds(const std::string& job) const;
+    // A message is being sent: the note field on screen, if it has words, becomes a note first and goes with it.
+    void commitDraft();
     // A node answer is still out for the field or for a note already added.
     [[nodiscard]] bool snapPending() const;
 
@@ -193,6 +197,14 @@ private:
         std::string pickKey; // ADR-3356: this field's looks replace one another
         ResultView target;      // the result a pane note is on
     };
+    // A field whose picture is not the one shown: kept as it was, and back when the picture is.
+    struct Parked {
+        InlineComposer composer;
+        Field field;
+    };
+    std::map<std::string, Parked> parked_; // by the result's job
+    void park();
+    void unpark(const ResultViewer& viewer);
     // A node answer for a note already added (the field closed before the answer came).
     struct LateSnap {
         std::string noteId;
@@ -232,6 +244,8 @@ private:
     int marksDrawn_ = 0;
     std::vector<Note> sceneMarks_; // this frame's scene notes, placed on the picture
     std::optional<Field> field_;
+    std::string gestureJob_; // the result a box is being dragged on; "" for none
+    int drawnAt_ = -2;       // the ImGui frame the open field was last drawn in
     std::vector<LateSnap> lateSnaps_;
     std::string viewportPickFor_; // the added note the viewport's pick answers for; "" for none
     bool pickAsked_ = false;      // a viewport pick is out

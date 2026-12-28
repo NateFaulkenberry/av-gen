@@ -90,6 +90,9 @@ public:
     // taking them off it. Null: the item is disabled.
     std::function<bool(const std::string& job)> hasDrawings;
     std::function<void(const std::string& job)> eraseDrawings;
+    // Whether the person is at work on result `job`'s picture (a note being written on it, a box or a stroke being
+    // drawn): while it is shown, new results do not change what is shown.
+    std::function<bool(const std::string& job)> holds;
     // The notes' hook (see the top of this file).
     std::function<void(ImDrawList&, const ViewerPane&)> overlay;
 
@@ -125,6 +128,8 @@ public:
     void draw(const std::vector<ResultGroup>& groups, ImVec2 size);
 
 private:
+    // The person is at work on what is shown: new results do not change it.
+    [[nodiscard]] bool atWork() const;
     void oneToOneView();
     kit::ClipPlayer* playerFor(const ResultCard& card);
     void drawTransport(kit::ClipPlayer& player, const ResultCard& card, float width);

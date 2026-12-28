@@ -12,8 +12,13 @@ review folder (114-studio-ui-overhaul/60-notes-fluid/REVIEW.md, SPEC.md).
 ## Decision
 
 - **The result viewer's left button marks.** A click pins, a drag boxes; no Note button, no mode. A small field opens
-  next to the mark, focused: Enter adds, Esc drops, a click elsewhere keeps words (and drops an empty mark); a new mark
-  keeps the open one first. The field is placed from the mark's image coordinates every frame, so it follows zoom and pan.
+  next to the mark, focused: Enter adds, Esc drops; a new mark keeps the open one first. A click elsewhere leaves a
+  result's note open (in the viewport and the list it keeps the words and drops an empty mark). A result's open note
+  stays with its picture: showing another picture puts it away as it was, and showing that one again brings it back.
+  Sending a message takes the note on screen with it, if it has words.
+- **New results wait.** While a note is being written, a box or a stroke drawn, the view zoomed or panned, a clip played
+  or scrubbed, or two results compared, results that arrive change nothing shown; the viewer follows again with the
+  first result after that. The field is placed from the mark's image coordinates every frame, so it follows zoom and pan.
 - **Pan moved** to the right or middle button; the wipe's divider keeps the left button within 8 px; F fits and 1 is
   1:1 (double-click no longer fits: its first click is a pin).
 - **An existing note**: click selects, double-click edits its words in the same field, Delete / Backspace removes the

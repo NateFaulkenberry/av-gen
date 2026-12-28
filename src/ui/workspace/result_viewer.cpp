@@ -144,6 +144,21 @@ void ResultViewer::picker(const char* id, char role, const std::vector<ResultGro
     }
 }
 
+bool ResultViewer::atWork() const {
+    if (holds && (holds(state_.a) || holds(state_.b))) {
+        return true;
+    }
+    if (state_.view != ViewTransform{} || personComparing(state_)) {
+        return true;
+    }
+    if (spaceHeld(space_) || spaceHeld(pencil_) || drag_ != Drag::None || markLatched_ || drawLatched_ || scrubbing_) {
+        return true;
+    }
+    return std::any_of(players_.begin(), players_.end(), [](const auto& p) {
+        return p.second->playing() || (p.second->opened() && p.second->frame() > 0);
+    });
+}
+
 void ResultViewer::drawControls(const std::vector<ResultGroup>& groups) {
     // ADR-2671: one row with the panel's title. The mode is a compact segmented control; the A and B pickers show only
     // while comparing; the zoom is one button whose menu holds Fit and 1:1.
@@ -332,7 +347,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     clipKeys_ = false;
     clipCard_ = nullptr;
     transportRects_ = {};
-    reconcile(state_, groups);
+    reconcile(state_, groups, atWork());
     if (!ImGui::BeginChild("##viewer", size, ImGuiChildFlags_None,
                            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImGui::EndChild();

@@ -223,6 +223,7 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     viewer_.addNote = [this](const std::string& job, float x, float y) { notes_.requestPin(job, x, y); };
     viewer_.timeNote = [this] { notes_.beginTimeNote(); };
     // ADR-3271: the pencil. A drawing is a note; its undo steps are the app's own.
+    viewer_.holds = [this](const std::string& job) { return notes_.holds(job); };
     viewer_.hasDrawings = [this](const std::string& job) { return notes_.hasDrawings(job); };
     viewer_.eraseDrawings = [this](const std::string& job) { notes_.eraseDrawings(job); };
     notes_.host.recordEdit = [this](const std::string& label, std::vector<std::string> owners,
@@ -368,6 +369,7 @@ void CreateWorkspace::send() {
         status_ = "Still importing an attached file";
         return;
     }
+    notes_.commitDraft(); // the note on screen goes with the message
     std::string text = sendBody();
     if (text.empty() && facts.waiting == 0 && model_.notes().openCount() == 0) {
         draft_.clear();

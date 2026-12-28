@@ -180,6 +180,7 @@ TEST_CASE("A person's pick survives until another iteration arrives, and a vanis
     w.cards = parseOutputs(json{{"outputs", outs}});
     w.attached["c3"] = {"s-1/task-3", "chorus", 60.0};
     groups = w.groups();
+    setMode(state, ViewMode::Single); // no longer comparing: an old result being looked at gives way
     reconcile(state, groups);
     CHECK(state.a == "c3");
     CHECK(state.b == "b3");
@@ -393,4 +394,42 @@ TEST_CASE("Space on the viewer: a tap is a tap, a press while held is a mark", "
         CHECK_FALSE(spaceStep(g, false, true, false));
         CHECK_FALSE(spaceHeld(g));
     }
+}
+
+TEST_CASE("While the person is at work nothing shown changes, and following resumes with the next result",
+          "[ui][create][viewer]") {
+    World w;
+    const auto older = w.groups();
+    ViewerState state;
+    reconcile(state, older);
+    REQUIRE(state.a == "b3");
+    const auto arrive = [&w](int iteration, const std::string& job, const std::string& at) {
+        w.log = iterations(iteration);
+        json outs = json::array({output(job, at, "/p/" + job + ".png", true)});
+        for (const auto& c : w.cards) {
+            outs.push_back(output(c.job, c.at, c.image, c.current));
+        }
+        w.cards = parseOutputs(json{{"outputs", outs}});
+        w.attached[job] = {"s-1/task-" + std::to_string(iteration), "chorus", 60.0};
+        return w.groups();
+    };
+    auto groups = arrive(3, "c3", "2026-12-06T10:22:00Z");
+    reconcile(state, groups, true);
+    CHECK(state.a == "b3");
+    CHECK(state.b == "a3");
+    reconcile(state, groups); // done: not at that moment
+    reconcile(state, groups);
+    CHECK(state.a == "b3");
+    groups = arrive(3, "c4", "2026-12-06T10:23:00Z"); // the next one
+    reconcile(state, groups);
+    CHECK(state.a != "b3");
+    CHECK_FALSE(state.behind);
+
+    // A pick made meanwhile is a pick: the result passed over does not come for it.
+    groups = arrive(4, "d3", "2026-12-06T10:32:00Z");
+    reconcile(state, groups, true);
+    pickA(state, "b4");
+    groups = arrive(4, "d4", "2026-12-06T10:33:00Z");
+    reconcile(state, groups);
+    CHECK(state.a == "b4");
 }
