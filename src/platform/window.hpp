@@ -98,6 +98,11 @@ public:
     [[nodiscard]] bool wantsClose() const { return wantsClose_; }
     [[nodiscard]] bool focused() const { return focused_; }
     [[nodiscard]] bool fullscreen() const;
+    // Nothing of the window can be seen: other windows are over all of it, it is minimised or hidden, or the display is
+    // off. The system then shows none of its pictures and slows it down.
+    [[nodiscard]] bool covered() const;
+    // In front of the other windows, other programs' too.
+    void bringToFront();
     [[nodiscard]] std::uint32_t id() const { return id_; } // SDL_WindowID
     // Index of the display the window is on (into displays()), -1 when unknown.
     [[nodiscard]] int displayIndex() const;

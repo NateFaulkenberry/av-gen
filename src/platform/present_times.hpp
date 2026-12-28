@@ -7,6 +7,7 @@
 // drawables, so the window's layer is asked: each one it hands out carries a handler that stores its time. The handler
 // runs on the system's thread and takes a lock for one push; nothing waits for it and nothing is drawn differently.
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -24,6 +25,13 @@ public:
     // The times since the last call, in host seconds (mach_absolute_time's), oldest first; 0 = that picture was never
     // shown. At most the last few hundred when nobody asks.
     [[nodiscard]] std::vector<double> take();
+    // Since the watch began: pictures handed out to be drawn into, how many of them the system has reported on, and how
+    // many of those as never shown. Given and nothing reported: the handlers do not run. Reported and all never shown:
+    // they do, and the window is covered.
+    struct Counts {
+        std::uint64_t given = 0, reported = 0, neverShown = 0;
+    };
+    [[nodiscard]] Counts counts() const;
 
 private:
     struct State;

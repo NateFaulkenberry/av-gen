@@ -54,6 +54,12 @@ struct OutputDesc {
 
 bool operator==(const OutputDesc& a, const OutputDesc& b);
 
+} // namespace avgen::app
+namespace avgen::platform {
+class Window;
+}
+namespace avgen::app {
+
 struct OutputRuntime; // window + surface; defined in output_manager_gpu.cpp
 
 // ADR-1089: how often an output is presented to, decided from how long its swapchain acquire took.
@@ -164,6 +170,7 @@ struct Output {
     // When this output's pictures went up on the display since the last call (platform::PresentTimes::take); nullopt
     // while closed or where the system does not say.
     [[nodiscard]] std::optional<std::vector<double>> takeShownTimes() const;
+    [[nodiscard]] platform::Window* window() const; // null while closed
 };
 
 class OutputManager {

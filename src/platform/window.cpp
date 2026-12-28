@@ -349,6 +349,12 @@ FrameEvents Window::pollEvents(const std::function<void(const SDL_Event&)>& sink
 
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0; }
 
+bool Window::covered() const {
+    return (SDL_GetWindowFlags(window_) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) != 0;
+}
+
+void Window::bringToFront() { SDL_RaiseWindow(window_); }
+
 int Window::displayIndex() const { return indexForDisplayId(SDL_GetDisplayForWindow(window_)); }
 
 void Window::setTitle(const std::string& title) { SDL_SetWindowTitle(window_, title.c_str()); }

@@ -163,8 +163,9 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
     v.droppedTone = v.dropped == 0 ? Tone::Good : Tone::Warn;
 
     // even pictures
-    if (!in.pictures.measured || in.pictures.recent.pictures == 0) {
-        v.even = {Tone::Off, "even pictures: not measured"};
+    if (const char* why = in.pictures.whyNot(); *why != '\0') {
+        v.even = {in.pictures.times() == app::PictureTimes::Covered ? Tone::Warn : Tone::Off,
+                  fmt::format("even pictures: not measured ({})", why)};
     } else {
         const app::PictureCounts& r = in.pictures.recent;
         v.even = {r.evenPercent() >= kEvenPercent ? Tone::Good : Tone::Warn,

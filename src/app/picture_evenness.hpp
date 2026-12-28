@@ -34,12 +34,58 @@ struct PictureCounts {
     }
 };
 
+// What the display has said about the pictures handed over to it. "No times" has causes that ask for different things.
+enum class PictureTimes : std::uint8_t {
+    Waiting,     // none handed over long enough ago
+    Measured,
+    Covered,     // the window is behind others, minimised or on a sleeping display: its pictures are never shown
+    Silent,      // pictures were handed over and the system has said nothing about any
+    Unsupported, // this window cannot be asked
+};
+
+struct PictureHandover {        // since the window became the one measured
+    bool supported = true;
+    bool covered = false;       // the system says the window is not visible now
+    std::uint64_t given = 0;    // pictures handed out to be drawn into
+    std::uint64_t reported = 0; // ... the system has reported on
+    std::uint64_t neverShown = 0; // ... as never shown
+};
+
 struct PictureReport {
     bool measured = false;      // false: the display gave no times (yet), and the counts mean nothing
     std::string window;         // "projection" or "editor"
     double turnMs = 0.0;        // how long each picture should be up
     PictureCounts recent;       // the last `PictureEvenness::kRecentSeconds`
     PictureCounts total;        // since that window became the one measured
+    PictureHandover handover;
+    std::uint64_t neverShownInARow = 0; // the newest pictures, one after another
+
+    static constexpr std::uint64_t kSilentAfter = 60;  // pictures handed over with no word about any
+    static constexpr std::uint64_t kCoveredAfter = 15; // pictures in a row that were never shown
+
+    [[nodiscard]] PictureTimes times() const {
+        if (!handover.supported) {
+            return PictureTimes::Unsupported;
+        }
+        if (handover.covered || neverShownInARow >= kCoveredAfter) {
+            return PictureTimes::Covered;
+        }
+        if (measured) {
+            return PictureTimes::Measured;
+        }
+        return handover.reported == 0 && handover.given >= kSilentAfter ? PictureTimes::Silent : PictureTimes::Waiting;
+    }
+    // Why there is nothing to say about evenness, in words for a person; empty when there is.
+    [[nodiscard]] const char* whyNot() const {
+        switch (times()) {
+        case PictureTimes::Measured: return "";
+        case PictureTimes::Covered: return "the window is covered or hidden, so its pictures are not shown";
+        case PictureTimes::Silent: return "the system has not said when any picture was shown";
+        case PictureTimes::Unsupported: return "this window's pictures cannot be timed";
+        case PictureTimes::Waiting: break;
+        }
+        return "no picture has been timed yet";
+    }
 };
 
 inline nlohmann::json pictureCountsJson(const PictureCounts& c) {
@@ -47,6 +93,10 @@ inline nlohmann::json pictureCountsJson(const PictureCounts& c) {
             {"heldTooLong", c.tooLong}, {"heldTooShort", c.tooShort},
             {"missed", c.missed},       {"longestMs", std::round(c.longestMs * 10.0) / 10.0},
             {"seconds", std::round(c.seconds * 10.0) / 10.0}};
+}
+
+inline nlohmann::json pictureHandoverJson(const PictureHandover& h) {
+    return {{"given", h.given}, {"reported", h.reported}, {"neverShown", h.neverShown}, {"covered", h.covered}};
 }
 
 class PictureEvenness {
@@ -65,6 +115,7 @@ public:
         for (const double t : times) {
             if (!(t > 0.0)) {
                 notShown_ = true;
+                ++neverShownInARow_;
                 continue;
             }
             if (last_ > 0.0 && t > last_) {
@@ -76,6 +127,7 @@ public:
             }
             last_ = std::max(last_, t);
             notShown_ = false;
+            neverShownInARow_ = 0;
         }
     }
 
@@ -88,6 +140,7 @@ public:
         return c;
     }
     [[nodiscard]] double turnMs() const { return turnMs_; }
+    [[nodiscard]] std::uint64_t neverShownInARow() const { return neverShownInARow_; }
 
 private:
     struct Held {
@@ -134,6 +187,7 @@ private:
     double last_ = 0.0;
     double turnMs_ = 0.0;
     bool notShown_ = false;
+    std::uint64_t neverShownInARow_ = 0;
     PictureCounts total_;
     std::deque<Held> recent_;
 };

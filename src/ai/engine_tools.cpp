@@ -7021,14 +7021,14 @@ void registerPerformanceTools(ToolRegistry& registry) {
                 j["gpuFrameMs"] = nullptr;
                 j["gpuTimingNote"] = "this device reports no timestamp queries";
             }
-            if (snapshot.pictures.measured) {
+            if (snapshot.pictures.times() == app::PictureTimes::Measured) {
                 j["pictures"] = json{{"window", snapshot.pictures.window},
                                      {"turnMs", snapshot.pictures.turnMs},
                                      {"last10Seconds", app::pictureCountsJson(snapshot.pictures.recent)},
                                      {"total", app::pictureCountsJson(snapshot.pictures.total)}};
             } else {
                 j["pictures"] = nullptr;
-                j["picturesNote"] = "the display has not reported when pictures were shown";
+                j["picturesNote"] = std::string("not measured: ") + snapshot.pictures.whyNot();
             }
             j["drawCalls"] = snapshot.drawCalls;
             j["triangles"] = snapshot.triangles;

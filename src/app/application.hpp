@@ -15,6 +15,8 @@
 #include "platform/power.hpp"
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
+#include "app/picture_evenness.hpp"
+#include "platform/present_times.hpp"
 #include "app/live_drop_reason.hpp"
 #include "app/viewport_camera.hpp"
 #include "app/live_profile.hpp"
@@ -863,6 +865,7 @@ private:
     // ADR-3364: when the pictures of the window the audience sees (the projection, else the editor) went up.
     PictureEvenness pictureEvenness_;
     PictureReport pictures_;
+    platform::PresentTimes::Counts pictureCountsFrom_; // the window's counts when it became the one measured
     std::vector<double> shownTimes_; // the times that arrived this frame, for a live profile's own count
     double pictureTurnMs_ = 0.0, pictureRefreshMs_ = 0.0;
     void notePictures(double turnMs, double refreshHz);

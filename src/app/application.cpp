@@ -2342,7 +2342,23 @@ void Application::notePictures(double turnMs, double refreshHz) {
     const char* window = projecting ? "projection" : "editor";
     if (pictures_.window != window) {
         pictureEvenness_.begin();
+        pictures_ = {};
         pictures_.window = window;
+        pictureCountsFrom_ = {}; // a projection's window is new; the editor's has counted all along
+        if (!projecting && editor != nullptr) {
+            pictureCountsFrom_ = editor->counts();
+        }
+    }
+    {
+        const platform::Window* seen = projecting ? projection->window() : window_.get();
+        const platform::PresentTimes* asked = seen != nullptr ? seen->presentTimes() : nullptr;
+        PictureHandover& h = pictures_.handover;
+        h.supported = asked != nullptr;
+        h.covered = seen != nullptr && seen->covered();
+        const auto now = asked != nullptr ? asked->counts() : pictureCountsFrom_;
+        h.given = now.given - pictureCountsFrom_.given;
+        h.reported = now.reported - pictureCountsFrom_.reported;
+        h.neverShown = now.neverShown - pictureCountsFrom_.neverShown;
     }
     shownTimes_ = times ? std::move(*times) : std::vector<double>{};
     pictureTurnMs_ = turnMs;
@@ -2354,6 +2370,7 @@ void Application::notePictures(double turnMs, double refreshHz) {
     pictures_.total = pictureEvenness_.total();
     pictures_.recent = pictureEvenness_.recent();
     pictures_.turnMs = pictureEvenness_.turnMs();
+    pictures_.neverShownInARow = pictureEvenness_.neverShownInARow();
     pictures_.measured = pictures_.total.pictures > 0;
 }
 
