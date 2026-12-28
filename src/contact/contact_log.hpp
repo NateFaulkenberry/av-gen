@@ -113,6 +113,7 @@ struct PathSample {
     float above = 0.0f; // metres from the ground to its lowest point; far when nothing is under it
     glm::vec3 normal{0.0f, 1.0f, 0.0f}; // of the ground under it
     NameId surface = kNoName;           // and what that is made of; none on water, or with nothing under it
+    NameId on = kNoName;                // and what that is
     bool went = false;  // it came here over the ground, along `direction`: not where it began, and not straight down
     [[nodiscard]] bool operator==(const PathSample&) const = default;
 };

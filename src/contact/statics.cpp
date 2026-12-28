@@ -104,6 +104,8 @@ void SolidMeshes::clear() {
     meshes_.clear();
     pieces_.clear();
     grid_.clear();
+    drifts_.clear();
+    floats_ = false;
 }
 
 std::uint32_t SolidMeshes::addMesh(MeshFn mesh, const glm::vec3& lo, const glm::vec3& hi, std::uint64_t shape) {
@@ -124,8 +126,10 @@ void SolidMeshes::addPiece(std::uint32_t mesh, const glm::mat4& toWorld, Piece p
     if (std::abs(glm::determinant(toWorld)) < 1e-12f) {
         return; // scaled to nothing
     }
+    const glm::vec3 reach = piece.floats.reach;
+    floats_ = floats_ || piece.floats.drift != 0;
     pieces_.push_back(Placed{mesh, toWorld, glm::inverse(toWorld), hi.y, lo.y, std::move(piece)});
-    grid_.add({lo.x, lo.z}, {hi.x, hi.z});
+    grid_.add({lo.x - reach.x, lo.z - reach.z}, {hi.x + reach.x, hi.z + reach.z});
 }
 
 void SolidMeshes::build() { grid_.build(4.0f); }
@@ -160,13 +164,14 @@ bool SolidMeshes::clearOf(const glm::vec3& at, float radius) const {
     bool clear = true;
     grid_.visit({at.x - radius, at.z - radius}, {at.x + radius, at.z + radius}, [&](std::uint32_t i) {
         const Placed& p = pieces_[i];
-        if (!clear || p.piece.water || p.bottom > at.y + radius || p.top < at.y - radius) {
+        const glm::vec3 here = at - driftOf(drifts_, p.piece.floats.drift); // from where it rests
+        if (!clear || p.piece.water || p.bottom > here.y + radius || p.top < here.y - radius) {
             return;
         }
         // As far in the model's own space as it can be, whichever way that is.
         const glm::mat3 m(p.toLocal);
         const float scale = std::sqrt(glm::dot(m[0], m[0]) + glm::dot(m[1], m[1]) + glm::dot(m[2], m[2]));
-        clear = !treeOf(meshes_[p.mesh]).nearest(glm::vec3(p.toLocal * glm::vec4(at, 1.0f)), radius * scale, scene::route::TriFilter::All).found;
+        clear = !treeOf(meshes_[p.mesh]).nearest(glm::vec3(p.toLocal * glm::vec4(here, 1.0f)), radius * scale, scene::route::TriFilter::All).found;
     });
     return clear;
 }
@@ -180,11 +185,12 @@ GroundHit SolidMeshes::along(const glm::vec3& from, const glm::vec3& to, bool wa
     const glm::vec3 hi = glm::max(from, to);
     grid_.visit({lo.x, lo.z}, {hi.x, hi.z}, [&](std::uint32_t i) {
         const Placed& p = pieces_[i];
-        if (p.piece.water != water || p.bottom > hi.y || p.top < lo.y) {
+        const glm::vec3 drift = driftOf(drifts_, p.piece.floats.drift);
+        if (p.piece.water != water || p.bottom > hi.y - drift.y || p.top < lo.y - drift.y) {
             return;
         }
         const scene::route::TriBvh& tree = treeOf(meshes_[p.mesh]);
-        const glm::vec3 origin(p.toLocal * glm::vec4(from + aside, 1.0f));
+        const glm::vec3 origin(p.toLocal * glm::vec4(from - drift + aside, 1.0f));
         const glm::vec3 dir(p.toLocal * glm::vec4(way, 0.0f));
         const float scale = glm::length(dir);
         if (scale < 1e-9f) {
@@ -214,12 +220,13 @@ GroundHit SolidMeshes::below(const glm::vec3& straight, float reach) const {
     float nearest = reach;
     grid_.visit({from.x, from.z}, {from.x, from.z}, [&](std::uint32_t i) {
         const Placed& p = pieces_[i];
-        if (p.bottom > from.y || p.top < from.y - nearest) {
+        const glm::vec3 here = from - driftOf(drifts_, p.piece.floats.drift); // from where it rests
+        if (p.bottom > here.y || p.top < here.y - nearest) {
             return;
         }
         const scene::route::TriBvh& tree = treeOf(meshes_[p.mesh]);
         // The ray in the model's own space, unnormalised, so that one unit of `t` is one metre of world.
-        const glm::vec3 origin(p.toLocal * glm::vec4(from, 1.0f));
+        const glm::vec3 origin(p.toLocal * glm::vec4(here, 1.0f));
         const glm::vec3 down(p.toLocal * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f));
         const float scale = glm::length(down);
         const scene::route::TriBvh::Hit hit =
@@ -259,8 +266,10 @@ std::uint32_t PlantField::addKind(Kind kind) {
 
 void PlantField::add(const Plant& p) {
     plants_.push_back(p);
-    const float r = std::max(p.radius, p.spread);
-    grid_.add({p.root.x - r, p.root.z - r}, {p.root.x + r, p.root.z + r});
+    const Floating& floats = kinds_[p.kind].floats;
+    floats_ = floats_ || floats.drift != 0;
+    const glm::vec2 r = std::max(p.radius, p.spread) + glm::vec2(floats.reach.x, floats.reach.z);
+    grid_.add({p.root.x - r.x, p.root.z - r.y}, {p.root.x + r.x, p.root.z + r.y});
 }
 
 void PlantField::build() { grid_.build(1.5f); }
@@ -287,6 +296,7 @@ void SolidMeshes::mixPlaced(std::uint64_t& h, const Placed& p) const {
     }
     mix(h, std::hash<std::string>{}(p.piece.surface));
     mix(h, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(p.piece.instance)) << 1) | (p.piece.water ? 1u : 0u));
+    mix(h, p.piece.floats.way);
 }
 
 void SolidMeshes::fingerprint(Fingerprints& out) const {
@@ -316,6 +326,7 @@ void PlantField::fingerprint(Fingerprints& out) const {
     for (const Kind& k : kinds_) {
         of.push_back(&out[k.node]);
         mix(*of.back(), std::hash<std::string>{}(k.surface));
+        mix(*of.back(), k.floats.way);
     }
     for (const Plant& p : plants_) {
         std::uint64_t& h = *of[p.kind];

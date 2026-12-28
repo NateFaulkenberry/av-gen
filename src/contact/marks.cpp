@@ -29,6 +29,7 @@ Mark markOf(const Answer& a) {
     Mark m;
     m.at = c.at;
     m.point = c.point;
+    m.drift = c.drift;
     m.normal = c.normal;
     m.direction = c.direction;
     m.shape = static_cast<MarkShape>(static_cast<int>(r.number("shape")));

@@ -1,6 +1,7 @@
 // What touched what (ADR-3231, ADR-3232): the log is the same however a second is reached, it says what a thing is
 // made of from the names a model came with, and nothing that reads it is known to what writes it.
 
+#include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 #include "contact/recorder.hpp"
 #include "contact/surface_name.hpp"
@@ -933,6 +934,246 @@ TEST_CASE("a performed body whose feet follow the ground stands on models too", 
     sought->seekTo(60);
     CHECK(std::abs(feetOf(*sought).first - left) < 1e-4f);
     CHECK(std::abs(feetOf(*sought).second - right) < 1e-4f);
+}
+
+namespace {
+
+const scene::CloudBob& isle() {
+    static const scene::CloudBob bob{.name = "isle", .amplitude = {0.3f, 1.0f, 0.2f}, .period = 7.0f};
+    return bob;
+}
+
+json isleClouds() {
+    const scene::CloudBob& b = isle();
+    return {{"bobs", {{{"name", b.name}, {"amplitude", {b.amplitude.x, b.amplitude.y, b.amplitude.z}}, {"period", b.period}, {"liftMax", 2.0}}}},
+            {"lobes", {{{"c", {0, 900, 0}}, {"r", 1}}}}};
+}
+
+// All of it on one piece of ground that floats, or on the same ground at rest.
+json afloat(json doc, bool floats) {
+    doc["clouds"] = isleClouds();
+    for (json& node : doc["nodes"]) {
+        if (floats && !node.contains("parent")) {
+            node["bob"] = "isle";
+        }
+    }
+    return doc;
+}
+
+struct Voyage {
+    app::Engine engine{app::EngineMode::Offline};
+    long long frame = 0;
+    // A box on, over and off a deck, both floating as told, the box keyed.
+    Voyage(const char* name, bool deckFloats, bool boxFloats, const json& keys) {
+        const auto box = [](const char* id, const char* tag, const json& at, const json& size, bool floats) {
+            json node{{"name", id}, {"kind", "procedural"}, {"tags", {tag}}, {"position", at},
+                      {"procedural", {{"source", {{"kind", "box"}, {"size", size}}}, {"distribution", {{"kind", "single"}}}}}};
+            if (floats) {
+                node["bob"] = "isle";
+            }
+            return node;
+        };
+        json scene{{"format", "avgen-scene"}, {"version", 1}, {"name", name}, {"clouds", isleClouds()}, {"nodes", json::array()}};
+        scene["nodes"].push_back(box("deck", "ground", {0, 9.9, 0}, {20, 0.2, 20}, deckFloats));
+        scene["nodes"].push_back(box("mover", "solid", keys.front().at("position"), {0.2, 0.2, 0.2}, boxFloats));
+        std::ofstream(scratch() / (std::string(name) + ".scene.json")) << scene.dump();
+        const json project{{"format", "avgen-project"}, {"version", 4}, {"app", {{"name", name}}},
+                           {"assets", {{"scene", {{"kind", "composition"}, {"path", std::string(name) + ".scene.json"}}}}},
+                           {"parameters", json::object()},
+                           {"sequence", {{"duration", 10}, {"actors", {{{"id", "m"}, {"node", "mover"}, {"keys", keys}}}}}}};
+        const fs::path file = scratch() / (std::string(name) + ".json");
+        std::ofstream(file) << project.dump();
+        engine.setLiveControl(false);
+        const auto loaded = engine.loadFile(file);
+        INFO((loaded ? std::string{} : loaded.error().message));
+        REQUIRE(loaded.has_value());
+        engine.composition()->setContactRecording(true);
+    }
+    void tick(bool landing = false) {
+        FrameTime t;
+        t.renderTime = static_cast<double>(frame) / 60.0;
+        t.deltaTime = frame == 0 || landing ? 0.0 : 1.0 / 60.0;
+        t.frameIndex = static_cast<std::uint64_t>(frame);
+        engine.update(t);
+        ++frame;
+    }
+    void playTo(long long last) {
+        while (frame <= last) {
+            tick();
+        }
+    }
+    void seekTo(long long target) {
+        engine.seekSeconds(static_cast<double>(target) / 60.0);
+        frame = target;
+        tick(true);
+    }
+    [[nodiscard]] const ContactLog& log() { return engine.composition()->contacts()->log(); }
+};
+
+json key(double time, float x, float y) { return {{"time", time}, {"position", {x, y, 0}}, {"interp", "linear"}}; }
+
+} // namespace
+
+TEST_CASE("a surface that floats is met where it is", "[contact][adr3260]") {
+    auto made = scene::makeSourceMesh({.kind = scene::PrimitiveKind::Box, .size = {2, 2, 2}});
+    REQUIRE(made.has_value());
+    const auto mesh = std::make_shared<const scene::MeshData>(std::move(*made));
+    contact::SolidMeshes solids;
+    const std::uint32_t id = solids.addMesh([mesh] { return mesh; }, {-1, -1, -1}, {1, 1, 1});
+    solids.addPiece(id, glm::mat4(1.0f), {"raft", "wood", -1, false, {.drift = 1, .reach = {3, 3, 3}, .way = 1}});
+    solids.addPiece(id, glm::translate(glm::mat4(1.0f), {0, -5, 0}), {"rock", "rock"});
+    solids.build();
+    const auto under = [&](glm::vec3 p) {
+        const contact::GroundHit hit = solids.below(p, 20.0f);
+        return hit.found ? solids.piece(hit.piece).node + "@" + std::to_string(std::lround(hit.point.y * 100.0f)) : std::string("nothing");
+    };
+    CHECK(under({0, 4, 0}) == "raft@100");
+    solids.floatTo({{0, 2, 0}});
+    CHECK(under({0, 4, 0}) == "raft@300");
+    CHECK(solids.along({0, 4, 0}, {0, 2.5f, 0}).found);
+    CHECK_FALSE(solids.clearOf({0, 3.05f, 0}, 0.1f));
+    CHECK(solids.clearOf({0, -1.05f, 0}, 0.1f)); // where its bottom is at rest
+    solids.floatTo({{3, 0, 0}});
+    CHECK(under({0, 4, 0}) == "rock@-400");
+    CHECK(under({3.5f, 4, 0}) == "raft@100");
+}
+
+TEST_CASE("what floats together touches as it does at rest", "[contact][seek][determinism][adr3260]") {
+    Stage rest(afloat(clearing(), false));
+    Stage play(afloat(clearing(), true));
+    Stage seek(afloat(clearing(), true));
+    rest.playThrough(600);
+    seek.playThrough(5);
+    for (const long long to : {200, 420, 600}) {
+        play.playThrough(to);
+        seek.seekTo(to);
+        INFO(to << ": " << firstDifference(play.log(), seek.log()));
+        CHECK(play.log() == seek.log());
+    }
+    INFO("at rest and afloat: " << firstDifference(rest.log(), play.log()));
+    REQUIRE(count(rest.log(), [](const Record& r) { return r.kind == Kind::Foot && r.state == State::Touched; }) > 20);
+    REQUIRE(count(rest.log(), [](const Record& r) { return r.with == With::Plant; }) > 5);
+    REQUIRE(rest.log().records().size() == play.log().records().size());
+    std::size_t differ = 0;
+    for (std::size_t i = 0; i < rest.log().records().size(); ++i) {
+        const Record& a = rest.log().records()[i];
+        const Record& b = play.log().records()[i];
+        const glm::vec3 where = b.point - scene::cloudBobOffset(isle(), b.begin);
+        const bool same = rest.log().idOf(a) == play.log().idOf(b) && rest.log().name(a.other) == play.log().name(b.other) && a.instance == b.instance &&
+                          a.state == b.state && std::abs(a.begin - b.begin) < 0.002 && glm::length(where - a.point) < 0.01f &&
+                          std::abs(a.speed - b.speed) < 0.02f;
+        if (!same && differ++ == 0) {
+            UNSCOPED_INFO("first at " << i << ": " << rest.log().idOf(a) << " at " << a.begin << " and " << b.begin << ", " << glm::length(where - a.point)
+                                      << " m apart, " << a.speed << " and " << b.speed << " m/s");
+        }
+    }
+    CHECK(differ == 0);
+}
+
+TEST_CASE("a thing keyed along a deck that floats has the same contacts played and after a jump", "[contact][seek][determinism][adr3260]") {
+    const json keys{key(0, -6, 10.1f), key(3, -2, 10.1f), key(4, -2, 11.1f), key(5, 0, 10.1f), key(9, 5, 10.1f)};
+    Voyage rest("resting", false, false, keys);
+    Voyage play("afloat", true, true, keys);
+    Voyage jump("jumped", true, true, keys);
+    rest.playTo(498);
+    play.playTo(498);
+    jump.tick();
+    jump.seekTo(498);
+    INFO("played and jumped: " << firstDifference(play.log(), jump.log()));
+    CHECK(play.log() == jump.log());
+    INFO("at rest and afloat: " << firstDifference(rest.log(), play.log()));
+    REQUIRE(rest.log().records().size() == 2);
+    REQUIRE(play.log().records().size() == 2);
+    for (std::size_t i = 0; i < 2; ++i) {
+        CHECK(std::abs(rest.log().records()[i].begin - play.log().records()[i].begin) < 0.002);
+        CHECK(play.log().records()[i].speed == Catch::Approx(rest.log().records()[i].speed).margin(0.02));
+    }
+}
+
+TEST_CASE("ground that floats up to a thing touches it", "[contact][seek][determinism][adr3260]") {
+    const json keys{key(0, 0, 10.6f), key(9, 0, 10.6f)}; // its bottom half a metre over the deck at rest
+    Voyage play("met", true, false, keys);
+    Voyage jump("met_jumped", true, false, keys);
+    play.playTo(40); // before the deck has gone through it
+    jump.tick();
+    jump.seekTo(40);
+    INFO(firstDifference(play.log(), jump.log()));
+    CHECK(play.log() == jump.log());
+    REQUIRE(play.log().records().size() == 1);
+    const Record& r = play.log().records()[0];
+    CHECK(r.begin == Catch::Approx(7.0 / 12.0).margin(0.02)); // half way up
+    CHECK(r.speed == Catch::Approx(0.777f).margin(0.03f));    // as fast as the deck comes up
+}
+
+TEST_CASE("a keyed lift carries what is on it, and an edited one is looked at again", "[contact][seek][determinism][adr3260]") {
+    const json keys{key(0, 0, 10.1f), key(9, 5, 10.1f)}; // along the deck, which rises away from it and comes back
+    const auto lifted = [](Voyage& v, float to) {
+        std::string path;
+        for (const params::IParameter* p : v.engine.params().ordered()) {
+            path = p->path().ends_with("bob/0/lift") ? p->path() : path;
+        }
+        REQUIRE_FALSE(path.empty());
+        params::Track track;
+        track.target = path;
+        track.keys = {{4.0, params::KeyValue{0.0f}}, {6.0, params::KeyValue{to}}};
+        if (params::Track* const had = v.engine.timeline().findTrack(path, -1)) {
+            had->keys = track.keys;
+        } else {
+            v.engine.timeline().addTrack(track);
+        }
+        REQUIRE(v.engine.timeline().bind(v.engine.params()).has_value());
+    };
+    Voyage play("lifted", true, true, keys);
+    Voyage jump("lifted_jumped", true, true, keys);
+    for (const float to : {2.0f, -2.0f}) {
+        INFO("to " << to);
+        lifted(play, to);
+        lifted(jump, to);
+        play.frame = 0;
+        play.engine.seekSeconds(0.0);
+        play.playTo(498);
+        jump.seekTo(498);
+        INFO(firstDifference(play.log(), jump.log()));
+        CHECK(play.log() == jump.log());
+        REQUIRE(play.log().path().size() > 2);
+        const contact::PathSample& last = play.log().path()[play.log().path().size() - 1];
+        CHECK(last.position.y == Catch::Approx(10.0f + to + scene::cloudBobOffset(isle(), last.at).y).margin(0.01f));
+        CHECK(std::abs(last.above) < 0.01f);
+    }
+}
+
+TEST_CASE("a mark goes with the ground it was made on", "[contact][seek][determinism][adr3260]") {
+    json doc = afloat(clearing(), true);
+    doc["contacts"] = json::parse(R"json({"rules": [{"name": "prints", "when": {"kind": "foot", "with": "ground"}, "do": [{"mark": {"depth": 0.05}}, {"glow": {"fade": 3}}]},
+                                                    {"name": "trail", "do": [{"mark": {"shape": "trail", "depth": 0.02}}]}]})json");
+    Stage play(doc);
+    Stage seek(doc);
+    std::size_t prints = 0;
+    float off = 0.0f;
+    const auto look = [&](Stage& stage) {
+        const float up = scene::cloudBobOffset(isle(), static_cast<double>(stage.frame - 1) / 60.0).y;
+        std::vector<glm::vec3> out;
+        for (const scene::ContactMark& m : stage.comp->scene().answers.marks) {
+            out.push_back(m.at);
+            off = std::max(off, std::abs(m.at.y - up));
+            ++prints;
+        }
+        for (const scene::ContactGlow& g : stage.comp->scene().answers.glows) {
+            out.push_back(g.at);
+            off = std::max(off, std::abs(g.at.y - up));
+        }
+        return out;
+    };
+    std::vector<glm::vec3> last;
+    while (play.frame <= 480) {
+        play.tick();
+        last = look(play);
+    }
+    CHECK(prints > 1000);
+    CHECK(off < 0.02f); // the clearing is level
+    seek.tick();
+    seek.seekTo(480);
+    CHECK(look(seek) == last);
 }
 
 TEST_CASE("names from other programs become surfaces and parts people would say", "[contact][adr3232]") {

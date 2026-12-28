@@ -29,6 +29,7 @@ struct Mark {
     float tread = 0.0f; // of worn ground: how long the prints in it are, metres
     std::uint32_t storey = 0; // 1: something was marked over or under this place before, as on a bridge and on the ground below
     double lasts = kOpen, dries = 60.0, dims = 60.0; // seconds
+    std::uint32_t drift = 0; // on what floats (`Floating::drift`): `point` is then where it is while that rests
     [[nodiscard]] bool operator==(const Mark&) const = default;
 };
 

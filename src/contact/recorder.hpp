@@ -32,6 +32,7 @@ struct Ground {
     std::string_view surface;
     std::int32_t instance = -1;
     bool water = false;
+    std::uint32_t drift = 0; // as `Floating::drift`
 };
 // The first surface straight down from `from`, no further than `reach`.
 using GroundFn = std::function<Ground(const glm::vec3& from, float reach)>;
@@ -89,6 +90,8 @@ public:
     // playhead draws the same second again and again.
     // `surface` answers for the things that plans name.
     void step(double now, std::span<const BodyStep> bodies, const GroundFn& ground, const SurfaceFn& surface = {});
+    // Where what floats is from now on (ADR-3260): before `step`, and before anything asks about the ground at another second.
+    void floatTo(const std::vector<glm::vec3>& drifts);
 
     // After `step`: how far the feet of `body` that are down were drawn from the ground, given where their joints were
     // drawn and which legs were straight. `out` is by record; each keeps the nearest its foot came.
@@ -145,9 +148,10 @@ public:
         std::vector<BodyMemory> bodies;
         std::vector<PlanMemory> plans;
         double last = -1.0;
+        std::vector<glm::vec3> drifts; // at `last`
         [[nodiscard]] std::size_t bytes() const;
     };
-    [[nodiscard]] Snapshot snapshot() const { return {log_, memory_, planned_, last_}; }
+    [[nodiscard]] Snapshot snapshot() const { return {log_, memory_, planned_, last_, driftsBefore_}; }
     void restore(const Snapshot& snapshot);
 
 private:
@@ -175,8 +179,12 @@ private:
     std::vector<std::shared_ptr<const Soles>> soles_; // copies of a model share them
     std::vector<const scene::Skeleton*> shape_; // the first body's of its kind: copies of a model share what is known of its clips
     std::vector<std::vector<std::string>> parts_;
+    // How far a piece of ground went in this step.
+    [[nodiscard]] glm::vec3 wentBy(std::uint32_t drift) const;
+
     PlantField plants_;
     SolidMeshes solids_;
+    std::vector<glm::vec3> drifts_, driftsBefore_; // of what floats: now, and at `last_`
     std::vector<std::uint64_t> bones_; // of each body: its skeleton may be gone when the next ones are given
     Fingerprints things_;
     Fingerprints plannedThings_;
