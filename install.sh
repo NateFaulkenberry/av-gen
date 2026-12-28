@@ -27,7 +27,8 @@ MIN_CLT=26
 TEAM_ID="QS3SZF6HDB" # the Developer ID team that signs the ready-built app
 MIN_CLAUDE="2.1.318" # src/app/claude_accounts.hpp, kMinimumVersion
 NEED_FREE_GB=25
-STEPS=10 # 12 when AV Gen is built here
+ADOBE_PAGE=https://www.adobe.com/products/substance3d/free-trial-download.html
+STEPS=11 # 13 when AV Gen is built here
 
 ST="$HOME/.avgen-install"
 DIR="${AVGEN_DIR:-$HOME/Developer/av-gen}"
@@ -429,7 +430,7 @@ way_step() {
     local d=no
     find_way
     [ $WAY = build ] && [ $REHEARSE = 0 ] && d=yes
-    if yes_no build_self "Do you want to build AV Gen from its code?" $d; then WAY=build STEPS=12; else WAY=app; fi
+    if yes_no build_self "Do you want to build AV Gen from its code?" $d; then WAY=build STEPS=13; else WAY=app; fi
     [ $REHEARSE = 1 ] || echo $WAY > "$ST/way"
     paths
 }
@@ -907,6 +908,23 @@ check_step() {
     if [ $PROBLEMS = 0 ]; then good "${B}AV Gen is ready.${R}"; else stop "$PROBLEMS thing(s) above must be fixed first. Then run: bash install.sh check"; fi
 }
 
+adobe_step() {
+    step "Adobe Substance 3D (optional, paid)"
+    say "Nothing is installed here, and AV Gen works fully without these. If you have them, Claude can use:"
+    say "• ${B}Substance 3D Designer${R}: repeating materials such as stone, wood or worn metal, and Adobe's"
+    say "  ready-made ones."
+    say "• ${B}Substance 3D Painter${R}: wear, dirt and paint that follow the shape of one particular model."
+    say "• ${B}Substance 3D Sampler${R}: turns your photo of a real surface into a material."
+    say "${B}Why you might want them:${R} richer, more realistic surfaces on close-up models. Without them Claude"
+    say "makes materials in Blender or in AV Gen itself."
+    say "They have their own Substance 3D plan: a normal Creative Cloud plan does not include them. Adobe"
+    say "offers a free trial that becomes a paid plan if you don't cancel. Read the terms on their page."
+    say "Install them in Applications, open each one once and sign in. AV Gen then finds them by itself."
+    gap
+    if yes_no adobe_page "Open Adobe's Substance 3D trial page in your browser?" no; then open_page "$ADOBE_PAGE"
+    else say "The page, for later: $ADOBE_PAGE"; fi
+}
+
 # ---- after ------------------------------------------------------------------------------------------------------------
 
 where() { case "$APP" in /Applications/*) echo "your Applications folder" ;; *) echo "$(dirname "$APP")" ;; esac; }
@@ -957,10 +975,11 @@ guide() {
     out ""
     out "  ${B}${C1}MIDI into AV Gen${R}"
     say "• ${B}Keyboard, pads or knobs:${R} plug it in and pick it in Show setup under MIDI input."
-    say "• ${B}Logic Pro:${R} in Audio MIDI Setup choose Window > Show MIDI Studio, double-click IAC Driver"
-    say "  and tick ${B}Device is online${R}. In Logic, add an External MIDI track that plays to the IAC Driver."
-    say "  For tempo, turn on MIDI Clock for the IAC Driver in Logic's project settings, under"
-    say "  Synchronization > MIDI."
+    say "• ${B}Logic Pro:${R} no Audio MIDI Setup needed; Logic has its own virtual output."
+    say "  Tempo: open your project in Logic, choose File > Project Settings > Synchronization > MIDI. In"
+    say "  an empty row under Destination pick ${B}Logic Pro Virtual Out${R}, tick ${B}Clock${R}, leave the delay at 0."
+    say "  Notes: add an External MIDI track and choose Logic Pro Virtual Out as its MIDI destination."
+    say "  In AV Gen: under MIDI input pick Logic Pro Virtual Out."
     say "• ${B}Any knob to any control:${R} View > MIDI, choose a destination, press Learn, move the knob, Assign."
     page
     out ""
@@ -1412,6 +1431,7 @@ main() {
     if [ $WAY = build ]; then build_step; else download_step; fi
     setup_step
     check_step
+    adobe_step
     finish
 }
 
