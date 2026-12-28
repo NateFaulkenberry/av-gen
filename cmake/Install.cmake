@@ -49,17 +49,20 @@ else()
 endif()
 
 # VERSION.json from the installed binary itself, so the file and the executable cannot disagree and the
-# install proves the binary starts. DESTDIR-aware, like the rules above.
+# install proves the binary starts. DESTDIR-aware, like the rules above. Read into a variable and written by CMake: in
+# "AV Gen.app" the file is inside the bundle of the program being run, where macOS drops what that program writes to it
+# (its stdout redirected there arrived as 0 bytes, with exit status 0).
 install(CODE "set(_avgen_bindir \"${AVGEN_INSTALL_BINDIR}\")\nset(_avgen_version_dir \"${_avgen_version_dir}\")")
 install(CODE [[
     set(_avgen_prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
     execute_process(COMMAND "${_avgen_prefix}/${_avgen_bindir}/avgen" --describe version
         WORKING_DIRECTORY /
-        OUTPUT_FILE "${_avgen_prefix}/${_avgen_version_dir}/VERSION.json"
+        OUTPUT_VARIABLE _avgen_version_json
         RESULT_VARIABLE _avgen_status)
     if(NOT _avgen_status EQUAL 0)
         message(FATAL_ERROR "avgen --describe version failed (${_avgen_status}); VERSION.json not written")
     endif()
+    file(WRITE "${_avgen_prefix}/${_avgen_version_dir}/VERSION.json" "${_avgen_version_json}")
 ]])
 
 # The Beat This! model, only when tools/models/fetch_beat_this.py has written it. It is third-party data (MIT, with the
