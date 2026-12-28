@@ -970,6 +970,74 @@ TEST_CASE("the reader's files are the ones the command-line installer fetches, a
     }
 }
 
+TEST_CASE("a close look shows every frame in turn, so a one-frame flash is in it, and a part of the picture shows a slow fade",
+          "[footage][tools][adr3371]") {
+    Rig rig("close");
+    // 6 s at 30: a white square for frame 47 only, and beside it a square that comes up from black over the whole clip.
+    {
+        assets::VideoSettings s;
+        s.width = 640;
+        s.height = 360;
+        s.fps = 30.0;
+        s.backend = "native";
+        auto w = assets::openVideoWriter(rig.project / "references" / "move.mp4", s);
+        REQUIRE(w.has_value());
+        for (int k = 0; k < 180; ++k) {
+            Canvas c(640, 360);
+            c.box(0, 0, 640, 360, {60, 60, 60});
+            const auto up = static_cast<std::uint8_t>(k * 255 / 179);
+            c.box(400, 90, 560, 270, {up, up, up});
+            if (k == 47) {
+                c.box(80, 90, 240, 270, {255, 255, 255});
+            }
+            REQUIRE((*w)->writeFrame(c.px).has_value());
+        }
+        REQUIRE((*w)->finish().has_value());
+    }
+    const auto red = [](const auto& image, std::uint32_t x, std::uint32_t y) {
+        return static_cast<int>(image.data[(std::size_t{y} * image.width + x) * 4]);
+    };
+
+    const json run = rig.call("footage.look", json{{"file", "references/move.mp4"}, {"from", 44.0 / 30.0}, {"consecutive", true}});
+    INFO(run.dump(2));
+    REQUIRE(run.at("state") == "succeeded");
+    CHECK(run.at("result").at("frames") == json({44, 45, 46, 47, 48, 49, 50, 51, 52}));
+    CHECK(run.at("result").at("summary").get<std::string>().find("frames 44 to 52") != std::string::npos);
+    const auto sheet = assets::loadImage(rig.project / run.at("result").at("relativePath").get<std::string>(), true);
+    REQUIRE(sheet.has_value());
+    CHECK(sheet->width == 3 * 646 + 6); // three to a row, each the video's own 640 wide
+    for (std::uint32_t k = 0; k < 9; ++k) {
+        INFO("frame " << 44 + k);
+        const int at = red(*sheet, 6 + (k % 3) * 646 + 160, 6 + (k / 3) * 388 + 180);
+        if (k == 3) {
+            CHECK(at > 220);
+        } else {
+            CHECK(at < 100);
+        }
+    }
+
+    const json spread = rig.call("footage.look", json{{"file", "references/move.mp4"}, {"count", 4},
+                                                      {"part", {{"x0", 0.5}, {"y0", 0.0}, {"x1", 1.0}, {"y1", 1.0}}}});
+    INFO(spread.dump(2));
+    REQUIRE(spread.at("state") == "succeeded");
+    const auto parts = assets::loadImage(rig.project / spread.at("result").at("relativePath").get<std::string>(), true);
+    REQUIRE(parts.has_value());
+    CHECK(parts->width == 4 * 486 + 6); // the part is taller than wide: 480 each, four to a row
+    std::vector<int> levels;
+    for (std::uint32_t k = 0; k < 4; ++k) {
+        levels.push_back(red(*parts, 6 + k * 486 + 240, 6 + 270)); // the fading square's middle, 1.5 times its size
+    }
+    INFO(levels[0] << " " << levels[1] << " " << levels[2] << " " << levels[3]);
+    for (int k = 1; k < 4; ++k) {
+        CHECK(levels[k] > levels[k - 1] + 30);
+    }
+
+    // At most 12 to a close look, and a part that is empty is refused.
+    CHECK(rig.call("footage.look", json{{"file", "references/move.mp4"}, {"consecutive", true}, {"count", 60}}).at("state") == "refused");
+    CHECK(rig.call("footage.look", json{{"file", "references/move.mp4"}, {"part", {{"x0", 0.6}, {"y0", 0.0}, {"x1", 0.4}, {"y1", 1.0}}}})
+              .at("state") == "refused");
+}
+
 TEST_CASE("the art agent may use the footage tools; times and durations are said plainly", "[footage][tools][ai]") {
     ai::ToolRegistry tools;
     api::registerAllTools(tools);
