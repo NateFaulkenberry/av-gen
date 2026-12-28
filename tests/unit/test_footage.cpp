@@ -467,7 +467,7 @@ TEST_CASE("footage is read upright whichever way the phone was held, at the time
 }
 
 namespace {
-// The decoder failing part way, as it did on a hosted CI runner (ADR-3372). Put back on the way out.
+// The decoder failing part way, as it did on a hosted CI runner (ADR-3381). Put back on the way out.
 struct FailingReaders {
     FailingReaders(std::size_t afterSamples, int times) { failReadersForTest(afterSamples, times); }
     ~FailingReaders() { failReadersForTest(0, 0); }
@@ -475,7 +475,7 @@ struct FailingReaders {
 } // namespace
 
 TEST_CASE("a video whose decoder fails part way is read on from there, every picture once and the right one",
-          "[footage][video][adr3372]") {
+          "[footage][video][adr3381]") {
     const fs::path dir = freshDir("decoder");
     const fs::path clock = film(dir / "clock.mp4", 6.0, [](double t) {
         Canvas c(360, 640);
@@ -508,7 +508,7 @@ TEST_CASE("a video whose decoder fails part way is read on from there, every pic
     fs::remove_all(dir);
 }
 
-TEST_CASE("a decoder that fails every time is given up on, and says where and why", "[footage][video][adr3372]") {
+TEST_CASE("a decoder that fails every time is given up on, and says where and why", "[footage][video][adr3381]") {
     const fs::path dir = freshDir("decoder-dead");
     const fs::path clip = film(dir / "clip.mp4", 2.0, [](double t) { return waving(t); });
     const FailingReaders failing(0, 1000);
@@ -710,7 +710,7 @@ TEST_CASE("footage.compare puts the take and the character side by side, each mo
     }
 }
 
-TEST_CASE("footage.compare and footage.split finish when the decoder fails once on the way", "[footage][tools][adr3372]") {
+TEST_CASE("footage.compare and footage.split finish when the decoder fails once on the way", "[footage][tools][adr3381]") {
     Rig rig("decoder-tools");
     film(rig.project / "references" / "take.mp4", 6.0, [](double t) { return waving(t); });
     fs::create_directories(rig.project / "art" / "preview");
