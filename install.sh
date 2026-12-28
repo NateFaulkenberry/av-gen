@@ -629,6 +629,11 @@ adobe_step() {
 
 # ---- 9: extras --------------------------------------------------------------------------------------------------------
 
+blackhole_waits() { # installed, but macOS has not loaded it yet
+    [ $REHEARSE = 0 ] && [ -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ] &&
+        ! system_profiler SPAudioDataType 2>/dev/null | /usr/bin/grep -q BlackHole
+}
+
 extras() {
     step "Optional extras"
     say "${B}BlackHole${R} (free) lets AV Gen hear what other apps on this Mac play: Logic, Spotify, a browser."
@@ -638,8 +643,9 @@ extras() {
     elif yes_no blackhole "Install BlackHole 2ch?" yes; then
         record blackhole
         by_hand blackhole "Install BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew install --cask blackhole-2ch"
-        [ $REHEARSE = 1 ] || [ -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ] || warn "BlackHole is not there yet. A restart may be needed."
+        [ $REHEARSE = 1 ] || [ -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ] || warn "BlackHole is not there yet. Run this again to retry."
     fi
+    if blackhole_waits; then warn "BlackHole works after you restart your Mac. Finish the installer first."; fi
     gap
     say "${B}ffmpeg${R} (free) adds more video formats. AV Gen already writes ProRes, H.264 and HEVC."
     if have ffmpeg; then good "ffmpeg"; elif yes_no ffmpeg "Install ffmpeg?" no; then brew_get formula ffmpeg "ffmpeg"; fi
@@ -792,6 +798,7 @@ check_step() {
     step "Checking the result"
     check_all
     gap
+    if blackhole_waits; then warn "Restart your Mac before you use BlackHole for sound."; fi
     if [ $PROBLEMS = 0 ]; then good "${B}AV Gen is ready.${R}"; else stop "$PROBLEMS thing(s) above must be fixed first. Then run: bash install.sh check"; fi
 }
 
