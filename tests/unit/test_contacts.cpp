@@ -939,7 +939,7 @@ const scene::CloudBob& isle() {
 
 json isleClouds() {
     const scene::CloudBob& b = isle();
-    return {{"bobs", {{{"name", b.name}, {"amplitude", {b.amplitude.x, b.amplitude.y, b.amplitude.z}}, {"period", b.period}}}},
+    return {{"bobs", {{{"name", b.name}, {"amplitude", {b.amplitude.x, b.amplitude.y, b.amplitude.z}}, {"period", b.period}, {"liftMax", 2.0}}}},
             {"lobes", {{{"c", {0, 900, 0}}, {"r", 1}}}}};
 }
 
@@ -1097,6 +1097,43 @@ TEST_CASE("ground that floats up to a thing touches it", "[contact][seek][determ
     const Record& r = play.log().records()[0];
     CHECK(r.begin == Catch::Approx(7.0 / 12.0).margin(0.02)); // half way up
     CHECK(r.speed == Catch::Approx(0.777f).margin(0.03f));    // as fast as the deck comes up
+}
+
+TEST_CASE("a keyed lift carries what is on it, and an edited one is looked at again", "[contact][seek][determinism][adr3260]") {
+    const json keys{key(0, 0, 10.1f), key(9, 5, 10.1f)}; // along the deck, which rises away from it and comes back
+    const auto lifted = [](Voyage& v, float to) {
+        std::string path;
+        for (const params::IParameter* p : v.engine.params().ordered()) {
+            path = p->path().ends_with("bob/0/lift") ? p->path() : path;
+        }
+        REQUIRE_FALSE(path.empty());
+        params::Track track;
+        track.target = path;
+        track.keys = {{4.0, params::KeyValue{0.0f}}, {6.0, params::KeyValue{to}}};
+        if (params::Track* const had = v.engine.timeline().findTrack(path, -1)) {
+            had->keys = track.keys;
+        } else {
+            v.engine.timeline().addTrack(track);
+        }
+        REQUIRE(v.engine.timeline().bind(v.engine.params()).has_value());
+    };
+    Voyage play("lifted", true, true, keys);
+    Voyage jump("lifted_jumped", true, true, keys);
+    for (const float to : {2.0f, -2.0f}) {
+        INFO("to " << to);
+        lifted(play, to);
+        lifted(jump, to);
+        play.frame = 0;
+        play.engine.seekSeconds(0.0);
+        play.playTo(498);
+        jump.seekTo(498);
+        INFO(firstDifference(play.log(), jump.log()));
+        CHECK(play.log() == jump.log());
+        REQUIRE(play.log().path().size() > 2);
+        const contact::PathSample& last = play.log().path()[play.log().path().size() - 1];
+        CHECK(last.position.y == Catch::Approx(10.0f + to + scene::cloudBobOffset(isle(), last.at).y).margin(0.01f));
+        CHECK(std::abs(last.above) < 0.01f);
+    }
 }
 
 TEST_CASE("a mark goes with the ground it was made on", "[contact][seek][determinism][adr3260]") {
