@@ -752,9 +752,12 @@ configure_and_build() {
     compiler_ok
     [ -z "$CXX_FIX" ] || fix="export CPLUS_INCLUDE_PATH='$CXX_FIX'; "
     [ "$(saved denoiser)" = yes ] && den=ON
+    if [ $REHEARSE = 0 ] && [ -x "$DIR/build/release/src/avgen" ] && [ -z "$(git -C "$DIR" status --porcelain --untracked-files=no)" ] &&
+        [ "$(cat "$ST/built" 2>/dev/null)" = "$(git -C "$DIR" rev-parse HEAD) $den" ]; then good "AV Gen is built"; return 0; fi
     job configure "Download the libraries and prepare the build" \
         "${fix}cd \"$DIR\" && cmake --preset release -DAVGEN_BUILD_TESTS=OFF -DAVGEN_PATHTRACE_DENOISE=$den" || return 1
     job build "Build AV Gen" "${fix}cd \"$DIR\" && nice cmake --build --preset release --target avgen -j $(jobs_wanted)" || return 1
+    [ $REHEARSE = 1 ] || echo "$(git -C "$DIR" rev-parse HEAD) $den" > "$ST/built"
 }
 
 build_step() {
