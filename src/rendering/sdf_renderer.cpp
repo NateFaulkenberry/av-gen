@@ -6,6 +6,7 @@
 #include "rendering/optics_pack.hpp"
 #include "rendering/toon_pack.hpp"
 
+#include "rendering/face_culling.hpp"
 #include "rendering/field_uniforms.hpp"
 #include "rendering/particle_renderer.hpp" // ADR-1142: density volumes
 #include "rendering/scene_renderer.hpp" // ObjectUniforms (the shared object slot layout)
@@ -1330,7 +1331,10 @@ void SdfRenderer::update(const scene::Scene& scene, const FrameTime& time, const
             }
             Impl::MeshState& state = im.meshes[key];
             state.lastUsed = im.frame;
-            const std::uint64_t hash = object.meshHash != 0 ? object.meshHash : object.structuralHash();
+            // ADR-3365: a mirrored object's triangles are wound the other way, so a change of sign uploads them again.
+            const bool mirrored = mirrors(obj.model);
+            const std::uint64_t hash =
+                (object.meshHash != 0 ? object.meshHash : object.structuralHash()) ^ (mirrored ? 0x3365336533653365ull : 0u);
             if (!state.vertices || state.meshHash != hash) {
                 const auto& device = im.context.device();
                 wgpu::BufferDescriptor vdesc{};
@@ -1344,7 +1348,12 @@ void SdfRenderer::update(const scene::Scene& scene, const FrameTime& time, const
                 idesc.size = object.mesh.indices.size() * sizeof(std::uint32_t);
                 idesc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
                 state.indices = device.CreateBuffer(&idesc);
-                gpu::writeBuffer(queue, state.indices, 0, object.mesh.indices.data(), idesc.size);
+                if (mirrored) {
+                    const std::vector<std::uint32_t> wound = mirroredWinding(object.mesh.indices);
+                    gpu::writeBuffer(queue, state.indices, 0, wound.data(), idesc.size);
+                } else {
+                    gpu::writeBuffer(queue, state.indices, 0, object.mesh.indices.data(), idesc.size);
+                }
                 state.indexCount = static_cast<std::uint32_t>(object.mesh.indices.size());
                 state.meshHash = hash;
                 ++stats_.meshUploads;
@@ -1376,7 +1385,8 @@ void SdfRenderer::update(const scene::Scene& scene, const FrameTime& time, const
 
 void SdfRenderer::drawMeshes(wgpu::RenderPassEncoder& pass, const scene::Scene& scene,
                              const std::function<wgpu::BindGroup(const scene::Material&)>& materialBindGroup,
-                             const wgpu::RenderPipeline* depthOnlyPipeline) {
+                             const wgpu::RenderPipeline* depthOnlyPipeline,
+                             const wgpu::RenderPipeline* depthCullPipeline) {
     Impl& im = *impl_;
     if (!im.initialised || im.meshItems.empty() || !im.meshCull || !im.meshNoCull) {
         return;
@@ -1386,8 +1396,11 @@ void SdfRenderer::drawMeshes(wgpu::RenderPassEncoder& pass, const scene::Scene& 
             continue;
         }
         const auto& material = scene.sdfs[item.objectIndex].material;
-        pass.SetPipeline(depthOnlyPipeline != nullptr ? *depthOnlyPipeline
-                                                      : (material.doubleSided ? im.meshNoCull : im.meshCull));
+        // ADR-3365: the prepass hands over both, a shadow view only the one that draws both faces.
+        const wgpu::RenderPipeline* depthPipeline =
+            depthCullPipeline != nullptr && !material.doubleSided ? depthCullPipeline : depthOnlyPipeline;
+        pass.SetPipeline(depthPipeline != nullptr ? *depthPipeline
+                                                  : (material.doubleSided ? im.meshNoCull : im.meshCull));
         pass.SetBindGroup(1, im.meshGroup, 1, &item.offset);
         pass.SetBindGroup(2, materialBindGroup(material));
         pass.SetVertexBuffer(0, item.mesh->vertices);

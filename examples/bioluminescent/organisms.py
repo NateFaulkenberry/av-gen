@@ -100,7 +100,7 @@ def tube(mesh, pts, radii, sides, v0=0.0, v1=1.0, u=0.0, cap=False, flatten=1.0)
         for b in range(sides):
             c = (b + 1) % sides
             p00, p01, p10, p11 = a * sides + b, a * sides + c, (a + 1) * sides + b, (a + 1) * sides + c
-            idx += [p00, p10, p01, p01, p10, p11]
+            idx += [p00, p01, p10, p01, p11, p10]  # counter-clockwise from outside
     P, N, UV = P.reshape(-1, 3), N.reshape(-1, 3), UV.reshape(-1, 2)
     if cap:  # a pointed tip vertex closing the end
         tip = len(P)
@@ -109,7 +109,7 @@ def tube(mesh, pts, radii, sides, v0=0.0, v1=1.0, u=0.0, cap=False, flatten=1.0)
         UV = np.vstack([UV, [u, v1]])
         base = (len(pts) - 1) * sides
         for b in range(sides):
-            idx += [base + b, tip, base + (b + 1) % sides]
+            idx += [base + b, base + (b + 1) % sides, tip]
     mesh.add(P, N, UV, idx)
 
 
@@ -184,7 +184,7 @@ def ribbon(mesh, pts, widths, side, v0, v1, u=0.0):
         idx = []
         for a in range(k - 1):
             q = [a, a + 1, k + a, k + a + 1]
-            idx += [q[0], q[2], q[1], q[1], q[2], q[3]] if s > 0 else [q[0], q[1], q[2], q[1], q[3], q[2]]
+            idx += [q[0], q[1], q[2], q[1], q[3], q[2]] if s > 0 else [q[0], q[2], q[1], q[1], q[2], q[3]]
         mesh.add(P, N, UV, idx)
 
 

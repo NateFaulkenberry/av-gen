@@ -115,9 +115,12 @@ public:
     [[nodiscard]] std::size_t compiledMaterialsPending() const;
     void waitForCompiledMaterials();
     void setCompiledMaterialsSuppressed(bool suppressed); // the `interpreted` arm
-    [[nodiscard]] const wgpu::RenderPipeline& depthPipeline() const { return depthOnly_; }
+    // `cullBack` (ADR-3365): without the back faces, for the prepass of a rig whose colour leaves them out.
+    [[nodiscard]] const wgpu::RenderPipeline& depthPipeline(bool cullBack) const { return cullBack ? depthCull_ : depthOnly_; }
     // ADR-1813: the prepass variant that also writes the surface normal for GTAO (RGBA16Float, fs_depth_normal).
-    [[nodiscard]] const wgpu::RenderPipeline& depthNormalPipeline() const { return depthNormal_; }
+    [[nodiscard]] const wgpu::RenderPipeline& depthNormalPipeline(bool cullBack) const {
+        return cullBack ? depthNormalCull_ : depthNormal_;
+    }
     [[nodiscard]] const wgpu::BindGroup& objectBindGroup() const { return objectGroup_; }
 
     [[nodiscard]] const SkinningStats& stats() const { return stats_; }
@@ -146,6 +149,8 @@ private:
     wgpu::PipelineLayout pipelineLayout_;
     wgpu::ShaderModule module_;
     wgpu::RenderPipeline depthNormal_; // ADR-1813
+    wgpu::RenderPipeline depthNormalCull_; // ADR-3365
+    wgpu::RenderPipeline depthCull_;
     wgpu::RenderPipeline opaqueCull_;
     wgpu::RenderPipeline opaqueNoCull_;
     wgpu::RenderPipeline blend_;
