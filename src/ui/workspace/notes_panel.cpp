@@ -72,18 +72,68 @@ bool NotesController::holds(const std::string& job) const {
     return writing || (stroke_ && stroke_->target.job == job) || (paneTool_.dragging() && gestureJob_ == job);
 }
 
-void NotesController::commitDraft() {
-    if (!field_ || field_->script || drawnAt_ < ImGui::GetFrameCount() - 1) {
+namespace {
+bool hasWords(const char* text) { return std::string_view(text).find_first_not_of(" \t\r\n") != std::string_view::npos; }
+} // namespace
+
+void NotesController::keep(InlineComposer& composer, Field& field) {
+    composer.setText(field.text.data());
+    if (composer.draft().kind == "time" && field.timeTo > composer.draft().time.value_or(0.0)) {
+        composer.draft().timeEnd = field.timeTo;
+    }
+    // Words typed over a note that has been sent since are a note of their own: the sent one keeps what was sent.
+    if (composer.editing() && model != nullptr) {
+        const Note* edited = model->notes().find(composer.editId());
+        if (edited != nullptr && edited->status == "sent" && edited->text != field.text.data() && hasWords(field.text.data())) {
+            NoteDraft draft = composer.draft();
+            draft.text = field.text.data();
+            (void)model->addNote(draft, std::chrono::system_clock::now());
+            return;
+        }
+    }
+    apply(composer.finish(ComposeEnd::Enter), field);
+}
+
+void NotesController::keepDrafts() {
+    if (model == nullptr) {
         return;
     }
-    if (std::string_view(field_->text.data()).find_first_not_of(" \t") != std::string_view::npos) {
-        finishField(ComposeEnd::Enter);
+    for (auto& [job, parked] : parked_) {
+        keep(parked.composer, parked.field);
     }
+    parked_.clear();
+    if (field_ && !field_->script) {
+        keep(composer_, *field_);
+        composer_ = InlineComposer{};
+        field_.reset();
+    }
+    // Words being changed in the list's own row.
+    if (!editing_.empty()) {
+        if (const Note* n = model->notes().find(editing_)) {
+            if (const auto text = editOutcome(n->text, editText_.data(), ComposeEnd::Blur)) {
+                model->record(model->notes().setText(editing_, *text));
+            }
+        }
+        editing_.clear();
+    }
+}
+
+std::size_t NotesController::draftsWithWords() const {
+    std::size_t out = 0;
+    for (const auto& [job, parked] : parked_) {
+        out += !parked.composer.editing() && hasWords(parked.field.text.data()) ? 1 : 0;
+    }
+    out += field_ && !field_->script && !composer_.editing() && hasWords(field_->text.data()) ? 1 : 0;
+    return out;
 }
 
 void NotesController::park() {
     composer_.setText(field_->text.data());
     const std::string job = composer_.draft().outputJob;
+    // One picture holds one note being written: an older one still put away becomes a note now.
+    if (const auto it = parked_.find(job); it != parked_.end()) {
+        keep(it->second.composer, it->second.field);
+    }
     parked_.insert_or_assign(job, Parked{std::move(composer_), std::move(*field_)});
     composer_ = InlineComposer{};
     field_.reset();
@@ -313,7 +363,6 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
     if (!field_ || model == nullptr || field_->surface != surface || field_->script) {
         return false;
     }
-    drawnAt_ = ImGui::GetFrameCount();
     Field& f = *field_;
     const bool opened = f.focus; // the frame it opened: the click that opened it is not a click away
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -393,7 +442,6 @@ void NotesController::drawListField() {
     if (!field_ || field_->surface != Surface::List || field_->script) {
         return;
     }
-    drawnAt_ = ImGui::GetFrameCount();
     typingAt_ = ImGui::GetFrameCount();
     Field& f = *field_;
     const bool opened = f.focus;

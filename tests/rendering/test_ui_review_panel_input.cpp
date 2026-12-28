@@ -13,9 +13,13 @@
 // In this binary because it needs the interface fonts (avgen_platform). A headless ImGui context, no window, no GPU:
 // the image cache writes to a sink that only hands back a texture id.
 
+#include "ai/agent_task.hpp"
+#include "ai/control_plane.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "app/job_system.hpp"
 #include "app/workspace_journal.hpp"
+#include "integration/fake_claude_rig.hpp"
 #include "assets/image.hpp"
 #include "support/clip_fixture.hpp"
 #include "ui/kit/fonts.hpp"
@@ -24,6 +28,7 @@
 #include "ui/theme.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
+#include "ui/workspace/create_workspace.hpp"
 #include "ui/workspace/drawing_export.hpp"
 #include "ui/workspace/notes_panel.hpp"
 #include "ui/workspace/notes_viewer_logic.hpp"
@@ -35,6 +40,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <thread>
@@ -1342,6 +1348,18 @@ namespace {
 
 // Create's viewer and rail over a project folder, the groups made as Create makes them: the outputs as `output.list`
 // answers them, and the project's own `references/web` folder read from disk. Results arrive the way they do there.
+struct Assistant {
+    app::Engine engine{app::EngineMode::Offline};
+    app::JobSystem jobs{2};
+    fake::Rig rig;
+    ai::ControlPlane plane{engine, &jobs};
+    Assistant() {
+        rig.apply(plane, "acc-notes");
+        rig.script(std::vector<fake::Turn>{fake::Turn{"Done.", {}, {}, nlohmann::json{{"delayMs", 10}}}});
+    }
+    ~Assistant() { plane.shutdown(); }
+};
+
 struct ArrivalRig {
     Harness h;
     std::filesystem::path dir = scratch("arrival");
@@ -1352,9 +1370,11 @@ struct ArrivalRig {
     std::vector<ResultGroup> groups;
     std::map<std::string, ImVec2> cards; // where each card is, by job
     studio::StudioStore store;
-    CreateModel model{"s-arrival"};
-    NotesController notes;
-    ResultViewer viewer;
+    std::unique_ptr<Assistant> assistant;
+    CreateWorkspace workspace{"s-arrival"}; // the real one: its wiring of viewer, notes and model, and its Send
+    CreateModel& model = workspace.model();
+    NotesController& notes = workspace.notes();
+    ResultViewer& viewer = workspace.viewer();
 
     void picture(const std::filesystem::path& file) {
         std::filesystem::create_directories(file.parent_path());
@@ -1403,16 +1423,16 @@ struct ArrivalRig {
         addOutput("job-first", "it1", 10.0);
         addOutput("job-second", "it1", 20.0);
         regroup();
-        model.store = &store;
+        workspace.store = &store;
         store.applyInfo(openProject(dir));
-        model.update(now);
-        notes.model = &model;
+        workspace.update();
         viewer.images = &cache;
-        viewer.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes.drawViewerPane(dl, pane); };
-        viewer.holds = [this](const std::string& job) { return notes.holds(job); };
         h.body = [this] {
             cache.pump();
-            notes.update();
+            if (assistant) {
+                assistant->plane.pump();
+            }
+            workspace.update();
             viewer.drawControls(groups);
             viewer.draw(groups, ImVec2(0.0f, 480.0f));
             notes.drawViewerField(viewer);
@@ -1440,8 +1460,35 @@ struct ArrivalRig {
         REQUIRE(viewer.state().a == "job-first");
         REQUIRE(viewer.panes().front().ready);
     }
-    ~ArrivalRig() { std::filesystem::remove_all(dir); }
+    ~ArrivalRig() {
+        assistant.reset();
+        std::filesystem::remove_all(dir);
+    }
 
+    void withAssistant() {
+        assistant = std::make_unique<Assistant>();
+        workspace.plane = &assistant->plane;
+        h.frames(2);
+    }
+    // Send, as the button does it, and everything the assistant was then given.
+    std::string send(const std::string& message) {
+        workspace.setDraft(message);
+        workspace.send();
+        for (int i = 0; i < 3000 && assistant->rig.userMessages().empty(); ++i) {
+            h.frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        std::string all;
+        for (const std::string& text : assistant->rig.userMessages()) {
+            all += text + "\n";
+        }
+        return all;
+    }
+    void showJob(const std::string& job) {
+        h.click(cards.at(job));
+        h.frames(4);
+        REQUIRE(viewer.state().a == job);
+    }
     ViewRect picture_() const { return viewer.panes().front().image; }
     void box(float u0, float v0, float u1, float v1) {
         h.move(at(picture_(), u0, v0));
@@ -1505,9 +1552,8 @@ TEST_CASE("Results arriving: a note being written stays on its picture", "[ui][n
         r.h.click(r.cards.at("job-first"));
         r.h.frames(4);
         REQUIRE(r.notes.composing());
-        r.h.click(ImVec2(0.0f, 0.0f));
-        r.notes.commitDraft(); // as sending a message does
-        CHECK(r.words() == std::vector<std::string>{"job-first: move the tree"});
+        r.h.key(ImGuiKey_Escape);
+        CHECK(r.words().empty());
     }
 }
 
@@ -1578,4 +1624,112 @@ TEST_CASE("Results arriving: a playing clip keeps playing", "[ui][notes][arrival
     r.groups.insert(r.groups.begin(), newer);
     r.h.frames(3);
     CHECK(r.viewer.state().a == "job-clip");
+}
+
+namespace {
+bool says(const std::string& all, const char* words) { return all.find(words) != std::string::npos; }
+} // namespace
+
+TEST_CASE("Sending a message takes every note still being written", "[ui][notes][send][real-input]") {
+    ArrivalRig r;
+    r.withAssistant();
+    r.box(0.2f, 0.2f, 0.6f, 0.6f);
+    r.h.type("alpha words");
+    r.showJob("job-second");
+
+    SECTION("one put away on another picture, with no words in the message box") {
+        const std::string sent = r.send("");
+        CHECK(says(sent, "alpha words"));
+        CHECK(r.model.notes().openCount() == 0);
+    }
+    SECTION("that one and the one on screen, each on its own picture; an empty box is not sent") {
+        r.box(0.3f, 0.3f, 0.7f, 0.7f);
+        REQUIRE(r.notes.composing());
+        r.h.type("beta words");
+        r.showJob("job-first"); // puts the second away
+        r.showJob("job-second");
+        const std::string sent = r.send("do both");
+        CHECK(says(sent, "do both"));
+        CHECK(says(sent, "alpha words"));
+        CHECK(says(sent, "beta words"));
+        std::map<std::string, std::string> on;
+        for (const Note& n : r.model.notes().all()) {
+            on[n.text] = n.outputJob;
+        }
+        CHECK(on == std::map<std::string, std::string>{{"alpha words", "job-first"}, {"beta words", "job-second"}});
+    }
+    SECTION("its picture is no longer listed") {
+        for (auto it = r.outputs.begin(); it != r.outputs.end(); ++it) {
+            if ((*it)["job"] == "job-first") {
+                r.outputs.erase(it);
+                break;
+            }
+        }
+        r.regroup();
+        r.h.frames(4);
+        CHECK(says(r.send("go"), "alpha words"));
+    }
+    SECTION("a second note begun on the picture while the first is still away") {
+        r.box(0.3f, 0.3f, 0.7f, 0.7f);
+        r.h.type("beta words");
+        setMode(r.viewer.state(), ViewMode::SideBySide);
+        pickB(r.viewer.state(), "job-first");
+        setMode(r.viewer.state(), ViewMode::SideBySide);
+        r.h.frames(4);
+        REQUIRE(r.viewer.panes().size() == 2);
+        // Leave the words' box first: while it is typed in, Space is a space, not a mark.
+        r.h.click(ImVec2(1270.0f, 790.0f));
+        r.h.frames(2);
+        const ViewRect other = r.viewer.panes()[1].image;
+        r.h.move(at(other, 0.2f, 0.2f));
+        r.h.spaceDown();
+        r.h.press();
+        r.h.move(at(other, 0.5f, 0.5f));
+        r.h.release();
+        r.h.spaceUp();
+        r.h.frames(3);
+        REQUIRE(r.words() == std::vector<std::string>{"job-second: beta words"}); // the new mark kept it first
+        r.h.type("gamma words");
+        setMode(r.viewer.state(), ViewMode::Single);
+        r.h.frames(4);
+        const std::string sent = r.send("all three");
+        CHECK(says(sent, "alpha words"));
+        CHECK(says(sent, "beta words"));
+        CHECK(says(sent, "gamma words"));
+    }
+}
+
+TEST_CASE("A note being written is saved when the project changes or Studio closes",
+          "[ui][notes][send][real-input]") {
+    ArrivalRig r;
+    r.box(0.2f, 0.2f, 0.6f, 0.6f);
+    r.h.type("alpha words");
+    r.showJob("job-second");
+    r.box(0.3f, 0.3f, 0.7f, 0.7f);
+    r.h.type("beta words");
+    const std::vector<std::string> both{"job-first: alpha words", "job-second: beta words"};
+
+    SECTION("another project, and back") {
+        const auto elsewhere = scratch("elsewhere");
+        r.store.applyInfo(openProject(elsewhere));
+        r.h.frames(3);
+        CHECK(r.words().empty()); // nothing crossed into the other project
+        r.store.applyInfo(openProject(r.dir));
+        r.h.frames(3);
+        std::vector<std::string> back = r.words();
+        std::sort(back.begin(), back.end());
+        CHECK(back == both);
+        std::filesystem::remove_all(elsewhere);
+    }
+    SECTION("closing") {
+        r.workspace.keepDrafts();
+        const auto journal = app::readJournal(app::journalPath(r.dir));
+        REQUIRE(journal.has_value());
+        std::vector<std::string> saved;
+        for (const auto& n : journal->notes) {
+            saved.push_back(n.outputJob + ": " + n.text);
+        }
+        std::sort(saved.begin(), saved.end());
+        CHECK(saved == both);
+    }
 }

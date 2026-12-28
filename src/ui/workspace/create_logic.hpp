@@ -399,6 +399,7 @@ public:
         std::function<BriefingFacts()> facts; // for the open notes' briefing; asked only when notes go
         std::function<bool()> typingNote;     // a note's words are being typed: what is held waits for them
         std::function<void()> notesSent;      // notes went with a message
+        std::function<void()> leaving;        // another project is about to be adopted; the journal is still the old one's
     };
     Host host;
 

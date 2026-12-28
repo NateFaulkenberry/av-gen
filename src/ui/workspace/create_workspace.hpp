@@ -133,6 +133,8 @@ public:
 
     // Actions (the commands and the banner run these).
     void send();
+    // Studio is closing: a note still being written is saved on its picture.
+    void keepDrafts() { notes_.keepDrafts(); }
     void stop();
     void undoIteration();
     void toggleDetails() { detailsOpen_ = !detailsOpen_; }
@@ -208,7 +210,9 @@ public:
 
 private:
     [[nodiscard]] ComposerFacts composerFacts() const {
-        return model_.composerFacts(!draft_.empty() || !attached_.empty());
+        ComposerFacts f = model_.composerFacts(!draft_.empty() || !attached_.empty());
+        f.openNotes += notes_.draftsWithWords();
+        return f;
     }
     [[nodiscard]] std::string sendBody() const; // the draft with the attached files named
     // ADR-3271: before Send, the open drawings' marked pictures are written and named in the briefing; false when a

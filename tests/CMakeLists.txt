@@ -483,6 +483,12 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
     if(TARGET avgen_glass_fixture)
         add_dependencies(avgen_render_tests avgen_glass_fixture)
     endif()
+    # The interface's send path is tested against the stand-in assistant, as the unit tests' bridge is.
+    if(TARGET avgen_fake_claude)
+        add_dependencies(avgen_render_tests avgen_fake_claude avgen_attach_helper)
+        target_compile_definitions(avgen_render_tests PRIVATE AVGEN_FAKE_CLAUDE="$<TARGET_FILE:avgen_fake_claude>"
+                                                              AVGEN_ATTACH_HELPER="$<TARGET_FILE:avgen_attach_helper>")
+    endif()
     # Output windows need the platform layer (SDL); the window smoke test enumerates displays.
     target_link_libraries(avgen_render_tests PRIVATE avgen_gpu avgen_platform Catch2::Catch2WithMain)
     # The Quality Lab's metric engine, so the render -> capture -> analyse path can be checked

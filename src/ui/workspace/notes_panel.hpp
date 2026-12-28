@@ -124,8 +124,11 @@ public:
     [[nodiscard]] bool typing() const;
     // A note is being written, or a box or a stroke drawn, on result `job`'s picture.
     [[nodiscard]] bool holds(const std::string& job) const;
-    // A message is being sent: the note field on screen, if it has words, becomes a note first and goes with it.
-    void commitDraft();
+    // A message is being sent, the project is being left or Studio is closing: every note still being written that has
+    // words becomes a note on its picture, the ones put away included; an empty mark is dropped.
+    void keepDrafts();
+    // How many new notes `keepDrafts` would add (Send counts them as notes to send).
+    [[nodiscard]] std::size_t draftsWithWords() const;
     // A node answer is still out for the field or for a note already added.
     [[nodiscard]] bool snapPending() const;
 
@@ -204,6 +207,7 @@ private:
     };
     std::map<std::string, Parked> parked_; // by the result's job
     void park();
+    void keep(InlineComposer& composer, Field& field);
     void unpark(const ResultViewer& viewer);
     // A node answer for a note already added (the field closed before the answer came).
     struct LateSnap {
@@ -245,7 +249,6 @@ private:
     std::vector<Note> sceneMarks_; // this frame's scene notes, placed on the picture
     std::optional<Field> field_;
     std::string gestureJob_; // the result a box is being dragged on; "" for none
-    int drawnAt_ = -2;       // the ImGui frame the open field was last drawn in
     std::vector<LateSnap> lateSnaps_;
     std::string viewportPickFor_; // the added note the viewport's pick answers for; "" for none
     bool pickAsked_ = false;      // a viewport pick is out

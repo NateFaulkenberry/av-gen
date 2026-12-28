@@ -1543,6 +1543,9 @@ Application::~Application() {
     edit_.reset();    // it holds the inspect workspace and calls through the operator's client
     draft_.reset();   // 114 D2: it calls through the operator's client
     inspect_.reset(); // ADR-2365: it calls through the operator's client
+    if (create_ != nullptr) {
+        create_->keepDrafts(); // a note half written is there on return
+    }
     create_.reset();
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
     viewerImageCache_.reset();
