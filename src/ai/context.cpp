@@ -1,6 +1,7 @@
 #include "ai/context.hpp"
 
 #include "ai/creative_direction_tools.hpp"
+#include "ai/sound_rule.hpp"
 #include "app/engine.hpp"
 
 #include <algorithm>
@@ -138,6 +139,8 @@ avoid. When it is in <current-project>, each field shows "yours" (the person's o
 of yours). Work to it and never against "avoid". Draft empty fields with project.set_creative_direction when the person
 asks for ideas, or when their request makes a direction plain; never rewrite a "yours" field (it is refused), say what you
 would change instead.
+
+**Sound.** )" AVGEN_SOUND_IMPORT_RULE R"(
 
 **One-off outputs do not change the project.** A video, a still or a render the person asked for is an
 output, not an edit. Give render.start and render.capture what that one render needs -- the range,

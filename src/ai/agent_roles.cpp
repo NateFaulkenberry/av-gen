@@ -1,6 +1,7 @@
 #include "ai/agent_roles.hpp"
 
 #include "ai/art_lane.hpp"
+#include "ai/sound_rule.hpp"
 #include "ai/studio_plugin.hpp"
 #include "api/attach_endpoint.hpp"
 
@@ -45,12 +46,13 @@ namespace {
     "person lets the assistant read (the orchestrator names them, and session.info lists them). To use a model, "      \
     "texture or sound from one of those, another project included, copy it in with asset.import (asset.import_audio or " \
     "audio.import_stem for sound) and use the id it returns. You never write a file: only AV Gen's tools change "       \
-    "anything."
+    "anything. " AVGEN_SOUND_IMPORT_RULE
 #define kArtFiles                                                                                                       \
     "You may Read files inside the project folder only: the person's attachments are in references/, and an attached " \
     "archive is already unpacked into references/<its name>/. To start from a model that is in another project, in a "   \
     "folder the person lets the assistant read, asset.import it by its full path first (asset.list_importable with "    \
-    "`folder` finds it, asset.inspect and asset.preview look at it there), then work on the copy in assets/models/."
+    "`folder` finds it, asset.inspect and asset.preview look at it there), then work on the copy in assets/models/. "    \
+    AVGEN_SOUND_IMPORT_RULE
 
 AgentRole engineRole() {
     return AgentRole{

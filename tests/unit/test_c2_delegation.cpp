@@ -10,6 +10,7 @@
 #include "ai/claude_stream.hpp"
 #include "ai/context.hpp"
 #include "ai/delegation.hpp"
+#include "ai/engine_tools.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 
@@ -276,6 +277,30 @@ TEST_CASE("The launch: --agents and the agents' own servers only with delegation
     const std::string mcp = ai::claudeMcpConfig(c, "/run/s", "tkt");
     CHECK(mcp.find("avgen-art") == std::string::npos);
     CHECK(mcp.find("avgen-engine") == std::string::npos);
+}
+
+TEST_CASE("No Claude role brings in a song to test with", "[ai][delegation]") {
+    const auto says = [](const std::string& text) {
+        INFO(text);
+        CHECK(text.find("Never bring a song, stem or sound into a project to test with") != std::string::npos);
+        CHECK(text.find("only when the person asked for that sound in this project") != std::string::npos);
+        CHECK(text.find("nothing to test them against") != std::string::npos);
+    };
+    says(ai::claudeRoleText()); // the orchestrator
+    for (const bool blender : {false, true}) {
+        for (const ai::AgentRole& r : ai::agentRoles(ai::ArtApps::blenderOnly(blender), ai::AgentPlan{}, false)) {
+            says(r.prompt);
+        }
+    }
+    ai::ToolRegistry tools;
+    ai::registerEngineTools(tools);
+    for (const char* name : {"asset.import_audio", "audio.import_stem"}) {
+        INFO(name);
+        const ai::Tool* tool = tools.find(name);
+        REQUIRE(tool != nullptr);
+        CHECK(tool->definition.description.find("only when the person asked for this sound") != std::string::npos);
+        CHECK(tool->definition.description.find("never to test") != std::string::npos);
+    }
 }
 
 TEST_CASE("Every Claude role may research on the web, and is told how (ADR-2880)", "[ai][delegation][adr2880]") {
