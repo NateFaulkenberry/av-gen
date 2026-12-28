@@ -7,6 +7,7 @@
 #include "ui/studio/project_assets.hpp"
 #include "ui/workspace/result_card.hpp"
 
+#include "ai/agent_roles.hpp"
 #include "ai/control_plane.hpp"
 #include "app/edit_system.hpp"
 #include "core/log.hpp"
@@ -101,6 +102,9 @@ ImU32 agentColour(std::string_view role) {
     }
     if (role == "engine") {
         return p.processing;
+    }
+    if (role == ai::kReviewerRole) {
+        return p.success; // ADR-3371
     }
     return p.agent;
 }
@@ -1822,7 +1826,7 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
             {
                 kit::StrongScope strong;
                 ImGui::PushStyleColor(ImGuiCol_Text, accent);
-                ImGui::TextUnformatted(fmt::format("{} agent", agentLabel(d.agent)).c_str());
+                ImGui::TextUnformatted(agentAuthor(d.agent).c_str());
                 ImGui::PopStyleColor();
             }
             selectableText(row.key + "/c", d.closing, textW, p.text);

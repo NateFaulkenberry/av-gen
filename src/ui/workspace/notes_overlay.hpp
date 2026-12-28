@@ -52,6 +52,12 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
 // 0.12 fill), a pin as its point. Clipped to the picture; `visible` (when w > 0) clips further to the pane's visible part.
 void drawDraftMark(ImDrawList* list, const CanvasRect& image, const NoteDraft& draft, const ViewRect& visible = {});
 
+// The note gesture's modifier is down: Cmd alone (ADR-3373). ImGui calls it Ctrl (it swaps the two on macOS); Shift or
+// Option with it is some other gesture's.
+[[nodiscard]] inline bool noteModifierHeld(const ImGuiIO& io) {
+    return io.KeyCtrl && !io.KeySuper && !io.KeyShift && !io.KeyAlt;
+}
+
 class NoteTool {
 public:
     bool active = false;

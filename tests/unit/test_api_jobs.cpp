@@ -347,7 +347,8 @@ struct Rig {
     std::unique_ptr<api::Session> session;
 
     explicit Rig(const std::string& name, bool gpu = true,
-                 const std::function<void(api::EngineHostOptions&)>& configure = {}) {
+                 const std::function<void(api::EngineHostOptions&)>& configure = {},
+                 api::ClientKind kind = api::ClientKind::Test) {
         root = freshDir(name);
         lockDir = root / "lock" / "avgen-gpu.lock";
         fs::create_directories(lockDir.parent_path());
@@ -363,7 +364,7 @@ struct Rig {
         host = std::make_unique<api::EngineHost>(std::move(o));
         host->bindHostThread();
         api::SessionOptions so;
-        so.client = api::ClientInfo{api::ClientKind::Test, "jobs", "1"};
+        so.client = api::ClientInfo{kind, "jobs", "1"};
         so.permissions.readRoots = {root};
         so.permissions.writeRoots = {root};
         auto s = api::Session::create(std::move(so), *host);
@@ -1892,6 +1893,56 @@ TEST_CASE("output.list reads the manifests on the caller's thread, and a show's 
     CHECK(list().result.result.at("outputs")[0].at("current") == false);
     // One caller on the host thread itself (a one-shot client) gets the same answer.
     CHECK(rig.call("output.list", json{{"limit", 1000}}).result.at("outputs").size() == 301);
+}
+
+TEST_CASE("a reviewer's capture is a new picture in its own folder, and never joins the person's results",
+          "[api][jobs][reviewer][adr3371][security]") {
+    Rig rig("reviewer_capture", true, {}, api::ClientKind::StudioAgent);
+    const fs::path project = rig.root / "proj";
+    fs::create_directories(project / "assets");
+    std::ofstream(project / "assets" / "rock.png") << "the rock's texture";
+    const auto capture = [&](const char* role, const std::string& path) {
+        api::CallOptions o;
+        o.actor = api::Actor{role, ""};
+        const api::CallResult r = rig.session->call("render.capture", json{{"time", 0.0}, {"path", path}}, o);
+        if (r.success) {
+            REQUIRE(rig.wait(*r.job).at("state") == "succeeded");
+        }
+        return r;
+    };
+    // Its own folder, a new name.
+    REQUIRE(capture("reviewer", "renders/visual-review/one.png").success);
+    REQUIRE(fs::exists(project / "renders" / "visual-review" / "one.png"));
+    const auto refused = [&](const std::string& path, const char* recovery = "renders/visual-review/") {
+        const api::CallResult r = capture("reviewer", path);
+        INFO(path);
+        CHECK_FALSE(r.success);
+        REQUIRE(r.error);
+        CHECK(r.error->code == ai::ToolErrorCode::PermissionDenied);
+        CHECK(r.error->recovery.find(recovery) != std::string::npos);
+    };
+    refused("renders/visual-review/one.png"); // already there
+    refused("assets/rock.png");
+    refused("renders/new.png");
+    refused("renders/visual-review/../new.png");
+    refused("renders/visual-review-2/new.png");
+    refused("renders/visual-review/new.exr");
+    fs::create_directory_symlink(project / "assets", project / "renders" / "visual-review" / "link");
+    refused("renders/visual-review/link/rock.png", "replace the link"); // refused for everyone, before the reviewer's rule
+    refused("renders/visual-review/link/new.png", "replace the link");
+    std::string kept;
+    std::getline(std::ifstream(project / "assets" / "rock.png") >> std::ws, kept);
+    CHECK(kept == "the rock's texture");
+    // Another agent's capture goes where it always could.
+    REQUIRE(capture("art", "renders/art.png").success);
+    REQUIRE(capture("avgen", "renders/shown.png").success);
+    // The results: what the others made, not what the reviewer looked at -- unless its folder is named.
+    const json listed = rig.call("output.list").result.at("outputs");
+    REQUIRE(listed.size() == 2);
+    for (const json& o : listed) {
+        CHECK(o.at("manifest").get<std::string>().find("visual-review") == std::string::npos);
+    }
+    CHECK(rig.call("output.list", json{{"under", "renders/visual-review"}}).result.at("outputs").size() == 1);
 }
 
 TEST_CASE("a render says what it rendered: revisions, document hashes, the transaction and its fate",

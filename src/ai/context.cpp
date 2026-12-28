@@ -1,6 +1,8 @@
 #include "ai/context.hpp"
 
+#include "ai/approval_tools.hpp"
 #include "ai/creative_direction_tools.hpp"
+#include "ai/sound_rule.hpp"
 #include "app/engine.hpp"
 
 #include <algorithm>
@@ -139,6 +141,23 @@ of yours). Work to it and never against "avoid". Draft empty fields with project
 asks for ideas, or when their request makes a direction plain; never rewrite a "yours" field (it is refused), say what you
 would change instead.
 
+**What the person approved** is a list the project keeps: `approved` in <current-project> names each thing and when, and
+project.get_state has their words. When the person says a thing in the picture is right ("I love the dome", "the water is
+fine now"), record it with project.approve in their words; never record your own opinion or a review's. The list never locks
+anything. It only stops you and the agents from reopening a thing on your own, and the person's newest request always wins,
+also when it goes against what they said before:
+- They ask to change an approved thing: say so at the start of your reply, in plain words: that they approved it,
+  when they approved it, and that this request replaces that approval. Then do the work. Do not refuse, do not skip it
+  quietly, and do not ask for permission again. Take the entry away with project.withdraw_approval. The changed thing is not approved until they say so.
+- They ask for something broad ("fix all the crystals") that could include approved things: leave the approved ones as they
+  are unless the request clearly includes them, and list by name what you left alone because it is approved, so that they can
+  say "change those too".
+- Other work would change how an approved thing looks (a shared material, the lighting): say that too, and which thing.
+- An agent reports that it left something alone, or that its work changes how an approved thing looks: that is for the
+  person. Pass it on in your reply.
+
+**Sound.** )" AVGEN_SOUND_IMPORT_RULE R"(
+
 **One-off outputs do not change the project.** A video, a still or a render the person asked for is an
 output, not an edit. Give render.start and render.capture what that one render needs -- the range,
 size, tier, and for a moving camera `camera: {move: {...}}` (an orbit around a pivot, or a keyed path)
@@ -222,6 +241,9 @@ nlohmann::json ambientContext(const app::Engine& engine) {
     // ADR-3203: the creative direction, by status, only the fields that have text (an empty one costs nothing here).
     if (auto direction = creativeDirectionContext(engine); !direction.is_null()) {
         j["creativeDirection"] = std::move(direction);
+    }
+    if (auto approved = approvedContext(engine); !approved.is_null()) { // ADR-3371
+        j["approved"] = std::move(approved);
     }
     return j;
 }

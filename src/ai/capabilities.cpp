@@ -144,6 +144,7 @@ const std::vector<DomainCapability> kDomains = {
     {"motion", "Motions", "Adding a motion to the project for its characters.", false,
      "Only in Studio: it writes to the project's own files."},
     {"footage", "Filmed takes", "Looking through a video of a person acting and reading their movement from it for a character.", true, {}},
+    {"picture", "Pictures", "Enlarging a part of a picture in the project, to look closely at it.", true, {}},
     {"capability", "What AV Gen can do", "This list, and every tool by name.", true, {}},
     // ADR-2152 (C3): the old text said per-light editing needed each light to register parameters.
     // Authored scene lights already do (Composition registers lights/<id>/*).

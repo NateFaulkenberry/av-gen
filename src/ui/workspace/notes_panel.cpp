@@ -491,11 +491,10 @@ bool NotesController::drawViewport(const CanvasRect& image) {
     }
     viewportImage_ = viewRectOf(image);
     const ImGuiIO& io = ImGui::GetIO();
-    // A note is made with Space held over the picture, nobody typing and no Cmd, Ctrl or Alt; a gesture that began with
-    // Space stays the notes' to its end, even if Space is let go first.
-    viewportTool_.active = viewportTool_.dragging() ||
-                           (image.hovered && ImGui::IsKeyDown(ImGuiKey_Space) && !io.WantTextInput && !io.KeyCtrl &&
-                            !io.KeySuper && !io.KeyAlt);
+    // A note is made with Cmd held over the picture, nobody typing; a gesture that began with Cmd stays the notes' to its
+    // end, even if Cmd is let go first.
+    viewportTool_.active =
+        viewportTool_.dragging() || (image.hovered && noteModifierHeld(io) && !io.WantTextInput);
     const double t = now();
     NotesOverlayOptions o;
     o.time = t;
@@ -1007,7 +1006,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     const bool pointerHere = pane.hovered && pane.pane.contains(m.x, m.y);
     if (mine.empty() && !field_ && !paneTool_.dragging() &&
         (pointerHere || (!pane.hovered && pane.role == 'A' && model->notes().live().empty()))) {
-        const char* hint = "Space + click to pin a note  \xc2\xb7  Space + drag to box one";
+        const char* hint = "Cmd + click to pin a note  \xc2\xb7  Cmd + drag to box one";
         const ImVec2 sz = ImGui::CalcTextSize(hint);
         const float padX = 8.0f;
         const float padY = 4.0f;
@@ -1032,7 +1031,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
         }
         std::optional<NoteDraft> made = paneTool_.update(rect, over, "result", target.time);
         if (!made && pendingPin_ && pendingPin_->job == card.job) {
-            // The viewer's menu asked for a pin here: the same mark a Space + click makes.
+            // The viewer's menu asked for a pin here: the same mark a Cmd + click makes.
             const auto u = [&](float x) { return std::clamp(static_cast<double>((x - rect.x) / rect.width), 0.0, 1.0); };
             const auto v = [&](float y) { return std::clamp(static_cast<double>((y - rect.y) / rect.height), 0.0, 1.0); };
             const double minSpan = 6.0 / std::max(1.0f, std::min(rect.width, rect.height));

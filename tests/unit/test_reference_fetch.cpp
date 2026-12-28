@@ -609,6 +609,9 @@ TEST_CASE("reference.fetch_image: all three roles may fetch, Studio's session ma
     const std::string orchestrator = ai::claudeRoleText();
     CHECK(orchestrator.find("reference.fetch_image") != std::string::npos);
     for (const ai::AgentRole& role : ai::defaultAgentRoles()) {
+        if (role.name == ai::kReviewerRole) {
+            continue; // ADR-3371: it brings nothing in
+        }
         INFO(role.name);
         CHECK(role.prompt.find("reference.fetch_image") != std::string::npos);
         CHECK(role.prompt.find("where it came from") != std::string::npos);
@@ -911,6 +914,9 @@ TEST_CASE("reference.fetch_file: every role may call it, it is a network tool, a
     }
     CHECK(ai::claudeRoleText().find("reference.fetch_file") != std::string::npos);
     for (const ai::AgentRole& role : ai::defaultAgentRoles()) {
+        if (role.name == ai::kReviewerRole) {
+            continue; // ADR-3371: it brings nothing in
+        }
         INFO(role.name);
         CHECK(role.prompt.find("reference.fetch_file") != std::string::npos);
         CHECK(role.prompt.find("never a site that needs a sign-in") != std::string::npos);
@@ -1196,6 +1202,9 @@ TEST_CASE("reference.fetch_texture_set is a network tool for every role, and the
         CHECK(ai::roleMayCall(role, "reference.fetch_texture_set", tools));
     }
     for (const ai::AgentRole& role : ai::defaultAgentRoles()) {
+        if (role.name == ai::kReviewerRole) {
+            continue; // ADR-3371: it brings nothing in
+        }
         INFO(role.name);
         CHECK(role.prompt.find("reference.fetch_texture_set") != std::string::npos);
         CHECK(role.prompt.find("Poly Haven") != std::string::npos);

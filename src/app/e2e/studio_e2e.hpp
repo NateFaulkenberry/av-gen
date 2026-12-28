@@ -179,7 +179,7 @@ public:
     // A drag with the right button, as a person looks around.
     StepResult dragRight(float x0, float y0, float x1, float y1, int steps = 8);
     StepResult key(const std::string& chord);
-    // A left drag with a key held through the press, the travel and the release (Space + drag pans the result viewer).
+    // A left drag with a key held through the press, the travel and the release (D + drag draws on a result).
     StepResult dragHeld(const std::string& chord, float x0, float y0, float x1, float y1, int steps = 8);
     // A drag with another button held (1 right, 2 middle).
     StepResult dragButton(int button, float x0, float y0, float x1, float y1, int steps = 8);

@@ -1,7 +1,9 @@
 #include "api/session.hpp"
+#include "api/picture_tools.hpp"
 #include "api/asset_root.hpp"
 #include "api/camera_route_tools.hpp"
 
+#include "ai/approval_tools.hpp"
 #include "ai/director_tools.hpp"
 #include "ai/engine_tools.hpp"
 #include "ai/music_tools.hpp"
@@ -281,6 +283,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerRenderTools(registry);
     registerAssetTools(registry);
     registerReferenceTools(registry);
+    registerPictureTools(registry); // ADR-3371
     registerFootageTools(registry);
     registerViewTools(registry);
     registerNavTools(registry);
@@ -841,9 +844,10 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     const bool sessionTool = isSessionTool(tool);
     // ADR-2159: a render job changes neither the project nor anything a transaction restores (it reads a snapshot
     // and writes files outside the document), so a client may preview an open transaction's state.
+    // ADR-3371: a crop of a picture is the same, and an approval is the person's word, which no transaction takes back.
     const bool renderJob = a.effectiveExecutionClass() == ai::ExecutionClass::Job && !a.mutatesProject &&
-                           tool.definition.domain() == "render";
-    const bool mutating = !a.readOnly && !sessionTool && !renderJob;
+                           (tool.definition.domain() == "render" || tool.definition.domain() == "picture");
+    const bool mutating = !a.readOnly && !sessionTool && !renderJob && !ai::isApprovalTool(name);
 
     OpenTransaction* joined = nullptr;
     if (options.transaction) {
@@ -942,6 +946,9 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         engine.setPersonReading(before);
         return result;
     }();
+    if (joined != nullptr && a.mutatesProject) {
+        engine.noteTransactionEdit(); // a failed one too: nothing puts back what it did before it failed
+    }
     if (offload != nullptr && r.success && !a.mutatesProject) {
         *offload = ctx.takeOffload();
     }
@@ -1377,6 +1384,7 @@ ai::ToolResult Session::beginTransaction(const std::string& label, const std::st
     t.revisionsProject = revisions.project;
     t.revisionsScene = revisions.scene;
     t.revisionsSavedAt = revisions.savedAt;
+    t.approvedChanges = host_->engine().approvedChanges();
     explicit_ = std::move(t);
     if (keepsPlayingApart_) {
         host_->engine().setAgentTransaction(true);
@@ -1463,7 +1471,8 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
     app::Engine& engine = host_->engine();
     const bool savedInside = engine.revisions().savedAt != t.revisionsSavedAt;
     engine.restoreProjectRevisions(app::ProjectRevisions{t.revisionsProject, t.revisionsScene, t.revisionsSavedAt});
-    if (savedInside) {
+    // ADR-3371: nor does a rollback take back what the person approved meanwhile, which is then still to be saved.
+    if (savedInside || engine.approvedChanges() != t.approvedChanges) {
         engine.bumpProjectRevision();
     }
     const CompensationLog::Outcome files = t.files.rollback([this](const fs::path& p) { return referencedOutside(p); });

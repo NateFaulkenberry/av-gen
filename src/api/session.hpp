@@ -500,6 +500,7 @@ private:
         std::uint64_t revisionsProject = 0;
         std::uint64_t revisionsScene = 0;
         std::uint64_t revisionsSavedAt = 0;
+        std::uint64_t approvedChanges = 0; // ADR-3371: Engine::approvedChanges at begin
         bool pendingBump = false;
         bool pendingScene = false;
     };

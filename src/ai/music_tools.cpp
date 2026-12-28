@@ -1020,7 +1020,7 @@ ToolResult compareStems(const json& args, ToolContext& ctx) {
     if (keys.empty() && engine.stems().size() < 2) {
         return refuse(ToolErrorCode::FailedPrecondition,
                       fmt::format("comparing needs at least two stems and this project has {}", engine.stems().size()),
-                      "audio.import_stem adds a stem");
+                      "audio.import_stem adds a stem the person asks for; never bring one in to have something to compare");
     }
     const SongRead read = readSong(engine);
     music::TimeSpan span;

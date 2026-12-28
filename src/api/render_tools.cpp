@@ -19,6 +19,7 @@
 
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
+#include "api/picture_tools.hpp"
 #include "api/jobs.hpp"
 #include "api/light_steps.hpp"
 #include "api/picture_change.hpp"
@@ -836,7 +837,7 @@ void findManifests(const fs::path& dir, int depth, std::vector<fs::path>& out) {
             continue;
         }
         if (entry.is_directory(ec)) {
-            if (depth > 0 && name != "assets") {
+            if (depth > 0 && name != "assets" && name != kReviewPicturesFolder) { // ADR-3371
                 findManifests(entry.path(), depth - 1, out);
             }
         } else if (entry.is_regular_file(ec) && isManifestName(name)) {
@@ -1061,6 +1062,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             auto path = ctx.paths().forWrite(given);
             if (!path) {
                 return ToolResult::failure(path.error());
+            }
+            if (auto refused = reviewerPictureRefusal(ctx, *path)) { // ADR-3371
+                return ToolResult::failure(std::move(*refused));
             }
             const std::string ext = lowerExtension(*path);
             if (ext != ".png" && ext != ".exr") {
@@ -1388,8 +1392,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an "
         "avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, "
         "<file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and "
-        "hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/ and "
-        "dot folders. `current` says whether the output shows the scene as it is now (its provenance's scene hash "
+        "hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, "
+        "dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash "
         "equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
         schema::object({{"under", schema::string("A folder (or one manifest) to search; default the project folder")},
                         {"job", schema::string("Only this job id")},

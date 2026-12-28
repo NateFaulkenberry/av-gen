@@ -1,5 +1,6 @@
 #include "ui/workspace/create_logic.hpp"
 
+#include "ai/agent_roles.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/delegation.hpp"
 #include "api/footage_tools.hpp"
@@ -146,6 +147,9 @@ std::string agentChip(std::string_view role) {
 std::string agentAuthor(std::string_view role) {
     if (isOrchestratorRole(role)) {
         return "Orchestrator";
+    }
+    if (role == ai::kReviewerRole) {
+        return agentLabel(role); // ADR-3371: a name of its own, as in Settings
     }
     return agentLabel(role) + " agent";
 }

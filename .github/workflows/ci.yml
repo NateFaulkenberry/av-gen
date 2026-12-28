@@ -59,7 +59,9 @@ concurrency:
   # One live run per branch (or PR). A new push cancels the stale run, except on main, where every
   # commit's result is kept. A dispatched run is its own group: a targeted `test_filter` request
   # must not cancel the branch's full push run, nor be cancelled by the next push.
-  group: ci-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  # The nightly has a group too: GitHub keeps one waiting run per group, and a nightly that arrives
+  # while a push run waits would replace it, and a nightly does not sign.
+  group: ci-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.event_name == 'schedule' && 'nightly' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:

@@ -163,6 +163,16 @@ void rootEntries(std::vector<TypingEntry>& e) {
                       "Status \"yours\" is the person's own text; \"draft\" is an assistant's. Written only when some "
                       "field has text. Not patchable: assistants use project.set_creative_direction."));
     }
+    add(e, "/approved",
+        described(json{{"type", "array"},
+                       {"items", object({{"id", string("\"a1\", \"a2\", ...")},
+                                         {"thing", string("What is approved. At most 200 characters.")},
+                                         {"words", string("What the person said. At most 1000 characters.")},
+                                         {"picture", string("The picture they said it about, relative to the project.")},
+                                         {"at", string("UTC, ISO 8601.")}},
+                                        "drop")}},
+                  "ADR-3371: what the person has approved. It locks nothing. Written only when there is an entry; undo and "
+                  "rollback leave it. Not patchable: project.approve and project.withdraw_approval write it."));
     add(e, "/songAnalysis",
         described(object({{"song", string("Hash of the song's decoded audio (32 hex characters). The block is read only "
                                           "while the loaded song has this hash.")},

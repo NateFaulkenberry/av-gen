@@ -27,7 +27,7 @@ StepResult pinAt(Driver& d, float u, float v) {
         return StepResult::fail("no picture");
     }
     const auto& im = panes.front().image;
-    return d.dragHeld("Space", im.x + im.w * u, im.y + im.h * v, im.x + im.w * u, im.y + im.h * v, 0);
+    return d.cmdClickAt(im.x + im.w * u, im.y + im.h * v);
 }
 
 std::string fakeLogText(Driver& d) {

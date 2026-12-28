@@ -1,7 +1,9 @@
 #include "ai/engine_tools.hpp"
+#include "ai/approval_tools.hpp"
 #include "ai/creative_direction_tools.hpp"
 #include "ai/profile_answer.hpp"
 #include "ai/signal_source_tools.hpp"
+#include "ai/sound_rule.hpp"
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
 #include "api/gltf_sidecars.hpp"
@@ -1840,6 +1842,10 @@ void registerProjectTools(ToolRegistry& registry) {
                 }
                 j["creativeDirection"] = std::move(direction);
             }
+            {
+                json approved = engine.approved().toJson(); // ADR-3371
+                j["approved"] = approved.is_null() ? json::array() : std::move(approved);
+            }
             if (!engine.timeline().unboundTargets().empty()) {
                 j["unboundTimelineTargets"] = engine.timeline().unboundTargets();
             }
@@ -3362,7 +3368,7 @@ void registerParameterTools(ToolRegistry& registry) {
         "count read back from the decoder, because an import that silently decoded nothing is the "
         "failure worth catching. One undoable edit (assets.audio): an undo or a rollback puts the previous track back, "
         "so a copy never overwrites a file -- the same bytes already in the project's audio folder are the track, and "
-        "different bytes under the same name go beside it as <name>-2.<ext>.",
+        "different bytes under the same name go beside it as <name>-2.<ext>." AVGEN_SOUND_IMPORT_TOOL_RULE,
         schema::object({{"file", schema::string("Path to the audio file, as reported by "
                                                 "asset.list_importable")}}),
         projectAudio(false, "it replaces what the audience is hearing"),
@@ -6331,7 +6337,8 @@ void registerAudioTools(ToolRegistry& registry) {
         "never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never "
         "inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the "
         "project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and "
-        "the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it.",
+        "the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it."
+        AVGEN_SOUND_IMPORT_TOOL_RULE,
         schema::object({{"file", schema::string("Path to the stem's audio file (wav, aiff, flac, mp3)")},
                         {"key", schema::string("The signal identity, stem.<key>.*: [a-z0-9_]+, unique, e.g. drums")},
                         {"role", schema::string("What the stem is (default other)", stemRoleNames())},
@@ -7544,6 +7551,7 @@ void registerEngineTools(ToolRegistry& registry) {
     registerModulationTools(registry);
     registerSignalSourceTools(registry);
     registerCreativeDirectionTools(registry); // ADR-3203
+    registerApprovalTools(registry); // ADR-3371
     registerPerformanceTools(registry);
 }
 

@@ -266,7 +266,7 @@ TEST_CASE("App choice: every combination of installed apps offers the art agent 
         ai::ArtLane lane;
         lane.useStandIn(ai::ArtLaneStandIn{apps, [](const std::string&, const json&) { return api::CallResult{}; }});
         const auto roles = ai::agentRoles(apps, {}, true);
-        REQUIRE(roles.size() == 2);
+        REQUIRE(roles.size() == 3);
         const ai::AgentRole& engine = roles[0];
         const ai::AgentRole& art = roles[1];
         const std::string head = firstLine(art.prompt);

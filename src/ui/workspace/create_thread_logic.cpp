@@ -447,7 +447,7 @@ ThreadRow delegationRow(const Iteration& it, const DelegationView& v, const std:
     DelegationCard& c = r.delegation;
     c.agent = v.agent;
     c.chip = agentChip(v.agent);
-    c.description = v.description.empty() ? "Work for the " + agentLabel(v.agent) + " agent" : v.description;
+    c.description = v.description.empty() ? "Work for the " + agentAuthor(v.agent) : v.description;
     c.running = v.running();
     const bool back = rolledBack(it);
     const std::optional<ai::TaskHold> hold = it.task && !it.task->finished() ? it.task->hold() : std::nullopt;
@@ -1297,7 +1297,7 @@ std::string conversationText(const std::vector<ThreadRow>& rows) {
         case ThreadRowKind::Held: out += "[" + row.title + ": " + row.text + "]"; break;
         case ThreadRowKind::Delegation: {
             const DelegationCard& d = row.delegation;
-            out += agentLabel(d.agent) + " agent: " + d.description + " (" + d.headline + "; " + d.stats + ")";
+            out += agentAuthor(d.agent) + ": " + d.description + " (" + d.headline + "; " + d.stats + ")";
             for (const DelegationStep& s : d.steps) {
                 out += "\n  - " + s.title + (s.target.empty() ? "" : ": " + s.target) +
                        (s.failed ? " (failed)" : s.undone ? " (rolled back)" : "");
@@ -1306,7 +1306,7 @@ std::string conversationText(const std::vector<ThreadRow>& rows) {
                 out += "\n  + " + f;
             }
             if (!d.closing.empty()) {
-                out += "\n  " + agentLabel(d.agent) + " agent: " + d.closing;
+                out += "\n  " + agentAuthor(d.agent) + ": " + d.closing;
             }
             break;
         }

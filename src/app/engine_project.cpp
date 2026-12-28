@@ -1321,6 +1321,10 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     if (nlohmann::json direction = creativeDirection_.toJson(); !direction.is_null()) {
         doc["creativeDirection"] = std::move(direction);
     }
+    // ADR-3371: what the person has approved, only when there is something.
+    if (nlohmann::json approved = approved_.toJson(); !approved.is_null()) {
+        doc["approved"] = std::move(approved);
+    }
     // ADR-3204: the answers kept about the song, only when there are some, so a project without them saves as it did.
     if (songAnalysis_) {
         doc["songAnalysis"] = songAnalysis_->toJson();
@@ -1453,7 +1457,7 @@ constexpr std::string_view kProjectKeys[] = {
     "staging",       "states",          "palette",       "director",      "worldMacros",    "composition",
     "sequence",      "render",          "pathtrace",     "transport",     "feeds",          "sonic",
     "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects", "editor",
-    "timelineGroups", "creativeDirection", "songAnalysis",
+    "timelineGroups", "creativeDirection", "songAnalysis", "approved",
 };
 
 } // namespace
@@ -2272,6 +2276,15 @@ std::uint64_t Engine::bumpProjectRevisionFromHistory(RevisionScope scope) {
         revisions_.savedAt = revisions_.project;
     }
     return revisions_.project;
+}
+
+void Engine::setApproved(params::ApprovedList next) {
+    if (next == approved_) {
+        return;
+    }
+    approved_ = std::move(next);
+    ++approvedChanges_;
+    bumpProjectRevision();
 }
 
 void Engine::noteAuthoredWriteWithoutUndo(RevisionScope scope) { bumpProjectRevision(scope); }
@@ -3415,6 +3428,14 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
             warn(problem);
         }
     }
+    // ADR-3371: lenient, like the direction.
+    {
+        std::vector<std::string> problems;
+        approved_ = params::ApprovedList::fromJsonLenient(doc.contains("approved") ? doc["approved"] : nlohmann::json(), problems);
+        for (const std::string& problem : problems) {
+            warn(problem);
+        }
+    }
     // ADR-3204: lenient, like the direction: a block that cannot be read is one warning and no stored analysis, never a
     // failed load. Nothing is analysed here and no provider is asked; the beat clock reads the block in rebuildFeeds.
     {
@@ -3665,6 +3686,7 @@ void Engine::newProject() {
     render_ = RenderSettings{};
     editorDraft_ = {}; // ADR-2203
     creativeDirection_ = {}; // ADR-3203: a new project starts with no direction
+    approved_ = {};          // ADR-3371: nor approvals
     songAnalysis_.reset();   // ADR-3204: nor stored answers
     controlHub_.setMap(control::ControlMap{});
     outputs_ = nlohmann::json::array();

@@ -1590,3 +1590,5 @@ confirm the citation you are about to change is your own.
 | [3358](ADR-3358-a-dry-run-shares-the-loaded-models.md) | A dry run of a scene edit uses the models the open project has loaded instead of reading and decoding them again. | Accepted |
 | [3345](ADR-3345-custom-shaders-on-a-models-surface.md) | Accepted for version 1, step 1 built: a shader layer of the stage `surface` returns a model's surface values and the engine keeps the lighting; one pipeline set for each, inputs as parameters, no movement in version 1. |
 | [3370](ADR-3370-midi-sources-are-compared-not-only-announced.md) | MIDI sources are compared with the open inputs about once a second, not only announced by a notification. |
+| [3371](ADR-3371-a-reviewer-looks-at-the-pictures.md) | A third agent looks at pictures and changes nothing, on a fixed list of tools; what the person approved is kept in the project, outside undo, and locks nothing; `picture.crop`. |
+| [3373](ADR-3373-notes-are-made-with-cmd-click-and-space-never-plays-the-project-in-create.md) | Notes are made with Cmd + click and Cmd + drag (not Space), and Space never plays the project in Create. | Accepted |
