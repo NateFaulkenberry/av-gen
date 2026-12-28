@@ -5,6 +5,8 @@
 #include "ai/context.hpp"
 #include "ai/engine_tools.hpp"
 #include "ai/tool_api.hpp"
+#include "ai/tool_context.hpp"
+#include "ai/transaction.hpp"
 #include "app/engine.hpp"
 #include "audio/audio_file.hpp"
 #include "audio/synthetic_capture.hpp"
@@ -214,7 +216,7 @@ TEST_CASE("what agents read says the project has a song that the live input sets
         INFO(name);
         const ai::ToolResult result = registry.invoke(name, json::object(), ctx);
         REQUIRE(result.success);
-        const json& r = name == std::string("sequence.get_state") ? result.result.at("audio") : result.result;
+        const json& r = name == std::string("sequence.get_state") ? result.value.at("audio") : result.value;
         CHECK(r.at("hasAudio") == false);
         REQUIRE(r.contains("songNotInUse"));
         CHECK(r.at("songNotInUse").at("file") == "song.wav");
@@ -226,5 +228,5 @@ TEST_CASE("what agents read says the project has a song that the live input sets
     CHECK(context.at("songNotInUse").at("file") == "song.wav");
     live.engine.stopAudioInput();
     CHECK_FALSE(ai::ambientContext(live.engine).contains("songNotInUse"));
-    CHECK_FALSE(registry.invoke("project.get_state", json::object(), ctx).result.contains("songNotInUse"));
+    CHECK_FALSE(registry.invoke("project.get_state", json::object(), ctx).value.contains("songNotInUse"));
 }
