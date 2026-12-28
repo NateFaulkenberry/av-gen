@@ -9,9 +9,11 @@
 #include "app/edit_capture.hpp"
 #include "app/engine.hpp"
 #include "core/hash.hpp"
+#include "params/parameter_set.hpp"
 #include "scene/composition.hpp"
 #include "scene/route_liveness.hpp"
 #include "shaders/shader_format.hpp"
+#include "shaders/shader_layers.hpp"
 #include "shaders/shader_safety.hpp"
 #include "shaders/surface_shader.hpp"
 #include "support/tiny_gltf.hpp"
@@ -218,6 +220,25 @@ TEST_CASE("a body that defines fn surface is a surface shader, and passes the gu
     const auto comment = shaders::parseShaderSource(std::string("// not a fn surface(p) at all\n") + kTint, "t");
     REQUIRE(comment.has_value());
     CHECK_FALSE(comment->description.surface);
+    CHECK_FALSE(shaders::parseShaderSource("// a fn surface(p) goes here\nfn other() -> f32 { return 1.0; }\n", "t").has_value());
+}
+
+TEST_CASE("a file is loaded only at the stage its body is for", "[surface-shader]") {
+    const fs::path dir = fs::weakly_canonical(fs::temp_directory_path()) / ("avgen_sfs_stage_" + std::to_string(getpid()));
+    fs::create_directories(dir);
+    std::ofstream(dir / "ripple.wgsl") << kRipple;
+    std::ofstream(dir / "tint.wgsl") << kTint;
+    params::ParameterSet params;
+    shaders::ShaderLayerSet layers(params, 0.0);
+    const auto over = layers.add(dir / "ripple.wgsl", shaders::LayerStage::Post);
+    REQUIRE_FALSE(over.has_value());
+    CHECK(over.error().message.find("its stage is surface") != std::string::npos);
+    const auto on = layers.add(dir / "tint.wgsl", shaders::LayerStage::Surface);
+    REQUIRE_FALSE(on.has_value());
+    CHECK(on.error().message.find("defines mainImage") != std::string::npos);
+    CHECK(layers.size() == 0);
+    CHECK(layers.add(dir / "ripple.wgsl", shaders::LayerStage::Surface).has_value());
+    fs::remove_all(dir);
 }
 
 TEST_CASE("what a surface shader may not do is refused at its line, with what to do instead", "[surface-shader][safety]") {
@@ -377,7 +398,9 @@ TEST_CASE("a surface shader without a model it can be on is refused, with the mo
     CHECK(rig.engine.shaderLayers().size() == 0);
     // A picture layer takes no model, and a surface shader no other stage.
     REQUIRE(code(rig.add("ripple", json{{"node", "shell"}})) == "none");
-    CHECK(code(rig.call("shader.set", json{{"name", "ripple"}, {"stage", "post"}})) == "INVALID_ARGUMENTS");
+    const auto restaged = rig.call("shader.set", json{{"name", "ripple"}, {"stage", "post"}});
+    REQUIRE_FALSE(restaged.success);
+    has(restaged.error->message, "it has no other stage");
     CHECK(code(rig.call("shader.set", json{{"name", "ripple"}, {"node", "ball"}})) == "INVALID_ARGUMENTS");
     CHECK(rig.layer("ripple")->node == "shell");
 }
