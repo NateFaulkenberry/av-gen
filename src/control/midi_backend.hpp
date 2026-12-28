@@ -126,6 +126,20 @@ private:
     std::uint64_t nextNs_ = 0;
 };
 
+// ADR-3370: test hooks for the CoreMIDI backend (they do nothing without one). Process-wide: a test puts them back.
+// While dropping, no setup notification (added, removed, setup changed) is acted on.
+void midiDropSetupNotifications(bool drop);
+// The next `attempts` connections of the source with exactly this name fail.
+void midiFailConnects(const std::string& sourceName, int attempts);
+
+// ADR-3370: what comparing the system's sources with the open inputs has cost, over every pass that had an input.
+struct MidiReconcileStats {
+    std::uint64_t passes = 0;
+    std::uint64_t totalNs = 0;
+    std::uint64_t maxNs = 0;
+};
+[[nodiscard]] MidiReconcileStats midiReconcileStats();
+
 // Case-insensitive "name contains filter"; "" and "*" match everything.
 [[nodiscard]] bool midiFilterMatches(const std::string& filter, const std::string& name);
 [[nodiscard]] bool midiFilterIsWildcard(const std::string& filter);
