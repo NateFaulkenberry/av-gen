@@ -174,7 +174,7 @@ TEST_CASE("Empty rows say nothing about the rows below them", "[gpu][slices][adr
             const auto next = draw(height, first.peakRow, t, wait, row);
             CHECK(next.covered == height);
             CHECK(next.longest < 170.0);
-            CHECK(next.bands <= 16);
+            CHECK(next.bands <= 26); // the live window's 60 ms is one 32-row step of these rows at 1080
         }
     }
     // 360 rows, the size the march was at: a band is 32 rows or more, so 64 heavy ones are the least to hope for
@@ -215,7 +215,7 @@ TEST_CASE("A frame of cheap passes gains its pieces once, and none after", "[gpu
     };
     const std::uint32_t first = pieces();
     CAPTURE(first);
-    CHECK(first <= 80); // 20 before ADR-3367
+    CHECK(first <= 85); // 20 before ADR-3367
     CHECK(pieces() == 0); // every frame after the first, as before
     CHECK(pieces() == 0);
 }

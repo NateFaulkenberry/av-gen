@@ -5892,7 +5892,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                             lrp.SetBindGroup(0, frameBindGroupAux_);
                             lrp.SetBindGroup(1, linearDepthGroup_);
                             lrp.Draw(3);
-                        });
+                        }, gpu::RowCost::Even);
         ++stats_.state.pipelineBinds;
         stats_.state.bindGroupBinds += 2;
         // ADR-1820: the glossy SSR's min-depth pyramid, from the linear depth just resolved.
@@ -6798,7 +6798,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         rp.SetPipeline(*pipeline);
         rp.SetBindGroup(0, finalHdr.Get() == hdr_.colorView().Get() ? tonemapBindGroup_ : tonemapBindGroupFor(finalHdr));
         rp.Draw(3);
-        });
+        }, gpu::RowCost::Even);
         ++stats_.drawCalls;
         ++stats_.triangles; // as the skybox above: a fullscreen triangle, not scene geometry
         ++stats_.state.pipelineBinds;

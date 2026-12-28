@@ -122,7 +122,8 @@ bool WorkSlicer::cutAndWait(wgpu::CommandEncoder& encoder, std::string_view labe
 }
 
 void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
-                      std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw) {
+                      std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw,
+                      RowCost cost) {
     if (failed()) {
         return; // the frame is lost: nothing heavy is added to it
     }
@@ -133,7 +134,7 @@ void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescr
         how = SliceBook::How::Bands;
     }
     if (how != SliceBook::How::Whole) {
-        bands(encoder, desc, label, width, height, draw, how == SliceBook::How::Probe);
+        bands(encoder, desc, label, width, height, draw, how == SliceBook::How::Probe, cost);
         return;
     }
     const double ms = book_.predict(label, pixels).value_or(1.0);
@@ -150,13 +151,14 @@ void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescr
 }
 
 void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
-                       std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe) {
+                       std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe,
+                       RowCost cost) {
     const SliceTuning t = tuning();
     // On an idle queue, so a band's time is its own.
     if (!cutAndWait(encoder, fmt::format("before {}", label))) {
         return;
     }
-    BandWalk walk(height, probe ? 0.0 : book_.peakRowMs(label, width), t);
+    BandWalk walk(height, probe ? 0.0 : book_.peakRowMs(label, width), t, cost);
     BandPass pass(desc);
     ++stats_.slicedPasses;
     const auto drawBand = [&](BandWalk::Band b, bool first) {
