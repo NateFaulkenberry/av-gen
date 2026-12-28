@@ -4,6 +4,7 @@
 
 #include "footage/footage.hpp"
 
+#include <atomic>
 #include <fmt/format.h>
 
 #import <AVFoundation/AVFoundation.h>
@@ -260,6 +261,16 @@ Result<std::size_t> read(const std::filesystem::path& file, double from, double 
     }
 }
 
+namespace {
+std::atomic<int> gFailReaders{0};
+std::atomic<std::size_t> gFailAfter{0};
+} // namespace
+
+void failReadersForTest(std::size_t afterSamples, int times) {
+    gFailAfter.store(afterSamples);
+    gFailReaders.store(times);
+}
+
 Result<std::size_t> readAt(const std::filesystem::path& file, const std::vector<double>& times, std::uint32_t side,
                            const std::function<bool(std::size_t, const Picture&)>& each) {
     @autoreleasepool {
@@ -322,8 +333,15 @@ Result<std::size_t> readAt(const std::filesystem::path& file, const std::vector<
                 ++next;
             }
         };
+        const bool toFail = gFailReaders.load() > 0 && gFailReaders.fetch_sub(1) > 0;
+        std::size_t samples = 0;
+        bool failed = false; // by the test hook
         while (next < count && !stopped && !problem) {
             @autoreleasepool {
+                if (toFail && samples++ >= gFailAfter.load()) {
+                    failed = true;
+                    break;
+                }
                 CMSampleBufferRef sample = [output copyNextSampleBuffer];
                 if (sample == nullptr) {
                     break;
@@ -343,8 +361,8 @@ Result<std::size_t> readAt(const std::filesystem::path& file, const std::vector<
                 heldAt = at;
             }
         }
-        const bool broken = reader.status == AVAssetReaderStatusFailed;
-        const std::string why = broken ? words(reader.error) : std::string();
+        const bool broken = failed || reader.status == AVAssetReaderStatusFailed;
+        const std::string why = failed ? std::string("Cannot Decode (test)") : broken ? words(reader.error) : std::string();
         if (held != nullptr) {
             if (!broken) {
                 show(to + 1.0); // the last picture stays until the end
