@@ -1555,27 +1555,28 @@ Result<void> Engine::reloadCurrentProject(const std::filesystem::path& scratch) 
     if (auto r = writeProjectCopy(scratch); !r) {
         return std::unexpected(r.error());
     }
-    const auto projectPath = projectPath_;
-    const auto compositionPath = compositionPath_;
-    const SceneDocumentEdit sceneEdit = sceneEdit_;
-    const bool editedThisDocument = sceneEdit.projectGeneration == projectGeneration_;
-    const nlohmann::json baseline = projectBaseline_;
-    const bool baselineValid = projectBaselineValid_;
-    const params::ParameterBasis basis = parameterBasis_;
-    const ProjectRevisions revisions = revisions_;
-    if (auto r = loadProject(scratch); !r) {
+    return returnTo(projectPlace(), scratch);
+}
+
+Engine::ProjectPlace Engine::projectPlace() const {
+    return {projectPath_,     compositionPath_,     sceneEdit_,       sceneEdit_.projectGeneration == projectGeneration_,
+            projectBaseline_, projectBaselineValid_, parameterBasis_, revisions_};
+}
+
+Result<void> Engine::returnTo(const ProjectPlace& place, const std::filesystem::path& copy) {
+    if (auto r = loadProject(copy); !r) {
         return std::unexpected(r.error());
     }
-    projectPath_ = projectPath;
-    compositionPath_ = compositionPath;
-    sceneEdit_ = sceneEdit;
-    if (editedThisDocument) {
+    projectPath_ = place.project;
+    compositionPath_ = place.composition;
+    sceneEdit_ = place.sceneEdit;
+    if (place.editedThisDocument) {
         sceneEdit_.projectGeneration = projectGeneration_;
     }
-    projectBaseline_ = baseline;
-    projectBaselineValid_ = baselineValid;
-    parameterBasis_ = basis;
-    revisions_ = revisions;
+    projectBaseline_ = place.baseline;
+    projectBaselineValid_ = place.baselineValid;
+    parameterBasis_ = place.basis;
+    revisions_ = place.revisions;
     return {};
 }
 

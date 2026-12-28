@@ -816,6 +816,102 @@ TEST_CASE("Recording needs a saved project, and ends with its control", "[take][
     CHECK(take::loadTake(taken).has_value());
 }
 
+TEST_CASE("A take that switches projects plays each one, and leaves the first as it was", "[take][recorder][switch]") {
+    Rig rig;
+    const fs::path other = freshDir();
+    const Project second = makeProject(other);
+    Stage stage(rig.project.path);
+    stage.engine.update(stage.clock.tick());
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "set"));
+    REQUIRE(recorder.has_value());
+    const auto moved = [&](const Project& p) {
+        return std::array<float, 3>{stage.base(p.knob), stage.base(p.gate), stage.base(p.toggle)};
+    };
+    std::vector<std::array<float, 3>> night;
+    const Project* open = &rig.project;
+    for (int f = 0; f < 60; ++f) {
+        if (f == 6) {
+            stage.key(0xB0, 1, 127);
+        } else if (f == 20) {
+            REQUIRE(stage.engine.loadProject(second.path).has_value());
+            open = &second;
+        } else if (f == 26) {
+            stage.key(0x90, 60, 100);
+        } else if (f == 34) {
+            stage.key(0x80, 60, 0);
+            stage.key(0xB0, 1, 30);
+        } else if (f == 44) {
+            REQUIRE(stage.engine.loadProject(rig.project.path).has_value());
+            open = &rig.project;
+        } else if (f == 50) {
+            stage.key(0xB0, 1, 80);
+        }
+        stage.step();
+        night.push_back(moved(*open));
+    }
+    REQUIRE((*recorder)->stop().has_value());
+    const fs::path taken = (*recorder)->directory();
+    CHECK(fs::exists(taken / "scene-1.json"));
+    CHECK(fs::exists(taken / "scene-2.json"));
+
+    rig.open(taken);
+    const std::vector<float> before = {rig.base(rig.project.knob), rig.base(rig.project.gate)};
+    for (std::size_t f = 0; f < night.size(); ++f) {
+        rig.seek(f + 1);
+        const bool away = f >= 20 && f < 44;
+        const Project& p = away ? second : rig.project;
+        INFO("frame " << f);
+        CHECK(rig.engine.projectPath() == p.path);
+        CHECK(std::array<float, 3>{rig.base(p.knob), rig.base(p.gate), rig.base(p.toggle)} == night[f]);
+    }
+    rig.seek(30); // back, into the middle of the other project
+    CHECK(rig.engine.projectPath() == second.path);
+    CHECK(rig.base(second.gate) == night[29][1]);
+    rig.player->stop();
+    CHECK(rig.engine.projectPath() == rig.project.path);
+    CHECK(rig.base(rig.project.knob) == before[0]);
+    CHECK(rig.base(rig.project.gate) == before[1]);
+
+    fs::remove(second.path);
+    const auto refused = app::TakePlayer::open(rig.engine, taken);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().message.starts_with("the take switches to 'project'"));
+}
+
+TEST_CASE("A take's song is read where the transport was that night", "[take][recorder][switch]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    stage.engine.seekSeconds(10.0);
+    REQUIRE(stage.engine.play().has_value());
+    stage.engine.update(stage.engine.tick(stage.clock));
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "song"));
+    REQUIRE(recorder.has_value());
+    const auto seconds = [](app::Engine& e) {
+        const auto id = e.signals().find("time.seconds");
+        REQUIRE(id.has_value());
+        return e.signals().value(*id);
+    };
+    std::vector<float> night;
+    for (int f = 0; f < 45; ++f) {
+        if (f == 30) {
+            stage.engine.seekSeconds(40.0);
+        }
+        ++stage.frame;
+        stage.now = take::kReplayOriginNs + static_cast<std::uint64_t>(take::frameNanos(stage.frame, {30, 1}));
+        stage.sound(kRate / 30);
+        stage.engine.update(stage.engine.tick(stage.clock));
+        night.push_back(seconds(stage.engine));
+    }
+    REQUIRE((*recorder)->stop().has_value());
+    REQUIRE(night[5] > 10.0f);
+    rig.open((*recorder)->directory());
+    for (std::size_t f = 0; f < night.size(); ++f) {
+        rig.seek(f + 1);
+        INFO("frame " << f);
+        CHECK(std::abs(seconds(rig.engine) - night[f]) < 0.05f);
+    }
+}
+
 TEST_CASE("Takes are listed, finished after a crash, and renamed without overwriting", "[take][library]") {
     Rig rig;
     const fs::path takes = rig.dir / "takes";

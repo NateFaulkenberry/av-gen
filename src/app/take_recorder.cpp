@@ -1,8 +1,11 @@
 #include "app/take_recorder.hpp"
 
+#include "api/open_for_write.hpp"
 #include "app/engine.hpp"
 #include "control/control_map.hpp"
 #include "sonic/live.hpp"
+
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <cmath>
@@ -52,38 +55,7 @@ Result<std::unique_ptr<TakeRecorder>> TakeRecorder::start(Engine& engine, TakeRe
     ControlHub& hub = engine.controlHub_;
     const control::ControlMap& map = hub.activeMap();
 
-    // The setup (ADR-3337): only what a performance moves. Everything else is the project's, so that a take played on
-    // a changed scene keeps the changes.
-    nlohmann::json setup = nlohmann::json::object();
-    std::set<std::string> performed;
-    for (const auto* list : {&map.midi, &map.midiRig}) {
-        for (const control::MidiBinding& b : *list) {
-            performed.insert(b.target.parameter);
-        }
-    }
-    for (const control::OscBinding& b : map.osc) {
-        performed.insert(b.target.parameter);
-    }
-    for (const params::IParameter* p : engine.params_.ordered()) {
-        if (p->path().starts_with("sonic/response/") || p == engine.inputGain_) {
-            performed.insert(p->path());
-        }
-    }
-    nlohmann::json values = nlohmann::json::object();
-    for (const std::string& path : performed) {
-        if (const params::IParameter* p = engine.params_.find(path); p != nullptr) {
-            values[path] = valuesOf(engine.runWrites_.beneathKeys(*p)); // a key held now is not the knob's value
-        }
-    }
-    setup["values"] = std::move(values);
-    nlohmann::json controls = nlohmann::json::object();
-    const signals::ControlSource& control = engine.controlSource();
-    for (const std::string& channel : control.channels()) {
-        if (!control.isEventChannel(channel) && control.value(channel) != control.rest(channel)) {
-            controls[channel] = control.value(channel);
-        }
-    }
-    setup["controls"] = std::move(controls);
+    nlohmann::json setup = recorder->projectSetup();
     nlohmann::json sources = nlohmann::json::array();
     for (const audio::InputSource& s : engine.inputSources_) {
         sources.push_back({{"key", s.key}, {"label", s.label}, {"channel", s.channel}, {"pair", s.pair},
@@ -97,17 +69,8 @@ Result<std::unique_ptr<TakeRecorder>> TakeRecorder::start(Engine& engine, TakeRe
         recorder->devices_.push_back(d.id + '\x1f' + d.name);
     }
     setup["devices"] = std::move(devices);
-    nlohmann::json pedals = nlohmann::json::array();
-    for (const auto& [device, channel] : hub.pedals_) {
-        pedals.push_back({{"device", device}, {"channel", channel}});
-    }
-    setup["pedals"] = std::move(pedals);
-    setup["toggles"] = hub.mapper_.latchedToggles();
-    setup["control"] = map.toJson();
-    setup["liveSonic"] = engine.liveSonic_.running();
-    setup["smoothing"] = engine.liveSonicSmoothing();
-    recorder->scene_ = engine.midiSceneKey();
-    setup["scene"] = recorder->scene_;
+    recorder->first_ = recorder->project_ = engine.projectPath_;
+    setup["scene"] = engine.midiSceneKey();
     if (recorder->options_.countInSeconds > 0.0) {
         setup["startAt"] = recorder->options_.countInSeconds;
     }
@@ -139,6 +102,69 @@ Result<std::unique_ptr<TakeRecorder>> TakeRecorder::start(Engine& engine, TakeRe
         engine.setInputTap(recorder.get());
     }
     return recorder;
+}
+
+// The setup (ADR-3337): only what a performance moves. Everything else is the project's, so that a take played on a
+// changed scene keeps the changes.
+nlohmann::json TakeRecorder::projectSetup() const {
+    ControlHub& hub = engine_.controlHub_;
+    const control::ControlMap& map = hub.activeMap();
+    nlohmann::json setup = nlohmann::json::object();
+    std::set<std::string> performed;
+    for (const auto* list : {&map.midi, &map.midiRig}) {
+        for (const control::MidiBinding& b : *list) {
+            performed.insert(b.target.parameter);
+        }
+    }
+    for (const control::OscBinding& b : map.osc) {
+        performed.insert(b.target.parameter);
+    }
+    for (const params::IParameter* p : engine_.params_.ordered()) {
+        if (p->path().starts_with("sonic/response/") || p == engine_.inputGain_) {
+            performed.insert(p->path());
+        }
+    }
+    nlohmann::json values = nlohmann::json::object();
+    for (const std::string& path : performed) {
+        if (const params::IParameter* p = engine_.params_.find(path); p != nullptr) {
+            values[path] = valuesOf(engine_.runWrites_.beneathKeys(*p)); // a key held now is not the knob's value
+        }
+    }
+    setup["values"] = std::move(values);
+    nlohmann::json controls = nlohmann::json::object();
+    const signals::ControlSource& control = engine_.controlSource();
+    for (const std::string& channel : control.channels()) {
+        if (!control.isEventChannel(channel) && control.value(channel) != control.rest(channel)) {
+            controls[channel] = control.value(channel);
+        }
+    }
+    setup["controls"] = std::move(controls);
+    nlohmann::json pedals = nlohmann::json::array();
+    for (const auto& [device, channel] : hub.pedals_) {
+        pedals.push_back({{"device", device}, {"channel", channel}});
+    }
+    setup["pedals"] = std::move(pedals);
+    setup["toggles"] = hub.mapper_.latchedToggles();
+    setup["control"] = map.toJson();
+    setup["liveSonic"] = engine_.liveSonic_.running();
+    setup["smoothing"] = engine_.liveSonicSmoothing();
+    return setup;
+}
+
+void TakeRecorder::switched(std::uint64_t hostNs) {
+    const std::string name = fmt::format("scene-{}.json", ++switches_);
+    std::error_code ec;
+    const nlohmann::json doc = {{"file", project_.string()},
+                                {"first", std::filesystem::equivalent(project_, first_, ec)},
+                                {"setup", projectSetup()}};
+    if (auto r = api::writeFileAtomic(writer_->directory() / name, doc.dump(1) + "\n"); !r) {
+        switchProblem_ = r.error().message;
+        return;
+    }
+    take::TakeEvent e;
+    e.kind = take::TakeEventKind::Scene;
+    e.setText(name);
+    event(e, hostNs);
 }
 
 Result<void> TakeRecorder::stop() {
@@ -247,21 +273,27 @@ void TakeRecorder::moved(std::string_view path, std::span<const float> values) {
 void TakeRecorder::frame() {
     const std::uint64_t now = options_.now();
 
+    // A project opened since the last frame took over right after that frame was drawn.
+    if (framed_ && !engine_.projectPath_.empty() && engine_.projectPath_ != project_) {
+        project_ = engine_.projectPath_;
+        switched(positionNs_ + 1);
+        framed_ = false; // the transport is said again, as it stands in the new project
+        switchedAt_ = now;
+    }
+
     const TransportSnapshot transport = engine_.transport_.snapshot();
     const auto line = [&](take::TransportAction action) {
         take::TakeEvent e;
         e.kind = take::TakeEventKind::Transport;
         e.action = action;
         e.position = transport.positionSeconds;
-        event(e, framed_ ? now : startNs_);
+        event(e, framed_ ? now : switchedAt_ != 0 ? switchedAt_ : startNs_);
     };
     const double expected =
         position_ + (playing_ ? static_cast<double>(now - positionNs_) * 1e-9 * rate_ : 0.0);
     if (!framed_) {
         line(take::TransportAction::Seek);
-        if (transport.playing()) {
-            line(take::TransportAction::Play);
-        }
+        line(transport.playing() ? take::TransportAction::Play : take::TransportAction::Pause);
     } else if (transport.playing() != playing_) {
         line(transport.playing() ? take::TransportAction::Play
              : transport.positionSeconds < 0.001 ? take::TransportAction::Stop
@@ -274,14 +306,6 @@ void TakeRecorder::frame() {
     position_ = transport.positionSeconds;
     rate_ = transport.rate;
     positionNs_ = now;
-
-    if (std::string scene = engine_.midiSceneKey(); scene != scene_) {
-        scene_ = std::move(scene);
-        take::TakeEvent e;
-        e.kind = take::TakeEventKind::Scene;
-        e.setText(scene_);
-        event(e, now);
-    }
 
     const auto& slots = engine_.controlHub_.devices_;
     for (std::size_t i = 0; i < slots.size(); ++i) {

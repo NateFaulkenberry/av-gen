@@ -2227,6 +2227,20 @@ private:
         std::map<std::string, nlohmann::json> removed;
     };
     SceneDocumentEdit sceneEdit_;
+    // Which project is open and what has been done to it: what a take that switches projects comes back to.
+    struct ProjectPlace {
+        std::filesystem::path project;
+        std::filesystem::path composition;
+        SceneDocumentEdit sceneEdit;
+        bool editedThisDocument = false;
+        nlohmann::json baseline;
+        bool baselineValid = false;
+        params::ParameterBasis basis;
+        ProjectRevisions revisions;
+    };
+    [[nodiscard]] ProjectPlace projectPlace() const;
+    // Loads `copy` (written by `writeProjectCopy` at that place) and is at `place` again.
+    [[nodiscard]] Result<void> returnTo(const ProjectPlace& place, const std::filesystem::path& copy);
     bool sceneFileAhead_ = false; // ADR-3351: an autosave wrote the scene file, so a save must write it again
     std::shared_ptr<FileGuard> fileGuard_ = std::make_shared<FileGuard>();
     // ADR-3278: why a project saved now would not find its scene (the file is gone, or is not one); empty when it would.

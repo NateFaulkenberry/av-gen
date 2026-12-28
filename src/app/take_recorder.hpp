@@ -58,8 +58,8 @@ public:
     [[nodiscard]] std::uint64_t audioBytes() const {
         return stampSample_.load(std::memory_order_relaxed) * channels_ * 3; // 24-bit
     }
-    [[nodiscard]] bool failed() const { return writer_->failed(); }
-    [[nodiscard]] std::string problem() const { return writer_->problem(); }
+    [[nodiscard]] bool failed() const { return !switchProblem_.empty() || writer_->failed(); }
+    [[nodiscard]] std::string problem() const { return !switchProblem_.empty() ? switchProblem_ : writer_->problem(); }
 
     // The control hub's calls, on the engine thread.
     void midi(const control::MidiMessage& message);
@@ -67,7 +67,7 @@ public:
     // A value a person moved in Perform: what it became, at the time it did. `path` is a parameter's, or
     // `kSmoothingPath`.
     void moved(std::string_view path, std::span<const float> values);
-    void frame(); // once a frame: the transport, the scene, the devices and the clock stamps
+    void frame(); // once a frame: the transport, a switch of project, the devices and the clock stamps
 
 private:
     TakeRecorder(Engine& engine, TakeRecorderOptions options);
@@ -79,6 +79,10 @@ private:
     [[nodiscard]] std::uint64_t silenceBefore(std::uint32_t frames, std::uint64_t lost, std::uint64_t now) const noexcept;
     void arrived(std::uint64_t frames, std::uint64_t now) noexcept;
     void event(take::TakeEvent e, std::uint64_t hostNs);
+    // Where what is performed stands in the open project: what a replay starts a project from.
+    [[nodiscard]] nlohmann::json projectSetup() const;
+    // Another project was opened: keeps which, and its setup, beside the events.
+    void switched(std::uint64_t hostNs);
 
     Engine& engine_;
     TakeRecorderOptions options_;
@@ -102,7 +106,11 @@ private:
     double position_ = 0.0;
     double rate_ = 1.0;
     std::uint64_t positionNs_ = 0;
-    std::string scene_;
+    std::filesystem::path first_;   // the project the take was started in
+    std::filesystem::path project_; // the one open at the last frame
+    int switches_ = 0;
+    std::string switchProblem_;
+    std::uint64_t switchedAt_ = 0;
     std::vector<std::string> devices_; // id and name by slot
 };
 

@@ -11394,7 +11394,10 @@ std::filesystem::path Application::takesFolder() const {
 
 ui::workspace::TakesView Application::takesList() {
     const std::filesystem::path folder = takesFolder();
-    const std::string busy = takes_ != nullptr && takes_->recording() ? takes_->directory().filename().string() : "";
+    // A take keeps recording through a switch of project, in the folder of the one it began in.
+    const std::string busy = takes_ != nullptr && takes_->recording() && takes_->directory().parent_path() == folder
+                                 ? takes_->directory().filename().string()
+                                 : std::string();
     const auto now = std::chrono::steady_clock::now();
     // The folder is read once a second, not once a frame. Opening the list finishes a take a crash cut short.
     if (folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(1)) {

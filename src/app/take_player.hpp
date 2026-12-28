@@ -6,6 +6,7 @@
 // A frame of a take is the take played up to it: seeking forwards steps the frames between, and seeking backwards
 // loads the project again as it is now, edits made during playback included, and steps from the start.
 
+#include "app/engine.hpp"
 #include "app/take_run.hpp"
 #include "audio/input_source.hpp"
 #include "core/error.hpp"
@@ -22,7 +23,6 @@
 
 namespace avgen::app {
 
-class Engine;
 
 struct TakePlayerOptions {
     take::FrameRate rate{60, 1};
@@ -51,10 +51,19 @@ private:
     struct Timed {
         std::int64_t nanos = 0;
         take::TakeEvent event;
+        std::size_t project = 0; // Scene: which of `switches_`
+    };
+    // Another project the take goes to, with where it stood when it got there.
+    struct Switch {
+        std::filesystem::path file;
+        bool first = false; // the one the take was started in: played as it is loaded now
+        nlohmann::json setup;
     };
     TakePlayer(Engine& engine, take::Take taken, TakePlayerOptions options);
     [[nodiscard]] Result<void> begin(); // the project as loaded -> the take's first frame not yet drawn
-    void step();
+    [[nodiscard]] Result<void> step();
+    void applySetup(const nlohmann::json& setup); // mappings, toggles, values and knobs of the open project
+    [[nodiscard]] Result<void> switchTo(const Switch& to);
 
     Engine& engine_;
     take::Take take_;
@@ -80,6 +89,10 @@ private:
     std::vector<audio::InputSource> takeSources_; // what the take installed
     std::vector<std::uint32_t> takeMain_;
     bool keepCopy_ = false;
+    std::vector<Switch> switches_;
+    std::unique_ptr<Engine::ProjectPlace> place_; // the first project's, once the take has left it
+    bool away_ = false;                           // another project is open
+    double renderTime_ = 0.0;                     // as live: the song's second while it plays, running on when it stops
 };
 
 } // namespace avgen::app
