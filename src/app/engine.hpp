@@ -2406,6 +2406,9 @@ private:
     [[nodiscard]] nlohmann::json shotSpansJson() const;
     [[nodiscard]] Result<void> applyProjectBlock(std::string_view key, const nlohmann::json& value,
                                                  BlockFiles files = BlockFiles::Found);
+    // ADR-3345: puts each surface shader on the parts of the scene it names, every frame after the scene is final.
+    void applySurfaceShaders();
+    bool surfaceShadersApplied_ = false;
     // ADR-3186: the "shaders" block (app/engine_shader_block.cpp): the layers in order, each {name, path, stage,
     // enabled, values}, `values` its inputs' base values so an undo of a removal brings them back. Installed in place:
     // a layer that stays keeps its parameters (and the routes on them).

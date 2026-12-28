@@ -12633,7 +12633,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), pictureChange (how much of the picture changes, in percent of it: {oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are in order of how much moves in them, most first, with changes of the light taken off; camera movement counts. They are ranked within this render only: to compare moments, render one range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), pictureChange (how much of the picture changes, in percent of it: {oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are in order of how much moves in them, most first, with changes of the light taken off; camera movement counts. They are ranked within this render only: to compare moments, render one range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, drawnPlain: the models whose surface shader the trace could not run, by name (their own material was drawn), coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12814,7 +12814,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), pictureChange (how much of the picture changes, in percent of it: {oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are in order of how much moves in them, most first, with changes of the light taken off; camera movement counts. They are ranked within this render only: to compare moments, render one range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), pictureChange (how much of the picture changes, in percent of it: {oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are in order of how much moves in them, most first, with changes of the light taken off; camera movement counts. They are ranked within this render only: to compare moments, render one range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, drawnPlain: the models whose surface shader the trace could not run, by name (their own material was drawn), coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12995,7 +12995,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), pictureChange (how much of the picture changes, in percent of it: {oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are in order of how much moves in them, most first, with changes of the light taken off; camera movement counts. They are ranked within this render only: to compare moments, render one range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), pictureChange (how much of the picture changes, in percent of it: {oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are in order of how much moves in them, most first, with changes of the light taken off; camera movement counts. They are ranked within this render only: to compare moments, render one range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, drawnPlain: the models whose surface shader the trace could not run, by name (their own material was drawn), coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -19967,7 +19967,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself.",
+      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
@@ -19975,8 +19975,16 @@
           "inputs": {
             "description": "Input values for the preview, by input name: a number, true/false or an array"
           },
+          "material": {
+            "description": "The one material of that model it draws, by name (left out: all of it)",
+            "type": "string"
+          },
           "name": {
             "description": "The layer's name: letters, digits and _, starting with a letter (at most 48)",
+            "type": "string"
+          },
+          "node": {
+            "description": "A surface shader's model: the node's name",
             "type": "string"
           },
           "source": {
@@ -19984,11 +19992,12 @@
             "type": "string"
           },
           "stage": {
-            "description": "post (default), late or background",
+            "description": "post (default), late or background; surface for a source that defines fn surface (the default for one)",
             "enum": [
               "post",
               "late",
-              "background"
+              "background",
+              "surface"
             ],
             "type": "string"
           },
@@ -20200,7 +20209,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Switch a shader layer on or off (`enabled`), change its `stage` (post, late or background), or move it in the drawing order (`position`: 0 is first; post layers apply in this order). Its inputs are parameters: set them with parameter.set on shader/<name>/<input>. A layer that reads the scene's depth cannot be a background layer. To change its code, check the new source with shader.check under the same name and shader.add it. One undo step. `dryRun` changes nothing.",
+      "description": "Switch a shader layer on or off (`enabled`), change its `stage` (post, late or background; a surface shader keeps its own, and takes `node` and `material` to go on another model), or move it in the drawing order (`position`: 0 is first; post layers apply in this order). Its inputs are parameters: set them with parameter.set on shader/<name>/<input>. A layer that reads the scene's depth cannot be a background layer. To change its code, check the new source with shader.check under the same name and shader.add it. One undo step. `dryRun` changes nothing.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
@@ -20213,8 +20222,16 @@
             "description": "Draw it (true) or skip it (false)",
             "type": "boolean"
           },
+          "material": {
+            "description": "A surface shader: the one material it draws (\"\" for all of the model)",
+            "type": "string"
+          },
           "name": {
             "description": "The layer",
+            "type": "string"
+          },
+          "node": {
+            "description": "A surface shader: move it to this model",
             "type": "string"
           },
           "position": {
@@ -20388,7 +20405,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now.",
+      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. A surface shader also gives its node, its material and how many parts of the scene wear it.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
@@ -20403,7 +20420,7 @@
           "layers": {
             "description": "The layers, in drawing order",
             "items": {
-              "description": "{name, stage, enabled, file, description, passes, depth, inputs: [{name, type, parameter, value, default, min?, max?}], error?}"
+              "description": "{name, stage, enabled, file, description, passes, depth, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?}], error?}"
             },
             "type": "array"
           }

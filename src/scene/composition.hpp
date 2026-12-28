@@ -893,6 +893,19 @@ public:
     void nodesReturned(std::span<const std::string> names);
     [[nodiscard]] CompositionNode* findNode(const std::string& name);
     [[nodiscard]] const CompositionNode* findNode(const std::string& name) const;
+    // ADR-3345: clears every entity's surface shader, or gives the still parts of a node's model (those of `material`, or
+    // all when empty) this one.
+    void clearSurfaceShaders();
+    void setSurfaceShader(const std::string& node, const std::string& material, std::uint32_t shader);
+    // The parts of a node's model: how many stand still and how many a skeleton moves, the still ones' material names,
+    // and how many of the still ones have `material` (all of them when it is empty).
+    struct SurfaceParts {
+        std::size_t still = 0;
+        std::size_t skinned = 0;
+        std::size_t matching = 0;
+        std::vector<std::string> materials;
+    };
+    [[nodiscard]] SurfaceParts surfaceParts(const std::string& node, const std::string& material = {});
     // ADR-2393 (the range-start spawn pass): the particle system at scene index `index` as this frame's parameter finals
     // leave it -- its rest, the finals `applyParticleParameters` copies, enabled only while its node is visible -- without
     // the flatten (no transform, no entity, no effect). What `scene::particleEmitCount` and the spawn ledger read, and no more.

@@ -164,6 +164,7 @@ struct FakeStats {
     std::optional<api::GpuJobRefusal> refuseAtStart;
     std::optional<api::GpuJobRefusal> refuseAtEnd;
     float supersample = 0.0f; // what outcome() reports; 0: nothing
+    std::vector<std::string> drawnPlain; // ADR-3345: what a hybrid outcome() names
     std::vector<double> brightness; // ADR-3206: what outcome() reports, cut to the frames rendered
     std::vector<float> oneFrame;    // ADR-3209: the same
     json rehearsal = nullptr;       // ADR-3360: what a rehearsal job answers with
@@ -272,7 +273,7 @@ public:
             o.drawnHeight = static_cast<std::uint32_t>(static_cast<float>(q_.height) * stats_.supersample);
         }
         if (q_.renderer == api::Renderer::Hybrid) {
-            o.trace = json{{"renderer", "hybrid"}, {"framesTraced", framesTraced_}, {"interruptions", interruptions_}};
+            o.trace = json{{"renderer", "hybrid"}, {"framesTraced", framesTraced_}, {"interruptions", interruptions_}, {"drawnPlain", stats_.drawnPlain}};
         }
         return o;
     }
@@ -2252,6 +2253,32 @@ TEST_CASE("hybrid jobs: a show stops a running trace at its next check and the f
     CHECK(done.at("state") == "succeeded");
     CHECK(done.at("result").at("trace").at("interruptions") == 1);
     CHECK(done.at("result").at("trace").at("framesTraced") == 1);
+}
+
+TEST_CASE("hybrid jobs: a model drawn plain is named in the result, its warnings and the file beside the output",
+          "[api][jobs][surface-shader]") {
+    Rig rig("hybrid_plain");
+    const json args{{"range", "0:0.25"}, {"fps", 4}, {"output", "png"}, {"path", "p"}, {"renderer", "hybrid"}};
+    json done = rig.wait(rig.start(args));
+    CHECK(done.at("result").at("warnings").empty()); // none worn, none named
+    rig.stats.drawnPlain = {"shell/body (skin)", "stone (rock)"};
+    done = rig.wait(rig.start(args));
+    INFO(done.dump());
+    REQUIRE(done.at("state") == "succeeded");
+    CHECK(done.at("result").at("trace").at("drawnPlain") == json(rig.stats.drawnPlain));
+    REQUIRE(done.at("result").at("warnings").size() == 1);
+    const std::string warning = done.at("result").at("warnings").at(0);
+    CHECK(warning.find("shell/body (skin), stone (rock)") != std::string::npos);
+    CHECK(warning.find("surface shader") != std::string::npos);
+    bool beside = false;
+    for (const auto& f : fs::recursive_directory_iterator(rig.root / "proj")) {
+        if (f.path().extension() == ".json" && f.path().filename().string().find("avgen-render") != std::string::npos) {
+            std::ifstream in(f.path());
+            const json manifest = json::parse(in);
+            beside = beside || manifest.at("warnings").dump().find("stone (rock)") != std::string::npos;
+        }
+    }
+    CHECK(beside);
 }
 
 TEST_CASE("hybrid jobs: renderer and pathtrace arguments -- the project's block, the request's on top, validated",

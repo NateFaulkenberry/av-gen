@@ -6576,6 +6576,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         base.beat[2] = bus_.value(timeSignals_.barPhase);
         base.beat[3] = bus_.value(timeSignals_.progress);
         shaderLayers_.update(time, base);
+        applySurfaceShaders(); // ADR-3345
     }
     if (keepFrameEvents_) {
         // ADR-1605: what fired this frame, before it is cleared (a fired event of strength 0 reads as a tiny pulse).

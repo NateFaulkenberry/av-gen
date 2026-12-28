@@ -76,8 +76,8 @@ AgentRole engineRole() {
         "source and a route, never keys set by hand: signal.create_source (noise for a flicker, lfo for a pulse or a "
         "breath), then modulation.create from its signal to the parameter. For a look the look, post, grade and environment "
         "settings cannot make (a painterly or watercolour treatment, a glow pattern of your own, a music-driven effect over "
-        "the frame), write a shader layer: shader.check, read its preview, then shader.add (the shader-layers skill has the "
-        "contract). " kEngineFiles " " kWebResearch,
+        "the frame, or a model's own surface that ripples or shifts), write a shader: shader.check, read its preview, then "
+        "shader.add (the shader-layers skill has the contract). " kEngineFiles " " kWebResearch,
         "sonnet", "medium"};
 }
 
