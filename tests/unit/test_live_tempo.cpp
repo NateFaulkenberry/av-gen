@@ -524,6 +524,52 @@ TEST_CASE("live tempo: in automatic mode an unplugged clock device is let go at 
     CHECK(rig.value("beat.count") == 0.0f);
 }
 
+// ADR-3370 releases a source the system stops listing and connects it again when it is back.
+TEST_CASE("live tempo: the chosen clock device is followed again once it is back", "[live-tempo][midi][adr3359]") {
+    LiveRig rig;
+    const auto clocks = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rig.engine.control().injectMidi(std::array<std::uint8_t, 1>{0xF8}, "desk");
+            rig.frame();
+        }
+    };
+    rig.engine.control().setClockDevice("inject:desk");
+    clocks(120);
+    CHECK(rig.value("beat.source") == 1.0f);
+    rig.engine.control().injectMidiRemoval("desk");
+    rig.run(1.0);
+    CHECK(rig.value("beat.source") == 3.0f);
+    clocks(120);
+    CHECK(rig.value("beat.source") == 1.0f);
+    CHECK(rig.value("beat.bpm") == Approx(150.0f).margin(1.0));
+}
+
+TEST_CASE("a source released with its pedal down leaves no pedal behind when it is back", "[midi][pedal][adr3359]") {
+    LiveRig rig;
+    control::MidiBinding gate;
+    gate.kind = control::MidiBindKind::Note;
+    gate.number = -1;
+    gate.id = "m-gate";
+    gate.target.signal = "gate";
+    rig.engine.control().map().midi.push_back(gate);
+    rig.engine.control().mappingsChanged();
+    const auto send = [&](std::uint8_t status, std::uint8_t one, std::uint8_t two) {
+        rig.engine.control().injectMidi(std::array<std::uint8_t, 3>{status, one, two}, "keys");
+        rig.frame();
+    };
+    const auto held = [&] { return rig.engine.controlSource().value("gate") > 0.0f; };
+    send(0xB0, 64, 127);
+    send(0x90, 40, 100);
+    send(0x80, 40, 0);
+    REQUIRE(held()); // the pedal has it
+    rig.engine.control().injectMidiRemoval("keys");
+    rig.frame();
+    CHECK_FALSE(held());
+    send(0x90, 41, 100);
+    send(0x80, 41, 0);
+    CHECK_FALSE(held());
+}
+
 TEST_CASE("MIDI Start never moves a live project", "[midi][transport][adr3359]") {
     LiveRig rig;
     rig.engine.control().map().midiTransport = true;
