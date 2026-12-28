@@ -1393,6 +1393,21 @@ public:
     [[nodiscard]] float barPhase() const { return bus_.value(timeSignals_.barPhase); }
     [[nodiscard]] const signals::SourceContext& sourceContext() const { return sourceContext_; }
     [[nodiscard]] bool hasAudio() const { return audioFile_ != nullptr; }
+    // While a live input is open the project's song is set aside: not played, not analysed against, and `hasAudio()` is
+    // false. The project still holds it (`audioClips()`, and what it saves), and closing the input puts it back.
+    [[nodiscard]] bool songSetAside() const { return heldSong_.has_value(); }
+    // The file name(s) of the song that is set aside; empty when none is.
+    [[nodiscard]] std::string setAsideSongName() const {
+        std::string names;
+        for (const audio::AudioClip& clip : audioClips_) {
+            if (heldSong_) {
+                names += (names.empty() ? "" : ", ") + clip.file.filename().string();
+            }
+        }
+        return names;
+    }
+    // Tests: the player a Live engine uses, such as a `Pulled` one, which opens no output device. Before any audio.
+    void setAudioPlayer(std::unique_ptr<audio::AudioPlayer> player) { player_ = std::move(player); }
 
     // ---- the audio arrangement (ADR-103) ---------------------------------------------------------
     //
@@ -2362,6 +2377,17 @@ private:
     // starting, stopping or seeking this frame without asking it every frame.
     bool audioFollowing_ = false;
     std::shared_ptr<const audio::AudioFile> audioFile_;
+    // The song while a live input is open: what `audioFile_` and its analysis were, kept so closing the input costs no
+    // second analysis.
+    struct HeldSong {
+        std::shared_ptr<const audio::AudioFile> file;
+        std::shared_ptr<analysis::AnalysisTrack> track;
+        Hash128 trackKey;
+        audio::AudioTempo embeddedTempo;
+    };
+    std::optional<HeldSong> heldSong_;
+    void setSongAside();
+    void restoreSong();
     std::filesystem::path audioPath_;
     analysis::AnalyzerConfig analyzerConfig_;
     std::unique_ptr<audio::AudioPlayer> player_;

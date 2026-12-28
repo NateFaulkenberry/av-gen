@@ -91,6 +91,34 @@ TEST_CASE("asset catalog keeps the project's own assets when the limit cuts the 
     fs::remove_all(root);
 }
 
+// The project's song is in <project>/audio/, outside assets/: the limit must not cut that either.
+TEST_CASE("asset catalog keeps all of the project's own files when the limit cuts the walk", "[assets][catalog]") {
+    const fs::path root = fs::temp_directory_path() / "avgen_asset_catalog_project_whole";
+    fs::remove_all(root);
+    fs::create_directories(root / "builtin" / "models");
+    fs::create_directories(root / "project" / "assets" / "models");
+    fs::create_directories(root / "project" / "audio");
+    for (const char* name : {"a.glb", "b.glb", "c.glb", "d.glb"}) {
+        std::ofstream(root / "builtin" / "models" / name) << "fixture";
+    }
+    std::ofstream(root / "project" / "assets" / "models" / "mine.glb") << "fixture";
+    std::ofstream(root / "project" / "audio" / "song.wav") << "fixture";
+
+    bool cut = false;
+    const auto records = assets::catalogAssets({root / "builtin", root / "project"}, root / "project", 3, &cut);
+    REQUIRE(records.has_value());
+    CHECK(cut);
+    CHECK(records->size() == 3); // the two of the project, and one of the rest: nothing is counted twice
+    bool song = false;
+    for (const auto& r : *records) {
+        song = song || (r.name == "song" && r.source == assets::AssetSource::Project);
+    }
+    CHECK(song);
+    REQUIRE(assets::catalogAssets({root / "builtin", root / "project"}, root / "project", 100, &cut).has_value());
+    CHECK_FALSE(cut);
+    fs::remove_all(root);
+}
+
 TEST_CASE("asset registry resolves stable project and builtin IDs", "[assets][registry]") {
     assets::AssetRegistry registry("/tmp/avgen-registry-root");
     CHECK(registry.resolve("asset://project/models/tree.glb") ==
