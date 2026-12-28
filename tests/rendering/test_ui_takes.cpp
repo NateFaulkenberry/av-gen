@@ -27,6 +27,7 @@ struct SetupPage {
     std::vector<std::pair<std::string, std::string>> renames;
     std::vector<std::string> binned;
     std::vector<std::string> played;
+    std::vector<std::string> toRender;
     std::string refusal; // what a rename answers
 
     SetupPage() {
@@ -52,6 +53,7 @@ struct SetupPage {
             played.push_back(name);
             return std::string();
         };
+        setup->host.renderTake = [this](const std::string& name) { toRender.push_back(name); };
         frame();
         frame();
     }
@@ -166,4 +168,10 @@ TEST_CASE("Play names its take, and a take being recorded cannot be played", "[u
     CHECK(page.played.empty());
     page.click("Play###take.play.first");
     CHECK(page.played == std::vector<std::string>{"first"});
+}
+
+TEST_CASE("Render names its take", "[ui][takes]") {
+    SetupPage page;
+    page.click("Render...###take.render.first");
+    CHECK(page.toRender == std::vector<std::string>{"first"});
 }

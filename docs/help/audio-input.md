@@ -139,6 +139,26 @@ whole block is disabled when there is no audio.
 To loop a section, turn the loop on with ⟳ or `L` and set its range; see
 [Transport](help://sequencer/transport).
 
+## Recording a take
+
+A take is what you played: the input's sound, every MIDI and OSC message, and what you moved in Perform. It is kept
+beside the project, in a `takes` folder, so it can be watched again or rendered at full quality.
+
+**Record** and **Stop** are at the top of Perform (Cmd+Shift+R). A take starts with a three second count-in, ends when
+you leave Perform, and stops by itself before the disk fills. With no audio input the take has no sound.
+
+The project's takes are listed in Show setup:
+
+- **Play** shows the take in Studio with its sound. Stop, Escape or Space end it. Live input is off while it plays.
+- **Render...** opens Render with the take chosen: set the size (up to 3840 x 2160) and render. The video has the
+  take's sound, and the project's song where it was playing that night. If an instrument's sound arrived after its
+  notes, **Sound offset** moves the sound earlier.
+- **Rename** and **Delete**. Delete moves the take to the Trash.
+
+A take plays on the project as it is now, so a changed scene answers the old playing. It does not keep the picture:
+quality, size and frame rate are those of the playback or the render. A switch to another project during a take is
+replayed, and needs that project to be where it was.
+
 ## With no audio at all
 
 Every `audio.*` signal reads 0, and the Analysis panel shows *"no audio loaded (drop a file on the

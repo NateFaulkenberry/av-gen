@@ -12159,6 +12159,10 @@
             ],
             "type": "string"
           },
+          "offsetMs": {
+            "description": "With take: move its sound this much earlier, for an instrument whose sound arrived after its notes",
+            "type": "number"
+          },
           "output": {
             "description": "png or exr (a folder of frames) or video (a file)",
             "enum": [
@@ -12211,7 +12215,7 @@
             "type": "boolean"
           },
           "range": {
-            "description": "\"start:end\" in seconds, end exclusive, e.g. \"0:4\"",
+            "description": "\"start:end\" in seconds, end exclusive, e.g. \"0:4\"; with `take` it may be left out, for the whole performance",
             "type": "string"
           },
           "renderer": {
@@ -12221,6 +12225,10 @@
               "hybrid",
               "pathtrace"
             ],
+            "type": "string"
+          },
+          "take": {
+            "description": "The name of a recorded take of this project, to render the performance with its sound; times count from where it begins",
             "type": "string"
           },
           "tier": {
@@ -12249,7 +12257,6 @@
           }
         },
         "required": [
-          "range",
           "output",
           "path"
         ],

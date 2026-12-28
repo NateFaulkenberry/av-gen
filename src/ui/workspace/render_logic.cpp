@@ -63,7 +63,7 @@ BuiltRequest buildStartRequest(const RenderForm& form, double songSeconds, const
     BuiltRequest out;
     double start = form.start;
     double end = form.end;
-    if (form.wholeSong) {
+    if (form.wholeSong && form.take.empty()) {
         if (!(songSeconds > 0.0)) {
             out.problem = "The project has no audio, so there is no song to render: choose a range.";
             return out;
@@ -71,7 +71,7 @@ BuiltRequest buildStartRequest(const RenderForm& form, double songSeconds, const
         start = 0.0;
         end = songSeconds;
     }
-    if (!(start >= 0.0) || !(end > start)) {
+    if (form.take.empty() && (!(start >= 0.0) || !(end > start))) {
         out.problem = "The range must start at 0 or later and end after it.";
         return out;
     }
@@ -118,12 +118,20 @@ BuiltRequest buildStartRequest(const RenderForm& form, double songSeconds, const
     if (const char* tier = tierChoiceName(form.tier); tier[0] != '\0') {
         args["tier"] = tier;
     }
-    switch (form.camera) {
+    if (!form.take.empty()) { // the whole performance, through the film's own camera
+        args.erase("range");
+        args.erase("history");
+        args["take"] = form.take;
+        if (form.takeOffsetMs != 0.0) {
+            args["offsetMs"] = form.takeOffsetMs;
+        }
+    }
+    switch (form.take.empty() ? form.camera : RenderCameraChoice::Shot) {
     case RenderCameraChoice::Shot: break; // the film's director: the default
     case RenderCameraChoice::Viewport: args["camera"] = "viewport"; break;
     case RenderCameraChoice::Named: args["camera"] = json{{"name", form.cameraName}}; break;
     }
-    if (start > 0.0) {
+    if (start > 0.0 && form.take.empty()) {
         args["preRoll"] = form.preRoll;
     }
     std::string rendererName = "Raster";
@@ -145,7 +153,9 @@ BuiltRequest buildStartRequest(const RenderForm& form, double songSeconds, const
         }
     }
     std::string kind = form.output == RenderOutputKind::Png ? "PNG" : form.output == RenderOutputKind::Exr ? "EXR" : "video";
-    out.label = fmt::format("{}-{} {}, {}", clockLabel(start), clockLabel(end), kind, rendererName);
+    out.label = form.take.empty()
+                    ? fmt::format("{}-{} {}, {}", clockLabel(start), clockLabel(end), kind, rendererName)
+                    : fmt::format("{} {}, {}", form.take, kind, rendererName);
     out.args = std::move(args);
     return out;
 }

@@ -208,6 +208,10 @@ void ShowSetupWorkspace::drawTakes() {
         if (ImGui::SmallButton(("Play###take.play." + row.name).c_str())) {
             takeProblem_ = host.playTake ? host.playTake(row.name) : std::string();
         }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(("Render...###take.render." + row.name).c_str()) && host.renderTake) {
+            host.renderTake(row.name);
+        }
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(row.busy);

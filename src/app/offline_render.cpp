@@ -574,6 +574,8 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
     s.fps = q.fps;
     s.startSeconds = q.startSeconds;
     s.endSeconds = q.endSeconds;
+    s.take = q.takeDir;
+    s.takeOffsetMs = q.takeOffsetMs;
     if (!q.tier.empty()) {
         s.tier = q.tier;
     }

@@ -2,6 +2,8 @@
 #include "api/picture_change.hpp"
 #include "api/open_for_write.hpp"
 #include "app/render_job.hpp"
+
+#include "app/take_render.hpp"
 #include "gpu/pipeline_compile.hpp"
 
 #include <iterator>
@@ -505,7 +507,24 @@ Result<void> RenderJob::startSetup() {
     if (auto r = mayStart(); !r) {
         return r;
     }
-    end_ = settings_.resolvedEnd(engine_->durationSeconds(), engine_->timeline().durationSeconds());
+    if (!settings_.take.empty()) { // ADR-3340
+        if (!settings_.camera.film() || settings_.resume || windowed()) {
+            return avgen::fail("a take is rendered whole, through the film's own camera");
+        }
+        auto taken = TakeRender::open(settings_.take, settings_.fps);
+        if (!taken) {
+            return std::unexpected(taken.error());
+        }
+        take_ = std::move(*taken);
+        end_ = settings_.endSeconds < 0.0 ? take_->length() : std::min(settings_.endSeconds, take_->length());
+        if (!(end_ > settings_.startSeconds)) {
+            return avgen::fail("the range starts after the take ends ({:.1f}s)", take_->length());
+        }
+        settings_.endSeconds = end_;
+        history_ = RenderHistory::Play; // a take's frame is the take played up to it (ADR-3339)
+    } else {
+        end_ = settings_.resolvedEnd(engine_->durationSeconds(), engine_->timeline().durationSeconds());
+    }
     total_ = settings_.frameCount(end_);
     if (settings_.resume) { // ADR-2701: go on where the folder stops
         auto first = settings_.resumeInto(output_, end_);
@@ -554,7 +573,7 @@ Result<void> RenderJob::startSetup() {
                   settings_.startSeconds, replayWindow_);
     }
 
-    if (!isSequence(settings_.output) && settings_.muxAudio) { // ADR-3241
+    if (!isSequence(settings_.output) && settings_.muxAudio && !take_) { // ADR-3241
         if (auto r = contactSounds_.begin(*engine_, settings_.fps, end_); !r) {
             return r;
         }
@@ -861,7 +880,21 @@ Result<void> RenderJob::startOutputs() {
         vs.codec = settings_.codec;
         vs.backend = settings_.backend;
         vs.quality = settings_.quality;
-        if (settings_.muxAudio) {
+        if (settings_.muxAudio && take_) {
+            static std::atomic<unsigned> serial{0};
+            std::error_code tempEc;
+            const std::filesystem::path wav = std::filesystem::temp_directory_path(tempEc) /
+                                              fmt::format("avgen-take-audio-{}-{}.wav", ::getpid(), serial++);
+            auto made = take_->writeSound(engine_->audioFile().get(), settings_.takeOffsetMs, wav);
+            if (!made) {
+                return std::unexpected(made.error());
+            }
+            if (*made) {
+                videoAudio_ = RenderAudio::adopt(wav);
+                vs.audio = wav;
+                vs.audioOffsetSeconds = settings_.startSeconds;
+            }
+        } else if (settings_.muxAudio) {
             auto sounds = contactSounds_.take(); // ADR-3241
             if (!sounds) {
                 return std::unexpected(sounds.error());
@@ -1665,6 +1698,9 @@ double RenderJob::playStartSeconds() const {
 }
 
 std::uint64_t RenderJob::playHistoryFrames() const {
+    if (take_) {
+        return take_->framesBefore(settings_.startSeconds); // the count-in too
+    }
     if (settings_.startSeconds <= 0.0) {
         return 0;
     }
@@ -1672,10 +1708,23 @@ std::uint64_t RenderJob::playHistoryFrames() const {
     return static_cast<std::uint64_t>(std::floor(settings_.startSeconds * settings_.fps + 1.0e-6));
 }
 
-Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
+Result<FrameTime> RenderJob::advance() {
+    if (take_) {
+        engine_->setViewport(settings_.width, settings_.height);
+        return take_->next(*engine_); // the take updates the engine
+    }
     const FrameTime time = engine_->tick(*clock_);
     engine_->setViewport(settings_.width, settings_.height);
     engine_->update(time);
+    return time;
+}
+
+Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
+    const auto advanced = advance();
+    if (!advanced) {
+        return std::unexpected(advanced.error());
+    }
+    const FrameTime time = *advanced;
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
                                                     engine_->barPhase()};
@@ -1757,9 +1806,11 @@ Result<bool> RenderJob::renderOne() {
         time = *heldFrame_; // ADR-2341: the frame a Pending hook held; the engine is still at it
         heldFrame_.reset();
     } else {
-        time = engine_->tick(*clock_);
-        engine_->setViewport(settings_.width, settings_.height);
-        engine_->update(time);
+        const auto advanced = advance();
+        if (!advanced) {
+            return std::unexpected(advanced.error());
+        }
+        time = *advanced;
     }
     if (frameHook_) {
         auto r = frameHook_(*engine_, time, *renderer_);

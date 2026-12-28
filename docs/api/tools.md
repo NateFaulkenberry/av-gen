@@ -2169,12 +2169,14 @@ Render a range of the project as it is in this session (unsaved edits included; 
 | `fps` | number |  | >= 0.001 | Frames per second (default: the project's render fps) |
 | `height` | integer |  | >= 1.0, <= 16384.0 | Pixels (default: the project's render height; a height alone sets the width the same way) |
 | `history` | string, one of `play`, `seek` |  |  | play (default) or seek, for a range that starts after 0 |
+| `offsetMs` | number |  |  | With take: move its sound this much earlier, for an instrument whose sound arrived after its notes |
 | `output` | string, one of `png`, `exr`, `video` | yes |  | png or exr (a folder of frames) or video (a file) |
 | `path` | string | yes |  | The folder (png, exr) or movie file (video, .mp4 or .mov); relative to the project folder; inside a write root |
 | `pathtrace` | object |  |  | renderer hybrid only: the trace settings, on top of the project's "pathtrace" block (render.renderers has the ranges and this project's defaults) |
 | `preRoll` | boolean |  |  | history: seek -- play the frames before the range that its clouds and particles need (default true); false is a quick preview, recorded in the result as preRoll skipped |
-| `range` | string | yes |  | "start:end" in seconds, end exclusive, e.g. "0:4" |
+| `range` | string |  |  | "start:end" in seconds, end exclusive, e.g. "0:4"; with `take` it may be left out, for the whole performance |
 | `renderer` | string, one of `raster`, `hybrid`, `pathtrace` |  |  | raster (default): the GPU rasteriser. hybrid: traced-opaque mode -- the CPU path tracer draws the opaque surfaces and the raster draws everything else around them (sky, fog, blended surfaces, water, particles, post); render.coverage says what the trace drops. A hybrid frame takes minutes at production samples; job.status reports its trace stages and samples, and job.cancel stops it between sample batches. pathtrace (the tracer alone) is refused UNSUPPORTED: it is not a job renderer at this API level (avgen --pathtrace) |
+| `take` | string |  |  | The name of a recorded take of this project, to render the performance with its sound; times count from where it begins |
 | `tier` | string, one of `preview`, `realtime`, `high`, `offline` |  |  | Quality tier (default: the project's, normally offline) |
 | `view` | string, one of `full`, `draft` |  |  | full (default): the final picture; draft: the Draft view (ADR-2200), fast look-see frames whose result says final: false |
 | `width` | integer |  | >= 1.0, <= 16384.0 | Pixels (default: the project's render width; give a width alone and the height follows the project's aspect) |

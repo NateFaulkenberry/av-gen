@@ -6,6 +6,7 @@
 #include "app/take_playback.hpp"
 #include "app/take_player.hpp"
 #include "app/take_recorder.hpp"
+#include "app/take_render.hpp"
 #include "control/control_map.hpp"
 #include "control/midi_learn.hpp"
 #include "params/serialization.hpp"
@@ -963,6 +964,105 @@ TEST_CASE("Watching a take follows its sound, then puts the project back", "[tak
     CHECK(p.problem().empty());
     CHECK(rig.base(rig.project.knob) == before);
     CHECK(rig.engine.takeRun() == nullptr);
+}
+
+TEST_CASE("A render's frames are the take's, and its sound is the take's and the song", "[take][render]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    stage.engine.update(stage.clock.tick());
+    app::TakeRecorderOptions o = stage.options(rig.dir, "filmed");
+    o.countInSeconds = 0.5;
+    auto recorder = app::TakeRecorder::start(stage.engine, o);
+    REQUIRE(recorder.has_value());
+    for (int f = 0; f < 60; ++f) {
+        if (f == 30) {
+            stage.key(0xB0, 1, 127);
+        }
+        stage.step();
+    }
+    REQUIRE((*recorder)->stop().has_value());
+    const fs::path taken = rig.dir / "takes" / "filmed";
+
+    auto render = app::TakeRender::open(taken, 30.0);
+    REQUIRE(render.has_value());
+    CHECK((*render)->length() == Approx(1.5));
+    CHECK((*render)->framesBefore(0.0) == 15);
+    CHECK((*render)->framesBefore(1.0) == 45);
+    const float before = rig.base(rig.project.knob);
+    std::vector<std::vector<float>> frames;
+    for (int f = 0; f < 40; ++f) {
+        const auto time = (*render)->next(rig.engine);
+        REQUIRE(time.has_value());
+        frames.push_back(state(rig.engine));
+    }
+    CHECK(rig.base(rig.project.knob) != before);
+    render->reset();
+    CHECK(rig.base(rig.project.knob) == before);
+    rig.open(taken);
+    for (std::size_t f = 0; f < frames.size(); ++f) {
+        rig.seek(f);
+        INFO("frame " << f);
+        CHECK(state(rig.engine) == frames[f]);
+    }
+    rig.player.reset();
+
+    // The stage's input is 0.1 everywhere.
+    auto again = app::TakeRender::open(taken, 30.0);
+    const fs::path out = rig.dir / "sound.wav";
+    const auto alone = (*again)->writeSound(nullptr, 0.0, out);
+    REQUIRE(alone.has_value());
+    REQUIRE(*alone);
+    auto written = audio::AudioFile::load(out);
+    REQUIRE(written.has_value());
+    CHECK(written->sampleRate() == kRate);
+    CHECK(written->channels() == 2);
+    CHECK(written->frameCount() == static_cast<std::uint64_t>(1.5 * kRate));
+    CHECK(written->interleaved()[1000] == Approx(0.1f).margin(1e-4));
+
+    // A sound that arrived late is moved earlier: what is past the take's end is silence.
+    REQUIRE((*again)->writeSound(nullptr, 500.0, out).value());
+    auto moved = audio::AudioFile::load(out);
+    REQUIRE(moved.has_value());
+    CHECK(moved->interleaved()[1000] == Approx(0.1f).margin(1e-4));
+    CHECK(moved->interleaved()[moved->interleaved().size() - 2] == 0.0f);
+
+    // The stage's transport was stopped, so the song is not in it.
+    const audio::AudioFile song = audio::AudioFile::fromInterleaved(std::vector<float>(2 * kRate * 4, 0.25f), 2, kRate);
+    REQUIRE((*again)->writeSound(&song, 0.0, out).value());
+    CHECK(audio::AudioFile::load(out)->interleaved()[1000] == Approx(0.1f).margin(1e-4));
+}
+
+TEST_CASE("The song is mixed into a take's sound only where the transport was playing", "[take][render]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    REQUIRE(stage.engine.play().has_value());
+    stage.engine.update(stage.engine.tick(stage.clock));
+    app::TakeRecorderOptions o = stage.options(rig.dir, "sung");
+    o.countInSeconds = 0.0;
+    auto recorder = app::TakeRecorder::start(stage.engine, o);
+    REQUIRE(recorder.has_value());
+    for (int f = 0; f < 30; ++f) {
+        if (f == 15) {
+            stage.engine.pause();
+        }
+        ++stage.frame;
+        stage.now = take::kReplayOriginNs + static_cast<std::uint64_t>(take::frameNanos(stage.frame, {30, 1}));
+        stage.sound(kRate / 30);
+        stage.engine.update(stage.engine.tick(stage.clock));
+    }
+    REQUIRE((*recorder)->stop().has_value());
+    auto render = app::TakeRender::open(rig.dir / "takes" / "sung", 30.0);
+    REQUIRE(render.has_value());
+    const audio::AudioFile song = audio::AudioFile::fromInterleaved(std::vector<float>(2 * kRate * 4, 0.25f), 2, kRate);
+    const fs::path out = rig.dir / "mix.wav";
+    const auto wrote = (*render)->writeSound(&song, 0.0, out);
+    INFO((wrote ? std::string() : wrote.error().message));
+    REQUIRE(wrote.has_value());
+    REQUIRE(*wrote);
+    const auto mixed = audio::AudioFile::load(out);
+    REQUIRE(mixed.has_value());
+    CHECK(mixed->interleaved()[2 * (kRate / 4)] == Approx(0.35f).margin(1e-3)); // playing: both
+    CHECK(mixed->interleaved()[2 * (kRate * 3 / 4)] == Approx(0.1f).margin(1e-3)); // paused: the take alone
 }
 
 TEST_CASE("Takes are listed, finished after a crash, and renamed without overwriting", "[take][library]") {

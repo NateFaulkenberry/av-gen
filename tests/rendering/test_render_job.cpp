@@ -3,6 +3,8 @@
 
 #include "app/engine.hpp"
 #include "app/render_job.hpp"
+#include "app/take_recorder.hpp"
+#include "take/replay_input.hpp"
 #include "assets/exr.hpp"
 #include "assets/image.hpp"
 #include "assets/video_writer.hpp"
@@ -1158,4 +1160,56 @@ TEST_CASE("A job identifies itself by something an address cannot fake", "[gpu][
     INFO(std::string(&two == firstAddress ? "the allocator reused the address"
                                           : "the allocator did not reuse it"));
     CHECK(two.id() != 0);
+}
+
+// ADR-3340: a take rendered through the job: the performance's length, the same frames twice, and not the project's.
+TEST_CASE("A render job renders a take, the same every time", "[gpu][render][take]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    ProjectFixture f;
+    fs::path taken;
+    {
+        app::Engine engine(app::EngineMode::Live);
+        REQUIRE(engine.loadProject(f.project).has_value());
+        auto backend = std::make_unique<take::TakeCapture>(48000, 2);
+        take::TakeCapture* capture = backend.get();
+        REQUIRE(engine.useAudioInputBackend(std::move(backend)).has_value());
+        std::uint64_t now = take::kReplayOriginNs;
+        app::TakeRecorderOptions o;
+        o.takesDir = f.dir / "takes";
+        o.name = "night";
+        o.now = [&] { return now; };
+        o.countInSeconds = 0.5;
+        auto recorder = app::TakeRecorder::start(engine, o);
+        REQUIRE(recorder.has_value());
+        FixedStepClock clock(30.0);
+        const std::vector<float> block(2 * take::TakeCapture::kBlockFrames, 0.3f);
+        for (int frame = 1; frame <= 45; ++frame) {
+            now = take::kReplayOriginNs + static_cast<std::uint64_t>(take::frameNanos(frame, {30, 1}));
+            for (int b = 0; b < 1600 / static_cast<int>(take::TakeCapture::kBlockFrames); ++b) {
+                capture->deliver(block.data(), take::TakeCapture::kBlockFrames);
+            }
+            engine.update(clock.tick());
+        }
+        REQUIRE((*recorder)->stop().has_value());
+        taken = (*recorder)->directory();
+    }
+    const auto render = [&](const fs::path& out) {
+        app::RenderSettings s = smallSettings(out);
+        s.startSeconds = 0.0;
+        s.endSeconds = -1.0;
+        s.take = taken;
+        app::RenderJob job(*ctx, shaders, loadOffline(f.project), s, f.dir);
+        const auto started = job.start();
+        INFO((started ? std::string() : started.error().message));
+        REQUIRE(started.has_value());
+        while (!job.step(4)) {
+        }
+        INFO(job.progress().error);
+        REQUIRE(job.progress().error.empty());
+        return job.frameHashes();
+    };
+    const auto first = render(f.dir / "a");
+    CHECK(first.size() == 10); // one second of performance at 10 fps
+    CHECK(render(f.dir / "b") == first);
 }

@@ -2322,6 +2322,11 @@ void Application::initShowSetup() {
         return r ? std::string() : r.error().message;
     };
     h.playTake = [this](const std::string& name) { return playTake(name); };
+    h.renderTake = [this](const std::string& name) {
+        if (render_ != nullptr && store_->setWorkspace(ui::shell::WorkspaceId::Render)) {
+            render_->useTake(name);
+        }
+    };
     h.goLive = [this] { perform_->requestGoLive(); };
     h.setCompact = [this](bool compact) { panel_->liveCompact = compact; };
     commands_.rebind(

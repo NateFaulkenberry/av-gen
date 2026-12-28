@@ -17,6 +17,9 @@
 // first, so a capture of frame N is frame N of a render from 0; `seek` jumps there, which is O(1) but may differ by
 // small amounts on stateful content (route envelopes, simulations, temporal history: the probe in ADR-2159).
 
+#include "take/take_format.hpp"
+#include "take/take_reader.hpp"
+#include "take/take_writer.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "api/jobs.hpp"
@@ -635,6 +638,14 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                         {"camera", renderCameraJson(request)},
                         {"final", final},
                         {"renderer", rendererName(request.renderer)}}}};
+    if (!request.takeDir.empty()) { // ADR-3340: which performance, as it was, and how its sound was moved
+        const auto events = sha256File(request.takeDir / take::kEventsFile);
+        const auto header = sha256File(request.takeDir / take::kHeaderFile);
+        provenance["take"] = json{{"name", request.takeDir.filename().string()},
+                                  {"eventsSha256", events ? json(*events) : json(nullptr)},
+                                  {"headerSha256", header ? json(*header) : json(nullptr)},
+                                  {"offsetMs", request.takeOffsetMs}};
+    }
     if (request.rehearsal) {
         provenance["liveFingerprint"] = liveFingerprint(engine); // ADR-3360
     }
@@ -1229,7 +1240,12 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "(render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass "
         "`camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is "
         "(nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
-        schema::object({{"range", schema::string("\"start:end\" in seconds, end exclusive, e.g. \"0:4\"")},
+        schema::object({{"range", schema::string("\"start:end\" in seconds, end exclusive, e.g. \"0:4\"; with `take` it may "
+                                                 "be left out, for the whole performance")},
+                        {"take", schema::string("The name of a recorded take of this project, to render the "
+                                                "performance with its sound; times count from where it begins")},
+                        {"offsetMs", schema::number("With take: move its sound this much earlier, for an instrument "
+                                                    "whose sound arrived after its notes")},
                         {"fps", schema::number("Frames per second (default: the project's render fps)", 0.001)},
                         {"width", schema::integer("Pixels (default: the project's render width; give a width alone and the height follows the project's aspect)", 1.0, 16384.0)},
                         {"height", schema::integer("Pixels (default: the project's render height; a height alone sets the width the same way)", 1.0, 16384.0)},
@@ -1248,7 +1264,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"preRoll", schema::boolean("history: seek -- play the frames before the range that its "
                                                     "clouds and particles need (default true); false is a quick "
                                                     "preview, recorded in the result as preRoll skipped")}},
-                       {"range", "output", "path"}),
+                       {"output", "path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
             if (ctx.session() == nullptr) {
@@ -1259,11 +1275,35 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             if (!path) {
                 return ToolResult::failure(path.error());
             }
-            const auto range = parseRange(args.at("range").get<std::string>());
+            std::filesystem::path takeDir;
+            std::optional<std::pair<double, double>> range;
+            if (args.contains("take")) { // ADR-3340: the job reads the take's sound; the caller never does
+                const std::string name = args.at("take").get<std::string>();
+                const fs::path project = ctx.engine().projectPath();
+                if (project.empty() || !take::validTakeName(name)) {
+                    return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("no take called '{}'", name));
+                }
+                takeDir = project.parent_path() / "takes" / name;
+                const auto taken = take::loadTake(takeDir);
+                if (!taken) {
+                    return ToolResult::failure(ToolErrorCode::NotFound,
+                                               fmt::format("take '{}': {}", name, taken.error().message));
+                }
+                const double seconds =
+                    taken->header.seconds() - taken->header.setup.value("startAt", 0.0);
+                range = std::pair{0.0, seconds};
+            }
+            if (args.contains("range")) {
+                const auto asked = parseRange(args.at("range").get<std::string>());
+                range = asked && (!range || asked->first < range->second)
+                            ? std::optional(std::pair{asked->first,
+                                                      range ? std::min(asked->second, range->second) : asked->second})
+                            : std::nullopt;
+            }
             if (!range || range->first < 0.0 || range->second <= range->first) {
                 return ToolResult::failure(ToolErrorCode::InvalidArguments,
                                            fmt::format("range '{}' is not \"start:end\" with 0 <= start < end",
-                                                       args.at("range").get<std::string>()),
+                                                       args.value("range", std::string{})),
                                            "e.g. \"0:4\" for the first four seconds", json{{"field", "range"}});
             }
             const auto history = historyArg(args);
@@ -1275,6 +1315,11 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             request.history = *history;
             request.startSeconds = range->first;
             request.endSeconds = range->second;
+            request.takeDir = takeDir;
+            request.takeOffsetMs = args.value("offsetMs", 0.0);
+            if (!takeDir.empty()) {
+                request.history = RenderHistory::Play;
+            }
             if (output == "video") {
                 const std::string ext = lowerExtension(*path);
                 if (ext != ".mp4" && ext != ".mov") {
