@@ -170,7 +170,8 @@ TEST_CASE("the reviewer is told how to look, and in whose words nothing is expla
     const std::string& p = r->prompt;
     for (const char* says : {"whole picture first", "picture.crop", "every distinct thing", "stranger", "every view", "pass through",
                              "consecutive frames", "Motion not checked", "At most 20", "At most 5", "approved", "Approved earlier",
-                             "PASS", "NOT YET", "references"}) {
+                             "PASS", "NOT YET", "references", "flows, scrolls or loops", "evenly spaced frames",
+                             "at least 5 to 6 seconds", "travels or comes back", "Flow not checked"}) {
         INFO(says);
         CHECK(p.find(says) != std::string::npos);
     }
@@ -184,7 +185,8 @@ TEST_CASE("the reviewer is told how to look, and in whose words nothing is expla
 TEST_CASE("the orchestrator is told when to have a review, what to leave out, and when to stop", "[ai][reviewer][adr3371][text]") {
     const std::string on = ai::delegationRoleText(ai::agentRoles(ai::ArtApps{}), 2);
     for (const char* says : {"REVIEW", "Do not tell it what was changed", "until a review", "second review", "stop working on that item",
-                             "whole camera path", "project.approve", "No review is needed"}) {
+                             "whole camera path", "project.approve", "No review is needed", "flows, scrolls or loops",
+                             "at least 6 seconds", "evenly spaced frames"}) {
         INFO(says);
         CHECK(on.find(says) != std::string::npos);
     }

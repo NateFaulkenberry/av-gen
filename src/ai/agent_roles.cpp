@@ -298,7 +298,7 @@ AgentRole reviewerRole() {
         "what is wrong, what it should be, and how bad it is (severe, clear or slight).\n"
         "- What is right and should be left alone. At most 5 items.\n"
         "- Approved earlier: only when there is something to say.\n"
-        "- What you did not see: views you had no picture of, and \"Motion not checked\" when it was not.\n"
+        "- What you did not see: views you had no picture of, and \"Motion not checked\" or \"Flow not checked\" when it was not.\n"
         "Write plainly and exactly, so that someone who has not seen the picture could find the place and know what to do. "
         "Do not soften a fault, and do not invent one to fill the list.",
         "opus", "high"};
@@ -450,6 +450,10 @@ std::string delegationRoleText(const std::vector<AgentRole>& roles, int maxConcu
             "- For one thing: a view of all of it, a close view, and a view from where the camera passes it. For a whole "
             "scene: stills along the whole camera path, and consecutive frames from short clips wherever something moves; ask "
             "for one ranked list over all of them.\n"
+            "- Where something flows, scrolls or loops (water, smoke, particles, a moving texture), the clip lasts at least 6 "
+            "seconds and shows it up close. Hand over evenly spaced frames from all of it, with the time of each: a gap that "
+            "comes round every few seconds can be in none of a few chosen frames. footage.look makes such a sheet, with the "
+            "times on it, from a clip rendered into the project.\n"
             "- Nothing visual is reported as fixed until a review of current pictures no longer lists it. Tell the person "
             "what the review still lists, worst first, in plain words.\n"
             "- A round is one attempt and one review. If the second review still lists an item, stop working on that item: "

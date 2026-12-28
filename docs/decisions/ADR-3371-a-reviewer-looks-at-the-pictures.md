@@ -47,4 +47,5 @@ is right, in their words. Only the orchestrator writes it among the agents; the 
   engine counts rounds or checks a reply.
 - An approval names a thing in words, not a node. Whether a request touches it is the agent's judgement.
 - Remove in Overview is not undone with Cmd+Z.
-- The reviewer sees stills and a clip's frames, not motion.
+- The reviewer sees stills and a clip's frames, not motion. What flows or loops is judged from evenly spaced frames over at
+  least 5 to 6 seconds; a fault with a longer period is missed.
