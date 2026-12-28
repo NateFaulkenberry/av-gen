@@ -39,7 +39,7 @@ if(APPLE)
             VERBATIM)
         # The install below copies it, so a build of `avgen` alone (tools/package_poc.sh) must make it too.
         add_dependencies(avgen avgen_apple_music_helper)
-        install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/avgen_apple_music" DESTINATION bin)
+        install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/avgen_apple_music" DESTINATION "${AVGEN_INSTALL_BINDIR}")
     endif()
 endif()
 set(AVGEN_APPLE_MUSIC_HELPER "${AVGEN_APPLE_MUSIC_HELPER}" PARENT_SCOPE)
