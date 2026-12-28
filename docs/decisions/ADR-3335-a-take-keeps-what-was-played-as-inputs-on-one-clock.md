@@ -1,6 +1,6 @@
 # ADR-3335: A take keeps what was played as inputs on one clock
 
-Status: accepted (format, writer, reader, recovery and app::TakeRecorder built; no control records yet)
+Status: accepted (built)
 
 ## Context
 

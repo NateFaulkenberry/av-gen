@@ -1212,4 +1212,21 @@ TEST_CASE("A render job renders a take, the same every time", "[gpu][render][tak
     const auto first = render(f.dir / "a");
     CHECK(first.size() == 10); // one second of performance at 10 fps
     CHECK(render(f.dir / "b") == first);
+
+    if (assets::hasNativeVideo()) { // the video carries the take's sound
+        app::RenderSettings s = smallSettings(f.dir / "night.mov");
+        s.startSeconds = 0.0;
+        s.endSeconds = -1.0;
+        s.take = taken;
+        s.output = app::RenderOutput::Video;
+        s.codec = "h264";
+        s.backend = "native";
+        s.muxAudio = true;
+        app::RenderJob job(*ctx, shaders, loadOffline(f.project), s, f.dir);
+        const auto ran = job.run();
+        INFO((ran ? std::string() : ran.error().message));
+        REQUIRE(ran.has_value());
+        CHECK(job.progress().framesWritten == 10);
+        CHECK(fs::file_size(f.dir / "night.mov") > 1024);
+    }
 }

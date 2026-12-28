@@ -1,6 +1,6 @@
 # ADR-3336: Only a person records, and recording leaves the picture alone
 
-Status: accepted (the recorder and the block on take audio built; no control records yet)
+Status: accepted (built: Record in Perform and the block on take audio; the take tools and rehearsal on a take are not built)
 
 ## Context
 
