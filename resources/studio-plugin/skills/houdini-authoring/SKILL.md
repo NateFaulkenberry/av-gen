@@ -24,7 +24,7 @@ Studio runs it inside a sandbox:
 
 - It may write only under the project's `art/` folder, and read the project.
 - No network. No GPU, so **OpenCL nodes fail**: Vellum solvers, OpenCL options on Pyro and other solvers, Copernicus,
-  heightfield erosion. This Mac has no CPU OpenCL device either. Use CPU solvers and SOP tools.
+  heightfield erosion, slump and flow fields. This Mac has no CPU OpenCL device either. Use CPU solvers and SOP tools.
 - A run is stopped after 5 minutes unless you ask for more with `timeoutSeconds` (at most 900). Keep runs short.
 - A run is cut off if a show starts. Do not retry it; say so.
 
@@ -154,8 +154,11 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
   `orient` from `N` yourself (a wrangle) instead of using `yaw`. One scatter node holds one model, so each
   variant becomes its own placements file and its own node: model each variant (`fern_0`, `fern_1`, `fern_2`), import
   them, and hand the engine agent each GLB with its file.
-- **Terrain:** `hf = geo.createNode("heightfield")`, shape it (`heightfield_noise`, `heightfield_erode`, ...; list the
-  parameter names first), set the display flag on the last node, then `avgen_export_heightfield(last, "island")`.
+- **Terrain:** `hf = geo.createNode("heightfield")`, shape it with CPU nodes (`heightfield_noise`, `heightfield_distort`,
+  `heightfield_terrace`, `heightfield_remap`, `heightfield_blur`, `heightfield_clip`, masks from
+  `heightfield_maskbyfeature`; list the parameter names first), set the display flag on the last node, then
+  `avgen_export_heightfield(last, "island")`. The erosion nodes do not cook here: get gullies and strata from noise,
+  distortion and terraces instead.
   Scatter on the same heightfield by turning it into polygons with a `convertheightfield` node, so the points stand on
   the ground the engine will draw.
 - **A fracture or anything made of rigid pieces that moves:** `scatter` points in the shape (`npts`, 8 to 60), a
