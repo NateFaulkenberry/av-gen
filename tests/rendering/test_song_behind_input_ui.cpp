@@ -235,14 +235,27 @@ TEST_CASE("Inspect: Remove main track is shown and does nothing without a song",
     CHECK(rig.edits.history().undoSize() == before);
 }
 
-TEST_CASE("Inspect: Assets lists the project's song, also while a live input sets it aside",
+TEST_CASE("Inspect: Assets shows the project's song, also while a live input sets it aside",
           "[ui][inspect][song][live-input]") {
-    Rig rig;
-    rig.addSong();
-    REQUIRE(rig.ready(Bottom::Assets));
-    CHECK(rig.shows("night-song.wav"));
-    CHECK(rig.text.find("not in use") == std::string::npos);
-    rig.openInput();
-    CHECK(rig.shows("not in use"));
-    CHECK(rig.text.find("night-song.wav") != std::string::npos);
+    // In the project's audio/ folder the file listing may reach it (a row of its own kind); from anywhere the listing
+    // does not reach, the song has a row of its own.
+    for (const bool listed : {true, false}) {
+        INFO("in a listed folder " << listed);
+        Rig rig;
+        const fs::path outside = fs::temp_directory_path() / ("avgen-song-ui-out-" + std::to_string(::getpid()));
+        fs::create_directories(outside);
+        if (listed) {
+            rig.addSong();
+        } else {
+            REQUIRE(rig.engine.loadAudio(writeSong(outside / "night-song.wav")).has_value());
+        }
+        REQUIRE(rig.ready(Bottom::Assets));
+        CHECK(rig.shows(listed ? "night-song" : "night-song.wav"));
+        CHECK(rig.text.find("not in use") == std::string::npos);
+        rig.openInput();
+        CHECK(rig.shows("not in use"));
+        CHECK(rig.text.find("night-song") != std::string::npos);
+        std::error_code ec;
+        fs::remove_all(outside, ec);
+    }
 }
