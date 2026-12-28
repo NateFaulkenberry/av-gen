@@ -8,6 +8,7 @@
 #include "gpu/context.hpp"
 #include "gpu/shader_library.hpp"
 #include "shaders/shader_layers.hpp"
+#include "shaders/surface_shader.hpp"
 
 #include <webgpu/webgpu_cpp.h>
 
@@ -23,7 +24,7 @@ namespace avgen::rendering {
 class SurfaceShaders {
 public:
     static constexpr std::size_t kVariants = 3;      // LitVariant: opaque, opaque two-sided, blended
-    static constexpr std::size_t kMaxSurfaces = 8;   // ADR-3345's limit for a scene
+    static constexpr std::size_t kMaxSurfaces = shaders::kMaxSurfaceShaders;
     using Start = std::function<void(const wgpu::RenderPipelineDescriptor&)>;
     // Makes the descriptor of one variant from the module and starts it. False when it cannot.
     using Builder = std::function<bool(const wgpu::ShaderModule& module, std::size_t variant, const Start& start)>;

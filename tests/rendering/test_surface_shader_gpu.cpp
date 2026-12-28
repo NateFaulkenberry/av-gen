@@ -252,8 +252,9 @@ TEST_CASE("a live picture draws the model plain until its surface shader is read
     const gpu::ImageF plain = b.draw();
     b.renderer->setCompiledMaterials(rendering::CompiledMaterialsMode::Async);
     b.wear(surfaceSource("s.color = inputs.tint.rgb;"));
-    const Diff first = differ(plain, b.draw());
-    Diff last = first;
+    Diff last = differ(plain, b.draw()); // its pipeline lands when events are processed, below
+    INFO("first picture: left " << last.left << ", right " << last.right);
+    CHECK(last.left < 0.004);
     const auto began = std::chrono::steady_clock::now();
     while (last.leftPixels < 500 && std::chrono::steady_clock::now() - began < std::chrono::seconds(120)) {
         b.ctx->processEvents();

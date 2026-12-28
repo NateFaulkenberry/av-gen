@@ -25,6 +25,7 @@
 namespace avgen::shaders {
 
 inline constexpr std::string_view kSurfaceNamePrefix = "zu_";
+inline constexpr std::size_t kMaxSurfaceShaders = 8; // switched on in one scene
 
 // True when the body defines `fn surface(`.
 [[nodiscard]] bool bodyDefinesSurface(const std::string& body);

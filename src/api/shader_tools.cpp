@@ -27,6 +27,7 @@
 #include "scene/composition.hpp"
 #include "shaders/shader_layers.hpp"
 #include "shaders/shader_safety.hpp"
+#include "shaders/surface_shader.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -322,6 +323,22 @@ std::optional<ToolResult> readSurfaceTarget(app::Engine& engine, const SurfaceTa
                       json{{"field", "material"}});
     }
     return std::nullopt;
+}
+
+// The renderer draws the first eight and leaves any after them plain, so the ninth is refused where it is switched on.
+std::optional<ToolResult> refuseNinthSurface(const app::Engine& engine, const std::string& name) {
+    std::vector<std::string> on;
+    for (const auto& l : engine.shaderLayers().layers()) {
+        if (l->stage == shaders::LayerStage::Surface && l->enabled && l->name != name) {
+            on.push_back(l->name);
+        }
+    }
+    if (on.size() < shaders::kMaxSurfaceShaders) {
+        return std::nullopt;
+    }
+    return refuse(ToolErrorCode::FailedPrecondition,
+                  fmt::format("the scene has {} surface shaders switched on, and that is the most it may have", on.size()),
+                  "remove one or switch it off with shader.set: " + listed(on), json{{"field", "name"}});
 }
 
 } // namespace
@@ -654,6 +671,11 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                 }
                 entry["node"] = on.node;
                 entry["material"] = on.material;
+                if (!replaced || block[static_cast<std::size_t>(at)].value("enabled", true)) {
+                    if (auto bad = refuseNinthSurface(engine, name)) {
+                        return *bad;
+                    }
+                }
             }
             json values = shader.value("inputs", json::object());
             if (replaced) {
@@ -781,6 +803,11 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                 entry["material"] = on.material;
             }
             if (args.contains("enabled")) {
+                if (surface && args.at("enabled").get<bool>()) {
+                    if (auto bad = refuseNinthSurface(engine, name)) {
+                        return *bad;
+                    }
+                }
                 entry["enabled"] = args.at("enabled").get<bool>();
             }
             if (args.contains("stage")) {

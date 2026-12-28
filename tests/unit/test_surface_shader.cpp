@@ -455,3 +455,21 @@ TEST_CASE("a surface shader and a picture layer of one name give way to each oth
     REQUIRE(code(rig.add("look", json{{"node", "stone"}})) == "none");
     CHECK(rig.worn() == Names{"rock"});
 }
+
+TEST_CASE("a ninth surface shader is refused where it is switched on, and one of the eight can still be changed",
+          "[surface-shader][api]") {
+    Rig rig("ninth");
+    for (int i = 1; i <= 8; ++i) {
+        REQUIRE(code(rig.add(fmt::format("s{}", i), json{{"node", i % 2 == 0 ? "shell" : "stone"}})) == "none");
+    }
+    const auto ninth = rig.add("s9", json{{"node", "shell"}});
+    REQUIRE_FALSE(ninth.success);
+    CHECK(ninth.error->message.find("8 surface shaders") != std::string::npos);
+    CHECK(ninth.error->recovery.find("'s1'") != std::string::npos);
+    CHECK(rig.engine.shaderLayers().size() == 8);
+    CHECK(code(rig.add("s3", json{{"node", "shell"}})) == "none"); // a new version of one of them
+    CHECK(code(rig.add("over", json{{"stage", "post"}}, kTint)) == "none"); // over the picture: not one of the eight
+    REQUIRE(code(rig.call("shader.set", json{{"name", "s1"}, {"enabled", false}})) == "none");
+    CHECK(code(rig.add("s9", json{{"node", "shell"}})) == "none");
+    CHECK_FALSE(rig.call("shader.set", json{{"name", "s1"}, {"enabled", true}}).success);
+}
