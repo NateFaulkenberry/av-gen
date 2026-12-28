@@ -169,7 +169,7 @@ TEST_CASE("Claude accounts: the preferences never hold anything token-like", "[a
         for (const auto& [k, v] : doc.at("claude").at("agents").items()) agentKeys.push_back(k);
         CHECK(agentKeys == std::vector<std::string>{"art", "atOnce", "blender", "blenderMcp", "designer", "engine",
                                                     "filmReader", "filmReaderAgreed", "houdini", "materialLibrary",
-                                                    "painter", "painterVramMb"});
+                                                    "painter", "painterVramMb", "reviewer"});
         const auto& agents = doc.at("claude").at("agents");
         REQUIRE(agents.at("filmReaderAgreed").is_boolean());
         CHECK_FALSE(agents.at("filmReaderAgreed").get<bool>()); // nobody has agreed
