@@ -48,6 +48,7 @@ public:
     [[nodiscard]] std::uint64_t frame() const { return next_ == 0 ? 0 : next_ - 1; }
 
 private:
+    void useTempo(double bpm); // ADR-3359: what the take was played with
     struct Timed {
         std::int64_t nanos = 0;
         take::TakeEvent event;

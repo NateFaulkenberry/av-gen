@@ -6,6 +6,7 @@
 
 #include "app/engine.hpp"
 #include "core/log.hpp"
+#include "graph/detail.hpp"
 
 namespace avgen::app {
 

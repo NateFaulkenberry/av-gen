@@ -150,7 +150,8 @@ For a smaller question, answer it in a sentence or two with the readings behind 
 Reading never does. These do, so use them only when the request is for a change that rests on them, and say what you
 did.
 
-- **`audio.set_feeds`** chooses which source runs the beat clock, the hits, the levels and the audio history for the
+- **`audio.set_feeds`** chooses which source runs the beat clock (of a loaded song; live
+  the beat is the MIDI clock or the transport's tempo), the hits, the levels and the audio history for the
   whole project. Right when one stem clearly carries what a feed should follow and the mix muddies it. Read
   `audio.get_feeds` first: feeds already set are someone's choice, and everything that already reacts will change with
   them. Wrong for one response: route that stem's own signal and leave the feeds alone. Wrong for the beat when no stem

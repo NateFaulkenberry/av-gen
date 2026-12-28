@@ -86,6 +86,9 @@ json AppSettings::toJson() const {
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
     }
+    if (!live.midiClockDevice.empty()) {
+        doc["live"]["midiClockDevice"] = live.midiClockDevice; // ADR-3359
+    }
     if (!live.setList.empty()) {
         doc["live"]["setList"] = live.setList; // ADR-2425
     }
@@ -225,6 +228,7 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
             out.live.midiInput = "*";
         }
         out.live.smoothing = std::clamp(lv->value("smoothing", out.live.smoothing), 0.25f, 4.0f);
+        out.live.midiClockDevice = lv->value("midiClockDevice", out.live.midiClockDevice); // ADR-3359
         if (const auto off = lv->find("midiDisabled"); off != lv->end() && off->is_array()) { // ADR-1704
             for (const auto& id : *off) {
                 if (id.is_string()) {

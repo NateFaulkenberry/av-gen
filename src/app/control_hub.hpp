@@ -156,6 +156,10 @@ public:
     void setDisabledDevices(std::vector<std::string> ids);
     [[nodiscard]] const std::vector<std::string>& disabledDevices() const { return disabledDevices_; }
     [[nodiscard]] bool deviceEnabled(std::uint16_t slot) const;
+    // ADR-3359: the device whose clock, Start, Stop, Continue and song position are followed (by stable id), this
+    // machine's choice. "" follows the first device that sends clock, for as long as it keeps sending.
+    void setClockDevice(std::string id);
+    [[nodiscard]] const std::string& clockDevice() const { return clockDevice_; }
     // A test seam: the input's device removal for an injected source (as unplugging it).
     void injectMidiRemoval(const std::string& source);
 
@@ -197,6 +201,8 @@ private:
     friend class TakeRecorder;
     void queueAction(control::MidiAction action);
     void performActions(Engine& engine);
+    // Whether the clock and transport of this message's device are the ones followed now.
+    [[nodiscard]] bool followsClock(const control::MidiMessage& message, bool replayed);
     // Query replies and feedback.
     [[nodiscard]] control::OscSender* replySender(const control::OscMessage& request);
     [[nodiscard]] control::OscMessage parameterMessage(const params::IParameter& parameter) const;
@@ -236,6 +242,11 @@ private:
     std::vector<std::string> disabledDevices_;
     std::vector<bool> deviceDisabled_; // by slot
     std::set<std::pair<std::uint16_t, std::uint8_t>> pedals_; // sustain pedals down: device, channel
+    std::string clockDevice_;                    // ADR-3359
+    std::string replayClockDevice_;              // the same, of the take being played
+    std::optional<std::uint16_t> clockSlot_;     // automatic: the device held to
+    std::uint64_t clockSeenNs_ = 0;              // its last clock, on the frame clock
+    std::vector<control::MidiMessage> pendingTransport_; // Start, Stop, Continue, song position to play
     std::string sceneKey_;
     bool rebuildPending_ = true;
     bool freshRebuild_ = true;  // a new map or scene: gates released, runtime state forgotten

@@ -449,6 +449,10 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         # ADR-2881: `--hybrid`'s settings (the camera among them) are built by a function in this file, which a test calls.
         "${CMAKE_SOURCE_DIR}/src/app/hybrid_cli.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/settings.cpp" # ADR-3359: the clock device is kept there
+        "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/projection.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/live_mode.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/take_player.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/offline_engine.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/rehearsal.cpp" # ADR-3360

@@ -94,7 +94,7 @@ void drawFeedsRow(app::Engine& engine) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Feeds");
     if (ImGui::IsItemHovered()) {
-        tooltip("Which source drives the beat clock (beat.*, bars, music.*) and feeds response.*: the hits (low, "
+        tooltip("Which source drives a loaded song's beat clock (beat.*, bars, music.*) and feeds response.*: the hits (low, "
                 "onset) and the levels (bass, level, sustain, ...). The main mix works for every project. A role names "
                 "the first source of that role, whatever its key. An inactive source feeds nothing; a missing one "
                 "falls back to the mix.");
@@ -102,8 +102,8 @@ void drawFeedsRow(app::Engine& engine) {
     ImGui::SameLine();
     changed |= feedCombo("Beat", feeds.beat, keys, false, engine);
     if (ImGui::IsItemHovered()) {
-        tooltip("The beat clock from this source: a clean kick or drum bus gives a steadier grid than a full mix. A "
-                "running MIDI clock still wins.");
+        tooltip("A loaded song's beat clock from this stem: a clean kick or drum bus gives a steadier grid than a "
+                "full mix. Live, the beat is the MIDI clock or the transport's tempo.");
     }
     ImGui::SameLine();
     const bool custom = std::any_of(feeds.hit.begin(), feeds.hit.end(), [](const auto& h) { return h.has_value(); });

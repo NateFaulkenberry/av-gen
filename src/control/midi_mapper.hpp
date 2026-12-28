@@ -11,6 +11,8 @@
 //   * note behaviour: a gate held while ANY note of its range is held (a fixed set of held notes,
 //     released when their device goes away, the mapping leaves, or the scene changes), a toggle,
 //     a trigger with or without velocity;
+//   * the sustain pedal (CC 64): a key let go while its pedal is down holds its gate until the pedal comes up. Toggles,
+//     triggers and actions are not touched by it, and a mapping of CC 64 itself still receives it;
 //   * ADR-1606 pickup, as before, for the continuous kinds;
 //   * several mappings on one destination combined by the destination's policy (replace, max, add).
 //
@@ -93,7 +95,7 @@ public:
     void beginFrame(MidiTargets& targets);
     // Once a frame, after apply: smoothing.
     void advance(double dtSeconds, MidiTargets& targets);
-    // Every gate low (a scene change, MIDI turned off).
+    // Every gate low and every pedal up (the end of a take or a rehearsal).
     void releaseAll(MidiTargets& targets);
     // The toggle of the mapping `id` is on (ADR-3335: a take starts with the toggles it was recorded with).
     void latchToggle(std::string_view id);
@@ -111,6 +113,7 @@ private:
         std::uint16_t device = 0;
         std::uint8_t channel = 0;
         std::uint8_t note = 0;
+        bool sustained = false; // the key is up and the pedal holds it
     };
     static constexpr std::size_t kMaxHeld = 16; // beyond it a gate stays high until the set empties
     struct Runtime {
@@ -149,6 +152,12 @@ private:
     void pulse(Entry& e, float y, MidiTargets& targets, double nowSeconds);
     void fireAction(Entry& e, bool high, MidiTargets& targets, double nowSeconds);
     void releaseGate(Entry& e, MidiTargets& targets);
+    // Every held note has gone: the gate closes now, or on the next frame when it was also pressed in this one.
+    void closeGate(Entry& e, MidiTargets& targets);
+    void setPedal(std::uint16_t device, std::uint8_t channel, bool down, MidiTargets& targets);
+    [[nodiscard]] bool pedalDown(std::uint16_t device, std::uint8_t channel) const {
+        return (pedals_[device % pedals_.size()] >> (channel & 0x0F) & 1U) != 0;
+    }
     static bool gateOpen(const Runtime& rt) { return rt.heldCount > 0 || rt.heldOverflow || rt.releasePending; }
     // After a gate's write or release: tells the targets when no key holds the parameter any more.
     void noteKeyWrite(const Entry& e, MidiTargets& targets) const;
@@ -158,6 +167,7 @@ private:
     std::vector<MidiMappingStatus> statuses_;
     std::unordered_map<std::string, std::size_t> statusIndex_;
     std::vector<MidiDeviceSlot> devices_;
+    std::array<std::uint16_t, 64> pedals_{}; // by device slot, a bit per channel: the sustain pedal is down
 
     // The index: entries by (kind, number), and by kind for "any number" and the kinds without one.
     std::array<std::vector<std::uint16_t>, 128> byCc_, byNote_, byPoly_, byProgram_;

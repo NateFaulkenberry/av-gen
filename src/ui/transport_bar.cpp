@@ -317,12 +317,17 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     // only read is the defect, not the feature.
     auto bpm = static_cast<float>(tempo.bpm);
     ImGui::SetNextItemWidth(78.0f);
+    const bool clockDrives = engine.clockDrivesLiveTempo(); // ADR-3359: then there is nothing to set
     const bool overridden = tempo.source == audio::TempoProvenance::UserOverride;
     if (!overridden) {
         ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
     }
+    ImGui::BeginDisabled(clockDrives);
     const bool changed = ImGui::DragFloat("##tempo", &bpm, 0.1f, static_cast<float>(audio::kMinPlausibleBpm),
                                           static_cast<float>(audio::kMaxPlausibleBpm), "%.2f bpm");
+    tempoField_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x,
+                   ImGui::GetItemRectMax().y};
+    ImGui::EndDisabled();
     if (!overridden) {
         ImGui::PopStyleColor();
     }
@@ -375,6 +380,7 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     case audio::TempoProvenance::Detected:
         ImGui::TextDisabled("analysis");
         break;
+    case audio::TempoProvenance::TransportDefault: // nothing typed: the number needs no origin
     case audio::TempoProvenance::None:
         break;
     }
@@ -382,6 +388,15 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     // ADR-1783: the manual beat clock. One marked beat plus the tempo above is the file's beat clock. The button marks
     // the playhead as beat 1 of a bar; marked, it shows where, a click re-marks and a right-click clears.
     ImGui::SameLine(0.0f, 8.0f);
+    if (engine.liveTempo()) { // ADR-3359: live the button says where beat 1 is, now
+        ImGui::SmallButton("Beat 1 now##beatmark");
+        beatButton_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x,
+                       ImGui::GetItemRectMax().y};
+        if (ImGui::IsItemActivated()) {
+            engine.beatOneNow();
+        }
+        return;
+    }
     const std::optional<double> anchor = engine.beatAnchor();
     const std::string label = anchor ? fmt::format("beat 1 @ {:.2f} s##beatmark", *anchor) : std::string("Mark beat##beatmark");
     if (anchor) {
@@ -390,13 +405,15 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     if (ImGui::SmallButton(label.c_str())) {
         engine.setBeatAnchor(snapshot.positionSeconds);
     }
+    beatButton_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x,
+                   ImGui::GetItemRectMax().y};
     if (anchor) {
         ImGui::PopStyleColor();
     }
     if (ImGui::IsItemHovered()) {
         tooltipUnformatted(anchor ? "The manual beat clock: beats every 60 / bpm seconds through this marked beat, "
                                     "which is beat 1 of a bar. It overrides the analysed grid; a running MIDI clock "
-                                    "still wins, and live input keeps its tracker.\n\n"
+                                    "still wins.\n\n"
                                     "Click to mark the playhead instead. Right-click to clear the mark."
                                   : "Mark the playhead as beat 1 of a bar. With the tempo, that makes a manual beat\n"
                                     "clock that replaces the analysed grid (for a track the analysis gets wrong).\n"

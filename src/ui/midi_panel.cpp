@@ -1,3 +1,4 @@
+#include "ui/live_tempo_row.hpp"
 #include "ui/midi_panel.hpp"
 
 #include "app/engine.hpp"
@@ -1521,6 +1522,8 @@ void MidiPanel::drawDevices(app::Engine& engine) {
                         static_cast<unsigned long long>(status.midi.messages),
                         static_cast<unsigned long long>(status.midi.coalesced),
                         static_cast<unsigned long long>(status.midi.dropped), static_cast<unsigned long long>(status.ignored));
+
+    drawClockDevice(engine, onClockDeviceChanged, &clockBox_); // ADR-3359
 
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit |
                                   ImGuiTableFlags_ScrollY;

@@ -102,8 +102,8 @@ analyses the stem again).
 By default the beat clock (`beat.*`, bars, `music.*`) and `response.*` follow the main mix. The **Feeds** row, under
 the Inputs table and under the Stems section, lets a source drive them instead:
 
-- **Beat**: the beat clock from this source. A clean kick or drum bus gives a steadier grid than a full mix. A running
-  MIDI clock still wins.
+- **Beat**: for a loaded song, the beat clock from this stem. A clean kick or drum bus gives a steadier grid than a
+  full mix. While live the beat comes from a MIDI clock or the transport's tempo, never from a source.
 - **Hits**: `response.low` and `response.onset` (their envelopes and the onset register) from this source. From a drum
   bus, the bass line in the mix no longer fires `response.low`.
 - **Levels**: `response.bass`, `level`, `levelSlow`, `intensity`, `sustain`, `transient`, `flux`, `mid` and `high`

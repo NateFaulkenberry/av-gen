@@ -1,5 +1,6 @@
 #include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
+#include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -5182,6 +5183,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
         // ADR-1704: MIDI devices switched off in the MIDI panel are this machine's choice, kept with its other settings.
         engine_->control().setDisabledDevices(settings_.live.midiDisabled);
+        ui::keepClockDevice(*engine_, panel_->midi, settings_, [this] { saveSettings(); }); // ADR-3359
         // ADR-1705: the MIDI rig, this performer's mappings for every scene, beside the settings and never in a project.
         midiRigPath_ = control::MidiRig::pathIn(prefs);
         if (auto rig = control::MidiRig::load(midiRigPath_); !rig) {

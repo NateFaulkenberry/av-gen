@@ -1600,7 +1600,8 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
     }
     if (onBeat > 0) {
         cannot.push_back(fmt::format("{} route(s) that follow the beat or tempo: a live show takes those from a MIDI "
-                                     "clock or the transport, which a rehearsal does not play",
+                                     "clock or the transport's tempo; a rehearsal runs the transport's and does not "
+                                     "judge them",
                                      onBeat));
     }
     cannot.push_back("a controller layout kept on this computer, and how real hardware feels");

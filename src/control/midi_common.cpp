@@ -24,6 +24,7 @@ const char* midiKindName(MidiKind kind) {
     case MidiKind::Start: return "Start";
     case MidiKind::Continue: return "Continue";
     case MidiKind::Stop: return "Stop";
+    case MidiKind::SongPosition: return "SongPosition";
     case MidiKind::Nrpn: return "NRPN";
     case MidiKind::Rpn: return "RPN";
     case MidiKind::DeviceRemoved: return "DeviceRemoved";
@@ -141,8 +142,12 @@ MidiMessage makeChannelVoice(std::uint8_t status, const std::uint8_t* data, std:
         m.value14 = static_cast<std::uint16_t>((static_cast<std::uint16_t>(data[1] & 0x7F) << 7) |
                                                (data[0] & 0x7F));
         break;
-    default:
-        m.kind = MidiKind::Other;
+    default: // of the system common messages, only the song position carries data here
+        m.kind = status == 0xF2 ? MidiKind::SongPosition : MidiKind::Other;
+        m.channel = 0;
+        if (status == 0xF2) {
+            m.value14 = static_cast<std::uint16_t>((static_cast<std::uint16_t>(data[1] & 0x7F) << 7) | (data[0] & 0x7F));
+        }
         break;
     }
     return m;
@@ -175,11 +180,11 @@ std::size_t parseMidiBytes(std::span<const std::uint8_t> bytes, MidiParserState&
             // Any status byte terminates an unterminated sysex.
             state.inSysex = false;
             state.pendingCount = 0;
-            if (isChannelVoice(byte)) {
-                state.runningStatus = byte;
+            if (isChannelVoice(byte) || byte == 0xF2) {
+                state.runningStatus = byte; // F2 gathers its two data bytes, and runs no further
             } else {
-                // System common (F1..F6): delivered as Other on the status byte; their data bytes
-                // (if any) are discarded because running status is cleared.
+                // Other system common (F1, F3..F6): delivered as Other on the status byte; their data
+                // bytes (if any) are discarded because running status is cleared.
                 state.runningStatus = 0;
                 MidiMessage m;
                 m.kind = MidiKind::Other;
@@ -198,6 +203,9 @@ std::size_t parseMidiBytes(std::span<const std::uint8_t> bytes, MidiParserState&
         if (state.pendingCount >= channelVoiceDataCount(state.runningStatus)) {
             out.push_back(makeChannelVoice(state.runningStatus, state.pending, timestampNs, device));
             state.pendingCount = 0;
+            if (state.runningStatus == 0xF2) {
+                state.runningStatus = 0;
+            }
         }
     }
     return out.size() - before;

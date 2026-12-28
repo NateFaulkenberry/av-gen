@@ -5,6 +5,7 @@
 // latencies. Everything it changes is either this machine's (devices, smoothing, AA: the settings file) or the
 // project's existing `audio/inputGain` parameter.
 
+#include "ui/live_tempo_row.hpp"
 #include "ui/control_panel.hpp"
 
 #include "audio/audio_input.hpp"
@@ -718,6 +719,8 @@ void ControlPanel::drawLiveAudio(app::Engine& engine) {
                         "the music's own loudness, so they only need it above -60 dBFS.");
             }
         }
+        ImGui::Spacing();
+        drawLiveTempo(engine); // ADR-3359
     }
 }
 

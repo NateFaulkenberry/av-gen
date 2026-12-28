@@ -9,6 +9,7 @@
 
 #include "control/control_map.hpp"
 #include "control/midi_learn.hpp"
+#include "ui/transport_bar.hpp"
 
 #include <functional>
 #include <string>
@@ -34,6 +35,10 @@ public:
 
     // Installed by the host: the devices switched off on this machine changed (saved in the app settings).
     std::function<void(const std::vector<std::string>&)> onDisabledDevicesChanged;
+    // ADR-3359: whose clock is followed, chosen here; the app keeps it with this machine's settings.
+    std::function<void(const std::string&)> onClockDeviceChanged;
+    // Where "Clock from" was last drawn, on the Devices tab (zero size before it has been).
+    [[nodiscard]] TransportBar::FieldRect clockBox() const { return clockBox_; }
 
 private:
     void drawLearnBar(app::Engine& engine);
@@ -43,6 +48,8 @@ private:
     void drawDevices(app::Engine& engine);
     // A searchable destination tree (control channels, then the parameter registry by group). True on a change.
     bool destinationPicker(const char* id, app::Engine& engine, control::BindingTarget& target, float width);
+
+    TransportBar::FieldRect clockBox_{};
 
     // Learn.
     control::BindingTarget learnTarget_;

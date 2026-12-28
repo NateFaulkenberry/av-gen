@@ -12,6 +12,7 @@
 #include "core/hash.hpp"
 #include "app/camera_director.hpp"
 #include "app/control_hub.hpp"
+#include "control/live_beat.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/music_runtime.hpp"
 #include "app/offline_worker.hpp"
@@ -184,6 +185,7 @@ struct SignalClock {
     std::uint32_t lastAnalysisBeatCount = 0;
     double clockBeats = 0.0;
     bool haveClockBeats = false;
+    control::LiveBeat live; // ADR-3359: the beat clock while live
     std::int64_t lastPhraseIndex = kNoIndex;
     // ADR-899: which section of the sequence's section timeline the previous frame was in (-1 = none).
     std::int64_t lastSectionIndex = kNoIndex;
@@ -315,6 +317,10 @@ public:
     [[nodiscard]] std::shared_ptr<const SaveTicket> pendingSaveTicket() const;
     // For tests: on the writing thread, before anything is renamed; an error returned fails the save there.
     std::function<std::string()> beforeSaveRenameForTest;
+    // A test's: a Live engine that loads audio takes its output by hand (audio::AudioPlayer::pull) and opens no device.
+    void useSilentOutputForTest() {
+        player_ = std::make_unique<audio::AudioPlayer>(audio::AudioPlayer::Output::Pulled);
+    }
     // What a save records against the scene file: the live side, taken on the engine's thread. Comparing it with the file
     // (`addSceneOverlays`) needs no engine, so an autosave does that, and reads the file, on its own thread.
     struct SceneLive {
@@ -1013,6 +1019,10 @@ public:
     // --sonic-live-log). Indexed by SignalId: the event's strength, or 0 when it did not fire. Off unless asked for.
     void setKeepFrameEvents(bool keep) { keepFrameEvents_ = keep; }
     [[nodiscard]] const std::vector<float>& frameEvents() const { return frameEvents_; }
+    // ADR-3359: live audio input, or a live project with no song loaded. The beat is then a MIDI clock that has a
+    // tempo and otherwise the transport's tempo (`kDefaultLiveBpm` when none was set), whatever `tempoSource` says.
+    static constexpr double kDefaultLiveBpm = 120.0;
+    [[nodiscard]] bool liveTempo() const { return input_ != nullptr || (projectIsLive() && !(audioDurationSeconds() > 0.0)); }
     // Tempo source (saved in the project's "control" block as "tempoSource").
     void setTempoSource(TempoSource source);
     [[nodiscard]] TempoSource tempoSource() const { return tempoSource_; }
@@ -1044,6 +1054,17 @@ public:
     // The artist's number. Setting it makes it win over everything below; clearing returns the
     // project to whatever the file and the analyzer say.
     void setTempoOverride(double bpm);
+    // ADR-3359: the player's beat while live. Both do nothing when the tempo is not live.
+    // Says that now is beat 1 of a bar.
+    void beatOneNow() { markBeat(0); }
+    // One tap of a tapped tempo: the first of a run is beat 1, and from the second the taps give the transport's
+    // tempo. A MIDI clock owns the tempo while it has one, so a tap then does nothing.
+    void tapTempo();
+    void tapTempoAt(double seconds); // `seconds` on any steady clock
+    // Marks the beat as `beatOneNow` (0) or a later tap of a run (the number of beats after its first) does.
+    void markBeat(int beatsAfterBarStart);
+    // A MIDI clock is giving the live tempo.
+    [[nodiscard]] bool clockDrivesLiveTempo() const { return liveTempo() && midiClockActive_; }
     void clearTempoOverride();
     [[nodiscard]] const audio::AudioTempo& tempoOverride() const { return tempoOverride_; }
     // ADR-1783: the manual beat clock. One hand-marked beat (seconds on the project clock; it is beat 1 of a bar)
@@ -1789,12 +1810,11 @@ private:
         double midiPhase = 0.0;
         std::uint32_t midiCount = 0;
         bool midiPulse = false;
-        // ADR-1581: live input with a beat feed on an active input source: its tracker instead of the mix's.
-        const analysis::BeatState* sourceBeat = nullptr;
-        bool sourceBeatHeld = false; // the beat feed is a live source that is inactive now: free-run, no resync
         double position = 0.0;
         double duration = 0.0;
         bool playing = false;
+        bool live = false;            // ADR-3359: `liveBeat` is the clock, and nothing else
+        control::LiveBeatInput liveBeat;
     };
     // The time and beat signals of `time`, advancing the beat clock. Returns the beat pulse.
     bool advanceClock(SignalClock& clock, signals::SignalBus& bus, const FrameTime& time,
@@ -2320,11 +2340,6 @@ private:
     [[nodiscard]] std::optional<app::MusicRuntime::BeatFields> gridBeatAt(std::size_t frameIndex) const;
     // Live (ADR-1580/1581): the fed input sources' feeds for the live Sonic step, and the beat feed's source's tracker.
     std::unique_ptr<analysis::LiveFeedMixer> liveFeeds_;
-    int liveBeatSource_ = -1;           // index into inputSources_ of the beat feed's source, -1 none
-    analysis::BeatState liveBeat_{};    // its tracker after the newest hop the render thread took
-    bool liveBeatValid_ = false;        // ...while the source is active
-    mutable std::uint32_t liveGridCount_ = 0;
-    [[nodiscard]] std::optional<app::MusicRuntime::BeatFields> liveGridBeat() const;
     // The stems at `to` onto `bus` (the engine's own, or a seek replay's engine-shaped scratch bus), events since `from`;
     // then the role aliases (publishRoles).
     void publishStems(signals::SignalBus& bus, double from, double to) const;
@@ -2357,6 +2372,9 @@ private:
     // The artist's tempo. Persisted; `available` false means "not overridden", which is not the
     // same as 0 bpm.
     audio::AudioTempo tempoOverride_;
+    int pendingBeatMark_ = -1; // ADR-3359: taken by the next frame's clock
+    std::vector<double> taps_; // the latest taps of the run, up to 8
+    int tapBeats_ = 0;         // taps since the run's first
     std::optional<double> beatAnchor_; // ADR-1783
     Transport transport_;
     // The interactive seek's outstanding request. See `requestSeek`.

@@ -149,6 +149,12 @@ std::string eventToLine(const TakeEvent& e) {
     case TakeEventKind::Transport:
         j = {{"k", "transport"}, {"t", e.hostNs}, {"action", actionName(e.action)}, {"pos", e.position}};
         break;
+    case TakeEventKind::Tempo:
+        j = {{"k", "tempo"}, {"t", e.hostNs}, {"bpm", e.position}};
+        break;
+    case TakeEventKind::BeatMark:
+        j = {{"k", "beat"}, {"t", e.hostNs}, {"after", e.position}};
+        break;
     case TakeEventKind::Scene:
         j = {{"k", "scene"}, {"t", e.hostNs}, {"name", e.textView()}};
         break;
@@ -220,6 +226,12 @@ std::optional<TakeEvent> eventFromLine(std::string_view line) {
             e.kind = TakeEventKind::Transport;
             e.action = *action;
             e.position = j.at("pos").get<double>();
+        } else if (k == "tempo") {
+            e.kind = TakeEventKind::Tempo;
+            e.position = j.at("bpm").get<double>();
+        } else if (k == "beat") {
+            e.kind = TakeEventKind::BeatMark;
+            e.position = j.at("after").get<double>();
         } else if (k == "scene") {
             e.kind = TakeEventKind::Scene;
             e.setText(j.at("name").get<std::string>());
