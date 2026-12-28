@@ -1034,6 +1034,80 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
+        T t("project.autosave-with-cursor-in-message", "project",
+            "A half-typed message with the cursor in it does not hold autosave back, and is left as it was");
+        t.home()
+            .screen("Create")
+            .component("the message box, the project's file")
+            .expect("with an edit unsaved, half a message in the box and the cursor left in the middle of it, nothing "
+                    "held and no request running, the project's file is written once the interval is up; the text, the "
+                    "cursor and the keyboard stay as they were")
+            .tag("real-input")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Autosave Cursor");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      if (!d.projectOpen()) {
+                          return StepResult::running("waiting for the new project");
+                      }
+                      d.vars["file"] = d.projectFile().string();
+                      return StepResult::done();
+                  },
+                  30.0)
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("an edit (field of view 41.25, through the engine)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 41.25}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the project to say it is edited", 5.0)
+            .type("half a message", byId(kCreateThread, "##message"), "half a thought")
+            .key("Left", "Left")
+            .key("Left", "Left")
+            .key("Left", "Left")
+            .step("autosave every second", [](Driver& d) {
+                d.autosaveEvery(1.0);
+                return StepResult::done();
+            })
+            .waitFor("the edit is on disk, with the cursor still in the box",
+                     [](Driver& d) { return !fileHas(d.vars["file"], "41.25").has_value(); },
+                     "the project itself to be saved", 20.0)
+            .step("autosave off", [](Driver& d) {
+                d.autosaveEvery(0.0);
+                return StepResult::done();
+            })
+            .check("the text is as it was", [](Driver& d) -> std::optional<std::string> {
+                if (d.create() == nullptr || d.create()->draft() != "half a thought") {
+                    return std::string("the half-typed message changed");
+                }
+                return std::nullopt;
+            })
+            .step("type where the cursor was left", [](Driver& d) { return d.typeText("X"); })
+            .check("the keyboard and the cursor stayed", [](Driver& d) -> std::optional<std::string> {
+                if (d.create()->draft() != "half a thouXght") {
+                    return fmt::format("typing after the save gave \"{}\"", d.create()->draft());
+                }
+                return std::nullopt;
+            })
+            .step("File > Close Project", closeProject)
+            .waitFor("the question or Home",
+                     [](Driver& d) { return d.windowOpen(kAsk) || !d.projectOpen(); }, "the project to close", 10.0)
+            .step("Don't Save, if asked", [](Driver& d) {
+                return d.windowOpen(kAsk) ? d.click(exactly(kAsk, "Don't Save")) : StepResult::done();
+            })
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .cleanup("autosave off and the notifications cleared", [](Driver& d) {
+                d.autosaveEvery(0.0);
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
         T t("project.autosave-settings", "project", "Autosave is on by default and its switch and interval are kept");
         t.home()
             .screen("Settings > General")
