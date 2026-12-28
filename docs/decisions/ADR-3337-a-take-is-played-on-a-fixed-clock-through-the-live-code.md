@@ -1,6 +1,6 @@
 # ADR-3337: A take is played on a fixed clock through the live code
 
-Status: accepted (the player is built as app::TakePlayer; nothing in the app or the tools calls it yet)
+Status: accepted (app::TakePlayer; Studio plays takes through it; no tool calls it yet)
 
 ## Decision
 
@@ -43,3 +43,9 @@ A project that is no longer there stops the take from opening, by name. The load
 ## The song
 
 The frame's time is what the live app made it: the transport's second while the transport plays, running on from there when it does not, and a jump resynchronises the engine. So a project's own track is read where it was that night.
+
+## Watching a take in Studio
+
+Play, in Show setup's list, plays a take on the open project, with its sound, from where the performance starts. It is watch-only: a small bar says what is playing and Stop, Escape or Space end it; nothing else can be edited or opened meanwhile.
+The player keeps to the sound's position (the clock, for a take without sound). Live input, if it was on, is turned off for the take and comes back at Stop. Autosave and set-list cues wait.
+The take is played in the engine that holds the project, which loads it again; the interface keeps its Undo history across that load, because the document is the same. It is refused during a show, while recording and while a request holds the project.

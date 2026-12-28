@@ -20,6 +20,7 @@ TakesView takesView(const std::vector<take::TakeSummary>& takes, const std::stri
         } else if (!t.sound) {
             row.status = "No sound";
         }
+        row.canPlay = !row.busy && (t.state == "complete" || t.state == "recovered");
         view.rows.push_back(std::move(row));
     }
     return view;

@@ -378,6 +378,7 @@ Result<void> TakePlayer::step() {
         engine_.seekSeconds(renderTime_);
     }
     time.renderTime = renderTime_;
+    time_ = time;
     engine_.update(time);
     for (const auto& [p, write] : watched) {
         write->last = params::baseOf(*p);

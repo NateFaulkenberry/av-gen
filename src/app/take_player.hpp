@@ -46,6 +46,8 @@ public:
     [[nodiscard]] std::uint64_t frames() const { return frames_; }
     // The frame the engine shows; 0 before the first seek.
     [[nodiscard]] std::uint64_t frame() const { return next_ == 0 ? 0 : next_ - 1; }
+    // The time the engine was last updated with.
+    [[nodiscard]] const FrameTime& time() const { return time_; }
 
 private:
     struct Timed {
@@ -92,6 +94,7 @@ private:
     std::vector<Switch> switches_;
     std::unique_ptr<Engine::ProjectPlace> place_; // the first project's, once the take has left it
     bool away_ = false;                           // another project is open
+    FrameTime time_{};
     double renderTime_ = 0.0;                     // as live: the song's second while it plays, running on when it stops
 };
 

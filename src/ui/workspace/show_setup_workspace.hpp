@@ -50,6 +50,7 @@ struct ShowSetupHost {
     std::function<TakesView()> takes;
     std::function<std::string(const std::string& name, const std::string& to)> renameTake;
     std::function<std::string(const std::string& name)> trashTake;
+    std::function<std::string(const std::string& name)> playTake;
     // The Go-live gate (Perform's sheet).
     std::function<void()> goLive;
     // Brackets the hosted legacy sections: the host sets the panel's compact flag for the call.

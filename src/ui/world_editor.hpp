@@ -379,7 +379,8 @@ public:
     // Drops selected names that no longer exist (after a scene swap or a Generate).
     void reconcile(app::Engine& engine);
     // A fresh scene means a history that describes a world that is gone.
-    void reset();
+    // `keepHistory`: the same document loaded again, so Undo still describes it.
+    void reset(bool keepHistory = false);
 
 private:
     app::EditSystem* edits_ = nullptr;

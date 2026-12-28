@@ -1615,10 +1615,10 @@ void WorldEditor::reconcile(app::Engine& engine) {
     }
 }
 
-void WorldEditor::reset() {
+void WorldEditor::reset(bool keepHistory) {
     // Through the system, so the save marker moves with the history: a freshly loaded scene is not
     // "modified", and a marker taken against the old document must not match the new one.
-    if (hasEdits()) {
+    if (hasEdits() && !keepHistory) {
         edits_->clearHistory();
     }
     selection.clear();

@@ -15,6 +15,7 @@ struct TakeRow {
     std::string status; // "", "Recording", "Recovered", "Unfinished", "No sound"
     bool warn = false;
     bool busy = false;  // being recorded: neither renamed nor deleted
+    bool canPlay = false;
 };
 
 struct TakesView {

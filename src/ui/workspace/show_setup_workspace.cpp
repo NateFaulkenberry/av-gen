@@ -204,6 +204,12 @@ void ShowSetupWorkspace::drawTakes() {
         ImGui::SameLine(260.0f);
         ImGui::TextUnformatted(row.length.c_str());
         ImGui::SameLine(340.0f);
+        ImGui::BeginDisabled(!row.canPlay);
+        if (ImGui::SmallButton(("Play###take.play." + row.name).c_str())) {
+            takeProblem_ = host.playTake ? host.playTake(row.name) : std::string();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
         ImGui::BeginDisabled(row.busy);
         if (ImGui::SmallButton(("Rename###take.rename." + row.name).c_str())) {
             renaming_ = row.name;

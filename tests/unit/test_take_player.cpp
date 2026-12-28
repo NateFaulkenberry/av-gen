@@ -3,6 +3,7 @@
 
 #include "app/engine.hpp"
 #include "app/take_control.hpp"
+#include "app/take_playback.hpp"
 #include "app/take_player.hpp"
 #include "app/take_recorder.hpp"
 #include "control/control_map.hpp"
@@ -910,6 +911,58 @@ TEST_CASE("A take's song is read where the transport was that night", "[take][re
         INFO("frame " << f);
         CHECK(std::abs(seconds(rig.engine) - night[f]) < 0.05f);
     }
+}
+
+TEST_CASE("Watching a take follows its sound, then puts the project back", "[take][playback]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    stage.engine.update(stage.clock.tick());
+    app::TakeRecorderOptions o = stage.options(rig.dir, "watched");
+    o.countInSeconds = 0.5;
+    auto recorder = app::TakeRecorder::start(stage.engine, o);
+    REQUIRE(recorder.has_value());
+    for (int f = 0; f < 60; ++f) {
+        if (f == 30) {
+            stage.key(0xB0, 1, 127);
+        }
+        stage.step();
+    }
+    REQUIRE((*recorder)->stop().has_value());
+    const float before = rig.base(rig.project.knob);
+
+    double now = 100.0;
+    app::TakePlaybackOptions options;
+    options.now = [&] { return now; };
+    options.output = audio::AudioPlayer::Output::Pulled;
+    auto playback = app::TakePlayback::start(rig.engine, rig.dir / "takes" / "watched", options);
+    INFO((playback ? std::string() : playback.error().message));
+    REQUIRE(playback.has_value());
+    app::TakePlayback& p = **playback;
+    REQUIRE(p.hasSound());
+    CHECK(p.name() == "watched");
+    CHECK(p.length() == Approx(1.5).margin(0.05));
+    CHECK(p.seconds() == 0.0); // the count-in is behind it
+    CHECK(rig.base(rig.project.knob) == before);
+    // The wall clock running on moves nothing while the sound has not.
+    now += 5.0;
+    CHECK(p.service());
+    CHECK(p.seconds() < 0.05);
+    std::vector<float> block(2 * 480);
+    const auto hear = [&](int tenMs) {
+        for (int i = 0; i < tenMs; ++i) {
+            p.sound()->pull(block);
+        }
+    };
+    hear(80);
+    CHECK(p.service());
+    CHECK(p.seconds() == Approx(0.8).margin(0.05));
+    CHECK(rig.base(rig.project.knob) != before);
+    hear(200);
+    CHECK_FALSE(p.service());
+    CHECK_FALSE(p.playing());
+    CHECK(p.problem().empty());
+    CHECK(rig.base(rig.project.knob) == before);
+    CHECK(rig.engine.takeRun() == nullptr);
 }
 
 TEST_CASE("Takes are listed, finished after a crash, and renamed without overwriting", "[take][library]") {

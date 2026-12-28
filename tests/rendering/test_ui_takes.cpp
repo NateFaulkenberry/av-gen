@@ -26,6 +26,7 @@ struct SetupPage {
     ws::TakesView list;
     std::vector<std::pair<std::string, std::string>> renames;
     std::vector<std::string> binned;
+    std::vector<std::string> played;
     std::string refusal; // what a rename answers
 
     SetupPage() {
@@ -36,7 +37,7 @@ struct SetupPage {
         io.ConfigInputTrickleEventQueue = false;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         REQUIRE(ui::kit::loadFonts());
-        list.rows = {{"first", "4:12", "", false, false}, {"now", "", "Recording", false, true}};
+        list.rows = {{"first", "4:12", "", false, false, true}, {"now", "", "Recording", false, true, false}};
         setup.emplace(store);
         setup->host.takes = [this] { return list; };
         setup->host.renameTake = [this](const std::string& name, const std::string& to) {
@@ -45,6 +46,10 @@ struct SetupPage {
         };
         setup->host.trashTake = [this](const std::string& name) {
             binned.push_back(name);
+            return std::string();
+        };
+        setup->host.playTake = [this](const std::string& name) {
+            played.push_back(name);
             return std::string();
         };
         frame();
@@ -153,4 +158,12 @@ TEST_CASE("The take being recorded can be neither renamed nor deleted", "[ui][ta
     page.key(ImGuiKey_Enter);
     CHECK(page.renames.empty());
     CHECK(page.binned.empty());
+}
+
+TEST_CASE("Play names its take, and a take being recorded cannot be played", "[ui][takes]") {
+    SetupPage page;
+    page.click("Play###take.play.now");
+    CHECK(page.played.empty());
+    page.click("Play###take.play.first");
+    CHECK(page.played == std::vector<std::string>{"first"});
 }
