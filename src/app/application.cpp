@@ -1740,7 +1740,8 @@ void Application::applyClaudeSettings() {
     // ADR-2451: Settings > Claude > Agents: each delegated agent's switch, model and effort, and how many run at once.
     ai_->setAgents(ai::AgentPlan{{c.agents.engine.enabled, c.agents.engine.model, c.agents.engine.effort},
                                  {c.agents.art.enabled, c.agents.art.model, c.agents.art.effort},
-                                 c.agents.atOnce});
+                                 c.agents.atOnce,
+                                 {c.agents.reviewer.enabled, c.agents.reviewer.model, c.agents.reviewer.effort}});
     // ADR-3085: Settings > Claude > Readable folders (the Desktop and ~/Documents/AV Gen by default), and the places that stay closed whatever
     // it says, worked out from this process's homes, the preferences folder and the art lane's temporary folder.
     ai_->setReadableFolders(c.readableFolders, ai::currentFileAccessEnv(prefs));

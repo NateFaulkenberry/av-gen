@@ -418,7 +418,7 @@ TEST_CASE("an approved thing can be changed like any other, and a replaced appro
 TEST_CASE("only the approval tools and the reads know the list, so no tool can refuse an edit because of it", "[approved][adr3371]") {
     // A new user of the list is added here on purpose, after asking whether it could lock something.
     const fs::path src = fs::path(AVGEN_SOURCE_DIR) / "src";
-    const std::set<std::string> allowed{"src/app/engine.hpp", "src/app/engine_project.cpp", "src/ai/approval_tools.cpp",
+    const std::set<std::string> allowed{"src/app/engine.hpp", "src/ai/approval_tools.cpp",
                                         "src/ai/engine_tools.cpp"};
     std::set<std::string> users;
     for (const auto& entry : fs::recursive_directory_iterator(src)) {

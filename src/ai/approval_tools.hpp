@@ -6,7 +6,8 @@
 //   project.withdraw_approval  takes one away
 //
 // The orchestrator alone has them among Studio's agents (agent_roles.cpp): it is the one the person talks to. Overview's
-// Remove uses the second. The list is read from project.get_state, and the assistant's project context names its entries.
+// Remove uses the second. The list is read from project.get_state, and the assistant's
+// project context has {id, thing, at} of each entry.
 //
 // Neither belongs to a transaction: an undo or a stopped request leaves the list as it is.
 
@@ -30,7 +31,7 @@ inline constexpr std::string_view kWithdrawApprovalTool = "project.withdraw_appr
 
 void registerApprovalTools(ToolRegistry& registry);
 
-// The names of the approved things as the assistant's project context carries them; null when there is none.
+// [{id, thing, at}] as the assistant's project context carries them; null when there is none.
 [[nodiscard]] nlohmann::json approvedContext(const app::Engine& engine);
 
 } // namespace avgen::ai

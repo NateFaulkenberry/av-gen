@@ -49,7 +49,23 @@ std::vector<DirectionRow> directionRows(const json& projectState) {
     return rows;
 }
 
-std::vector<ApprovedRow> approvedRows(const json&) { return {}; }
+std::vector<ApprovedRow> approvedRows(const json& projectState) {
+    std::vector<ApprovedRow> rows;
+    const auto list = projectState.is_object() ? projectState.find("approved") : projectState.end();
+    if (!projectState.is_object() || list == projectState.end() || !list->is_array()) {
+        return rows;
+    }
+    for (const json& one : *list) {
+        const auto text = [&](const char* key) {
+            const auto it = one.is_object() ? one.find(key) : one.end();
+            return one.is_object() && it != one.end() && it->is_string() ? it->get<std::string>() : std::string{};
+        };
+        if (ApprovedRow row{text("id"), text("thing"), text("words")}; !row.id.empty() && !row.thing.empty()) {
+            rows.push_back(std::move(row));
+        }
+    }
+    return rows;
+}
 
 OverviewModel buildOverview(const AppState& state, const json& ps, const std::filesystem::path& home,
                             bool manualOnly) {
@@ -102,6 +118,7 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
     }
     m.attentionFix.assign(m.attention.size(), OverviewFix{});
     m.direction = directionRows(ps);
+    m.approved = approvedRows(ps);
     if (ps.is_object()) {
         if (const auto f = ps.find("fixes"); f != ps.end() && f->is_array()) {
             for (const json& fix : *f) {

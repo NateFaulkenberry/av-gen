@@ -741,8 +741,8 @@ void SettingsPanel::drawClaudeAgents() {
         scrollToAgents = false;
     }
     ImGui::TextWrapped("The orchestrator is the one you talk to in Create. It may start the agents below for larger "
-                       "pieces of work: the engine agent builds and rewires the scene; the art agent makes 3D assets "
-                       "in Blender. A change here applies to your next message.");
+                       "pieces of work: the engine agent builds and rewires the scene; the art agent makes 3D assets; "
+                       "the reviewer looks at the pictures and says what is wrong with them. A change here applies to your next message.");
     ImGui::Spacing();
     if (ImGui::BeginTable("##claude-agents", 4,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) {
@@ -773,6 +773,7 @@ void SettingsPanel::drawClaudeAgents() {
         row("orchestrator", "Orchestrator", nullptr, cs.model, cs.effort);
         row("engine", "Engine agent", &cs.agents.engine.enabled, cs.agents.engine.model, cs.agents.engine.effort);
         row("art", "Art agent", &cs.agents.art.enabled, cs.agents.art.model, cs.agents.art.effort);
+        row("reviewer", "Reviewer", &cs.agents.reviewer.enabled, cs.agents.reviewer.model, cs.agents.reviewer.effort);
         ImGui::EndTable();
     }
 

@@ -1,4 +1,5 @@
 #include "ai/engine_tools.hpp"
+#include "ai/approval_tools.hpp"
 #include "ai/creative_direction_tools.hpp"
 #include "ai/profile_answer.hpp"
 #include "ai/signal_source_tools.hpp"
@@ -1711,6 +1712,10 @@ void registerProjectTools(ToolRegistry& registry) {
                         {"text", engine.creativeDirection().entry(field).text}};
                 }
                 j["creativeDirection"] = std::move(direction);
+            }
+            {
+                json approved = engine.approved().toJson(); // ADR-3371
+                j["approved"] = approved.is_null() ? json::array() : std::move(approved);
             }
             if (!engine.timeline().unboundTargets().empty()) {
                 j["unboundTimelineTargets"] = engine.timeline().unboundTargets();
@@ -7308,6 +7313,7 @@ void registerEngineTools(ToolRegistry& registry) {
     registerModulationTools(registry);
     registerSignalSourceTools(registry);
     registerCreativeDirectionTools(registry); // ADR-3203
+    registerApprovalTools(registry); // ADR-3371
     registerPerformanceTools(registry);
 }
 
