@@ -163,15 +163,24 @@ fn fogVerticalProfile(f: FogUniformsWgsl, relY: f32) -> f32 {
 // It moves what is INSIDE the bank -- the detail and the turbulence -- and not the primitive:
 // rotating the silhouette itself is `bankRotation` keyframed, which the timeline already does.
 fn fogStructureFrame(f: FogUniformsWgsl, p: vec3<f32>, t: f32) -> vec3<f32> {
-    let omega = f.f7.z;
-    if (omega == 0.0) {
+    if (f.f7.z == 0.0) {
         return p;
     }
-    let a = -omega * t;
-    let c = cos(a);
-    let s = sin(a);
+    return fogTurned(f, p, fogStructureTurn(f, t));
+}
+
+// The swirl's turn at `t` as (cos, sin): the same for every point, so a caller with many takes it once.
+fn fogStructureTurn(f: FogUniformsWgsl, t: f32) -> vec2<f32> {
+    let a = -f.f7.z * t;
+    return vec2<f32>(cos(a), sin(a));
+}
+
+fn fogTurned(f: FogUniformsWgsl, p: vec3<f32>, turn: vec2<f32>) -> vec3<f32> {
+    if (f.f7.z == 0.0) {
+        return p;
+    }
     let rel = p - f.f0.xyz;
-    return f.f0.xyz + vec3<f32>(rel.x * c - rel.z * s, rel.y, rel.x * s + rel.z * c);
+    return f.f0.xyz + vec3<f32>(rel.x * turn.x - rel.z * turn.y, rel.y, rel.x * turn.y + rel.z * turn.x);
 }
 
 // SWELL: the bank widens and narrows, `1 + amount * sin(rate * t)`, the vortex's own breath
@@ -232,16 +241,19 @@ const kFogTurbulenceGain: f32 = 1.3;
 // §17's rule holds: this moves density that exists, it cannot make any where the primitive has none
 // within `amount` of a semi-axis.
 fn fogTurbulence(f: FogUniformsWgsl, p: vec3<f32>, t: f32, step: vec3<f32>) -> vec3<f32> {
+    // ADR-718: each octave weighted by how well `step` can carry it. (1, 1) -- a point sample, or
+    // a step that resolves both -- is `flowCurl` itself, through `flowCurlBanded`'s own branch.
+    return fogTurbulenceAt(f, p, t, fogStructureTurn(f, t), fogTurbulenceBand(f, t, step));
+}
+
+fn fogTurbulenceAt(f: FogUniformsWgsl, p: vec3<f32>, t: f32, turn: vec2<f32>, band: vec2<f32>) -> vec3<f32> {
     let amount = clamp(f.f3.y, 0.0, 1.0);
     if (amount <= 0.0) {
         return vec3<f32>(0.0);
     }
     let scale = max(f.f3.w, 0.05);
     let rate = max(f.f6.w, 0.0);
-    let local = fogFlowLocal(f, p, t);
-    // ADR-718: each octave weighted by how well `step` can carry it. (1, 1) -- a point sample, or
-    // a step that resolves both -- is `flowCurl` itself, through `flowCurlBanded`'s own branch.
-    let band = fogTurbulenceBand(f, t, step);
+    let local = fogFlowLocal(f, p, t, turn);
     var n = flowCurlBanded(local * scale, t * rate, 53u, band.x, band.y) * kFogTurbulenceGain;
     let len = length(n);
     if (len > 1.0) {
@@ -258,8 +270,8 @@ fn fogTurbulence(f: FogUniformsWgsl, p: vec3<f32>, t: f32, step: vec3<f32>) -> v
 // The point `p` in the flow's own coordinates: the structure's rest frame (drift and swirl
 // removed), yawed into the primitive's axes and measured in its semi-axes. `flowCurl` is sampled at
 // this times the turbulence scale, so one unit here is one lattice cell of the flow's first octave.
-fn fogFlowLocal(f: FogUniformsWgsl, p: vec3<f32>, t: f32) -> vec3<f32> {
-    let rest = fogStructureFrame(f, p, t) - f.f5.xyz * t - f.f0.xyz;
+fn fogFlowLocal(f: FogUniformsWgsl, p: vec3<f32>, t: f32, turn: vec2<f32>) -> vec3<f32> {
+    let rest = fogTurned(f, p, turn) - f.f5.xyz * t - f.f0.xyz;
     let c = f.f1.z;
     let s = f.f1.w;
     let semi = fogSemiAxes(f);
@@ -295,20 +307,26 @@ fn fogTurbulenceBand(f: FogUniformsWgsl, t: f32, step: vec3<f32>) -> vec2<f32> {
     if (step.x == 0.0 && step.y == 0.0 && step.z == 0.0) {
         return vec2<f32>(1.0);
     }
+    return fogFlowBand(fogFlowCycles(f, fogStructureTurn(f, t), step));
+}
+
+fn fogFlowBand(cycles: f32) -> vec2<f32> {
+    return vec2<f32>(1.0 - smoothstep(kFogBandFull, kFogBandZero, cycles),
+                     1.0 - smoothstep(kFogBandFull, kFogBandZero, cycles * 2.03));
+}
+
+// How many cycles of the flow's first octave `step` crosses.
+fn fogFlowCycles(f: FogUniformsWgsl, turn: vec2<f32>, step: vec3<f32>) -> f32 {
     var v = step;
-    let omega = f.f7.z;
-    if (omega != 0.0) {
+    if (f.f7.z != 0.0) {
         // `fogStructureFrame`'s rotation, without its centre.
-        let a = -omega * t;
-        v = vec3<f32>(v.x * cos(a) - v.z * sin(a), v.y, v.x * sin(a) + v.z * cos(a));
+        v = vec3<f32>(v.x * turn.x - v.z * turn.y, v.y, v.x * turn.y + v.z * turn.x);
     }
     let c = f.f1.z;
     let s = f.f1.w;
     let semi = fogSemiAxes(f);
     let dl = vec3<f32>((v.x * c + v.z * s) / semi.x, v.y / semi.y, (-v.x * s + v.z * c) / semi.z);
-    let cycles = length(dl) * max(f.f3.w, 0.05);
-    return vec2<f32>(1.0 - smoothstep(kFogBandFull, kFogBandZero, cycles),
-                     1.0 - smoothstep(kFogBandFull, kFogBandZero, cycles * 2.03));
+    return length(dl) * max(f.f3.w, 0.05);
 }
 
 // How far, in the primitive's normalised distance, a displacement of `amount` semi-axes can move
@@ -342,6 +360,15 @@ fn fogMacroDetail(f: FogUniformsWgsl, p: vec3<f32>, t: f32) -> f32 {
     if (amount <= 0.0) {
         return 1.0;
     }
+    return fogDetailOf(amount, fogDetailPoint(f, p, t, fogStructureTurn(f, t)));
+}
+
+// The detail's value at a point of its own space, and where in that space the world point `p` is.
+fn fogDetailOf(amount: f32, point: vec3<f32>) -> f32 {
+    return 1.0 + amount * (fbm3(point, 41u) * 2.0 - 1.0);
+}
+
+fn fogDetailPoint(f: FogUniformsWgsl, p: vec3<f32>, t: f32, turn: vec2<f32>) -> vec3<f32> {
     // Tied to the bank's radius, so the detail is the same SHAPE at any size -- the size
     // independence ADR-564 gave the density, applied to the structure.
     let scale = max(f.f3.x, 0.05) / max(f.f0.w, 1.0);
@@ -363,8 +390,7 @@ fn fogMacroDetail(f: FogUniformsWgsl, p: vec3<f32>, t: f32) -> f32 {
     //
     // ADR-713: through `fogStructureFrame`, which is `p` itself at swirl 0 -- so this is the same
     // expression, evaluated on the same bits, as the line ADR-571 wrote.
-    let n = fbm3((fogStructureFrame(f, p, t) - f.f5.xyz * t) * scale, 41u);
-    return 1.0 + amount * (n * 2.0 - 1.0);
+    return (fogTurned(f, p, turn) - f.f5.xyz * t) * scale;
 }
 
 // ADR-566, the brief's §9: the NORMALISED DISTANCE to the primitive's surface.
@@ -554,22 +580,31 @@ fn fogShapeAt(f: FogUniformsWgsl, p: vec3<f32>, t: f32, step: vec3<f32>) -> f32 
     // `var q = p` that the flow branch may overwrite. The version that shared one path was the
     // identity in exact arithmetic and still moved one pixel of a default bank by one level: the
     // Metal compiler contracted the shared path differently. Measured, then split.
-    let swell = fogSwell(f, t);
     let turbulence = clamp(f.f3.y, 0.0, 1.0);
-    if (swell == 1.0 && turbulence <= 0.0) {
+    if (turbulence <= 0.0) {
+        return fogShapeStill(f, p, t);
+    }
+    // The flow costs sixteen noise gradients, so skip it where no displacement it can produce
+    // reaches the primitive: `amount` semi-axes, measured in the swelled frame.
+    let swell = fogSwell(f, t);
+    let reach0 = fogPrimitiveDistance(f, fogSwellOffset(f, p - f.f0.xyz, swell));
+    if (reach0 > 1.35 + turbulence * fogTurbulenceReach(f) / min(swell, 1.0)) {
+        return 0.0;
+    }
+    let q = p + fogTurbulence(f, p, t, step);
+    return fogShapeFrom(f, q, fogSwellOffset(f, q - f.f0.xyz, swell), t);
+}
+
+// The field of a fog without flow.
+fn fogShapeStill(f: FogUniformsWgsl, p: vec3<f32>, t: f32) -> f32 {
+    if (f.f0.w <= 0.0) {
+        return 0.0;
+    }
+    let swell = fogSwell(f, t);
+    if (swell == 1.0) {
         return fogShapeFrom(f, p, p - f.f0.xyz, t);
     }
-    var q = p;
-    if (turbulence > 0.0) {
-        // The flow costs sixteen noise gradients, so skip it where no displacement it can produce
-        // reaches the primitive: `amount` semi-axes, measured in the swelled frame.
-        let reach0 = fogPrimitiveDistance(f, fogSwellOffset(f, p - f.f0.xyz, swell));
-        if (reach0 > 1.35 + turbulence * fogTurbulenceReach(f) / min(swell, 1.0)) {
-            return 0.0;
-        }
-        q = p + fogTurbulence(f, p, t, step);
-    }
-    return fogShapeFrom(f, q, fogSwellOffset(f, q - f.f0.xyz, swell), t);
+    return fogShapeFrom(f, p, fogSwellOffset(f, p - f.f0.xyz, swell), t);
 }
 
 // The field at the (possibly displaced) point `q`, whose offset from the centre in the (possibly
@@ -584,7 +619,7 @@ fn fogShapeFrom(f: FogUniformsWgsl, q: vec3<f32>, rel: vec3<f32>, t: f32) -> f32
 }
 
 // The analytic part of the field at `rel`: the rim times the vertical profile, before the detail and
-// the response curve. No noise, so `fogCellAt` can take it many times for the price of one detail read.
+// the response curve.
 fn fogShapeBase(f: FogUniformsWgsl, rel: vec3<f32>) -> f32 {
     let rr = fogPrimitiveDistance(f, rel);
     if (rr > 1.35) {
@@ -614,26 +649,45 @@ fn fogShapeBase(f: FogUniformsWgsl, rel: vec3<f32>) -> f32 {
     return rim * profile;
 }
 
-// ---- ADR-3366: the shape is read finer than the march's step ------------------------------------
+// ---- ADR-3366: a fog is read finer than the march's step ----------------------------------------
 //
-// A march step can be longer than the fog is thick. A 3 m mist seen from 50 m up is crossed by one
-// or two samples of a six-step march, so whether a pixel shows mist at all was decided by where its
-// jittered sample fell: a new answer every frame. The shape is analytic and cheap, so where a step
-// does not resolve it the march reads it several times inside the step, and reads everything that
-// costs (the flow, the detail, the light) once, at the height the ray really meets the fog.
+// One jittered sample a step is right only where the fog does not change within a step. Two things
+// break that, and the sample then answers differently every frame:
+//
+//   - the SHAPE: a 3 m mist seen from 50 m up is crossed by one or two samples of a six-step march;
+//   - the DETAIL, once the flow has bent it: the flow moves the point the detail is read at by up to
+//     half a semi-axis, so neighbouring points on a ray read it metres apart. Seen from inside the
+//     mist, with steps short enough for the shape, this is what flickers.
+//
+// So the march reads a step as a CELL. The flow, which is the dear part and is smooth at the step (ADR-718
+// limits it to what the step can carry), is read once, in the step's middle and never at the jittered point, and
+// is a straight line across the step, sloped as it changed from the last step's middle. The shape and the detail
+// are read as often as the bent path needs.
 //
 // No history and no new randomness: a pure function of the ray, the second and the march's own jitter.
-const kFogCellFeature: f32 = 1.0; // the most of a feature one sample may cross
+const kFogCellFeature: f32 = 0.5; // the most of a feature of the shape one sample may cross
+const kFogCellPlain: f32 = 1.0;   // and where there is neither flow nor detail to add to it
+const kFogCellDetail: f32 = 0.5;  // and the most of a cell of the detail, at full amount
 const kFogCellMax: u32 = 16u;
+const kFogCellFaint: f32 = 0.006; // of the densest fog: thinner than this is not worth its noise
+const kFogCellFull: f32 = 0.5;    // a step that cannot be denser than this is read less, in proportion
+const kFogSparseSteps: i32 = 10;  // a march shorter than this takes twice the steps through a fog with a flow:
+                                  // its steps are too long to carry the flow at all
 
-// How many samples the shape needs over `span`, a vector along the ray. 1 means the march's own
-// sample resolves it. A feature is the rim's width, or the height over which the profile changes: a
-// third of the thickness below the densest layer, 1 / falloff of it above, both narrowed by contrast.
-fn fogCellSamples(f: FogUniformsWgsl, span: vec3<f32>) -> u32 {
+// A vector in the primitive's own axes, in semi-axes.
+fn fogLocalSpan(f: FogUniformsWgsl, span: vec3<f32>) -> vec3<f32> {
     let c = f.f1.z;
     let s = f.f1.w;
-    let semi = fogSemiAxes(f);
-    let v = vec3<f32>(span.x * c + span.z * s, span.y, -span.x * s + span.z * c) / semi;
+    return vec3<f32>(span.x * c + span.z * s, span.y, -span.x * s + span.z * c) / fogSemiAxes(f);
+}
+
+// How many samples the fog needs over `span`, the way through it: a vector along the ray, plus how much
+// more the flow moves its far end than its near one. 1 means the march's own sample resolves it. A feature
+// is the rim's width, or the height over which the profile changes: a third of the thickness below the
+// densest layer, 1 / falloff of it above, both narrowed by contrast. `densest` is the most the fog can be in
+// the span (`fogCellDensest`): what a faint step gets wrong cannot be seen.
+fn fogCellSamples(f: FogUniformsWgsl, span: vec3<f32>, densest: f32) -> u32 {
+    let v = fogLocalSpan(f, span);
     let contrast = max(f.f6.x, 1.0);
     let rate = max(3.0 * sqrt(contrast), max(f.f2.z, 0.01) * contrast);
     let soft = clamp(f.f2.x, 0.02, 1.0);
@@ -643,7 +697,61 @@ fn fogCellSamples(f: FogUniformsWgsl, span: vec3<f32>) -> u32 {
     } else {
         features = length(v) / soft + abs(span.y) / max(f.f1.x, 1e-3) * rate * clamp(f.f4.z, 0.0, 1.0);
     }
-    return u32(clamp(ceil(features / kFogCellFeature), 1.0, f32(kFogCellMax)));
+    let feature = select(kFogCellPlain, kFogCellFeature, f.f3.y > 0.0 || f.f3.z > 0.0);
+    let detail = length(span) * max(f.f3.x, 0.05) / max(f.f0.w, 1.0) * clamp(f.f3.z, 0.0, 1.0);
+    let need = max(features / feature, detail / kFogCellDetail) * min(densest / kFogCellFull, 1.0);
+    return u32(clamp(ceil(need), 1.0, f32(kFogCellMax)));
+}
+
+// What is the same for every sample of a fog at one second.
+struct FogNow {
+    t: f32,
+    swell: f32,      // `fogSwell`
+    turn: vec2<f32>, // `fogStructureTurn`
+    least: f32,      // the analytic shape below which the fog is under `kFogCellFaint` whatever its detail
+};
+
+fn fogNow(f: FogUniformsWgsl, t: f32) -> FogNow {
+    var least = 0.0; // a fog with neither flow nor detail has nothing to save by leaving any out
+    if (f.f3.y > 0.0 || f.f3.z > 0.0) {
+        // `fogDensityRemap` backwards. Its softness only lowers a density this faint, so it is left out.
+        let threshold = clamp(f.f6.y, 0.0, 0.99);
+        least = (threshold + (1.0 - threshold) * pow(kFogCellFaint, 1.0 / max(f.f6.x, 0.05))) /
+                (1.0 + clamp(f.f3.z, 0.0, 1.0));
+    }
+    return FogNow(t, fogSwell(f, t), fogStructureTurn(f, t), least);
+}
+
+// The most the fog can be anywhere in `[p0, p0 + span]`, wherever the flow takes it: what its rim and its height
+// allow, with the detail at its brightest. 0 where that is not worth reading, as in most of a thin fog's bound,
+// which is its faint upper tail.
+fn fogCellDensest(f: FogUniformsWgsl, now: FogNow, p0: vec3<f32>, span: vec3<f32>) -> f32 {
+    let swell = now.swell;
+    let turbulence = clamp(f.f3.y, 0.0, 1.0);
+    let middle = fogPrimitiveDistance(f, fogSwellOffset(f, p0 + span * 0.5 - f.f0.xyz, swell));
+    let half = 0.5 * length(fogLocalSpan(f, span));
+    let near = max(middle - (turbulence + half) * fogTurbulenceReach(f) / min(swell, 1.0), 0.0);
+    if (near > 1.35) {
+        return 0.0;
+    }
+    let soft = clamp(f.f2.x, 0.02, 1.0);
+    let rim = 1.0 - smoothstep(1.0 - soft, 1.0 + soft * 0.35, near);
+    // The height nearest the densest layer that the flow can bring in: the profile falls away from it.
+    let y0 = p0.y - f.f0.y;
+    let y1 = y0 + span.y;
+    let lift = turbulence * fogSemiAxes(f).y;
+    let layer = f.f1.x * (2.0 * clamp(f.f2.y, 0.0, 1.0) - 1.0);
+    var profile = 1.0;
+    if (fogShapeKind(f) != kFogShapeSphere) {
+        profile = fogVerticalProfile(f, clamp(layer, min(y0, y1) - lift, max(y0, y1) + lift));
+        if (fogShapeKind(f) != kFogShapeBank) {
+            profile = mix(1.0, profile, clamp(f.f4.z, 0.0, 1.0));
+        }
+    }
+    if (rim * profile <= now.least) {
+        return 0.0;
+    }
+    return fogDensityRemap(f, rim * profile * (1.0 + clamp(f.f3.z, 0.0, 1.0)));
 }
 
 struct FogCell {
@@ -658,48 +766,40 @@ fn fogColourKeys(shape: f32) -> vec2<f32> {
     return vec2<f32>(smoothstep(0.0, 0.45, shape), smoothstep(0.62, 0.95, shape));
 }
 
-// The fog over `[p0, p0 + span]` in `n` samples offset by `jitter`. `step` is the march's own step,
-// which the flow band-limits itself to exactly as `fogShapeAt` does (ADR-718).
-fn fogCellAt(f: FogUniformsWgsl, p0: vec3<f32>, span: vec3<f32>, n: u32, jitter: f32, t: f32,
-             step: vec3<f32>) -> FogCell {
+// The fog over `[p0, p0 + span]` in `n` samples offset by `jitter`. `d0` and `d1` are the flow's
+// displacement (`fogTurbulence`) at the two ends; both 0 for a fog without flow.
+fn fogCellAt(f: FogUniformsWgsl, now: FogNow, p0: vec3<f32>, span: vec3<f32>, d0: vec3<f32>, d1: vec3<f32>,
+             n: u32, jitter: f32) -> FogCell {
     var out = FogCell(0.0, vec2<f32>(0.0), 0.5);
     if (f.f0.w <= 0.0) {
         return out;
     }
     let count = clamp(n, 1u, kFogCellMax);
-    let swell = fogSwell(f, t);
-    var base: array<f32, 16>;
+    // The way through the fog is a straight line, and so it is in the primitive's space and in the detail's.
+    let q0 = p0 + d0;
+    let q1 = p0 + span + d1;
+    let rel0 = fogSwellOffset(f, q0 - f.f0.xyz, now.swell);
+    let rel1 = fogSwellOffset(f, q1 - f.f0.xyz, now.swell);
+    let amount = clamp(f.f3.z, 0.0, 1.0);
+    let point0 = fogDetailPoint(f, q0, now.t, now.turn);
+    let point1 = fogDetailPoint(f, q1, now.t, now.turn);
     var mass = 0.0;
     var moment = 0.0;
-    for (var k = 0u; k < count; k = k + 1u) {
-        let u = (f32(k) + jitter) / f32(count);
-        let b = fogShapeBase(f, fogSwellOffset(f, p0 + span * u - f.f0.xyz, swell));
-        base[k] = b;
-        mass = mass + b;
-        moment = moment + b * u;
-    }
-    let turbulence = clamp(f.f3.y, 0.0, 1.0);
-    if (mass > 1e-6) {
-        out.at = moment / mass;
-    } else if (turbulence <= 0.0) {
-        return out; // nothing here, and no flow that could bring any in
-    }
-    var q = p0 + span * out.at;
-    if (turbulence > 0.0) {
-        let d = fogTurbulence(f, q, t, step);
-        if (any(d != vec3<f32>(0.0))) {
-            q = q + d;
-            for (var k = 0u; k < count; k = k + 1u) {
-                let u = (f32(k) + jitter) / f32(count);
-                base[k] = fogShapeBase(f, fogSwellOffset(f, p0 + d + span * u - f.f0.xyz, swell));
-            }
-        }
-    }
-    let detail = fogMacroDetail(f, q, t);
     var sum = 0.0;
     var keys = vec2<f32>(0.0);
     for (var k = 0u; k < count; k = k + 1u) {
-        let s = fogDensityRemap(f, max(base[k] * detail, 0.0));
+        let u = (f32(k) + jitter) / f32(count);
+        let base = fogShapeBase(f, mix(rel0, rel1, u));
+        if (base <= now.least) {
+            continue;
+        }
+        mass = mass + base;
+        moment = moment + base * u;
+        var detail = 1.0;
+        if (amount > 0.0) {
+            detail = fogDetailOf(amount, mix(point0, point1, u));
+        }
+        let s = fogDensityRemap(f, max(base * detail, 0.0));
         sum = sum + s;
         keys = keys + fogColourKeys(s) * s;
     }
@@ -708,5 +808,6 @@ fn fogCellAt(f: FogUniformsWgsl, p0: vec3<f32>, span: vec3<f32>, n: u32, jitter:
     }
     out.shape = sum / f32(count);
     out.keys = keys / sum;
+    out.at = moment / mass;
     return out;
 }

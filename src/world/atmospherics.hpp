@@ -747,6 +747,8 @@ inline constexpr float kFogBandFull = 0.5f;
 inline constexpr float kFogBandZero = 1.0f;
 [[nodiscard]] glm::vec3 fogFlowLocal(const MediumSlot& m, const glm::vec3& p, float t);
 [[nodiscard]] glm::vec2 fogTurbulenceBand(const MediumSlot& m, float t, const glm::vec3& step);
+// How many cycles of the flow's first octave `step` crosses.
+[[nodiscard]] float fogFlowCycles(const MediumSlot& m, float t, const glm::vec3& step);
 [[nodiscard]] float fogTurbulenceReach(const MediumSlot& m);
 // The field at the (possibly displaced) point `q` with primitive-frame offset `rel`: the pre-ADR-713
 // body of `fogShapeAt`, which calls it on both of its paths.
@@ -754,12 +756,16 @@ inline constexpr float kFogBandZero = 1.0f;
 // The analytic part of that: the rim times the vertical profile, before the detail and the curve.
 [[nodiscard]] float fogShapeBase(const MediumSlot& m, const glm::vec3& rel);
 
-// ADR-3366: the fog's shape read several times inside a march step too long to resolve it, with the
-// flow, the detail and the light read once where the fog is. `fogCellSamples` is how many samples
-// `span` (a vector along the ray) needs; 1 means the march's own sample resolves it and the field is
-// read as it always was. The constants must equal the WGSL ones.
-inline constexpr float kFogCellFeature = 1.0f;
+// ADR-3366: a march step read as a cell: the fog's shape and detail several times inside the step, with
+// its flow read once, in the middle, and sloped as it changed since the last step. The constants must equal
+// the WGSL ones.
+inline constexpr float kFogCellFeature = 0.5f;
+inline constexpr float kFogCellPlain = 1.0f;
+inline constexpr float kFogCellDetail = 0.5f;
 inline constexpr std::uint32_t kFogCellMax = 16;
+inline constexpr float kFogCellFaint = 0.006f;
+inline constexpr float kFogCellFull = 0.5f;
+inline constexpr int kFogSparseSteps = 10; // under this, twice the steps through a fog with a flow
 struct FogCell {
     float shape = 0.0f;  // the field's mean over the span
     glm::vec2 keys{0.0f}; // `fogColourKeys` averaged over the fog in the span, weighted by its density
@@ -767,11 +773,19 @@ struct FogCell {
 };
 // How far a density is from the deep colour to the middle one (x), and into the accent (y).
 [[nodiscard]] glm::vec2 fogColourKeys(float shape);
-[[nodiscard]] std::uint32_t fogCellSamples(const MediumSlot& m, const glm::vec3& span);
-// The fog over [p0, p0 + span] in `n` samples offset by `jitter`; `step` is the march's own step,
-// for the turbulence's band-limit.
-[[nodiscard]] FogCell fogCellAt(const MediumSlot& m, const glm::vec3& p0, const glm::vec3& span, std::uint32_t n,
-                                float jitter, float t, const glm::vec3& step);
+// How many samples the fog needs over `span`: a vector along the ray plus how much more the flow moves
+// its far end than its near one. 1 means the march's own sample resolves it. A span the fog is faint in
+// (`densest`, from `fogCellDensest`) needs fewer.
+[[nodiscard]] std::uint32_t fogCellSamples(const MediumSlot& m, const glm::vec3& span, float densest = 1.0f);
+// The analytic shape below which the fog is under `kFogCellFaint` whatever its detail; 0 for a fog with
+// neither flow nor detail, where leaving a sample out saves nothing.
+[[nodiscard]] float fogLeastShape(const MediumSlot& m);
+// The most the fog can be anywhere in [p0, p0 + span], wherever the flow takes it; 0 under `kFogCellFaint`.
+[[nodiscard]] float fogCellDensest(const MediumSlot& m, const glm::vec3& p0, const glm::vec3& span, float t);
+// The fog over [p0, p0 + span] in `n` samples offset by `jitter`; `d0` and `d1` are how far the
+// flow moves the two ends.
+[[nodiscard]] FogCell fogCellAt(const MediumSlot& m, const glm::vec3& p0, const glm::vec3& span, const glm::vec3& d0,
+                                const glm::vec3& d1, std::uint32_t n, float jitter, float t);
 
 // ADR-714 (§25): height and distance colour. Luminance-preserving by construction: the tint moves
 // hue and saturation and leaves the luminance the density hierarchy set exactly where it was.

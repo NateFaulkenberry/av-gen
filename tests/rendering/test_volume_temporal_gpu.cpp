@@ -29,6 +29,7 @@
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_renderer.hpp"
+#include "scene/mesh_generators.hpp"
 #include "scene/scene.hpp"
 #include "world/atmospherics.hpp"
 #include "world/effects/effect_registry.hpp"
@@ -455,5 +456,105 @@ TEST_CASE("a thin mist seen from far off does not shimmer", "[gpu][volume][tempo
         std::fprintf(stderr, "MIST tier %d stripes %.4f\n", static_cast<int>(tier), stripes);
         INFO("stripes " << stripes);
         CHECK(stripes < 0.3);
+    }
+}
+
+// ---- ADR-3366: the same mist from inside it, close to the ground -------------------------------
+
+namespace {
+
+// The eye 2 m up in the mist and black ground 15 to 30 m ahead, so a step is short enough for the mist's
+// shape and far too long for its detail, which the flow bends. Nothing moves but the jitter.
+scene::Scene lowMist(int steps, float jitter, bool mist) {
+    scene::Scene s = thinMist(steps, jitter, false);
+    s.camera.position = {2.6f, 2.2f, 28.0f};
+    s.camera.target = {-4.0f, -1.5f, 0.0f};
+    s.camera.nearPlane = 0.1f;
+    scene::Entity& ground = s.addEntity("ground", s.addMesh(scene::makePlane(300.0f, 1)));
+    ground.material.baseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    if (mist) {
+        world::EffectInstance e = world::makeEffect(world::EffectKind::VolumetricFog, "mist");
+        world::Vortex& v = e.vortex;
+        v.field.center = {0.0f, 0.3f, -8.0f};
+        v.field.radius = 65.0f;
+        v.field.thickness = 3.2f;
+        v.field.cloudNoise = 1.0f;
+        v.field.contrast = 1.9f;
+        v.field.rotationSpeed = 0.0f;
+        v.field.breathAmount = 0.0f;
+        v.density = 0.46f;
+        v.emission = 0.55f;
+        v.scattering = 0.0f;
+        e.values.setFloat("fog/shape", 0.0f);
+        e.values.setFloat("fog/edgeSoftness", 0.85f);
+        e.values.setFloat("fog/heightFalloff", 1.4f);
+        e.values.setFloat("fog/detailScale", 9.0f);
+        e.values.setFloat("fog/driftSpeed", 0.0f);
+        e.values.setFloat("fog/driftVertical", 0.0f);
+        e.values.setFloat("fog/turbulence", 0.5f);
+        e.values.setFloat("fog/turbulenceScale", 6.0f);
+        e.values.setFloat("fog/turbulenceSpeed", 0.0f);
+        s.atmospherics.mediumCount = 1;
+        world::packMediumSlot(e, 1.0f, s.atmospherics.media[0]);
+    }
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("a thin mist seen from inside it does not flicker", "[gpu][volume][temporal][cell]") {
+    // ADR-3366. Measured only where the mist is: over the whole picture the bare ground hides it, which is
+    // how it was missed. Read the detail once a step again and a patch flickers by a tenth of its light.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+
+    for (const auto tier : {rendering::QualityTier::Preview, rendering::QualityTier::Realtime}) {
+        renderer.setQuality(tier);
+        const std::vector<float> bare = mistFrame(renderer, lowMist(12, 0.0f, false), 0);
+        std::vector<float> fine = mistFrame(renderer, lowMist(256, 0.0f, true), 0);
+        double all = 0.0;
+        for (std::size_t p = 0; p < fine.size(); ++p) {
+            fine[p] -= bare[p];
+            all += static_cast<double>(fine[p]) / static_cast<double>(fine.size());
+        }
+        REQUIRE(all > 1e-4);
+        std::vector<std::size_t> inside; // the pixels that hold at least the picture's mean of mist
+        double reference = 0.0;
+        for (std::size_t p = 0; p < fine.size(); ++p) {
+            if (static_cast<double>(fine[p]) >= all) {
+                inside.push_back(p);
+                reference += static_cast<double>(fine[p]);
+            }
+        }
+        reference /= static_cast<double>(inside.size());
+        REQUIRE(inside.size() > fine.size() / 20);
+
+        constexpr int kFrames = 8;
+        std::vector<std::vector<float>> frames;
+        double mean = 0.0;
+        for (int i = 0; i < kFrames; ++i) {
+            frames.push_back(mistFrame(renderer, lowMist(12, 0.5f, true), i));
+            for (const std::size_t p : inside) {
+                mean += static_cast<double>(frames.back()[p] - bare[p]) / static_cast<double>(inside.size() * kFrames);
+            }
+        }
+        double sum = 0.0;
+        for (std::size_t i = 1; i + 1 < frames.size(); ++i) {
+            for (const std::size_t p : inside) {
+                sum += std::pow(static_cast<double>(frames[i][p]) -
+                                    0.5 * (static_cast<double>(frames[i - 1][p]) + static_cast<double>(frames[i + 1][p])),
+                                2.0);
+            }
+        }
+        const double flicker = std::sqrt(sum / static_cast<double>(inside.size() * (kFrames - 2))) / mean;
+        std::fprintf(stderr, "MIST LOW tier %d inside %zu of %zu mean %.5f (ref %.5f) flicker %.4f\n",
+                     static_cast<int>(tier), inside.size(), fine.size(), mean, reference, flicker);
+        INFO("tier " << static_cast<int>(tier) << ": flicker " << flicker << " of " << mean << ", 256 steps "
+                     << reference);
+        CHECK(flicker < (tier == rendering::QualityTier::Preview ? 0.1 : 0.05));
+        CHECK(mean > 0.93 * reference);
+        CHECK(mean < 1.07 * reference);
     }
 }

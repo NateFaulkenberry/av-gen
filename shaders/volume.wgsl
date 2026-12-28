@@ -1179,7 +1179,16 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
     // `maxDistance / steps`, so the field is the same function it was and only where it is
     // sampled moved. A finer filter would be a second density change in the same edit, which is
     // the attribution trap the plan's §4 ordering exists to avoid.
-    let schedule = marchSchedule(intervals, maxDistance, steps, vol.params0.x > 0.0);
+    // ADR-3366: a march this short cannot carry a fog's flow, so a ray through one takes twice the steps.
+    var marched = steps;
+    if (steps < kFogSparseSteps) {
+        for (var s = 0u; s < mediumCount; s = s + 1u) {
+            if (mediumKind(s) == kMediumKindFog && slotMax[s] > slotMin[s] && mediaLane(s, 7u).y > 0.0) {
+                marched = 2 * steps;
+            }
+        }
+    }
+    let schedule = marchSchedule(intervals, maxDistance, marched, vol.params0.x > 0.0);
     var samples = 0;
     for (var g = 0u; g < schedule.segments; g = g + 1u) {
         samples = samples + schedule.count[g];
@@ -1195,6 +1204,12 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
     // accumulates front to back across them exactly as it did across the one grid.
     var segment = 0u;
     var inSegment = 0;
+    // ADR-3366: the last fog's flow in its last step, for the slope across the next one. One, not one a slot: an
+    // array indexed in this loop costs more than the read it would save where two fogs overlap.
+    var flowSlot = 4u;
+    var flowEnd = -1.0; // where that step ended,
+    var flowAt = 0.0;   // where the flow was read
+    var flowD = vec3<f32>(0.0);
     for (var k = 0; k < samples; k = k + 1) {
         if (inSegment >= schedule.count[segment]) {
             segment = segment + 1u;
@@ -1203,6 +1218,7 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
         let segmentStep = schedule.step[segment];
         let t = schedule.start[segment] + (f32(inSegment) + jitter) * segmentStep;
         let cellStart = schedule.start[segment] + f32(inSegment) * segmentStep; // ADR-3366
+        let cellEnd = schedule.start[segment] + f32(inSegment + 1) * segmentStep;
         inSegment = inSegment + 1;
         let p = origin + direction * t;
         // ADR-371/562: every placed medium is part of ONE medium as far as the march is
@@ -1231,16 +1247,40 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
             // ADR-3366: a fog this step is too long to resolve is read over the whole of the step
             // that lies inside its bound, not at the one jittered point.
             if (mediumKind(s) == kMediumKindFog && slotMax[s] > slotMin[s]) {
+                if (cellEnd <= slotMin[s] || cellStart >= slotMax[s]) {
+                    continue;
+                }
                 let f = mediumFogUniforms(s);
-                if (fogCellSamples(f, direction * segmentStep) > 1u) {
+                let flows = f.f3.y > 0.0;
+                if (flows || fogCellSamples(f, direction * segmentStep, 1.0) > 1u) {
                     let enter = max(cellStart, slotMin[s]);
-                    let leave = min(cellStart + segmentStep, slotMax[s]);
-                    if (leave <= enter) {
-                        continue;
-                    }
+                    let leave = min(cellEnd, slotMax[s]);
+                    let entry = origin + direction * enter;
                     let span = direction * (leave - enter);
-                    let cell = fogCellAt(f, origin + direction * enter, span, fogCellSamples(f, span), jitter,
-                                         vol.noiseParams.w, direction * segmentStep);
+                    let now = fogNow(f, vol.noiseParams.w);
+                    var densest = 1.0;
+                    var d0 = vec3<f32>(0.0);
+                    var d1 = vec3<f32>(0.0);
+                    if (flows) {
+                        densest = fogCellDensest(f, now, entry, span);
+                        if (densest <= 0.0) {
+                            continue;
+                        }
+                        let middle = 0.5 * (enter + leave);
+                        let band = fogFlowBand(fogFlowCycles(f, now.turn, direction * segmentStep));
+                        let d = fogTurbulenceAt(f, entry + span * 0.5, now.t, now.turn, band);
+                        var turn = vec3<f32>(0.0); // over half the step
+                        if (flowSlot == s && flowEnd == enter) {
+                            turn = (d - flowD) * (0.5 * (leave - enter) / (middle - flowAt));
+                        }
+                        d0 = d - turn;
+                        d1 = d + turn;
+                        flowSlot = s;
+                        flowEnd = leave;
+                        flowAt = middle;
+                        flowD = d;
+                    }
+                    let cell = fogCellAt(f, now, entry, span, d0, d1, fogCellSamples(f, span + d1 - d0, densest), jitter);
                     if (cell.shape <= 0.0) {
                         continue;
                     }
@@ -1259,7 +1299,12 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
             if (t < slotMin[s] || t > slotMax[s]) {
                 continue;
             }
-            let shape = mediumShape(s, p, vol.noiseParams.w, direction * segmentStep);
+            var shape: f32;
+            if (mediumKind(s) == kMediumKindFog) {
+                shape = fogShapeStill(mediumFogUniforms(s), p, vol.noiseParams.w); // one with flow was read above
+            } else {
+                shape = mediumShape(s, p, vol.noiseParams.w, direction * segmentStep);
+            }
             if (shape <= 0.0) {
                 continue;
             }

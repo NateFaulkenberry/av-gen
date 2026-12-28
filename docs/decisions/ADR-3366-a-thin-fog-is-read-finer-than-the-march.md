@@ -1,51 +1,69 @@
-# ADR-3366: A fog too thin for the march's step is read finer than the step
+# ADR-3366: A fog that changes within the march's step is read finer than the step
 
 - Status: Proposed (one project's look changes; waiting for the owner)
 - Related: ADR-710 (steps go where the media are), ADR-718 (the flow's band-limit), ADR-461 (the jitter), ADR-143 and
   ADR-2212 (no temporal accumulation)
-- Code: `shaders/fog.wgsl` (`fogShapeBase`, `fogCellSamples`, `fogCellAt`, `fogColourKeys`), `shaders/volume.wgsl`
-  (`fs_volume`, `mediumGlowAt`), CPU twins in `src/world/fog_field.cpp`
+- Code: `shaders/fog.wgsl` (`fogShapeBase`, `fogCellSamples`, `fogCellDensest`, `fogCellAt`, `fogColourKeys`),
+  `shaders/volume.wgsl` (`fs_volume`, `mediumGlowAt`), CPU twins in `src/world/fog_field.cpp`
 - Tests: `tests/unit/test_fog_cell.cpp`, `tests/rendering/test_volume_temporal_gpu.cpp` ("a thin mist seen from far off
-  does not shimmer"), `tests/rendering/test_fog_parity_gpu.cpp` (the `[cell]` case)
+  does not shimmer", "a thin mist seen from inside it does not flicker"), `tests/rendering/test_fog_parity_gpu.cpp`
+  (the `[cell]` case)
 
 ## Context
 
-Ground mist 3 m deep, seen from about 50 m up, shimmered while the camera moved, worst at the Preview tier. The scene
-marches 12 steps; Preview halves them, and with the environment's air on a step is 5 to 7 m long. The mist's dense layer
-is about 2 m thick. One jittered sample a step either hit the layer or missed it, and the jitter changes every frame. With
-the jitter off the same miss stays put and draws hard stripes.
+Ground mist 3 m deep flickered as fine grain, worst at the Preview tier. The march takes one sample a step at a jittered
+point that changes every frame. That is right only where the fog does not change within a step, and two things broke it:
+
+- **Its shape, from far off.** The scene marches 12 steps and Preview halves them. From about 50 m up a step is 5 to 7 m
+  long and the mist's dense layer about 2 m thick, so a sample hits the layer or misses it. With the jitter off the same
+  miss stays put and draws hard stripes.
+- **Its detail, from inside.** From 2 m up the steps are short enough for the shape. But the flow moves the point the
+  detail is read at by up to half a semi-axis, so neighbouring points on a ray read the detail metres apart.
+
+The first version of this fix handled only the shape. It read the flow and the detail once a step and left the second
+case as it was. That was missed because flicker was averaged over the whole picture, where the bare ground hides it.
 
 ## Decision
 
-Where a step is too long to resolve a fog's shape, the march reads the shape several times inside the step.
+The march reads a step through a fog as a **cell**.
 
-- `fogCellSamples` counts how many of the shape's features the step crosses along its own direction. At one or fewer the
-  march takes its single sample, exactly as before.
-- Otherwise `fogCellAt` reads the analytic part of the field, which has no noise in it, 2 to 16 times over the part of the
-  step inside the fog's bound. The flow, the detail and the light are read once, at the fog's centre of density in the
-  step. The flow keeps ADR-718's band-limit against the march's own step.
-- The emission's colour depends on the density, so its two keys are averaged over the fog in the step. Reading them at the
-  mean density lost the bright accent and made the mist 8% too dark at Preview.
+- The shape and the detail are read 1 to 16 times inside the step (`fogCellSamples`): as often as the path, bent by the
+  flow, crosses half a feature of the shape or half a cell of the detail. A step the fog must be faint in is read less, and
+  one it cannot be seen in is skipped. `fogCellDensest` is that bound, and it holds wherever the flow takes the fog.
+- The flow is the dear part, and ADR-718 already makes it smooth at the step. It is read once, in the step's middle and
+  never at the jittered point, and is a straight line across the step, sloped as it changed from the last step's middle.
+- A march under 10 steps takes twice as many on a ray through a fog with a flow. At six steps the band-limit leaves none
+  of the flow, and the mist lay in different places at Preview and Realtime.
+- The light is read at the fog's centre of density in the step. The colour's two keys are averaged over the fog in it,
+  because reading them at the mean density lost the bright accent and made the mist 8% too dark at Preview.
+- A fog with neither flow nor detail is still left to the march's single sample where a step resolves its shape.
 
 There is no history. A pixel is a function of the ray, the second and the march's existing jitter, so play, a scrub and a
 render of the same tier still agree.
 
-Not taken: turning the jitter down (stripes); more steps for the whole march (every step also pays for noise and light);
-accumulation over frames (ADR-143, ADR-2212).
+Not taken:
+
+- Turning the jitter down: it swaps the grain for stripes.
+- More steps for the whole march: every step also pays for light.
+- Accumulation over frames: ADR-143, ADR-2212.
+- The flow read at both ends of a step: slightly nearer the reference (rms 2.40 against 2.55), and about 3 ms more.
+- The flow at the middle with no slope: it drew false pale streaks along the ground (rms 3.31).
 
 ## Measured
 
-One project at 1080p, camera about 45 m up. Flicker is the mean change of a pixel against its two neighbours in time, in
-8-bit levels, over the mist's pixels. The same pixels with the mist off read 1.4 to 1.5.
+One project at 1080p. Flicker is the mean change of a pixel, blurred over 5 pixels, against its two neighbours in time, in
+8-bit levels, with the film grain on.
 
-| Tier, camera | Before | After | Mist brightness, before and after |
+Camera 2 m up, held, Preview, by patch of ground:
+
+| Patch | Before | After | No mist |
 |---|---|---|---|
-| Preview, still | 10.22 | 0.89 | 46.1, 46.3 |
-| Preview, moving | 9.87 | 1.38 | 44.0, 44.4 |
-| Realtime, still | 2.08 | 0.82 | 44.7, 46.0 |
-| Realtime, moving | 2.44 | 1.29 | 43.6, 44.3 |
+| Left | 1.87 | 0.28 | 0.33 |
+| Centre | 1.42 | 0.35 | 0.41 |
+| Right | 1.51 | 0.38 | 0.42 |
 
-In the GPU test the mist's brightness is within 1.8% of a 256-step march at Preview and 0.3% at Realtime.
+"Before" is the first version of this fix, which does nothing here.
 
-A camera low inside the mist sees almost no change, because its rays cross few of the shape's features in a step. An
-offline render of the project's own camera is identical, to the hash.
+Against a 64-step march, a wisp of mist in this view stands 15 to 25% too strong. It is in the same place.
+
+`volume.march` at Realtime went from 13.7 to 15.0 ms on that view, and from 12.1 to 11.6 ms from 45 m up.
