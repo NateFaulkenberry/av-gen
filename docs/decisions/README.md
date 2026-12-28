@@ -1573,3 +1573,4 @@ confirm the citation you are about to change is your own.
 | [3357](ADR-3357-a-scene-rebuild-keeps-what-is-not-the-scenes.md) | A scene edit keeps the live input's Response settings, says which set values went with it, predicts honestly in a dry run, and a removed route leaves its group. | Accepted |
 | [3370](ADR-3370-midi-sources-are-compared-not-only-announced.md) | MIDI sources are compared with the open inputs about once a second, not only announced by a notification. |
 | [3371](ADR-3371-a-reviewer-looks-at-the-pictures.md) | A third agent looks at pictures and changes nothing, on a fixed list of tools; what the person approved is kept in the project, outside undo, and locks nothing; `picture.crop`. |
+| [3373](ADR-3373-notes-are-made-with-cmd-click-and-space-never-plays-the-project-in-create.md) | Notes are made with Cmd + click and Cmd + drag (not Space), and Space never plays the project in Create. | Accepted |

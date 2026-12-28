@@ -6017,8 +6017,6 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
     viewportGesture_ = ViewportGesture::None;
     viewportLookStarted_ = false;
     viewportNoteGesture_ = false;
-    spaceHeldOnViewport_ = false;
-    spacePressedOnViewport_ = false;
     if (panel_ != nullptr) {
         panel_->leftOffEditor = false;
     }
@@ -6990,13 +6988,13 @@ void Application::handleViewportEvent(const SDL_Event& event) {
         viewportLookStarted_ = false;
         if (inInspect) {
             // ADR-3169. In Inspect only the left button moves the camera: a drag looks around (a right or middle press is
-            // nothing to the camera: the right button is the menu's). Space held makes the press a note's.
+            // nothing to the camera: the right button is the menu's). Cmd alone makes the press a note's (ADR-3373).
             if (event.button.button != SDL_BUTTON_LEFT) {
                 break;
             }
             viewportNoteGesture_ = false;
-            if (spaceHeldOnViewport_) {
-                spacePressedOnViewport_ = true;
+            if ((mods & SDL_KMOD_GUI) != 0 && (mods & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_ALT)) == 0 &&
+                !imgui_->wantsTextInput() && !imgui_->popupOpen()) {
                 viewportNoteGesture_ = true;
                 if (panel_ != nullptr) {
                     panel_->leftOffEditor = true; // the editor draws no selection box from a note's drag
@@ -7210,39 +7208,6 @@ bool Application::flyKeyEvent(const SDL_Event& event) {
     }
     flyKeys_ = static_cast<std::uint8_t>(flyKeys_ | bit);
     viewportGlide_.cancel();
-    return true;
-}
-
-// Space over Inspect's viewport. Held, it makes a left press a note (the notes read Space from ImGui): while it is down
-// nothing else may act on it, so it must not play the transport or press a focused button. Tapped (released with no
-// press between), it plays and pauses as it does everywhere. Never while typing, with Cmd, Ctrl or Alt, or off the picture.
-bool Application::inspectSpaceKey(const SDL_Event& event) {
-    if (event.key.key != SDLK_SPACE) {
-        return false;
-    }
-    const auto reset = [this] {
-        spaceHeldOnViewport_ = false;
-        spacePressedOnViewport_ = false;
-    };
-    const bool inInspect = store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect;
-    const bool scope = inInspect && canvas_.valid() && canvas_.hovered && !imgui_->wantsTextInput() &&
-                       !imgui_->itemActive() && !imgui_->popupOpen();
-    if (event.type == SDL_EVENT_KEY_UP) {
-        const bool tap = spaceHeldOnViewport_ && !spacePressedOnViewport_;
-        const bool was = spaceHeldOnViewport_;
-        reset();
-        if (tap && scope && engine_ != nullptr) {
-            engine_->togglePlay();
-        }
-        return was;
-    }
-    if ((SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) != 0 || !scope) {
-        return false;
-    }
-    if (!event.key.repeat) {
-        spaceHeldOnViewport_ = true;
-        spacePressedOnViewport_ = false;
-    }
     return true;
 }
 
@@ -7641,10 +7606,6 @@ void Application::handleInputEvent(const SDL_Event& event) {
             const auto saveChord = [](const std::optional<ui::shell::KeyChord>& c) {
                 return c && (c->label() == "Cmd+S" || c->label() == "Cmd+Shift+S");
             };
-            // ADR-3169: Space over Inspect's viewport is the notes' (Space + click, Space + drag); a tap keeps play and pause.
-            if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && inspectSpaceKey(event)) {
-                return;
-            }
             if (event.type == SDL_EVENT_KEY_DOWN && store_ != nullptr &&
                 (!typing || saveChord(ui::shell::chordFromSdl(event.key.key, event.key.mod)))) {
                 const auto chord = ui::shell::chordFromSdl(event.key.key, event.key.mod);
@@ -7683,8 +7644,9 @@ void Application::handleInputEvent(const SDL_Event& event) {
             // by frame, which is the gesture frame stepping exists for -- so they are tested before
             // the non-repeat block below rather than inside it.
             if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !imgui_->itemActive() &&
-                !(clipOwnsKeys && (event.key.key == SDLK_SPACE || event.key.key == SDLK_LEFT ||
-                                   event.key.key == SDLK_RIGHT)) &&
+                (store_ == nullptr || ui::workspaceGivesKeyToTransport(
+                                          store_->workspace.current, event.key.key == SDLK_SPACE,
+                                          event.key.key == SDLK_LEFT || event.key.key == SDLK_RIGHT, clipOwnsKeys)) &&
                 handleTransportShortcut(event)) {
                 return;
             }
