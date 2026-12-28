@@ -9,8 +9,13 @@ The analysis carries history (beat tracker, adaptive loudness reference, charact
 
 ## Decision
 
-**Only a person records.** Record and Stop are in Show setup and the transport bar, with a red indicator, the time, the size, the free space and the input level.
-A person may map Record to a button; agents are already refused app actions.
+**Only a person records.** Record and Stop are in Perform's top bar, and Cmd+Shift+R: a plain press each way (the owner, 2026-12-28; not yet in Show setup or the transport bar).
+They show a red dot, the time, the size, the free space and the input level.
+A person may map Record to a button; agents are already refused app actions. The script sweep that runs every command leaves this one out.
+
+**A take ends and is kept** when the show ends, when Perform is left, and when the app quits. It also stops itself when a write fails or the disk has under 200 MB free; under 1 GB it does not start.
+
+**A take holds what was done in Perform**: the values the mouse or trackpad moved (the live input sliders and their Reset), at their times, and the keys already down, the pitch bend, mod wheel and channel pressure when Record was pressed. Edits outside Perform are not in it. A knob's soft-takeover or relative position at the start is not.
 There is no tool that records, and no agent path that opens a capture device or takes samples from one.
 Tools are `take.list`, `take.get` (a summary), `take.play`, `take.stop`, `render.start {take}` and `rehearsal.run`.
 

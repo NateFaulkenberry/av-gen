@@ -452,6 +452,8 @@ namespace e2e {
 class Driver;
 }
 
+class TakeControl;
+
 class Application {
 public:
     Application();
@@ -709,6 +711,10 @@ private:
     void stopProjection();
     void openProjectionWindow();
     void serviceProjection();
+    // Takes (ADR-3336): Record and Stop are the person's, in Perform. A take ends and is kept when the show does.
+    void toggleRecording();
+    void serviceTakes();
+    [[nodiscard]] ui::workspace::RecordFacts recordFacts();
     // ADR-1080/1083: the live quality ladder. `liveQualitySettings` is what the controller should be
     // configured with now (this machine's settings, the run's flags, the project's hint);
     // `serviceLiveQuality` reconfigures it when that moved and applies the rung in force.
@@ -1213,6 +1219,7 @@ private:
     // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
+    std::unique_ptr<TakeControl> takes_; // made on first use
     std::uint64_t shellFrames_ = 0; // frames the Studio shell has drawn (for --capture-ui-open's timing)
     void serviceClaudeAccounts();
     // ADR-1705: the MIDI rig's file (`<preferences>/midi-rig.json`; empty in a headless run: no rig) and the hub's rig

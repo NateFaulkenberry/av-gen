@@ -97,6 +97,7 @@ std::vector<Command> studioCommands() {
         out.push_back(std::move(c));
     }
     add({cmd::kPerform, "Perform", "View", 1, {"Cmd+Shift+L"}, true, "enter performance mode"});
+    add({cmd::kRecord, "Record / Stop Recording", "View", 1, {"Cmd+Shift+R"}, true, "record the performance as a take, in Perform"});
     // Live-safe: it only opens the page, which is where a projection or an output is closed, and the page holds back what
     // a show may not change. Inside a show it is still refused ("Leave Perform first", the gate the application binds).
     add({cmd::kShowSetup, "Show Setup...", "View", 1, {}, true, "devices, outputs, projection, live quality and the set list"});

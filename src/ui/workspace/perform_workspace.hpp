@@ -41,10 +41,24 @@
 #include <chrono>
 #include <functional>
 #include <optional>
+#include <string>
 
 namespace avgen::ui::workspace {
 
+// What Perform shows of recording a take. The app owns the recording (app::TakeControl).
+struct RecordFacts {
+    bool recording = false;
+    bool noSound = false;  // no audio input: the take will have none
+    std::string refusal;   // why Record cannot be pressed ("" when it can)
+    double countIn = 0.0;  // seconds of count-in left
+    std::string status;    // "REC 0:12  3.1 MB  40.2 GB free"
+    float level = 0.0f;    // the input, 0..1
+    std::string notice;    // what the last take came to
+};
+
 struct PerformHost {
+    std::function<RecordFacts()> recordFacts;
+    std::function<void()> toggleRecord;
     // ControlPlane::stopCurrentTask(keepChanges); false when nothing stopped.
     std::function<bool(bool keepChanges)> stopTask;
     // The frame's numbers, from what the editor already measures.
@@ -108,6 +122,7 @@ private:
     void begin();      // performance mode came on
     void ended();      // it went off
     void drawHeader();
+    void drawRecord();
     void drawMonitor(float columnHeight);
     void askLiveRoom(float columnHeight);
     void drawProjectionButton(float width);

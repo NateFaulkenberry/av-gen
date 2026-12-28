@@ -7,6 +7,8 @@
 #include "ui/studio/perform_target.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
+
+#include "app/take_control.hpp"
 #include "app/demo_driver.hpp" // ADR-2520: ~Application destroys the demo driver
 #include "app/e2e/studio_e2e.hpp" // ADR-2690: and the E2E driver
 #include "ai/studio_plugin.hpp"
@@ -1601,6 +1603,7 @@ Application::~Application() {
     retiredPrepares_.clear();
     step("prepares");
     edits_.attach(nullptr);
+    takes_.reset(); // a take being recorded is ended and kept while its engine is there
     engine_.reset();
     step("engine_");
     renderer_.reset();
@@ -2209,6 +2212,15 @@ void Application::initPerformWorkspace() {
         return panel_ != nullptr && context_ != nullptr && shaders_ != nullptr && store_->session.projectOpen();
     };
     h.startProjection = [this] { startProjection(); };
+    h.toggleRecord = [this] { toggleRecording(); };
+    h.recordFacts = [this] { return recordFacts(); };
+    commands_.rebind(
+        ui::shell::cmd::kRecord, [this] { toggleRecording(); },
+        [this] {
+            return store_->show.performanceMode
+                       ? ui::session::Gate::ok()
+                       : ui::session::Gate{ui::session::GateState::Disabled, "Record in Perform", {}};
+        });
     h.stopProjection = [this] { stopProjection(); };
     h.setRung = [this](std::size_t choice) {
         settings_.liveQualityPinned = ui::studio::rungFromChoice(choice);
@@ -2677,7 +2689,9 @@ void Application::stepGoLiveSweep() {
         }
         g.commands.clear();
         for (const ui::shell::Command* c : commands_.all()) {
-            g.commands.push_back(c->id);
+            if (c->id != ui::shell::cmd::kRecord) { // ADR-3336: only a person records, never a script
+                g.commands.push_back(c->id);
+            }
         }
         g.index = 0;
         g.stage = 2;
@@ -7567,7 +7581,7 @@ void Application::handleInputEvent(const SDL_Event& event) {
                 // ADR-3343: except the show's own keys. A projection on this screen takes the keyboard when it opens.
                 if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && showInProgress()) {
                     switch (event.key.key) {
-                    case SDLK_PAGEUP: case SDLK_PAGEDOWN: case SDLK_L: case SDLK_LGUI: case SDLK_RGUI:
+                    case SDLK_PAGEUP: case SDLK_PAGEDOWN: case SDLK_L: case SDLK_R: case SDLK_LGUI: case SDLK_RGUI:
                     case SDLK_LCTRL: case SDLK_RCTRL: case SDLK_LSHIFT: case SDLK_RSHIFT: {
                         SDL_Event here = event;
                         here.key.windowID = window_->id();
@@ -9710,6 +9724,7 @@ int Application::runLive() {
         const auto outputsStart = std::chrono::steady_clock::now();
         serviceProjection();
         serviceLiveScenes();
+        serviceTakes();
         if (outputs_.openCount() > 0) {
             if (auto r = outputs_.presentAll(*context_, finalTexture_, renderWidth_, renderHeight_); !r) {
                 log::warn("outputs: {}", r.error().message);
@@ -11313,6 +11328,69 @@ void Application::stopProjection() {
             engine_->stop();
         }
     }
+}
+
+void Application::toggleRecording() {
+    if (engine_ == nullptr || store_ == nullptr) {
+        return;
+    }
+    if (takes_ == nullptr) {
+        takes_ = std::make_unique<TakeControl>(*engine_);
+    }
+    if (takes_->recording()) {
+        takes_->stop();
+        return;
+    }
+    if (!store_->show.performanceMode) {
+        return;
+    }
+    if (auto r = takes_->start(); !r) {
+        log::warn("record: {}", r.error().message);
+    }
+}
+
+ui::workspace::RecordFacts Application::recordFacts() {
+    ui::workspace::RecordFacts f;
+    if (engine_ == nullptr) {
+        return f;
+    }
+    if (takes_ == nullptr) {
+        takes_ = std::make_unique<TakeControl>(*engine_);
+    }
+    f.recording = takes_->recording();
+    f.noSound = f.recording ? !takes_->hasAudio() : !engine_->hasLiveInput();
+    if (!f.recording) {
+        f.refusal = takes_->refusal();
+        f.notice = takes_->notice();
+        return f;
+    }
+    f.countIn = takes_->countIn();
+    f.status = fmt::format("REC {}  {:.0f} MB  {:.1f} GB free", takeTimeText(takes_->seconds()),
+                           static_cast<double>(takes_->bytes()) / 1.0e6,
+                           static_cast<double>(takes_->freeBytes()) / 1.0e9);
+    if (const auto rms = engine_->signals().find("audio.rms")) {
+        f.level = engine_->signals().value(*rms);
+    }
+    return f;
+}
+
+void Application::serviceTakes() {
+    if (engine_ == nullptr) {
+        return;
+    }
+    const int presses = engine_->control().takeRecordToggles();
+    if (presses % 2 != 0) {
+        toggleRecording();
+    }
+    if (takes_ == nullptr || !takes_->recording()) {
+        return;
+    }
+    // Leaving Perform, or anything else that ends the show, ends the take and keeps it.
+    if (store_ == nullptr || !store_->show.performanceMode) {
+        takes_->stop();
+        return;
+    }
+    takes_->service();
 }
 
 void Application::openProjectionWindow() {

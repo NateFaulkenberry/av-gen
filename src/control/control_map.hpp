@@ -82,13 +82,15 @@ enum class MidiAction : std::uint8_t {
     TransportPlay,         // "transport.play": play / pause, as Space
     TransportReturnToStart, // "transport.return-to-start", as Return
     LiveNextScene,         // "live.next-scene", as Page Down
-    LivePreviousScene      // "live.previous-scene", as Page Up
+    LivePreviousScene,     // "live.previous-scene", as Page Up
+    RecordToggle           // "perform.record": Record or Stop in Perform
 };
 [[nodiscard]] const char* midiActionName(MidiAction action);  // the command id ("" for None)
 [[nodiscard]] const char* midiActionLabel(MidiAction action); // "Next live scene"
 [[nodiscard]] std::optional<MidiAction> midiActionFromName(std::string_view name);
-inline constexpr std::array<MidiAction, 4> kMidiActions = {MidiAction::TransportPlay, MidiAction::TransportReturnToStart,
-                                                           MidiAction::LiveNextScene, MidiAction::LivePreviousScene};
+inline constexpr std::array<MidiAction, 5> kMidiActions = {MidiAction::TransportPlay, MidiAction::TransportReturnToStart,
+                                                           MidiAction::LiveNextScene, MidiAction::LivePreviousScene,
+                                                           MidiAction::RecordToggle};
 
 // Where a matched value goes: a control signal (channel name without "control."), a parameter
 // base value (path + component, mapped to min..max), or both. ADR-1705: or an app action, alone.

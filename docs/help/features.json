@@ -261,6 +261,14 @@
  ],
  "shortcuts": [
   {
+   "command": "perform.record",
+   "keys": "Cmd+Shift+R",
+   "context": "General",
+   "description": "In Perform, start or stop recording the performance.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, Application::initPerform"
+  },
+  {
    "command": "transport.play",
    "keys": "Space",
    "context": "General",

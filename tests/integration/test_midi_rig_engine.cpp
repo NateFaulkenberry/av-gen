@@ -287,6 +287,24 @@ TEST_CASE("mapped app actions reach the transport and the live scene switcher", 
     CHECK(engine.control().actionsFired() == 4);
 }
 
+TEST_CASE("a mapped Record asks once for each press", "[integration][midi][rig][action][take]") {
+    app::Engine engine(app::EngineMode::Offline);
+    control::MidiBinding record = rigCc(42, "m-record");
+    record.kind = control::MidiBindKind::Note;
+    record.target.action = control::MidiAction::RecordToggle;
+    engine.control().setRig({record});
+    FixedStepClock clock(60.0);
+    engine.update(engine.tick(clock));
+    engine.control().injectMidi(std::array<std::uint8_t, 3>{0x90, 42, 100});
+    engine.update(engine.tick(clock));
+    CHECK(engine.control().takeRecordToggles() == 1);
+    CHECK(engine.control().takeRecordToggles() == 0); // taken once
+    engine.control().injectMidi(std::array<std::uint8_t, 3>{0x80, 42, 0});
+    engine.update(engine.tick(clock));
+    CHECK(engine.control().takeRecordToggles() == 0); // letting go is not a press
+    CHECK(control::midiActionFromName("perform.record") == control::MidiAction::RecordToggle);
+}
+
 TEST_CASE("every live scene has the rig's common parameters", "[integration][midi][rig][liveset][adr1705]") {
     auto examples = app::loadExamples({std::filesystem::path(AVGEN_SOURCE_DIR) / "examples"});
     REQUIRE(examples.has_value());

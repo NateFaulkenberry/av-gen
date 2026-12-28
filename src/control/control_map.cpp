@@ -490,6 +490,7 @@ const char* midiActionName(MidiAction action) {
     case MidiAction::TransportReturnToStart: return "transport.return-to-start";
     case MidiAction::LiveNextScene: return "live.next-scene";
     case MidiAction::LivePreviousScene: return "live.previous-scene";
+    case MidiAction::RecordToggle: return "perform.record";
     }
     return "";
 }
@@ -501,6 +502,7 @@ const char* midiActionLabel(MidiAction action) {
     case MidiAction::TransportReturnToStart: return "Return to start";
     case MidiAction::LiveNextScene: return "Next live scene";
     case MidiAction::LivePreviousScene: return "Previous live scene";
+    case MidiAction::RecordToggle: return "Record / stop recording";
     }
     return "None";
 }
