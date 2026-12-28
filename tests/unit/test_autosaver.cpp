@@ -412,3 +412,18 @@ TEST_CASE("a write that throws is reported and leaves the files as they were", "
         CHECK(temporaries(rig.project().parent_path()) == 0);
     }
 }
+
+TEST_CASE("a drag that outlasts the wait gets a copy, and the files are still saved after it", "[autosave][engine][quiet]") {
+    Rig rig("long_drag");
+    const std::string saved = read(rig.project()) + read(rig.scene());
+    rig.edit("dragged");
+    rig.now.held = true;
+    rig.tick(310.0);
+    CHECK_FALSE(fs::exists(rig.recovery()));
+    rig.tick(421.0);
+    CHECK(fs::exists(rig.recovery()));
+    CHECK(read(rig.project()) + read(rig.scene()) == saved); // never under the drag
+    rig.now.held = false;
+    rig.tick(722.0); // an interval later, with nothing changed since the copy
+    CHECK((read(rig.project()) + read(rig.scene())).find("dragged") != std::string::npos);
+}
