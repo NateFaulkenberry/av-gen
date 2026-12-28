@@ -547,6 +547,121 @@ TEST_CASE("MidiInput with a wildcard filter auto-connects sources that appear la
     }
 }
 
+namespace {
+
+// ADR-3370: a setup notification that never comes, or a connection that fails once, must not leave a source unheard.
+struct MidiFaults {
+    ~MidiFaults() {
+        detail::midiDropSetupNotifications(false);
+        detail::midiFailConnects({}, 0);
+    }
+};
+
+// Polls for up to 10 s; returns as soon as `done` is true.
+template <class F>
+bool midiWait(F done) {
+    for (int i = 0; i < kMidiWaitSteps; ++i) {
+        if (done()) {
+            return true;
+        }
+        sleepMs(5);
+    }
+    return done();
+}
+
+std::ptrdiff_t connectionsTo(const MidiInput& input, const std::string& name) {
+    const auto sources = input.connectedSources();
+    return std::count(sources.begin(), sources.end(), name);
+}
+
+// Drains until a message of `kind` from the source `name` arrives.
+std::optional<MidiMessage> awaitFrom(MidiInput& input, const std::string& name, MidiKind kind) {
+    std::optional<MidiMessage> found;
+    std::vector<MidiMessage> got;
+    (void)midiWait([&] {
+        got.clear();
+        input.drain(got);
+        for (const auto& m : got) {
+            if (m.kind == kind && nameOf(input, m) == name) {
+                found = m;
+            }
+        }
+        return found.has_value();
+    });
+    return found;
+}
+
+} // namespace
+
+#define MIDI_INPUT_AND_NAME(input, name, base)                              \
+    if (!hasMidiBackend()) {                                                \
+        SKIP("no MIDI backend on this platform");                           \
+    }                                                                       \
+    const MidiFaults faults_;                                               \
+    MidiInput input;                                                        \
+    OPEN_OR_SKIP(input, "*");                                               \
+    const std::string name = testSourceName(base)
+
+TEST_CASE("a MIDI source that appears with no notification is still connected, and released when it goes",
+          "[control][midi][device][adr3370][needs-lock]") {
+    MIDI_INPUT_AND_NAME(input, name, "avgen-test-unannounced");
+    detail::midiDropSetupNotifications(true);
+    MidiVirtualSource source;
+    if (const auto created = source.open(name); !created) {
+        SKIP("cannot create a virtual MIDI source here: " << created.error().message);
+    }
+    const auto began = std::chrono::steady_clock::now();
+    REQUIRE(midiWait([&] { return connectionsTo(input, name) == 1; }));
+    // The comparison runs about once a second; the allowance above that is for a loaded machine.
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(5));
+    REQUIRE(source.send(Bytes{0x90, 60, 90}).has_value());
+    const auto note = awaitFrom(input, name, MidiKind::NoteOn);
+    REQUIRE(note.has_value());
+
+    source.close(); // with the note held
+    CHECK(midiWait([&] { return connectionsTo(input, name) == 0; }));
+    const auto removed = awaitFrom(input, name, MidiKind::DeviceRemoved);
+    REQUIRE(removed.has_value());
+    CHECK(removed->device == note->device);
+    CHECK_FALSE(input.devices()[note->device].connected);
+}
+
+TEST_CASE("a MIDI source whose first connection fails is connected on a later try",
+          "[control][midi][device][adr3370][needs-lock]") {
+    MIDI_INPUT_AND_NAME(input, name, "avgen-test-refused");
+    detail::midiFailConnects(name, 1);
+    MidiVirtualSource source;
+    if (const auto created = source.open(name); !created) {
+        SKIP("cannot create a virtual MIDI source here: " << created.error().message);
+    }
+    REQUIRE(midiWait([&] { return connectionsTo(input, name) == 1; }));
+    REQUIRE(source.send(Bytes{0xB0, 7, 9}).has_value());
+    const auto cc = awaitFrom(input, name, MidiKind::ControlChange);
+    REQUIRE(cc.has_value());
+    CHECK(input.devices()[cc->device].connected);
+}
+
+TEST_CASE("a MIDI source found by both the notification and the comparison is connected once",
+          "[control][midi][device][adr3370][needs-lock]") {
+    MIDI_INPUT_AND_NAME(input, name, "avgen-test-once");
+    MidiVirtualSource source;
+    if (const auto created = source.open(name); !created) {
+        SKIP("cannot create a virtual MIDI source here: " << created.error().message);
+    }
+    REQUIRE(midiWait([&] { return connectionsTo(input, name) == 1; }));
+    const std::uint64_t before = detail::midiReconcileStats().passes;
+    REQUIRE(midiWait([&] { return detail::midiReconcileStats().passes >= before + 3; }));
+    CHECK(connectionsTo(input, name) == 1);
+    REQUIRE(source.send(Bytes{0xB0, 7, 5}).has_value());
+    sleepMs(500); // a second connection would deliver the message a second time
+    std::vector<MidiMessage> got;
+    input.drain(got);
+    CHECK(std::count_if(got.begin(), got.end(), [&](const MidiMessage& m) { return m.kind == MidiKind::ControlChange && nameOf(input, m) == name; }) == 1);
+    CHECK(std::none_of(got.begin(), got.end(), [&](const MidiMessage& m) { return m.kind == MidiKind::DeviceRemoved && nameOf(input, m) == name; }));
+    const auto cost = detail::midiReconcileStats();
+    WARN("source comparison: " << cost.passes << " passes, mean " << cost.totalNs / cost.passes / 1000.0 << " us, max " << cost.maxNs / 1000.0 << " us");
+}
+
 // ADR-880: the CoreMIDI receive thread and the thread that opens, drains and destroys the input
 // must be ordered by something the program itself owns. A sender keeps a virtual source busy
 // while the main thread repeatedly connects an input (the connection is built here and first

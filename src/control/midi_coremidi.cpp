@@ -273,6 +273,26 @@ std::vector<UInt32> bytesToUmp(std::span<const std::uint8_t> bytes) {
     return words;
 }
 
+// ---- ADR-3370: test hooks and cost ---------------------------------------------------------
+
+std::atomic<bool> gDropNotifications{false};
+std::mutex gFailMutex;
+std::string gFailName;
+int gFailAttempts = 0;
+
+bool failThisConnect(const std::string& name) {
+    const std::lock_guard lock(gFailMutex);
+    if (gFailAttempts <= 0 || name != gFailName) {
+        return false;
+    }
+    --gFailAttempts;
+    return true;
+}
+
+std::atomic<std::uint64_t> gReconcilePasses{0};
+std::atomic<std::uint64_t> gReconcileTotalNs{0};
+std::atomic<std::uint64_t> gReconcileMaxNs{0};
+
 // ---- process-wide client -------------------------------------------------------------------
 
 class CoreMidiInput;
@@ -565,7 +585,8 @@ private:
         // the slot it had (and two devices with one name stay two).
         conn->device = inbox_.connectDevice(endpointId(endpoint, name), name, isVirtualEndpoint(endpoint));
         publishForReceive(); // the Connection is complete; only now may CoreMIDI see it
-        const OSStatus st = MIDIPortConnectSource(port_, endpoint, conn.get());
+        const OSStatus st = failThisConnect(name) ? kMIDIUnknownError
+                                                  : MIDIPortConnectSource(port_, endpoint, conn.get());
         if (st != noErr) {
             log::warn("cannot connect MIDI source '{}': {}", name, statusText(st));
             inbox_.disconnectDevice(conn->device);
@@ -633,7 +654,7 @@ void ClientHost::runLoopThread() {
 }
 
 void ClientHost::onNotification(const MIDINotification* message) {
-    if (message == nullptr) {
+    if (message == nullptr || gDropNotifications.load()) {
         return;
     }
     if (message->messageID != kMIDIMsgObjectAdded && message->messageID != kMIDIMsgObjectRemoved) {
@@ -727,6 +748,18 @@ private:
 } // namespace
 
 namespace detail {
+
+void midiDropSetupNotifications(bool drop) { gDropNotifications.store(drop); }
+
+void midiFailConnects(const std::string& sourceName, int attempts) {
+    const std::lock_guard lock(gFailMutex);
+    gFailName = sourceName;
+    gFailAttempts = attempts;
+}
+
+MidiReconcileStats midiReconcileStats() {
+    return {gReconcilePasses.load(), gReconcileTotalNs.load(), gReconcileMaxNs.load()};
+}
 
 std::unique_ptr<MidiInputBackend> makeMidiInputBackend(MidiInbox& inbox) {
     return std::make_unique<CoreMidiInput>(inbox);
