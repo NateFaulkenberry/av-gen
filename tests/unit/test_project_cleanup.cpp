@@ -406,6 +406,12 @@ TEST_CASE("small copies are thrown out with their round, marked ones never", "[c
     CHECK(w.of(kept + smallCopyName("renders/review/it4-1.png")) == Action::Keep);
     CHECK(w.of(kept + smallCopyName("renders/review/it1-1.png")) == Action::Go);
     CHECK(w.of(kept + markedCopyName("renders/checks/walk.mp4", 0.6), Level::Least) == Action::Keep);
+    // The next clean-up: the original is gone and its small copy is what is left, at whatever level it is now.
+    std::erase_if(w.f.files, [](const File& f) { return f.path == "renders/review/it4-1.png"; });
+    for (const Level l : kLevels) {
+        CHECK(w.of(kept + smallCopyName("renders/review/it4-1.png"), l) == Action::Keep);
+        CHECK(w.of("renders/review/it4-1.png.avgen-render.json", l) == Action::Keep);
+    }
 }
 
 TEST_CASE("file names are found in documents, scripts and addresses", "[cleanup]") {

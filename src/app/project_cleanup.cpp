@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <functional>
 #include <tuple>
@@ -559,15 +560,22 @@ Plan planCleanup(const Facts& facts, Level level) {
                 }
             }
         }
-        // The first frame may itself be gone already; the marked one is still named by its number.
-        if (m.frame && names.find(m.file, "").files.empty()) {
+        // The first frame may itself be gone already (and another folder hold one of its name); the marked one is still named
+        // by its number, in the note's own folder.
+        if (m.frame) {
             const std::string_view stem = stemOf(m.file);
             const std::size_t cut = stem.find_last_not_of("0123456789") + 1;
             if (cut < stem.size()) {
-                const std::string n = fmt::format("{}/{}{:0{}d}{}", dirOf(m.file), stem.substr(0, cut), *m.frame, stem.size() - cut,
-                                                  extensionOf(m.file));
-                const auto hit = names.find(n, "").files;
-                marked.insert(hit.begin(), hit.end());
+                long long first = 0;
+                std::from_chars(stem.data() + cut, stem.data() + stem.size(), first);
+                for (const long long number : {static_cast<long long>(*m.frame), first + static_cast<long long>(*m.frame)}) {
+                    const auto hit = names.find(fmt::format("{}/{}{:0{}d}{}", dirOf(m.file), stem.substr(0, cut), number, stem.size() - cut,
+                                                            extensionOf(m.file)),
+                                                "");
+                    if (hit.exact || hit.shared > 1) {
+                        marked.insert(hit.files.begin(), hit.files.end());
+                    }
+                }
             }
         }
     }
@@ -681,17 +689,27 @@ Plan planCleanup(const Facts& facts, Level level) {
             clips.emplace(found[i]->path, why);
         }
     };
+    // A picture that is still there, or whose small copy is: the next clean-up must choose the same ones again.
+    const auto shows = [&](const std::string& p) { return has(p) || has(std::string(kSmallCopies) + "/" + smallCopyName(p)); };
     const auto picturesOf = [&](int round) {
         std::vector<std::string> chosen;
         if (const auto it = facts.reviewPictures.find(round); it != facts.reviewPictures.end()) {
             chosen = it->second;
         }
-        const bool any = std::any_of(chosen.begin(), chosen.end(), has);
+        const bool any = std::any_of(chosen.begin(), chosen.end(), shows);
         if (chosen.empty() || !any) {
             std::vector<const Made*> stills;
+            std::set<std::string> taken;
             for (const auto& [p, o] : origins) {
                 if (o.made != nullptr && !o.person && o.made->kind == MadeKind::Still && o.made->round == round && under(p, "renders/")) {
                     stills.push_back(o.made);
+                    taken.insert(p);
+                }
+            }
+            for (const Made& m : facts.made) {
+                if (m.byStudio && m.kind == MadeKind::Still && m.round == round && under(m.path, "renders/") && !has(m.path) && shows(m.path) &&
+                    taken.insert(m.path).second) {
+                    stills.push_back(&m);
                 }
             }
             std::sort(stills.begin(), stills.end(), [](const Made* a, const Made* b) { return std::pair(a->at, a->path) > std::pair(b->at, b->path); });
@@ -713,7 +731,9 @@ Plan planCleanup(const Facts& facts, Level level) {
         for (const int n : ns) {
             if (n < fullFrom) {
                 clipsOf([n](int r) { return r == n; }, 2, fmt::format("a clip of round {}", n));
-                picturesOf(n);
+            }
+            if (n < current) {
+                picturesOf(n); // of a round kept in full too: a lower level may have left only its small copies
             }
         }
     } else {

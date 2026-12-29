@@ -27,9 +27,9 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
 - **Two settings**, for the person only: on or off (on), and how much to keep. All three levels keep the current round and
   everything in use, approved or marked.
   - Least: one clip and a few small pictures of the round before.
-  - Balanced: also a few small pictures of every older round and two of their clips, the round before's data and
+  - Balanced: also a few small pictures of the round before that, two clips from all older rounds, the round before's data and
     what its scripts name (not pictures), and unused materials.
-  - More: the last three rounds' pictures and clips as made.
+  - More: the last three rounds' pictures and clips as made, and a few small pictures and two clips of each older round.
 - **Small copies** are JPEGs of at most 1280 pixels in `.avgen/studio/kept`. The results panel and `output.list`
   (`smallCopies`) show them in place of the original. A marked clip leaves a picture of each marked moment.
 - **Prepared textures** (ADR-3124) move from `<project>/.avgen/gpu-textures` to one folder in the person's caches, shared by
