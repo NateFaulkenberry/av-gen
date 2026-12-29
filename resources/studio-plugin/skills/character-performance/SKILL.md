@@ -67,6 +67,12 @@ What makes a body look alive:
 - **The spine carries the feeling.** Curled forward and low: fear, grief, pain, laughter. Arched and high: pride, shock, joy.
   Twisted away: refusal. Start with `spine`, `hips` and `head`; add the hands after.
 
+- **A hand never goes alone.** Leaving something it leaned on, the weight goes to the other side first, then the shoulder and elbow lead and
+  the hand peels off last. Reaching, the eyes go first and the chest leans after. Arriving, the hand lands softly, the fingers settle and the body comes to
+  rest after them. Studio adds a restrained version of this to every pose that moves a hand and says nothing of the body, so leave `spine`,
+  `hips`, `weight` and `head` out of such a pose unless you want something particular: to repeat the old numbers is to ask for stillness. When the beat is about the
+  move itself, write the body's part in poses of your own. For a robot, or a body frozen on purpose, say `"body": 0`.
+
 A reference helps: name in `reference` what you are working from (a clip the person supplied, frames of it as pictures, a painting, a
 known piece of physical comedy). From a video, note the second and the body of each key pose and write those; do not copy every frame.
 
@@ -106,6 +112,7 @@ degrees. Left and right are the character's own. Three angles are always `[pitch
 | `face` | how much of each of the face's `shapes`, 0 to 1: `{"Smile": 0.8}`. One that is not named stays as it was; take it back with 0. `face_takes` is how long the change lasts (default 0.25, never longer than from the pose before) |
 | `shoulders` | `[up, forward]` degrees for both, or `{"L": [..], "R": [..]}` |
 | `hands` | `{"L": ..., "R": ...}`, below |
+| `body` | how much of a part the body has by itself in what the hands do, 0 to 1 (1 unless you say so); what the pose says of a part wins |
 | `curl` | 0 open hand, 1 fist; or per side |
 | `feet` | `{"L": {"out", "forward", "up", "turn", "pitch"}}` from where that foot rests. A foot steps to a new place by itself and lands on the pose's second. Give all of a foot's numbers each time: a foot is not added to. `turn` is to its left, so toes out is + for L and - for R |
 
@@ -145,7 +152,7 @@ and a few steps; for a real walk use a clip. A clip that travels needs no path: 
 one long one; `"kind": "held"` for one that is held in), `{"tremble": [from, to], "hz": 7}` (fear, cold, strain). `size` scales each (0 to 4).
 
 **`style`**: `size` scales every angle of hips, spine and head (0.2 to 2). `spine_lag`, `head_lag`, `hand_lag` (seconds, 0 to 0.4) make a heavy or loose
-body arrive later. **`loose`**: `[{"bones": ["tail1", "tail2"], "hz": 2.5, "damping": 0.2}]` for antennae, tails, straps: they swing by themselves.
+body arrive later. `body` is that of a pose, for all of them. **`loose`**: `[{"bones": ["tail1", "tail2"], "hz": 2.5, "damping": 0.2}]` for antennae, tails, straps: they swing by themselves.
 
 **A face** is late and uneven. The eyes and the mouth change on the beat the body reacts to, or just after it, not with every move; hold it through the beat
 and let it go slowly (`face_takes` 0.6 to 1.5). A smile alone is a mask: raise the cheeks or narrow the eyes with it when there are shapes for that, and blink (a
@@ -213,7 +220,7 @@ on poses of your own. The motion's source, licence and credit go into your repor
 - Compare with the last take before you change more. One change at a time.
 
 The measuring finds broken things: feet that slide, snaps, a joint that jumps in one frame (`jump`) or shakes (`shake`; a `tremble` layer is known to be meant), an arm in the body (`inside`), a hand that hangs behind its own leg or through it (`behind`), an arm that does what no arm can (`arm_turn`, `wrist`, `elbow`, `elbow_round`), two arms that part between two mirrored poses (`arms_part`), a head whose turning steps in one frame (`head_step`), a foot that stands over the floor (`hover`), stretched limbs, skin in the floor, hands that miss, a face turned away from what it should `look` at. **A clean measurement
-does not say the acting is good.** Mend a finding, or accept it by name when publishing only if it is meant or cannot be seen, and say so. A hand
+does not say the acting is good.** A note that a hand moved and nothing else did means a dead arm: leave the body out of that pose, or write its part. Mend a finding, or accept it by name when publishing only if it is meant or cannot be seen, and say so. A hand
 that misses is too far away, or folded up against its own shoulder: move the trunk, or choose another place. A foot that slides under a clip: keep its `legs`, or use `path` with `pace`. A joint that turns too fast: give that move longer
 (`takes`), bend an almost straight arm or leg a little before it, or fade a clip in and out with `influence`; `strike` excuses a turn only within 0.2 s of its pose; a snap inside a clip that is meant (a punch) is accepted by name when
 you publish. An `arm_turn` or a `wrist` means the pose asks for a palm the arm cannot
