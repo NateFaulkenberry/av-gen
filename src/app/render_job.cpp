@@ -20,6 +20,7 @@
 #include "gpu/readback.hpp"
 #include "gpu/work_slicer.hpp"
 #include "rendering/debug_visualizer.hpp"
+#include "scene/lit_foreseen.hpp"
 #include "params/modulation.hpp"
 #include "params/timeline.hpp"
 #include "scene/composition.hpp"
@@ -175,6 +176,7 @@ Result<void> RenderJob::start() {
         const FrameTime t = engine_->tick(warmClock);
         engine_->setViewport(settings_.width, settings_.height);
         engine_->update(t);
+        warm.setForeseenLitFeatures(foreseenFeatures());
         const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
                                                   engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
                                                   engine_->barPhase()};
@@ -289,6 +291,12 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             // The textures first, off this thread and in pieces, so that the warm-up frame uploads none (ADR-3374).
             if (!warm_->prepareTextures(engine_->scene(), mips_, deadline)) {
                 return false;
+            }
+            if (warmFrames_ == 0) {
+                warm_->setForeseenLitFeatures(foreseenFeatures());
+            } else if (warmFrames_ == 1) {
+                // What the scene may draw later too, so that no frame of the job builds it on this thread.
+                warm_->prepareOnDemandPipelines(engine_->scene());
             }
             // `start()`'s warm-up frame exactly (`renderToImage` is `render` into an RGBA8 target, submitted), without
             // its readback: the frame is thrown away, and only the pipelines it ran matter.
@@ -627,11 +635,34 @@ Result<void> RenderJob::startRenderer() {
 }
 
 // The renderer's settings for this deliverable, after its init.
+std::uint32_t RenderJob::foreseenFeatures() const {
+    std::vector<std::string> driven;
+    for (const params::ModRoute& route : engine_->modulator().routes()) {
+        if (route.enabled) {
+            driven.push_back(route.target);
+        }
+    }
+    for (const params::Track& track : engine_->timeline().tracks()) {
+        if (track.enabled) {
+            driven.push_back(track.target);
+        }
+    }
+    for (const params::Cue& cue : engine_->timeline().cues()) {
+        if (const params::Preset* preset = engine_->presets().find(cue.preset)) {
+            for (const auto& [path, value] : preset->values) {
+                driven.push_back(path);
+            }
+        }
+    }
+    return rendering::foreseenLitFeatures(engine_->scene(), engine_->effects(), driven);
+}
+
 Result<void> RenderJob::startRendererSetup() {
     // ADR-2255: this renderer draws an offline deliverable, so it may be handed a traced frame (a hybrid job). It
     // changes nothing unless one is.
     renderer_->setOfflineDeliverable(true);
     renderer_->setSplitSubmissions(true); // ADR-2445: no one command buffer carries a whole heavy frame
+    renderer_->setForeseenLitFeatures(foreseenFeatures()); // headless and Studio renders alike
     // ADR-147 / §5.9: the tier the deliverable is rendered at. Without this the job ran at
     // whatever the renderer defaults to -- Realtime -- and a batch frame came out byte-identical
     // to an interactive one, so every promise the Offline tier makes (no temporal shortcut, no

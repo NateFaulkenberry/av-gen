@@ -339,6 +339,8 @@ private:
     [[nodiscard]] bool discardedLanded();
     // Yielding: a discarded frame of the pre-roll or the history may be submitted now (none of the job's is on the GPU).
     [[nodiscard]] bool mayRenderDiscarded();
+    // The lit features this job's renderers start with (rendering::foreseenLitFeatures of the engine's snapshot).
+    [[nodiscard]] std::uint32_t foreseenFeatures() const;
     // Yielding: the readbacks are in and the encoders have written every frame (polled).
     [[nodiscard]] bool outputSettled();
     bool yielding_ = false;

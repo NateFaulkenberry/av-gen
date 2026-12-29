@@ -18,6 +18,7 @@
 #include "audio/audio_file.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "support/synth.hpp"
 #include "support/temp_dir.hpp"
 
@@ -874,4 +875,60 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
     CHECK(worstStep < 1000.0);
     WARN("worst host step " << worstStep << " ms; " << slowSteps << " step(s) over 100 ms, " << slowTotal << " ms in all; load "
                                 << [] { double l[1] = {0.0}; return getloadavg(l, 1) > 0 ? l[0] : -1.0; }());
+}
+
+TEST_CASE("engine host: a feature a track switches on partway through a render builds nothing on this thread",
+          "[gpu][api][jobs][litfeatures]") {
+    const fs::path glass = fs::path(AVGEN_GLASS_FIXTURE_DIR) / "glass.glb";
+    if (!fs::exists(glass)) {
+        SKIP("the glass fixture was not generated");
+    }
+    constexpr const char* kGlass = R"({
+  "format": "avgen-scene", "version": 1, "name": "jobs",
+  "camera": { "mode": 1, "position": [0.8, 1.5, 4.5], "target": [0.0, 1.0, 0.0], "fov": 45.0 },
+  "environment": { "background": [0.02, 0.02, 0.05] },
+  "lights": [ { "name": "key", "type": "directional", "direction": [-0.5, -0.7, -0.4], "intensity": 3.0 } ],
+  "nodes": [ { "name": "gate", "kind": "gltf", "asset": "glass.glb" },
+             { "name": "box", "kind": "procedural", "procedural": {
+                 "source": { "kind": "box", "size": [0.2, 0.2, 0.2] } } } ]
+})";
+    GpuRig rig("foreseen", true, kGlass);
+    fs::copy_file(glass, rig.root / "glass.glb", fs::copy_options::overwrite_existing);
+    json project;
+    std::ifstream(rig.root / "jobs.json") >> project;
+    project["timeline"]["tracks"].push_back(json::parse(R"json({
+      "target": "scene/stylized", "component": -1, "enabled": true, "timeBase": "seconds",
+      "mode": "replace", "loopLength": 0.0,
+      "keys": [ { "time": 0.0, "value": [0.0], "interp": "step" }, { "time": 1.0, "value": [1.0], "interp": "step" } ]
+    })json"));
+    std::ofstream(rig.root / "jobs.json") << project.dump(1);
+    rig.require("project.open", json{{"path", (rig.root / "jobs.json").string()}, {"ifDirty", "discard"}});
+
+    const api::CallResult r = rig.require("render.start", json{{"range", "0:2"}, {"fps", 12}, {"width", 320},
+                                                               {"height", 180}, {"output", "png"}, {"path", "seq"}});
+    REQUIRE(r.job.has_value());
+    bool watching = false;
+    for (;;) {
+        const auto rec = rig.session->jobs().get(*r.job);
+        REQUIRE(rec.has_value());
+        if (api::jobFinished(rec->state)) {
+            INFO(rec->toJson().dump());
+            REQUIRE(rec->state == api::JobState::Succeeded);
+            break;
+        }
+        if (!watching && rec->toJson().value("framesDone", 0) >= 1) {
+            watching = true;
+            gpu::clearPipelineStartLog();
+        }
+        (void)rig.host->stepJobs();
+    }
+    REQUIRE(watching);
+    std::string built;
+    for (const std::string& label : gpu::pipelineStartLog()) {
+        if (label.starts_with("pbr") || label.starts_with("entity") || label.find("compiled") != std::string::npos) {
+            built += label + " ";
+        }
+    }
+    INFO("built after the first frame: " << built);
+    CHECK(built.empty());
 }

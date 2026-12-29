@@ -12,6 +12,8 @@
 // mask is derived from what the GPU will read (the frame uniforms, the drawn objects' uniforms, the packed lights), so
 // a gate is closed only where the general shader would have skipped the same branch.
 
+#include "scene/lit_foreseen.hpp" // LitFeature
+
 #include <webgpu/webgpu_cpp.h>
 
 #include <array>
@@ -20,20 +22,6 @@
 #include <vector>
 
 namespace avgen::rendering {
-
-enum LitFeature : std::uint32_t {
-    kLitPrograms = 1u << 0,    // LIT_PROGRAMS: a material program on some drawn surface
-    kLitFx = 1u << 1,          // LIT_FX: entity effect lanes (fxA.z != 0)
-    kLitToon = 1u << 2,        // LIT_TOON: a cel material (toon0.x > 0.5)
-    kLitStyled = 1u << 3,      // LIT_STYLED: the scene-wide stylised path (frame.lightCounts.z > 0.5)
-    kLitOptics = 1u << 4,      // LIT_OPTICS: thin film or anisotropy (optics.x > 0 or optics.z != 0)
-    kLitBands = 1u << 5,       // LIT_BANDS: reflection bands (frame.bandsSoft2.w > 0.5)
-    kLitWaves = 1u << 6,       // LIT_WAVES: surface waves (frame.waveCount.x > 0)
-    kLitAtmosGround = 1u << 7, // LIT_ATMOS_GROUND: the sky effects' ground illumination
-    kLitAreaLights = 1u << 8,  // LIT_AREA_LIGHTS: a rect, disk, tube or sphere light
-    kLitHeight = 1u << 9,      // LIT_HEIGHT: a height-mapped surface drawn with parallax (ADR-3147; texture mask bit 32)
-};
-inline constexpr std::uint32_t kAllLitFeatures = (1u << 10) - 1u;
 
 // Appends one constant per feature (1 = on, 0 = off) for a specialised pipeline; appends nothing for the general mask,
 // so the general pipelines are created exactly as before.

@@ -1391,6 +1391,25 @@ std::size_t SceneRenderer::onDemandPipelinesPending() const {
     return pending;
 }
 
+void SceneRenderer::prepareOnDemandPipelines(const scene::Scene& scene) {
+    const std::uint32_t features = compiledMode_ != CompiledMaterialsMode::Off && !qualitySettings_.litGeneral
+                                       ? litFeaturesSeen_
+                                       : kAllLitFeatures;
+    if (std::any_of(scene.entities.begin(), scene.entities.end(),
+                    [](const scene::Entity& e) { return e.material.refraction.enabled(); })) {
+        static_cast<void>(ensureEntityRefractPipelines(features));
+    }
+    if (scene.environment.glossyReflections &&
+        std::any_of(scene.entities.begin(), scene.entities.end(), [](const scene::Entity& e) {
+            return e.material.program.empty() && !e.material.unlit && !e.material.toon.enabled() && e.surfaceShader == 0;
+        })) {
+        static_cast<void>(ensureEntitySsrPipelines(features));
+    }
+    if (procedurals_) {
+        procedurals_->prepareOnDemandPipelines(scene);
+    }
+}
+
 void SceneRenderer::retainOnDemandPipelines() {
     if (procedurals_) {
         procedurals_->retainOnDemandPipelines();
@@ -5643,6 +5662,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             litFeaturesScene_ = scene.identity;
             litFeaturesSeen_ = 0;
         }
+        litFeaturesSeen_ |= foreseenLit_;
         litFeaturesSeen_ |= litFeaturesInUse(scene, frame, litItems,
                                              static_cast<std::uint32_t>(frame.lightCounts.y + 0.5f));
         const std::uint32_t litFeatures = qualitySettings_.litGeneral ? kAllLitFeatures : litFeaturesSeen_;

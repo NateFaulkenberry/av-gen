@@ -4238,6 +4238,17 @@ void ProceduralRenderer::setDeferredPipelines(bool on) {
     impl_->deferPipelines = on;
 }
 
+void ProceduralRenderer::prepareOnDemandPipelines(const scene::Scene& scene) {
+    for (const scene::ProceduralGeometry& object : scene.procedurals) {
+        if (object.material.unlit) {
+            static_cast<void>(impl_->ensureUnlitPipelines());
+        }
+        if (object.material.refraction.enabled()) {
+            static_cast<void>(impl_->ensureRefractPipelines());
+        }
+    }
+}
+
 bool ProceduralRenderer::refractionReady() {
     return impl_->ensureRefractPipelines();
 }
