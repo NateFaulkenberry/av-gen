@@ -13,7 +13,7 @@ and writes, to a gitignored folder:
   LICENSE-beat_this.txt  the project's licence, which travels with a bundled model
 
 The app builds, runs and tests without this folder; the install step bundles it when it is present. Needs macOS (Apple
-Silicon), git, and either `uv` or a Python 3.10-3.13 on the PATH, and a network connection the first time.
+Silicon), git, and either `uv` or a Python 3.12 on the PATH, and a network connection the first time.
 """
 import argparse
 import hashlib
@@ -67,18 +67,20 @@ def make_venv(venv):
     py = os.path.join(venv, "bin", "python")
     if os.path.exists(py):
         return py
-    reqs = os.path.join(HERE, "requirements-beat-this.txt")
+    # Every package, the ones they pull in included, at one version with its checksum, and only ready-built ones: nothing of
+    # theirs runs while installing. Made from requirements-beat-this.txt (the command is at its top).
+    reqs = ["--require-hashes", "--only-binary", ":all:", "-r", os.path.join(HERE, "requirements-beat-this.lock")]
     if shutil.which("uv"):
         run(["uv", "venv", "--python", "3.12", venv])
-        run(["uv", "pip", "install", "--python", py, "-r", reqs])
+        run(["uv", "pip", "install", "--python", py] + reqs)
         return py
-    for name in ("python3.13", "python3.12", "python3.11", "python3.10"):
+    for name in ("python3.12",):   # the lock file is for 3.12
         found = shutil.which(name)
         if found:
             run([found, "-m", "venv", venv])
-            run([py, "-m", "pip", "install", "-r", reqs])
+            run([py, "-m", "pip", "install"] + reqs)
             return py
-    sys.exit("fetch_beat_this: need `uv` or Python 3.10-3.13 on the PATH to make the conversion environment")
+    sys.exit("fetch_beat_this: need `uv` or Python 3.12 on the PATH to make the conversion environment")
 
 
 def download_checkpoint(name, work):

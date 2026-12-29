@@ -16,7 +16,8 @@
 # public). tools/package_poc.sh checks the staged tree against this list and fails on anything else.
 #
 # -DAVGEN_PACKAGE_APP=ON installs "AV Gen.app" instead, with what Studio reads at run time (cmake/InstallApp.cmake,
-# tools/package_app.sh): the download. It never carries Open Image Denoise or the Beat This! model.
+# tools/package_app.sh): the download. It never carries Open Image Denoise. It carries the Beat This! model under
+# the same rule as the package above.
 
 if(AVGEN_PACKAGE_APP)
     set(_avgen_shaders_dir "${AVGEN_APP_RESOURCES}/shaders")
@@ -70,9 +71,12 @@ install(CODE [[
 set(AVGEN_BEAT_THIS_DIR "${CMAKE_SOURCE_DIR}/models/beat_this")
 file(STRINGS "${CMAKE_SOURCE_DIR}/src/music/providers/beat_this_model.hpp" _bt_pin REGEX "kShippedWeightsSha256")
 string(REGEX MATCH "[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+" AVGEN_BEAT_THIS_WEIGHTS_SHA256 "${_bt_pin}")
-if(NOT AVGEN_PACKAGE_APP)
-    include(BeatThisModel)
+if(AVGEN_PACKAGE_APP)
+    set(AVGEN_BEAT_THIS_DESTINATION "${AVGEN_APP_RESOURCES}/models/beat_this")
+else()
+    set(AVGEN_BEAT_THIS_DESTINATION share/avgen/models/beat_this)
 endif()
+include(BeatThisModel)
 
 # ---- THIRD-PARTY.md ------------------------------------------------------------------------------
 # CREDITS.md says the libraries' licence texts must travel with a redistributed binary. Each statically
@@ -96,7 +100,11 @@ else()
     set(_avgen_oidn_sentence "Open Image Denoise is not in this build.")
 endif()
 if(AVGEN_HAVE_BEAT_THIS)
-    set(_avgen_models_sentence "One third-party model is in this package: Beat This! (share/avgen/models/beat_this, MIT licence below). ")
+    set(_avgen_models_place "share/avgen/models/beat_this")
+    if(AVGEN_PACKAGE_APP)
+        set(_avgen_models_place "models/beat_this")
+    endif()
+    set(_avgen_models_sentence "One third-party model is in this package: Beat This! (${_avgen_models_place}, MIT licence below). ")
 else()
     set(_avgen_models_sentence "No third-party models are in this package. ")
 endif()

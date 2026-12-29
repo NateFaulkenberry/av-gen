@@ -205,24 +205,24 @@ void ShowSetupWorkspace::drawTakes() {
         ImGui::TextUnformatted(row.length.c_str());
         ImGui::SameLine(340.0f);
         ImGui::BeginDisabled(!row.canPlay);
-        if (ImGui::SmallButton(("Play###take.play." + row.name).c_str())) {
+        if (ImGui::Button(("Play###take.play." + row.name).c_str())) {
             takeProblem_ = host.playTake ? host.playTake(row.name) : std::string();
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton(("Render...###take.render." + row.name).c_str()) && host.renderTake) {
+        if (ImGui::Button(("Render...###take.render." + row.name).c_str()) && host.renderTake) {
             host.renderTake(row.name);
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(row.busy);
-        if (ImGui::SmallButton(("Rename###take.rename." + row.name).c_str())) {
+        if (ImGui::Button(("Rename###take.rename." + row.name).c_str())) {
             renaming_ = row.name;
             std::snprintf(newName_.data(), newName_.size(), "%s", row.name.c_str());
             focusName_ = true;
             takeProblem_.clear();
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton(("Delete###take.delete." + row.name).c_str())) {
+        if (ImGui::Button(("Delete###take.delete." + row.name).c_str())) {
             trashing_ = row.name;
             takeProblem_.clear();
         }
