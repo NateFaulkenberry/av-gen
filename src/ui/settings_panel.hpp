@@ -59,6 +59,7 @@ public:
     std::string settingsFile; // shown in Advanced so a person can find it
     // Persists the settings file. Called after any change, so there is no Save button to forget.
     std::function<void()> onChanged;
+    std::string cleanupPaused; // ADR-3385: why the clean-up cannot work on the open project; empty: it can
     // ADR-2276: manual-only mode. (ADR-2660: there is no projects folder setting; New Project asks where.)
     std::function<void(bool)> onManualOnlyChanged;
     // ADR-2451, ADR-3091: the art agent's applications, read each frame the Agents section shows: each one's name, whether

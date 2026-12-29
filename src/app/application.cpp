@@ -4117,6 +4117,9 @@ void Application::serviceCleanup() {
     c.state = {engine_->projectGeneration(), engine_->revisions().project, engine_->transactionEdits(), engine_->unrecordedEpoch(),
                            edits_.history().revision()};
     cleaner_->service(c);
+    if (panel_ != nullptr) {
+        panel_->settings.cleanupPaused = cleaner_->paused();
+    }
 }
 
 void Application::serviceIterationAutosave() {

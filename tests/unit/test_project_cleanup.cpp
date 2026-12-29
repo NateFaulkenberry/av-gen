@@ -116,6 +116,16 @@ TEST_CASE("frames of a motion check go at every level once their round is over",
     }
 }
 
+TEST_CASE("the name a project gives its rendered frames does not name every frame in it", "[cleanup]") {
+    World w;
+    w.made("renders/checks/old/frame_000001.png", 1, MadeKind::Frame);
+    w.scene(R"({"render": {"directory": "renders", "pattern": "frame_{:06d}.png"}})");
+    CHECK(w.of("renders/checks/old/frame_000001.png") == Action::Go);
+    // With its folder, a pattern names the files in it.
+    w.scene(R"({"footage": "renders/checks/old/frame_%06d.png"})");
+    CHECK(w.of("renders/checks/old/frame_000001.png") == Action::Keep);
+}
+
 TEST_CASE("the three levels keep different amounts of the past", "[cleanup]") {
     World w;
     for (int n = 1; n <= 5; ++n) {
@@ -312,11 +322,29 @@ TEST_CASE("the previous round's working data stays, except at the least", "[clea
     CHECK(w.of("art/work/cave/build.py", Level::Least) == Action::Keep);
 }
 
+TEST_CASE("a script of the round before keeps its data and models, not its pictures, and nothing at the least", "[cleanup]") {
+    World w;
+    for (const char* round : {"now", "before"}) {
+        const std::string d = std::string("art/work/") + round;
+        w.agent(d + "/data.npz", 1).agent(d + "/look.png", 1).agent(d + "/part.glb", 1);
+        w.agent("art/src/" + std::string(round) + "/make.py", round == std::string("now") ? 5 : 4);
+        w.f.scripts.push_back({"art/src/" + std::string(round) + "/make.py", "D='art/work/" + std::string(round) + "'"});
+    }
+    for (const Level l : kLevels) {
+        CHECK(w.of("art/work/now/data.npz", l) == Action::Keep);
+        CHECK(w.of("art/work/now/look.png", l) == Action::Keep);
+        CHECK(w.of("art/work/before/look.png", l) == Action::Go);
+        const Action data = l == Level::Least ? Action::Go : Action::Keep;
+        CHECK(w.of("art/work/before/data.npz", l) == data);
+        CHECK(w.of("art/work/before/part.glb", l) == data);
+    }
+}
+
 TEST_CASE("a script of the last two rounds keeps the files, folders and patterns it names", "[cleanup]") {
     World w;
     w.agent("art/work/walls/a.npz", 1).agent("art/work/roof/part_7.npz", 1).agent("art/work/roof/other.npz", 1);
     w.agent("art/work/floor/heights.npy", 1).agent("art/work/old/z.npz", 1);
-    w.agent("art/work/new/build.py", 4).agent("art/work/old/build.py", 2);
+    w.agent("art/work/new/build.py", 5).agent("art/work/old/build.py", 2);
     w.f.scripts.push_back({"art/work/new/build.py", "D='art/work/walls'\nnp.load(f\"art/work/roof/part_{i}.npz\")\nopen('../floor/heights.npy')\n"});
     w.f.scripts.push_back({"art/work/old/build.py", "np.load('art/work/old/z.npz')"});
     for (const Level l : kLevels) {

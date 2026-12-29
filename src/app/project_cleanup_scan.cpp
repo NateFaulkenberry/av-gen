@@ -131,7 +131,7 @@ Result<Facts> scanProject(const fs::path& project, const std::vector<std::string
     for (const JournalIteration& i : journal.iterations) {
         const auto t = epochOf(i.at);
         if (!t) {
-            problem("a round has no time");
+            problem("the project's history of requests has a round with no time");
             continue;
         }
         numbers[i.id] = i.n;

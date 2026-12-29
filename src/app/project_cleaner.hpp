@@ -61,6 +61,9 @@ public:
     void roundEnded() { due_ = true; }
     void service(const Conditions& c); // every frame
     [[nodiscard]] bool running() const { return work_ != nullptr; }
+    // Why the clean-up cannot work on the open project, in words for the person; empty when nothing is in its way. It is
+    // looked for when a project is opened, and at every run.
+    [[nodiscard]] const std::string& paused() const { return paused_; }
     // What the last whole run did, once.
     [[nodiscard]] std::optional<RunReport> takeReport();
 
@@ -69,7 +72,8 @@ private:
         std::atomic<bool> stop{false};
         std::atomic<bool> done{false};
         std::filesystem::path project;
-        bool textures = false;
+        bool textures = false; // the texture folder and the first look, not a clean-up
+        std::optional<std::string> paused; // set when the project was read
         bool finished = false; // it ran to its end, or found it has nothing to do
         std::optional<RunReport> report;
         std::string problem;
@@ -90,6 +94,7 @@ private:
     LinkCache links_;
     std::unique_ptr<Work> work_;
     std::optional<RunReport> report_;
+    std::string paused_;
 };
 
 // The picture writers: a JPEG no wider or taller than 1280 pixels.

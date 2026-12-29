@@ -55,6 +55,15 @@ Result<void> writeSmall(std::uint32_t w, std::uint32_t h, const std::vector<std:
     return assets::writeJpeg(to, ow, oh, out, kSmallQuality);
 }
 
+std::string pausedWords(const Facts& facts) {
+    if (facts.problems.empty()) {
+        return {};
+    }
+    const bool history = std::ranges::any_of(facts.problems, [](const std::string& p) { return p.find("history of requests") != std::string::npos; });
+    return history ? "Clean-up is paused for this project: part of its history can't be read."
+                   : "Clean-up is paused for this project: one of its files can't be read.";
+}
+
 } // namespace
 
 Result<void> writeSmallCopy(const fs::path& picture, const fs::path& to) {
@@ -101,6 +110,7 @@ void ProjectCleaner::service(const Conditions& c) {
         due_ = false; // a round of the project before
         texturesDue_ = assetsDue_ = !c.project.empty();
         links_ = {};
+        paused_.clear();
         notBefore_ = 0.0;
         quietSince_ = -1.0;
         if (work_ != nullptr) {
@@ -134,7 +144,7 @@ void ProjectCleaner::service(const Conditions& c) {
             log::warn("clean-up: {}", r.error().message);
         }
     }
-    if (texturesDue_ && !hooks_.textures.empty()) {
+    if (texturesDue_) {
         start(c, std::nullopt);
         return;
     }
@@ -161,6 +171,9 @@ void ProjectCleaner::start(const Conditions& c, std::optional<OpenState> state) 
             if (hooks.otherCopy && hooks.otherCopy()) {
                 w->problem = "another copy of AV Gen is running";
             } else if (!state) {
+                if (const auto facts = scanProject(project, {}, stop)) {
+                    w->paused = pausedWords(*facts);
+                }
                 if (const auto r = assets::retireProjectTextureCache(project, hooks.textures, stop); !r) {
                     w->problem = r.error().message;
                 }
@@ -172,6 +185,7 @@ void ProjectCleaner::start(const Conditions& c, std::optional<OpenState> state) 
                     if (!facts) {
                         return std::unexpected(facts.error());
                     }
+                    w->paused = pausedWords(*facts);
                     const auto plan = planProject(project, *facts, level, w->links, stop);
                     if (!plan) {
                         return std::unexpected(plan.error());
@@ -205,6 +219,9 @@ void ProjectCleaner::collect(const Conditions& c) {
     const std::unique_ptr<Work> w = std::move(work_);
     if (w->project != project_) {
         return; // another project is open now
+    }
+    if (w->paused) {
+        paused_ = *w->paused;
     }
     if (w->textures) {
         texturesDue_ = texturesDue_ && !w->finished;

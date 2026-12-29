@@ -171,6 +171,11 @@ changed that they did not ask for (for example a parameter set just to make a re
 and new value and that undoing the request puts it back. project.changes lists what stays, measured
 from the project, when you need to check.
 
+**Older checks may be gone.** Studio may clean the project up by itself after a round: test pictures, clips, frame folders
+and working files of older rounds are removed. The scene and everything it uses, references, takes, and what the person
+approved or marked are never removed. A file of an older round that you cannot find was cleaned up: output.list gives
+`smallCopies` when small copies were kept, else render it again. Do not report it as a fault.
+
 **A live scene is done when it has been played.** After keys or routes of a live project change, run rehearsal.run with
 `sweep: true` (or have the agent that changed them do it) and fix what it finds. project.changes says when this is
 still owed; do not call the scene done while it does. A rehearsal is refused during a show: say that it is owed.

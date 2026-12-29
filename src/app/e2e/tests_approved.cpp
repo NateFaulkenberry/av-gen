@@ -74,6 +74,28 @@ nlohmann::json savedReviewer() {
     return doc["claude"]["agents"]["reviewer"];
 }
 
+// The clean-up settings as the file has them; null while it has none.
+nlohmann::json savedStudio() {
+    const char* dir = std::getenv("AVGEN_PREFS_DIR");
+    std::ifstream in(std::filesystem::path(dir != nullptr ? dir : "/nonexistent") / "settings.json");
+    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    return doc.is_object() && doc.contains("studio") ? doc["studio"] : nlohmann::json();
+}
+// Presses the slider at a part of its width.
+StepResult pressKeep(Driver& d, float along) {
+    const Item* i = d.items().find(anywhere(byId(kSettings, "##cleanup-keep")));
+    return i == nullptr ? StepResult::fail("there is no slider")
+                        : d.clickAt(i->rect.x0 + (i->rect.x1 - i->rect.x0) * along, (i->rect.y0 + i->rect.y1) * 0.5f);
+}
+bool savedKeep(const char* word) {
+    const auto s = savedStudio();
+    return s.is_object() && s.value("cleanupKeep", std::string{}) == word;
+}
+bool savedCleanup(bool on) {
+    const auto s = savedStudio();
+    return s.is_object() && s.value("cleanup", !on) == on;
+}
+
 } // namespace
 
 void addApprovedTests(std::vector<TestDef>& out) {
@@ -198,6 +220,34 @@ void addApprovedTests(std::vector<TestDef>& out) {
                          return r.is_object() && r.value("enabled", false);
                      },
                      "settings.json to have it on", 10.0)
+            .step("close Settings", closeSettings)
+            .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
+            .check("no error logged", noErrorsLogged)
+            .take());
+
+    out.push_back(
+        T("settings.cleanup", "settings", "Settings: the clean-up switch and slider are written to the settings file; the slider is dead while it is off")
+            .screen("Settings")
+            .component("Clean-up")
+            .expect("Least and More are written as chosen; off is written, the slider then changes nothing; on is written")
+            .key("Cmd+,", "Cmd+,")
+            .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+            .frames("the page", 6)
+            .step("slide to Least", [](Driver& d) { return pressKeep(d, 0.04f); })
+            .waitFor("written as least", [](Driver&) { return savedKeep("least"); }, "settings.json to have least", 10.0)
+            .step("slide to More", [](Driver& d) { return pressKeep(d, 0.96f); })
+            .waitFor("written as more", [](Driver&) { return savedKeep("more"); }, "settings.json to have more", 10.0)
+            .click("switch it off", byId(kSettings, "Clean up projects automatically"))
+            .waitFor("written off", [](Driver&) { return savedCleanup(false); }, "settings.json to have it off", 10.0)
+            .step("press the slider while it is off", [](Driver& d) { return pressKeep(d, 0.04f); })
+            .frames("a moment", 30)
+            .capture("settings-cleanup-off")
+            .click("switch it on", byId(kSettings, "Clean up projects automatically"))
+            .waitFor("written on", [](Driver&) { return savedCleanup(true); }, "settings.json to have it on", 10.0)
+            .check("the slider is where it was",
+                   [](Driver&) { return savedKeep("more") ? std::nullopt : std::optional<std::string>("it moved while off"); })
+            .step("back to Balanced", [](Driver& d) { return pressKeep(d, 0.5f); })
+            .waitFor("written as balanced", [](Driver&) { return savedKeep("balanced"); }, "settings.json to have balanced", 10.0)
             .step("close Settings", closeSettings)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .check("no error logged", noErrorsLogged)

@@ -169,9 +169,12 @@ void SettingsPanel::drawGeneral() {
     }
     // ADR-3385. Moving the slider removes nothing: it counts from the next clean-up.
     if (settings != nullptr) {
-        sectionHeading("Clean-up", "Old pictures and files");
+        sectionHeading("Clean-up");
         if (ImGui::Checkbox("Clean up projects automatically", &settings->studio.cleanup) && onChanged) {
             onChanged();
+        }
+        if (settings->studio.cleanup && !cleanupPaused.empty()) {
+            ImGui::TextWrapped("%s", cleanupPaused.c_str());
         }
         static constexpr const char* kStops[] = {"Least", "Balanced", "More"};
         int keep = std::clamp(static_cast<int>(settings->studio.cleanupKeep), 0, 2);

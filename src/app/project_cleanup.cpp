@@ -481,8 +481,14 @@ Plan planCleanup(const Facts& facts, Level level) {
     const auto nameAll = [&](std::string_view text, std::string_view beside) {
         for (const std::string& n : fileNamesIn(text)) {
             if (n.find('*') != std::string::npos) {
-                const auto hit = names.matching(n);
-                named.insert(hit.begin(), hit.end());
+                // A pattern without a folder is what the project calls the frames it renders ("frame_{:06d}.png"), not a set
+                // of files anywhere in it: it means those beside the document.
+                const bool bare = n.find('/') == std::string::npos;
+                for (const std::string& p : names.matching(n)) {
+                    if (!bare || dirOf(p) == beside) {
+                        named.insert(p);
+                    }
+                }
                 continue;
             }
             const Names::Hit hit = names.find(n, beside);
@@ -563,16 +569,21 @@ Plan planCleanup(const Facts& facts, Level level) {
             }
         }
     }
-    // The scripts of the last two rounds: the files, name patterns and folders they name.
+    // The scripts of this round and the one before: the files, name patterns and folders they name.
     std::set<std::string> scripted;
     for (const Text& s : facts.scripts) {
         const auto f = files.find(s.path);
-        if (f == files.end() || !(isCurrent(s.path) || (previous > 0 && roundOf(s.path) == previous))) {
+        if (f == files.end()) {
+            continue;
+        }
+        const bool now = isCurrent(s.path);
+        // A script of the round before keeps its data and models, not its pictures; at the least it keeps nothing.
+        if (!now && (level == Level::Least || previous == 0 || roundOf(s.path) != previous)) {
             continue;
         }
         const auto add = [&](const std::vector<std::string>& hit) {
             for (const std::string& p : hit) {
-                if (under(p, "art/") || under(p, "assets/")) {
+                if ((under(p, "art/") || under(p, "assets/")) && (now || !(isPicture(p) || isFilm(p)))) {
                     scripted.insert(p);
                 }
             }

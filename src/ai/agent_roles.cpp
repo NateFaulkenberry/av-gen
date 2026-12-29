@@ -63,6 +63,12 @@ namespace {
     "your report everything you left alone because it is approved, and every approved thing whose look your work changed " \
     "or would change how it appears (a shared material, the lighting), so that the person hears of it."
 
+// ADR-3385: generic, so that it is true whether the clean-up is on or off.
+#define kOlderChecks                                                                                                    \
+    "Studio may have cleaned up test pictures, clips and working files of older rounds; the scene's own files, "         \
+    "references and what the person approved or marked are always there. If an older check is gone, look at "            \
+    "`smallCopies` in output.list or work from what there is; it is not a fault."
+
 AgentRole engineRole() {
     return AgentRole{
         "engine",
@@ -88,7 +94,7 @@ AgentRole engineRole() {
         "breath), then modulation.create from its signal to the parameter. For a look the look, post, grade and environment "
         "settings cannot make (a painterly or watercolour treatment, a glow pattern of your own, a music-driven effect over "
         "the frame, or a model's own surface that ripples or shifts), write a shader: shader.check, read its preview, then "
-        "shader.add (the shader-layers skill has the contract). " kApprovedThings " " kEngineFiles " " kWebResearch,
+        "shader.add (the shader-layers skill has the contract). " kApprovedThings " " kOlderChecks " " kEngineFiles " " kWebResearch,
         "sonnet", "medium"};
 }
 
@@ -244,6 +250,7 @@ AgentRole artRole(const ArtApps& apps) {
         "check it with asset.get or render.capture. You change nothing else in the scene: structural edits are the "
         "engine agent's.\n"
         "- " kApprovedThings "\n"
+        "- " kOlderChecks "\n"
         "- " kArtFiles "\n"
         "- " kWebResearch "\n"
         "Finish with one short paragraph: for each asset, its source file and its engine-ready file (and with which "
@@ -314,6 +321,8 @@ AgentRole reviewerRole() {
         "the same part of each with picture.crop and go through them in order. Look for a gap, a seam or a straight edge that "
         "travels or comes back, not only for flicker between two neighbouring frames. If the frames cover less time than "
         "that, write \"Flow not checked\" and name the thing.\n"
+        "\n"
+        "OLDER PICTURES. " kOlderChecks "\n"
         "\n"
         "WHAT IS APPROVED. The list is in your brief and in `approved` in project.get_state. Do not put an approved thing "
         "under \"Must fix\" or \"Small things\", and do not let it decide your verdict. If you still see something wrong "

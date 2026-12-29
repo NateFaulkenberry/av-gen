@@ -433,6 +433,8 @@ struct Cleaner {
         c.enabled = c.writable = c.quiet = c.saved = true;
         c.project = p.dir;
         cleaner.service(c);
+        after(60.0); // the first look, when a project is opened
+        settle();
     }
     void after(double seconds) {
         c.now += seconds;
@@ -572,6 +574,8 @@ TEST_CASE("a clean-up that is interrupted goes on when it is quiet again, from a
         CHECK_FALSE(w.cleaner.takeReport());
         CHECK(p.has("renders/checks/r1_0.png"));
         w.after(60.0);
+        w.settle(); // the first look at the other one
+        w.after(60.0);
         CHECK_FALSE(w.cleaner.running());
     }
 }
@@ -602,4 +606,21 @@ TEST_CASE("the clean-up waits while another copy runs, or an undo step cannot be
         CHECK_FALSE(w.cleaner.running());
         CHECK(p.contents() == before);
     }
+}
+
+TEST_CASE("a project whose history cannot be read says that its clean-up is paused", "[cleanup]") {
+    const Project p;
+    oldPictures(p);
+    {
+        const Cleaner w(p);
+        CHECK(w.cleaner.paused().empty());
+    }
+    std::ofstream(p.dir / ".avgen/studio/journal.jsonl", std::ios::app) << "{\"type\":\"iterat\n";
+    const auto before = p.contents();
+    Cleaner w(p);
+    CHECK(w.cleaner.paused() == "Clean-up is paused for this project: part of its history can't be read.");
+    w.cleaner.roundEnded();
+    w.after(60.0);
+    w.settle();
+    CHECK(p.contents() == before);
 }
