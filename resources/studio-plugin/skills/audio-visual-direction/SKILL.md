@@ -162,8 +162,8 @@ at least 2.5 s; 4 s leaves a rest. One route for each place, the same but for `d
 third is `modulation.create {source: "response.low", chain: {delayMs: 600, threshold: "binary", thresholdLevel: 0.5, envelope: "peakhold", envelopeHoldMs: 200, envelopeFallPerSecond: 2, envelopeRefractoryMs: 4000, springHz: 2}}`.
 
 - `envelopeRefractoryMs` is the wait. Give every place the same wait and threshold, or they pick different hits.
-- Leave `attackMs` at 0 with it: a slow attack starts the envelope at the first faint moment of the hit, and it stays that
-  faint. `springHz` makes the rise soft instead.
+- Leave `attackMs` at 0 with it: a slow attack starts the envelope at the first faint moment of the hit, so some passes come out
+  much fainter than others. `springHz` makes the rise soft instead.
 - For a level that stays high (not an event), set `envelopeRearm` too, to 0.1 after a binary threshold: the envelope then
   waits until the signal has fallen below the threshold and rises again.
 - `modulation.list` shows both back in the route's `chain`. A delay is at most 4000 ms.
@@ -184,7 +184,9 @@ when the direction says the world is alive, enchanted or watchful, or when somet
 - Let the direction choose the answer. Quiet: a faint glow underfoot, a few slow spores. Bold: a warm trail that stays,
   petals. A dry or realistic scene may want only dust and prints.
 - `contact.set_rule` says what answers; the scene-authoring sheet has its settings. For something larger than the spot that
-  was touched, give the rule a signal and connect that with `modulation.create`, as you would a beat.
+  was touched, give the rule a signal and connect that with `modulation.create` to a slow part of the world: a sky, a
+  mist, a distant glow, with a rise of a second or more and a longer fall. Two scenes with the same steps should not look
+  alike.
 - Nothing flashes on every touch. A walker takes two steps a second, so light on each step flickers. Let light rise and
   fall over a second or more, answer a rare touch rather than each step, and let movement and small things carry the rest.
 - It counts as a response in the plan. Do not answer the same moment with the music and with a touch.

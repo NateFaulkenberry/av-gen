@@ -145,11 +145,12 @@ TEST_CASE("light in turn: the example in the direction skill travels, at any gap
         // Seen, too: each zone rises by a good part of what a full light would give.
         CHECK(*std::ranges::max_element(areas[3].light) > 30.0f + 0.6f * 60.0f);
     }
-    // A slow attack before the wait leaves the light as faint as the hit's first moment: what the sheet warns of.
+    // A slow attack before the wait can hold the hit's first faint moment, as on the first pass here: what the sheet warns of.
     params::ProcessorChain faint = *chain;
-    faint.threshold = params::ThresholdMode::None;
     faint.attackMs = 130.0f;
-    CHECK(*std::ranges::max_element(zones(faint, 1, 0.0f, 0.25)[0].light) < 30.0f + 0.4f * 60.0f);
+    std::vector<float> first = zones(faint, 1, 0.0f, 2.0)[0].light;
+    first.resize(static_cast<std::size_t>(3.0 * kFps));
+    CHECK(*std::ranges::max_element(first) < 30.0f + 0.4f * 60.0f);
 }
 
 TEST_CASE("light in turn: a dark area, one area, and a film that ends mid-way", "[api][light-repeats]") {

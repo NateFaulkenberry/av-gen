@@ -104,7 +104,8 @@ json lightRepeatsJson(const LightGrid& grid, double startSeconds, double fps) {
     json over = json::array();
     std::size_t end = 0; // of the stretch being joined, in frames
     for (std::size_t w = 0; w < windows; ++w) {
-        if (rates[w].size() > rates[worst].size()) {
+        // Of stretches with as much of the picture, the one that repeats fastest: the first is only partly in the flashing.
+        if (rates[w].size() > rates[worst].size() || (rates[w].size() == rates[worst].size() && middle(rates[w]) > middle(rates[worst]))) {
             worst = w;
         }
         if (share(w) > kFlashingShare) {
