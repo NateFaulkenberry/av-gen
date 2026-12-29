@@ -102,17 +102,29 @@ Checked 2026-12-25 from the licence files and package metadata on disk. **Ships*
 | Part | Licence | Ships | What the licence asks, and where it is met |
 |---|---|---|---|
 | libebur128 1.2.6 | MIT | yes, linked | its notice travels: `THIRD-PARTY.md`, from its own `COPYING` |
-| Beat This! model, converted | MIT | only when fetched before packaging | its notice travels: beside the model and in `THIRD-PARTY.md`; a package without the licence file leaves the model out |
+| Beat This! model, converted | MIT, weights included (quoted below) | in the published app, and in any package made after fetching it | its notice travels: beside the model and in `THIRD-PARTY.md`; a package without the licence file leaves the model out |
 | Our C++ front end and peak picking for it | ours, following the project's Python step by step | yes | the project's MIT notice, in every package: `cmake/third-party-notices.md` |
 | Apple MusicUnderstanding, Core ML | Apple SDK agreement | no, part of macOS | our helper holds our code only. Selling through the App Store needs Apple's developer agreement, not read here |
 | KissFFT, fmt, nlohmann/json, spdlog | as in the table above | yes | already in `THIRD-PARTY.md` |
-| Conversion tools (`tools/models/requirements-beat-this.txt`): torch, torchaudio, coremltools, einops, rotary-embedding-torch, numpy, soxr and what they install | BSD, MIT, Apache-2.0, and the ones below | no | nothing: used once, on the machine that converts |
+| Conversion tools (`tools/models/requirements-beat-this.lock`, 23 packages with checksums): torch, torchaudio, coremltools, einops, rotary-embedding-torch, numpy, soxr and what they install | BSD, MIT, Apache-2.0, and the ones below | no (checked below) | nothing: used once, on the machine that converts |
 | Lab tools: numpy, scipy, soundfile, mido, openpyxl, mir_eval, pytest, matplotlib; for the trials also librosa, onnxruntime, transformers, basic-pitch | BSD, MIT, ISC, Apache-2.0, and the ones below | no | nothing: a venv outside the repository |
 | Lab music and annotations (`tools/music_lab/real/sources.json`) | CC0, CC BY, CC BY-SA, CC BY-NC-SA, by item | no | never committed or published. The repository holds links, checksums and scores |
 
 Not permissive, and only on a developer's machine: soxr 1.2.0 (LGPL-2.1-or-later), certifi (MPL-2.0), tqdm (MPL-2.0 and
 MIT), and libsndfile inside the soundfile wheel (LGPL-2.1-or-later). Nothing links them into AV Gen. The app does its own
 resampling and does not contain soxr.
+
+**Nothing of the conversion tools reaches the app** (checked 2026-12-29). The model folder holds seven files: the weights, the
+network's description, three small Core ML files, our manifest and the licence. `tools/package_app.sh` refuses any other
+file there. The only traces of the tools are their version numbers, written into the description. soxr is not used by the
+conversion at all; the project's own Python needs it to be installed. `avgen` links none of them (only system libraries,
+which the package script checks) and holds no soxr code.
+
+**MIT covers the weights as well as the code.** The project's README, under "License", at the pinned commit and on its main
+branch on 2026-12-29: "The code and the published model weights are released under the MIT license. Note that some of the
+training files are fully copyrighted or under limited Creative Commons licenses, and it is up to the user to assess whether
+this may impact their use case." The second sentence is the subject of the section on training data below. The same
+statement is in the app's `THIRD-PARTY.md`.
 
 Tried and not used: Basic Pitch (Apache-2.0) and CLAP music (Apache-2.0). Rejected on licence before any use: Essentia
 (AGPL-3.0) and aubio (GPL-3.0).

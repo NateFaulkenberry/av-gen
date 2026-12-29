@@ -97,7 +97,11 @@ while IFS= read -r -d '' f; do
         Resources/assets/manifest.json|Resources/assets/kenney/*|Resources/assets/quaternius/*) src="${rel#Resources/}" ;;
         Resources/LICENSE) src="LICENSE" ;;
         Resources/models/beat_this/beat_this_model.json|Resources/models/beat_this/LICENSE-beat_this.txt|\
-        Resources/models/beat_this/BeatThis.mlmodelc/*)
+        Resources/models/beat_this/BeatThis.mlmodelc/coremldata.bin|\
+        Resources/models/beat_this/BeatThis.mlmodelc/analytics/coremldata.bin|\
+        Resources/models/beat_this/BeatThis.mlmodelc/metadata.json|\
+        Resources/models/beat_this/BeatThis.mlmodelc/model.mil|\
+        Resources/models/beat_this/BeatThis.mlmodelc/weights/weight.bin)
             # Fetched, never tracked: compared with the fetched folder here, and its weights with the pin below.
             cmp -s "$ROOT/${rel#Resources/}" "$f" || { echo "  differs from the fetched model: $rel"; bad=1; }
             continue ;;
