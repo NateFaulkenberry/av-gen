@@ -130,7 +130,7 @@ int runHybridCommand(const AppOptions& options, const std::filesystem::path& exe
     }
     RenderSettings settings = hybridRenderSettings(options, (*engine)->renderSettings(), trace.seconds);
     // The traced frame is the scene target's size; a supersampled target would need a supersampled trace.
-    if (options.supersample > 1.0f || (*engine)->renderSettings().supersample > 1.0f) {
+    if (options.supersample.value_or((*engine)->renderSettings().supersample) > 1.0f) {
         log::warn("hybrid: supersampling is off in traced-opaque mode (the trace supplies the anti-aliasing)");
     }
     if (auto ok = settings.validate(); !ok) {

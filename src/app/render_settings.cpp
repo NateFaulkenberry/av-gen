@@ -667,6 +667,12 @@ pathtrace::TraceSettings traceSettingsFrom(const PathTraceSettings& settings, st
     return t;
 }
 
+void applyAskedSupersample(RenderSettings& settings, std::optional<float> asked) {
+    if (asked) { // 1 is an answer too: off, whatever the project asks for
+        settings.supersample = *asked;
+    }
+}
+
 DrawnSize drawnSize(const RenderSettings& settings) {
     const float scale = std::clamp(settings.supersample, 1.0f, 2.0f);
     return {static_cast<std::uint32_t>(std::lround(static_cast<float>(settings.width) * scale)),

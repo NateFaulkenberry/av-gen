@@ -386,6 +386,7 @@ std::string usageText() {
            "  --live-aa <fxaa|off>  the live viewport's edge antialiasing (default: the setting, fxaa);\n"
            "                      given, it also applies to a headless playback run\n"
            "  --supersample <f>   offline render only: render the scene at this multiple of the output\n"
+           "                      (1 to 2; 1 turns off what the project asks for)\n"
            "  --sim-checkpoint-mb <n>  memory simulated grids may hold in GPU checkpoints for an exact\n"
            "                      seek (default 512, 0 = none: every seek replays from 0)\n"
            "  --particle-warmup <n>  step the particle pools n frames before the first frame of a\n"
@@ -1221,10 +1222,11 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
         } else if (arg == "--supersample") {
             auto v = need(i, "--supersample");
             if (!v) return std::unexpected(v.error());
-            options.supersample = std::strtof(v->c_str(), nullptr);
-            if (options.supersample < 1.0f || options.supersample > 2.0f) {
+            const float asked = std::strtof(v->c_str(), nullptr);
+            if (!(asked >= 1.0f && asked <= 2.0f)) {
                 return fail("--supersample must be 1 (off) to 2, got '{}'", *v);
             }
+            options.supersample = asked;
             ++i;
         } else if (arg == "--viewport-matches-render") {
             options.liftViewportLimits = true;
@@ -1486,7 +1488,7 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             }
             options.aovs = list;
         }
-        if (c.supersample != 1.0 && options.supersample <= 1.0) {
+        if (c.supersample != 1.0 && !options.supersample) {
             options.supersample = static_cast<float>(c.supersample);
         }
         // ADR-2231: a case is one frame at its time, and a render of it is that frame. `--lab-case <c> --render` rendered
@@ -10234,7 +10236,7 @@ RenderSettings Application::renderSettingsFromOptions() const {
     if (options_.rangeEnd) s.endSeconds = *options_.rangeEnd;
     if (options_.codec) s.codec = *options_.codec;
     if (options_.quality) s.quality = *options_.quality;
-    if (options_.supersample > 1.0f) s.supersample = options_.supersample;
+    applyAskedSupersample(s, options_.supersample);
     if (options_.aovs) s.aovs = *options_.aovs;
     if (!options_.postStages.empty()) s.postStages = options_.postStages;
     s.camera = options_.camera; // ADR-2231
@@ -10505,7 +10507,7 @@ int Application::runQueue(const std::filesystem::path& queueFile) {
         }
         if (options_.codec) settings.codec = *options_.codec;
         if (options_.quality) settings.quality = *options_.quality;
-        if (options_.supersample > 1.0f) settings.supersample = options_.supersample;
+        applyAskedSupersample(settings, options_.supersample);
         if (options_.aovs) settings.aovs = *options_.aovs;
         if (!options_.postStages.empty()) settings.postStages = options_.postStages;
         if (options_.renderOutput) settings.output = *options_.renderOutput;
