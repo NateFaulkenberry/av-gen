@@ -677,7 +677,7 @@ struct ClipRig {
         store.applyInfo(openProject(dir));
         model.update(std::chrono::system_clock::now());
         notes.model = &model;
-        notes.host.seekClip = [this](const std::string& job, std::uint64_t f) { viewer.seekClip(job, f); };
+        notes.host.seekClip = [this](const Note& n) { viewer.seekClip(cardForNote(n, groups), static_cast<std::uint64_t>(n.outputFrame.value_or(0))); };
         viewer.images = &cache;
         viewer.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes.drawViewerPane(dl, pane); };
         viewer.holds = [this](const std::string& job) { return notes.holds(job); };
