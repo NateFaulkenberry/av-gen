@@ -426,3 +426,24 @@ TEST_CASE("a result whose standing is not known is neither current nor older", "
     CHECK_FALSE(parsed[0].currentKnown);
     CHECK(standingOf(parsed[0]) == OutputStanding::Unknown);
 }
+
+// ADR-3385: what the clean-up left of an older result.
+TEST_CASE("a removed result shows the small copy that was kept, and says so; without one it is missing", "[create][results][cleanup]") {
+    json kept = file("/p/renders/a.png", false, 0);
+    kept["smallCopies"] = {"/p/.avgen/studio/kept/pic-1.jpg"};
+    json clip = file("/p/renders/b.mp4", false);
+    clip["smallCopies"] = {"/p/.avgen/studio/kept/mark-2-600.jpg", "/p/.avgen/studio/kept/mark-2-900.jpg"};
+    const auto cards = parseOutputs(json{{"outputs", {output("a", "capture", "2026-12-06T10:00:00Z", {kept}),
+                                                      output("b", "sequence", "2026-12-06T10:00:00Z", {clip}),
+                                                      output("c", "capture", "2026-12-06T10:00:00Z", {file("/p/renders/c.png", false, 0)})}}});
+    REQUIRE(cards.size() == 3);
+    CHECK(cards[0].present);
+    CHECK(cards[0].small);
+    CHECK(cards[0].image == "/p/.avgen/studio/kept/pic-1.jpg");
+    CHECK(cards[1].present);
+    CHECK(cards[1].kind == ResultKind::Still); // the marked moment, not a clip that cannot play
+    CHECK(cards[1].image == "/p/.avgen/studio/kept/mark-2-600.jpg");
+    CHECK(cards[1].video.empty());
+    CHECK_FALSE(cards[2].present);
+    CHECK_FALSE(cards[2].small);
+}
