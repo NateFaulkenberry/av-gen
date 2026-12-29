@@ -282,7 +282,7 @@ TEST_CASE("A frame of cheap passes gains its pieces once, and none after", "[gpu
     };
     const std::uint32_t first = pieces();
     CAPTURE(first);
-    CHECK(first <= 85); // 20 before ADR-3367
+    CHECK(first <= 85); // 81: a sixteenth of each uneven pass at a time. It was 20 before ADR-3367
     CHECK(pieces() == 0); // every frame after the first, as before
     CHECK(pieces() == 0);
 }
