@@ -86,6 +86,25 @@ void PictureChangeMeter::add(std::span<const std::uint8_t> rgba, std::size_t wid
         }
     }
 
+    // The brightness of 16 blocks across, kept for every frame.
+    LightGrid& grid = result_.grid;
+    grid.across = std::min(kLightBlocksAcross, w);
+    grid.down = std::min(rows(grid.across, width, height), h);
+    for (std::size_t by = 0; by < grid.down; ++by) {
+        for (std::size_t bx = 0; bx < grid.across; ++bx) {
+            float sum = 0.0f;
+            float n = 0.0f;
+            for (std::size_t y = by * h / grid.down; y < (by + 1) * h / grid.down; ++y) {
+                for (std::size_t x = bx * w / grid.across; x < (bx + 1) * w / grid.across; ++x) {
+                    const float* p = small_.data() + (y * w + x) * 3;
+                    sum += 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2];
+                    n += 1.0f;
+                }
+            }
+            grid.light.push_back(sum / std::max(n, 1.0f));
+        }
+    }
+
     // One frame against the last: the means of 32 blocks across.
     const std::size_t bw = std::min(kBlocksAcross, w);
     const std::size_t bh = std::min(rows(bw, width, height), h);

@@ -1040,6 +1040,64 @@ TEST_CASE("a close look shows every frame in turn, so a one-frame flash is in it
               .at("state") == "refused");
 }
 
+TEST_CASE("a look at the light tells flashing from a wave, and draws it over time", "[footage][tools][light-repeats]") {
+    Rig rig("light");
+    // 8 s at 30: four squares that light one after another every 2 s, then the same four all together four times a second.
+    {
+        assets::VideoSettings s;
+        s.width = 640;
+        s.height = 360;
+        s.fps = 30.0;
+        s.backend = "native";
+        auto w = assets::openVideoWriter(rig.project / "references" / "lights.mp4", s);
+        REQUIRE(w.has_value());
+        for (int f = 0; f < 480; ++f) {
+            Canvas c(640, 360);
+            c.box(0, 0, 640, 360, {40, 40, 40});
+            const double t = f / 30.0;
+            for (int k = 0; k < 4; ++k) {
+                const double since = t < 8.0 ? std::fmod(t + 2.0 - 0.3 * k, 2.0) : std::fmod(t, 0.25);
+                const double fade = t < 8.0 ? 0.7 : 0.2;
+                const auto up = static_cast<std::uint8_t>(40.0 + 160.0 * std::max(0.0, 1.0 - since / fade));
+                c.box(k * 160, 90, (k + 1) * 160, 270, {up, up, up});
+            }
+            REQUIRE((*w)->writeFrame(c.px).has_value());
+        }
+        REQUIRE((*w)->finish().has_value());
+    }
+    json areas = json::array();
+    for (int k = 0; k < 4; ++k) {
+        areas.push_back(json{{"name", "lamp " + std::to_string(k)}, {"x0", 0.25 * k + 0.02}, {"y0", 0.3}, {"x1", 0.25 * k + 0.23}, {"y1", 0.7}});
+    }
+    const std::string before = slurp(rig.project / "Film.json");
+    const json wave = rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"from", 0.0}, {"to", 7.9}, {"areas", areas}});
+    INFO(wave.dump(2));
+    REQUIRE(wave.at("state") == "succeeded");
+    const json& calm = wave.at("result").at("light");
+    CHECK(calm.at("areas").at("verdict") == "in turn");
+    CHECK(calm.at("areas").at("travelSeconds").get<double>() == Approx(0.9).margin(0.1));
+    CHECK(calm.at("lightRepeats").at("over").empty());
+    const auto picture = assets::loadImage(rig.project / wave.at("result").at("relativePath").get<std::string>(), true);
+    REQUIRE(picture.has_value());
+    CHECK(picture->width >= 1200);
+
+    const json all = rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"from", 8.1}, {"areas", areas}});
+    INFO(all.dump(2));
+    REQUIRE(all.at("state") == "succeeded");
+    CHECK(all.at("result").at("light").at("areas").at("verdict") == "together");
+    CHECK(all.at("result").at("light").at("lightRepeats").at("share").get<double>() > 40.0);
+    CHECK(all.at("result").at("summary").get<std::string>().find("FLASHING") != std::string::npos);
+    CHECK(slurp(rig.project / "Film.json") == before);
+
+    const json whole = rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"light", true}});
+    REQUIRE(whole.at("state") == "succeeded");
+    CHECK_FALSE(whole.at("result").at("light").contains("areas"));
+    CHECK(whole.at("result").at("light").at("lightRepeats").at("over").at(0).at("start").get<double>() == Approx(7.0).margin(1.1));
+
+    CHECK(rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"areas", json::array({areas[0]})}}).at("state") == "refused");
+    CHECK(rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"light", true}, {"consecutive", true}}).at("state") == "refused");
+}
+
 TEST_CASE("the art agent may use the footage tools; times and durations are said plainly", "[footage][tools][ai]") {
     ai::ToolRegistry tools;
     api::registerAllTools(tools);

@@ -6718,6 +6718,18 @@ void registerModulationTools(ToolRegistry& registry) {
             } else if (k == "delayMs") {
                 props[k] = schema::number("Read the signal as it was this long ago, milliseconds (the first stage)",
                                           0.0, params::ProcessorChain::kMaxDelayMs);
+            } else if (k == "envelopeRefractoryMs") {
+                props[k] = schema::number("The wait, milliseconds: once a hit has started the envelope, further hits are "
+                                          "ignored for this long, so that it plays out whole. Needs an envelope. Use a gate or "
+                                          "binary threshold before it and attackMs 0: with a slow attack it starts on the "
+                                          "first, faint moment of the hit and stays that faint. springHz softens the rise after it");
+            } else if (k == "envelopeRearm") {
+                props[k] = schema::number("The level the signal must fall to before the envelope can start again: for a level "
+                                          "that stays up, so that only a new rise starts it. Needs an envelope");
+            } else if (k == "envelopeFallPerSecond") {
+                props[k] = schema::number("How fast the envelope falls: 1 takes a second from full to dark");
+            } else if (k == "springHz") {
+                props[k] = schema::number("After the envelope: eases every change in and out. 1 is slow, 3 is quick; 0 is off");
             } else {
                 props[k] = schema::number(k);
             }

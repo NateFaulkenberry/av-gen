@@ -4,8 +4,11 @@
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "api/cpu_jobs.hpp"
+#include "api/light_repeats.hpp"
+#include "api/light_steps.hpp"
 #include "api/open_for_write.hpp"
 #include "api/path_policy.hpp"
+#include "api/picture_change.hpp"
 #include "api/picture_tools.hpp"
 #include "api/session.hpp"
 #include "api/version.hpp"
@@ -249,6 +252,141 @@ fs::path unused(const fs::path& folder, const std::string& name) {
     return target;
 }
 
+// ---- the light over time ----
+
+constexpr std::uint32_t kLightSide = 320;   // what the light is measured on
+constexpr double kLongestLight = 300.0;
+constexpr std::uint32_t kLightWide = 1200;  // the picture of the light over time
+constexpr std::size_t kLightDown = 90;      // its bands, from the top of the film to the bottom
+constexpr std::size_t kLightAcross = 160;   // and from the left to the right
+constexpr std::size_t kMostAreas = 12;
+
+struct NamedPart {
+    std::string name;
+    Region part;
+};
+
+// The brightness of an 8-bit RGBA picture over part of it, 0-255.
+float brightnessOf(const footage::Picture& p, const Region& r) {
+    const auto pixel = [](double v, std::uint32_t side) { return static_cast<std::uint32_t>(std::clamp<long>(std::lround(v * side), 0, side)); };
+    const std::uint32_t x0 = std::min(pixel(r.x0, p.width), p.width - 1);
+    const std::uint32_t y0 = std::min(pixel(r.y0, p.height), p.height - 1);
+    const std::uint32_t x1 = std::max(x0 + 1, pixel(r.x1, p.width));
+    const std::uint32_t y1 = std::max(y0 + 1, pixel(r.y1, p.height));
+    double sum = 0.0;
+    for (std::uint32_t y = y0; y < y1; ++y) {
+        sum += meanBrightness(std::span(p.rgba).subspan((std::size_t{y} * p.width + x0) * 4, std::size_t{x1 - x0} * 4));
+    }
+    return static_cast<float>(sum / (y1 - y0));
+}
+
+// Time from left to right, `bands` places of the film from top to bottom: each band against its own average of the second
+// before and after, so that a dark place shows its light as clearly as a bright one. The ticks along the foot are seconds.
+footage::Picture lightOverTime(const std::vector<float>& light, std::size_t bands, double fps, std::uint32_t bandHeight) {
+    const std::size_t n = bands == 0 ? 0 : light.size() / bands;
+    footage::Picture out;
+    out.width = kLightWide;
+    out.height = static_cast<std::uint32_t>(bands) * bandHeight + 10;
+    out.rgba.assign(std::size_t{out.width} * out.height * 4, 255);
+    const auto put = [&](std::uint32_t x, std::uint32_t y, std::uint8_t v) { std::fill_n(out.rgba.begin() + static_cast<std::ptrdiff_t>((std::size_t{y} * out.width + x) * 4), 3, v); };
+    for (std::uint32_t x = 0; x < out.width; ++x) {
+        for (std::uint32_t y = out.height - 10; y < out.height; ++y) {
+            put(x, y, 0);
+        }
+    }
+    const auto reach = static_cast<std::size_t>(std::max(1.0, std::round(fps)));
+    std::vector<double> sums(n + 1);
+    for (std::size_t b = 0; b < bands && n > 0; ++b) {
+        for (std::size_t i = 0; i < n; ++i) {
+            sums[i + 1] = sums[i] + static_cast<double>(light[i * bands + b]);
+        }
+        const auto mean = [&](std::size_t from, std::size_t to) { return (sums[to] - sums[from]) / static_cast<double>(to - from); };
+        for (std::uint32_t x = 0; x < out.width; ++x) {
+            const std::size_t from = std::min(n - 1, x * n / out.width);
+            const std::size_t to = std::clamp((x + 1) * n / out.width, from + 1, n);
+            const double around = mean(from > reach ? from - reach : 0, std::min(n, to + reach));
+            const double v = 128.0 + 320.0 * (mean(from, to) - around) / std::max(around, 8.0);
+            for (std::uint32_t k = 0; k < bandHeight; ++k) {
+                put(x, static_cast<std::uint32_t>(b) * bandHeight + k, static_cast<std::uint8_t>(std::clamp(v, 0.0, 255.0)));
+            }
+        }
+    }
+    const double seconds = static_cast<double>(n) / fps;
+    const double every = seconds > 120.0 ? 10.0 : 1.0;
+    for (int s = 0; n > 0 && s * every < seconds; ++s) {
+        const auto x = static_cast<std::uint32_t>(s * every / seconds * out.width);
+        for (std::uint32_t y = out.height - (s % 10 == 0 ? 10 : 5); y < out.height; ++y) {
+            for (std::uint32_t w = x; w < std::min(out.width, x + 2); ++w) {
+                put(w, y, 255);
+            }
+        }
+    }
+    return out;
+}
+
+// The film from `from` to `end` measured: `result` gets `light`, and `target` the picture of it over time.
+std::optional<ai::ToolError> measureLight(const Place& p, const footage::Info& info, double from, double end, const std::vector<NamedPart>& areas,
+                                          const fs::path& target, CpuJobContext& job, json& result) {
+    const double fps = std::min(info.fps, 60.0);
+    std::vector<double> whole;
+    std::vector<LightArea> lit;
+    for (const NamedPart& a : areas) {
+        lit.push_back({a.name, {}});
+    }
+    PictureChangeMeter meter(fps);
+    std::vector<float> down;
+    std::vector<float> across;
+    std::size_t bandsDown = 0;
+    std::size_t bandsAcross = 0;
+    const double expected = std::max(1.0, (end - from) * fps);
+    const auto took = footage::read(p.video, from, end, fps, kLightSide, [&](std::size_t k, const footage::Picture& shot) {
+        whole.push_back(meanBrightness(shot.rgba));
+        meter.add(shot.rgba, shot.width, shot.height);
+        for (std::size_t i = 0; i < areas.size(); ++i) {
+            lit[i].light.push_back(brightnessOf(shot, areas[i].part));
+        }
+        if (k == 0) {
+            bandsDown = std::min<std::size_t>(kLightDown, shot.height);
+            bandsAcross = std::min<std::size_t>(kLightAcross, shot.width);
+        }
+        for (std::size_t b = 0; b < bandsDown; ++b) {
+            const double top = static_cast<double>(b) / static_cast<double>(bandsDown);
+            down.push_back(brightnessOf(shot, Region{0.0, top, 1.0, top + 1.0 / static_cast<double>(bandsDown)}));
+        }
+        for (std::size_t b = 0; b < bandsAcross; ++b) {
+            const double left = static_cast<double>(b) / static_cast<double>(bandsAcross);
+            across.push_back(brightnessOf(shot, Region{left, 0.0, left + 1.0 / static_cast<double>(bandsAcross), 1.0}));
+        }
+        if (k % 30 == 0) {
+            job.progress(std::min(0.9, 0.1 + 0.8 * static_cast<double>(k) / expected), "measuring the light");
+        }
+        return !job.cancelled();
+    });
+    if (job.cancelled()) {
+        return no(ToolErrorCode::Cancelled, "the look was stopped");
+    }
+    if (!took || whole.size() < 2) {
+        return no(ToolErrorCode::Unsupported, took ? std::string("there are fewer than two pictures there") : took.error().message);
+    }
+    const std::vector<footage::Picture> charts{lightOverTime(down, bandsDown, fps, 3), lightOverTime(across, bandsAcross, fps, 2)};
+    const std::string span = fmt::format("{} to {}, a tick a second", footageTime(from), footageTime(end));
+    if (auto made = putSheet(target, {{&charts[0], "top to bottom of the picture, " + span}, {&charts[1], "left (above) to right (below), " + span}}, 1, kLightWide); !made) {
+        return no(ToolErrorCode::Unsupported, made.error().message);
+    }
+    json light{{"lightSteps", lightStepsJson(whole, from, fps)}, {"lightRepeats", lightRepeatsJson(meter.result().grid, from, fps)}};
+    std::string line = lightStepsLine(light["lightSteps"]);
+    for (const std::string& more : {lightRepeatsLine(light["lightRepeats"]),
+                                    lit.empty() ? std::string{} : [&] {
+                                        light["areas"] = lightInTurnJson(lit, fps);
+                                        return light["areas"].is_object() ? light["areas"].at("says").get<std::string>() : std::string{};
+                                    }()}) {
+        line += (line.empty() || more.empty() ? "" : "; ") + more;
+    }
+    result["light"] = std::move(light);
+    result["summary"] = fmt::format("{}, {}: {}. The light over time is in {}", p.told, span, line, relativeTo(target, p.project));
+    return std::nullopt;
+}
+
 ToolResult startLook(const json& args, ai::ToolContext& ctx) {
     auto place = placeOf("footage.look", args, ctx);
     if (!place) {
@@ -265,6 +403,24 @@ ToolResult startLook(const json& args, ai::ToolContext& ctx) {
                                        "give x0 < x1 and y0 < y1, from 0 to 1 counted from the top left", json{{"field", "part"}});
         }
         part = r;
+    }
+    std::vector<NamedPart> areas;
+    for (const json& a : args.value("areas", json::array())) {
+        const Region r{a.at("x0").get<double>(), a.at("y0").get<double>(), a.at("x1").get<double>(), a.at("y1").get<double>()};
+        if (!(r.x0 >= 0.0 && r.y0 >= 0.0 && r.x1 <= 1.0 && r.y1 <= 1.0 && r.x1 > r.x0 && r.y1 > r.y0)) {
+            return ToolResult::failure(ToolErrorCode::InvalidArguments, fmt::format("area {} is empty or outside the picture", areas.size() + 1),
+                                       "give x0 < x1 and y0 < y1, from 0 to 1 counted from the top left", json{{"field", "areas"}});
+        }
+        areas.push_back({a.value("name", fmt::format("area {}", areas.size() + 1)), r});
+    }
+    if (areas.size() == 1 || areas.size() > kMostAreas) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments, fmt::format("{} areas: give 2 to {}", areas.size(), kMostAreas),
+                                   "name the places in the order in which they should light up", json{{"field", "areas"}});
+    }
+    const bool light = args.value("light", false) || !areas.empty();
+    if (light && (consecutive || part || args.contains("count"))) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments, "`light` measures every frame of the whole picture; it does not go with count, consecutive or part",
+                                   "make two calls", json{{"field", "light"}});
     }
     const bool close = consecutive || part.has_value();
     const int count = std::clamp(args.value("count", close ? 9 : 24), 1, close ? kMostClose : 60);
@@ -283,7 +439,7 @@ ToolResult startLook(const json& args, ai::ToolContext& ctx) {
         }
     }
     return startCpuJob(*place->session, "footage.look", "footage", args,
-                       [p = *place, from, to, count, consecutive, part, close, looks, reviewer](CpuJobContext& job) {
+                       [p = *place, from, to, count, consecutive, part, close, looks, reviewer, light, areas](CpuJobContext& job) {
         CpuJobOutcome out;
         job.progress(0.05, "opening the video");
         const auto info = footage::inspect(p.video);
@@ -297,6 +453,21 @@ ToolResult startLook(const json& args, ai::ToolContext& ctx) {
             return out;
         }
         std::string name = fmt::format("{}-{:.0f}-{:.0f}", asName(p.video.stem().string()), from * 10.0, end * 10.0);
+        if (light) {
+            if (end - from > kLongestLight) {
+                out.error = no(ToolErrorCode::InvalidArguments, fmt::format("that is {} of video; the light is measured over at most 5 minutes at a time", footageTime(end - from)),
+                               "give from and to");
+                return out;
+            }
+            const fs::path picture = reviewer ? unused(looks, name + "-light") : looks / (name + "-light.png");
+            out.result = json{{"video", infoJson(*info)}, {"picture", picture.string()}, {"relativePath", relativeTo(picture, p.project)}};
+            if (auto failed = measureLight(p, *info, from, end, areas, picture, job, out.result)) {
+                out.error = std::move(failed);
+                return out;
+            }
+            out.outputs.push_back(outputOf(picture));
+            return out;
+        }
         std::vector<double> times;
         std::vector<long> frames; // consecutive: which frame of the video each picture is, the first being 0
         if (consecutive) {
@@ -810,8 +981,12 @@ void registerFootageTools(ai::ToolRegistry& registry) {
     add("footage.look", "Look at filmed footage",
         "Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its "
         "length, size and rate. To check how something moves, give `consecutive`: every frame in turn from `from`, so that a flash, a flicker or a pop shows between one "
-        "picture and the next; give `part` to cut one part out of the full-size picture. Either makes fewer and larger pictures (at most 12). A job: job.wait gives {video, "
-        "picture, relativePath, times, reader}, and `frames` with consecutive; `reader` says whether filmed takes can be read here and how long that takes.",
+        "picture and the next; give `part` to cut one part out of the full-size picture. Either makes fewer and larger pictures (at most 12). To check "
+        "light that answers music, give `light`: every frame is measured. `lightRepeats` says how much of the picture brightens and dims twice a second or more, and "
+        "where that reads as flashing; the picture shows the light over time, seconds from left to right and places from top to bottom: a slanted line is light that travels, "
+        "upright stripes are light that comes on everywhere at once. For a wave, give `areas` too, in the order in which they should light: it says whether they do. "
+        "A job: job.wait gives {video, "
+        "picture, relativePath, times, reader}, `frames` with consecutive, or `light` {lightSteps, lightRepeats, areas}; `reader` says whether filmed takes can be read here and how long that takes.",
         schema::object({{"file", file},
                         {"from", schema::number("Start, in seconds (default: the beginning)", 0.0)},
                         {"to", schema::number("End, in seconds (default: the end)", 0.0)},
@@ -821,7 +996,15 @@ void registerFootageTools(ai::ToolRegistry& registry) {
                                                  {"y0", schema::number("Top edge, 0 to 1", 0.0, 1.0)},
                                                  {"x1", schema::number("Right edge, 0 to 1", 0.0, 1.0)},
                                                  {"y1", schema::number("Bottom edge, 0 to 1", 0.0, 1.0)}},
-                                                {"x0", "y0", "x1", "y1"})}},
+                                                {"x0", "y0", "x1", "y1"})},
+                        {"light", schema::boolean("Measure how the light changes from `from` to `to` (at most 5 minutes), in place of a sheet of pictures")},
+                        {"areas", schema::array(schema::object({{"name", schema::string("What is there")},
+                                                                {"x0", schema::number("Left edge, 0 to 1", 0.0, 1.0)},
+                                                                {"y0", schema::number("Top edge, 0 to 1", 0.0, 1.0)},
+                                                                {"x1", schema::number("Right edge, 0 to 1", 0.0, 1.0)},
+                                                                {"y1", schema::number("Bottom edge, 0 to 1", 0.0, 1.0)}},
+                                                               {"x0", "y0", "x1", "y1"}),
+                                                "Places that should light one after another, 2 to 12, in that order; for a stretch in which the camera keeps them in place")}},
                        {"file"}),
         startLook);
     add("footage.split", "Find the actions in filmed footage",
