@@ -474,7 +474,7 @@ TEST_CASE("the clip kept of a round is its last full-length final, not a later c
     };
     constexpr std::uint64_t kHd = 1920 * 1080, kSmall = 1280 * 720;
     clip("journey_v1", 4, 90.0, true, kHd);
-    clip("journey_v2", 4, 91.0, true, kHd); // the one
+    clip("journey", 4, 91.0, true, kHd); // the one
     clip("journey_small", 4, 91.0, true, kSmall);
     clip("journey_check", 4, 91.5, false, kHd);
     clip("portal", 4, 14.0, true, kHd);
@@ -483,17 +483,17 @@ TEST_CASE("the clip kept of a round is its last full-length final, not a later c
         for (const char* n : {"journey_v1", "journey_small", "journey_check", "portal", "garden"}) {
             CHECK(w.of("renders/checks/" + std::string(n) + ".mp4", l) == Action::Go);
         }
-        CHECK(w.of("renders/checks/journey_v2.mp4", l) == Action::Keep);
+        CHECK(w.of("renders/checks/journey.mp4", l) == Action::Keep);
     }
     SECTION("of the older rounds, the best of each comes before a second one of a round") {
         clip("cut_a", 3, 60.0, true, kHd);
-        clip("cut_b", 3, 58.0, true, kHd); // later, and as good as full-length
+        clip("cut", 3, 58.0, true, kHd); // later, and as good as full-length
         clip("test", 2, 20.0, false, kHd);
         clip("tiny", 1, 2.0, false, kHd);
-        CHECK(w.of("renders/checks/cut_b.mp4") == Action::Keep);
+        CHECK(w.of("renders/checks/cut.mp4") == Action::Keep);
         CHECK(w.of("renders/checks/test.mp4") == Action::Keep);
         CHECK(w.of("renders/checks/cut_a.mp4") == Action::Go);
         CHECK(w.of("renders/checks/tiny.mp4") == Action::Go);
-        CHECK(w.of("renders/checks/cut_b.mp4", Level::Least) == Action::Go);
+        CHECK(w.of("renders/checks/cut.mp4", Level::Least) == Action::Go);
     }
 }

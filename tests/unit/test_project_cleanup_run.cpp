@@ -677,3 +677,28 @@ TEST_CASE("frames the person asked an agent for stay", "[cleanup]") {
     CHECK(p.plan(Level::Least).find("renders/wanted/frame_000000.png")->action == Action::Keep);
     CHECK(p.plan(Level::Least).find("renders/check/frame_000000.png")->action == Action::Go);
 }
+
+TEST_CASE("a clip is as long as the frames it holds, and a check at the live picture's quality is no final", "[cleanup]") {
+    const Project p;
+    for (const char* name : {"whole", "stopped", "check"}) {
+        const std::string clip = std::string("renders/checks/") + name + ".mp4";
+        p.write(clip, name, 1);
+        p.record(clip + ".avgen-render.json", "sequence", {clip}, 1);
+        json r = json::parse(p.read(clip + ".avgen-render.json"));
+        r["request"].update({{"fps", 30.0}, {"width", 1920}, {"height", 1080}, {"tier", nullptr}, {"view", "full"}});
+        r["provenance"]["render"] = {{"tier", std::string(name) == "check" ? "realtime" : "offline"}};
+        r["frameHashes"] = std::vector<std::string>(std::string(name) == "stopped" ? 15 : 60, "0");
+        p.write(clip + ".avgen-render.json", r.dump(), 1);
+    }
+    const auto facts = scanProject(p.dir, {});
+    REQUIRE(facts);
+    std::map<std::string, Made> made;
+    for (const Made& m : facts->made) {
+        made[fs::path(m.path).stem().string()] = m;
+    }
+    CHECK(made["whole"].seconds == 2.0);
+    CHECK(made["stopped"].seconds == 0.5);
+    CHECK(made["whole"].pixels == 1920 * 1080);
+    CHECK(made["whole"].final);
+    CHECK_FALSE(made["check"].final);
+}
