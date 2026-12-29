@@ -1351,15 +1351,21 @@ void SceneRenderer::setInteractivePipelineDeferral(bool on) {
     if (procedurals_) {
         procedurals_->setDeferredPipelines(on);
     }
+    if (volumes_) {
+        volumes_->setDeferredPipelines(on); // ADR-3383
+    }
 }
 
 std::size_t SceneRenderer::onDemandPipelinesPending() const {
-    return procedurals_ ? procedurals_->pendingPipelines() : 0;
+    return (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0);
 }
 
 void SceneRenderer::retainOnDemandPipelines() {
     if (procedurals_) {
         procedurals_->retainOnDemandPipelines();
+    }
+    if (volumes_) {
+        volumes_->retainOnDemandPipelines();
     }
 }
 
