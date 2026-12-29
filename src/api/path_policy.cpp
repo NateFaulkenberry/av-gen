@@ -500,8 +500,9 @@ PathResult PathPolicy::read(std::string_view given, Purpose purpose) const {
             refusal(ai::ToolErrorCode::PermissionDenied,
                     fmt::format("'{}' is not inside a folder this session may read", given),
                     studio ? "session.info lists the folders this session may read (permissions.readRoots and "
-                             "permissions.readableFolders); the person can add one in Settings > Claude > Readable "
-                             "folders, and some places stay closed whatever is listed there"
+                             "permissions.readableFolders). Tell the person plainly: they can attach the file, or add its "
+                             "folder with Add folder... in Settings > Claude > Readable folders. Some places stay closed "
+                             "whatever is listed there"
                            : "asset.list_importable reports what is reachable; session.info lists the read roots",
                     nlohmann::json{{"path", std::string(given)}, {"resolved", resolved->string()}}));
     }

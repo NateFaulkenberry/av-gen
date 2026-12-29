@@ -358,6 +358,12 @@ void addInspectTests(std::vector<TestDef>& out) {
                       return d.engine()->loadAudio(wav) ? StepResult::done() : StepResult::fail("the song did not load");
                   })
             .step("the Stems tab", [](Driver& d) { return clickDockTab(d, "Stems", kStemsPanel); })
+            .waitFor("the tab shows the song",
+                     [](Driver& d) {
+                         const Item* remove = d.find(exactly(kStemsPanel, "Remove main track"));
+                         return remove != nullptr && !remove->disabled;
+                     },
+                     "Remove main track to be enabled", 10.0)
             .click("Remove main track", exactly(kStemsPanel, "Remove main track"))
             .frames("settle", 10)
             .check("the song is gone",

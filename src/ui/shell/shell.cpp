@@ -834,8 +834,8 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
     if (current == WorkspaceId::Home) {
         // Home is a state, not a workspace (A1 builds it): until then, what it is and the actions that leave it.
         kit::emptyState(kit::icon::kHome, "No project open",
-                        "Create a project, open one, or start from an example (File > Examples). Recent projects are "
-                        "in File > Open Recent and in Go to Anything (Cmd+K).");
+                        "Create a project or open one. Recent projects are in File > Open Recent and in Go to "
+                        "Anything (Cmd+K).");
         const float w = 420.0f;
         ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
         for (const char* id : {cmd::kNewProject, cmd::kOpenProject}) {

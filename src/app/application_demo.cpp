@@ -1032,9 +1032,9 @@ void DemoDriver::buildJourney() {
             if (a.store_->workspace.current != ui::shell::WorkspaceId::Home) {
                 return false;
             }
-            const ui::studio::HomeModel home = a.projectUi_->home(ui::studio::ExampleFilter::All);
+            const ui::studio::HomeModel home = a.projectUi_->home();
             r.capture("01-home.png");
-            r.pass("1", fmt::format("Home with New project; {} recent, {} example(s)", home.recent.size(), home.examples.size()));
+            r.pass("1", fmt::format("Home with New project; {} recent", home.recent.size()));
             return true;
         }});
 
@@ -1442,7 +1442,7 @@ void DemoDriver::buildJourneyReopen() {
                 std::ifstream in(r.outDir() / "journey-project.txt");
                 std::getline(in, expected);
             }
-            const ui::studio::HomeModel home = a.projectUi_->home(ui::studio::ExampleFilter::All);
+            const ui::studio::HomeModel home = a.projectUi_->home();
             r.capture("10-relaunch-home.png");
             if (!home.continueCard) {
                 r.fail("10", "Home offers no Continue card");

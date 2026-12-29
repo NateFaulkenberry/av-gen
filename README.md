@@ -37,6 +37,11 @@ Audio -> AnalysisRunner -> SignalBus -> Timeline -> Modulator -> ParameterSet
       -> SDF raymarch -> particles -> post -> window / output windows / image / video
 ```
 
+## Try it (pre-release)
+
+New here? The guided installer sets up everything on a Mac with Apple silicon, by hand or with Claude Code:
+see [docs/install.md](docs/install.md).
+
 ## Build (macOS, Apple silicon)
 
 Requirements: Xcode 26 command-line tools, CMake >= 3.28 (4.0 tested), Ninja, and `python3` with

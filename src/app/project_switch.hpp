@@ -5,7 +5,7 @@
 //
 // The owner, 2026-10-15: after the Lighting Lab, Astral Forge drew red, green, blue and pale-yellow lines through
 // the forge's face. They were the Lighting Lab's overlays -- the world axes and each light's direction -- which
-// `onOpenLab` wrote into the World panel's switches and which nothing ever wrote back: every later File > Examples
+// opening a lab wrote into the World panel's switches and which nothing ever wrote back: every later project
 // open kept them, and so did a render started from the editor, which copies the panel's overlays into the job.
 // `Engine::loadProject` resets everything the *engine* owns (e3dc8e9e did the last of those); this is the half the
 // engine cannot see, because the editor holds it.

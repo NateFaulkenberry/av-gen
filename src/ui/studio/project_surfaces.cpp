@@ -108,7 +108,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
     }
     const Palette& p = palette();
     const kit::Metrics& km = kit::metrics();
-    const HomeModel m = c.home(ui.filter);
+    const HomeModel m = c.home();
     const float pad = 32.0f;
     ImGui::SetCursorPos(ImVec2(pad, pad));
     ImGui::BeginGroup();
@@ -224,6 +224,10 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
         }
         ImGui::PopID();
     }
+    ImGui::EndChild();
+
+    ImGui::SetCursorPos(ImVec2(pad + leftWidth + gutter, top));
+    ImGui::BeginChild("##home-right", ImVec2(0.0f, -pad), ImGuiChildFlags_None);
     heading("Start Here");
     for (const StartHereCard& s : m.startHere) {
         ImGui::PushID(s.id.c_str());
@@ -240,66 +244,6 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
         ImGui::Unindent(4.0f);
         kit::gap(kit::Gap::Group);
         ImGui::PopID();
-    }
-    ImGui::EndChild();
-
-    ImGui::SetCursorPos(ImVec2(pad + leftWidth + gutter, top));
-    ImGui::BeginChild("##home-right", ImVec2(0.0f, -pad), ImGuiChildFlags_None);
-    heading("Examples");
-    const kit::Segment filters[] = {{"All"}, {"Live"}, {"Offline"}};
-    if (const int picked = kit::segmented("example-filter", filters, 3, static_cast<int>(ui.filter)); picked >= 0) {
-        ui.filter = static_cast<ExampleFilter>(picked);
-    }
-    ImGui::SameLine();
-    kit::muted(std::to_string(m.exampleCount) + " examples");
-    kit::gap(kit::Gap::Group);
-    // Each example is a row of a table: its name (and status) on the left, its two actions aligned in a column on the
-    // right, so the buttons line up down the list instead of following each name's length.
-    const float startW = ImGui::CalcTextSize("Start a Project...").x + 2.0f * km.framePadX;
-    const float openW = ImGui::CalcTextSize("Open Example").x + 2.0f * km.framePadX;
-    for (const ExampleGroup& g : m.examples) {
-        if (!ImGui::CollapsingHeader(g.category.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-            continue;
-        }
-        const std::string tableId = "##examples-" + g.category;
-        if (!ImGui::BeginTable(tableId.c_str(), 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
-            continue;
-        }
-        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("actions", ImGuiTableColumnFlags_WidthFixed,
-                                startW + openW + ImGui::GetStyle().ItemSpacing.x);
-        for (const ExampleCard& e : g.cards) {
-            ImGui::PushID(static_cast<int>(e.index));
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            kit::row();
-            ImGui::TextUnformatted(e.name.c_str());
-            if (ImGui::IsItemHovered() && !e.tooltip.empty()) {
-                ImGui::SetTooltip("%s", e.tooltip.c_str());
-            }
-            if (!e.status.empty()) {
-                ImGui::SameLine();
-                kit::chip("status", e.status, 0, e.canOpen ? p.textMuted : p.warning, e.tooltip.c_str());
-            }
-            ImGui::TableNextColumn();
-            const session::Gate start = !e.canStart ? gateOf(false, e.unavailableReason) : gateOf(state.newProject);
-            if (kit::gatedButton("Start a Project...", start, ImVec2(startW, 0.0f))) {
-                openNewProjectSheet(ui, e.index);
-            }
-            if (start.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-                ImGui::SetTooltip("A new project of your own, starting from this example");
-            }
-            ImGui::SameLine();
-            const session::Gate openGate = !e.canOpen ? gateOf(false, e.unavailableReason) : gateOf(state.open);
-            if (kit::gatedButton("Open Example", openGate, ImVec2(openW, 0.0f))) {
-                (void)c.open(c.examples()[e.index].file, true);
-            }
-            if (openGate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-                ImGui::SetTooltip("Open the example itself; saving asks to save a copy");
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndTable();
     }
     ImGui::EndChild();
     ImGui::End();
@@ -467,22 +411,6 @@ void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHo
     kit::gap(kit::Gap::Section);
     kit::formLabel("Start with", column);
     ImGui::RadioButton("An empty world", &ui.start, static_cast<int>(StartingPoint::Empty));
-    kit::formIndent(column);
-    ImGui::RadioButton("An example", &ui.start, static_cast<int>(StartingPoint::FromExample));
-    if (ui.start == static_cast<int>(StartingPoint::FromExample)) {
-        const auto& ex = c.examples();
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        const char* preview = ui.example < ex.size() ? ex[ui.example].name.c_str() : "Choose an example";
-        if (ImGui::BeginCombo("##example", preview)) {
-            for (std::size_t i = 0; i < ex.size(); ++i) {
-                if (!ex[i].hidden && ImGui::Selectable(ex[i].name.c_str(), i == ui.example)) {
-                    ui.example = i;
-                }
-            }
-            ImGui::EndCombo();
-        }
-    }
     if (!c.settings().manualOnly) {
         kit::formIndent(column);
         ImGui::RadioButton("Describe it now", &ui.start, static_cast<int>(StartingPoint::Describe));
@@ -504,9 +432,6 @@ void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHo
     if (problem.empty() && ui.location.empty()) {
         problem = "Choose where the project goes";
     }
-    if (problem.empty() && ui.start == static_cast<int>(StartingPoint::FromExample) && ui.example >= c.examples().size()) {
-        problem = "Choose the example to start from";
-    }
     const kit::DialogButton buttons[] = {
         {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
         {"Create", kit::ButtonRole::Primary, gateOf(problem.empty(), problem)},
@@ -517,9 +442,6 @@ void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHo
         r.name = ui.name.data();
         r.location = ui.location;
         r.start = static_cast<StartingPoint>(ui.start);
-        if (r.start == StartingPoint::FromExample && ui.example < c.examples().size()) {
-            r.example = c.examples()[ui.example].file;
-        }
         r.description = ui.description.data();
         applyAudioChoice(ui, r);
         if (c.newProject(std::move(r))) {
@@ -1096,7 +1018,7 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
 
 } // namespace
 
-void openNewProjectSheet(SurfaceState& ui, std::optional<std::size_t> example) {
+void openNewProjectSheet(SurfaceState& ui) {
     ui.newSheet = true;
     ui.sheetError.clear();
     ui.locationSeeded = false; // the suggestion is read again: Recent may have moved on
@@ -1104,10 +1026,7 @@ void openNewProjectSheet(SurfaceState& ui, std::optional<std::size_t> example) {
     ui.audio.clear(); // a new project starts with no music: the last one's files are not carried over
     ui.mainAudio = 0;
     ui.mainChosen = false;
-    ui.start = static_cast<int>(example ? StartingPoint::FromExample : StartingPoint::Empty);
-    if (example) {
-        ui.example = *example;
-    }
+    ui.start = static_cast<int>(StartingPoint::Empty);
 }
 
 void openSaveAsSheet(SurfaceState& ui, const std::string& suggestedName) {

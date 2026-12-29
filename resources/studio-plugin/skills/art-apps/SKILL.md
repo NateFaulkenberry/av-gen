@@ -160,9 +160,9 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    paragraph and the engine agent places it as the fog's density. One volume per scene for now. It may move: a smoke
    or pyro sim exported with a frame range (`frames=(first, last)`) plays on the scene's clock, frame by frame. Apprentice
    writes VDB volumes, so this holds on Apprentice too.
-10. **Terrain from Houdini** (hills, valleys, a basin, erosion: ground that is more than the engine's noise). Build the
-    heightfield in `houdini.run` (a `heightfield` node, shaped with `heightfield_noise`, `heightfield_erode`, masks and
-    so on, centred on the origin, in metres), then `avgen_export_heightfield(node, "<asset>")`. It writes
+10. **Terrain from Houdini** (hills, valleys, a basin, terraces: ground that is more than the engine's noise). Build the
+    heightfield in `houdini.run` (a `heightfield` node, shaped with noise, distortion, terraces and masks, centred on
+    the origin, in metres; the erosion nodes do not cook here), then `avgen_export_heightfield(node, "<asset>")`. It writes
     `art/out/<asset>.height.png` (16-bit, row 0 at -Z, column 0 at -X) and returns the image path, `size`, `baseHeight`,
     `imageHeight` and a ready `patch`. You do not change the scene: in your final report, give the engine agent the
     result's `patch` verbatim and say which terrain node it is for. The engine agent applies it with `document.patch`

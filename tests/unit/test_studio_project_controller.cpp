@@ -50,7 +50,7 @@ struct Rig {
     std::int64_t clock = 1764250000;
     int grants = 0;
 
-    explicit Rig(std::vector<app::ExampleInfo> examples = {}) {
+    explicit Rig(std::vector<fs::path> examples = {}) {
         fs::remove_all(root);
         edits.attach(&engine);
         host = std::make_unique<api::LocalHost>(engine);
@@ -191,7 +191,7 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
         CHECK(s.phase == AppPhase::Home);
         CHECK_FALSE(s.closedFromElsewhere.has_value()); // the person closed it
         // Home: Continue is the project just closed.
-        const HomeModel home = rig.controller->home(ExampleFilter::All);
+        const HomeModel home = rig.controller->home();
         REQUIRE(home.continueCard.has_value());
         CHECK(home.continueCard->file == file);
     }
@@ -309,7 +309,7 @@ TEST_CASE("Open from Recent: a missing entry is a sheet, not a call", "[studio][
     REQUIRE(rig.controller->failure().has_value());
     CHECK_THAT(rig.controller->failure()->error.recovery, ContainsSubstring("Locate"));
     CHECK_FALSE(rig.controller->busy());
-    const HomeModel home = rig.controller->home(ExampleFilter::All);
+    const HomeModel home = rig.controller->home();
     REQUIRE(home.recent.size() == 1);
     CHECK(home.recent[0].missing);
     CHECK_FALSE(home.continueCard.has_value());
@@ -324,10 +324,7 @@ TEST_CASE("Open from Recent: a missing entry is a sheet, not a call", "[studio][
 TEST_CASE("Opening a project lands where it was left; an example in place asks on every save",
           "[studio][controller]") {
     const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "audio-response-lab" / "audio-response-lab.json";
-    app::ExampleInfo info;
-    info.name = "Audio Response Lab";
-    info.file = lab;
-    Rig rig({info});
+    Rig rig({lab});
     rig.recent.setLastWorkspace(lab, "render");
     REQUIRE(rig.controller->open(lab, true));
     REQUIRE(rig.settle());
@@ -449,10 +446,7 @@ TEST_CASE("Autosave writes the project's own file once it has unsaved changes, a
 TEST_CASE("Autosave never asks and never writes: an example, no project, a live show",
           "[studio][controller][autosave]") {
     const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "audio-response-lab" / "audio-response-lab.json";
-    app::ExampleInfo info;
-    info.name = "Audio Response Lab";
-    info.file = lab;
-    Rig rig({info});
+    Rig rig({lab});
     // No project open: nothing to save to.
     CHECK(rig.controller->autosave() == ProjectController::Autosave::Never);
     CHECK_FALSE(rig.controller->busy());

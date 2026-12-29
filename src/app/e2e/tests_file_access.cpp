@@ -377,9 +377,9 @@ void addFileAccessTests(std::vector<TestDef>& out) {
             .tag("regress")
             .tag("file-access")
             .step("project", needProject, 20.0)
-            .step("a file on the Desktop",
+            .step("a file in Downloads",
                   [](Driver&) {
-                      writeBytes(home() / "Desktop" / "my-sound.wav", "RIFF");
+                      writeBytes(home() / "Downloads" / "my-sound.wav", "RIFF");
                       return StepResult::done();
                   })
             .check("listings never name an app asset",
@@ -406,7 +406,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                            seen += paths.size();
                        }
                        if (seen == 0) {
-                           return std::string("nothing was listed at all, not even the Desktop's my-sound.wav");
+                           return std::string("nothing was listed at all, not even my-sound.wav in Downloads");
                        }
                        return std::nullopt;
                    })
@@ -431,13 +431,13 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                    })
             .take());
 
-    // ADR-3085/3086: the orchestrator's launch reads the Desktop by default, lists and searches with Glob and Grep, and
+    // ADR-3085/3086: the orchestrator's launch does not read the Desktop unless the person lists it, lists and searches with Glob and Grep, and
     // carries a deny rule for every closed place; the engine agent lists too; the art agent is guarded to the project.
     out.push_back(
-        T("regress.claude-desktop-readable", "regress", "The assistant may read the Desktop, and never the closed places")
+        T("regress.claude-desktop-readable", "regress", "The assistant does not read the Desktop by default, and never the closed places")
             .screen("Create > composer")
             .component("the claude launch")
-            .expect("the launch allows Read under ~/Desktop (and --add-dir it), offers Glob and Grep scoped by Read, and "
+            .expect("the launch has no Read rule or --add-dir for ~/Desktop, offers Glob and Grep scoped by Read, and "
                     "denies ~/.claude, ~/Library/Keychains, ~/.ssh, ~/.aws, ~/.config/gh, Studio's preferences; the engine "
                     "agent has Glob and Grep, the art agent a read guard")
             .tag("regress")
@@ -454,15 +454,15 @@ void addFileAccessTests(std::vector<TestDef>& out) {
             .click("Send", exactly(kThread, "Send"))
             .waitFor("claude got the message", [](Driver& d) { return fakeLog(d).find("hello desktop") != std::string::npos; },
                      "the orchestrator to receive the message", 30.0)
-            .check("the launch reads the Desktop",
+            .check("the launch does not read the Desktop",
                    [](Driver& d) -> std::optional<std::string> {
                        const Launch l = lastLaunch(d);
                        const fs::path desktop = real(home() / "Desktop");
-                       if (flag(l.argv, "--allowedTools").find(rule(desktop)) == std::string::npos) {
-                           return "--allowedTools has no " + rule(desktop) + ": " + flag(l.argv, "--allowedTools");
+                       if (flag(l.argv, "--allowedTools").find(rule(desktop)) != std::string::npos) {
+                           return "--allowedTools has " + rule(desktop) + " with no one asking for it";
                        }
-                       if (!has(flags(l.argv, "--add-dir"), desktop.string())) {
-                           return "no --add-dir " + desktop.string();
+                       if (has(flags(l.argv, "--add-dir"), desktop.string())) {
+                           return "--add-dir " + desktop.string() + " with no one asking for it";
                        }
                        return closedPlacesProblem(l);
                    })
@@ -538,8 +538,8 @@ void addFileAccessTests(std::vector<TestDef>& out) {
         T("regress.settings-readable-folders", "regress", "Settings > Claude > Readable folders: add, refuse, remove")
             .screen("Settings > Claude > Readable folders")
             .component("Add folder..., Remove")
-            .expect("Add folder... adds the picked folder; a folder inside ~/.ssh is refused and not saved; Remove takes "
-                    "the Desktop out; the next launch allows the new folder, not the Desktop, and still denies ~/.ssh")
+            .expect("the Desktop is not listed until Add folder... picks it; a folder inside ~/.ssh is refused and not "
+                    "saved; Remove takes the Desktop out; the next launch allows the new folder, not the Desktop, and still denies ~/.ssh")
             .tag("regress")
             .tag("real-input")
             .tag("file-access")
@@ -558,16 +558,27 @@ void addFileAccessTests(std::vector<TestDef>& out) {
             .frames("the page", 6)
             .step("scroll to the end", scrollSettingsToEnd, 15.0)
             .frames("settled", 4)
-            .check("the Desktop is listed by default",
+            .check("the Desktop is not listed by default",
                    [](Driver& d) -> std::optional<std::string> {
                        if (!d.present(exactly(kSettings, "Add folder..."))) {
                            return std::string("Settings > Claude has no Add folder... button");
                        }
-                       if (!d.present(in(kSettings, "Remove"))) {
-                           return std::string("no folder row with a Remove button (the Desktop default)");
+                       for (const std::string& f : savedFolders()) {
+                           if (f == "~/Desktop") {
+                               return std::string("the Desktop is listed before anyone added it");
+                           }
                        }
                        return std::nullopt;
                    })
+            .step("the picker's answer: the Desktop, by hand",
+                  [](Driver& d) {
+                      d.answerNextDialog((home() / "Desktop").string());
+                      return StepResult::done();
+                  })
+            .click("Add folder... (adds the Desktop)", exactly(kSettings, "Add folder..."))
+            .step("the Desktop is saved",
+                  [](Driver& d) { return waitForSaved(d, [](const auto& v) { return has(v, "~/Desktop"); }, "~/Desktop"); },
+                  15.0)
             .step("the picker's answer: Moodboards",
                   [](Driver& d) {
                       d.answerNextDialog((home() / "Moodboards").string());
@@ -593,7 +604,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
-            .click("Remove the Desktop", exactly(kSettings, "Remove", 0))
+            .click("Remove the Desktop", exactly(kSettings, "Remove", 1))
             .step("the Desktop is gone from the settings",
                   [](Driver& d) {
                       return waitForSaved(d, [](const auto& v) { return !has(v, "~/Desktop") && has(v, "~/Moodboards"); },
@@ -640,23 +651,12 @@ void addFileAccessTests(std::vector<TestDef>& out) {
             .frames("the page", 6)
             .step("scroll to the end", scrollSettingsToEnd, 15.0)
             .frames("settled", 4)
-            .step("the picker's answer: the Desktop",
-                  [](Driver& d) {
-                      d.answerNextDialog((home() / "Desktop").string());
-                      return StepResult::done();
-                  })
-            .click("Add folder... (the Desktop)", exactly(kSettings, "Add folder..."))
-            .step("the Desktop is back",
-                  [](Driver& d) { return waitForSaved(d, [](const auto& v) { return has(v, "~/Desktop"); }, "~/Desktop back"); },
-                  15.0)
             .click("Remove Moodboards", exactly(kSettings, "Remove", 1))
-            .step("only the defaults",
+            .step("only the default",
                   [](Driver& d) {
                       return waitForSaved(d,
-                                          [](const auto& v) {
-                                              return v == std::vector<std::string>{"~/Documents/AV Gen", "~/Desktop"};
-                                          },
-                                          "[~/Documents/AV Gen, ~/Desktop]");
+                                          [](const auto& v) { return v == std::vector<std::string>{"~/Documents/AV Gen"}; },
+                                          "[~/Documents/AV Gen]");
                   },
                   15.0)
             .step("close Settings", closeSettings)
