@@ -156,14 +156,15 @@ void findArms(PerformanceReport& report, const MadeTake& made, std::span<const A
 [[nodiscard]] Result<void> findHead(PerformanceReport& report, const std::filesystem::path& glb, const MadeTake& made, const std::string& head, const std::string& chest);
 
 // Points out a hand that goes a real way while head, chest and hips stand still (ADR-3387): nothing is broken, and it looks like a machine. A note and
-// never a finding, since a robot or a body that holds its breath may be meant. `hands`: each with its joint.
+// never a finding, since a robot or a body that holds its breath may be meant. `hands`: each with its joint. `meant`:
+// from which second to which the performance itself asks for that; a hand that sets off then is left alone.
 struct TrunkJoints {
     std::string hips;
     std::string chest;
     std::string head;
 };
 [[nodiscard]] Result<void> findStillBody(PerformanceReport& report, const std::filesystem::path& glb, const MadeTake& made, std::span<const BodyPart> hands,
-                                         const TrunkJoints& trunk);
+                                         const TrunkJoints& trunk, std::span<const std::pair<double, double>> meant = {});
 
 // The largest distance, in millimetres, between a joint of `clip` in `a` and the same joint of it in `b`, over every frame.
 // Joints are matched by name; one only one file has is an error, and so is a face whose shapes or weights differ.

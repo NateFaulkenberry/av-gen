@@ -9,6 +9,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 import edits
+import takepart
 from rig import SIDES, curves, new_action, rot, write_curve
 
 # (out, forward, up): a start inside the body in arm lengths from a landmark, the way out to the skin, then fingers and palm there
@@ -611,6 +612,7 @@ def poses(char, spec, name, P=None):
         was[(what, s)] = (t, value)
         write_(t, value)
     char.asked, char.told, old_body = [], {}, None
+    char.moves, holds = [], {}  # what each hand is told to do, for the body's part in it; and what it does now
     for p in spec.get("poses", []):
         t = p["at"]
         for k in keep:
@@ -631,8 +633,14 @@ def poses(char, spec, name, P=None):
             char.pose(leaves(t, p, before), **{k: part(old_body[k], new[k]) for k in new})
         char.pose(t, lead=p.get("lead", 0.0), **new)
         old_body = new
+        char.moves.append((p, []))
         for s, _ in SIDES:
             if s in p.get("hands", {}):
+                if ("hand", s) in was:
+                    d, o = 0.0 if "meet" in p["hands"][s] else char.HAND_LAG, "R" if s == "L" else "L"
+                    d0 = was[("hand", s)][1][1]
+                    char.moves[-1][1].append({"side": s, "from": leaves(t, p, was[("hand", s)][0]) + d0, "to": t + d, "bore": takepart.bears(holds.get(s), getattr(char, "meets", {})),
+                                              "stays": 0.0 if o in p["hands"] and p["hands"][o] != holds.get(o) else takepart.bears(holds.get(o), getattr(char, "meets", {})), "looks": keep["look"] != "ahead"})
                 h = hand(s, p["hands"][s], t)
                 late = 0.0 if "meet" in p["hands"][s] else char.HAND_LAG  # two hands that meet are both there on the second
                 # one that lies on a thing is still there when it sets off, though the body may have gone on since
@@ -642,6 +650,7 @@ def poses(char, spec, name, P=None):
                     for f in range(int(math.floor(t * char.fps + 1e-3)) + 1, int(math.ceil(m["to"] * char.fps - 1e-3))):
                         char.hand(s, f / char.fps, **hand(s, p["hands"][s], f / char.fps))
                 char.asked.append((t + late, s, p["hands"][s].get("on") in SPOTS or p["hands"][s].get("at") == "head"))
+                holds[s] = p["hands"][s]
             c = p.get("curl")
             c = c.get(s) if isinstance(c, dict) else c
             if c is not None:
@@ -688,6 +697,10 @@ def build(char, spec, name, clips=None):
         gone = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))])
     char.goes = P
     posed = poses(char, spec, name + ".poses", P)
+    char.leads = {}
+    part = takepart.tracks(char, spec, char.moves, P is not None or legs_from_clips(spec)) if char.way > 1 else None
+    if part:
+        takepart.fingers(char, char.moves)
     char.layer(posed, 0, "REPLACE")
     if walk:
         char.layer(walk, 0, "REPLACE")
@@ -745,6 +758,8 @@ def build(char, spec, name, clips=None):
         a = edits.shortest(char, a, label + ".short", c["at"], speed, ease, under)
         under.append((a, char.f(c["at"]), char.f(until), speed))
         char.layer(a, c["at"], "REPLACE", speed, influence=ease, end=until, hold=c.get("hold", False))
+    if part:
+        char.layer(layer_action(char, "whole", sec, part), 0, "COMBINE")
     laughs = [l for l in spec.get("layers", []) if "laugh" in l]
     if laughs:
         char.layer(laugh(char, sec, laughs, spec.get("style", {}).get("laugh")), 0, "COMBINE")

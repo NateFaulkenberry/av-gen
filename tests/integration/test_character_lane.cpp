@@ -687,3 +687,51 @@ TEST_CASE("Real headless Blender: a hand does not dart to another thing, and sta
     CHECK(step.most("RightLeg", 0.5, 1.9) > 0.03f);
     CHECK(most < 0.003f);
 }
+
+TEST_CASE("Real headless Blender: the body has a part in what a hand does unless the pose speaks for it", "[.blender][ai][art][character][adr3387]") {
+    const char* blender = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcp = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (blender == nullptr || mcp == nullptr) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    Stage stage(blender, mcp);
+    // It stands, and the right hand goes from beside it to `place` between 0.9 s and 1.6 s.
+    const auto reach = [&](const json& place, const json& more, const json& style = json::object()) {
+        json p{{"seconds", 3.0}, {"why", "It wants what is there."}, {"style", style},
+               {"poses", {{{"at", 0}, {"hands", {{"L", {{"on", "side"}}}, {"R", {{"on", "side"}}}}}}, {{"at", 1.6}, {"takes", 0.7}, {"hands", {{"R", {{"at", "shoulder"}, {"anchor", "root"}, {"place", place}, {"fingers", place}, {"palm", {-1, 0, 0}}}}}}}}}};
+        p["poses"][1].update(more);
+        return stage.build(p);
+    };
+    const json far{0.25, 0.7, 0.35};
+    const char* const body[] = {"Hips", "Chest", "Head"};
+    const auto notes = [](const Stage::Take& t) { return t.check.dump().find("nothing else did") != std::string::npos; };
+
+    const Stage::Take joins = reach(far, json::object());
+    CHECK(joins.most("Head", 0.4, 2.9) > 0.02f);
+    CHECK(joins.most("Head", 0.4, 2.9) < 0.12f); // seen, not theatrical
+    CHECK(joins.most("Hips", 0.4, 2.9) > 0.004f);
+    CHECK(joins.most("Hips", 0.4, 0.95) > 0.001f); // the weight goes before the hand does
+    CHECK(joins.most("RightHand", 0.4, 0.87) < 0.03f);
+    CHECK_FALSE(notes(joins));
+    INFO(joins.check.at("findings").dump());
+    CHECK(joins.check.at("findings").empty());
+
+    for (const Stage::Take& still : {reach(far, {{"body", 0}}), reach(far, json::object(), {{"body", 0}})}) {
+        for (const char* joint : body) {
+            INFO(joint);
+            CHECK(still.most(joint, 0.4, 2.9) < 0.002f);
+        }
+        CHECK_FALSE(notes(still)); // it was asked for
+        CHECK(glm::length(still.at("RightHand", 2.5) - joins.at("RightHand", 2.5)) < 0.03f); // the hand gets there with it and without
+    }
+    // What a pose says is what it is, a part that hardly changes too.
+    const Stage::Take said = reach(far, {{"spine", {0, 0, 0}}, {"head", {0, 0, 0}}});
+    for (const char* joint : body) {
+        INFO(joint);
+        CHECK(said.most(joint, 0.4, 2.9) < 0.002f);
+    }
+    CHECK(notes(said));
+    // The hands hang about 0.9 of an arm under the shoulder: a little way from there asks for next to nothing.
+    const Stage::Take small = reach({0.3, 0.2, -0.87}, json::object());
+    CHECK(small.most("Head", 0.4, 2.9) < 0.006f);
+}

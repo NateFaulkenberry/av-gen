@@ -58,6 +58,8 @@ TEST_CASE("every bad field is refused with its place", "[ai][performance][adr328
     bad("seconds", [](json& p) { p["seconds"] = "4"; });
     bad("poses", [](json& p) { p["poses"] = json::array(); for (int i = 0; i < 200; ++i) p["poses"].push_back({{"at", i * 0.01}}); });
     bad("poses[0].at", [](json& p) { p["poses"][0]["at"] = 0.5; });
+    bad("poses[1].body", [](json& p) { p["poses"][1]["body"] = 2; });
+    bad("style.body", [](json& p) { p["style"]["body"] = false; });
     bad("poses[1].at", [](json& p) { p["poses"][1]["at"] = 0.0; });
     bad("poses[1].at", [](json& p) { p["poses"][1]["at"] = 9; });
     bad("poses[1].hips", [](json& p) { p["poses"][1]["hips"] = {0, 0}; });
@@ -83,6 +85,18 @@ TEST_CASE("every bad field is refused with its place", "[ai][performance][adr328
     bad("layers[0]", [](json& p) { p["layers"][0]["laugh"] = {0, 1}; });
     bad("layers[0].breath", [](json& p) { p["layers"][0]["breath"] = {2, 1}; });
     bad("loose[0].bones", [](json& p) { p["loose"][0]["bones"] = {"tail1", "head"}; });
+}
+
+TEST_CASE("how much of a part the body has in what the hands do is said for a pose or for all of it", "[ai][performance][adr3387]") {
+    json p = good();
+    p["style"]["body"] = 0;
+    p["poses"][1]["body"] = 0.5;
+    const auto r = ai::checkPerformance(p, kRules);
+    INFO(fmt::format("{}", fmt::join(r.problems, "\n")));
+    REQUIRE(r.problems.empty());
+    CHECK(r.value.at("style").at("body") == 0.0);
+    CHECK(r.value.at("poses").at(1).at("body") == 0.5);
+    CHECK_FALSE(r.value.at("poses").at(0).contains("body")); // it has its part unless somebody says otherwise
 }
 
 TEST_CASE("a clip from a film takes its clean-up, and one that repeats says what it ends on", "[ai][performance][adr3297]") {

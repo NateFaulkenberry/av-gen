@@ -1010,6 +1010,17 @@ class Character:
             out[a:b + 1] += much * (arc - v[a:b + 1])
         return sh + np.einsum("fij,fj->fi", C @ np.linalg.inv(rest), out)
 
+    leads = {}  # {side: [(first second, last, how much)]}: the moves the body has a part in (`takepart`): the elbow leads them and the hand hangs back
+
+    def _led(self, s, at, moves):
+        """{move: how much its elbow is ahead of the hand and the hand behind its wrist}."""
+        out = {i: v[2] for i, v in self.flown[s].items()}
+        for a, b, much in self.leads.get(s, ()):
+            for i in moves:
+                if abs(at[i + 1] - b * self.fps) <= 1:
+                    out[i] = max(out.get(i, 0.0), much)
+        return out
+
     flown = {}  # {side: {the moves that `_over` gave their way: their first and last frame, and how much of it is new}}
 
     def _over(self, s, wr):
@@ -1121,6 +1132,7 @@ class Character:
             wr = self._over(s, wr)
             self._shrug(s, sh, wr)
             wr = self._round(s, C, sh, wr)
+        led = self._led(s, at, moves)
         # a hand that passes too near its own shoulder whips the arm round: pass in front instead
         k2 = np.exp(-0.5 * (np.arange(-9, 10) / 2.0) ** 2)
         least = np.full(len(wr), 0.5)  # of the arm; a hand put on its own body is let nearer
@@ -1229,7 +1241,7 @@ class Character:
                 to = other if bad(other) + 0.05 < bad(to) else to
             phi[b:] += phi[a] + to - phi[b]
         # where an elbow is on the way through a big move: low, and outside
-        for i, f, y in self._between(at, phi[at], moves, {i: 1 + 0.35 * v[2] for i, v in self.flown[s].items()}) if moves else ():
+        for i, f, y in self._between(at, phi[at], moves, {i: 1 + 0.35 * v for i, v in led.items()}) if moves else ():
             much = min(max((abs(math.degrees(phi[at[i + 1]] - phi[at[i]])) - 45) / 45, 0.0), 1.0)
             for g, v, u in zip(f, y[:, 0], np.linspace(0, 1, len(f))):
                 e = Vector(C[g] @ np.linalg.inv(rest_c) @ np.array((0.7 * k1, 0.1, -0.9)))
@@ -1257,18 +1269,18 @@ class Character:
             H[i, :3, 3] = w_
         ways = np.concatenate([np.array(rolls)[:, None], np.array(bends)], 1)
         going = np.gradient(wr2 - sh, axis=0) * self.fps / self.arm_len if n > 1 else np.zeros_like(wr2)  # arm lengths a second
-        for i, f, y in self._between(at, ways[at], moves, {i: 1 - 0.25 * v[2] for i, v in self.flown[s].items()}) if moves else ():
+        for i, f, y in self._between(at, ways[at], moves, {i: 1 - 0.25 * v for i, v in led.items()}) if moves else ():
             ways[f] = y
             for g, row in zip(f[1:-1], y[1:-1]):  # the wrist goes from pose to pose with the arm it is on
                 R = Matrix(Fo[g, :3, :3]) @ self.rest["forearm." + s].to_3x3().inverted()
                 q = Quaternion(o0, -k1 * (row[0] - turned0)) @ Quaternion(Vector(row[1:]))
                 turn = R @ q.to_matrix()
-                if i in self.flown[s]:  # and between two things it hangs behind the wrist a little, more the faster it goes
+                if i in led:  # and between two things it hangs behind the wrist a little, more the faster it goes
                     way = (turn @ self.rest["hand." + s].to_3x3().col[1]).normalized()
                     v = Vector(going[g])
                     v -= way * v.dot(way)
                     u = (g - at[i]) / (at[i + 1] - at[i])
-                    back = min(math.radians(9) * v.length, math.radians(20)) * min(1.0, 6 * u * (1 - u)) * self.flown[s][i][2]
+                    back = min(math.radians(9) * v.length, math.radians(20)) * min(1.0, 6 * u * (1 - u)) * led[i]
                     if v.length > 1e-6:
                         turn = Quaternion(way.cross(-v).normalized(), back).to_matrix() @ turn
                 H[g, :3, :3] = np.array(turn @ self.rest["hand." + s].to_3x3())

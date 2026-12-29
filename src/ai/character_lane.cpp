@@ -758,6 +758,21 @@ struct Measured {
     json contacts = json::array(); // each meeting this take is in: who, joints, points
 };
 
+// From when to when a performance asks for a body that has no part in what its hands do (`"body": 0`, ADR-3387).
+std::vector<std::pair<double, double>> stillOnPurpose(const json& spec) {
+    std::vector<std::pair<double, double>> out;
+    const double all = spec.value("style", json::object()).value("body", 1.0);
+    double before = 0.0;
+    for (const json& p : spec.value("poses", json::array())) {
+        const double at = p.at("at").get<double>();
+        if (p.value("body", all) <= 0.0) {
+            out.emplace_back(before, at);
+        }
+        before = at;
+    }
+    return out;
+}
+
 // The take alone, and against the others of its stage.
 Measured measureTake(const Project& project, const Take& take, const std::string& who, const std::string& name) {
     Measured out;
@@ -801,7 +816,7 @@ Measured measureTake(const Project& project, const Take& take, const std::string
                 hands.push_back({called, {hand}});
             }
         }
-        if (const auto held = findStillBody(out.report, take.glb, take.made, hands, trunk); !held) {
+        if (const auto held = findStillBody(out.report, take.glb, take.made, hands, trunk, stillOnPurpose(take.spec)); !held) {
             out.report.notes.push_back(fmt::format("whether the body has a part in what the hands do cannot be measured: {}", held.error().message));
         }
     }
@@ -930,7 +945,11 @@ Published published(const Project& project, const std::string& who) {
 // Which way a performance is made (ADR-3387). The tool gets better, and a published take was looked at and approved as it was: built again, it is made the
 // way it was then. A take says in its record which way it was made; one that does not is of the first.
 constexpr int kWay = 2;
-int wayOf(const Project& project, const std::string& who, const std::string& name) {
+int wayOf(const Project& project, const std::string& who, const std::string& name, const json& performance) {
+    const auto says = [](const json& part) { return part.contains("body"); }; // a word of the new way asks for the new way
+    if (says(performance.value("style", json::object())) || std::ranges::any_of(performance.value("poses", json::array()), says)) {
+        return kWay;
+    }
     const Published p = published(project, who);
     const auto it = p.takes.find(name);
     if (it == p.takes.end()) {
@@ -1032,7 +1051,7 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
             motions[c] = c.starts_with("own:") ? json{{"own", true}, {"clip", c.substr(4)}} : motionJob(project, c, credit);
         }
         credits.push_back(std::move(credit));
-        ways.push_back(wayOf(project, who.name, name));
+        ways.push_back(wayOf(project, who.name, name, checked[i].value));
         folders.push_back(std::make_unique<RunFolder>(project, fs::path("performances") / who.name / name));
         json one{{"character", who.name}, {"model", who.model.string()}, {"roles", who.roles}, {"skin", who.skin}, {"performance", checked[i].value},
                  {"motions", motions}, {"name", name}, {"folder", folders.back()->path().string()}, {"way", ways[i]}};
@@ -1071,8 +1090,8 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
         json one{{"character", who.name}, {"name", name}, {"take", number}, {"folder", "art/" + (fs::path("performances") / who.name / name / take).generic_string()},
                  {"check", reportJson(m.report)}};
         if (ways[takes.size()] < kWay) {
-            one["madeAsBefore"] = "the published take was made before the tool changed how hands move: this one is built as that was, so it keeps its look. Under another name it "
-                                  "is built the new way";
+            one["madeAsBefore"] = "the published take was made before the tool changed how hands move: this one is built as that was, so it keeps its look. Under another name, or "
+                                  "with \"body\": 1 in its `style`, it is built the new way";
         }
         if (const json about = got.value("cast", json::object()).value(who.name, json::object()); about.is_object()) {
             for (const char* k : {"seconds", "lowered", "travels"}) {

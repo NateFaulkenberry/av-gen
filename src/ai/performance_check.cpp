@@ -1534,7 +1534,8 @@ Result<void> findHead(PerformanceReport& report, const fs::path& glb, const Made
     return {};
 }
 
-Result<void> findStillBody(PerformanceReport& report, const fs::path& glb, const MadeTake& made, std::span<const BodyPart> hands, const TrunkJoints& trunk) {
+Result<void> findStillBody(PerformanceReport& report, const fs::path& glb, const MadeTake& made, std::span<const BodyPart> hands, const TrunkJoints& trunk,
+                           std::span<const std::pair<double, double>> meant) {
     auto loaded = load(glb);
     if (!loaded) {
         return std::unexpected(loaded.error());
@@ -1594,16 +1595,19 @@ Result<void> findStillBody(PerformanceReport& report, const fs::path& glb, const
             for (; goes(f); ++f) {
                 far = std::max(far, glm::length(place(f, *h) - place(from, *h)));
             }
-            if (far > std::max(most, kFarHand * made.unit) && still(from, f - 1)) {
+            const double begins = static_cast<double>(from) / made.fps;
+            const bool asked = std::ranges::any_of(meant, [&](const auto& span) { return begins >= span.first && begins <= span.second; });
+            if (far > std::max(most, kFarHand * made.unit) && !asked && still(from, f - 1)) {
                 most = far;
                 who = hand.name;
-                when = static_cast<double>(from) / made.fps;
+                when = begins;
             }
         }
     }
     if (most > 0.0f) {
         report.notes.push_back(fmt::format("{} moved {:.2f} m from {:.2f} s on and nothing else did: an arm that goes alone looks like a machine's. Let the weight, the chest "
-                                           "or the head have a part in it, unless the stillness is meant",
+                                           "or the head have a part in it: a pose that says nothing about them lets them join by themselves. If the stillness is meant, say so with "
+                                           "\"body\": 0",
                                            who, most, when));
     }
     return {};

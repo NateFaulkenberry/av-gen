@@ -487,7 +487,7 @@ TEST_CASE("the job is data: nothing in it can become code", "[ai][character][adr
     const std::string script = ai::characterScript("take", {{"folder", "/f"}, {"name", sly}, {"end", "')\n'''"}});
     CHECK(script.find("os.system") == std::string::npos);
     CHECK(script.find("/f") == std::string::npos);
-    CHECK(ai::characterModules().size() == 6);
+    CHECK(ai::characterModules().size() == 7);
     // The one quoted text is letters, digits, + / and =.
     const auto a = script.find("b64decode('") + 11;
     const auto b = script.find('\'', a);
@@ -684,5 +684,11 @@ TEST_CASE("a published performance is built again the way it was made, and a new
     CHECK(again.result.contains("madeAsBefore"));
     CHECK(readJson(d.project / "art/performances/body/wait/take-003/performance.json").value("way", 0) == 1);
     OK(d.call("performance.build", {{"character", "body"}, {"name", "wait_anew"}, {"performance", Desk::performance()}}));
-    CHECK(ways == std::vector<int>{2, 2, 1, 2});
+    json moved = Desk::performance(); // who asks for the body's part in it asks for the new way
+    moved["style"]["body"] = 1;
+    OK(d.call("performance.build", {{"character", "body"}, {"name", "wait"}, {"performance", moved}}));
+    moved["style"].erase("body");
+    moved["poses"][0]["body"] = 0;
+    OK(d.call("performance.build", {{"character", "body"}, {"name", "wait"}, {"performance", moved}}));
+    CHECK(ways == std::vector<int>{2, 2, 1, 2, 2, 2});
 }

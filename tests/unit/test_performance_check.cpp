@@ -716,7 +716,7 @@ TEST_CASE("a hand that goes somewhere while the rest of the body stands dead is 
         float glance = 0.0f; // of the head
         float aside = 0.0f;  // the hips, metres
     };
-    const auto check = [&](const std::string& name, const std::function<Body(double)>& at, float unit = 1.0f) {
+    const auto check = [&](const std::string& name, const std::function<Body(double)>& at, float unit = 1.0f, const std::vector<std::pair<double, double>>& meant = {}) {
         const auto pose = [&](double t) {
             std::vector<scene::Transform> p(joints.size());
             for (std::size_t j = 0; j < joints.size(); ++j) {
@@ -739,7 +739,7 @@ TEST_CASE("a hand that goes somewhere while the rest of the body stands dead is 
         made.unit = unit;
         ai::PerformanceReport report;
         const std::vector<ai::BodyPart> hands{{"the left hand", {"hand.l"}}, {"the right hand", {"hand.r"}}};
-        const auto done = ai::findStillBody(report, glb, made, hands, {"hips", "chest", "head"});
+        const auto done = ai::findStillBody(report, glb, made, hands, {"hips", "chest", "head"}, meant);
         const auto unknown = ai::findStillBody(report, glb, made, hands, {"hips", "trunk", "head"});
         std::filesystem::remove(glb);
         CHECK(done.has_value());
@@ -765,4 +765,6 @@ TEST_CASE("a hand that goes somewhere while the rest of the body stands dead is 
     CHECK(check("small", [](double t) { return Body{.right = 14.0f * eased(t, 1.0, 1.6)}; }).empty()); // 15 cm asks nothing of a body ...
     CHECK(check("small_body", [](double t) { return Body{.right = 14.0f * eased(t, 1.0, 1.6)}; }, 0.3f).size() == 1); // ... unless it is a little one
     CHECK(check("nothing", [](double) { return Body{}; }).empty());
+    CHECK(check("meant", [&](double t) { return Body{.right = swing(t)}; }, 1.0f, {{0.5, 1.6}}).empty()); // the performance says that it stands still there
+    CHECK(check("meant_later", [&](double t) { return Body{.right = swing(t)}; }, 1.0f, {{1.9, 2.5}}).size() == 1);
 }
