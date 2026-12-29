@@ -35,6 +35,7 @@
 #include "ui/studio/performer_controls.hpp"
 #include "ui/studio/set_list_view.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/workspace/takes_list.hpp"
 
 #include <imgui.h>
 
@@ -59,6 +60,10 @@ struct RecordFacts {
 struct PerformHost {
     std::function<RecordFacts()> recordFacts;
     std::function<void()> toggleRecord;
+    // The Takes button's list. Play and Render... run once Perform is left and its question answered.
+    TakesHost takes;
+    std::function<std::string()> playRefusal;       // why no take can be played now, asked before Perform is left
+    std::function<void(const std::string&)> say;    // why a take did not play, once Perform is gone
     // ControlPlane::stopCurrentTask(keepChanges); false when nothing stopped.
     std::function<bool(bool keepChanges)> stopTask;
     // The frame's numbers, from what the editor already measures.
