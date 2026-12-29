@@ -5,6 +5,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <utility>
@@ -16,6 +17,17 @@ namespace fs = std::filesystem;
 std::string smallCopyName(std::string_view path) { return "pic-" + sha256Hex(path).substr(0, 32) + ".jpg"; }
 std::string markedCopyName(std::string_view clip, double seconds) {
     return fmt::format("mark-{}-{}.jpg", sha256Hex(clip).substr(0, 32), static_cast<long long>(std::llround(seconds * 1000.0)));
+}
+
+std::optional<std::int64_t> markedCopyTime(const fs::path& file) {
+    const std::string name = file.stem().string(); // mark-<32 hex>-<milliseconds>
+    constexpr std::size_t kAt = 5 + 32 + 1;
+    if (!name.starts_with("mark-") || name.size() <= kAt || name[kAt - 1] != '-' || file.extension() != ".jpg") {
+        return std::nullopt;
+    }
+    std::int64_t ms = 0;
+    const auto [end, ec] = std::from_chars(name.data() + kAt, name.data() + name.size(), ms);
+    return ec == std::errc{} && end == name.data() + name.size() ? std::optional(ms) : std::nullopt;
 }
 
 std::vector<std::string> smallCopiesOf(const fs::path& project, const fs::path& file) {

@@ -64,8 +64,8 @@ struct NotesHost {
     std::function<bool(const std::string& node)> nodeExists; // null: every node exists
     std::function<void(const std::string& node)> openInInspect; // select it, reveal it, show Inspect (D1's openNote)
     std::function<void(double seconds)> seekTo;                // move the transport
-    // ADR-2730: show the clip `job` with its playhead on `frame` (a listed clip note's go-to).
-    std::function<void(const std::string& job, std::uint64_t frame)> seekClip;
+    // ADR-2730: show the clip a note was made on, with its playhead on the note's frame (a listed clip note's go-to).
+    std::function<void(const Note& note)> seekClip;
     std::function<double()> playhead;                          // the transport's position, seconds
     std::function<std::string()> selectedNode;                 // the one selected node, "" for none
     // Ask the viewport's id target which node is under (u, v), 0..1 of the picture. The answer comes back through
@@ -107,7 +107,7 @@ public:
     // Opens the time note field at the playhead (the viewer's transport row, and the Results menu).
     void beginTimeNote();
     // Small numbered marks on a result card's thumbnail (the picture's rectangle on screen).
-    void drawMarks(ImDrawList* list, const CanvasRect& picture, const std::string& job);
+    void drawMarks(ImDrawList* list, const CanvasRect& picture, const ResultCard& card);
     // ---- the result viewer (ADR-2360 amendment; ADR-2650) --------------------------------------------------------------
     // Wire `viewer.overlay` to this. The notes pinned to a pane's result are drawn in image coordinates over it, so they
     // follow zoom, pan, wipe and side by side; a click on the picture pins, a drag boxes (when the pane says the left

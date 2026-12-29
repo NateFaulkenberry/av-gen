@@ -733,7 +733,7 @@ void NotesController::drawRow(const Note& n, float width) {
         // A time note made on a clip goes to that clip, on its frame; one made on the timeline moves the transport.
         if (ImGui::SmallButton("Go to time")) {
             if (n.outputFrame && !n.outputJob.empty() && host.seekClip) {
-                host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+                host.seekClip(n);
             } else if (host.seekTo) {
                 host.seekTo(*n.time);
             }
@@ -742,7 +742,7 @@ void NotesController::drawRow(const Note& n, float width) {
         ImGui::SameLine();
     } else if (n.outputFrame) {
         if (ImGui::Button("Go to frame") && host.seekClip) {
-            host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+            host.seekClip(n);
             selected_ = n.id;
         }
         ImGui::SameLine();
@@ -814,7 +814,7 @@ void NotesController::drawRow(const Note& n, float width) {
             host.frameScene(*n.world, n.node);
         }
         if (n.outputFrame && host.seekClip) { // a clip note: the click puts the playhead on its frame (ADR-2730)
-            host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+            host.seekClip(n);
         }
     }
     ImGui::PopID();
@@ -883,13 +883,13 @@ void NotesController::drawList(float height) {
 
 // ---- results ---------------------------------------------------------------------------------------------------------
 
-void NotesController::drawMarks(ImDrawList* list, const CanvasRect& picture, const std::string& job) {
+void NotesController::drawMarks(ImDrawList* list, const CanvasRect& picture, const ResultCard& card) {
     if (model == nullptr || list == nullptr) {
         return;
     }
     std::vector<const Note*> mine;
     for (const Note* n : shown()) {
-        if (onResult(*n, job) && !isDrawing(*n)) {
+        if (noteOnCard(*n, card) && !isDrawing(*n)) {
             mine.push_back(n);
         }
     }
@@ -961,7 +961,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     // A clip's notes show while the playhead is on the frame they were made on (ADR-2730).
     std::vector<const Note*> mine;
     for (const Note* n : shown()) {
-        if (onResult(*n, card.job) && !isDrawing(*n) &&
+        if (noteOnCard(*n, card) && !isDrawing(*n) &&
             (!pane.clip || !n->outputFrame || static_cast<std::uint64_t>(*n->outputFrame) == pane.clipFrame)) {
             mine.push_back(n);
         }
@@ -1254,7 +1254,7 @@ void NotesController::drawDrawings(ImDrawList& dl, const ViewerPane& pane) {
     }
     std::vector<StrokeData> strokes;
     for (const Note* n : shown()) {
-        if (isDrawing(*n) && onResult(*n, pane.card->job) &&
+        if (isDrawing(*n) && noteOnCard(*n, *pane.card) &&
             (!pane.clip || !n->outputFrame || static_cast<std::uint64_t>(*n->outputFrame) == pane.clipFrame)) {
             strokes.push_back(strokeOf(*n));
         }
@@ -1379,7 +1379,7 @@ void NotesController::drawDrawingRow(const Note& n, float width) {
     ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y + 2.0f));
     if (n.outputFrame) {
         if (ImGui::SmallButton("Go to frame") && host.seekClip) {
-            host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+            host.seekClip(n);
             selected_ = n.id;
         }
         ImGui::SameLine();
@@ -1423,7 +1423,7 @@ void NotesController::drawDrawingRow(const Note& n, float width) {
     if (ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
         selected_ = n.id;
         if (n.outputFrame && host.seekClip) {
-            host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+            host.seekClip(n);
         }
     }
     ImGui::PopID();

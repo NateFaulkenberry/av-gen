@@ -429,21 +429,48 @@ TEST_CASE("a result whose standing is not known is neither current nor older", "
 
 // ADR-3385: what the clean-up left of an older result.
 TEST_CASE("a removed result shows the small copy that was kept, and says so; without one it is missing", "[create][results][cleanup]") {
+    const std::string kMark = "/p/.avgen/studio/kept/mark-" + std::string(32, 'a') + "-";
     json kept = file("/p/renders/a.png", false, 0);
     kept["smallCopies"] = {"/p/.avgen/studio/kept/pic-1.jpg"};
     json clip = file("/p/renders/b.mp4", false);
-    clip["smallCopies"] = {"/p/.avgen/studio/kept/mark-2-600.jpg", "/p/.avgen/studio/kept/mark-2-900.jpg"};
+    clip["smallCopies"] = {kMark + "600.jpg", kMark + "900.jpg"};
     const auto cards = parseOutputs(json{{"outputs", {output("a", "capture", "2026-12-06T10:00:00Z", {kept}),
                                                       output("b", "sequence", "2026-12-06T10:00:00Z", {clip}),
                                                       output("c", "capture", "2026-12-06T10:00:00Z", {file("/p/renders/c.png", false, 0)})}}});
-    REQUIRE(cards.size() == 3);
+    REQUIRE(cards.size() == 4);
     CHECK(cards[0].present);
     CHECK(cards[0].small);
     CHECK(cards[0].image == "/p/.avgen/studio/kept/pic-1.jpg");
     CHECK(cards[1].present);
     CHECK(cards[1].kind == ResultKind::Still); // the marked moment, not a clip that cannot play
-    CHECK(cards[1].image == "/p/.avgen/studio/kept/mark-2-600.jpg");
+    CHECK(cards[1].image == kMark + "600.jpg");
     CHECK(cards[1].video.empty());
-    CHECK_FALSE(cards[2].present);
-    CHECK_FALSE(cards[2].small);
+    CHECK(cards[1].job == "b");
+    CHECK(cards[2].present); // the second marked moment has a card of its own
+    CHECK(cards[2].small);
+    CHECK(cards[2].image == kMark + "900.jpg");
+    CHECK(cards[2].job != "b");
+    CHECK(cards[1].title != cards[2].title);
+    CHECK_FALSE(cards[3].present);
+    CHECK_FALSE(cards[3].small);
+
+    // Each shows the notes made at its moment, and a click on a note finds its picture.
+    Note early, late;
+    early.source = late.source = "result";
+    early.outputJob = late.outputJob = "b";
+    early.outputClipTime = 0.6;
+    late.outputClipTime = 0.9;
+    CHECK(noteOnCard(early, cards[1]));
+    CHECK_FALSE(noteOnCard(late, cards[1]));
+    CHECK(noteOnCard(late, cards[2]));
+    CHECK_FALSE(noteOnCard(early, cards[2]));
+    CHECK_FALSE(noteOnCard(late, cards[0]));
+    const std::vector<ResultGroup> groups{ResultGroup{"Other results", {}, 0, cards}};
+    CHECK(cardForNote(early, groups) == "b");
+    CHECK(cardForNote(late, groups) == cards[2].job);
+    Note fresh = early; // one made on the kept picture itself
+    fresh.outputJob = cards[2].job;
+    fresh.outputClipTime.reset();
+    CHECK(noteOnCard(fresh, cards[2]));
+    CHECK_FALSE(noteOnCard(fresh, cards[1]));
 }

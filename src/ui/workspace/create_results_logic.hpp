@@ -10,6 +10,8 @@
 //
 // ImGui-free: tests/unit/test_create_results_logic.cpp.
 
+#include "app/workspace_journal.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <chrono>
@@ -25,6 +27,8 @@
 namespace avgen::ui::workspace {
 
 class IterationLog;
+struct ResultGroup;
+using Note = app::JournalNote;
 
 enum class ResultKind : std::uint8_t { Still, Clip };
 
@@ -51,6 +55,10 @@ struct ResultCard {
     bool currentKnown = true; // false: `output.list` could not say (the scene was edited during a running show)
     bool present = true;   // its file is still on disk
     bool small = false;    // ADR-3385: `image` is the small copy the clean-up kept; the original is gone
+    // ... of one marked moment of a clip, in milliseconds. A clip with more than one has a card for each: the first keeps
+    // the job's id, the others carry it in `clipJob`.
+    std::optional<std::int64_t> keptAt;
+    std::string clipJob;
     std::size_t frames = 0;
     std::string iteration; // the iteration it belongs to ("" for Other results)
     int n = 0;
@@ -79,6 +87,11 @@ struct ResultAttachment {
 // The cards in an `output.list` result (`{"outputs": [...]}`), in its order (newest first). Tolerant: an entry with
 // no job or no files is skipped.
 [[nodiscard]] std::vector<ResultCard> parseOutputs(const nlohmann::json& result);
+
+// Whether a note belongs on a card's picture: one made on this result, and on a kept moment of a clip only those made at it.
+[[nodiscard]] bool noteOnCard(const Note& note, const ResultCard& card);
+// The card that shows the picture a result note was made on: the note's own job, or the kept picture of its moment.
+[[nodiscard]] std::string cardForNote(const Note& note, const std::vector<ResultGroup>& groups);
 
 // ADR-2420: who a result says made it, from `provenance.actor.role`: "Orchestrator" (avgen, assistant), "Engine agent",
 // "Art agent"; "" for the person or a role this build does not name (the job feed's source says more).

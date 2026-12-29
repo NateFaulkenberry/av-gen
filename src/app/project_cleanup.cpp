@@ -537,11 +537,21 @@ Plan planCleanup(const Facts& facts, Level level) {
         }
     }
     std::set<std::string> marked;
-    std::map<std::string, std::vector<double>> markedClips;
+    std::map<std::string, std::vector<double>> markedClips; // every marked moment
     for (const Mark& m : facts.marks) {
         for (const std::string& p : names.find(m.file, "").files) {
             if (isFilm(p)) {
-                markedClips[p].push_back(m.clipTime.value_or(0.0));
+                const auto o = origins.find(p);
+                const double fps = o != origins.end() && o->second.made != nullptr ? o->second.made->fps : 0.0;
+                if (m.open) {
+                    marked.insert(p);
+                } else if (m.clipTime) {
+                    markedClips[p].push_back(*m.clipTime);
+                } else if (m.frame && fps > 0.0) {
+                    markedClips[p].push_back(static_cast<double>(*m.frame) / fps);
+                } else {
+                    marked.insert(p); // no picture can stand for it: the clip itself stays
+                }
                 continue;
             }
             marked.insert(p);
@@ -673,20 +683,54 @@ Plan planCleanup(const Facts& facts, Level level) {
     // ---- the pictures and clips kept from earlier rounds
     std::map<std::string, std::string> clips;
     std::map<std::string, std::string> small;
-    const auto clipsOf = [&](const std::function<bool(int)>& wanted, std::size_t most, const std::string& why) {
+    const auto clipsMadeIn = [&](const std::function<bool(int)>& wanted) {
         std::vector<const Made*> found;
         for (const auto& [p, o] : origins) {
             if (o.made != nullptr && !o.person && o.made->kind == MadeKind::Clip && wanted(o.made->round)) {
                 found.push_back(o.made);
             }
         }
-        // The longest says the most; of two as long, the newest.
-        std::sort(found.begin(), found.end(), [](const Made* a, const Made* b) {
-            const auto key = [](const Made* m) { return std::tuple(std::llround(m->seconds), m->at, m->path); };
+        return found;
+    };
+    // The most complete first. Clips within a tenth of the longest are full-length: of those a final goes before a check at
+    // the live picture's quality, then the larger picture, then the newest. The short checks follow, the longest first.
+    const auto sortClips = [](std::vector<const Made*>& found) {
+        double longest = 0.0;
+        for (const Made* m : found) {
+            longest = std::max(longest, m->seconds);
+        }
+        std::sort(found.begin(), found.end(), [longest](const Made* a, const Made* b) {
+            const auto key = [longest](const Made* m) {
+                const bool full = m->seconds >= 0.9 * longest;
+                return std::tuple(full, full && m->final, full ? m->pixels : 0, full ? 0 : std::llround(m->seconds), m->at, m->path);
+            };
             return key(a) > key(b);
         });
+    };
+    const auto clipsOf = [&](int round, std::size_t most, const std::string& why) {
+        std::vector<const Made*> found = clipsMadeIn([&](int r) { return r == round; });
+        sortClips(found);
         for (std::size_t i = 0; i < std::min(most, found.size()); ++i) {
             clips.emplace(found[i]->path, why);
+        }
+    };
+    // The best clip of each round before `end`, the best of those first; then the others, when there are too few rounds.
+    const auto olderClips = [&](int end, std::size_t most, const std::string& why) {
+        std::map<int, std::vector<const Made*>> byRound;
+        for (const Made* m : clipsMadeIn([&](int r) { return r > 0 && r < end; })) {
+            byRound[m->round].push_back(m);
+        }
+        std::vector<const Made*> best, rest;
+        for (auto& [n, list] : byRound) {
+            sortClips(list);
+            best.push_back(list.front());
+            rest.insert(rest.end(), list.begin() + 1, list.end());
+        }
+        sortClips(best);
+        sortClips(rest);
+        best.insert(best.end(), rest.begin(), rest.end());
+        for (std::size_t i = 0; i < std::min(most, best.size()); ++i) {
+            clips.emplace(best[i]->path, why);
         }
     };
     // A picture that is still there, or whose small copy is: the next clean-up must choose the same ones again.
@@ -730,7 +774,7 @@ Plan planCleanup(const Facts& facts, Level level) {
         fullFrom = ns.size() >= 3 ? ns[ns.size() - 3] : ns.front();
         for (const int n : ns) {
             if (n < fullFrom) {
-                clipsOf([n](int r) { return r == n; }, 2, fmt::format("a clip of round {}", n));
+                clipsOf(n, 2, fmt::format("a clip of round {}", n));
             }
             if (n < current) {
                 picturesOf(n); // of a round kept in full too: a lower level may have left only its small copies
@@ -738,11 +782,11 @@ Plan planCleanup(const Facts& facts, Level level) {
         }
     } else {
         if (previous > 0) {
-            clipsOf([&](int r) { return r == previous; }, 1, "the clip of the previous round");
+            clipsOf(previous, 1, "the clip of the previous round");
             picturesOf(previous);
         }
         if (level == Level::Balanced) {
-            clipsOf([&](int r) { return r > 0 && r < previous; }, 2, "a clip of an older round");
+            olderClips(previous, 2, "a clip of an older round");
             int older = 0;
             for (const Round& r : facts.rounds) {
                 if (r.n < previous) {
@@ -782,6 +826,9 @@ Plan planCleanup(const Facts& facts, Level level) {
     const auto judge = [&](const File& f) {
         const std::string& p = f.path;
         if (under(p, std::string(kSmallCopies) + "/pic-")) {
+            if (marked.contains(p) || approved.contains(p)) {
+                return keep(f, marked.contains(p) ? "marked by the person" : "approved"); // on the small copy itself
+            }
             const bool wanted = std::any_of(small.begin(), small.end(), [&](const auto& s) { return smallCopyName(s.first) == baseOf(p); });
             return wanted ? keep(f, "a small copy of an older picture") : put(f, Action::Go, "a small copy from an older round");
         }
@@ -813,6 +860,9 @@ Plan planCleanup(const Facts& facts, Level level) {
             return keep(f, "named by the project");
         }
         if (under(p, "assets/")) {
+            if (markedClips.contains(p)) {
+                return keep(f, "marked by the person");
+            }
             if (asset == imports.end() || !asset->second->byStudio || asset->second->sha256.empty()) {
                 return keep(f, "no record that Studio brought it in");
             }

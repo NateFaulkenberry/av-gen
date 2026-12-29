@@ -428,3 +428,72 @@ TEST_CASE("file names are found in documents, scripts and addresses", "[cleanup]
     CHECK(globMatch("part_*.npz", "part_12.npz"));
     CHECK_FALSE(globMatch("part_*.npz", "parts.npz"));
 }
+
+TEST_CASE("every marked moment of a clip is saved, however it was noted", "[cleanup]") {
+    World w;
+    w.made("renders/checks/walk.mp4", 1, MadeKind::Clip, 1000, true, 3.0).made("renders/checks/better.mp4", 1, MadeKind::Clip, 1000, true, 9.0);
+    w.made("renders/checks/better2.mp4", 1, MadeKind::Clip, 1000, true, 9.0);
+    w.f.made[0].fps = 30.0;
+    const auto mark = [&](std::optional<std::int64_t> frame, std::optional<double> at, bool open = false) {
+        w.f.marks.push_back({"renders/checks/walk.mp4", frame, at, open});
+    };
+    mark(18, 0.6);
+    mark(45, std::nullopt); // only its frame
+    mark(66, 2.2);
+    for (const Level l : kLevels) {
+        const Plan p = w.plan(l);
+        CHECK(p.find("renders/checks/walk.mp4")->action == Action::Go);
+        CHECK(p.find("renders/checks/walk.mp4")->clipFrames == std::vector<double>{0.6, 1.5, 2.2});
+    }
+    SECTION("the clip stays when a moment cannot be told") { mark(std::nullopt, std::nullopt); }
+    SECTION("the clip stays when its speed is not known") { w.f.made[0].fps = 0.0; }
+    SECTION("the clip stays while a note on it is not sent") { mark(30, 1.0, true); }
+    if (w.f.marks.size() == 4 || w.f.made[0].fps == 0.0) {
+        CHECK(w.of("renders/checks/walk.mp4", Level::Least) == Action::Keep);
+    }
+}
+
+TEST_CASE("a small copy the person marks stays when its round is long over", "[cleanup]") {
+    World w;
+    const std::string kept = std::string(kSmallCopies) + "/";
+    w.file(kept + smallCopyName("renders/checks/a.png"), 1).file(kept + smallCopyName("renders/checks/b.png"), 1);
+    w.f.marks.push_back({kept + smallCopyName("renders/checks/a.png"), std::nullopt, std::nullopt});
+    CHECK(w.of(kept + smallCopyName("renders/checks/a.png"), Level::Least) == Action::Keep);
+    CHECK(w.of(kept + smallCopyName("renders/checks/b.png"), Level::Least) == Action::Go);
+}
+
+TEST_CASE("the clip kept of a round is its last full-length final, not a later check", "[cleanup]") {
+    World w;
+    int made = 0;
+    const auto clip = [&](const std::string& name, int round, double seconds, bool final, std::uint64_t pixels) {
+        w.made("renders/checks/" + name + ".mp4", round, MadeKind::Clip, 1000, true, seconds);
+        Made& m = w.f.made.back();
+        m.at = std::to_string((round * 1'000'000) + made++); // in the order they are written here
+        m.final = final;
+        m.pixels = pixels;
+    };
+    constexpr std::uint64_t kHd = 1920 * 1080, kSmall = 1280 * 720;
+    clip("journey_v1", 4, 90.0, true, kHd);
+    clip("journey_v2", 4, 91.0, true, kHd); // the one
+    clip("journey_small", 4, 91.0, true, kSmall);
+    clip("journey_check", 4, 91.5, false, kHd);
+    clip("portal", 4, 14.0, true, kHd);
+    clip("garden", 4, 3.0, true, kHd);
+    for (const Level l : {Level::Least, Level::Balanced}) {
+        for (const char* n : {"journey_v1", "journey_small", "journey_check", "portal", "garden"}) {
+            CHECK(w.of("renders/checks/" + std::string(n) + ".mp4", l) == Action::Go);
+        }
+        CHECK(w.of("renders/checks/journey_v2.mp4", l) == Action::Keep);
+    }
+    SECTION("of the older rounds, the best of each comes before a second one of a round") {
+        clip("cut_a", 3, 60.0, true, kHd);
+        clip("cut_b", 3, 58.0, true, kHd); // later, and as good as full-length
+        clip("test", 2, 20.0, false, kHd);
+        clip("tiny", 1, 2.0, false, kHd);
+        CHECK(w.of("renders/checks/cut_b.mp4") == Action::Keep);
+        CHECK(w.of("renders/checks/test.mp4") == Action::Keep);
+        CHECK(w.of("renders/checks/cut_a.mp4") == Action::Go);
+        CHECK(w.of("renders/checks/tiny.mp4") == Action::Go);
+        CHECK(w.of("renders/checks/cut_b.mp4", Level::Least) == Action::Go);
+    }
+}

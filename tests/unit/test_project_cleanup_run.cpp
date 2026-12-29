@@ -5,7 +5,9 @@
 
 #include "assets/asset_catalog.hpp"
 #include "assets/image.hpp"
+#include "assets/small_copies.hpp"
 #include "assets/studio_files.hpp"
+#include "assets/video_writer.hpp"
 #include "core/hash.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -412,6 +414,43 @@ TEST_CASE("a small copy is a JPEG no larger than 1280 pixels, in the picture's o
     CHECK(std::abs(at(1100, 100, 0) - 20) < 8);
     CHECK(std::abs(at(1100, 100, 2) - 220) < 8);
     CHECK_FALSE(writeSmallCopy(p.dir / "cave.json", p.dir / "b.jpg"));
+}
+
+TEST_CASE("a real clip that goes leaves a picture of each marked moment, from its own frame", "[cleanup][needs-lock]") {
+    const Project p;
+    constexpr std::uint32_t w = 320, h = 180;
+    fs::create_directories(p.dir / "renders/checks");
+    assets::VideoSettings s;
+    s.width = w;
+    s.height = h;
+    s.fps = 30.0;
+    auto writer = assets::openVideoWriter(p.dir / "renders/checks/walk.mp4", s);
+    REQUIRE(writer);
+    for (int i = 0; i < 90; ++i) { // three seconds, brighter every frame
+        REQUIRE((*writer)->writeFrame(std::vector<std::uint8_t>(std::size_t{w} * h * 4, static_cast<std::uint8_t>(20 + 2 * i))));
+    }
+    REQUIRE((*writer)->finish());
+    p.date(p.dir / "renders/checks/walk.mp4", 1);
+    p.record("renders/checks/walk.mp4.avgen-render.json", "sequence", {"renders/checks/walk.mp4"}, 1);
+    const std::vector<int> frames{18, 45, 80};
+    for (const int f : frames) {
+        p.journal({{"v", 1}, {"type", "note"}, {"id", "s/n" + std::to_string(f)}, {"author", "person"}, {"kind", "pin"}, {"text", "here"}, {"status", "sent"}, {"at", Project::day(1)},
+                   {"iteration", "s/task-1"},
+                   {"anchor", {{"source", "result"}, {"x", 0.1}, {"y", 0.1}, {"output", {{"job", "j"}, {"file", (p.dir / "renders/checks/walk.mp4").string()}, {"frame", f}, {"clipTime", f / 30.0}, {"sha256", ""}, {"current", true}}}}}});
+    }
+    RunHooks hooks;
+    hooks.smallCopy = writeSmallCopy;
+    hooks.clipFrame = writeClipFrame;
+    CHECK(p.run(p.plan(Level::Least), hooks).smallCopies == 3);
+    CHECK_FALSE(p.has("renders/checks/walk.mp4"));
+    const auto kept = assets::smallCopiesOf(p.dir, p.dir / "renders/checks/walk.mp4");
+    REQUIRE(kept.size() == 3);
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto picture = assets::loadImage(kept[i], true);
+        REQUIRE(picture);
+        INFO(kept[i]);
+        CHECK(std::abs(static_cast<int>(picture->data[(std::size_t{h} / 2 * w + w / 2) * 4]) - (20 + 2 * frames[i])) <= 6);
+    }
 }
 
 namespace {

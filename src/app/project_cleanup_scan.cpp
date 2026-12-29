@@ -151,7 +151,7 @@ Result<Facts> scanProject(const fs::path& project, const std::vector<std::string
             continue;
         }
         if (!n.outputFile.empty()) {
-            facts.marks.push_back({n.outputFile, n.outputFrame, n.outputClipTime});
+            facts.marks.push_back({n.outputFile, n.outputFrame, n.outputClipTime, n.status == "open"});
         }
         if (!n.marked.empty()) {
             facts.marks.push_back({n.marked, std::nullopt, std::nullopt});
@@ -216,7 +216,16 @@ Result<Facts> scanProject(const fs::path& project, const std::vector<std::string
                 m.kind = e == ".mp4" || e == ".mov" ? MadeKind::Clip : str(j, "kind") == "capture" ? MadeKind::Still : MadeKind::Frame;
                 m.byStudio = (agent && !at(request, "deliverFrames").is_boolean()) || reviewJobs.contains(str(j, "id"));
                 m.at = str(j, "finished").empty() ? str(j, "created") : str(j, "finished");
-                m.seconds = num(request, "end") - num(request, "start");
+                if (m.kind == MadeKind::Clip) {
+                    // The frames that were drawn: a render that was stopped is shorter than what was asked for.
+                    m.fps = num(request, "fps");
+                    const json& frames = at(j, "frameHashes");
+                    m.seconds = frames.is_array() && !frames.empty() && m.fps > 0.0 ? static_cast<double>(frames.size()) / m.fps
+                                                                                  : num(request, "end") - num(request, "start");
+                    m.pixels = static_cast<std::uint64_t>(std::max(0.0, num(request, "width")) * std::max(0.0, num(request, "height")));
+                    const std::string tier = str(at(provenance, "render"), "tier").empty() ? str(request, "tier") : str(at(provenance, "render"), "tier");
+                    m.final = tier != "realtime" && tier != "preview" && str(request, "view") != "draft";
+                }
                 m.record = p;
                 facts.made.push_back(std::move(m));
             }

@@ -30,8 +30,13 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
   - Balanced: also a few small pictures of the round before that, two clips from all older rounds, the round before's data and
     what its scripts name (not pictures), and unused materials.
   - More: the last three rounds' pictures and clips as made, and a few small pictures and two clips of each older round.
+- **The clip kept of a round** is the most complete one. Clips within a tenth of the round's longest count as full-length; of
+  those a final goes before a check at the live picture's quality, then the larger picture, then the newest. Shorter ones
+  follow by length. A clip's length is the frames it holds, not the range asked for. Of older rounds, each round's best is
+  weighed before a second one of any round.
 - **Small copies** are JPEGs of at most 1280 pixels in `.avgen/studio/kept`. The results panel and `output.list`
-  (`smallCopies`) show them in place of the original. A marked clip leaves a picture of each marked moment.
+  (`smallCopies`) show them in place of the original. A marked clip leaves a picture of each marked moment, each
+  with a card and its own notes. The clip itself stays when a moment cannot be told or a note on it is not sent yet.
 - **Prepared textures** (ADR-3124) move from `<project>/.avgen/gpu-textures` to one folder in the person's caches, shared by
   content, at most 10 GB, the least recently used going first. The old folder goes when no other copy of AV Gen runs, since an
   older one may read it.
@@ -39,6 +44,9 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
   it as a clip. At Studio's default bit rate, on three real shots, a clip kept 87 to 93% of the fine detail and of the shimmer
   between frames, so flicker smaller than a pixel is judged on a few PNG frames. A person's renders are not limited, and
   frames the person asked for (`deliverFrames`) are rendered and left alone by the clean-up.
+
+- **It starts by itself** through `CleanupHost`, which needs no window: Studio's frame and the test
+  `test_project_cleanup_auto.cpp` drive the same code.
 
 ## Consequences
 

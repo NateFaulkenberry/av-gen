@@ -48,7 +48,10 @@ struct Made {
     MadeKind kind = MadeKind::Still;
     bool byStudio = false; // Studio or one of its agents; false: a person, or a program outside Studio
     std::string at;
-    double seconds = 0.0;  // a clip's length
+    double seconds = 0.0;  // a clip's length, as it was rendered
+    double fps = 0.0;      // ... its frames a second; 0: not known
+    std::uint64_t pixels = 0; // ... in one of its frames
+    bool final = false;    // ... rendered for keeps: not a draft, nor at the live picture's quality
     std::string record;    // the record beside it (…avgen-render.json), empty when the journal holds it
 };
 
@@ -71,6 +74,7 @@ struct Mark {
     std::string file;
     std::optional<std::int64_t> frame;
     std::optional<double> clipTime;
+    bool open = false; // not sent yet: the clip itself is still needed
 };
 
 // A text whose file names count: a document, or (with an empty path) the open project's state.

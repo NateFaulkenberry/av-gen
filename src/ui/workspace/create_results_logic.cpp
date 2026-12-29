@@ -4,11 +4,13 @@
 
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
+#include "ui/workspace/notes_model.hpp"
 
 #include <fmt/format.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -55,6 +57,7 @@ std::string actorAuthor(std::string_view role) {
 namespace {
 // The picture kept in place of a result whose own file the clean-up removed: shown as a still, whatever it was.
 void showSmallCopy(ResultCard& c, std::string file) {
+    c.keptAt = assets::markedCopyTime(file);
     c.kind = ResultKind::Still;
     c.image = std::move(file);
     c.imageHash.clear();
@@ -63,7 +66,49 @@ void showSmallCopy(ResultCard& c, std::string file) {
     c.present = true;
     c.small = true;
 }
+
+// A card for each marked moment of a removed clip after the first, which `c` shows.
+void addKeptMoments(std::vector<ResultCard>& out, ResultCard c, const std::vector<std::string>& files) {
+    if (!c.keptAt) {
+        out.push_back(std::move(c));
+        return;
+    }
+    const std::string job = c.job, title = c.title;
+    for (const std::string& file : files) {
+        const std::optional<std::int64_t> at = assets::markedCopyTime(file);
+        if (!at) {
+            continue;
+        }
+        ResultCard one = c;
+        showSmallCopy(one, file);
+        one.title = fmt::format("{}, {:.2f} s", title, static_cast<double>(*at) / 1000.0);
+        if (at != c.keptAt) {
+            one.clipJob = job;
+            one.job = fmt::format("{}@{}", job, *at);
+        }
+        out.push_back(std::move(one));
+    }
+}
 } // namespace
+
+bool noteOnCard(const Note& n, const ResultCard& c) {
+    if (onResult(n, c.job) && (!c.keptAt || !n.outputClipTime)) {
+        return true; // made on this very picture
+    }
+    return c.keptAt && n.outputClipTime && onResult(n, c.clipJob.empty() ? c.job : c.clipJob) &&
+           std::llround(*n.outputClipTime * 1000.0) == *c.keptAt;
+}
+
+std::string cardForNote(const Note& n, const std::vector<ResultGroup>& groups) {
+    for (const ResultGroup& g : groups) {
+        for (const ResultCard& c : g.cards) {
+            if (c.keptAt && noteOnCard(n, c)) {
+                return c.job;
+            }
+        }
+    }
+    return n.outputJob;
+}
 
 std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::filesystem::path& projectFolder,
                                           const std::function<bool(const std::filesystem::path&)>& exists) {
@@ -88,19 +133,20 @@ std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::fi
                 (film ? c.video : c.image) = abs.string();
                 c.imageHash = film ? std::string() : p.sha256;
                 c.present = exists ? exists(abs) : true;
+                std::vector<std::string> kept;
                 if (!c.present) {
                     // ADR-3385: an older preview may be kept small. One that is gone altogether has no card, as a render
                     // that is gone has none.
-                    const std::vector<std::string> small = assets::smallCopiesOf(projectFolder, abs);
-                    if (small.empty()) {
+                    kept = assets::smallCopiesOf(projectFolder, abs);
+                    if (kept.empty()) {
                         continue;
                     }
-                    showSmallCopy(c, small.front());
+                    showSmallCopy(c, kept.front());
                 }
                 c.current = true;
                 c.iteration = it.id;
                 c.n = it.n;
-                out.push_back(std::move(c));
+                addKeptMoments(out, std::move(c), kept);
             }
         }
     }
@@ -332,14 +378,19 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
             c.image = str(*first, "path");
             c.imageHash = str(*first, "sha256");
         }
-        if (!anyPresent) {
-            for (const nlohmann::json& f : *files) {
-                if (const auto s = f.is_object() ? f.find("smallCopies") : f.end();
-                    f.is_object() && s != f.end() && s->is_array() && !s->empty() && s->front().is_string()) {
-                    showSmallCopy(c, s->front().get<std::string>());
-                    break;
+        std::vector<std::string> kept;
+        for (std::size_t i = 0; !anyPresent && kept.empty() && i < files->size(); ++i) {
+            const nlohmann::json& f = (*files)[i];
+            if (const auto s = f.is_object() ? f.find("smallCopies") : f.end(); f.is_object() && s != f.end() && s->is_array()) {
+                for (const nlohmann::json& one : *s) {
+                    if (one.is_string()) {
+                        kept.push_back(one.get<std::string>());
+                    }
                 }
             }
+        }
+        if (!kept.empty()) {
+            showSmallCopy(c, kept.front());
         }
         // A render of one picture (a one-frame range written as PNG) is a still, not a clip of one frame: nothing to play.
         // Two or more PNGs stay a sequence, and a video stays a clip. It keeps its folder's name: every one would be
@@ -361,7 +412,7 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
         if (c.title.empty()) {
             c.title = c.job;
         }
-        out.push_back(std::move(c));
+        addKeptMoments(out, std::move(c), kept);
     }
     return out;
 }
