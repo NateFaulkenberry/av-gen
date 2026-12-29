@@ -2112,56 +2112,122 @@ TEST_CASE("each renderer isolation toggle removes the thing it names",
                       << " particle systems");
     REQUIRE(baseline.draws > 0);
 
+    // Two pictures of one moment, so that nothing but the toggle can make them differ: two frames taken one after the
+    // other differ for reasons of their own, and a section comparing them can pass with its subject in neither.
+    // No time passes between these (a particle system steps each time it is drawn, by the frame's delta).
+    FrameTime now{};
+    const auto settle = [&](int frames) {
+        renderer.setPassToggles(all);
+        for (int i = 0; i < frames; ++i) {
+            now = engine.tick(clock);
+            engine.setViewport(kW, kH);
+            engine.update(now);
+            REQUIRE(renderer.renderToImage(engine.scene(), now, kW, kH).has_value());
+        }
+        now.deltaTime = 0.0;
+    };
+    const auto still = [&](const rendering::SceneRenderer::PassToggles& toggles) {
+        renderer.setPassToggles(toggles);
+        // Not resetTemporalHistory(), as renderWith uses: that empties the particle pools too, which is why this test's
+        // particle section had one particle, born that frame, when it looked.
+        renderer.resetScreenHistory();
+        auto image = renderer.renderToImage(engine.scene(), now, kW, kH);
+        REQUIRE(image.has_value());
+        return std::move(*image);
+    };
+    const auto changedPixels = [](const gpu::Image8& a, const gpu::Image8& b) {
+        std::size_t changed = 0;
+        for (std::size_t i = 0; i + 3 < a.rgba.size(); i += 4) {
+            int most = 0;
+            for (std::size_t c = 0; c < 3; ++c) {
+                most = std::max(most, std::abs(int(a.rgba[i + c]) - int(b.rgba[i + c])));
+            }
+            changed += most > 8 ? 1u : 0u;
+        }
+        return changed;
+    };
+
     SECTION("transparency") {
         // Looking at the transparent orb specifically. The scene's default view does not contain
         // it, and a toggle tested against a frame the thing is not in passes for nothing.
         aimCompositionCamera(engine.params(), glm::vec3(3.0f, 1.6f, 1.0f),
                              glm::vec3(3.0f, 1.2f, -5.0f));
-        const Frame withOrb = renderWith(all);
+        settle(2);
         auto off = all;
         off.transparency = false;
-        const Frame f = renderWith(off);
-        INFO(f.draws << " draws with transparency off against " << withOrb.draws << " with it");
-        CHECK(f.hash != withOrb.hash);
-        CHECK(f.draws < withOrb.draws);   // the transparent orb is gone from the frame
+        const gpu::Image8 withOrb = still(all);
+        const std::uint32_t drawsWith = renderer.stats().drawCalls;
+        const gpu::Image8 again = still(all);
+        const gpu::Image8 without = still(off);
+        CHECK(renderer.stats().drawCalls < drawsWith); // the transparent orb is gone from the frame
+        CHECK(changedPixels(withOrb, again) == 0);     // ...or a difference proves nothing
+        INFO(changedPixels(withOrb, without) << " pixels changed");
+        CHECK(changedPixels(withOrb, without) > 40);
     }
 
     SECTION("particles") {
-        // Looking at the emitter, and late enough for it to have thrown something: at one second a
-        // system spawning 80 a second at 6 cm across contributes almost nothing to a wide shot, and
-        // a toggle tested against that passes for nothing.
-        aimCompositionCamera(engine.params(), glm::vec3(-3.0f, 1.2f, -3.0f),
-                             glm::vec3(-3.0f, 1.0f, -6.0f));
-        const Frame emitting = renderWith(all, 180);   // long enough for the system to have filled
+        // Looking at where the emitter actually is (a system's own position is added to its node's).
+        REQUIRE_FALSE(engine.scene().particles.empty());
+        const glm::vec3 emitter = engine.scene().particles.front().position;
+        aimCompositionCamera(engine.params(), emitter + glm::vec3(0.0f, 0.0f, 3.0f), emitter);
+        // Particles step when a frame is rendered, not when the engine updates, so the pool is filled by rendering.
+        settle(120);
         auto off = all;
         off.particles = false;
-        const Frame f = renderWith(off);
-        CHECK(emitting.particleSystems > 0);   // ...or the toggle had nothing to remove
-        CHECK(f.particleSystems == 0);
-        CHECK(f.hash != emitting.hash);
+        const gpu::Image8 emitting = still(all);
+        CHECK(renderer.stats().particles.systems > 0); // ...or the toggle had nothing to remove
+        // ...and there has to be something of it in the picture: count the living particles the camera can see.
+        const auto pool = renderer.particles().readPoolBytes(0);
+        REQUIRE(pool.has_value());
+        const glm::mat4 viewProjection = renderer.diagnosticFrame().viewProjection;
+        int inPicture = 0;
+        for (std::size_t o = 0; o + 48 <= pool->particles.size(); o += 48) { // shaders/particle_record.wgsl
+            float record[12];
+            std::memcpy(record, pool->particles.data() + o, sizeof(record));
+            const glm::vec4 clip = viewProjection * glm::vec4(record[0], record[1], record[2], 1.0f);
+            const bool alive = record[7] > 0.0f;
+            inPicture += alive && clip.w > 0.0f && std::abs(clip.x) < clip.w && std::abs(clip.y) < clip.w ? 1 : 0;
+        }
+        INFO(inPicture << " living particles inside the picture");
+        REQUIRE(inPicture >= 20);
+        const gpu::Image8 again = still(all);
+        const gpu::Image8 removed = still(off);
+        CHECK(renderer.stats().particles.systems == 0);
+        CHECK(changedPixels(emitting, again) == 0);
+        INFO(changedPixels(emitting, removed) << " pixels changed");
+        CHECK(changedPixels(emitting, removed) > 40);
     }
 
     SECTION("animation") {
         // The alien draws from its rest vertices, which is a different silhouette from any pose the
         // clip reaches. Compared at a second where the clip has actually moved: at t=0 a pose and a
         // bind pose can legitimately agree.
-        const Frame posed = renderWith(all, 150);
+        aimCompositionCamera(engine.params(), glm::vec3(0.0f, 1.2f, -2.0f),
+                             glm::vec3(0.0f, 0.8f, -5.0f));
+        settle(90);
         auto off = all;
         off.animation = false;
-        const Frame bind = renderWith(off);
-        CHECK(bind.hash != posed.hash);
+        const gpu::Image8 posed = still(all);
+        const gpu::Image8 again = still(all);
+        const gpu::Image8 bind = still(off);
+        CHECK(changedPixels(posed, again) == 0);
+        INFO(changedPixels(posed, bind) << " pixels changed");
+        CHECK(changedPixels(posed, bind) > 40);
     }
 
     SECTION("culling") {
         // Aim away from everything, so the cull has work to do, and then take it away.
         aimCompositionCamera(engine.params(), glm::vec3(0.0f, 2.0f, 12.0f),
                              glm::vec3(0.0f, 2.0f, 60.0f));
-        const Frame culled = renderWith(all);
+        settle(2);
         auto off = all;
         off.culling = false;
-        const Frame uncut = renderWith(off);
-        INFO(culled.draws << " draws with culling, " << uncut.draws << " without");
-        CHECK(uncut.draws > culled.draws);   // the objects behind the camera are submitted again
+        const gpu::Image8 culled = still(all);
+        const std::uint32_t culledDraws = renderer.stats().drawCalls;
+        const gpu::Image8 uncut = still(off);
+        INFO(culledDraws << " draws with culling, " << renderer.stats().drawCalls << " without");
+        CHECK(renderer.stats().drawCalls > culledDraws); // the objects behind the camera are submitted again
+        CHECK(changedPixels(culled, uncut) == 0);        // ...and they were behind it: the picture is the same
     }
 
     SECTION("the view freeze holds the projection while the camera moves") {
