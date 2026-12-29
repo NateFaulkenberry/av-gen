@@ -3595,8 +3595,16 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             create_->clipSink = [this]() -> std::unique_ptr<ui::kit::TextureSink> {
                 return clipTextures_ != nullptr ? clipTextures_->acquire() : nullptr;
             };
+            // ADR-2360: the viewer's mode is the person's.
+            create_->viewer().state().mode =
+                ui::workspace::modeFromName(settings_.reviewViewMode).value_or(ui::workspace::ViewMode::Single);
         }
         create_->update(); // every frame, whichever workspace shows: the journal, the agents slice, the project reset
+        // ADR-2360: the viewer's mode is the person's, kept between sessions.
+        if (const char* mode = ui::workspace::modeName(create_->viewer().state().mode); settings_.reviewViewMode != mode) {
+            settings_.reviewViewMode = mode;
+            saveSettings();
+        }
         host.drawWorkspace = [this](ui::shell::WorkspaceId id, ImGuiID dockspace, bool rebuild) {
             if (id == ui::shell::WorkspaceId::Create) {
                 create_->draw(dockspace, rebuild);

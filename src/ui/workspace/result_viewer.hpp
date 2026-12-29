@@ -107,7 +107,9 @@ public:
     [[nodiscard]] const std::string& shownJob() const { return shownJob_; }
     // A project switch: forget the pair, the view and the clips.
     void reset() {
+        const ViewMode mode = state_.mode; // the person's, not the project's
         state_ = {};
+        state_.mode = mode;
         panes_.clear();
         players_.clear();
         pendingSeek_.clear();

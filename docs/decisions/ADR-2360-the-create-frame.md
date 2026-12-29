@@ -136,7 +136,10 @@ within one field; ImGui cannot select across several. **Copy chat** remains for 
   One zoom and pan is shared by both images (wheel zooms at the cursor, drag pans, double-click or Fit resets, 1:1 shows
   source pixels up to the 1920 x 1080 the viewer's cache keeps). A and B are picked from the two combos, by clicking a
   card (A) or Shift-clicking it (B), or from the card's menu. Default: the newest iteration's first review moment
-  against the previous iteration's same moment; a person's picks stay until another iteration arrives (ADR-2650: not
+  against the previous iteration's same moment (amended 2026-12-29, the owner's request: the mode is the person's alone.
+  It starts Single; a default, a late counterpart and `showMoment` choose A and B and leave the mode, which is kept
+  between sessions (`general.reviewViewMode`); only choosing B takes Single to Wipe. A mode by itself is not a
+  comparison that holds new results back: a chosen result, a moved divider or Flip left on B is); a person's picks stay until another iteration arrives (ADR-2650: not
   while they are compared, noted, zoomed or played). Stills only: a
   clip stays a card and opens in the system player. Not built: the pixel readout and the difference heat map.
 - **Older version.** A result whose manifest says `current: false` reads "older version" on its card and in the viewer
