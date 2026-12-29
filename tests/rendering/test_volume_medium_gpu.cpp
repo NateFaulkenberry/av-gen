@@ -440,6 +440,41 @@ TEST_CASE("a volume glows with no light in the scene, and its glow follows a tem
     CHECK(ctx->errorCount() == 0);
 }
 
+TEST_CASE("smoke behind a lamp does not shade the light in front of it", "[volume][gpu][adr3384]") {
+    // A lamp in the middle of a box of thin smoke. What the left half gets from it cannot depend on what stands to the
+    // right of the lamp.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    const auto sceneWith = [](float behind) {
+        scene::Scene s = emptyScene();
+        scene::PunctualLight lamp;
+        lamp.type = scene::PunctualLight::Type::Point;
+        lamp.intensity = 200.0f;
+        lamp.volumetricStrength = 1.0f;
+        s.addLight(lamp);
+        addGrid(s, "smoke", [behind](glm::vec3 c) { return c.x > 0.3f ? behind : 0.1f; });
+        Placed p;
+        p.size = glm::vec3(14.0f);
+        p.shadow = 1.0f;
+        p.grid = "smokeDensity";
+        place(s, p, "smoke");
+        return s;
+    };
+    for (const rendering::QualityTier tier : {rendering::QualityTier::High, rendering::QualityTier::Offline}) {
+        INFO("tier " << static_cast<int>(tier));
+        renderer.setQualitySettings(rendering::QualitySettings::forTier(tier));
+        const auto left = [](const gpu::ImageF& i) { return luma(meanOf(i, 34, 40, 44, 56)); };
+        const float open = left(shot(renderer, sceneWith(0.1f)));
+        const float backed = left(shot(renderer, sceneWith(6.0f)));
+        INFO("thin smoke all through " << open << ", thick smoke behind the lamp " << backed);
+        CHECK(open > 0.005f);
+        CHECK(std::abs(backed - open) < open * 0.01f);
+    }
+    CHECK(ctx->errorCount() == 0);
+}
+
 TEST_CASE("a volume shades itself: its far side darkens, and more with the shadow on", "[volume][gpu][adr3176]") {
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});

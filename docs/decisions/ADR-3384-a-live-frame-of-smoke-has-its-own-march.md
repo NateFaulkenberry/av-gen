@@ -29,8 +29,11 @@ shadow, so this frame got nothing from it. Taking one thing out of the shader at
   draws; a tornado, a vortex or the environment's self-shadow turned on goes to the general one in the same frame.
 - **A lamp that adds nothing is skipped before its shadow march**, in the shader itself, so on every tier. The skipped
   term is exactly zero. A lamp past its range or outside its cone is the usual one.
+- **A placed volume's shadow march stays inside its own box and stops at the lamp**, on every tier, so live and offline
+  agree. It was spread through the cylinder round the box, which is mostly empty, and it went on past the lamp: smoke
+  behind a lamp darkened the light in front of it. The environment's own self-shadow (ADR-570) is as it was.
 
-## Measured
+## Measured, before the shadow march was shortened
 
 `volume.march` in that scene (one shaded volume, one fog, twelve lamps), two runs each unless marked:
 
@@ -40,7 +43,7 @@ shadow, so this frame got nothing from it. Taking one thing out of the shader at
 | High, 640x360 | 63.4 | 22.9 (1 run) |
 | Realtime, 960x540 | 47.5 (1 run) | 15.7 (1 run) |
 
-The lamp skip alone, in the general pipeline, took the 640x360 frame to 36.5 ms (1 run), and an offline frame of the
+The lamp skip alone, in the general pipeline, took the 640x360 pass to 36.5 ms (1 run), and an offline frame of the
 same scene at 160x90 from 108 to 86 ms. 1920x1080 was not measured: the frame was too long to run safely.
 
 - **Offline is byte for byte the same.** 30 frames, before and after: the scene above at three times and with the camera
@@ -51,9 +54,19 @@ same scene at 160x90 from 108 to 86 ms. 1920x1080 was not measured: the frame wa
   it is the smaller program's rounding.
 - **Compile, on a cold cache:** 1.7 s in the background, beside 1.9 s for the general one at the start.
 
+## Measured, with the shadow march shortened
+
+`volume.march`, the same scene: High at 960x540 29.6 and 33.7 ms (from 40.0 and 42.8), Realtime 11.7 (from 15.7), one run
+of 240 frames at 640x360 16.0 (from 22.0).
+
+This changes the picture, in the scenes with a placed volume that shades itself. Of 790 example, test and project files
+searched, one is such a scene, and it is the one above. Offline, 21 frames of it from seven setups:
+
+- With the anti-aliasing off, no pixel moves by more than one level of 255 (3 frames).
+- With it on, 0 to 0.035 percent of the pixels move by more than 2 levels, one or two together, the largest by 65.
+  The one-level change tips the anti-aliasing to another neighbour on thin leaves. Side by side there is nothing to see.
+- A temple with a fog and a cave with none are byte for byte the same (6 frames each).
+
 ## Rejected
 
-- **Marching the shadow only inside the smoke's own box, and only as far as the lamp.** Another quarter off the pass,
-  and arguably more right, since smoke behind a lamp shades the light in front of it today. It changes the picture, by
-  very little, so it is a separate decision.
-- **Fewer shadow steps.** Two instead of four saved under 3 ms more, on top of the one above.
+- **Fewer shadow steps.** Two instead of four saved under 3 ms more, on top of all of the above.
