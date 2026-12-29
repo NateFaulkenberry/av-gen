@@ -386,6 +386,103 @@ Result<std::unique_ptr<VideoReader>> openVideoReader(const std::filesystem::path
     return std::unique_ptr<VideoReader>(std::move(reader));
 }
 
+Result<audio::AudioFile> readClipAudio(const std::filesystem::path& file, const std::atomic<bool>& cancel) {
+    @autoreleasepool {
+        AVURLAsset* asset = [AVURLAsset URLAssetWithURL:fileUrl(file)
+                                                options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+        NSError* error = nil;
+        NSArray<AVAssetTrack*>* audioTracks = loadTracks(asset, AVMediaTypeAudio, &error);
+        NSArray<AVAssetTrack*>* videoTracks = loadTracks(asset, AVMediaTypeVideo, nullptr);
+        if (audioTracks == nil || audioTracks.count == 0) {
+            return fail("video: '{}' has no sound track", file.string());
+        }
+        AVAssetTrack* track = audioTracks[0];
+        const double origin = videoTracks != nil && videoTracks.count > 0
+                                  ? CMTimeGetSeconds(videoTracks[0].timeRange.start)
+                                  : 0.0;
+        double rate = 0.0;
+        std::uint32_t channels = 0;
+        if (track.formatDescriptions.count > 0) {
+            const auto format = (__bridge CMAudioFormatDescriptionRef)track.formatDescriptions[0];
+            if (const AudioStreamBasicDescription* asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)) {
+                rate = asbd->mSampleRate;
+                channels = asbd->mChannelsPerFrame;
+            }
+        }
+        if (!(rate > 0.0) || channels == 0) {
+            return fail("video: the sound of '{}' has no format", file.string());
+        }
+        NSMutableDictionary* settings = [@{
+            AVFormatIDKey : @(kAudioFormatLinearPCM),
+            AVLinearPCMBitDepthKey : @32,
+            AVLinearPCMIsFloatKey : @YES,
+            AVLinearPCMIsBigEndianKey : @NO,
+            AVLinearPCMIsNonInterleaved : @NO,
+            AVSampleRateKey : @(rate),
+        } mutableCopy];
+        if (channels > 2) {
+            channels = 2;
+            AudioChannelLayout layout{};
+            layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
+            settings[AVNumberOfChannelsKey] = @2;
+            settings[AVChannelLayoutKey] = [NSData dataWithBytes:&layout length:sizeof(layout)];
+        }
+        AVAssetReader* reader = [[AVAssetReader alloc] initWithAsset:asset error:&error];
+        if (reader == nil) {
+            return fail("video: cannot read '{}': {}", file.string(), errorText(error));
+        }
+        AVAssetReaderTrackOutput* output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track
+                                                                                      outputSettings:settings];
+        if (![reader canAddOutput:output]) {
+            return fail("video: the sound of '{}' cannot be decoded", file.string());
+        }
+        [reader addOutput:output];
+        if (![reader startReading]) {
+            return fail("video: cannot read the sound of '{}': {}", file.string(), errorText(reader.error));
+        }
+        std::vector<float> samples; // interleaved
+        std::vector<float> block;
+        while (CMSampleBufferRef sample = [output copyNextSampleBuffer]) {
+            if (cancel.load()) {
+                CFRelease(sample);
+                [reader cancelReading];
+                return fail("video: reading the sound of '{}' was cancelled", file.string());
+            }
+            CMBlockBufferRef data = CMSampleBufferGetDataBuffer(sample);
+            const std::size_t frames = static_cast<std::size_t>(CMSampleBufferGetNumSamples(sample));
+            const double at = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)) - origin;
+            const std::size_t bytes = frames * channels * sizeof(float);
+            if (data != nullptr && frames > 0 && std::isfinite(at) && CMBlockBufferGetDataLength(data) >= bytes) {
+                block.resize(frames * channels);
+                if (CMBlockBufferCopyDataBytes(data, 0, bytes, block.data()) == kCMBlockBufferNoErr) {
+                    // Placed by its own time: a gap (a late start) is silence; a rounding of a sample is joined up.
+                    long long first = std::llround(at * rate);
+                    const auto have = static_cast<long long>(samples.size() / channels);
+                    if (std::llabs(first - have) <= 1) {
+                        first = have;
+                    }
+                    const std::size_t skip = first < 0 ? std::min<std::size_t>(frames, static_cast<std::size_t>(-first)) : 0;
+                    if (skip < frames) {
+                        const auto start = static_cast<std::size_t>(std::max<long long>(0, first)) * channels;
+                        const std::size_t count = (frames - skip) * channels;
+                        if (samples.size() < start + count) {
+                            samples.resize(start + count, 0.0f);
+                        }
+                        std::copy_n(block.begin() + static_cast<std::ptrdiff_t>(skip * channels), count,
+                                    samples.begin() + static_cast<std::ptrdiff_t>(start));
+                    }
+                }
+            }
+            CFRelease(sample);
+        }
+        if (reader.status == AVAssetReaderStatusFailed) {
+            return fail("video: reading the sound of '{}' failed: {}", file.string(), errorText(reader.error));
+        }
+        return audio::AudioFile::fromInterleaved(std::move(samples), channels,
+                                                 static_cast<std::uint32_t>(std::llround(rate)));
+    }
+}
+
 } // namespace avgen::assets
 
 #endif // __APPLE__

@@ -230,3 +230,41 @@ TEST_CASE("AudioPlayer accepts a 22050 Hz mono source", "[audio][device][needs-l
     }
     CHECK(mismatches == 0);
 }
+
+TEST_CASE("AudioPlayer hushed puts out silence and changes nothing else", "[audio][player]") {
+    AudioPlayer player(AudioPlayer::Output::Pulled);
+    REQUIRE(player.setSource(stereoSine(1.0)));
+    player.setVolume(0.8f);
+    REQUIRE(player.play());
+    std::vector<float> out(2 * 512);
+    const auto peak = [&] {
+        float p = 0.0f;
+        for (const float v : out) {
+            p = std::max(p, std::abs(v));
+        }
+        return p;
+    };
+    player.pull(out);
+    CHECK(peak() > 0.1f);
+    player.setHushed(true);
+    player.pull(out);
+    CHECK(peak() == 0.0f);
+    CHECK(player.isPlaying());
+    CHECK(player.positionFrames() == 1024); // it plays on
+    CHECK_THAT(player.volume(), Catch::Matchers::WithinAbs(0.8, 1e-6));
+    std::vector<float> heard(2048);
+    std::size_t analysed = 0;
+    float loudest = 0.0f;
+    while (player.analysisStream().available() > 0) {
+        const auto r = player.analysisStream().read(heard);
+        for (std::size_t i = 0; i < r.count; ++i) {
+            loudest = std::max(loudest, std::abs(heard[i]));
+        }
+        analysed += r.count;
+    }
+    CHECK(analysed == 1024); // the analysis hears all of it, at full level
+    CHECK(loudest > 0.2f);
+    player.setHushed(false);
+    player.pull(out);
+    CHECK(peak() > 0.1f);
+}

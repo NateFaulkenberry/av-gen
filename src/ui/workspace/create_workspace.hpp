@@ -311,6 +311,9 @@ private:
     // Panel-local state, cleared on a project reset.
     std::string selectedId_; // the iteration Details shows; empty: the newest
     std::string draft_; // as typed or pasted, however long (the field grows it through a resize callback)
+    bool noteFocus_ = false;       // a note was entered: the message box takes the keyboard once Enter is up
+    int noteEnterSeen_ = -1;       // `NotesController::enteredAt` already acted on
+    bool cursorToEnd_ = false;     // the message box's cursor goes to the end of what is in it
     bool focusComposer_ = false;
     bool detailsOpen_ = false;
     std::string status_;

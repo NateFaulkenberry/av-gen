@@ -99,20 +99,25 @@ public:
     Harness& operator=(const Harness&) = delete;
 
     bool fontsOk = false;
+    bool bare = false; // no host window: the body docks its own (the whole Create workspace)
     std::function<void()> body;
 
     void frame() {
         ImGuiIO& io = ImGui::GetIO();
         io.DeltaTime = 1.0f / 60.0f;
         ImGui::NewFrame();
-        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowSize(io.DisplaySize);
-        ImGui::Begin("host", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        if (!bare) {
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::Begin("host", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        }
         if (body) {
             body();
         }
-        ImGui::End();
+        if (!bare) {
+            ImGui::End();
+        }
         ImGui::Render();
         // No renderer: every texture the atlas asks for is "made".
         for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
@@ -1658,6 +1663,208 @@ TEST_CASE("Results arriving: a playing clip keeps playing", "[ui][notes][arrival
     CHECK(r.viewer.state().a == "job-clip");
 }
 
+// ---- a clip's sound (ADR-3379): real clicks, a `Pulled` output (no device is opened; the test takes the samples) ----
+
+namespace {
+
+struct SoundRig : ClipRig {
+    static constexpr std::size_t kLong = 120; // 4 s
+    int toggles = 0;
+    bool lastToggle = true;
+    bool song = false;
+    bool hushed = false;
+    bool allowed = true;
+
+    SoundRig() {
+        const auto wav = dir / "tone.wav";
+        REQUIRE(testing::writeTone(wav, 4.0));
+        REQUIRE(testing::writeClip(dir / "tree.mp4", 96, 54, kLong, 30.0, wav));
+        REQUIRE(testing::writeClip(dir / "other.mp4", 96, 54, kLong, 30.0, wav));
+        REQUIRE(testing::writeClip(dir / "mute.mp4", 96, 54, kLong, 30.0));
+        for (const char* name : {"other", "mute"}) {
+            ResultCard c = groups[0].cards[1];
+            c.job = std::string("job-") + name;
+            c.title = name;
+            c.video = (dir / (std::string(name) + ".mp4")).string();
+            groups[0].cards.push_back(c);
+        }
+        viewer.sound().makeOutput = [] { return std::make_unique<audio::AudioPlayer>(audio::AudioPlayer::Output::Pulled); };
+        viewer.soundChanged = [this](bool on) {
+            ++toggles;
+            lastToggle = on;
+        };
+        viewer.mayBeHeard = [this] { return allowed; };
+        viewer.songPlaying = [this] { return song; };
+        viewer.hushSong = [this](bool on) { hushed = on; };
+        h.frames(3);
+    }
+    // Shows a card's clip, decoded: its picture and its sound.
+    void open(std::size_t card) {
+        h.click(centreOf(card));
+        REQUIRE(settle());
+        const std::filesystem::path file = groups[0].cards[card].video;
+        if (player().hasAudio()) {
+            for (int i = 0; i < 4000 && !viewer.sound().ready(file); ++i) {
+                h.frame();
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            REQUIRE(viewer.sound().ready(file));
+        }
+    }
+    void clickPlay() { h.click(inRect(viewer.transportRects().play, 0.5f)); }
+    void clickSpeaker() { h.click(inRect(viewer.transportRects().speaker, 0.5f)); }
+    // `n` UI frames, the output taking a sixtieth of a second in each. The largest sample heard.
+    float listen(int n) {
+        float peak = 0.0f;
+        std::vector<float> block(2 * 800);
+        for (int i = 0; i < n; ++i) {
+            h.frame();
+            if (audio::AudioPlayer* out = viewer.sound().output()) {
+                out->pull(block);
+                for (const float v : block) {
+                    peak = std::max(peak, std::abs(v));
+                }
+            }
+        }
+        return peak;
+    }
+    bool sounding() { return viewer.sound().sounding(); }
+    // Where the sound is against the picture's clock, seconds.
+    double apart() { return std::abs(viewer.sound().output()->positionSeconds() - player().playSeconds()); }
+};
+
+} // namespace
+
+TEST_CASE("Clip sound: Play sounds from the playhead; Pause, a step and the end are silent", "[ui][review-panel][clip-sound][real-input]") {
+    SoundRig r;
+    r.open(1);
+    CHECK(r.listen(5) == 0.0f); // standing: silent
+    r.player().seek(30);
+    REQUIRE(r.settle());
+    r.clickPlay();
+    CHECK(r.listen(3) > 0.3f);
+    REQUIRE(r.sounding());
+    r.listen(20);
+    CHECK(r.apart() < 0.05);
+    CHECK(r.viewer.sound().output()->positionSeconds() > 1.2); // from the playhead (1 s), not from the start
+    r.clickPlay();
+    CHECK_FALSE(r.player().playing());
+    CHECK_FALSE(r.sounding());
+    CHECK(r.listen(3) == 0.0f);
+    r.h.click(r.inRect(r.viewer.transportRects().forward, 0.5f));
+    CHECK(r.listen(5) == 0.0f);
+    // A drag of the slider is silent; playing before it, the sound goes on from where it was let go.
+    r.clickPlay();
+    r.listen(3);
+    const ViewRect scrub = r.viewer.transportRects().scrub;
+    r.h.move(r.inRect(scrub, 0.2f));
+    r.h.press();
+    r.h.move(r.inRect(scrub, 0.6f));
+    CHECK(r.listen(3) == 0.0f);
+    r.h.release();
+    CHECK(r.listen(4) > 0.3f);
+    CHECK(r.apart() < 0.05);
+    CHECK(r.viewer.sound().output()->positionSeconds() > 2.3);
+    r.listen(120); // past the end
+    CHECK_FALSE(r.player().playing());
+    CHECK_FALSE(r.sounding());
+}
+
+TEST_CASE("Clip sound: the speaker button turns it off and on, and is disabled with no sound", "[ui][review-panel][clip-sound][real-input]") {
+    SoundRig r;
+    r.open(1);
+    r.clickPlay();
+    REQUIRE(r.listen(5) > 0.3f);
+    REQUIRE(r.viewer.transportRects().speaker.w > 0.0f);
+    r.clickSpeaker();
+    CHECK_FALSE(r.viewer.soundOn);
+    CHECK(r.toggles == 1);
+    CHECK_FALSE(r.lastToggle);
+    CHECK(r.player().playing()); // the picture goes on
+    CHECK(r.listen(10) == 0.0f);
+    r.clickSpeaker();
+    CHECK(r.viewer.soundOn);
+    CHECK(r.toggles == 2);
+    CHECK(r.listen(5) > 0.3f);
+    CHECK(r.apart() < 0.05); // back at the picture's place
+    // A clip with no sound: the button is there and does nothing.
+    r.open(3);
+    REQUIRE(r.viewer.transportRects().speaker.w > 0.0f);
+    r.clickSpeaker();
+    CHECK(r.toggles == 2);
+    CHECK(r.viewer.soundOn);
+    r.clickPlay();
+    CHECK(r.listen(10) == 0.0f);
+}
+
+TEST_CASE("Clip sound: another result, a viewer off screen and a show are silent; two side by side sound as one", "[ui][review-panel][clip-sound][real-input]") {
+    SoundRig r;
+    r.open(1);
+    r.clickPlay();
+    REQUIRE(r.listen(5) > 0.3f);
+    r.open(2); // another clip chosen
+    CHECK_FALSE(r.sounding());
+    CHECK(r.listen(5) == 0.0f);
+    r.clickPlay();
+    CHECK(r.listen(5) > 0.3f);
+    r.h.click(r.centreOf(0)); // a still
+    CHECK(r.listen(5) == 0.0f);
+    CHECK_FALSE(r.sounding());
+
+    // Side by side: the first one, whose playhead leads.
+    r.open(1);
+    pickB(r.viewer.state(), "job-other");
+    setMode(r.viewer.state(), ViewMode::SideBySide);
+    REQUIRE(r.settle());
+    r.clickPlay();
+    CHECK(r.listen(10) > 0.3f);
+    CHECK(r.apart() < 0.05);
+
+    // A show or a recording: the picture plays, nothing is heard.
+    r.allowed = false;
+    CHECK(r.listen(5) == 0.0f);
+    CHECK(r.player().playing());
+    r.allowed = true;
+    CHECK(r.listen(5) > 0.3f);
+
+    // The viewer off screen (Create left): the clip stops.
+    const auto body = r.h.body;
+    r.h.body = [&] { r.viewer.beginFrame(); };
+    r.h.frames(3);
+    CHECK_FALSE(r.viewer.clip()->playing());
+    CHECK_FALSE(r.sounding());
+    r.h.body = body;
+}
+
+TEST_CASE("Clip sound: of the song and a clip, the one started last is heard", "[ui][review-panel][clip-sound][real-input]") {
+    SoundRig r;
+    r.song = true;
+    r.open(1);
+    CHECK_FALSE(r.hushed);
+    r.clickPlay();
+    CHECK(r.listen(5) > 0.3f);
+    CHECK(r.hushed); // the song plays on, unheard
+    r.clickPlay();
+    r.h.frames(2);
+    CHECK_FALSE(r.hushed);
+    // The song started over a sounding clip pauses the clip.
+    r.song = false;
+    r.h.frames(2);
+    r.clickPlay();
+    r.listen(5);
+    REQUIRE(r.sounding());
+    r.song = true;
+    r.h.frames(2);
+    CHECK_FALSE(r.player().playing());
+    CHECK_FALSE(r.sounding());
+    CHECK_FALSE(r.hushed);
+    // With the speaker off the song is left alone.
+    r.clickSpeaker();
+    r.clickPlay();
+    r.listen(5);
+    CHECK_FALSE(r.hushed);
+}
+
 namespace {
 bool says(const std::string& all, const char* words) { return all.find(words) != std::string::npos; }
 } // namespace
@@ -1763,5 +1970,139 @@ TEST_CASE("A note being written is saved when the project changes or Studio clos
         }
         std::sort(saved.begin(), saved.end());
         CHECK(saved == both);
+    }
+}
+
+// ---- a note's Enter hands the keyboard to the message box (the whole Create workspace, real keys) ---------------------
+
+namespace {
+
+struct ComposerRig : ArrivalRig {
+    shell::CommandRegistry commands;
+    bool first = true;
+
+    ComposerRig() {
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        ImGui::GetIO().DisplaySize = ImVec2(1600.0f, 1000.0f);
+        withAssistant();
+        workspace.commands = &commands;
+        workspace.registerCommands();
+        workspace.images = &cache;
+        workspace.viewerImages = &cache;
+        workspace.showOutputs(nlohmann::json{{"outputs", outputs}});
+        h.bare = true;
+        h.body = [this] {
+            cache.pump();
+            assistant->plane.pump();
+            workspace.update();
+            const ImGuiID dock = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None);
+            workspace.draw(dock, first);
+            first = false;
+        };
+        h.frames(8);
+        REQUIRE_FALSE(viewer.panes().empty());
+        REQUIRE(viewer.panes().front().ready);
+    }
+    void enter() {
+        h.key(ImGuiKey_Enter);
+        h.frames(4);
+    }
+    // What the assistant has been sent, after giving a send the time to arrive.
+    std::vector<std::string> sent(int wait = 400) {
+        for (int i = 0; i < wait && assistant->rig.userMessages().empty(); ++i) {
+            h.frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        h.frames(10);
+        return assistant->rig.userMessages();
+    }
+    // A note on the picture, its words typed; Enter is left to the test.
+    void noteWords(float u, float v, const char* text) {
+        h.move(at(picture_(), u, v));
+        h.noteClick(at(picture_(), u, v));
+        h.frames(3);
+        REQUIRE(notes.composing());
+        h.type(text);
+    }
+};
+
+} // namespace
+
+TEST_CASE("Create: Enter adds a note and the next Enter sends it", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    r.noteWords(0.4f, 0.4f, "alpha words");
+    const ViewTransform view = r.viewer.state().view;
+    r.enter();
+    CHECK_FALSE(r.notes.composing());
+    CHECK(r.sent(40).empty()); // the Enter that added it sends nothing
+    CHECK(r.viewer.state().view == view);
+    r.enter();
+    const auto all = r.sent();
+    REQUIRE(all.size() == 1);
+    CHECK(says(all.front(), "alpha words"));
+}
+
+TEST_CASE("Create: a held Enter adds the note and never also sends", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    r.noteWords(0.4f, 0.4f, "alpha words");
+    r.h.keyDown(ImGuiKey_Enter);
+    r.h.frames(90); // well past the key's repeat delay
+    CHECK(r.sent(40).empty());
+    r.h.keyUp(ImGuiKey_Enter);
+    r.h.frames(10);
+    CHECK(r.sent(40).empty());
+    REQUIRE(r.model.notes().openCount() == 1);
+    r.enter();
+    CHECK(r.sent().size() == 1);
+}
+
+TEST_CASE("Create: the message being written is kept and goes with the notes", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    r.workspace.setDraft("make it darker"); // the keyboard is in the box
+    r.h.frames(4);
+    r.noteWords(0.3f, 0.3f, "alpha words"); // Cmd + click straight from the box
+    CHECK(r.workspace.draft() == "make it darker");
+    r.enter();
+    r.h.type(" please"); // at the end of what was there
+    CHECK(r.workspace.draft() == "make it darker please");
+    r.enter();
+    const auto all = r.sent();
+    REQUIRE(all.size() == 1);
+    CHECK(says(all.front(), "make it darker please"));
+    CHECK(says(all.front(), "alpha words"));
+}
+
+TEST_CASE("Create: two notes in a row, then one Enter sends both", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    r.noteWords(0.3f, 0.3f, "alpha words");
+    r.enter();
+    r.noteWords(0.7f, 0.6f, "beta words"); // from the message box
+    CHECK(r.workspace.draft().empty());
+    r.enter();
+    CHECK(r.sent(40).empty());
+    r.enter();
+    const auto all = r.sent();
+    REQUIRE(all.size() == 1);
+    CHECK(says(all.front(), "alpha words"));
+    CHECK(says(all.front(), "beta words"));
+}
+
+TEST_CASE("Create: a time note's Enter hands over too; Escape does not", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    SECTION("a time note") {
+        r.notes.beginTimeNote();
+        r.h.frames(3);
+        r.h.type("alpha words");
+        r.enter();
+        REQUIRE(r.model.notes().openCount() == 1);
+        r.enter();
+        CHECK(r.sent().size() == 1);
+    }
+    SECTION("Escape leaves the keyboard where it was") {
+        r.noteWords(0.4f, 0.4f, "alpha words");
+        r.h.key(ImGuiKey_Escape);
+        r.h.frames(4);
+        r.enter();
+        CHECK(r.sent(40).empty());
     }
 }
