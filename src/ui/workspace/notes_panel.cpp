@@ -217,10 +217,8 @@ void NotesController::beginField(NoteDraft draft, Surface surface, const ResultV
     if (field_ && field_->surface == Surface::Pane && surface != Surface::Pane && !field_->script) {
         park();
     }
-    ComposeOutcome before = composer_.begin(std::move(draft));
-    if (field_) {
-        apply(before, *field_);
-    }
+    closeForNewField();
+    (void)composer_.begin(std::move(draft));
     field_ = std::move(next);
     startPick();
 }
@@ -229,15 +227,30 @@ void NotesController::beginEdit(const Note& note, Surface surface) {
     if (field_ && field_->surface == Surface::Pane && surface != Surface::Pane && !field_->script) {
         park();
     }
-    ComposeOutcome before = composer_.beginEdit(note);
-    if (field_) {
-        apply(before, *field_);
+    Note edited = note; // closing the open field may add a note, which moves the model's notes
+    closeForNewField();
+    if (model != nullptr) {
+        if (const Note* current = model->notes().find(edited.id)) {
+            edited = *current; // with the words just kept, when the open field was this note's
+        }
     }
+    (void)composer_.beginEdit(edited);
     field_ = Field{};
     field_->surface = surface;
-    copyText(field_->text, note.text);
-    composer_.setText(note.text);
-    selected_ = note.id;
+    copyText(field_->text, edited.text);
+    composer_.setText(edited.text);
+    selected_ = edited.id;
+}
+
+// The open field's words are kept as a click elsewhere keeps them. A script's words are in the composer already.
+void NotesController::closeForNewField() {
+    if (field_ && !field_->script) {
+        finishField(ComposeEnd::Blur);
+    } else if (field_) {
+        const ComposeOutcome out = composer_.finish(ComposeEnd::Blur);
+        apply(out, *field_);
+        field_.reset();
+    }
 }
 
 void NotesController::finishField(ComposeEnd how) {
