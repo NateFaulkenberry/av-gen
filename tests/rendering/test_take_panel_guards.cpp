@@ -113,6 +113,7 @@ TEST_CASE("The Sequence panel starts no song analysis while a take is playing", 
     ui::SequencePanel panel; // no job system: an analysis that starts is applied in the same frame
     engine.setTakeReplaying(true);
     Frames::draw(panel, engine);
+    CHECK_FALSE(panel.analyzing()); // not even started
     CHECK(engine.sequence().sectionTimeline.sections.empty());
 
     engine.setTakeReplaying(false);
