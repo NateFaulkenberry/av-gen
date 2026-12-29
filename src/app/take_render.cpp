@@ -87,7 +87,8 @@ Result<FrameTime> TakeRender::next(Engine& engine) {
 Result<bool> TakeRender::writeSound(const audio::AudioFile* song, double offsetMs,
                                     const std::filesystem::path& out) const {
     const bool recorded = take_.header.hasAudio();
-    if (song != nullptr && song->frameCount() == 0) {
+    // A take sounds as the performance did: with a live input open nobody heard the project's song (ADR-3375).
+    if (song != nullptr && (recorded || song->frameCount() == 0)) {
         song = nullptr;
     }
     if (!recorded && song == nullptr) {

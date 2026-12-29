@@ -48,6 +48,9 @@ public:
     [[nodiscard]] std::uint64_t frame() const { return next_ == 0 ? 0 : next_ - 1; }
     // The time the engine was last updated with.
     [[nodiscard]] const FrameTime& time() const { return time_; }
+    // The take's transport at that frame: whether it was playing, and the song's second it was at.
+    [[nodiscard]] bool transportPlaying() const { return playing_; }
+    [[nodiscard]] double transportSeconds() const { return run_.position; }
 
 private:
     void useTempo(double bpm); // ADR-3359: what the take was played with

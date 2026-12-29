@@ -28,6 +28,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -1069,7 +1070,7 @@ TEST_CASE("A render's frames are the take's, and its sound is the take's and the
     CHECK(audio::AudioFile::load(out)->interleaved()[1000] == Approx(0.1f).margin(1e-4));
 }
 
-TEST_CASE("The song is mixed into a take's sound only where the transport was playing", "[take][render]") {
+TEST_CASE("A take with recorded input renders with its recording alone, the song playing or not", "[take][render]") {
     Rig rig;
     Stage stage(rig.project.path);
     REQUIRE(stage.engine.play().has_value());
@@ -1098,8 +1099,9 @@ TEST_CASE("The song is mixed into a take's sound only where the transport was pl
     REQUIRE(*wrote);
     const auto mixed = audio::AudioFile::load(out);
     REQUIRE(mixed.has_value());
-    CHECK(mixed->interleaved()[2 * (kRate / 4)] == Approx(0.35f).margin(1e-3)); // playing: both
-    CHECK(mixed->interleaved()[2 * (kRate * 3 / 4)] == Approx(0.1f).margin(1e-3)); // paused: the take alone
+    // ADR-3375: nobody heard the song while the input was open, so it is not in the video.
+    CHECK(mixed->interleaved()[2 * (kRate / 4)] == Approx(0.1f).margin(1e-3));
+    CHECK(mixed->interleaved()[2 * (kRate * 3 / 4)] == Approx(0.1f).margin(1e-3));
 }
 
 TEST_CASE("Takes are listed, finished after a crash, and renamed without overwriting", "[take][library]") {
@@ -1516,5 +1518,121 @@ TEST_CASE("A take played to the project's song with only MIDI in replays with th
     }
     CHECK(rig.engine.audioFile() != nullptr); // what a render mixes into the video's sound
     CHECK(rig.engine.track() != nullptr);
+}
+
+namespace {
+
+// A project whose own song is four seconds long, and a take played to it with no audio input: an offline engine, so
+// nothing is opened on this machine. `night` is stepped `frames` times at 30 a second; `at` acts before each.
+struct SongNight {
+    Rig& rig;
+    app::Engine engine{app::EngineMode::Offline};
+    FixedStepClock clock{30.0};
+    std::uint64_t frame = 0;
+    std::uint64_t now = take::kReplayOriginNs;
+
+    explicit SongNight(Rig& r) : rig(r) {
+        const fs::path song = rig.dir / "song.wav";
+        REQUIRE(audio::AudioFile::fromInterleaved(testsupport::sine(220.0f, kRate, kRate * 4), 1, kRate)
+                    .writeWav(song)
+                    .has_value());
+        REQUIRE(rig.engine.loadAudio(song).has_value());
+        REQUIRE(rig.engine.saveProject(rig.project.path).has_value());
+        REQUIRE(engine.loadProject(rig.project.path).has_value());
+    }
+    fs::path record(const std::string& name, int frames, const std::function<void(int)>& at) {
+        REQUIRE(engine.play().has_value());
+        engine.update(engine.tick(clock));
+        app::TakeRecorderOptions o;
+        o.takesDir = rig.dir / "takes";
+        o.name = name;
+        o.now = [this] { return now; };
+        o.countInSeconds = 0.0;
+        auto recorder = app::TakeRecorder::start(engine, o);
+        REQUIRE(recorder.has_value());
+        CHECK_FALSE((*recorder)->hasAudio());
+        for (int f = 0; f < frames; ++f) {
+            at(f);
+            now = take::kReplayOriginNs + static_cast<std::uint64_t>(take::frameNanos(++frame, {30, 1}));
+            engine.update(engine.tick(clock));
+        }
+        REQUIRE((*recorder)->stop().has_value());
+        return (*recorder)->directory();
+    }
+};
+
+} // namespace
+
+TEST_CASE("A take with no recorded input renders with the song where the transport was playing", "[take][render]") {
+    Rig rig;
+    SongNight night(rig);
+    const fs::path taken = night.record("silent-input", 30, [&](int f) {
+        if (f == 15) {
+            night.engine.pause();
+        }
+    });
+    auto render = app::TakeRender::open(taken, 30.0);
+    REQUIRE(render.has_value());
+    const audio::AudioFile song = audio::AudioFile::fromInterleaved(std::vector<float>(2 * kRate * 4, 0.25f), 2, kRate);
+    const fs::path out = rig.dir / "mix.wav";
+    const auto wrote = (*render)->writeSound(&song, 0.0, out);
+    INFO((wrote ? std::string() : wrote.error().message));
+    REQUIRE(wrote.has_value());
+    REQUIRE(*wrote);
+    const auto mixed = audio::AudioFile::load(out);
+    REQUIRE(mixed.has_value());
+    CHECK(mixed->interleaved()[2 * (kRate / 4)] == Approx(0.25f).margin(1e-3));
+    CHECK(mixed->interleaved()[2 * (kRate * 3 / 4)] == Approx(0.0f).margin(1e-3));
+}
+
+TEST_CASE("Watching a take with no recorded input plays the song with the take's transport", "[take][playback]") {
+    Rig rig;
+    SongNight night(rig);
+    // Plays from the start, pauses at 1 s, and goes on from 2 s at 2 s into the take.
+    const fs::path taken = night.record("watched-song", 90, [&](int f) {
+        if (f == 30) {
+            night.engine.pause();
+        } else if (f == 60) {
+            night.engine.seekSeconds(2.0);
+            REQUIRE(night.engine.play().has_value());
+        }
+    });
+    rig.engine.seekSeconds(1.5); // where the person was, not playing
+    double now = 100.0;
+    app::TakePlaybackOptions options;
+    options.now = [&] { return now; };
+    options.output = audio::AudioPlayer::Output::Pulled;
+    auto playback = app::TakePlayback::start(rig.engine, taken, options);
+    INFO((playback ? std::string() : playback.error().message));
+    REQUIRE(playback.has_value());
+    app::TakePlayback& p = **playback;
+    REQUIRE(p.hasSound());
+    REQUIRE(p.sound() != nullptr);
+    CHECK(p.sound()->isPlaying());
+    CHECK(p.sound()->positionSeconds() == Approx(0.0).margin(0.15));
+    const auto reach = [&](double seconds) {
+        now = 100.0 + seconds;
+        REQUIRE(p.service());
+    };
+    reach(0.5);
+    CHECK(p.sound()->isPlaying());
+    CHECK(p.sound()->positionSeconds() == Approx(0.5).margin(0.15));
+    reach(1.5);
+    CHECK_FALSE(p.sound()->isPlaying());
+    reach(2.5);
+    CHECK(p.sound()->isPlaying());
+    CHECK(p.sound()->positionSeconds() == Approx(2.5).margin(0.15));
+    p.stop();
+    CHECK_FALSE(rig.engine.isPlaying());
+    CHECK(rig.engine.positionSeconds() == Approx(1.5).margin(0.05));
+
+    // Playing before the take: playing again after it, from where it was.
+    REQUIRE(rig.engine.play().has_value());
+    auto again = app::TakePlayback::start(rig.engine, taken, options);
+    REQUIRE(again.has_value());
+    (*again)->stop();
+    CHECK(rig.engine.isPlaying());
+    CHECK(rig.engine.positionSeconds() == Approx(1.5).margin(0.1));
+    rig.engine.stop();
 }
 

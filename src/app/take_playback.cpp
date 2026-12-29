@@ -1,16 +1,20 @@
 #include "app/take_playback.hpp"
 
+#include "app/engine.hpp"
 #include "audio/audio_file.hpp"
 #include "core/log.hpp"
 #include "take/take_reader.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 namespace avgen::app {
 
 namespace {
 constexpr std::uint32_t kFps = 60;
+// How far the song may sit from the take's transport before it is moved (a move is heard).
+constexpr double kSongSlack = 0.1;
 }
 
 double TakePlayback::clock() const {
@@ -26,6 +30,8 @@ Result<std::unique_ptr<TakePlayback>> TakePlayback::start(Engine& engine, const 
     if (!taken) {
         return std::unexpected(taken.error());
     }
+    const bool playingBefore = engine.isPlaying(); // before the take loads the project again, which stops it
+    const double positionBefore = engine.positionSeconds();
     TakePlayerOptions rate;
     rate.rate = {kFps, 1};
     auto player = TakePlayer::open(engine, takeDir, rate);
@@ -34,6 +40,10 @@ Result<std::unique_ptr<TakePlayback>> TakePlayback::start(Engine& engine, const 
     }
     std::unique_ptr<TakePlayback> p(new TakePlayback);
     p->options_ = std::move(options);
+    p->engine_ = &engine;
+    p->playingBefore_ = playingBefore;
+    p->positionBefore_ = positionBefore;
+    p->recorded_ = taken->header.hasAudio();
     p->player_ = std::move(*player);
     p->name_ = takeDir.filename().string();
     p->length_ = taken->header.seconds();
@@ -58,6 +68,7 @@ Result<std::unique_ptr<TakePlayback>> TakePlayback::start(Engine& engine, const 
             log::warn("take: it plays without its sound: {}", r.error().message);
         }
     }
+    p->followSong();
     p->began_ = p->clock();
     return p;
 }
@@ -88,13 +99,63 @@ bool TakePlayback::service() {
             return false;
         }
         time_ = player_->time();
+        followSong();
     }
     return true;
 }
 
+void TakePlayback::followSong() {
+    if (recorded_) {
+        return;
+    }
+    const std::shared_ptr<const audio::AudioFile> file = engine_->audioFile();
+    if (file != songFile_) {
+        song_.reset();
+        songFile_.reset();
+        if (file != nullptr && file->frameCount() > 0) {
+            auto made = std::make_unique<audio::AudioPlayer>(options_.output);
+            if (auto r = made->setSource(file); r) {
+                song_ = std::move(made);
+                songFile_ = file;
+            } else {
+                log::warn("take: it plays without the song: {}", r.error().message);
+                songFile_ = file; // said once
+            }
+        }
+    }
+    if (song_ == nullptr) {
+        return;
+    }
+    song_->followDefaultOutput();
+    const double at = player_->transportSeconds();
+    if (!player_->transportPlaying() || at < 0.0 || at >= songFile_->durationSeconds()) {
+        if (song_->isPlaying()) {
+            song_->pause();
+        }
+        return;
+    }
+    if (!song_->isPlaying() || std::abs(song_->positionSeconds() - at) > kSongSlack) {
+        song_->seekSeconds(at);
+        if (auto r = song_->play(); !r) {
+            log::warn("take: the song does not play: {}", r.error().message);
+        }
+    }
+}
+
 void TakePlayback::stop() {
+    if (player_ == nullptr) {
+        return;
+    }
     audio_.reset();
+    song_.reset();
+    songFile_.reset();
     player_.reset(); // puts the project back
+    engine_->seekSeconds(positionBefore_);
+    if (playingBefore_) {
+        if (auto r = engine_->play(); !r) {
+            log::warn("take: the project's transport did not start again: {}", r.error().message);
+        }
+    }
 }
 
 double TakePlayback::seconds() const {

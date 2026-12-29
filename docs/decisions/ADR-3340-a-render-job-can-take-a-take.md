@@ -18,6 +18,6 @@ The job reads the take's audio; the agent that asked for the job cannot (ADR-333
 
 - `render.start {take: "<name>"}`, and Render... in Show setup's take list, which opens Render with the take chosen. With `take`, `range` is optional and counts from where the performance starts; `offsetMs` moves the take's sound earlier.
 - The job plays the take from its first sample, so the count-in (and anything before a range) is rendered and discarded.
-- The sound is the take's main channels, with the project's song added wherever the take's transport was playing it. Contact sounds are not in it.
+- A take sounds as the performance did. With a recorded input the sound is the take's main channels alone: the project's song was set aside while the input was open (ADR-3375). Without one it is the project's song, wherever the take's transport was playing it. Contact sounds are not in it.
 - A take is rendered through the film's camera; a chosen camera or `--resume` is refused.
 - The job's provenance names the take, the hashes of its header and events, and the offset. The audio file is not hashed.
