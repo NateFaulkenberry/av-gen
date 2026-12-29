@@ -151,6 +151,9 @@ void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescr
 
 void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
                        std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe) {
+    if (probe) {
+        log::debug("[gpu] measuring '{}' at {}x{} before drawing it", label, width, height);
+    }
     const SliceTuning t = tuning();
     // On an idle queue, so a band's time is its own.
     if (!cutAndWait(encoder, fmt::format("before {}", label))) {

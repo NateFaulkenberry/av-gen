@@ -71,3 +71,14 @@ Known leftovers, still on the calling thread on first need, after start-up:
 - The textured lit pipelines (a material program that samples a texture), the portal pipeline, the traced-mode
   resources, a tone-map, debug, composition, output or shader layer pipeline for a new target format or blend mode, the
   temporal effects' own, a new latent particle shape's, and a shader reload.
+
+## Addendum: a rehearsal's takes share what was measured
+
+A rehearsal draws one project once for each take, with a new renderer each time, and each renderer measured its passes
+again: a pass with no known cost is drawn in bands, the calling thread waiting on each. That held the window for
+300 to 650 ms in every take. The takes of a rehearsal now share one book of pass costs (`SliceBook`), handed from each
+renderer to the next. It decides only how a pass is cut, and banded and whole passes are the same picture: the frame
+hashes of a rehearsal's takes are equal with and without it.
+
+Still on the calling thread: the first take's measuring (nothing is known yet), and 150 to 200 ms in the first frame of
+each later renderer (the sky's lighting maps, synchronous pipeline builds, uploads).

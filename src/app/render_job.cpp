@@ -251,6 +251,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (++initPart_ < rendering::SceneRenderer::kInitParts) {
                 break;
             }
+            warm_->slicer().adoptBook(*sliceBook_);
             // The job's tier and supersampling, set as `startRendererSetup` sets them: which material programs a frame
             // asks for (and so which ones this renderer compiles for the job's) depends on the tier.
             {
@@ -344,6 +345,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                           "waits for them itself");
             }
             warm_->retainOnDemandPipelines(); // the job's own renderer asks for the same ones
+            *sliceBook_ = warm_->slicer().book();
             warm_.reset();
             warmTarget_ = nullptr;
             stage_ = StartStage::Renderer;
@@ -660,6 +662,7 @@ std::uint32_t RenderJob::foreseenFeatures() const {
 Result<void> RenderJob::startRendererSetup() {
     // ADR-2255: this renderer draws an offline deliverable, so it may be handed a traced frame (a hybrid job). It
     // changes nothing unless one is.
+    renderer_->slicer().adoptBook(*sliceBook_);
     renderer_->setOfflineDeliverable(true);
     renderer_->setSplitSubmissions(true); // ADR-2445: no one command buffer carries a whole heavy frame
     renderer_->setForeseenLitFeatures(foreseenFeatures()); // headless and Studio renders alike
@@ -2300,6 +2303,9 @@ void RenderJob::sampleGpuTime() {
 }
 
 Result<void> RenderJob::finish() {
+    if (renderer_) {
+        *sliceBook_ = renderer_->slicer().book();
+    }
     const gpu::WorkScope scope(context_, gpu::WorkDomain::Render); // ADR-3274
     if (ring_) {
         if (auto r = drain(true); !r) {
