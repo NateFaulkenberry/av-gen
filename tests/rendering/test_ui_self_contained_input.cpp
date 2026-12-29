@@ -312,6 +312,43 @@ TEST_CASE("Home and the New Project sheet offer no bundled examples", "[ui][stud
     CHECK(sheet.find("xample") == std::string::npos);
 }
 
+// Dear ImGui puts a red message over the page when the last thing in a list only moves the cursor.
+TEST_CASE("Home's list of recent projects draws without a Dear ImGui error", "[ui][studio][home]") {
+    Rig rig;
+    const fs::path here = rig.projects / "Here" / "Here.json";
+    const fs::path gone = rig.projects / "Gone" / "Gone.json";
+    fs::create_directories(here.parent_path());
+    std::ofstream(here) << "{}";
+    const auto errorsWith = [&](std::vector<fs::path> newestLast) {
+        rig.recent.clear();
+        std::int64_t when = 1'700'000'000;
+        for (const fs::path& file : newestLast) {
+            rig.recent.opened(file, when += 60);
+        }
+        Screen screen(rig);
+        REQUIRE(screen.fontsOk);
+        std::vector<std::string> errors;
+        ImGui::GetIO().ConfigErrorRecoveryEnableAssert = false;
+        ImGui::GetCurrentContext()->ErrorCallbackUserData = &errors;
+        ImGui::GetCurrentContext()->ErrorCallback = [](ImGuiContext*, void* to, const char* message) {
+            static_cast<std::vector<std::string>*>(to)->emplace_back(message);
+        };
+        screen.shown = ui::shell::WorkspaceId::Home;
+        rig.store.workspace.current = ui::shell::WorkspaceId::Home;
+        screen.frames(4);
+        const std::string home = screen.wordsDrawn();
+        INFO(home);
+        for (const fs::path& file : newestLast) {
+            CHECK(home.find(file.stem().string()) != std::string::npos);
+        }
+        return errors;
+    };
+    CHECK(errorsWith({}).empty());
+    CHECK(errorsWith({here}).empty());
+    CHECK(errorsWith({here, gone}).empty()); // the present one is last
+    CHECK(errorsWith({gone, here}).empty()); // the missing one is last
+}
+
 // The Desktop is not read by default; a file there is still the person's to attach by hand.
 TEST_CASE("A file from a folder the assistant may not read can still be attached", "[ui][studio][file-access]") {
     Rig rig;
