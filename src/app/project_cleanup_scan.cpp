@@ -214,7 +214,7 @@ Result<Facts> scanProject(const fs::path& project, const std::vector<std::string
                 m.round = roundAt(facts.rounds, *t);
                 const std::string e = fs::path(m.path).extension().string();
                 m.kind = e == ".mp4" || e == ".mov" ? MadeKind::Clip : str(j, "kind") == "capture" ? MadeKind::Still : MadeKind::Frame;
-                m.byStudio = agent || reviewJobs.contains(str(j, "id"));
+                m.byStudio = (agent && !at(request, "deliverFrames").is_boolean()) || reviewJobs.contains(str(j, "id"));
                 m.at = str(j, "finished").empty() ? str(j, "created") : str(j, "finished");
                 m.seconds = num(request, "end") - num(request, "start");
                 m.record = p;

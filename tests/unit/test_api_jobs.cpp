@@ -1033,6 +1033,36 @@ TEST_CASE("engine host jobs: output outside the write roots is refused before an
     CHECK(rig.call("job.list").result.at("jobs").empty());
 }
 
+// ADR-3385: folders of frames filled a project; a clip shows the same motion.
+TEST_CASE("Studio's agents check motion on a clip: a long run of frames is refused, a short or wanted one is not", "[api][jobs][cleanup]") {
+    const json longRun{{"range", "0:5"}, {"output", "png"}, {"path", "seq"}, {"fps", 30}, {"width", 16}, {"height", 16}};
+    SECTION("an agent") {
+        Rig rig("agent-frames", true, {}, api::ClientKind::StudioAgent);
+        const api::CallResult r = rig.call("render.start", longRun);
+        REQUIRE_FALSE(r.success);
+        CHECK(r.error->code == ai::ToolErrorCode::InvalidArguments);
+        CHECK(r.error->recovery.find("footage.look") != std::string::npos);
+        CHECK(rig.stats.created == 0);
+        json shorter = longRun;
+        shorter["range"] = "0:4";
+        CHECK(rig.call("render.start", shorter).success);
+        json clip = longRun;
+        clip["output"] = "video";
+        clip["path"] = "seq.mp4";
+        CHECK(rig.call("render.start", clip).success);
+        json wanted = longRun;
+        wanted["deliverFrames"] = true;
+        wanted["path"] = "wanted";
+        const api::CallResult w = rig.call("render.start", wanted);
+        REQUIRE(w.success);
+        CHECK(rig.call("job.status", json{{"id", *w.job}}).result.at("request").at("deliverFrames") == true);
+    }
+    SECTION("a person") {
+        Rig rig("person-frames", true, {}, api::ClientKind::Studio);
+        CHECK(rig.call("render.start", longRun).success);
+    }
+}
+
 // ADR-3340: a take is named, the job is told its folder, and the whole performance is the range.
 TEST_CASE("engine host jobs: render.start renders a take of the project by name", "[api][jobs][take]") {
     Rig rig("take-render");

@@ -540,6 +540,8 @@ json renderCameraJson(const RenderRequest& q) {
 
 namespace {
 
+constexpr std::uint64_t kMostAgentFrames = 120;
+
 ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& tool, RenderRequest request,
                   const fs::path& reported, const std::function<Result<void>(const fs::path&)>& amend = {}) {
     Session* session = ctx.session();
@@ -555,6 +557,20 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
     request.preRoll = args.value("preRoll", true); // ADR-2235
     if (!(request.fps > 0.0) || request.width == 0 || request.height == 0) {
         return ToolResult::failure(ToolErrorCode::InvalidArguments, "fps, width and height must be positive");
+    }
+    // ADR-3385: a folder of frames is some fifty times the size of a clip of them. Studio's own agents check motion on a
+    // clip; a person's render, a short run and frames the person asked for are never refused.
+    const bool wanted = args.value("deliverFrames", false);
+    const std::uint64_t asked = framesIn(request.startSeconds, request.endSeconds, request.fps);
+    if (tool == "render.start" && request.format != RenderFormat::Video && !wanted && asked > kMostAgentFrames &&
+        session->client().kind == ClientKind::StudioAgent) {
+        return ToolResult::failure(
+            ToolErrorCode::InvalidArguments,
+            fmt::format("{} frames as pictures is too many for a check (at most {})", asked, kMostAgentFrames),
+            "render a clip instead: output \"video\" with a .mp4 path, then look at it with footage.look (`consecutive`, `part`). A clip "
+            "loses about a tenth of the finest shimmer, so judge flicker smaller than a pixel on a few PNG frames of the worst "
+            "moment. If the person asked for the frames themselves, pass deliverFrames: true",
+            json{{"field", "output"}});
     }
     if (auto refused = cameraAndView(args, ctx, request)) {
         return std::move(*refused);
@@ -610,6 +626,9 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                     {"renderer", rendererName(request.renderer)},
                     {"pathtrace", traceJson(request)},
                     {"path", reported.string()}};
+    if (wanted) {
+        normalised["deliverFrames"] = true; // the clean-up leaves these alone
+    }
     // ADR-2163: what this job renders, fixed now: the documents as document.get hashes them, the revisions, the
     // engine, the session, the effective tier and the snapshot's own hash.
     std::error_code ec;
@@ -1264,6 +1283,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"height", schema::integer("Pixels (default: the project's render height; a height alone sets the width the same way)", 1.0, 16384.0)},
                         {"output", schema::string("png or exr (a folder of frames) or video (a file)",
                                                   {"png", "exr", "video"})},
+                        {"deliverFrames", schema::boolean("The person asked for the frames themselves: Studio's agents may then "
+                                                          "render more than 120, and the clean-up leaves them alone. For a "
+                                                          "check of motion render a video and use footage.look")},
                         {"path", schema::string("The folder (png, exr) or movie file (video, .mp4 or .mov); relative "
                                                 "to the project folder; inside a write root")},
                         {"tier", schema::string("Quality tier (default: the project's, normally offline)",

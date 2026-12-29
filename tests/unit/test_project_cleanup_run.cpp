@@ -624,3 +624,17 @@ TEST_CASE("a project whose history cannot be read says that its clean-up is paus
     w.settle();
     CHECK(p.contents() == before);
 }
+
+TEST_CASE("frames the person asked an agent for stay", "[cleanup]") {
+    const Project p;
+    for (const char* folder : {"wanted", "check"}) {
+        const std::string d = std::string("renders/") + folder;
+        p.write(d + "/frame_000000.png", folder, 1);
+        p.record(d + "/avgen-render.json", "sequence", {d + "/frame_000000.png"}, 1);
+    }
+    json record = json::parse(p.read("renders/wanted/avgen-render.json"));
+    record["request"]["deliverFrames"] = true;
+    p.write("renders/wanted/avgen-render.json", record.dump(), 1);
+    CHECK(p.plan(Level::Least).find("renders/wanted/frame_000000.png")->action == Action::Keep);
+    CHECK(p.plan(Level::Least).find("renders/check/frame_000000.png")->action == Action::Go);
+}
