@@ -63,6 +63,7 @@ struct VolumeStats {
     std::uint32_t shadowSteps = 0;      // ADR-570's self-shadow march, 0 = off
     std::uint32_t placedShadowSteps = 0; // ADR-3191: the shadow march's steps for placed volumes this frame (0 = none)
     std::uint32_t placedShaded = 0;      // ...and how many placed volumes were shaded
+    bool plainMarch = false;             // ADR-3383: drawn by the pipeline without the features the frame does not use
     bool halfResolution = true;         // true when the march runs below the scene's resolution
     // ADR-139: what the tier actually asked for and what it produced, so a reader of a record
     // can tell a scale that was applied from one that was clamped away by a small viewport.
@@ -190,6 +191,13 @@ public:
     void setTimeline(gpu::FrameTimeline* timeline);
     // Reads this frame's march + composite time back off the timeline, after it was collected.
     void collectTimings();
+
+    // ADR-3383, as ProceduralRenderer's (ADR-1805): on, the march without the features a frame does not use compiles in
+    // the background and the general one draws until it lands. Off (every offline render, tests), the first frame that
+    // can take it waits for it, so which one drew a frame never depends on a clock.
+    void setDeferredPipelines(bool on);
+    [[nodiscard]] std::size_t pendingPipelines() const;
+    void retainOnDemandPipelines();
 
     [[nodiscard]] const VolumeStats& stats() const { return stats_; }
     [[nodiscard]] const gpu::RenderTarget& target() const; // the half-res march target (tests)
