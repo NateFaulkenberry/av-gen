@@ -21,7 +21,8 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
   record or a document cannot be read, nothing is removed and Settings says the clean-up is paused for that project.
 - **Deciding and deleting are apart.** `planCleanup` is a pure function: facts in, one verdict and reason a file out.
   `runCleanup` takes only that plan, works only in `art/`, `renders/`, `assets/` and `.avgen/studio/kept/`, follows no link,
-  and looks at each file again just before it goes. A copy goes only while its twin is there. A small copy is written before its
+  and looks at each file again just before it goes. A copy goes only while its twin is there, and a
+  model nothing uses only when a Blender source that stays holds something by its name. A small copy is written before its
   original goes. An imported model's entry leaves the asset list with it, also after a crash between the two.
 - **Two settings**, for the person only: on or off (on), and how much to keep. All three levels keep the current round and
   everything in use, approved or marked.

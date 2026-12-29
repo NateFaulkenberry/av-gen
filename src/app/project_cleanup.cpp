@@ -1,5 +1,7 @@
 #include "app/project_cleanup.hpp"
 
+#include "assets/blend_links.hpp"
+
 #include "core/hash.hpp"
 
 #include <fmt/format.h>
@@ -899,6 +901,9 @@ Plan planCleanup(const Facts& facts, Level level) {
                 continue;
             }
             for (const std::string& n : l->second) {
+                if (n.starts_with(assets::kBlendThing)) {
+                    continue; // what is in it, not a file
+                }
                 const std::string_view clean = std::string_view(n).starts_with("//") ? std::string_view(n).substr(2) : std::string_view(n);
                 const std::string w = withPlaceholders(clean);
                 for (const std::string& q : w.find('*') != std::string::npos ? names.matching(w) : names.find(w, dirOf(p)).files) {
@@ -935,7 +940,14 @@ Plan planCleanup(const Facts& facts, Level level) {
             tries.push_back("art/src/blender/" + std::string(stemOf(path)));
         }
         for (const std::string& family : tries) {
-            if (const std::string s = newestReal(family); !s.empty() && stays(s)) {
+            // The model must be in it by its name: a source worked on since may hold something else.
+            const std::string s = newestReal(family);
+            const auto holds = facts.links.find(s);
+            const std::string thing = lowered(stemOf(path));
+            if (!s.empty() && stays(s) && holds != facts.links.end() &&
+                std::ranges::any_of(holds->second, [&](const std::string& n) {
+                    return n.starts_with(assets::kBlendThing) && lowered(std::string_view(n).substr(assets::kBlendThing.size())) == thing;
+                })) {
                 return s;
             }
         }

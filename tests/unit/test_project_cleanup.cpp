@@ -264,7 +264,9 @@ TEST_CASE("a copy of a model goes only while its twin stays", "[cleanup]") {
     pair("lately", 4);
     w.scene(R"(["assets/models/used.glb"])");
     w.agent("art/src/blender/spare.blend", 1, kBig);
-    w.f.links["art/src/blender/spare.blend"] = {};
+    w.f.links["art/src/blender/spare.blend"] = {"thing:other"};
+    CHECK(w.of("assets/models/spare.glb") == Action::Keep); // the source no longer holds it: one of the two stays
+    w.f.links["art/src/blender/spare.blend"] = {"thing:Spare"};
     const Plan p = w.plan();
     const auto copy = [&](const std::string& n) { return *p.find("art/out/" + n + ".glb"); };
     const auto twin = [&](const std::string& n) { return *p.find("assets/models/" + n + ".glb"); };

@@ -77,6 +77,20 @@ std::size_t collect(std::string_view text, std::size_t from, bool last, std::set
     return text.size();
 }
 
+// The names Blender gives its data: two letters for the kind, the name, a zero. Whole ones that end at or after `from`.
+void collectThings(std::string_view text, std::size_t from, std::set<std::string>& out) {
+    for (std::size_t end = text.find('\0', from); end != std::string_view::npos; end = text.find('\0', end + 1)) {
+        std::size_t begin = end;
+        while (begin > 0 && end - begin < 260 && static_cast<unsigned char>(text[begin - 1]) >= 0x20) {
+            --begin;
+        }
+        const std::string_view t = text.substr(begin, end - begin);
+        if (t.size() > 3 && (t.starts_with("OB") || t.starts_with("ME") || t.starts_with("GR"))) {
+            out.insert(std::string(kBlendThing) + std::string(t.substr(2)));
+        }
+    }
+}
+
 struct Closer {
     void operator()(std::FILE* f) const { std::fclose(f); }
 };
@@ -97,7 +111,9 @@ Result<std::vector<std::string>> blendFileNames(const std::filesystem::path& fil
     std::size_t from = 0;
     std::set<std::string> names;
     const auto feed = [&](std::string_view bytes) {
+        const std::size_t before = text.size();
         text.append(bytes);
+        collectThings(text, before, names);
         const std::size_t next = collect(text, from, false, names);
         const std::size_t keepFrom = next > kLongest ? next - kLongest : 0;
         text.erase(0, keepFrom);
