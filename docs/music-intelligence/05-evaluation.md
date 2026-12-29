@@ -1,12 +1,12 @@
 # Music intelligence, part 5: how good it is
 
-2026-12-25. What the finished song analysis gets right, by kind of music, where it fails and why. The targets it is held to are in [04-targets.md](04-targets.md).
+2026-12-25, with the stem and build checks of 2026-12-29. What the finished song analysis gets right, by kind of music, where it fails and why. The targets it is held to are in [04-targets.md](04-targets.md).
 
 ## In short
 
 - **Beats, bars, tempo and sections are clearly better than the engine's own** with the default order (Beat This! for beats, Apple for section starts and key, the engine for the rest).
 - **Steady 4/4 music is the safe case.** Beats score 0.90 to 0.95 on dance music, jazz and computer-composed songs.
-- **Four things still go wrong:** half or double speed on some songs, bars in any metre but 4/4, section starts on slow music with no beat, and a key that is wrong on about one song in four.
+- **Five things still go wrong:** half or double speed on some songs, bars in any metre but 4/4, section starts on slow music with no beat, a key that is wrong on about one song in four, and builds, which are mostly missed in finished songs.
 - **"High confidence" now means it.** Anything told at 0.8 or more was right at least 80 % of the time on songs not used to set it.
 - **Chords, melody, 5/4 and 7/8 are not detected** (ADR-3212).
 
@@ -51,6 +51,31 @@ The tempo is right on 45 of 50 jazz songs (engine 31).
 | "Lithium", held back until now | Electronic | right | not annotated | key wrong (C minor for G minor); the engine had it right |
 
 These are single songs. They show how it behaves on such music, not an average for it.
+
+## How the stems line up, on real songs
+
+`audio.compare_stems` was checked on ten songs with 7 to 38 stems. Every pair it returned (up to 50 a song) was worked out again by `tools/music_lab/score/stems_check.py`, which shares no code with AV Gen and finds the notes itself, or reads them from the published note files where there are any.
+
+| Check | Result |
+|---|---|
+| Pairs told as "together" that do coincide more than chance | 137 of 141 |
+| The same verdict, together or not, under the same rule | 338 of 405 |
+| Pairs only the check calls together | 29. Most involve busy drums: AV Gen says "same grid", the more careful answer |
+| Two microphones of one take ("Take Five": drums, piano) | both together, 97 and 99 % of notes, no lag |
+| Against published notes ("Ches") | 10 of 11 pairs the same verdict; the two together pairs right, no lag |
+| Lag within 15 ms of the check, when it is under 60 ms | 110 of 137 |
+| Lag over 60 ms | 2 of 4. It can be the distance to the next note |
+| Bands both parts carry | a clear miss or a clear extra in 35 of 461 pairs |
+
+So "together" can be trusted, and "same grid" sometimes hides a real pairing.
+
+## Builds on real songs
+
+Three songs have stems the artist made for a build ("Sodium", "Potassium", "Lithium"). They play 11 times in all.
+
+**The rules found 1 of the 11**, and none of the five in "Sodium". On the generated songs they find nearly all. The rules look for a level that climbs, and a finished, loud master hardly gets louder: the build is in what the part does, not in the level. The builds and drops it did claim on real songs were not checked by ear, so nothing is said here about false ones.
+
+The audio-analysis skill now tells an agent this: no build in the list does not mean no build, and a part named for one shows where it is.
 
 ## The failures, and why
 
@@ -110,7 +135,7 @@ The engine and Beat This! gave the same answer in every repeat tried. **Apple's 
 
 ## What this does not show
 
-- **Metal is not covered.** No metal song with aligned stems and a free licence was found. The industrial rock song is the nearest.
+- **Metal is not covered, and this is closed.** No metal song with aligned stems and a free licence was found. The industrial rock song is the nearest. Dense double-kick drums may well be told at half or double speed; the tempo's `alternatives` name the other.
 - **Sections on five songs were marked from stem levels, not heard.** They count for less.
 - **Windows was not measured.** Every figure here comes from one Mac, and the engine does not build on Windows yet. Apple's analysis does not exist there.
 - **Whether a scene looks better for it.** The next real scene made to music is the judge.
