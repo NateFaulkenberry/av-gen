@@ -293,6 +293,53 @@ TEST_CASE("a scattered scene renders, and the scatter is visible in the picture"
     REQUIRE(mid.y > mid.z * 1.5f);
 }
 
+namespace {
+scene::ProceduralGeometry threeBoxesAt(float x) {
+    scene::ProceduralGeometry proc;
+    proc.source.kind = scene::PrimitiveKind::Box;
+    proc.source.size = glm::vec3(1.0f);
+    for (int i = 0; i < 3; ++i) {
+        spatial::InstanceRecord r;
+        r.position = glm::vec4(x, 0.0f, static_cast<float>(i) * 2.0f, 1.0f);
+        r.rotation = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        r.scale = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+        r.color = glm::vec4(1.0f);
+        r.emissive = glm::vec4(1.0f);
+        proc.instances.push_back(r);
+    }
+    return proc;
+}
+} // namespace
+
+// A sequence hides the worlds a shot is not in by clearing `visible`; the raster skips such a scatter, and the tracer
+// drew it: a traced city shot had the hidden plaza's buildings standing in it.
+TEST_CASE("a hidden procedural scatter is not traced", "[unit][pathtrace][procedural]") {
+    scene::Scene s;
+    s.procedurals.push_back(threeBoxesAt(-10.0f));
+    s.procedurals.push_back(threeBoxesAt(10.0f));
+    REQUIRE(pathtrace::buildSnapshot(s).instanced.size() == 2);
+
+    s.procedurals[0].visible = false;
+    const pathtrace::Snapshot snap = pathtrace::buildSnapshot(s);
+    REQUIRE(snap.instanced.size() == 1);
+    CHECK(snap.instanceCount() == 3);
+    CHECK(snap.instanced[0].source.entityIndex == 1); // still the scene's own index: a pick names the right object
+    CHECK(snapshotBounds(snap).lo.x > 0.0f);
+
+    // Hidden glass is not said to be left to the raster either, which draws none of it.
+    s.procedurals[0].material.refraction.strength = 1.0f;
+    REQUIRE(pathtrace::rasterOwnedProcedural(s.procedurals[0]));
+    pathtrace::SnapshotOptions hybrid;
+    hybrid.rasterOwnedPassThrough = true;
+    const auto leftToRaster = [&](bool visible) {
+        s.procedurals[0].visible = visible;
+        const auto entries = pathtrace::buildSnapshot(s, nullptr, 0.0, hybrid).capabilities.entries;
+        return std::any_of(entries.begin(), entries.end(), [](const auto& c) { return c.feature == "refractive procedural"; });
+    };
+    CHECK(leftToRaster(true));
+    CHECK_FALSE(leftToRaster(false));
+}
+
 // ---- Embree instancing (Phase 8) -----------------------------------------------------------
 
 TEST_CASE("procedural scatter is instanced: geometry stored once, drawn many times",
