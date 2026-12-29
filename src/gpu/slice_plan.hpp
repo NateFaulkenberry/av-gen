@@ -97,6 +97,10 @@ private:
     std::unordered_map<std::string, Sizes, Hash, std::equal_to<>> costs_;
 };
 
+// Whether a pass's rows cost alike. Even: every pixel does the same few reads (a tonemap, a copy), so one band speaks for the
+// rest. Uneven, the default: geometry, a march, anything that is dear only where something stands.
+enum class RowCost : std::uint8_t { Uneven, Even };
+
 // The bands of one pass, one at a time: each is sized from how long the ones before it took.
 class BandWalk {
 public:
@@ -105,13 +109,14 @@ public:
         std::uint32_t end = 0;
     };
     // `rowMs` is the dearest row known (0: nothing is known, start thin).
-    BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning);
+    BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost = RowCost::Uneven);
     [[nodiscard]] bool finished() const { return next_ >= height_; }
     [[nodiscard]] Band next() const; // the band to draw now
     void done(double ms);            // it was drawn, in this long
     // The band was as small as a band gets and still ran past `refuseAboveMs`: cutting cannot help.
     [[nodiscard]] bool stuck() const { return stuck_; }
-    // The rows left would fit one piece even if they cost four times what the last ones did: draw them without a wait.
+    // The rows left would fit one piece even if they cost four times what the last ones did, and as much as the dearest row
+    // known (ADR-3367): draw them without a wait. An unmeasured pass of uneven rows sends a sixteenth of itself at most.
     [[nodiscard]] bool restIsCheap() const;
     [[nodiscard]] Band rest() const { return {next_, height_}; }
 
@@ -125,6 +130,8 @@ public:
 
 private:
     [[nodiscard]] std::uint32_t aligned(double rows) const;
+    [[nodiscard]] double unseenRows() const; // the most rows of an unmeasured pass that go out in one piece
+    [[nodiscard]] double knownRowMs() const; // the dearest row an earlier frame measured, or 0 when it says nothing
     SliceTuning tuning_;
     std::uint32_t height_ = 0;
     std::uint32_t next_ = 0;
@@ -139,7 +146,9 @@ private:
     double peakRowMs_ = 0.0;
     std::uint32_t bands_ = 0;
     bool stuck_ = false;
+    double knownRowMs_ = 0.0; // the constructor's `rowMs`
     bool unmeasured_ = false; // nothing was known when the walk began
+    RowCost cost_ = RowCost::Uneven;
 };
 
 } // namespace avgen::gpu

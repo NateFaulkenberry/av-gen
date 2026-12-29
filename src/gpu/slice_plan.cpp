@@ -98,7 +98,8 @@ void SliceBook::learnBands(std::string_view label, double pixels, double ms, dou
     c.peakWidth = width;
 }
 
-BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning) : tuning_(tuning), height_(height), unmeasured_(!(rowMs > 0.0)) {
+BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost)
+    : tuning_(tuning), height_(height), knownRowMs_(std::max(rowMs, 0.0)), unmeasured_(!(rowMs > 0.0)), cost_(cost) {
     // Unmeasured: a 64th of the picture. A frame that would take 5 s whole starts with about 80 ms.
     rows_ = rowMs > 0.0 ? aligned(tuning_.targetMs / rowMs) : aligned(static_cast<double>(height) / 64.0);
 }
@@ -107,6 +108,13 @@ std::uint32_t BandWalk::aligned(double rows) const {
     const double step = tuning_.minRows;
     const double r = std::clamp(std::floor(rows / step) * step, step, static_cast<double>(std::max(height_, 1u)) + step);
     return static_cast<std::uint32_t>(r);
+}
+
+double BandWalk::unseenRows() const { return std::max(static_cast<double>(height_) / 16.0, 2.0 * tuning_.minRows); }
+
+double BandWalk::knownRowMs() const {
+    // Where most of a band is the same whatever its rows (vertex work), the dearest row was measured with it inside.
+    return fixedMs_ > 0.25 * tuning_.targetMs ? 0.0 : knownRowMs_;
 }
 
 BandWalk::Band BandWalk::next() const {
@@ -150,13 +158,25 @@ void BandWalk::done(double ms) {
     }
     // A pass measured for the first time: a sixteenth of the picture at most, however cheap the rows so far.
     if (unmeasured_) {
-        want = std::min(want, std::max(static_cast<double>(height_) / 16.0, 2.0 * tuning_.minRows));
+        want = std::min(want, unseenRows());
+    }
+    // ADR-3367: rows that cost nothing do not make the next ones cheap. No band grows past what the dearest row known would
+    // make too long.
+    if (const double known = knownRowMs(); known > 0.0) {
+        want = std::min(want, tuning_.sliceAboveMs / known);
     }
     rows_ = aligned(want);
 }
 
 bool BandWalk::restIsCheap() const {
-    return bands_ > 0 && !finished() && 4.0 * rowMs_ * static_cast<double>(height_ - next_) <= tuning_.sliceAboveMs;
+    if (bands_ == 0 || finished()) {
+        return false;
+    }
+    const auto left = static_cast<double>(height_ - next_);
+    if (unmeasured_ && cost_ == RowCost::Uneven && left > unseenRows()) {
+        return false; // ADR-3367: an empty sky says nothing about what stands under it
+    }
+    return std::max(4.0 * rowMs_, knownRowMs()) * left <= tuning_.sliceAboveMs;
 }
 
 double BandWalk::wholeMs() const {

@@ -52,7 +52,8 @@ public:
 
     using Draw = std::function<void(wgpu::RenderPassEncoder&, bool first)>;
     void pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
-              std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw);
+              std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw,
+              RowCost cost = RowCost::Uneven);
     // Submits what `encoder` holds without waiting for it, and starts a new one.
     void cut(wgpu::CommandEncoder& encoder, std::string_view label);
     // The same, waited for and proved. False ends the frame's work.
@@ -81,7 +82,7 @@ public:
 
 private:
     void bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
-               std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe);
+               std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe, RowCost cost);
     void noteWhy(std::string_view label, std::uint32_t width, std::uint32_t height);
     void fail(std::string why) { failure_ = std::move(why); }
 
@@ -98,10 +99,11 @@ private:
 };
 
 // One render pass of the frame, `width` by `height`. `timeline` may be null, and so may its slicer: then this is
-// BeginRenderPass, `draw`, End. The label is the descriptor's.
+// BeginRenderPass, `draw`, End. The label is the descriptor's. `cost` is Even only where
+// every pixel does a few reads, so what the picture shows cannot make some rows many times dearer (ADR-3367).
 template <typename Draw>
 void encodePass(FrameTimeline* timeline, wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc,
-                std::uint32_t width, std::uint32_t height, Draw&& draw) {
+                std::uint32_t width, std::uint32_t height, Draw&& draw, RowCost cost = RowCost::Uneven) {
     WorkSlicer* slicer = timeline != nullptr ? timeline->slicer() : nullptr;
     if (slicer == nullptr || !slicer->enabled()) {
         wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&desc);
@@ -112,7 +114,7 @@ void encodePass(FrameTimeline* timeline, wgpu::CommandEncoder& encoder, const wg
     const std::string_view label = desc.label.data == nullptr ? std::string_view("pass")
                                    : desc.label.length == WGPU_STRLEN ? std::string_view(desc.label.data)
                                                                       : std::string_view(desc.label.data, desc.label.length);
-    slicer->pass(encoder, desc, label, width, height, timeline, std::ref(draw));
+    slicer->pass(encoder, desc, label, width, height, timeline, std::ref(draw), cost);
 }
 
 } // namespace avgen::gpu

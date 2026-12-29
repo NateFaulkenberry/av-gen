@@ -471,7 +471,7 @@ void TemporalHistory::encodeCapture(wgpu::CommandEncoder& encoder, const wgpu::T
         rp.SetPipeline(im.captureColour);
         rp.SetBindGroup(0, group);
         rp.Draw(3);
-    });
+    }, gpu::RowCost::Even);
 
     ring.info[ring.writeLayer] = LayerInfo{im.captureFrame, im.renderTime, true};
     im.haveCapture = true;

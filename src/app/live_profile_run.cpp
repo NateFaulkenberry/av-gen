@@ -17,6 +17,7 @@
 #include "gpu/context.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/work_slicer.hpp"
 #include "platform/window.hpp"
 #include "rendering/importance.hpp"
 #include "rendering/scene_renderer.hpp"
