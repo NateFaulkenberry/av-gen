@@ -1,6 +1,6 @@
 # ADR-3366: A fog that changes within the march's step is read finer than the step
 
-- Status: Proposed (one project's look changes; waiting for the owner)
+- Status: Accepted (the look approved on an offline clip)
 - Related: ADR-710 (steps go where the media are), ADR-718 (the flow's band-limit), ADR-461 (the jitter), ADR-143 and
   ADR-2212 (no temporal accumulation)
 - Code: `shaders/fog.wgsl` (`fogShapeBase`, `fogCellSamples`, `fogCellDensest`, `fogCellAt`, `fogColourKeys`),
@@ -67,3 +67,17 @@ Camera 2 m up, held, Preview, by patch of ground:
 Against a 64-step march, a wisp of mist in this view stands 15 to 25% too strong. It is in the same place.
 
 `volume.march` at Realtime went from 13.7 to 15.0 ms on that view, and from 12.1 to 11.6 ms from 45 m up.
+
+At the Offline tier, 1080p, a frame of that view takes about a second; `volume.march` is 261 ms of it on average.
+
+Not measured: the cost at Preview, the cost of a plain fog, and whether a scene whose fog has neither flow nor detail
+draws the same bytes as before. The code keeps the old read for such a fog; no render has been compared.
+
+## Known limit
+
+In one dark corner, where a thin sunlit mist lies before unlit stairs, Preview draws soft bands that hold for some frames
+and jump, and Realtime draws fainter ones that move with the scene. The step count is what matters: on the same
+quarter-size buffer 24 steps remove most of it and 64 all of it, and Offline, at 32 steps and full size, does not show it.
+The upsample's depth weights, the jitter, the environment's air and the local lights make no difference. Why the bands
+follow the stairs is not fully explained: placing the steps from a smoothed surface distance only softened them.
+It is accepted as it is. 24 steps at Preview made a whole frame about 5 ms dearer in a rough comparison.
