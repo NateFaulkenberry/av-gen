@@ -84,6 +84,7 @@ void TakePlayer::restoreTempo() {
 TakePlayer::~TakePlayer() {
     stop();
     if (opened_) {
+        engine_.audioCameBack(audioBefore_);
         engine_.setTakeReplaying(false);
     }
     std::error_code ec;
@@ -137,6 +138,7 @@ Result<std::unique_ptr<TakePlayer>> TakePlayer::open(Engine& engine, const std::
         }
     }
     player->opened_ = true;
+    player->audioBefore_ = engine.audioPlace(); // before the take's input or another project takes its place
     engine.setTakeReplaying(true); // until the player goes, however it goes
     return player;
 }

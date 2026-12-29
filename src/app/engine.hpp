@@ -1468,13 +1468,28 @@ public:
     // waveform under the new clips. That was rare when audio changed only on an explicit load and
     // became likely the moment a clip drag started re-mixing.
     [[nodiscard]] std::uint64_t audioRevision() const { return audioRevision_; }
-    // Whether the audio of `revision` is the audio loaded now: nothing changed it, or a take that went to another
-    // project has come back and loaded it again.
+    // Whether the audio of `revision` is the audio loaded now: nothing changed it, or a take played, and the same
+    // audio was put back after it (loaded again, or given back after being set aside for the take's input).
     [[nodiscard]] bool sameAudioAs(std::uint64_t revision) const {
         return revision == audioRevision_ || (revision == audioLeftAt_ && audioRevision_ == audioBackAt_);
     }
     // A take is playing: what is in the engine is the take's. Work that was started before it keeps its result
     // until the take is over.
+    struct AudioPlace {
+        std::uint64_t revision = 0;
+        std::filesystem::path path;
+        Hash128 track;
+    };
+    [[nodiscard]] AudioPlace audioPlace() const { return {audioRevision_, audioPath_, trackKey_}; }
+    void audioCameBack(const AudioPlace& was) {
+        if (was.path != audioPath_ || was.track != trackKey_) {
+            return; // other audio
+        }
+        if (was.revision != audioBackAt_) {
+            audioLeftAt_ = was.revision; // else: left again before anything changed the audio
+        }
+        audioBackAt_ = audioRevision_;
+    }
     [[nodiscard]] bool takeReplaying() const { return takeReplaying_; }
     void setTakeReplaying(bool replaying) { takeReplaying_ = replaying; }
     // ---- analysis stems (ADR-1520) --------------------------------------------------------------
@@ -2304,7 +2319,6 @@ private:
         bool baselineValid = false;
         params::ParameterBasis basis;
         ProjectRevisions revisions;
-        std::uint64_t audioRevision = 0;
     };
     [[nodiscard]] ProjectPlace projectPlace() const;
     // Loads `copy` (written by `writeProjectCopy` at that place) and is at `place` again.
@@ -2378,7 +2392,7 @@ private:
 
     std::shared_ptr<ContactScans> contactScans_;
     std::unique_ptr<OfflineWorker> offlineWorker_; // ADR-3356
-    std::uint64_t audioLeftAt_ = 0; // `audioRevision_` before a take left the project, and after it came back
+    std::uint64_t audioLeftAt_ = 0; // `audioRevision_` before a take played, and after the same audio was back
     std::uint64_t audioBackAt_ = 0;
     bool takeReplaying_ = false;
     std::vector<audio::AudioClip> audioClips_;

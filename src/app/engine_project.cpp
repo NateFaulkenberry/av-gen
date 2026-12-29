@@ -1564,8 +1564,7 @@ Result<void> Engine::reloadCurrentProject(const std::filesystem::path& scratch) 
 
 Engine::ProjectPlace Engine::projectPlace() const {
     return {projectPath_,     compositionPath_,     sceneEdit_,       sceneEdit_.projectGeneration == projectGeneration_,
-            projectBaseline_, projectBaselineValid_, parameterBasis_, revisions_,
-            audioRevision_};
+            projectBaseline_, projectBaselineValid_, parameterBasis_, revisions_};
 }
 
 Result<void> Engine::returnTo(const ProjectPlace& place, const std::filesystem::path& copy) {
@@ -1582,10 +1581,6 @@ Result<void> Engine::returnTo(const ProjectPlace& place, const std::filesystem::
     projectBaselineValid_ = place.baselineValid;
     parameterBasis_ = place.basis;
     revisions_ = place.revisions;
-    if (place.audioRevision != audioBackAt_) {
-        audioLeftAt_ = place.audioRevision; // else: left again before anything changed the audio
-    }
-    audioBackAt_ = audioRevision_;
     return {};
 }
 

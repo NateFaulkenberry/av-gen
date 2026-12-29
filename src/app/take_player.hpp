@@ -88,6 +88,7 @@ private:
     std::int64_t playingSince_ = 0;
     bool running_ = false;
     bool opened_ = false; // this player told the engine a take is playing
+    Engine::AudioPlace audioBefore_;
     float smoothingBefore_ = 1.0f;
     audio::AudioTempo tempoBefore_;
     std::optional<double> anchorBefore_;

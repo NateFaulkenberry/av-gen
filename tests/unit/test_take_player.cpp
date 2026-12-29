@@ -1439,3 +1439,82 @@ TEST_CASE("Work started before a take is still for the song after the take has b
     REQUIRE(rig.engine.loadAudio(song).has_value()); // the person's own change of audio
     CHECK_FALSE(rig.engine.sameAudioAs(audio));
 }
+
+// ADR-3375: a live input sets the project's song aside, and a take's recorded input does the same.
+TEST_CASE("A take with recorded input replays with the song set aside, and gives it back", "[take][player]") {
+    Rig rig;
+    const fs::path song = rig.dir / "song.wav";
+    REQUIRE(audio::AudioFile::fromInterleaved(testsupport::sine(220.0f, kRate, kRate), 1, kRate)
+                .writeWav(song)
+                .has_value());
+    REQUIRE(rig.engine.loadAudio(song).has_value());
+    REQUIRE(rig.engine.saveProject(rig.project.path).has_value());
+
+    Stage stage(rig.project.path);
+    CHECK(stage.engine.audioFile() == nullptr); // as it was live
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "over"));
+    REQUIRE(recorder.has_value());
+    for (int f = 0; f < 15; ++f) {
+        stage.step();
+    }
+    REQUIRE((*recorder)->stop().has_value());
+
+    const std::uint64_t audio = rig.engine.audioRevision();
+    rig.open((*recorder)->directory());
+    rig.seek(10);
+    CHECK(rig.engine.audioFile() == nullptr);
+    CHECK_FALSE(rig.engine.sameAudioAs(audio));
+    rig.player.reset();
+    CHECK(rig.engine.audioFile() != nullptr);
+    CHECK(rig.engine.sameAudioAs(audio)); // work started before the take still applies
+}
+
+TEST_CASE("A take played to the project's song with only MIDI in replays with that song", "[take][recorder]") {
+    Rig rig;
+    const fs::path song = rig.dir / "song.wav";
+    REQUIRE(audio::AudioFile::fromInterleaved(testsupport::sine(220.0f, kRate, kRate * 4), 1, kRate)
+                .writeWav(song)
+                .has_value());
+    REQUIRE(rig.engine.loadAudio(song).has_value());
+    REQUIRE(rig.engine.saveProject(rig.project.path).has_value());
+
+    app::Engine night{app::EngineMode::Offline}; // no input, and no output device
+    REQUIRE(night.loadProject(rig.project.path).has_value());
+    REQUIRE(night.play().has_value());
+    FixedStepClock clock{30.0};
+    night.update(night.tick(clock));
+    std::uint64_t frame = 0;
+    std::uint64_t now = take::kReplayOriginNs;
+    app::TakeRecorderOptions o;
+    o.takesDir = rig.dir / "takes";
+    o.name = "sung-midi";
+    o.now = [&] { return now; };
+    o.countInSeconds = 0.0;
+    auto recorder = app::TakeRecorder::start(night, o);
+    INFO((recorder ? std::string() : recorder.error().message));
+    REQUIRE(recorder.has_value());
+    CHECK_FALSE((*recorder)->hasAudio());
+    const auto level = [](app::Engine& e) {
+        const auto id = e.signals().find("audio.rms");
+        REQUIRE(id.has_value());
+        return e.signals().value(*id);
+    };
+    std::vector<float> heard;
+    for (int f = 0; f < 45; ++f) {
+        now = take::kReplayOriginNs + static_cast<std::uint64_t>(take::frameNanos(++frame, {30, 1}));
+        night.update(night.tick(clock));
+        heard.push_back(level(night));
+    }
+    REQUIRE((*recorder)->stop().has_value());
+    REQUIRE(heard.back() > 0.1f);
+
+    rig.open((*recorder)->directory());
+    for (std::size_t f = 0; f < heard.size(); ++f) {
+        rig.seek(f + 1);
+        INFO("frame " << f);
+        CHECK(level(rig.engine) == Approx(heard[f]).margin(0.02));
+    }
+    CHECK(rig.engine.audioFile() != nullptr); // what a render mixes into the video's sound
+    CHECK(rig.engine.track() != nullptr);
+}
+
