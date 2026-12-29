@@ -25,6 +25,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 #include <nlohmann/json.hpp>
 
 #include <cmath>
@@ -33,7 +35,10 @@
 #include <algorithm>
 #include <chrono>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <regex>
+#include <sstream>
 #include <set>
 #include <thread>
 
@@ -941,4 +946,45 @@ TEST_CASE("engine host: a feature a track or a route switches on partway through
     }
     INFO("built after the first frame: " << built);
     CHECK(built.empty());
+}
+
+// A rehearsal draws the same project once for each take, with a new renderer each time. A pass nobody has measured is
+// drawn in bands with the window's thread waiting on each, so a take that forgets what the one before it measured
+// holds the window for that long again (hundreds of milliseconds, take after take).
+TEST_CASE("engine host: a rehearsal measures a pass once, not once for each of its takes",
+          "[gpu][api][jobs][adr1805]") {
+    GpuRig rig("rehearsal-measures-once", true);
+    rig.require("signal.create_source",
+                json{{"kind", "macro"},
+                     {"name", "rehearsed"},
+                     {"settings", {{"knobs", {{{"name", "rehearsedKnob"}, {"default", 0.0}}}}}}});
+    rig.require("midi.add_mapping", json{{"kind", "note"}, {"number", 60}, {"numberHigh", 83},
+                                         {"parameter", "macros/rehearsedKnob"}});
+    rig.require("modulation.create", json{{"source", "macro.rehearsedKnob"},
+                                          {"target", "camera/lens/focalLength"}, {"amount", 4.0}});
+    rig.require("project.set_live_mode", json{{"live", true}});
+
+    std::ostringstream logged;
+    const auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(logged);
+    const auto logger = spdlog::default_logger();
+    const auto level = logger->level();
+    logger->sinks().push_back(sink);
+    logger->set_level(spdlog::level::debug);
+    const json done = rig.run("rehearsal.run", json{{"sweep", true}});
+    logger->set_level(level);
+    logger->sinks().pop_back();
+    INFO(done.dump().substr(0, 2000));
+    REQUIRE(done.at("state") == "succeeded");
+
+    const std::string text = logged.str();
+    const std::regex line("measuring '([^']*)'");
+    std::map<std::string, int> measured;
+    for (std::sregex_iterator it(text.begin(), text.end(), line), end; it != end; ++it) {
+        ++measured[(*it)[1].str()];
+    }
+    REQUIRE_FALSE(measured.empty()); // the picture is large enough for passes to be measured
+    for (const auto& [label, times] : measured) {
+        INFO("pass '" << label << "'");
+        CHECK(times == 1);
+    }
 }

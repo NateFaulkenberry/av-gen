@@ -68,6 +68,9 @@ public:
 
     void learnWhole(std::string_view label, double pixels, double ms) { book_.learnWhole(label, pixels, ms); }
     [[nodiscard]] const SliceBook& book() const { return book_; }
+    // What another slicer on this device measured, instead of measuring it again. It decides how passes are cut, never
+    // what they draw.
+    void adoptBook(const SliceBook& book) { book_ = book; }
 
     struct Stats {
         std::uint32_t slicedPasses = 0; // this frame
