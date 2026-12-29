@@ -1,4 +1,7 @@
 # Conversion only: these never ship and are installed in a venv outside the repository (see fetch_beat_this.py).
+# fetch_beat_this.py installs requirements-beat-this.lock, made from this file:
+#   MACOSX_DEPLOYMENT_TARGET=26.0 uv pip compile --generate-hashes --only-binary :all: --python-version 3.12 \
+#     --python-platform aarch64-apple-darwin --no-header --no-annotate requirements-beat-this.txt -o requirements-beat-this.lock
 # The versions are the ones the converter was verified with (the conversion's --check compares it with PyTorch).
 torch==2.16.0
 torchaudio==2.11.1

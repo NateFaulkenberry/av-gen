@@ -372,12 +372,13 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models/beat_this
-          key: beat-this-${{ hashFiles('tools/models/fetch_beat_this.py', 'tools/models/convert_beat_this.py', 'tools/models/requirements-beat-this.txt', 'src/music/providers/beat_this_model.hpp') }}
+          key: beat-this-${{ hashFiles('tools/models/fetch_beat_this.py', 'tools/models/convert_beat_this.py', 'tools/models/requirements-beat-this.lock', 'src/music/providers/beat_this_model.hpp') }}
       - name: Fetch and convert
         if: steps.model.outputs.cache-hit != 'true'
         run: |
-          command -v uv >/dev/null || brew install uv >/dev/null
-          python3 tools/models/fetch_beat_this.py --venv "$RUNNER_TEMP/beat-this-venv" --work "$RUNNER_TEMP/beat-this-work"
+          # The image's own Python 3.12, so that no other installer is downloaded.
+          PATH="$(ls -d "$RUNNER_TOOL_CACHE"/Python/3.12.*/arm64/bin | tail -1):$PATH"
+          python3.12 tools/models/fetch_beat_this.py --venv "$RUNNER_TEMP/beat-this-venv" --work "$RUNNER_TEMP/beat-this-work"
       - name: Save the converted model
         if: steps.model.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -399,6 +400,8 @@ jobs:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     timeout-minutes: 90
+    outputs:
+      handoff-sha256: ${{ steps.handoff.outputs.sha256 }}
     env:
       XCODE_VERSION: "27.3"
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
@@ -448,6 +451,10 @@ jobs:
         run: |
           tools/ci/sign-app.sh "$RUNNER_TEMP/package/handoff" "$RUNNER_TEMP/rehearsal"
           tools/ci/publish-preview.sh --dry-run "$RUNNER_TEMP/rehearsal"
+      # Passed on apart from the files, so the jobs that take them can tell they are the ones built here.
+      - name: Checksum of the hand-off
+        id: handoff
+        run: echo "sha256=$(cd "$RUNNER_TEMP/package/handoff" && cat unsigned.zip meta.json | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: app-unsigned
@@ -478,7 +485,11 @@ jobs:
           name: app-unsigned
           path: ${{ runner.temp }}/handoff
       - name: Start it and analyse a song
+        env:
+          EXPECTED: ${{ needs.package.outputs.handoff-sha256 }}
         run: |
+          [ -n "$EXPECTED" ] && [ "$(cd "$RUNNER_TEMP/handoff" && cat unsigned.zip meta.json | shasum -a 256 | cut -d' ' -f1)" = "$EXPECTED" ] \
+            || { echo "::error::this is not the app the package job built"; exit 1; }
           [ "$(sw_vers -productVersion | cut -d. -f1)" = 26 ] || { echo "::error::this runner is not macOS 26"; exit 1; }
           ditto -x -k "$RUNNER_TEMP/handoff/unsigned.zip" "$RUNNER_TEMP/app"
           avgen="$RUNNER_TEMP/app/AV Gen.app/Contents/MacOS/avgen"
@@ -535,6 +546,14 @@ jobs:
         with:
           name: app-unsigned
           path: ${{ runner.temp }}/handoff
+      # Before any secret is given to a step that touches the app.
+      - name: Is it the app the package job built?
+        if: steps.secrets.outputs.present == 'true'
+        env:
+          EXPECTED: ${{ needs.package.outputs.handoff-sha256 }}
+        run: |
+          [ -n "$EXPECTED" ] && [ "$(cd "$RUNNER_TEMP/handoff" && cat unsigned.zip meta.json | shasum -a 256 | cut -d' ' -f1)" = "$EXPECTED" ] \
+            || { echo "::error title=NOT SIGNED::the app received is not the one the package job built"; exit 1; }
       - name: Sign, notarize, staple, archive
         if: steps.secrets.outputs.present == 'true'
         env:

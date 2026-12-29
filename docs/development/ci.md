@@ -139,7 +139,8 @@ they are skipped, and the Jobs table says so.
     command ctest registers as `gpu.the-binary-renders-a-frame-headless`.
 - **Beat model** (`beat-model`): the Beat This! model for the app. `tools/models/fetch_beat_this.py` fetches the official
   checkpoint, checks its pinned checksum, converts it and refuses other weights than the app accepts. The model is never
-  committed; it is kept in the cache until the scripts change. A job of its own without secrets, so the Python packages it
+  committed; it is kept in the cache until the scripts change. The Python packages the conversion needs are pinned by
+  checksum (`tools/models/requirements-beat-this.lock`). A job of its own without secrets, so the Python packages it
   installs never run on the machine that builds or signs the app.
 - **App package** (`package`): `tools/package_app.sh --require-music` on a push to `main` or a dispatch: `AV Gen.app`, checked (tracked
   files and the beat model only, no home paths, system libraries only, macOS 26.0, finds its own files, analyses a short song),
@@ -149,7 +150,7 @@ they are skipped, and the Jobs table says so.
   with the macOS 27 SDK. `XCODE_VERSION` and `DEVELOPER_DIR` are set in the job.
 - **App on macOS 26** (`app-floor`): starts that app on `macos-26`, the oldest macOS it promises, and analyses a short
   song (`tools/ci/check-song-analysis.py`): beats from the model, sections and key from the engine, with the reason.
-- **Sign and notarize** (`sign`): a push to `main` only, after the build, the CPU tests, the package and its check on
+- **Sign and notarize** (`sign`): it first checks that the app has the checksum the `package` job gave it. A push to `main` only, after the build, the CPU tests, the package and its check on
   macOS 26 passed, in the
   `release` environment, and the one job with the signing secrets (`tools/ci/sign-app.sh`; `MACOS_APPLICATION_P12`,
   `MACOS_APPLICATION_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`).
