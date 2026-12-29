@@ -5,6 +5,7 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/engine.hpp"
+#include "audio/audio_input.hpp"
 #include "control/midi_learn.hpp"
 #include "ui/studio/store.hpp"
 
@@ -47,6 +48,10 @@ StepResult answerRides(Driver& d) {
 
 StepResult leaveShow(Driver& d) {
     return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
+}
+
+std::string inputName(Driver& d) {
+    return d.engine()->hasLiveInput() ? d.engine()->audioInput()->deviceName() : std::string();
 }
 
 void liveInput(T& t) {
@@ -313,14 +318,20 @@ void addTakeTests(std::vector<TestDef>& out) {
         });
         play(t);
         t.frames("it plays", 20)
+            // A take with sound is heard through the same input path, so what is open must be the recording.
             .check("closed while the take plays", [](Driver& d) -> std::optional<std::string> {
-                return d.engine()->hasLiveInput() ? std::optional<std::string>("the live input is still open")
-                                                  : std::nullopt;
+                const std::string open = inputName(d);
+                return open == "Recorded take"
+                           ? std::nullopt
+                           : std::optional<std::string>("while the take plays the input is \"" + open + "\"");
             })
             .click("Stop", byPartOfId(kPlaying, "###take.stop"));
         waitStopped(t, "stopped");
         t.check("open again", [](Driver& d) -> std::optional<std::string> {
-            return d.engine()->hasLiveInput() ? std::nullopt : std::optional<std::string>("the input did not come back");
+            const std::string open = inputName(d);
+            return !open.empty() && open != "Recorded take"
+                       ? std::nullopt
+                       : std::optional<std::string>("the input did not come back: \"" + open + "\"");
         });
         t.check("no error logged", noErrorsLogged);
         cleanUp(t);
@@ -394,7 +405,15 @@ void addTakeTests(std::vector<TestDef>& out) {
             "with an edit unsaved and autosave due, the project's file is not touched while the take plays; after it "
             "the file has the edit, not the take's state");
         makeTake(t, 8.0);
-        t.step("an unsaved edit",
+        // A person's Studio autosaves from its first frame. A scripted run starts it only when asked, and it takes what
+        // it first sees as already written: it must be watching before the edit is made.
+        t.step("autosave watching",
+               [](Driver& d) {
+                   d.autosaveEvery(3600.0);
+                   return StepResult::done();
+               })
+            .frames("it has looked", 10)
+            .step("an unsaved edit",
                [](Driver& d) {
                    std::string err;
                    (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 43.625}}, &err);

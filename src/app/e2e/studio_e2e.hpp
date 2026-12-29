@@ -225,6 +225,7 @@ public:
     [[nodiscard]] TakeNow takeNow() const;
     [[nodiscard]] std::string renderTake() const;
     [[nodiscard]] ContactSoundPreview::State contactSounds() const; // ADR-3241
+    [[nodiscard]] std::array<float, 2> clockFromSize() const; // the MIDI panel's "Clock from" box, zero before drawn
     // The edit history's undo stack, labels oldest first, and who made the newest entry ("" is the person).
     [[nodiscard]] std::vector<std::string> historyLabels() const;
     [[nodiscard]] std::string newestAuthor() const;

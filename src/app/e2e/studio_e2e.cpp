@@ -411,6 +411,13 @@ bool Driver::sceneHasNode(const std::string& name) {
 }
 ui::SequencePanel* Driver::sequencePanel() { return app_.panel_ != nullptr ? &app_.panel_->sequence : nullptr; }
 ContactSoundPreview::State Driver::contactSounds() const { return app_.contactSounds_.state(); }
+std::array<float, 2> Driver::clockFromSize() const {
+    if (app_.panel_ == nullptr) {
+        return {};
+    }
+    const auto box = app_.panel_->midi.clockBox();
+    return {box.maxX - box.minX, box.maxY - box.minY};
+}
 
 Engine* Driver::engine() { return app_.engine_.get(); }
 void Driver::setSavedAudioInput(const std::string& name) { app_.settings_.live.audioInput = name; }

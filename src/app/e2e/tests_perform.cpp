@@ -10,6 +10,8 @@
 
 #include <fmt/format.h>
 
+#include <array>
+
 #include <cstdlib>
 
 #include <algorithm>
@@ -281,8 +283,16 @@ void addPerformTests(std::vector<TestDef>& out) {
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("View, MIDI", [](Driver& d) { return openMenuItem(d, "View", "MIDI"); })
             .frames("the panel opens", 20)
-            .click("Devices", in("MIDI", "Devices"))
+            .step("the Devices tab", [](Driver& d) { return clickInnerTab(d, "Devices"); })
             .frames("settle", 10)
+            // A combo reports no label to the hooks, and this one is inside a tab: the panel says where it drew it.
+            .check("the Devices tab has Clock from",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const std::array<float, 2> size = d.clockFromSize();
+                       return size[0] > 0.0f && size[1] > 0.0f
+                                  ? std::nullopt
+                                  : std::optional<std::string>("the Devices tab drew no Clock from box");
+                   })
             .capture("midi-sync-clock-device")
             .key("go live", "Cmd+Shift+L")
             .frames("the sheet", 6)
