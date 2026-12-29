@@ -303,7 +303,7 @@ TEST_CASE("a model somebody else brought in stays", "[cleanup]") {
     World w;
     w.asset("assets/models/theirs.glb", 1, "art/src/blender/theirs.blend", {}, false);
     w.agent("art/src/blender/theirs.blend", 1, kBig);
-    w.f.links["art/src/blender/theirs.blend"] = {};
+    w.f.links["art/src/blender/theirs.blend"] = {"thing:theirs"}; // it could be made again, and is still theirs
     for (const Level l : kLevels) {
         CHECK(w.of("assets/models/theirs.glb", l) == Action::Keep);
     }
