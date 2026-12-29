@@ -23,6 +23,7 @@
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
@@ -877,7 +878,7 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
                                 << [] { double l[1] = {0.0}; return getloadavg(l, 1) > 0 ? l[0] : -1.0; }());
 }
 
-TEST_CASE("engine host: a feature a track switches on partway through a render builds nothing on this thread",
+TEST_CASE("engine host: a feature a track or a route switches on partway through a render builds nothing on this thread",
           "[gpu][api][jobs][litfeatures]") {
     const fs::path glass = fs::path(AVGEN_GLASS_FIXTURE_DIR) / "glass.glb";
     if (!fs::exists(glass)) {
@@ -896,13 +897,22 @@ TEST_CASE("engine host: a feature a track switches on partway through a render b
     fs::copy_file(glass, rig.root / "glass.glb", fs::copy_options::overwrite_existing);
     json project;
     std::ifstream(rig.root / "jobs.json") >> project;
-    project["timeline"]["tracks"].push_back(json::parse(R"json({
-      "target": "scene/stylized", "component": -1, "enabled": true, "timeBase": "seconds",
-      "mode": "replace", "loopLength": 0.0,
-      "keys": [ { "time": 0.0, "value": [0.0], "interp": "step" }, { "time": 1.0, "value": [1.0], "interp": "step" } ]
-    })json"));
+    // By a timeline step, or by a route from an oscillator that starts at zero and passes half at 0.5 s.
+    const bool routed = GENERATE(false, true);
+    CAPTURE(routed);
+    if (!routed) {
+        project["timeline"]["tracks"].push_back(json::parse(R"json({
+          "target": "scene/stylized", "component": -1, "enabled": true, "timeBase": "seconds",
+          "mode": "replace", "loopLength": 0.0,
+          "keys": [ { "time": 0.0, "value": [0.0], "interp": "step" }, { "time": 1.0, "value": [1.0], "interp": "step" } ]
+        })json"));
+    }
     std::ofstream(rig.root / "jobs.json") << project.dump(1);
     rig.require("project.open", json{{"path", (rig.root / "jobs.json").string()}, {"ifDirty", "discard"}});
+    if (routed) {
+        rig.require("signal.create_source", json{{"kind", "lfo"}, {"name", "rise"}});
+        rig.require("modulation.create", json{{"source", "lfo.rise"}, {"target", "scene/stylized"}, {"amount", 1.0}});
+    }
 
     const api::CallResult r = rig.require("render.start", json{{"range", "0:2"}, {"fps", 12}, {"width", 320},
                                                                {"height", 180}, {"output", "png"}, {"path", "seq"}});
