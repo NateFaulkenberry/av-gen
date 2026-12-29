@@ -654,8 +654,19 @@ struct TextureCompressionStats {
     std::size_t pending = 0;                // encodes or cache reads not yet finished
 };
 
+// The mip chains of one state of a scene's textures, built on worker threads (ADR-3374).
+struct SceneMips;
+
 class SceneRenderer {
 public:
+    // ADR-3374, for a job stepped by a window's frame loop: the texture upload `render` would make for `scene`, in pieces.
+    // The mip chains are built on worker threads into `mips` (made here when it is null or of another state of the scene;
+    // keep it to give a second renderer the same chains), then uploaded until `deadline`, at least one texture a call.
+    // True when `scene`'s textures are all uploaded, so a `render` of it uploads none. `scene`'s textures must not change
+    // while `mips` is being built.
+    [[nodiscard]] bool prepareTextures(const scene::Scene& scene, std::shared_ptr<SceneMips>& mips,
+                                       std::chrono::steady_clock::time_point deadline);
+
     SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders);
     ~SceneRenderer();
 
@@ -1182,7 +1193,13 @@ private:
         // mesh, which is every mesh in every scene that has no character in it.
         wgpu::Buffer skin;
         std::uint32_t indexCount = 0;
+        // Where its indices came from: the scene mesh's own, or a level of its LOD chain (ADR-3365).
+        int sourceLevel = -1;
     };
+    // ADR-3365: the same triangles wound the other way, for a mirrored entity. Built the first time one is drawn and
+    // dropped with the meshes, so a scene with nothing mirrored holds none.
+    const wgpu::Buffer& mirroredIndices(const scene::Scene& scene, std::uint32_t mesh, const GpuMesh& geometry);
+    std::unordered_map<const GpuMesh*, wgpu::Buffer> mirroredIndices_;
     // ADR-351: one mesh's coarser rungs on the GPU, and what the selector needs to cost them.
     // `levels[0]` is LOD1 -- LOD0 is `meshes_[base]` and is never copied, which is what keeps the
     // source mesh the only source mesh. Empty for every mesh with no chain, which is all of them
@@ -1217,7 +1234,8 @@ private:
     Result<void> createAuxTargets(std::uint32_t width, std::uint32_t height);
     Result<void> createLightResources();
     // ADR-1813: `withNormal` builds the prepass variant that also writes `prepassNormal_` (fs_depth_normal).
-    Result<wgpu::RenderPipeline> createDepthOnlyPipeline(const wgpu::ShaderModule& module, bool withNormal = false);
+    Result<wgpu::RenderPipeline> createDepthOnlyPipeline(const wgpu::ShaderModule& module, bool withNormal = false,
+                                                         bool cullBack = false);
     Result<wgpu::RenderPipeline> createLinearDepthPipeline(const wgpu::ShaderModule& module);
     Result<void> createAuxDebugResources(const wgpu::ShaderModule& module);
     [[nodiscard]] Result<wgpu::RenderPipeline> auxDebugPipelineFor(wgpu::TextureFormat format);
@@ -1268,6 +1286,10 @@ private:
     Result<wgpu::RenderPipeline> finishPipeline(const wgpu::RenderPipelineDescriptor& desc, const char* label);
     void uploadMeshes(const scene::Scene& scene);
     void uploadTextures(const scene::Scene& scene);
+    [[nodiscard]] bool texturesUploaded(const scene::Scene& scene) const;
+    void beginTextureUpload(const scene::Scene& scene);
+    void uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain);
+    void finishTextureUpload(const scene::Scene& scene);
     // ADR-1642: the material programs' images as one array per colour space, rebuilt when the scene's table changes.
     void uploadProgramTextures(const scene::Scene& scene);
     // ADR-715: uploads the scene's terrain height bake when it is not the one already resident.
@@ -1479,6 +1501,7 @@ private:
     wgpu::RenderPipeline entityRefractCull_;   // ADR-1819
     wgpu::RenderPipeline entityRefractNoCull_; // ADR-1819
     wgpu::RenderPipeline entityRefractDepth_;  // ADR-1819: the depth lay-down
+    wgpu::RenderPipeline entityRefractDepthCull_; // ADR-3365: the same without back faces
     bool entityRefractFailed_ = false;
     std::uint32_t entityRefractFeatures_ = 0x3FFu; // ADR-1819: the lit features the refraction pipelines keep
     std::unique_ptr<GlossySsr> glossySsr_;  // ADR-1820: the pyramid and the SSR draws' group 3
@@ -1513,6 +1536,9 @@ private:
     bool drawFogSky_ = false;     // written when the frame block is packed, read before the scene pass
     wgpu::RenderPipeline depthOnlyPipeline_;   // entities and meshed SDFs, depth prepass and shadows
     wgpu::RenderPipeline depthNormalPipeline_; // ADR-1813: the same, writing the prepass normal for GTAO
+    // ADR-3365: the prepass's pair for a surface whose back faces the colour pass leaves out.
+    wgpu::RenderPipeline depthCullPipeline_;
+    wgpu::RenderPipeline depthNormalCullPipeline_;
     wgpu::RenderPipeline linearDepthPipeline_; // Depth24Plus -> R32Float view-space distance
     // ADR-2254: traced-opaque mode. Created on the first traced frame, so a renderer that never gets one compiles
     // nothing more and binds nothing more.
@@ -1677,6 +1703,8 @@ private:
     std::uint64_t meshVersion_ = ~0ull;
     std::vector<gpu::GpuTexture> textures_;
     const scene::Scene* textureScene_ = nullptr;
+    std::vector<bool> textureIsNormal_;             // of the upload under way
+    const SceneMips* textureUploadFor_ = nullptr;   // the prep a piecewise upload is taking its chains from
     std::uint64_t textureIdentity_ = 0;
     std::uint64_t textureVersion_ = ~0ull;
     std::unordered_map<std::uint64_t, wgpu::BindGroup> materialBindGroups_;

@@ -370,6 +370,15 @@ TEST_CASE("houdini.run past its time is stopped; a cancel kills its group at onc
     t.join();
     REQUIRE_FALSE(cancelled.success);
     CHECK(cancelled.error->code == ai::ToolErrorCode::Cancelled);
+
+    // Stopped from outside the call (a show starting): the call's own flag never turns true.
+    std::thread u([&] { cancelled = lane.call("houdini.run", json{{"code", "sleep 20000\n"}, {"timeoutSeconds", 60}}, project,
+                                              [] { return false; }); });
+    std::this_thread::sleep_for(std::chrono::milliseconds{800});
+    CHECK(lane.cancelRunning());
+    u.join();
+    REQUIRE_FALSE(cancelled.success);
+    CHECK(cancelled.error->code == ai::ToolErrorCode::Cancelled);
 }
 
 namespace {

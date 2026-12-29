@@ -1480,6 +1480,7 @@ void HoudiniLane::waitForProbe() {
 }
 
 bool HoudiniLane::cancelRunning() {
+    stops_.stop(); // before the kill, so whoever sees the process die sees why
     bool was = false;
     std::string marks[2];
     {
@@ -1656,7 +1657,8 @@ void HoudiniLane::probe(HoudiniConfig config, fs::path scratch, fs::path control
 }
 
 api::CallResult HoudiniLane::call(const std::string& tool, const json& arguments, const fs::path& project,
-                                  const std::function<bool()>& cancelled, const std::string& owner) {
+                                  const std::function<bool()>& asked, const std::string& owner) {
+    const std::function<bool()> cancelled = stops_.during(asked);
     if (const AppStatus s = status(); !s.available) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, s.reason,
                                                   "make the asset with another application (Blender) instead", nullptr});

@@ -1,7 +1,10 @@
 #include "ai/read_guard.hpp"
 #include "app/e2e/studio_e2e.hpp"
 #include "api/attach_endpoint.hpp"
+#include "ai/studio_plugin.hpp"
 #include "api/describe.hpp"
+#include "gpu/shader_library.hpp"
+#include "help/database.hpp"
 #include "api/engine_host.hpp"
 #include "api/jsonrpc_server.hpp"
 #include "api/version.hpp"
@@ -24,9 +27,12 @@
 #include "labs/lab.hpp"
 #include "ui/session/tool_ids_gen.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <filesystem>
@@ -57,15 +63,74 @@ std::filesystem::path runningExecutable(const char* argv0) {
     return std::filesystem::path(argv0);
 }
 
+// Looks for the shaders, Help, the assistant's plugin and the asset library exactly where the app does, prints what it
+// found as JSON, and fails when one is missing. No window, GPU or settings file.
+int runCheckInstall(const std::filesystem::path& executable) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path shaders;
+    for (const fs::path& dir : avgen::gpu::ShaderLibrary::defaultSearchDirs(executable)) {
+        if (fs::is_directory(dir, ec)) {
+            shaders = dir.lexically_normal();
+            break;
+        }
+    }
+    avgen::help::HelpDatabase help;
+    const avgen::help::HelpLoadReport report =
+        help.loadFirstAvailable(avgen::help::HelpDatabase::searchDirs(executable));
+    const fs::path plugin = avgen::ai::studioPluginDir(executable);
+    fs::path library;
+    for (const char* candidate : {"../Resources/assets/manifest.json", "../assets/manifest.json"}) {
+        const fs::path path = (executable.parent_path() / candidate).lexically_normal();
+        if (fs::is_regular_file(path, ec)) {
+            library = path;
+            break;
+        }
+    }
+    const nlohmann::json found = {{"shaders", shaders.string()},
+                                  {"help", report.loadedFrom.string()},
+                                  {"helpTopics", report.documents},
+                                  {"studioPlugin", plugin.string()},
+                                  {"assetLibrary", library.string()}};
+    std::printf("%s\n", found.dump(2).c_str());
+    return !shaders.empty() && report.documents > 0 && !plugin.empty() && !library.empty() ? 0 : 1;
+}
+
+// Finder starts an app with PATH=/usr/bin:/bin:/usr/sbin:/sbin and in "/". The tools a person installed (claude, its
+// node, blender-mcp, ffmpeg) are looked for on PATH, so the usual places go at its end; "/" cannot be written, so
+// relative paths start at the home folder. A program run from anywhere else is left as it was.
+void prepareBundleEnvironment(const std::filesystem::path& executable) {
+    if (executable.string().find(".app/Contents/MacOS/") == std::string::npos) {
+        return;
+    }
+    const char* home = std::getenv("HOME");
+    const char* current = std::getenv("PATH");
+    std::string path = current != nullptr ? current : "/usr/bin:/bin:/usr/sbin:/sbin";
+    path += ":/opt/homebrew/bin:/usr/local/bin";
+    if (home != nullptr) {
+        path += ":" + std::string(home) + "/.local/bin";
+    }
+    ::setenv("PATH", path.c_str(), 1);
+    std::error_code ec;
+    if (home != nullptr && std::filesystem::current_path(ec) == "/") {
+        std::filesystem::current_path(home, ec);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    prepareBundleEnvironment(runningExecutable(argv[0]));
     // ADR-2150: the version and the published contracts need no window, GPU, engine or settings file.
     if (argc > 1 && std::string(argv[1]) == "--version") {
         return avgen::api::runVersionCommand();
     }
     if (argc > 1 && std::string(argv[1]) == "--describe") {
         return avgen::api::runDescribeCommand(argc, argv);
+    }
+    // What a ready-built app finds beside itself (tools/package_app.sh and the installer).
+    if (argc > 1 && std::string(argv[1]) == "--check-install") {
+        return runCheckInstall(runningExecutable(argv[0]));
     }
     // ADR-2261: Studio's generated tool ids, from the same registry (tools/gen_api.sh writes both).
     if (argc > 1 && std::string(argv[1]) == "--describe-ui") {
@@ -238,7 +303,7 @@ int main(int argc, char** argv) {
     // ADR-1392: the application is on the heap so the time its teardown takes can be measured and logged. "Quitting
     // is slow after opening several projects" was a report nothing could put a number on.
     auto app = std::make_unique<avgen::app::Application>();
-    if (auto r = app->init(*options, std::filesystem::path(argv[0])); !r) {
+    if (auto r = app->init(*options, runningExecutable(argv[0])); !r) {
         avgen::log::error("initialisation failed: {}", r.error().message);
         return 1;
     }

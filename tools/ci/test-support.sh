@@ -21,15 +21,18 @@ case "$mode" in
         [[ -d "$build" ]] || { echo "test-support: no $build" >&2; exit 2; }
         mkdir -p "$(dirname "$tarball")"
         list="$(mktemp)"
-        # The helpers: every executable the test targets build beside avgen_tests, except the two test binaries
-        # themselves (CI ships those separately) and the CTest/Catch scaffolding.
-        for h in avgen_attach_helper avgen_fake_claude avgen_fake_blender_mcp avgen_fake_hython avgen_fake_painter \
-                 avgen_fake_sampler avgen_fake_substance avgen_gpulock_probe; do
-            [[ -x "$build/tests/$h" ]] || { echo "test-support: $build/tests/$h was not built" >&2; exit 1; }
-            echo "$build/tests/$h" >> "$list"
-        done
-        [[ -x "$build/tools/avgen_audio_lab_replay" ]] || { echo "test-support: $build/tools/avgen_audio_lab_replay was not built" >&2; exit 1; }
-        echo "$build/tools/avgen_audio_lab_replay" >> "$list"
+        # The helpers: the list CMake writes from the same calls that bake their paths into avgen_tests
+        # (avgen_test_helper in tests/CMakeLists.txt), so it cannot fall behind them.
+        [[ -s "$build/test-helpers.txt" ]] || { echo "test-support: $build/test-helpers.txt missing" >&2; exit 1; }
+        root="$(pwd -P)"
+        while IFS= read -r h; do
+            [[ -n "$h" ]] || continue
+            [[ -x "$h" ]] || { echo "test-support: $h was not built" >&2; exit 1; }
+            [[ "$h" == "$root"/* ]] || { echo "test-support: $h is outside $root" >&2; exit 1; }
+            echo "${h#"$root"/}" >> "$list"
+        done < "$build/test-helpers.txt"
+        # The fixtures the build generates and avgen_tests opens by their build-tree paths (AVGEN_*_FIXTURE_DIR).
+        [[ -d "$build/test-fixtures" ]] && find "$build/test-fixtures" -type f >> "$list"
         # The generated install rules, in every directory (test_install_layout follows the include() chain).
         find "$build" -name cmake_install.cmake -not -path '*/CMakeFiles/*' >> "$list"
         [[ -f "$build/cmake_install.cmake" ]] || { echo "test-support: $build/cmake_install.cmake missing" >&2; exit 1; }

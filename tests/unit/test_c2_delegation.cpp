@@ -10,6 +10,7 @@
 #include "ai/claude_stream.hpp"
 #include "ai/context.hpp"
 #include "ai/delegation.hpp"
+#include "ai/engine_tools.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 
@@ -168,7 +169,7 @@ TEST_CASE("A rate-limited subagent is flagged; per-message usage is summed once 
 
 TEST_CASE("The agents file: tools is an array, each agent has its own server and its own ticket", "[ai][delegation][adr2413]") {
     const auto& roles = ai::defaultAgentRoles();
-    REQUIRE(roles.size() == 2);
+    REQUIRE(roles.size() == 3);
     const std::map<std::string, std::string> tickets{{"engine", std::string(64, 'a')}, {"art", std::string(64, 'b')}};
     const json file = json::parse(ai::agentsFileText(roles, "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
     REQUIRE(file.contains("engine"));
@@ -278,6 +279,34 @@ TEST_CASE("The launch: --agents and the agents' own servers only with delegation
     CHECK(mcp.find("avgen-engine") == std::string::npos);
 }
 
+TEST_CASE("No Claude role brings in a song to test with", "[ai][delegation]") {
+    const auto says = [](const std::string& text) {
+        INFO(text);
+        CHECK(text.find("Never bring a song, stem or sound into a project to test with") != std::string::npos);
+        CHECK(text.find("only when the person asked for that sound in this project") != std::string::npos);
+        CHECK(text.find("nothing to test them against") != std::string::npos);
+    };
+    says(ai::claudeRoleText()); // the orchestrator
+    for (const bool blender : {false, true}) {
+        for (const ai::AgentRole& r : ai::agentRoles(ai::ArtApps::blenderOnly(blender), ai::AgentPlan{}, false)) {
+            if (r.name == ai::kReviewerRole) {
+                continue; // ADR-3371: it can import nothing (below)
+            }
+            says(r.prompt);
+        }
+    }
+    ai::ToolRegistry tools;
+    ai::registerEngineTools(tools);
+    for (const char* name : {"asset.import_audio", "audio.import_stem"}) {
+        INFO(name);
+        const ai::Tool* tool = tools.find(name);
+        REQUIRE(tool != nullptr);
+        CHECK(tool->definition.description.find("only when the person asked for this sound") != std::string::npos);
+        CHECK(tool->definition.description.find("never to test") != std::string::npos);
+        CHECK_FALSE(ai::roleMayCall(ai::kReviewerRole, name, tools));
+    }
+}
+
 TEST_CASE("Every Claude role may research on the web, and is told how (ADR-2880)", "[ai][delegation][adr2880]") {
     const auto says = [](const std::string& text) {
         INFO(text);
@@ -288,6 +317,10 @@ TEST_CASE("Every Claude role may research on the web, and is told how (ADR-2880)
     says(ai::claudeRoleText()); // the orchestrator
     for (const bool blender : {false, true}) {
         for (const ai::AgentRole& r : ai::agentRoles(ai::ArtApps::blenderOnly(blender), ai::AgentPlan{}, false)) {
+            if (r.name == ai::kReviewerRole) {
+                CHECK(r.prompt.find("WebSearch") == std::string::npos); // ADR-3371: it looks at what it is given
+                continue;
+            }
             says(r.prompt); // the engine agent, and the art agent with and without its Blender lane
         }
     }

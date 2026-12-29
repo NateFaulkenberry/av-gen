@@ -170,6 +170,9 @@ MainTrack parseMainTrack(const json& r) {
         return t;
     }
     t.hasAudio = a->value("hasAudio", false);
+    if (const auto aside = a->find("songNotInUse"); aside != a->end() && aside->is_object()) {
+        t.setAside = text(*aside, "file");
+    }
     t.file = fileName(text(*a, "file"));
     t.durationSeconds = number(*a, "durationSeconds");
     t.beatCount = static_cast<int>(number(*a, "beatCount"));

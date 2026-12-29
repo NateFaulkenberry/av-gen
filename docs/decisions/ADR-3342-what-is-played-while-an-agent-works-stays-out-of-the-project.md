@@ -27,6 +27,8 @@ changed the project under it.
 6. An agent's read of a signal that answers live input, and of a `modulatedValue` that holds something played, says
    "held back: live input".
 7. The status bar says what is happening, and afterwards how many positions were kept and where the agent's value stayed.
+   Amended 28 December 2026: it says so only once a key, a knob or an OSC position was played on a parameter or a press was
+   held back during this work, and it speaks of the project not changing, never of saving.
 
 A recording of a performance (ADR-3336, ADR-3338) takes its input before the layer, so it holds what was played.
 
@@ -39,7 +41,7 @@ A recording of a performance (ADR-3336, ADR-3338) takes its input before the lay
    `performance.get_stats` can only count the screen's frames, and says so (`includesLivePlaying`).
 
 10. Perform has no status bar, so it shows the same line beside its Monitor heading, on that row: nothing moves when it
-    comes or goes.
+    comes or goes. The same condition holds there (amended 28 December 2026).
 
 ## Limits
 

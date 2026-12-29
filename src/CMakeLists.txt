@@ -206,6 +206,9 @@ if(APPLE)
     # ADR-2109: that cache is shared by every worktree's avgen and macOS holds it near 1.1 GB, evicting the least
     # recently used shaders; a worktree can take a cache of its own with -DAVGEN_BUNDLE_ID=com.avgen.avgen.<name>.
     set(AVGEN_BUNDLE_ID "com.avgen.avgen" CACHE STRING "avgen's bundle identifier: names its Metal shader cache (ADR-1560/2109)")
+    file(STRINGS "${CMAKE_SOURCE_DIR}/src/api/version.hpp" _avgen_version_line REGEX "kEngineVersion =")
+    string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" AVGEN_APP_VERSION "${_avgen_version_line}")
+    set(AVGEN_BUILD_INFO_DIR_FOR_INSTALL "${AVGEN_BUILD_INFO_DIR}" CACHE INTERNAL "where avgen-Info.plist is written")
     configure_file("${CMAKE_SOURCE_DIR}/cmake/avgen-Info.plist" "${AVGEN_BUILD_INFO_DIR}/avgen-Info.plist" @ONLY)
     target_link_options(avgen PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${AVGEN_BUILD_INFO_DIR}/avgen-Info.plist")
     set_property(TARGET avgen APPEND PROPERTY LINK_DEPENDS "${AVGEN_BUILD_INFO_DIR}/avgen-Info.plist")

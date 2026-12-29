@@ -2290,6 +2290,7 @@ Engine::~Engine() {
 // ---- audio ------------------------------------------------------------------------------------
 
 Result<void> Engine::installAudio(std::shared_ptr<const audio::AudioFile> file) {
+    heldSong_.reset(); // whatever was set aside, this replaces it
     if (!file || file->frameCount() == 0) {
         // An empty arrangement is "no audio", which is an ordinary state -- not a device with
         // nothing in it. Opening one for a buffer of no samples would hold the sound card for a
@@ -2319,8 +2320,10 @@ Result<void> Engine::installAudio(std::shared_ptr<const audio::AudioFile> file) 
         return {};
     }
     analyzerConfig_.sampleRate = file->sampleRate();
+    // With a live input open the song is analysed and set aside: the runner is the input's, and the player gets nothing.
+    const bool aside = input_ != nullptr;
 
-    if (mode_ == EngineMode::Live) {
+    if (mode_ == EngineMode::Live && !aside) {
         runner_.reset();
         if (auto r = player_->setSource(file); !r) {
             return std::unexpected(r.error());
@@ -2371,6 +2374,11 @@ Result<void> Engine::installAudio(std::shared_ptr<const audio::AudioFile> file) 
               analysed.hit ? " (from the analysis cache)" : "",
               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - analysisStarted).count());
     audioFile_ = std::move(file);
+    if (aside) {
+        analyzerConfig_.sampleRate = input_->sampleRate();
+        setSongAside();
+        return {};
+    }
     ++audioRevision_;
     refreshSonicTimbre(); // ADR-1020: only when the project has a `sonic` block
     refreshStemMixDiagnostics(); // ADR-1520: the stems' span and rate against the new mix
@@ -2384,6 +2392,58 @@ Result<void> Engine::installAudio(std::shared_ptr<const audio::AudioFile> file) 
     // answer the file just gave.
     refreshTransport();
     return {};
+}
+
+void Engine::setSongAside() {
+    if (!audioFile_) {
+        return; // nothing loaded, or already set aside
+    }
+    heldSong_ = HeldSong{std::move(audioFile_), std::move(track_), trackKey_, embeddedTempo_};
+    audioFile_.reset();
+    track_.reset();
+    trackKey_ = {};
+    embeddedTempo_ = {};
+    audioFollowing_ = false;
+    if (player_) {
+        static_cast<void>(player_->setSource(nullptr)); // releasing a source cannot fail
+    }
+    clock_.analysisCursor = 0;
+    ++audioRevision_;
+    refreshStemMixDiagnostics();
+    rebuildFeeds();
+    refreshTransport();
+}
+
+void Engine::restoreSong() {
+    if (!heldSong_) {
+        return;
+    }
+    audioFile_ = std::move(heldSong_->file);
+    track_ = std::move(heldSong_->track);
+    trackKey_ = heldSong_->trackKey;
+    embeddedTempo_ = heldSong_->embeddedTempo;
+    heldSong_.reset();
+    analyzerConfig_.sampleRate = audioFile_->sampleRate();
+    if (player_) {
+        if (auto r = player_->setSource(audioFile_); !r) {
+            log::warn("audio: the song could not be given back to the output device: {}", r.error().message);
+        } else {
+            runner_ = std::make_unique<analysis::AnalysisRunner>(analyzerConfig_, player_->analysisStream());
+            startRunner();
+        }
+    }
+    clock_.analysisCursor = 0;
+    ++audioRevision_;
+    refreshSonicTimbre();
+    refreshStemMixDiagnostics();
+    rebuildFeeds();
+    modulator_.resetState();
+    clock_.music.reset();
+    clock_.hasFrame = false;
+    refreshTransport();
+    if (auto r = syncAudioToTransport(true); !r) {
+        log::warn("audio: {}", r.error().message);
+    }
 }
 
 // ---- analysis stems (ADR-1520) ----------------------------------------------------------------
@@ -2963,12 +3023,13 @@ Result<double> Engine::loadAudio(const std::filesystem::path& path) {
         restorePrevious();
         return std::unexpected(r.error());
     }
-    if (!audioFile_) {
+    const auto song = heldSong_ ? heldSong_->file : audioFile_;
+    if (!song) {
         restorePrevious();
         return fail("'{}' decoded to no audio", path.filename().string());
     }
     audioPath_ = path;
-    return audioFile_->durationSeconds();
+    return song->durationSeconds();
 }
 
 Result<void> Engine::setAudioClips(std::vector<audio::AudioClip> clips) {
@@ -3019,7 +3080,7 @@ Result<void> Engine::rebuildAudio() {
     // The path a project writes as its audio asset, and the one the UI shows. Only meaningful when
     // the arrangement is a single untouched file; anything richer is written as a clip list instead.
     audioPath_.clear();
-    if (audioClips_.size() == 1 && audioClips_.front().enabled && audioFile_) {
+    if (audioClips_.size() == 1 && audioClips_.front().enabled && (audioFile_ || heldSong_)) {
         audioPath_ = audioClips_.front().file;
     }
     return {};
@@ -4543,9 +4604,8 @@ Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     input_ = std::move(input);
     inputStopped_ = false;
     rebuildChannelAnalysis({}); // a new device: nothing carries over
-    audioFile_.reset();
-    audioPath_.clear();
-    ++audioGeneration_; // ADR-2164
+    // The project's song is not played over the input, and stays the project's (`audioClips_`, what a save writes).
+    setSongAside();
     clock_.music.reset();
     clock_.hasFrame = false;
     clock_.beatPhase = 0.0;
@@ -4574,6 +4634,7 @@ void Engine::stopAudioInput() {
         s.publishInactive(bus_);
     }
     std::fill(inputActive_.begin(), inputActive_.end(), 0);
+    restoreSong();
 }
 
 void Engine::setInputSources(std::vector<audio::InputSource> wanted) {

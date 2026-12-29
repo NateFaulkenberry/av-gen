@@ -45,6 +45,13 @@ struct DirectionRow {
     std::string status; // "Yours" | "Draft" | "Empty"
 };
 
+// ADR-3371: one thing the person has approved, as project.get_state lists it.
+struct ApprovedRow {
+    std::string id; // what project.withdraw_approval names
+    std::string thing;
+    std::string words;
+};
+
 struct OverviewModel {
     std::string title;           // the project's name
     std::string location;        // its file, ~ for home
@@ -57,12 +64,16 @@ struct OverviewModel {
     std::vector<ElsewhereRow> elsewhere;
     // The creative direction: always five rows in this order, empty until the project's state is read.
     std::vector<DirectionRow> direction;
+    std::vector<ApprovedRow> approved; // ADR-3371: in the order approved; empty: Overview shows no such section
     std::string resultsNote;     // what Latest results shows in this build
     std::vector<OverviewAction> next;
 };
 
 // The five boxes from project.get_state's "creativeDirection" (all five, in order, also when the state is not read yet).
 [[nodiscard]] std::vector<DirectionRow> directionRows(const nlohmann::json& projectState);
+
+// The entries of project.get_state's "approved", in its order. One without an id or a thing is left out.
+[[nodiscard]] std::vector<ApprovedRow> approvedRows(const nlohmann::json& projectState);
 
 [[nodiscard]] OverviewModel buildOverview(const AppState& state, const nlohmann::json& projectState,
                                           const std::filesystem::path& home, bool manualOnly);

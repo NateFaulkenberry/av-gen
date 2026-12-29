@@ -4,6 +4,7 @@
 #include <cctype>
 #include <fstream>
 #include <map>
+#include <set>
 #include <system_error>
 
 namespace avgen::assets {
@@ -231,7 +232,7 @@ std::optional<AssetRecord> recordForFile(const fs::path& file, const fs::path& p
 }
 
 Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& contentRoots,
-                                               const fs::path& projectRoot, std::size_t limit) {
+                                               const fs::path& projectRoot, std::size_t limit, bool* cut) {
     std::vector<AssetRecord> records;
     std::error_code ec;
     const fs::path canonicalProject = projectRoot.empty() ? fs::path{} : fs::weakly_canonical(projectRoot, ec);
@@ -249,30 +250,38 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
             }
         }
     }
-    // The project's own assets are walked first (ADR-2699): the walk stops at `limit`, and the shipped and external
+    // The project's own files are walked first (ADR-2699): the walk stops at `limit`, and the shipped and external
     // roots hold thousands of files, so a project folder walked last was cut off and "This project" listed nothing.
-    // Only when an authorized root already covers it: this changes the order, never what may be read.
+    // Its assets/ first, then the rest of its folder (a song is in audio/); they have the larger kProjectLimit.
+    // Only where an authorized root already covers them: this changes the order, never what may be read.
     std::vector<fs::path> walkOrder;
-    if (!projectAssets.empty() && fs::is_directory(projectAssets, ec)) {
+    for (const fs::path& own : {projectAssets, canonicalProject}) {
+        if (own.empty() || !fs::is_directory(own, ec)) {
+            continue;
+        }
         for (const auto& root : contentRoots) {
             const fs::path canonicalRoot = fs::weakly_canonical(root, ec);
             if (ec) continue;
-            const fs::path rel = projectAssets.lexically_relative(canonicalRoot);
+            const fs::path rel = own.lexically_relative(canonicalRoot);
             if (!rel.empty() && *rel.begin() != "..") {
-                walkOrder.push_back(projectAssets);
+                walkOrder.push_back(own);
                 break;
             }
         }
     }
+    const std::size_t ownWalks = walkOrder.size();
     walkOrder.insert(walkOrder.end(), contentRoots.begin(), contentRoots.end());
-    for (const auto& root : walkOrder) {
-        const auto canonicalRoot = fs::weakly_canonical(root, ec);
+    constexpr std::size_t kProjectLimit = 5000;
+    std::set<std::string> seen; // a file two roots cover is listed, and counted, once
+    bool full = false;
+    for (std::size_t walk = 0; walk < walkOrder.size(); ++walk) {
+        const std::size_t cap = walk < ownWalks ? std::max(limit, kProjectLimit) : limit;
+        const auto canonicalRoot = fs::weakly_canonical(walkOrder[walk], ec);
         if (ec || !fs::is_directory(canonicalRoot, ec)) continue;
         for (fs::recursive_directory_iterator it(canonicalRoot, fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end; it.increment(ec)) {
             const auto& entry = *it;
             ec.clear(); // a per-file failure below skips that file, not the rest of the walk
-            if (records.size() >= limit) break;
             // ADR-2444: a dot folder (.avgen/previews, the preview cache) holds the engine's own files, never assets.
             if (entry.is_directory(ec) && entry.path().filename().string().starts_with(".")) {
                 it.disable_recursion_pending();
@@ -284,7 +293,12 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
                 continue; // the lock file; staging copies; autosave's recovery copies
             if (typeFor(lower(entry.path().extension().string())).empty()) continue;
             const auto path = fs::weakly_canonical(entry.path(), ec);
-            if (ec) continue;
+            if (ec || seen.contains(path.string())) continue;
+            if (records.size() >= cap) {
+                full = true;
+                break;
+            }
+            seen.insert(path.string());
             const auto m = manifestByFile.find(path.string());
             records.push_back(makeRecord(path, canonicalProject, projectAssets,
                                          m != manifestByFile.end() ? m->second : nullptr));
@@ -292,6 +306,9 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
     }
     std::sort(records.begin(), records.end(), [](const AssetRecord& a, const AssetRecord& b) { return a.id < b.id; });
     records.erase(std::unique(records.begin(), records.end(), [](const AssetRecord& a, const AssetRecord& b) { return a.id == b.id; }), records.end());
+    if (cut != nullptr) {
+        *cut = full;
+    }
     return records;
 }
 

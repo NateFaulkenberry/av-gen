@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 
@@ -29,10 +30,10 @@ float srgbToLinearExact(std::uint8_t v) {
 // level changes. `tests/rendering/test_texture_upload.cpp` asserts the equality for all 256 inputs, which is the
 // only thing that could go wrong here and is checkable exhaustively.
 //
-// The encode side keeps its `std::pow`. Its input is a float with no small domain to tabulate, and
-// an interpolated table there *would* be an approximation -- a different mip chain for a saving a
-// quarter the size. §50: an optimisation that changes the image has to be argued for, and this one
-// does not need to be.
+// The encode side has no small domain (a float), but its answer is one of 256 bytes and never falls as the input rises,
+// so it is wholly described by where each byte begins (ADR-3374): the first float that encodes to it. Those are found
+// once, with the formula itself, and a lookup is eight comparisons. Checked against the formula for every float in
+// [0, 1] (1,065,353,217 of them, no difference); `test_texture_upload.cpp` checks every threshold and its neighbours.
 const std::array<float, 256>& srgbToLinearTable() {
     static const std::array<float, 256> table = [] {
         std::array<float, 256> t{};
@@ -44,14 +45,55 @@ const std::array<float, 256>& srgbToLinearTable() {
     return table;
 }
 
+std::uint8_t linearToSrgbExact(float c) {
+    const float s = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+    return static_cast<std::uint8_t>(std::lround(s * 255.0f));
+}
+
+// A float's high bits pick a bucket narrow enough to hold at most one byte's beginning, so a lookup is one table read
+// and one comparison. Buckets are 128 to the octave.
+constexpr std::uint32_t kOne = 0x3F800000u; // 1.0f
+constexpr std::uint32_t kBucketShift = 16;
+struct EncodeTable {
+    std::array<float, 257> first{};                      // where each byte begins; [256] is never reached
+    std::array<std::uint8_t, (kOne >> kBucketShift) + 1> from{}; // the byte at each bucket's first float
+};
+
+const EncodeTable& encodeTable() {
+    static const EncodeTable table = [] {
+        EncodeTable t;
+        for (std::size_t byte = 1; byte < 256; ++byte) {
+            std::uint32_t lo = 0;
+            std::uint32_t hi = kOne; // the floats of [0, 1] are in the order of their bits
+            while (lo < hi) {
+                const std::uint32_t mid = lo + (hi - lo) / 2;
+                if (linearToSrgbExact(std::bit_cast<float>(mid)) >= byte) {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            t.first[byte] = std::bit_cast<float>(lo);
+        }
+        t.first[256] = 2.0f;
+        for (std::uint32_t b = 0; b < t.from.size(); ++b) {
+            t.from[b] = linearToSrgbExact(std::bit_cast<float>(b << kBucketShift));
+        }
+        return t;
+    }();
+    return table;
+}
+
 } // namespace
 
 float srgbToLinear8(std::uint8_t value) { return srgbToLinearTable()[value]; }
 
 std::uint8_t linearToSrgb8(float c) {
-    c = std::clamp(c, 0.0f, 1.0f);
-    const float s = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
-    return static_cast<std::uint8_t>(std::lround(s * 255.0f));
+    const EncodeTable& t = encodeTable();
+    c = c > 0.0f ? std::min(c, 1.0f) : 0.0f; // (never a negative zero, whose bits are not small)
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(c);
+    const std::size_t byte = t.from[bits >> kBucketShift];
+    return static_cast<std::uint8_t>(byte + static_cast<std::size_t>(c >= t.first[byte + 1]));
 }
 
 std::vector<std::uint8_t> downsampleRgba8(const std::vector<std::uint8_t>& src, std::uint32_t w, std::uint32_t h,

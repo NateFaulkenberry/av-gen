@@ -1211,20 +1211,39 @@ TEST_CASE("the person's own edit during agent work stays", "[live-tools][adr3342
     CHECK(rig.base("macros/drive") == Approx(0.5f));
 }
 
-TEST_CASE("Studio's task holding the writer keeps playing apart, and the status line says so",
+TEST_CASE("Studio's task holding the writer keeps playing apart, and the status line says so once something is played",
           "[live-tools][adr3342]") {
     Apart rig;
     rig.engine.setAgentWriter(true);
     rig.engine.setAgentQuietSeconds(0.0);
+    const auto line = [&rig] {
+        ui::studio::PlayingFacts f;
+        f.apart = rig.engine.playingApart();
+        f.played = rig.engine.performance().played();
+        f.heldBack = rig.engine.heldBack();
+        return ui::studio::playingLine(f);
+    };
+    const std::string says = "Keys and knobs don't change the project while the assistant works";
+    rig.frames();
+    REQUIRE(rig.engine.playingApart());
+    CHECK(line().empty()); // nothing has been played
+    rig.cc(99, 64);        // a control nothing is mapped to
+    CHECK(line().empty());
     rig.cc(1, 127);
     CHECK(rig.base("macros/drive") == Approx(0.25f));
-    ui::studio::PlayingFacts facts;
-    facts.apart = rig.engine.playingApart();
-    CHECK(ui::studio::playingLine(facts) == "Your playing is not being saved while the assistant works");
+    CHECK(line() == says);
     rig.engine.setAgentWriter(false);
     rig.frames();
     CHECK(rig.base("macros/drive") == Approx(1.0f));
-    facts = {};
+    CHECK(line().empty());
+    rig.engine.setAgentWriter(true); // the next work starts with nothing played
+    rig.frames();
+    CHECK(line().empty());
+    rig.osc("transport/play"); // held back
+    CHECK(line() == says + " (1 scene or transport press ignored)");
+    rig.engine.setAgentWriter(false);
+    rig.frames();
+    ui::studio::PlayingFacts facts;
     facts.kept = 2;
     facts.theirs = {"Drive"};
     CHECK(ui::studio::playingLine(facts) == "Kept 2 knob positions; the assistant's value stayed for Drive");

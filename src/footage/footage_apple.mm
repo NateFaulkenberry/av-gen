@@ -4,6 +4,9 @@
 
 #include "footage/footage.hpp"
 
+#include "core/log.hpp"
+
+#include <atomic>
 #include <fmt/format.h>
 
 #import <AVFoundation/AVFoundation.h>
@@ -239,6 +242,16 @@ Result<std::vector<Picture>> stills(const std::filesystem::path& file, const std
     }
 }
 
+namespace {
+std::string errorWithNumbers(NSError* error) {
+    std::string out = words(error) + " [";
+    for (NSError* e = error; e != nil; e = e.userInfo[NSUnderlyingErrorKey]) {
+        out += fmt::format("{}{} {}", e == error ? "" : "; ", e.domain.UTF8String, static_cast<long>(e.code));
+    }
+    return out + "]";
+}
+} // namespace
+
 Result<std::size_t> read(const std::filesystem::path& file, double from, double to, double fps, std::uint32_t side,
                          const std::function<bool(std::size_t, const Picture&)>& each) {
     @autoreleasepool {
@@ -260,6 +273,16 @@ Result<std::size_t> read(const std::filesystem::path& file, double from, double 
     }
 }
 
+namespace {
+std::atomic<int> gFailReaders{0};
+std::atomic<std::size_t> gFailAfter{0};
+} // namespace
+
+void failReadersForTest(std::size_t afterSamples, int times) {
+    gFailAfter.store(afterSamples);
+    gFailReaders.store(times);
+}
+
 Result<std::size_t> readAt(const std::filesystem::path& file, const std::vector<double>& times, std::uint32_t side,
                            const std::function<bool(std::size_t, const Picture&)>& each) {
     @autoreleasepool {
@@ -273,90 +296,112 @@ Result<std::size_t> readAt(const std::filesystem::path& file, const std::vector<
         }
         const double from = std::clamp(times.front(), 0.0, o->info.seconds);
         const double to = std::clamp(times.back(), from, o->info.seconds);
-        NSError* error = nil;
-        AVAssetReader* reader = [AVAssetReader assetReaderWithAsset:o->asset error:&error];
-        if (reader == nil) {
-            return fail("'{}' cannot be read: {}", file.filename().string(), words(error));
-        }
-        AVAssetReaderTrackOutput* output = [AVAssetReaderTrackOutput
-            assetReaderTrackOutputWithTrack:o->track
-                             outputSettings:@{
-                                 (__bridge NSString*)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
-                                 AVVideoColorPropertiesKey : @{
-                                     AVVideoColorPrimariesKey : AVVideoColorPrimaries_ITU_R_709_2,
-                                     AVVideoTransferFunctionKey : AVVideoTransferFunction_ITU_R_709_2,
-                                     AVVideoYCbCrMatrixKey : AVVideoYCbCrMatrix_ITU_R_709_2
-                                 }
-                             }];
-        output.alwaysCopiesSampleData = NO;
-        if (![reader canAddOutput:output]) {
-            return fail("'{}' cannot be decoded on this Mac", file.filename().string());
-        }
-        [reader addOutput:output];
-        const double lead = std::max(0.0, from - 1.0); // what is on screen at `from` may have started before it
-        reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(lead, 60000), CMTimeMakeWithSeconds(to - lead + 0.1, 60000));
-        if (![reader startReading]) {
-            return fail("'{}' cannot be read: {}", file.filename().string(), words(reader.error));
-        }
         const Size size = fitted(o->info.width, o->info.height, side);
         std::size_t next = 0;
         const auto due = [&](std::size_t k) { return std::clamp(times[k], 0.0, o->info.seconds); };
-        CMSampleBufferRef held = nullptr; // what is on screen now
-        double heldAt = 0.0;
         std::optional<Error> problem;
         bool stopped = false;
-        const auto show = [&](double until) { // every picture due before `until` is the held one
-            std::optional<Picture> p;
-            while (next < count && due(next) < until - 1e-6 && !stopped && !problem) {
-                if (!p) {
-                    CVImageBufferRef buffer = CMSampleBufferGetImageBuffer(held);
-                    auto made = buffer == nullptr ? Result<Picture>(fail("a picture at {:.2f} s is empty", heldAt)) : fromBuffer(buffer, size, o->info);
-                    if (!made) {
-                        problem = made.error();
-                        return;
-                    }
-                    p = std::move(*made);
-                }
-                p->seconds = due(next);
-                stopped = !each(next, *p);
-                ++next;
-            }
-        };
+        // ADR-3381: a decoder can fail part way through a sound file (it runs outside this process and can be lost). A new
+        // reader then goes on from the first picture not yet handed over. One that keeps failing without getting further
+        // is given up on.
+        std::string why;       // the last failure's
+        double failedAt = 0.0;
+        int stuck = 0;         // failures in a row with no further picture
         while (next < count && !stopped && !problem) {
-            @autoreleasepool {
-                CMSampleBufferRef sample = [output copyNextSampleBuffer];
-                if (sample == nullptr) {
-                    break;
+            const std::size_t had = next;
+            const double start = due(next);
+            NSError* error = nil;
+            AVAssetReader* reader = [AVAssetReader assetReaderWithAsset:o->asset error:&error];
+            if (reader == nil) {
+                return fail("'{}' cannot be read: {}", file.filename().string(), errorWithNumbers(error));
+            }
+            AVAssetReaderTrackOutput* output = [AVAssetReaderTrackOutput
+                assetReaderTrackOutputWithTrack:o->track
+                                 outputSettings:@{
+                                     (__bridge NSString*)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+                                     AVVideoColorPropertiesKey : @{
+                                         AVVideoColorPrimariesKey : AVVideoColorPrimaries_ITU_R_709_2,
+                                         AVVideoTransferFunctionKey : AVVideoTransferFunction_ITU_R_709_2,
+                                         AVVideoYCbCrMatrixKey : AVVideoYCbCrMatrix_ITU_R_709_2
+                                     }
+                                 }];
+            output.alwaysCopiesSampleData = NO;
+            if (![reader canAddOutput:output]) {
+                return fail("'{}' cannot be decoded on this Mac", file.filename().string());
+            }
+            [reader addOutput:output];
+            const double lead = std::max(0.0, start - 1.0); // what is on screen at `start` may have started before it
+            reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(lead, 60000), CMTimeMakeWithSeconds(to - lead + 0.1, 60000));
+            const bool started = [reader startReading];
+            CMSampleBufferRef held = nullptr; // what is on screen now
+            double heldAt = start;
+            const auto show = [&](double until) { // every picture due before `until` is the held one
+                std::optional<Picture> p;
+                while (next < count && due(next) < until - 1e-6 && !stopped && !problem) {
+                    if (!p) {
+                        CVImageBufferRef buffer = CMSampleBufferGetImageBuffer(held);
+                        auto made = buffer == nullptr ? Result<Picture>(fail("a picture at {:.2f} s is empty", heldAt)) : fromBuffer(buffer, size, o->info);
+                        if (!made) {
+                            problem = made.error();
+                            return;
+                        }
+                        p = std::move(*made);
+                    }
+                    p->seconds = due(next);
+                    stopped = !each(next, *p);
+                    ++next;
                 }
-                if (CMSampleBufferGetImageBuffer(sample) == nullptr) {
-                    CFRelease(sample);
-                    continue;
-                }
-                const double at = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
-                if (held != nullptr) {
-                    show(at);
-                    CFRelease(held);
-                } else if (at > from) { // nothing was on screen yet: the first picture stands for the start
+            };
+            const bool toFail = gFailReaders.load() > 0 && gFailReaders.fetch_sub(1) > 0;
+            std::size_t samples = 0;
+            bool failed = false; // by the test hook
+            while (started && next < count && !stopped && !problem) {
+                @autoreleasepool {
+                    if (toFail && samples++ >= gFailAfter.load()) {
+                        failed = true;
+                        break;
+                    }
+                    CMSampleBufferRef sample = [output copyNextSampleBuffer];
+                    if (sample == nullptr) {
+                        break;
+                    }
+                    if (CMSampleBufferGetImageBuffer(sample) == nullptr) {
+                        CFRelease(sample);
+                        continue;
+                    }
+                    const double at = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+                    if (held != nullptr) {
+                        show(at);
+                        CFRelease(held);
+                    } // else nothing was on screen yet: the first picture stands for the start
+                    held = sample;
                     heldAt = at;
                 }
-                held = sample;
-                heldAt = at;
             }
-        }
-        const bool broken = reader.status == AVAssetReaderStatusFailed;
-        const std::string why = broken ? words(reader.error) : std::string();
-        if (held != nullptr) {
-            if (!broken) {
-                show(to + 1.0); // the last picture stays until the end
+            const bool broken = !started || failed || reader.status == AVAssetReaderStatusFailed;
+            if (broken) {
+                why = failed ? std::string("Cannot Decode (test)") : errorWithNumbers(reader.error);
+                failedAt = heldAt;
             }
-            CFRelease(held);
+            if (held != nullptr) {
+                if (!broken) {
+                    show(to + 1.0); // the last picture stays until the end
+                }
+                CFRelease(held);
+            }
+            [reader cancelReading];
+            if (!broken || next >= count || stopped || problem) {
+                break;
+            }
+            stuck = next > had ? 0 : stuck + 1;
+            if (stuck >= 3) {
+                return fail("'{}' cannot be decoded at about {:.1f} s: {}", file.filename().string(), failedAt, why);
+            }
+            log::warn("video '{}': the decoder failed at about {:.1f} s ({}); reading on from {:.1f} s", file.filename().string(), failedAt, why, due(next));
+            [NSThread sleepForTimeInterval:0.2 * stuck];
         }
-        [reader cancelReading];
         if (problem) {
             return std::unexpected(*problem);
-        }
-        if (broken) {
-            return fail("'{}' is damaged at about {:.1f} s: {}", file.filename().string(), heldAt, why);
         }
         if (next == 0) {
             return fail("there are no pictures between {:.2f} and {:.2f} s of '{}'", from, to, file.filename().string());

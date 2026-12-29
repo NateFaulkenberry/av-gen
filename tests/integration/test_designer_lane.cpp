@@ -769,6 +769,20 @@ TEST_CASE("A Designer run cut off mid-render: its process group is killed and no
         REQUIRE_FALSE(r.success);
         CHECK(r.error->code == ai::ToolErrorCode::Cancelled);
     }
+    SECTION("cancelRunning while the material is still being read, as it is on a slow machine") {
+        slow["infoSleepMs"] = 30000;
+        writeFile(project / "art" / "src" / "slow.sbsar", slow.dump());
+        std::thread later([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds{800});
+            CHECK(lane.cancelRunning());
+        });
+        const api::CallResult r =
+            lane.call("designer.render", json{{"material", "art/src/slow.sbsar"}, {"name", "slow"}}, project, kNever);
+        later.join();
+        INFO(r.toWire().dump());
+        REQUIRE_FALSE(r.success);
+        CHECK(r.error->code == ai::ToolErrorCode::Cancelled);
+    }
     CHECK_FALSE(fs::exists(project / "art" / "materials" / "slow"));
     // No stand-in survives (it would still be sleeping).
     // "[F]ake" so the shell running pgrep does not match itself.
@@ -1904,9 +1918,9 @@ TEST_CASE("Designer on the art lane: its tools are the art agent's, offered whil
     CHECK_FALSE(none.apps.find("designer")->installed);
     CHECK_FALSE(lane.offers("designer.render"));
     const auto roleOff = ai::agentRoles(none.apps, {}, true);
-    CHECK(roleOff.back().prompt.find("designer") == std::string::npos);
-    CHECK(std::find(roleOff.back().skills.begin(), roleOff.back().skills.end(), "avgen-studio:designer-authoring") ==
-          roleOff.back().skills.end());
+    CHECK(roleOff[1].prompt.find("designer") == std::string::npos);
+    CHECK(std::find(roleOff[1].skills.begin(), roleOff[1].skills.end(), "avgen-studio:designer-authoring") ==
+          roleOff[1].skills.end());
 
     // Every designer tool is an art tool of the app "designer", registered with the Designer lane's schema.
     for (const ai::DesignerToolSpec& d : ai::designerToolSpecs()) {
@@ -1952,14 +1966,14 @@ TEST_CASE("Designer on the art lane: its tools are the art agent's, offered whil
     CHECK(s.available); // the art lane runs with Designer alone
     CHECK(lane.offers("designer.render"));
     const auto roleOn = ai::agentRoles(s.apps, {}, true);
-    CHECK(roleOn.back().prompt.find("designer_render") != std::string::npos);
+    CHECK(roleOn[1].prompt.find("designer_render") != std::string::npos);
     // Authoring a graph: the docs tools and the cook of a graph it writes are named, with when to author at all.
-    CHECK(roleOn.back().prompt.find("designer_search_docs") != std::string::npos);
-    CHECK(roleOn.back().prompt.find("designer_cook") != std::string::npos);
+    CHECK(roleOn[1].prompt.find("designer_search_docs") != std::string::npos);
+    CHECK(roleOn[1].prompt.find("designer_cook") != std::string::npos);
     CHECK(lane.offers("designer.search_docs"));
     CHECK(lane.offers("designer.read_doc"));
-    CHECK(std::find(roleOn.back().skills.begin(), roleOn.back().skills.end(), "avgen-studio:designer-authoring") !=
-          roleOn.back().skills.end());
+    CHECK(std::find(roleOn[1].skills.begin(), roleOn[1].skills.end(), "avgen-studio:designer-authoring") !=
+          roleOn[1].skills.end());
     CHECK(std::find(roleOn.front().skills.begin(), roleOn.front().skills.end(), "avgen-studio:designer-authoring") ==
           roleOn.front().skills.end()); // never the engine agent's
 

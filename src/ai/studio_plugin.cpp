@@ -1,5 +1,6 @@
 #include "ai/studio_plugin.hpp"
 
+#include "ai/agent_roles.hpp"
 #include "ai/file_access.hpp"
 
 #include <fmt/format.h>
@@ -29,6 +30,9 @@ const std::vector<std::string>& studioSkillNames() {
 }
 
 std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& apps) {
+    if (role == kReviewerRole) {
+        return {}; // ADR-3371: its method is its prompt; these skills are for whoever changes the scene
+    }
     const auto name = [](const char* folder) { return fmt::format("{}:{}", kStudioPluginName, folder); };
     std::vector<std::string> out{name("scene-authoring"), name("art-handoff")};
     if (role == "engine") {

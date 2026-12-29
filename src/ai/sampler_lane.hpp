@@ -17,6 +17,7 @@
 //   - Started per call; the process group is killed if Sampler has not exited once the script is done.
 //   - One at a time; never during a show (a show or Stop kills it and removes what it wrote).
 
+#include "ai/lane_stops.hpp"
 #include "ai/art_apps.hpp"
 #include "ai/run_processes.hpp"
 #include "ai/tool_api.hpp"
@@ -100,6 +101,7 @@ private:
     SamplerConfig config_;
     std::filesystem::path scratch_;
     int runs_ = 0;
+    LaneStops stops_; // ADR-3382
     mutable std::mutex handleMutex_;
     pid_t running_ = -1;
     RunProcesses runningRun_; // what else is that run's

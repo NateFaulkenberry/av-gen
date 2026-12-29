@@ -15,6 +15,7 @@
 #include "world/atmospherics.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace avgen::world {
@@ -142,6 +143,12 @@ glm::vec2 fogTurbulenceBand(const MediumSlot& m, float t, const glm::vec3& step)
     if (step.x == 0.0f && step.y == 0.0f && step.z == 0.0f) {
         return glm::vec2(1.0f);
     }
+    const float cycles = fogFlowCycles(m, t, step);
+    return glm::vec2(1.0f - smoothstepf(kFogBandFull, kFogBandZero, cycles),
+                     1.0f - smoothstepf(kFogBandFull, kFogBandZero, cycles * 2.03f));
+}
+
+float fogFlowCycles(const MediumSlot& m, float t, const glm::vec3& step) {
     glm::vec3 v = step;
     const float omega = m.lane[1].z;
     if (omega != 0.0f) {
@@ -152,9 +159,7 @@ glm::vec2 fogTurbulenceBand(const MediumSlot& m, float t, const glm::vec3& step)
     const float s = m.lane[13].w;
     const glm::vec3 semi = fogSemiAxes(m);
     const glm::vec3 dl((v.x * c + v.z * s) / semi.x, v.y / semi.y, (-v.x * s + v.z * c) / semi.z);
-    const float cycles = glm::length(dl) * std::max(m.lane[7].w, 0.05f);
-    return glm::vec2(1.0f - smoothstepf(kFogBandFull, kFogBandZero, cycles),
-                     1.0f - smoothstepf(kFogBandFull, kFogBandZero, cycles * 2.03f));
+    return glm::length(dl) * std::max(m.lane[7].w, 0.05f);
 }
 
 float fogTurbulenceReach(const MediumSlot& m) {
@@ -311,6 +316,14 @@ float fogShapeAt(const MediumSlot& m, const glm::vec3& p, float t, const glm::ve
 }
 
 float fogShapeFrom(const MediumSlot& m, const glm::vec3& q, const glm::vec3& rel, float t) {
+    const float base = fogShapeBase(m, rel);
+    if (base <= 0.0f) {
+        return 0.0f;
+    }
+    return fogDensityRemap(m, std::max(base * fogMacroDetail(m, q, t), 0.0f));
+}
+
+float fogShapeBase(const MediumSlot& m, const glm::vec3& rel) {
     const float rr = fogPrimitiveDistance(m, rel);
     if (rr > 1.35f) {
         return 0.0f;
@@ -325,7 +338,113 @@ float fogShapeFrom(const MediumSlot& m, const glm::vec3& q, const glm::vec3& rel
         const float influence = std::clamp(m.lane[12].z, 0.0f, 1.0f);
         profile = 1.0f + (profile - 1.0f) * influence;
     }
-    return fogDensityRemap(m, std::max(rim * profile * fogMacroDetail(m, q, t), 0.0f));
+    return rim * profile;
+}
+
+// ---- ADR-3366: the shape read finer than the march's step, transliterated from `shaders/fog.wgsl` --
+
+glm::vec2 fogColourKeys(float shape) {
+    return {smoothstepf(0.0f, 0.45f, shape), smoothstepf(0.62f, 0.95f, shape)};
+}
+
+namespace {
+
+// A vector in the primitive's own axes, in semi-axes. Mirrors `fogLocalSpan`.
+glm::vec3 fogLocalSpan(const MediumSlot& m, const glm::vec3& span) {
+    const float c = m.lane[13].z;
+    const float s = m.lane[13].w;
+    return glm::vec3(span.x * c + span.z * s, span.y, -span.x * s + span.z * c) / fogSemiAxes(m);
+}
+
+} // namespace
+
+std::uint32_t fogCellSamples(const MediumSlot& m, const glm::vec3& span, float densest) {
+    const glm::vec3 v = fogLocalSpan(m, span);
+    const float contrast = std::max(m.lane[6].x, 1.0f);
+    const float rate = std::max(3.0f * std::sqrt(contrast), std::max(m.lane[14].z, 0.01f) * contrast);
+    const float soft = std::clamp(m.lane[14].x, 0.02f, 1.0f);
+    const float vertical = std::abs(span.y) / std::max(m.lane[13].x, 1e-3f) * rate;
+    const float features = fogShapeKindOf(m) == FogShape::Bank
+                               ? glm::length(glm::vec2(v.x, v.z)) / soft + vertical
+                               : glm::length(v) / soft + vertical * std::clamp(m.lane[12].z, 0.0f, 1.0f);
+    const float feature = m.lane[7].y > 0.0f || m.lane[7].z > 0.0f ? kFogCellFeature : kFogCellPlain;
+    const float detail = glm::length(span) * std::max(m.lane[7].x, 0.05f) / std::max(m.lane[0].w, 1.0f) *
+                         std::clamp(m.lane[7].z, 0.0f, 1.0f);
+    const float need = std::max(features / feature, detail / kFogCellDetail) * std::min(densest / kFogCellFull, 1.0f);
+    return static_cast<std::uint32_t>(std::clamp(std::ceil(need), 1.0f, static_cast<float>(kFogCellMax)));
+}
+
+float fogLeastShape(const MediumSlot& m) {
+    if (m.lane[7].y <= 0.0f && m.lane[7].z <= 0.0f) {
+        return 0.0f;
+    }
+    const float threshold = std::clamp(m.lane[6].y, 0.0f, 0.99f);
+    return (threshold + (1.0f - threshold) * std::pow(kFogCellFaint, 1.0f / std::max(m.lane[6].x, 0.05f))) /
+           (1.0f + std::clamp(m.lane[7].z, 0.0f, 1.0f));
+}
+
+float fogCellDensest(const MediumSlot& m, const glm::vec3& p0, const glm::vec3& span, float t) {
+    const float swell = fogSwell(m, t);
+    const float turbulence = std::clamp(m.lane[7].y, 0.0f, 1.0f);
+    const float middle = fogPrimitiveDistance(m, fogSwellOffset(m, p0 + span * 0.5f - glm::vec3(m.lane[0]), swell));
+    const float half = 0.5f * glm::length(fogLocalSpan(m, span));
+    const float nearest = std::max(middle - (turbulence + half) * fogTurbulenceReach(m) / std::min(swell, 1.0f), 0.0f);
+    if (nearest > 1.35f) {
+        return 0.0f;
+    }
+    const float soft = std::clamp(m.lane[14].x, 0.02f, 1.0f);
+    const float rim = 1.0f - smoothstepf(1.0f - soft, 1.0f + soft * 0.35f, nearest);
+    const float y0 = p0.y - m.lane[0].y;
+    const float y1 = y0 + span.y;
+    const float lift = turbulence * fogSemiAxes(m).y;
+    const float layer = m.lane[13].x * (2.0f * std::clamp(m.lane[14].y, 0.0f, 1.0f) - 1.0f);
+    float profile = 1.0f;
+    if (fogShapeKindOf(m) != FogShape::Sphere) {
+        profile = fogVerticalProfile(m, std::clamp(layer, std::min(y0, y1) - lift, std::max(y0, y1) + lift));
+        if (fogShapeKindOf(m) != FogShape::Bank) {
+            profile = glm::mix(1.0f, profile, std::clamp(m.lane[12].z, 0.0f, 1.0f));
+        }
+    }
+    if (rim * profile <= fogLeastShape(m)) {
+        return 0.0f;
+    }
+    return fogDensityRemap(m, rim * profile * (1.0f + std::clamp(m.lane[7].z, 0.0f, 1.0f)));
+}
+
+FogCell fogCellAt(const MediumSlot& m, const glm::vec3& p0, const glm::vec3& span, const glm::vec3& d0,
+                  const glm::vec3& d1, std::uint32_t n, float jitter, float t) {
+    FogCell out;
+    if (m.lane[0].w <= 0.0f) {
+        return out;
+    }
+    const std::uint32_t count = std::clamp(n, 1u, kFogCellMax);
+    const glm::vec3 centre(m.lane[0]);
+    const float least = fogLeastShape(m);
+    const float swell = fogSwell(m, t);
+    float mass = 0.0f;
+    float moment = 0.0f;
+    float sum = 0.0f;
+    glm::vec2 keys(0.0f);
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const float u = (static_cast<float>(k) + jitter) / static_cast<float>(count);
+        const glm::vec3 q = p0 + span * u + glm::mix(d0, d1, u);
+        const float base = fogShapeBase(m, fogSwellOffset(m, q - centre, swell));
+        if (base <= least) {
+            continue;
+        }
+        mass += base;
+        moment += base * u;
+        const float s = fogDensityRemap(m, std::max(base * fogMacroDetail(m, q, t), 0.0f));
+        sum += s;
+        keys += fogColourKeys(s) * s;
+    }
+    if (sum <= 1e-6f) {
+        return out;
+    }
+    out.shape = sum / static_cast<float>(count);
+    out.keys = keys / sum;
+    out.at = moment / mass;
+    return out;
 }
 
 } // namespace avgen::world

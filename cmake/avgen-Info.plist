@@ -1,10 +1,45 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- One plist, used twice: linked into the avgen binary (a development build has no bundle), and written as
+     "AV Gen.app/Contents/Info.plist" by the app package (cmake/InstallApp.cmake). The usage texts are what macOS
+     shows when it asks the person; an app without one is refused the access, or killed. -->
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
     <string>@AVGEN_BUNDLE_ID@</string>
     <key>CFBundleName</key>
+    <string>AV Gen</string>
+    <key>CFBundleDisplayName</key>
+    <string>AV Gen</string>
+    <key>CFBundleExecutable</key>
     <string>avgen</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@AVGEN_APP_VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@AVGEN_APP_VERSION@</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <!-- The app icon goes here once there is one: add <key>CFBundleIconFile</key><string>AVGen</string> and install a
+         tracked AVGen.icns into Contents/Resources (cmake/InstallApp.cmake). -->
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>AV Gen listens to the input you choose so that visuals can answer live sound.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>AV Gen opens and saves your projects, and reads the sound, models and pictures they use.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>AV Gen opens projects and media you keep on your Desktop.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>AV Gen opens media you have downloaded and add to a project.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>AV Gen opens and saves projects and media on the drives you choose.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>AV Gen opens and saves projects and media on the network drives you choose.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>AV Gen receives OSC control messages from devices on your network.</string>
 </dict>
 </plist>

@@ -67,6 +67,19 @@ include(Dependencies)
 # Runtime asset locations for development builds. The executable also searches next to itself.
 set(AVGEN_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 
+# Where `cmake --install` puts programs. -DAVGEN_PACKAGE_APP=ON lays out "AV Gen.app" (cmake/Install.cmake); never the
+# Open Image Denoise or Beat This! files, which the download does not carry.
+option(AVGEN_PACKAGE_APP "Install the complete app as AV Gen.app, not the engine/API package" OFF)
+if(AVGEN_PACKAGE_APP AND AVGEN_DEV_SOURCE_PATHS)
+    message(FATAL_ERROR "avgen: AVGEN_PACKAGE_APP=ON needs AVGEN_DEV_SOURCE_PATHS=OFF")
+endif()
+if(AVGEN_PACKAGE_APP)
+    set(AVGEN_INSTALL_BINDIR "AV Gen.app/Contents/MacOS")
+    set(AVGEN_APP_RESOURCES "AV Gen.app/Contents/Resources")
+else()
+    set(AVGEN_INSTALL_BINDIR bin)
+endif()
+
 add_subdirectory(src)
 add_subdirectory(tools)
 
