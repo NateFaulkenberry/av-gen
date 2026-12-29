@@ -82,7 +82,7 @@ public:
     // interval back when it lands.
     void setSlicer(WorkSlicer* slicer) { slicer_ = slicer; }
     [[nodiscard]] WorkSlicer* slicer() const { return slicer_; }
-    void tagLastMark(std::string_view label, double pixels);
+    void tagLastMark(std::string_view label, double pixels, std::uint32_t changes);
 
     // Call after every pass is encoded and before Finish(): resolves the used range into a
     // staging slot. Cheap and does nothing when the frame marked nothing.
@@ -145,6 +145,7 @@ private:
     struct Tag {
         std::string label; // empty: no pass of the slicer's, or one drawn in bands
         double pixels = 0.0;
+        std::uint32_t changes = 0; // the slicer's `changes()` when it was drawn (ADR-3386)
     };
     struct Slot {
         std::vector<Tag> tags; // beside `labels`

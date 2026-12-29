@@ -117,10 +117,11 @@ const wgpu::PassTimestampWrites* FrameTimeline::mark(std::string_view label, Pas
     return &writes_[index];
 }
 
-void FrameTimeline::tagLastMark(std::string_view label, double pixels) {
+void FrameTimeline::tagLastMark(std::string_view label, double pixels, std::uint32_t changes) {
     if (count_ >= 2) {
         tags_[count_ - 1].label.assign(label);
         tags_[count_ - 1].pixels = pixels;
+        tags_[count_ - 1].changes = changes;
     }
 }
 
@@ -181,7 +182,7 @@ void FrameTimeline::collect() {
                 if (slicer_ != nullptr) {
                     for (std::uint32_t i = 1; i < slot.count && i - 1 < passes_.size(); ++i) {
                         if (!slot.tags[i].label.empty()) {
-                            slicer_->learnWhole(slot.tags[i].label, slot.tags[i].pixels, passes_[i - 1].ms);
+                            slicer_->learnWhole(slot.tags[i].label, slot.tags[i].pixels, passes_[i - 1].ms, slot.tags[i].changes);
                         }
                     }
                 }

@@ -5,6 +5,26 @@
 
 namespace avgen::gpu {
 
+bool ChangeWatch::note(const Seen& now, double seconds, Place place) {
+    if (!last_) {
+        last_ = now; // the first frame: nothing was measured before it
+        return false;
+    }
+    edited_ = edited_ || now.edits != last_->edits;
+    viewChanged_ = viewChanged_ || now.world != last_->world || now.cut != last_->cut;
+    last_ = now;
+    if (place == Place::Show) {
+        viewChanged_ = false;
+    }
+    if ((!edited_ && !viewChanged_) || (place != Place::Render && seconds - noticedAt_ < kAgainSeconds)) {
+        return false;
+    }
+    edited_ = false;
+    viewChanged_ = false;
+    noticedAt_ = seconds;
+    return true;
+}
+
 namespace {
 
 std::size_t sizeClass(double pixels) {
@@ -46,6 +66,11 @@ bool SliceBook::measured(std::string_view label, double pixels) const {
     return it != costs_.end() && it->second[sizeClass(pixels)].pixels > 0.0;
 }
 
+bool SliceBook::doubted(std::string_view label, double pixels, RowCost cost) const {
+    const Cost* c = find(label, pixels);
+    return c != nullptr && c->measuredAt < changes_ && (cost == RowCost::March || scaled(*c, pixels) > kDoubtAboveMs);
+}
+
 std::optional<double> SliceBook::predict(std::string_view label, double pixels) const {
     const Cost* c = find(label, pixels);
     return c == nullptr ? std::nullopt : std::optional<double>(scaled(*c, pixels));
@@ -57,7 +82,7 @@ double SliceBook::peakRowMs(std::string_view label, std::uint32_t width, std::ui
 }
 
 SliceBook::How SliceBook::decide(std::string_view label, std::uint32_t width, std::uint32_t height,
-                                 const SliceTuning& t) const {
+                                 const SliceTuning& t, RowCost cost) const {
     if (height < 2 * t.minRows) {
         return How::Whole;
     }
@@ -66,6 +91,9 @@ SliceBook::How SliceBook::decide(std::string_view label, std::uint32_t width, st
     if (!ms) {
         return pixels > t.probePixels ? How::Probe : How::Whole;
     }
+    if (doubted(label, pixels, cost)) {
+        return How::Probe; // a small one too: a march in few pixels can be as heavy as any
+    }
     if (*ms > t.sliceAboveMs) {
         return How::Bands;
     }
@@ -73,7 +101,7 @@ SliceBook::How SliceBook::decide(std::string_view label, std::uint32_t width, st
     return trusted || pixels <= t.probePixels ? How::Whole : How::Probe;
 }
 
-void SliceBook::learnWhole(std::string_view label, double pixels, double ms) {
+void SliceBook::learnWhole(std::string_view label, double pixels, double ms, std::uint32_t drawnAt) {
     if (pixels <= 0.0 || !(ms > 0.0)) {
         return; // 0 is a stamp the driver did not write, not a pass that took no time
     }
@@ -82,6 +110,11 @@ void SliceBook::learnWhole(std::string_view label, double pixels, double ms) {
         it = costs_.emplace(std::string(label), Sizes{}).first;
     }
     Cost& c = it->second[sizeClass(pixels)];
+    drawnAt = std::min(drawnAt, changes_);
+    if (drawnAt < c.measuredAt) {
+        return;
+    }
+    c.measuredAt = drawnAt;
     const double predicted = c.pixels > 0.0 ? scaled(c, pixels) : 0.0;
     c.ms = ms >= predicted ? ms : 0.7 * predicted + 0.3 * ms;
     c.pixels = pixels;
@@ -96,6 +129,7 @@ void SliceBook::learnBands(std::string_view label, double pixels, double ms, dou
     c.pixels = pixels;
     c.peakRowMs = peakRowMs;
     c.peakWidth = width;
+    c.measuredAt = changes_;
 }
 
 BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost)
@@ -173,7 +207,7 @@ bool BandWalk::restIsCheap() const {
         return false;
     }
     const auto left = static_cast<double>(height_ - next_);
-    if (unmeasured_ && cost_ == RowCost::Uneven && left > unseenRows()) {
+    if (unmeasured_ && cost_ != RowCost::Even && left > unseenRows()) {
         return false; // ADR-3367: an empty sky says nothing about what stands under it
     }
     return std::max(4.0 * rowMs_, knownRowMs()) * left <= tuning_.sliceAboveMs;

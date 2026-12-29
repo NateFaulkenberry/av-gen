@@ -1076,6 +1076,13 @@ public:
     // its other passes are cut only when they would hold the display up.
     void setLiveMarchTiming(bool on);
     [[nodiscard]] gpu::WorkSlicer& slicer() { return *slicer_; }
+    // ADR-3386: what the renderer cannot see for itself, given before each of the window's frames.
+    struct WorkContext {
+        std::uint64_t edits = 0;   // the project's authored revision
+        bool show = false;         // people are watching: only an edit has a pass measured again
+        bool besideRender = false; // a render of this process has the GPU too
+    };
+    void setWorkContext(const WorkContext& context) { workContext_ = context; }
     // ADR-3274: why the frame just encoded stopped part way, or empty. Its picture is incomplete and must not be used.
     [[nodiscard]] const std::string& stoppedWork() const;
     [[nodiscard]] bool stoppedTooHeavy() const; // a pass could not be made small enough (the GPU is fine)
@@ -1313,6 +1320,8 @@ private:
     gpu::Context& context_;
     gpu::ShaderLibrary& shaders_;
     std::unique_ptr<gpu::FrameTimeline> timeline_;
+    WorkContext workContext_;
+    bool liveWindow_ = false; // setLiveMarchTiming
     std::unique_ptr<gpu::WorkSlicer> slicer_; // ADR-3274: cuts the frame's passes; the timeline carries it to them
     // ADR-3274: a pass drawn in bands encodes its draws once per band; only the first band's are counted.
     class DrawCounters {

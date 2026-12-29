@@ -28,12 +28,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace avgen;
@@ -526,6 +528,82 @@ TEST_CASE("a size not drawn before starts with a thin band, and only the first t
     const auto again = frames(640, 360);
     CHECK(again.front() == 0); // still known
     CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("a fog is measured again after an edit or a cut, and in a show only after an edit", "[gpu][renderer][slices][adr3386]") {
+    auto ctx = makeContext();
+    if (!ctx->capabilities().timestampQuery) {
+        SKIP("no GPU timestamps");
+    }
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    scene::Scene s = busyScene();
+    std::uint64_t f = 0;
+    const auto pieces = [&](rendering::SceneRenderer& r) {
+        FrameTime t{};
+        t.renderTime = static_cast<double>(f) / 30.0;
+        t.frameIndex = f++;
+        REQUIRE(r.renderToImage(s, t, 640, 360).has_value());
+        return r.slicer().stats().slicedPasses;
+    };
+    for (const bool window : {false, true}) {
+        CAPTURE(window);
+        rendering::SceneRenderer renderer(*ctx, shaders);
+        REQUIRE(renderer.init().has_value());
+        renderer.setSplitSubmissions(true);
+        renderer.setLiveMarchTiming(window);
+        renderer.slicer().forceRows(0);
+        rendering::SceneRenderer::WorkContext context{};
+        renderer.setWorkContext(context);
+        for (int i = 0; i < 6; ++i) {
+            static_cast<void>(pieces(renderer));
+        }
+        REQUIRE(pieces(renderer) == 0);
+        ++s.camera.cutSerial;
+        CHECK(pieces(renderer) > 0);
+        CHECK(pieces(renderer) == 0); // once
+        if (!window) {
+            continue;
+        }
+        context.show = true;
+        renderer.setWorkContext(context);
+        ++s.camera.cutSerial;
+        CHECK(pieces(renderer) == 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(550)); // the pace a change that goes on is held to
+        CHECK(pieces(renderer) == 0);
+        ++context.edits;
+        renderer.setWorkContext(context);
+        CHECK(pieces(renderer) > 0);
+        CHECK(pieces(renderer) == 0);
+    }
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("a frame after a cut is the picture it was without the slicer", "[gpu][renderer][slices][adr3386]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto draw = [&](bool slices) {
+        rendering::SceneRenderer r(*ctx, shaders);
+        REQUIRE(r.init().has_value());
+        r.setQuality(rendering::QualityTier::Offline);
+        r.setSplitSubmissions(slices);
+        r.slicer().forceRows(0);
+        scene::Scene s = busyScene();
+        std::vector<float> last;
+        for (std::uint64_t f = 0; f < 5; ++f) {
+            s.camera.cutSerial = f < 3 ? 0 : 1;
+            auto image = r.renderToImageFloat(s, FrameTime{static_cast<double>(f) / 30.0, 1.0 / 30.0, f}, 640, 360);
+            REQUIRE(image.has_value());
+            if (f == 3) {
+                CHECK((r.slicer().stats().slicedPasses > 0) == slices);
+                last = std::move(image->rgba);
+            }
+        }
+        return last;
+    };
+    const std::vector<float> with = draw(true);
+    const std::vector<float> without = draw(false);
+    REQUIRE(with.size() == without.size());
+    CHECK(std::memcmp(with.data(), without.data(), with.size() * sizeof(float)) == 0);
 }
 
 TEST_CASE("a waited piece says whether it ran", "[gpu][slices][adr3274]") {

@@ -9637,6 +9637,13 @@ int Application::runLive() {
             // effort rather than to this one.
             const std::uint64_t recordAllocsBefore = core::allocCounters().allocations;
             const auto recordStart = std::chrono::steady_clock::now();
+            {
+                const bool show = currentShowState().active || store_->show.active || store_->show.performanceMode;
+                const api::EngineHostJobStats jobs = host_ != nullptr ? host_->jobStats() : api::EngineHostJobStats{};
+                renderer_->setWorkContext({.edits = engine_->revisions().project,
+                                           .show = show,
+                                           .besideRender = jobs.running && jobs.lockHeld && !jobs.pausedForShow && !show});
+            }
             if (auto r = renderer_->render(encoder, engine_->scene(), time, finalTarget, &shaderInputs); !r) {
                 log::error("render: {}", r.error().message);
                 return 2;

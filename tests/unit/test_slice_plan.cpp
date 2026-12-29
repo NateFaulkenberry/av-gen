@@ -11,6 +11,7 @@
 #include <vector>
 
 using avgen::gpu::BandWalk;
+using avgen::gpu::ChangeWatch;
 using avgen::gpu::RowCost;
 using avgen::gpu::SliceBook;
 using avgen::gpu::SliceTuning;
@@ -285,4 +286,141 @@ TEST_CASE("A frame of cheap passes gains its pieces once, and none after", "[gpu
     CHECK(first <= 85); // 81: a sixteenth of each uneven pass at a time. It was 20 before ADR-3367
     CHECK(pieces() == 0); // every frame after the first, as before
     CHECK(pieces() == 0);
+}
+
+TEST_CASE("After a change, what may have turned heavy is measured again before it is drawn whole", "[gpu][slices][adr3386]") {
+    using How = SliceBook::How;
+    const SliceTuning live = SliceTuning::live();
+    SliceBook book;
+    const double px = 1280.0 * 720.0;
+    const auto whole = [&](const char* label, double ms) { book.learnWhole(label, px, ms, book.changes()); };
+    whole("fog", 0.4);
+    whole("scene", 50.0);
+    whole("ao", 2.0);
+    book.learnWhole("small-fog", 320.0 * 180.0, 0.2, book.changes());
+    const auto how = [&](const char* label, RowCost cost) { return book.decide(label, 1280, 720, live, cost); };
+    REQUIRE(how("fog", RowCost::March) == How::Whole);
+
+    book.changed();
+    CHECK(how("fog", RowCost::March) == How::Probe); // a march, however cheap it was
+    CHECK(book.decide("small-fog", 320, 180, live, RowCost::March) == How::Probe); // and however small
+    CHECK(how("scene", RowCost::Uneven) == How::Probe); // dear enough to pass the limit if it doubles
+    CHECK(how("ao", RowCost::Uneven) == How::Whole);
+
+    // The clock's answers come back frames late. One for a frame drawn before the change does not end the doubt...
+    book.learnWhole("fog", px, 0.4, book.changes() - 1);
+    CHECK(how("fog", RowCost::March) == How::Probe);
+    // ... and does not talk down what the bands then measured.
+    book.learnBands("fog", px, 400.0, 0.6, 1280.0);
+    for (int i = 0; i < 6; ++i) {
+        book.learnWhole("fog", px, 0.4, book.changes() - 1);
+    }
+    CHECK(how("fog", RowCost::March) == How::Bands);
+    CHECK(*book.predict("fog", px) == Catch::Approx(400.0));
+
+    // measured once, it is known again
+    book.learnBands("scene", px, 55.0, 0.08, 1280.0);
+    CHECK(how("scene", RowCost::Uneven) == How::Whole);
+    // a pass that was over the limit is not cut by its old rows, which may be far too many now
+    book.changed();
+    CHECK(how("fog", RowCost::March) == How::Probe);
+}
+
+TEST_CASE("A change is noticed at once, and one that goes on is not noticed every frame", "[gpu][slices][adr3386]") {
+    using Place = ChangeWatch::Place;
+    const auto seen = [](std::uint64_t edits, std::uint64_t world, std::uint32_t cut) { return ChangeWatch::Seen{edits, world, cut}; };
+    {
+        ChangeWatch w;
+        CHECK_FALSE(w.note(seen(5, 1, 0), 0.0, Place::Window)); // the first frame: nothing was measured before it
+        CHECK_FALSE(w.note(seen(5, 1, 0), 10.0, Place::Window));
+        CHECK(w.note(seen(6, 1, 0), 10.1, Place::Window));  // an edit
+        CHECK(w.note(seen(6, 2, 0), 20.0, Place::Window));  // another scene
+        CHECK(w.note(seen(6, 2, 1), 30.0, Place::Window));  // a cut
+        CHECK_FALSE(w.note(seen(6, 2, 1), 40.0, Place::Window));
+    }
+    {
+        // ten seconds of a change in every frame, then rest: twice a second, and once more for where it ended
+        ChangeWatch w;
+        static_cast<void>(w.note(seen(0, 1, 0), 0.0, Place::Window));
+        int noticed = 0;
+        for (int f = 1; f <= 600; ++f) {
+            noticed += w.note(seen(static_cast<std::uint64_t>(f), 1, 0), f / 60.0, Place::Window) ? 1 : 0;
+        }
+        CHECK(noticed >= 15);
+        CHECK(noticed <= 21);
+        int after = 0;
+        for (int f = 601; f <= 720; ++f) {
+            after += w.note(seen(600, 1, 0), f / 60.0, Place::Window) ? 1 : 0;
+        }
+        CHECK(after == 1);
+    }
+    {
+        // a render has no viewer: every cut counts
+        ChangeWatch w;
+        static_cast<void>(w.note(seen(0, 1, 0), 0.0, Place::Render));
+        for (std::uint32_t cut = 1; cut < 10; ++cut) {
+            CHECK(w.note(seen(0, 1, cut), 0.001 * cut, Place::Render));
+        }
+    }
+}
+
+TEST_CASE("A show nobody edits is drawn in the pieces it always was", "[gpu][slices][adr3386]") {
+    const SliceTuning t = SliceTuning::live();
+    struct Pass {
+        const char* label;
+        std::uint32_t width, height;
+        double ms;
+        RowCost rows;
+    };
+    const std::vector<Pass> frame = {{"scene", 1920, 1080, 50.0, RowCost::Uneven},
+                                     {"volume-march", 480, 270, 4.0, RowCost::March},
+                                     {"sdf", 1920, 1080, 70.0, RowCost::March},
+                                     {"tonemap", 1920, 1080, 0.3, RowCost::Even}};
+    // Two minutes at 30 frames a second: the cameras cut on every beat, a cue swaps the scene every ten seconds, and every
+    // cost swings by a third with the sound.
+    const auto play = [&](bool watched, std::uint64_t editAt) {
+        SliceBook book;
+        ChangeWatch watch;
+        std::vector<int> plan;
+        for (std::uint32_t f = 0; f < 3600; ++f) {
+            const ChangeWatch::Seen now{f >= editAt ? 1u : 0u, f / 300, f / 15};
+            if (watched && watch.note(now, f / 30.0, ChangeWatch::Place::Show)) {
+                book.changed();
+            }
+            for (const Pass& p : frame) {
+                const double ms = p.ms * (1.0 + 0.33 * ((f * 7) % 10) / 10.0);
+                const double px = static_cast<double>(p.width) * p.height;
+                const auto how = book.decide(p.label, p.width, p.height, t, p.rows);
+                plan.push_back(static_cast<int>(how));
+                if (how == SliceBook::How::Whole) {
+                    book.learnWhole(p.label, px, ms, book.changes());
+                } else {
+                    const Drawn d = draw(p.height, how == SliceBook::How::Probe ? 0.0 : book.peakRowMs(p.label, p.width, p.height), t,
+                                         4.0, [&](std::uint32_t) { return ms / p.height; }, p.rows);
+                    plan.push_back(static_cast<int>(d.bands));
+                    book.learnBands(p.label, px, d.whole, d.peakRow, p.width);
+                }
+            }
+        }
+        return plan;
+    };
+    const auto before = play(false, 1u << 30);
+    CHECK(play(true, 1u << 30) == before);
+    CHECK(play(true, 1800) != before); // an edit in a show still counts
+}
+
+TEST_CASE("The window works in smaller pieces beside a render", "[gpu][slices][adr3386]") {
+    using How = SliceBook::How;
+    const SliceTuning live = SliceTuning::live();
+    const SliceTuning beside = live.besideRender();
+    CHECK(beside.sliceAboveMs == Catch::Approx(0.5 * live.sliceAboveMs));
+    CHECK(beside.targetMs == Catch::Approx(0.5 * live.targetMs));
+    SliceBook book;
+    book.learnWhole("scene", 2.0e6, 60.0, 0);
+    CHECK(book.decide("scene", 2000, 1000, live) == How::Whole);
+    CHECK(book.decide("scene", 2000, 1000, beside) == How::Bands);
+    // 200 ms of even rows: no piece near what a render beside it could stretch into the times that were stopped
+    const auto d = draw(1080, 0.0, beside, 4.0, [](std::uint32_t) { return 200.0 / 1080.0; });
+    CHECK(d.covered == 1080);
+    CHECK(d.longest < 50.0);
 }

@@ -116,7 +116,7 @@ Measured on a quiet Mac, slicing on against `AVGEN_NO_SLICING=1`, seconds for 60
   effects that draw their own geometry.
 - A cold render pays about one wait per large pass on its first frame.
 - **Known limit.** A pass learned cheap whose cost jumps in a single frame is drawn whole that once. From just under
-  150 ms, three times the cost is about 450 ms, inside the range that has been stopped. A cheap guard, not built: at a hard
-  camera cut or a changed scene, treat the passes over some 40 ms as unmeasured, so the next frame starts each with a thin
-  band. It would cost that frame one wait per such pass.
+  150 ms, three times the cost is about 450 ms, inside the range that has been stopped. ADR-3386 closes this after an edit,
+  a scene swap and a camera cut for the volume and SDF marches and for passes above 40 ms. It stays for cheaper passes, for a
+  jump that a route or a cue drives, and for camera cuts and scene swaps in a show.
 - Vertex work is repeated in every band, so a pass that is mostly vertices gains less; the bands grow up to 150 ms there.

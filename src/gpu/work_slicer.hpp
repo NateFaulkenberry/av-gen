@@ -36,8 +36,19 @@ public:
     [[nodiscard]] bool enabled() const { return enabled_; }
     void setTuning(const SliceTuning& tuning) { tuning_ = tuning; }
     [[nodiscard]] const SliceTuning& baseTuning() const { return tuning_; }
-    // The tuning now in force: halved once macOS has stopped a buffer of this process.
-    [[nodiscard]] SliceTuning tuning() const { return context_.underPressure() ? tuning_.underPressure() : tuning_; }
+    // The tuning now in force: halved once macOS has stopped a buffer of this process, and for the window while a render of
+    // this process runs. Both at once halve it once.
+    [[nodiscard]] SliceTuning tuning() const {
+        return context_.underPressure() ? tuning_.underPressure() : besideRender_ ? tuning_.besideRender() : tuning_;
+    }
+    void setBesideRender(bool on) { besideRender_ = on; }
+    // ADR-3386: a frame begins, with what it shows. A change since the last one makes the passes it can make heavy be measured
+    // again (`ChangeWatch`, `SliceBook::changed`).
+    void watch(const ChangeWatch::Seen& now, double seconds, ChangeWatch::Place place) {
+        if (watch_.note(now, seconds, place)) {
+            book_.changed();
+        }
+    }
     // Tests: cut every pass, at this many rows a band (a multiple of `kBandRowStep`), whatever it costs. 0 is off.
     void forceRows(std::uint32_t rows) { forcedRows_ = rows; }
 
@@ -67,7 +78,7 @@ public:
     [[nodiscard]] const std::string& failure() const { return failure_; }
     [[nodiscard]] bool tooHeavy() const { return tooHeavy_; } // ... the second kind: the GPU is fine
 
-    void learnWhole(std::string_view label, double pixels, double ms) { book_.learnWhole(label, pixels, ms); }
+    void learnWhole(std::string_view label, double pixels, double ms, std::uint32_t drawnAt) { book_.learnWhole(label, pixels, ms, drawnAt); }
     [[nodiscard]] const SliceBook& book() const { return book_; }
 
     struct Stats {
@@ -84,12 +95,14 @@ public:
 private:
     void bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
                std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe, RowCost cost);
-    void noteWhy(std::string_view label, std::uint32_t width, std::uint32_t height);
+    void noteWhy(std::string_view label, std::uint32_t width, std::uint32_t height, RowCost cost);
     void fail(std::string why) { failure_ = std::move(why); }
 
     Context& context_;
     SliceBook book_;
     SliceTuning tuning_ = SliceTuning::render();
+    ChangeWatch watch_;
+    bool besideRender_ = false;
     bool enabled_ = false;
     std::uint32_t forcedRows_ = 0;
     double openMs_ = 0.0; // predicted work in the encoder being filled
@@ -101,7 +114,8 @@ private:
 
 // One render pass of the frame, `width` by `height`. `timeline` may be null, and so may its slicer: then this is
 // BeginRenderPass, `draw`, End. The label is the descriptor's. `cost` is Even only where
-// every pixel does a few reads, so what the picture shows cannot make some rows many times dearer (ADR-3367).
+// every pixel does a few reads, so what the picture shows cannot make some rows many times dearer (ADR-3367), and March where an
+// edit can multiply the steps (ADR-3386).
 template <typename Draw>
 void encodePass(FrameTimeline* timeline, wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc,
                 std::uint32_t width, std::uint32_t height, Draw&& draw, RowCost cost = RowCost::Uneven) {

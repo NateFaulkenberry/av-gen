@@ -49,13 +49,49 @@ struct SliceTuning {
         return t;
     }
     // After macOS stopped a buffer of this process: half of everything, for the rest of the session.
-    [[nodiscard]] SliceTuning underPressure() const {
+    [[nodiscard]] SliceTuning underPressure() const { return halved(); }
+    // The window while a render of this process runs (ADR-3386): the two share the GPU, and a piece of the window's takes
+    // several times its own length beside the render's.
+    [[nodiscard]] SliceTuning besideRender() const { return halved(); }
+
+private:
+    [[nodiscard]] SliceTuning halved() const {
         SliceTuning t = *this;
         t.targetMs *= 0.5;
         t.sliceAboveMs *= 0.5;
         t.fixedCapMs *= 0.5;
         return t;
     }
+};
+
+// Whether a pass's rows cost alike. Even: every pixel does the same few reads (a tonemap, a copy), so one band speaks for the
+// rest. Uneven, the default: geometry, anything that is dear only where something stands. March: uneven, and one edit can
+// multiply its work without a limit (the steps through a fog or a field), so what it cost before a change says nothing.
+enum class RowCost : std::uint8_t { Uneven, Even, March };
+
+// ADR-3386: whether something changed that can make a cheap pass heavy from one frame to the next. Asked once a frame.
+// An edit, another scene and a camera cut are such changes; a value a route, a cue, MIDI or a moving camera drives is not, and
+// neither is a slider while it is held (its edit is made when it is let go).
+class ChangeWatch {
+public:
+    struct Seen {
+        std::uint64_t edits = 0; // the project's authored revision
+        std::uint64_t world = 0; // which scene
+        std::uint32_t cut = 0;   // Scene::camera.cutSerial
+        friend bool operator==(const Seen&, const Seen&) = default;
+    };
+    // Render: every change counts, a wait costs next to nothing there. Window: a change that goes on (a scrub, a tool that
+    // edits without pause) counts at most every `kAgainSeconds`, and once more for where it ended. Show: only edits do. Its
+    // cameras cut and its cues swap scenes all the time, and a wait for each could drop a frame people see.
+    enum class Place : std::uint8_t { Render, Window, Show };
+    static constexpr double kAgainSeconds = 0.5;
+    [[nodiscard]] bool note(const Seen& now, double seconds, Place place);
+
+private:
+    std::optional<Seen> last_;
+    double noticedAt_ = -1.0e9;
+    bool edited_ = false;
+    bool viewChanged_ = false;
 };
 
 // What each pass costs, by label and size. One label may name passes of many sizes (a glow's levels), and a small one
@@ -69,6 +105,7 @@ public:
         double pixels = 0.0;   // ... at this many pixels
         double peakRowMs = 0.0; // the dearest row its bands measured (0: never cut)
         double peakWidth = 0.0; // ... at this width
+        std::uint32_t measuredAt = 0; // `changes()` when it was measured
     };
     // The predicted time of the whole pass at this size, or nothing when it was never measured at any.
     [[nodiscard]] std::optional<double> predict(std::string_view label, double pixels) const;
@@ -76,10 +113,20 @@ public:
     [[nodiscard]] double peakRowMs(std::string_view label, std::uint32_t width, std::uint32_t height) const;
 
     enum class How : std::uint8_t { Whole, Bands, Probe };
-    [[nodiscard]] How decide(std::string_view label, std::uint32_t width, std::uint32_t height, const SliceTuning& t) const;
+    [[nodiscard]] How decide(std::string_view label, std::uint32_t width, std::uint32_t height, const SliceTuning& t,
+                             RowCost cost = RowCost::Uneven) const;
 
-    // A whole pass, timed by the GPU. Rises at once, falls slowly.
-    void learnWhole(std::string_view label, double pixels, double ms);
+    // ADR-3386: something changed that can make a cheap pass heavy. Every march, and every pass expected above
+    // `kDoubtAboveMs`, starts with a thin band again until it is measured. A pass that
+    // was cheaper is drawn whole once more, whatever it costs now.
+    static constexpr double kDoubtAboveMs = 40.0;
+    void changed() { ++changes_; }
+    [[nodiscard]] std::uint32_t changes() const { return changes_; }
+    [[nodiscard]] bool doubted(std::string_view label, double pixels, RowCost cost) const;
+
+    // A whole pass, timed by the GPU. Rises at once, falls slowly. `drawnAt` is `changes()` when it was drawn: the clock
+    // answers frames later, and an answer from before a change says nothing about a pass measured after it.
+    void learnWhole(std::string_view label, double pixels, double ms, std::uint32_t drawnAt = 0xffffffffu);
     // A pass drawn in bands: its bands' own times, summed. Taken as it is: it was measured on an idle queue.
     void learnBands(std::string_view label, double pixels, double ms, double peakRowMs, double width);
     void clear() { costs_.clear(); }
@@ -95,11 +142,8 @@ private:
     };
     using Sizes = std::array<Cost, kSizes>;
     std::unordered_map<std::string, Sizes, Hash, std::equal_to<>> costs_;
+    std::uint32_t changes_ = 0;
 };
-
-// Whether a pass's rows cost alike. Even: every pixel does the same few reads (a tonemap, a copy), so one band speaks for the
-// rest. Uneven, the default: geometry, a march, anything that is dear only where something stands.
-enum class RowCost : std::uint8_t { Uneven, Even };
 
 // The bands of one pass, one at a time: each is sized from how long the ones before it took.
 class BandWalk {

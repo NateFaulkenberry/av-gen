@@ -451,6 +451,7 @@ int Application::runLiveProfileHeadless() {
     clock.restartAt(o.startSeconds);
     renderer_->resetTemporalHistory();
     std::uint64_t lastDiscontinuity = engine_->transport().discontinuityRevision();
+    int profileFrames = 0;
     const auto step = [&](LiveProfileFrame& f, std::optional<gpu::Image8>* image) -> bool {
         const auto start = Clock::now();
         probe2::frame().clear(); // per frame, as the live loop does (the stages accumulate otherwise)
@@ -462,6 +463,12 @@ int Application::runLiveProfileHeadless() {
         const auto updateStart = Clock::now();
         engine_->setViewport(w, h);
         engine_->update(time);
+        // A show's frame. AVGEN_PROFILE_EDIT_EVERY=<n>: as if the project were edited every n frames (ADR-3386's cost).
+        static const int editEvery = [] {
+            const char* env = std::getenv("AVGEN_PROFILE_EDIT_EVERY");
+            return env != nullptr ? std::max(0, std::atoi(env)) : 0;
+        }();
+        renderer_->setWorkContext({.edits = editEvery > 0 ? static_cast<std::uint64_t>(++profileFrames / editEvery) : 0, .show = true});
         f.engineUpdateMs = msSince(updateStart);
         if (ai_) {
             ai_->pump();

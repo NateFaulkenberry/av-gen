@@ -58,20 +58,9 @@ where 64 rows are the smallest step.
 - The 32-row step, the time limits, and what a band draws: the picture is meant to stay the same byte for byte.
 - Compute passes are not cut.
 
-## Known gap, and a guard not built
+## Known gap
 
-A pass learned as cheap whose cost jumps in one frame is still drawn whole that once (ADR-3274's known limit). An edit to
+A pass learned as cheap whose cost jumps in one frame was still drawn whole that once (ADR-3274's known limit). An edit to
 the scene can do that: more volume steps, a camera moved into a fog, a cut to a heavier view. The two pieces above came
 straight after such a jump: the frame before took a quarter of the steps. That this is why they were lost is likely and
-not proved.
-
-Proposed: a pass is treated as unmeasured again, and so starts with a thin waited band, when something its cost depends on
-has changed since it was learned:
-
-- its pipeline or shader, and its size (a size change is already allowed for in proportion);
-- for the volume march, its step count, its resolution and the number and kind of the media in view;
-- a camera cut, or a scene edit that replaces what the pass draws.
-
-To cost nothing in ordinary frames, only passes learned above about 40 ms, or whose work can grow without a limit (the
-volume, water and SDF marches), would take part. A change that a timeline or a route drives every frame must count only
-when it is large, a half more than what was learned, or every frame would wait.
+not proved. ADR-3386 is the guard, and says what it leaves open.

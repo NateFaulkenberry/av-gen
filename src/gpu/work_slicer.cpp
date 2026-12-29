@@ -122,7 +122,7 @@ bool WorkSlicer::cutAndWait(wgpu::CommandEncoder& encoder, std::string_view labe
     return run.ran;
 }
 
-void WorkSlicer::noteWhy(std::string_view label, std::uint32_t width, std::uint32_t height) {
+void WorkSlicer::noteWhy(std::string_view label, std::uint32_t width, std::uint32_t height, RowCost cost) {
     if (!stats_.why.empty()) {
         return;
     }
@@ -132,6 +132,9 @@ void WorkSlicer::noteWhy(std::string_view label, std::uint32_t width, std::uint3
     stats_.why = ms && c != nullptr ? fmt::format("{} at {}x{} expected {:.1f} ms, from {:.2f} ms at {:.0f} pixels", label, width,
                                                   height, *ms, c->ms, c->pixels)
                                     : fmt::format("{} at {}x{} never measured", label, width, height);
+    if (book_.doubted(label, pixels, cost)) {
+        stats_.why += ", before the last change";
+    }
 }
 
 void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
@@ -142,23 +145,23 @@ void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescr
     }
     const SliceTuning t = tuning();
     const double pixels = static_cast<double>(width) * height;
-    SliceBook::How how = slicingOff() ? SliceBook::How::Whole : book_.decide(label, width, height, t);
+    SliceBook::How how = slicingOff() ? SliceBook::How::Whole : book_.decide(label, width, height, t, cost);
     if (forcedRows_ != 0 && height > forcedRows_) {
         how = SliceBook::How::Bands;
     }
     if (how != SliceBook::How::Whole) {
-        noteWhy(label, width, height);
+        noteWhy(label, width, height, cost);
         bands(encoder, desc, label, width, height, draw, how == SliceBook::How::Probe, cost);
         return;
     }
     const double ms = book_.predict(label, pixels).value_or(1.0);
     if (!slicingOff() && openMs_ > 0.0 && openMs_ + ms > t.sliceAboveMs) {
-        noteWhy(label, width, height);
+        noteWhy(label, width, height, cost);
         cut(encoder, fmt::format("before {}", label));
     }
     openMs_ += ms;
     if (timeline != nullptr && desc.timestampWrites != nullptr) {
-        timeline->tagLastMark(label, pixels);
+        timeline->tagLastMark(label, pixels, book_.changes());
     }
     wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&desc);
     draw(rp, true);

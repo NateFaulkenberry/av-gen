@@ -4002,6 +4002,7 @@ void SceneRenderer::setSplitSubmissions(bool on) {
 }
 
 void SceneRenderer::setLiveMarchTiming(bool on) {
+    liveWindow_ = on;
     clouds_->setMarchLiveTiming(on);
     slicer_->setTuning(on ? gpu::SliceTuning::live() : gpu::SliceTuning::render());
 }
@@ -4121,6 +4122,12 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         temporalScene_ = &scene;
         temporalSceneIdentity_ = scene.identity;
     }
+    slicer_->setBesideRender(workContext_.besideRender);
+    slicer_->watch({workContext_.edits, scene.identity, scene.camera.cutSerial},
+                   std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+                   !liveWindow_         ? gpu::ChangeWatch::Place::Render
+                   : workContext_.show ? gpu::ChangeWatch::Place::Show
+                                       : gpu::ChangeWatch::Place::Window);
     // ADR-912: a cut. The scene says so by changing `camera.cutSerial`, and a cut is a
     // discontinuity of the PICTURE -- not of the world, so the particle pools stay -- which is
     // exactly `resetScreenHistory`: the previous view-projection and models (so this frame's
@@ -7624,6 +7631,8 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
         owner->inheritedTemporal_ = inheritedTemporal_ != nullptr ? inheritedTemporal_ : &scene.temporal;
     }
     portalSource_ = owner;
+    owner->liveWindow_ = liveWindow_;
+    owner->setWorkContext(workContext_);
     if (direct != nullptr) {
         auto r = owner->render(encoder, *scene.portal.world, time, *direct);
         if (!r) log::warn("portal view: {}", r.error().message);
