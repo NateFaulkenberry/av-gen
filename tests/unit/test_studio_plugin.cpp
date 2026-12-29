@@ -7,6 +7,7 @@
 #include "ai/studio_plugin.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
+#include "app/engine.hpp"
 #include "music/timeline.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -199,6 +200,23 @@ TEST_CASE("The launch carries --plugin-dir only with delegation, and with agents
 // A skill that names a tool or an argument that does not exist sends an agent into refusals. In this skill every tool is
 // written in backticks as `namespace.name`, with any arguments beside it in braces: names alone (`{stems, start}`) or an
 // example call with bare keys (`{resolution: "section"}`), which must also hold values the schema takes.
+TEST_CASE("Every setting of a touched thing that the skills name exists", "[ai][skills][contact]") {
+    app::Engine engine{app::EngineMode::Offline};
+    REQUIRE(engine.setCompositionJson(json::parse(R"({"format": "avgen-scene", "version": 1, "name": "one", "nodes": [{"name": "it", "kind": "procedural",
+        "procedural": {"source": {"kind": "box", "size": [1, 1, 1]}, "distribution": {"kind": "single"}}}]})")).has_value());
+    int named = 0;
+    const std::regex setting(R"(nodes/\{other\}/([A-Za-z/]+))");
+    for (const auto& entry : fs::directory_iterator(sourcePlugin() / "skills")) {
+        const std::string text = slurp(entry.path() / "SKILL.md");
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), setting); it != std::sregex_iterator(); ++it) {
+            INFO(entry.path().filename().string() << " names " << it->str());
+            CHECK(engine.params().find("nodes/it/" + (*it)[1].str()) != nullptr);
+            ++named;
+        }
+    }
+    CHECK(named >= 2); // the pattern still finds them
+}
+
 TEST_CASE("Every tool and argument the music skills name exists", "[ai][skills][music]") {
     const std::string skill = GENERATE("audio-analysis", "audio-visual-direction");
     CAPTURE(skill);
