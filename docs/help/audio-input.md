@@ -148,11 +148,12 @@ beside the project, in a `takes` folder, so it can be watched again or rendered 
 you leave Perform, and stops by itself before the disk fills. With no audio input the take records no sound of its own, and the
 project's song is what it is heard with.
 
-The project's takes are listed in Show setup:
+**Takes**, beside Record, lists the project's takes without stopping the show; Show setup has the same list. It cannot be
+opened while a take is being recorded.
 
-- **Play** shows the take in Studio with the sound of that night: what the input recorded, or, with no input, the
+- **Play** leaves Perform and shows the take in Studio with the sound of that night: what the input recorded, or, with no input, the
   project's song. Stop, Escape or Space end it. Live input is off while it plays.
-- **Render...** opens Render with the take chosen: set the size (up to 3840 x 2160) and render. The video sounds as
+- **Render...** leaves Perform and opens Render with the take chosen: set the size (up to 3840 x 2160) and render. The video sounds as
   the night did: the recorded input, or, with no input, the project's song where it was playing. If an instrument's
   sound arrived after its notes, **Sound offset** moves the sound earlier.
 - **Rename** and **Delete**. Delete moves the take to the Trash.

@@ -2231,6 +2231,9 @@ void Application::initPerformWorkspace() {
     h.startProjection = [this] { startProjection(); };
     h.toggleRecord = [this] { toggleRecording(); };
     h.recordFacts = [this] { return recordFacts(); };
+    h.takes = takesHost();
+    h.playRefusal = [this] { return takePlayRefusal(); };
+    h.say = [this](const std::string& why) { panel_->setStatus(why); };
     commands_.rebind(
         ui::shell::cmd::kRecord, [this] { toggleRecording(); },
         [this] {
@@ -2285,6 +2288,28 @@ ui::workspace::SetupFacts Application::showSetupFacts() const {
     return f;
 }
 
+ui::workspace::TakesHost Application::takesHost() {
+    ui::workspace::TakesHost h;
+    h.takes = [this] { return takesList(); };
+    h.renameTake = [this](const std::string& name, const std::string& to) {
+        const auto r = take::renameTake(takesFolder() / name, to);
+        takesShelf_.changed();
+        return r ? std::string() : r.error().message;
+    };
+    h.trashTake = [this](const std::string& name) {
+        const auto r = take::trashTake(takesFolder() / name, platform::moveToTrash);
+        takesShelf_.changed();
+        return r ? std::string() : r.error().message;
+    };
+    h.playTake = [this](const std::string& name) { return playTake(name); };
+    h.renderTake = [this](const std::string& name) {
+        if (render_ != nullptr && store_->setWorkspace(ui::shell::WorkspaceId::Render)) {
+            render_->useTake(name);
+        }
+    };
+    return h;
+}
+
 void Application::initShowSetup() {
     if (store_ == nullptr || panel_ == nullptr || engine_ == nullptr || perform_ == nullptr) {
         return;
@@ -2323,23 +2348,7 @@ void Application::initShowSetup() {
             }
         });
     };
-    h.takes = [this] { return takesList(); };
-    h.renameTake = [this](const std::string& name, const std::string& to) {
-        const auto r = take::renameTake(takesFolder() / name, to);
-        takesRead_ = {};
-        return r ? std::string() : r.error().message;
-    };
-    h.trashTake = [this](const std::string& name) {
-        const auto r = take::trashTake(takesFolder() / name, platform::moveToTrash);
-        takesRead_ = {};
-        return r ? std::string() : r.error().message;
-    };
-    h.playTake = [this](const std::string& name) { return playTake(name); };
-    h.renderTake = [this](const std::string& name) {
-        if (render_ != nullptr && store_->setWorkspace(ui::shell::WorkspaceId::Render)) {
-            render_->useTake(name);
-        }
-    };
+    static_cast<ui::workspace::TakesHost&>(h) = takesHost();
     h.goLive = [this] { perform_->requestGoLive(); };
     h.setCompact = [this](bool compact) { panel_->liveCompact = compact; };
     commands_.rebind(
@@ -11452,29 +11461,14 @@ ui::workspace::TakesView Application::takesList() {
     const std::string busy = takes_ != nullptr && takes_->recording() && takes_->directory().parent_path() == folder
                                  ? takes_->directory().filename().string()
                                  : std::string();
-    const auto now = std::chrono::steady_clock::now();
-    // The folder is read once a second, not once a frame. Opening the list finishes a take a crash cut short.
-    if (folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(1)) {
-        const bool opened = folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(3);
-        takesReadFolder_ = folder;
-        takesRead_ = now;
-        takesFound_.clear();
-        if (!folder.empty()) {
-            if (opened) {
-                take::recoverCutTakes(folder);
-            }
-            takesFound_ = take::listTakes(folder);
-        }
-    }
-    return ui::workspace::takesView(takesFound_, busy);
+    // Beside a show nothing is mended: a cut take can be hours of sound to read.
+    return takesShelf_.view(folder, busy, std::chrono::steady_clock::now(), !showInProgress());
 }
 
-std::string Application::playTake(const std::string& name) {
+// Why no take can be played now, whether or not a show is on.
+std::string Application::takePlayRefusal() const {
     if (engine_ == nullptr || store_ == nullptr || watching_ != nullptr) {
         return "A take is already playing";
-    }
-    if (showInProgress() && store_->show.performanceMode) {
-        return "Leave Perform first";
     }
     if (takes_ != nullptr && takes_->recording()) {
         return "Stop recording first";
@@ -11484,6 +11478,16 @@ std::string Application::playTake(const std::string& name) {
     }
     if (pendingOpen_ || engine_->savePending()) {
         return "Wait for the project to finish opening or saving";
+    }
+    return {};
+}
+
+std::string Application::playTake(const std::string& name) {
+    if (const std::string why = takePlayRefusal(); !why.empty()) {
+        return why;
+    }
+    if (store_->show.performanceMode) {
+        return "Leave Perform first";
     }
     const std::filesystem::path takeDir = takesFolder() / name;
     watchingClosedInput_ = engine_->hasLiveInput();

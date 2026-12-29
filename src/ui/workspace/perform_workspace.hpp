@@ -128,6 +128,8 @@ private:
     void ended();      // it went off
     void drawHeader();
     void drawRecord();
+    void drawTakes(bool recording);
+    void closeTakes();
     void drawMonitor(float columnHeight);
     void askLiveRoom(float columnHeight);
     void drawProjectionButton(float width);
@@ -148,6 +150,9 @@ private:
     studio::HeldChord chord_;
     studio::MonitorView view_;
     std::optional<studio::RideQuestion> question_;
+    TakesList takes_;
+    ImGuiID takesPopup_ = 0;
+    std::function<void()> afterShow_; // what was pressed in the takes list, once the show is over
     bool live_ = false;
     bool sheetWanted_ = false;
     bool strayHandled_ = false;
