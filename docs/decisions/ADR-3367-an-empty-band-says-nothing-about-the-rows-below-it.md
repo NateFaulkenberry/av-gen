@@ -60,6 +60,10 @@ Measured since, without a window: the live loop at 1280x720, High, warm pipeline
 No later frame waited, and the frames settled as soon as before. That is about 1 ms for each extra wait; in the window it
 may be more, and was not measured there.
 
+**Considered and not taken:** waiting once for every four pieces of a pass measured for the first time, which would bring the
+waits to about a third. Up to four pieces would then be queued before a heavy pass is noticed, which works against what the
+pieces are for. Under a tenth of a second, once at the start of a show, is the better price.
+
 With the same 600 ms under a free sky, the longest piece is now under 170 ms at 540 rows and up, and under 200 ms at 360,
 where 64 rows are the smallest step.
 

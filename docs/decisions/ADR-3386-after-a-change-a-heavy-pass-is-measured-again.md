@@ -25,6 +25,17 @@ the code, not something shown.** It was not reproduced, on purpose.
    renders pause, so nothing changes there. After macOS stopped a buffer the limits are halved already, and are not halved
    twice.
 
+## Cost
+
+The live loop without a window, 1280x720, High, 300 frames, two runs of each. Other work was on the Mac, so only frames of
+one run are compared.
+
+- **A show with no edits:** Event Horizon and Glowmere Valley 2 are cut in the same frame, the first, with the same number of
+  waits (92 and 117) as before this decision.
+- **An edit every 30 frames:** in Glowmere Valley 2 the frame after an edit measures the volume march again with 3 waits, and
+  took 8 and 18 ms longer than the other frames (medians of the two runs). Event Horizon has no march and no pass above
+  40 ms, so nothing was measured again.
+
 ## Left open
 
 - A pass under 40 ms that is not a march and jumps in one frame is still drawn whole that once.
