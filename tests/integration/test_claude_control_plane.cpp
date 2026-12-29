@@ -578,7 +578,8 @@ TEST_CASE("After a usage limit, a child that does not end is terminated, its pro
         r.rig.script({fake::Turn{"", {}, "", json{{"limit", true}, {"hangOnLimit", "hang"}}}});
         auto task = r.plane.submit("anything");
         REQUIRE(r.runUntil(task, ai::TaskState::Paused));
-        REQUIRE(r.rig.records("hanging").size() == 1);
+        // The child writes this just after the limit it reports, so the pause can be seen first.
+        REQUIRE(waitUntil([&] { return r.rig.records("hanging").size() == 1; }, std::chrono::seconds{2}));
         CHECK(waitUntil([&] { return !r.plane.claudeSession()->running(); }, std::chrono::seconds{5}));
         CHECK(r.rig.records("signal").empty()); // it did not get to log: SIGTERM ended it
     }
