@@ -63,6 +63,7 @@ json AppSettings::toJson() const {
                           {"appearance", appearanceThemeName(appearance)},
                           {"renderFramePreview", renderFramePreview},
                           {"viewportCleanView", viewportCleanView},
+                          {"clipSound", clipSound},
                           {"reviewViewMode", reviewViewMode},
                           {"timelineDensity", timelineDensity},
                           {"suspendViewportDuringRender", suspendViewportDuringRender}};
@@ -194,6 +195,7 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         }
         out.renderFramePreview = general->value("renderFramePreview", out.renderFramePreview);
         out.viewportCleanView = general->value("viewportCleanView", out.viewportCleanView);
+        out.clipSound = general->value("clipSound", out.clipSound);
         out.reviewViewMode = general->value("reviewViewMode", out.reviewViewMode);
         if (const auto d = general->find("timelineDensity"); d != general->end()) {
             const std::string name = d->is_string() ? d->get<std::string>() : std::string{};

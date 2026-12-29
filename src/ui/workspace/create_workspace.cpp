@@ -904,6 +904,7 @@ std::optional<claude::Pause> CreateWorkspace::currentPause() const {
 // ---- per frame ---------------------------------------------------------------------------------------------------
 
 void CreateWorkspace::update() {
+    viewer_.beginFrame(); // ADR-3379: a viewer no longer on screen stops its clip
     model_.plane = plane;
     model_.store = store;
     notes_.client = client;

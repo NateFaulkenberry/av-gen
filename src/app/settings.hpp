@@ -104,6 +104,8 @@ struct AppSettings {
     bool viewportCleanView = false;
     // ADR-2360: how Create's review viewer shows results ("single", "wipe", "side", "flip"): the person's choice.
     std::string reviewViewMode = "single";
+    // ADR-3379: the speaker button in the review viewer's clip bar.
+    bool clipSound = true;
     // ADR-3010: the timeline's track height ("compact", "normal" or "expanded") for a project that has not chosen its
     // own. How this person likes to work, so it follows them; a project's own choice outranks it.
     std::string timelineDensity = "normal";

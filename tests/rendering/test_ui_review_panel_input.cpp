@@ -1663,6 +1663,208 @@ TEST_CASE("Results arriving: a playing clip keeps playing", "[ui][notes][arrival
     CHECK(r.viewer.state().a == "job-clip");
 }
 
+// ---- a clip's sound (ADR-3379): real clicks, a `Pulled` output (no device is opened; the test takes the samples) ----
+
+namespace {
+
+struct SoundRig : ClipRig {
+    static constexpr std::size_t kLong = 120; // 4 s
+    int toggles = 0;
+    bool lastToggle = true;
+    bool song = false;
+    bool hushed = false;
+    bool allowed = true;
+
+    SoundRig() {
+        const auto wav = dir / "tone.wav";
+        REQUIRE(testing::writeTone(wav, 4.0));
+        REQUIRE(testing::writeClip(dir / "tree.mp4", 96, 54, kLong, 30.0, wav));
+        REQUIRE(testing::writeClip(dir / "other.mp4", 96, 54, kLong, 30.0, wav));
+        REQUIRE(testing::writeClip(dir / "mute.mp4", 96, 54, kLong, 30.0));
+        for (const char* name : {"other", "mute"}) {
+            ResultCard c = groups[0].cards[1];
+            c.job = std::string("job-") + name;
+            c.title = name;
+            c.video = (dir / (std::string(name) + ".mp4")).string();
+            groups[0].cards.push_back(c);
+        }
+        viewer.sound().makeOutput = [] { return std::make_unique<audio::AudioPlayer>(audio::AudioPlayer::Output::Pulled); };
+        viewer.soundChanged = [this](bool on) {
+            ++toggles;
+            lastToggle = on;
+        };
+        viewer.mayBeHeard = [this] { return allowed; };
+        viewer.songPlaying = [this] { return song; };
+        viewer.hushSong = [this](bool on) { hushed = on; };
+        h.frames(3);
+    }
+    // Shows a card's clip, decoded: its picture and its sound.
+    void open(std::size_t card) {
+        h.click(centreOf(card));
+        REQUIRE(settle());
+        const std::filesystem::path file = groups[0].cards[card].video;
+        if (player().hasAudio()) {
+            for (int i = 0; i < 4000 && !viewer.sound().ready(file); ++i) {
+                h.frame();
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            REQUIRE(viewer.sound().ready(file));
+        }
+    }
+    void clickPlay() { h.click(inRect(viewer.transportRects().play, 0.5f)); }
+    void clickSpeaker() { h.click(inRect(viewer.transportRects().speaker, 0.5f)); }
+    // `n` UI frames, the output taking a sixtieth of a second in each. The largest sample heard.
+    float listen(int n) {
+        float peak = 0.0f;
+        std::vector<float> block(2 * 800);
+        for (int i = 0; i < n; ++i) {
+            h.frame();
+            if (audio::AudioPlayer* out = viewer.sound().output()) {
+                out->pull(block);
+                for (const float v : block) {
+                    peak = std::max(peak, std::abs(v));
+                }
+            }
+        }
+        return peak;
+    }
+    bool sounding() { return viewer.sound().sounding(); }
+    // Where the sound is against the picture's clock, seconds.
+    double apart() { return std::abs(viewer.sound().output()->positionSeconds() - player().playSeconds()); }
+};
+
+} // namespace
+
+TEST_CASE("Clip sound: Play sounds from the playhead; Pause, a step and the end are silent", "[ui][review-panel][clip-sound][real-input]") {
+    SoundRig r;
+    r.open(1);
+    CHECK(r.listen(5) == 0.0f); // standing: silent
+    r.player().seek(30);
+    REQUIRE(r.settle());
+    r.clickPlay();
+    CHECK(r.listen(3) > 0.3f);
+    REQUIRE(r.sounding());
+    r.listen(20);
+    CHECK(r.apart() < 0.05);
+    CHECK(r.viewer.sound().output()->positionSeconds() > 1.2); // from the playhead (1 s), not from the start
+    r.clickPlay();
+    CHECK_FALSE(r.player().playing());
+    CHECK_FALSE(r.sounding());
+    CHECK(r.listen(3) == 0.0f);
+    r.h.click(r.inRect(r.viewer.transportRects().forward, 0.5f));
+    CHECK(r.listen(5) == 0.0f);
+    // A drag of the slider is silent; playing before it, the sound goes on from where it was let go.
+    r.clickPlay();
+    r.listen(3);
+    const ViewRect scrub = r.viewer.transportRects().scrub;
+    r.h.move(r.inRect(scrub, 0.2f));
+    r.h.press();
+    r.h.move(r.inRect(scrub, 0.6f));
+    CHECK(r.listen(3) == 0.0f);
+    r.h.release();
+    CHECK(r.listen(4) > 0.3f);
+    CHECK(r.apart() < 0.05);
+    CHECK(r.viewer.sound().output()->positionSeconds() > 2.3);
+    r.listen(120); // past the end
+    CHECK_FALSE(r.player().playing());
+    CHECK_FALSE(r.sounding());
+}
+
+TEST_CASE("Clip sound: the speaker button turns it off and on, and is disabled with no sound", "[ui][review-panel][clip-sound][real-input]") {
+    SoundRig r;
+    r.open(1);
+    r.clickPlay();
+    REQUIRE(r.listen(5) > 0.3f);
+    REQUIRE(r.viewer.transportRects().speaker.w > 0.0f);
+    r.clickSpeaker();
+    CHECK_FALSE(r.viewer.soundOn);
+    CHECK(r.toggles == 1);
+    CHECK_FALSE(r.lastToggle);
+    CHECK(r.player().playing()); // the picture goes on
+    CHECK(r.listen(10) == 0.0f);
+    r.clickSpeaker();
+    CHECK(r.viewer.soundOn);
+    CHECK(r.toggles == 2);
+    CHECK(r.listen(5) > 0.3f);
+    CHECK(r.apart() < 0.05); // back at the picture's place
+    // A clip with no sound: the button is there and does nothing.
+    r.open(3);
+    REQUIRE(r.viewer.transportRects().speaker.w > 0.0f);
+    r.clickSpeaker();
+    CHECK(r.toggles == 2);
+    CHECK(r.viewer.soundOn);
+    r.clickPlay();
+    CHECK(r.listen(10) == 0.0f);
+}
+
+TEST_CASE("Clip sound: another result, a viewer off screen and a show are silent; two side by side sound as one", "[ui][review-panel][clip-sound][real-input]") {
+    SoundRig r;
+    r.open(1);
+    r.clickPlay();
+    REQUIRE(r.listen(5) > 0.3f);
+    r.open(2); // another clip chosen
+    CHECK_FALSE(r.sounding());
+    CHECK(r.listen(5) == 0.0f);
+    r.clickPlay();
+    CHECK(r.listen(5) > 0.3f);
+    r.h.click(r.centreOf(0)); // a still
+    CHECK(r.listen(5) == 0.0f);
+    CHECK_FALSE(r.sounding());
+
+    // Side by side: the first one, whose playhead leads.
+    r.open(1);
+    pickB(r.viewer.state(), "job-other");
+    setMode(r.viewer.state(), ViewMode::SideBySide);
+    REQUIRE(r.settle());
+    r.clickPlay();
+    CHECK(r.listen(10) > 0.3f);
+    CHECK(r.apart() < 0.05);
+
+    // A show or a recording: the picture plays, nothing is heard.
+    r.allowed = false;
+    CHECK(r.listen(5) == 0.0f);
+    CHECK(r.player().playing());
+    r.allowed = true;
+    CHECK(r.listen(5) > 0.3f);
+
+    // The viewer off screen (Create left): the clip stops.
+    const auto body = r.h.body;
+    r.h.body = [&] { r.viewer.beginFrame(); };
+    r.h.frames(3);
+    CHECK_FALSE(r.viewer.clip()->playing());
+    CHECK_FALSE(r.sounding());
+    r.h.body = body;
+}
+
+TEST_CASE("Clip sound: of the song and a clip, the one started last is heard", "[ui][review-panel][clip-sound][real-input]") {
+    SoundRig r;
+    r.song = true;
+    r.open(1);
+    CHECK_FALSE(r.hushed);
+    r.clickPlay();
+    CHECK(r.listen(5) > 0.3f);
+    CHECK(r.hushed); // the song plays on, unheard
+    r.clickPlay();
+    r.h.frames(2);
+    CHECK_FALSE(r.hushed);
+    // The song started over a sounding clip pauses the clip.
+    r.song = false;
+    r.h.frames(2);
+    r.clickPlay();
+    r.listen(5);
+    REQUIRE(r.sounding());
+    r.song = true;
+    r.h.frames(2);
+    CHECK_FALSE(r.player().playing());
+    CHECK_FALSE(r.sounding());
+    CHECK_FALSE(r.hushed);
+    // With the speaker off the song is left alone.
+    r.clickSpeaker();
+    r.clickPlay();
+    r.listen(5);
+    CHECK_FALSE(r.hushed);
+}
+
 namespace {
 bool says(const std::string& all, const char* words) { return all.find(words) != std::string::npos; }
 } // namespace

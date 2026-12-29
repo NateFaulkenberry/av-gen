@@ -3598,6 +3598,28 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             // ADR-2360: the viewer's mode is the person's.
             create_->viewer().state().mode =
                 ui::workspace::modeFromName(settings_.reviewViewMode).value_or(ui::workspace::ViewMode::Single);
+            // ADR-3379: the clip's sound. A scripted run opens no device.
+            ui::workspace::ResultViewer& viewer = create_->viewer();
+            const bool scripted = !options_.e2eFilter.empty() || options_.captureUi.has_value() || !options_.uiScript.empty();
+            viewer.sound().makeOutput = [scripted] {
+                return std::make_unique<audio::AudioPlayer>(scripted ? audio::AudioPlayer::Output::Pulled
+                                                                     : audio::AudioPlayer::Output::Speakers);
+            };
+            viewer.soundOn = settings_.clipSound;
+            viewer.soundChanged = [this](bool on) {
+                settings_.clipSound = on;
+                saveSettings();
+            };
+            viewer.mayBeHeard = [this] {
+                return !(store_ != nullptr && (store_->show.active || store_->show.performanceMode)) &&
+                       !projection_.active() && !(takes_ != nullptr && takes_->recording());
+            };
+            viewer.songPlaying = [this] { return engine_ != nullptr && engine_->isPlaying(); };
+            viewer.hushSong = [this](bool on) {
+                if (engine_ != nullptr && engine_->player() != nullptr) {
+                    engine_->player()->setHushed(on);
+                }
+            };
         }
         create_->update(); // every frame, whichever workspace shows: the journal, the agents slice, the project reset
         // ADR-2360: the viewer's mode is the person's, kept between sessions.

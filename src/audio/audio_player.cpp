@@ -51,6 +51,7 @@ struct AudioPlayer::Impl {
     std::atomic<bool> playing{false};
     std::atomic<bool> atEnd{false};
     std::atomic<float> volume{1.0f};
+    std::atomic<bool> hushed{false}; // ADR-3379
     std::atomic<std::uint64_t> seekTarget{0};
     std::atomic<bool> seekPending{false};
 
@@ -92,7 +93,7 @@ void AudioPlayer::Impl::render(float* out, std::uint32_t frames) {
         return;
     }
 
-    const float gain = volume.load(std::memory_order_relaxed);
+    const float gain = hushed.load(std::memory_order_relaxed) ? 0.0f : volume.load(std::memory_order_relaxed);
     const float monoScale = 1.0f / static_cast<float>(channels);
     std::uint64_t local = playhead.load(std::memory_order_relaxed);
     std::uint32_t remaining = frames;
@@ -364,6 +365,23 @@ void AudioPlayer::setVolume(float volume) {
 
 float AudioPlayer::volume() const {
     return impl_->volume.load(std::memory_order_relaxed);
+}
+
+void AudioPlayer::setHushed(bool hushed) {
+    impl_->hushed.store(hushed, std::memory_order_relaxed);
+}
+
+bool AudioPlayer::hushed() const {
+    return impl_->hushed.load(std::memory_order_relaxed);
+}
+
+double AudioPlayer::latencySeconds() const {
+    const Impl& s = *impl_;
+    if (!s.deviceReady || s.device.playback.internalSampleRate == 0) {
+        return 0.0;
+    }
+    return static_cast<double>(s.device.playback.internalPeriodSizeInFrames) * s.device.playback.internalPeriods /
+           static_cast<double>(s.device.playback.internalSampleRate);
 }
 
 void AudioPlayer::pull(std::span<float> stereo) {

@@ -62,6 +62,23 @@ inline constexpr double kMaxLag = 0.5;
 [[nodiscard]] DecodeStep planPlaying(std::uint64_t next, std::uint64_t want, double fps, const DecoderCosts& costs,
                                      const std::vector<std::uint64_t>& keyframes, std::uint64_t frames);
 
+// Keeping the picture with the sound (ADR-3379). The sound is never touched: the picture's clock moves to it, and only by
+// whole pump periods, so the pumps keep their place between the clip's frame changes (the pacing above) and a correction
+// is one frame held a refresh longer or shorter. `error` is the sound's time minus the picture's, sampled once a pump; it
+// is smoothed, since a device takes its samples a buffer at a time and its position moves in steps.
+class SoundFollow {
+public:
+    // Seconds to add to the picture's clock now (0, or a whole number of `pumpPeriod`s, either sign).
+    [[nodiscard]] double update(double error, double dt, double pumpPeriod);
+    void reset() { error_ = 0.0; }
+    [[nodiscard]] double error() const { return error_; } // the smoothed error that is left
+
+private:
+    double error_ = 0.0;
+};
+inline constexpr double kSoundSmoothing = 0.5; // the time constant the error is smoothed over, seconds
+inline constexpr double kSoundSlack = 0.015;   // no correction while the smoothed error is within this (or a pump)
+
 // The decoded frames between the decode thread and the UI thread: a fixed set of slots whose buffers are reused, so a
 // 1080p frame is never a fresh 8 MB allocation. Not locked: the player holds its mutex around every call, and fills or
 // uploads a slot's pixels outside it (a slot being written or shown belongs to one thread).

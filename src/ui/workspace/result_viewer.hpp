@@ -6,7 +6,8 @@
 // shows in the same panes, with a transport bar under the stage (ADR-2730): play and pause, a frame back and forward,
 // and a slider that scrubs. Space plays and pauses, Left and Right step a frame (Shift: ten), while the pointer is over
 // the viewer or the Results panel has the keyboard; in Flip mode Space keeps flipping and the button plays. With two
-// clips shown, the second follows the first's frame.
+// clips shown, the second follows the first's frame. A clip with sound plays it (ADR-3379, kit::ClipSound): only the
+// clip the transport drives, while it plays; a speaker button in the bar turns it off and on.
 //
 // THE PENCIL (ADR-3271). With D held over the picture the left button draws: a freehand line, or with Shift a straight
 // arrow. The viewer only decides when a press is a stroke's (`ViewerPane::drawing`, `drawArrow`, a pencil cursor, no
@@ -29,6 +30,7 @@
 // Image textures come from a kit ImageCache sized for the viewer (large slots), never one texture per image.
 
 #include "ui/kit/clip_player.hpp"
+#include "ui/kit/clip_sound.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/workspace/result_viewer_logic.hpp"
 
@@ -71,7 +73,7 @@ struct ViewerPane {
 // Where the clip transport's controls were drawn (screen rectangles; w == 0 for a control not drawn). For the real-input
 // tests and the E2E driver, which click where a person would.
 struct TransportRects {
-    ViewRect back, play, forward, scrub;
+    ViewRect back, play, forward, speaker, scrub;
 };
 
 class ResultViewer {
@@ -79,6 +81,15 @@ public:
     kit::ImageCache* images = nullptr; // the viewer's cache; null: the pictures stay placeholders
     // Makes the texture a clip is shown through (one per clip, the clip's size); null: clips stay placeholders.
     std::function<std::unique_ptr<kit::TextureSink>()> clipSink;
+    // ---- the clip's sound (ADR-3379); the output is `sound().makeOutput` (null: clips are silent) ----
+    bool soundOn = true;                      // the speaker button (the host keeps it between sessions)
+    std::function<void(bool)> soundChanged;   // the person pressed it
+    std::function<bool()> mayBeHeard;         // false in a show or a recording; null: always
+    std::function<bool()> songPlaying;        // the project's song is playing
+    std::function<void(bool)> hushSong;       // silences the song's output (nothing else of it) while a clip sounds
+    [[nodiscard]] kit::ClipSound& sound() { return sound_; }
+    // Once a frame before anything is drawn: a viewer that was not drawn last frame pauses its clips and their sound.
+    void beginFrame();
     // The frames the notes on a clip are on, for the slider's ticks.
     std::function<std::vector<std::uint64_t>(const ResultCard&)> noteFrames;
     // The right-click menu's hooks: a pin on a result at a screen point, and the host revealing a result's file.
@@ -113,6 +124,8 @@ public:
         panes_.clear();
         players_.clear();
         pendingSeek_.clear();
+        sound_.clear();
+        hush(false);
     }
     // The clip the transport drives: A's, or B's when only B is a clip (null when no clip is shown).
     [[nodiscard]] kit::ClipPlayer* clip() const;
@@ -134,6 +147,13 @@ private:
     [[nodiscard]] bool atWork() const;
     void oneToOneView();
     kit::ClipPlayer* playerFor(const ResultCard& card);
+    void serviceSound(kit::ClipPlayer* active);
+    void hush(bool on) {
+        hushing_ = on;
+        if (hushSong) {
+            hushSong(on);
+        }
+    }
     void drawTransport(kit::ClipPlayer& player, const ResultCard& card, float width);
     // The card the transport drives for the mode now shown: A, or the one the flip shows, or B when A is not a clip.
     const ResultCard* activeClipCard(const ResultCard* a, const ResultCard* b, ViewMode mode) const;
@@ -149,6 +169,10 @@ private:
     const ResultCard* clipCard_ = nullptr; // valid only while drawing: the cards belong to the caller's frame
     std::string clipVideo_;                // the clip shown, kept past the frame
     bool clipKeys_ = false;
+    kit::ClipSound sound_;
+    bool drawn_ = false;          // `draw` ran since the last `beginFrame`
+    bool hushing_ = false;        // the clip's sound has the speakers
+    bool songWasPlaying_ = false; // at the last `draw`
     TransportRects transportRects_;
     bool scrubbing_ = false;
     bool scrubResume_ = false;
