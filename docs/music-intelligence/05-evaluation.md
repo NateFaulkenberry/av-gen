@@ -17,6 +17,8 @@
 - "App" is the order a project gets. "Engine" is AV Gen with neither Beat This! nor Apple's analysis, as on a Mac before macOS 27 with no model.
 - The scorer and converters are in `tools/music_lab/`. No song is in the repository.
 
+**Scored again on 2026-12-29.** The engine's own analysis was run again, on that day's code, on 106 songs (the jazz, Tiny AAM and mshoxxDB songs, the generated songs and ten real ones with stems). Every beat, bar, section, key and tempo was the same as before, so every figure below stands. Beat This! and Apple were not run again, because the code around them has not changed since; their earlier answers were scored with the new engine answers. The songs scored for key only, and Candombe, were not run again.
+
 ## By kind of music
 
 | Music | Songs | Beats, app / engine | Bars | Sections, 3 s | Key |
