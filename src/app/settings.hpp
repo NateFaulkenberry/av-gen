@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/project_cleanup.hpp"
 #include "app/interactive_resolution.hpp"
 
 // Application settings (ADR-094, spec §7).
@@ -179,6 +180,10 @@ struct AppSettings {
         // ADR-3351: Studio saves a project that has unsaved changes every few minutes.
         bool autosave = true;
         int autosaveMinutes = 5;
+        // ADR-3385: Studio removes what agents made in earlier rounds and nothing uses, and how much of it stays
+        // (cleanup::Level). The person's alone: no tool sets either.
+        bool cleanup = true;
+        cleanup::Level cleanupKeep = cleanup::Level::Balanced;
     } studio;
 
     // ---- claude (ADR-2298; U-20, ADR-2322) ----

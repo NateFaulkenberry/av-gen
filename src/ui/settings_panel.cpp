@@ -167,6 +167,25 @@ void SettingsPanel::drawGeneral() {
             }
         }
     }
+    // ADR-3385. Moving the slider removes nothing: it counts from the next clean-up.
+    if (settings != nullptr) {
+        sectionHeading("Clean-up", "Old pictures and files");
+        if (ImGui::Checkbox("Clean up projects automatically", &settings->studio.cleanup) && onChanged) {
+            onChanged();
+        }
+        static constexpr const char* kStops[] = {"Least", "Balanced", "More"};
+        int keep = std::clamp(static_cast<int>(settings->studio.cleanupKeep), 0, 2);
+        propertyLabel("How much to keep");
+        ImGui::BeginDisabled(!settings->studio.cleanup);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::SliderInt("##cleanup-keep", &keep, 0, 2, kStops[keep], ImGuiSliderFlags_NoInput)) {
+            settings->studio.cleanupKeep = static_cast<app::cleanup::Level>(std::clamp(keep, 0, 2));
+            if (onChanged) {
+                onChanged();
+            }
+        }
+        ImGui::EndDisabled();
+    }
     sectionHeading("Workspace", "Editor layout");
     // ADR-3010: the timeline's track height for projects that have not chosen their own.
     if (settings != nullptr) {
