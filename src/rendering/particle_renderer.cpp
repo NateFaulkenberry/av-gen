@@ -862,7 +862,10 @@ std::vector<ParticleRenderer::Withheld> ParticleRenderer::spawnsWithheld(const s
     std::vector<Withheld> out;
     for (std::size_t i = 0; i < scene.particles.size() && i < pools_.size(); ++i) {
         const Pool& pool = pools_[i];
-        out.push_back({scene.particles[i].name, pool.ledger.withheld(), pool.ledger.firstWithheldTime(), pool.ledger.total()});
+        out.push_back({.system = scene.particles[i].name,
+                       .count = pool.ledger.withheld(),
+                       .firstTime = pool.ledger.firstWithheldTime(),
+                       .spawns = pool.ledger.total()});
     }
     return out;
 }
@@ -1655,7 +1658,7 @@ Result<ParticleCounts> ParticleRenderer::readCounts(std::size_t systemIndex) {
     }
     std::uint32_t words[4];
     std::memcpy(words, bytes->data(), sizeof(words));
-    return ParticleCounts{words[1], words[0]};
+    return ParticleCounts{.alive = words[1], .dead = words[0]};
 }
 
 Result<ParticleRenderer::PoolBytes> ParticleRenderer::readPoolBytes(std::size_t systemIndex) {

@@ -102,6 +102,7 @@ class Context;
 class ShaderLibrary;
 } // namespace avgen::gpu
 
+
 namespace avgen::rendering {
 
 class EnvironmentProcessor;
@@ -1116,6 +1117,12 @@ public:
     void setInteractivePipelineDeferral(bool on);
     // The on-demand pipelines a frame under that deferral started that are still compiling (zero when none were).
     [[nodiscard]] std::size_t onDemandPipelinesPending() const;
+    // Renders only (never the live window): lit features in the mask from the first frame (foreseenLitFeatures).
+    void setForeseenLitFeatures(std::uint32_t mask) { foreseenLit_ = mask; }
+    // Starts the on-demand pipelines `scene` could need at any time, in its first frame or not (glass, glossy
+    // reflections, unlit and refractive surfaces), with the lit features seen so far. Under the deferral above: a render
+    // job's warm-up, after its first frame, so that its own renderer finds them built.
+    void prepareOnDemandPipelines(const scene::Scene& scene);
     // Keeps the finished ones alive on the device past this renderer, for the next renderer's identical request.
     void retainOnDemandPipelines();
     // ADR-1070, live only. A sky whose colours a performance routes (a chord painting the dusk)
@@ -1365,6 +1372,7 @@ private:
     // music (a wave on the beat) costs one more variant once, not a variant switch every time it appears.
     std::uint32_t litFeaturesSeen_ = 0;
     std::uint64_t litFeaturesScene_ = 0;
+    std::uint32_t foreseenLit_ = 0; // setForeseenLitFeatures
     std::unique_ptr<AoRenderer> ao_;          // ADR-034
     std::unique_ptr<ShadowMaskRenderer> shadowMask_; // ADR-087
     std::unique_ptr<WaterRenderer> water_;           // ADR-099
@@ -1529,6 +1537,8 @@ private:
     wgpu::RenderPipeline entitySsrNoCull_;  // ADR-1820
     bool entitySsrFailed_ = false;
     std::uint32_t entitySsrFeatures_ = 0x3FFu;
+    std::array<std::shared_ptr<gpu::BackgroundPipeline>, 2> entitySsrBuilding_;
+    std::uint32_t entitySsrBuildingFeatures_ = 0;
     bool glossySsrLogged_ = false;
     bool waterLogged_ = false; // ADR-2020: the first frame's "water: K surface(s), C cinematic"
     bool glossySsrDrawn_ = false;

@@ -135,3 +135,16 @@ TEST_CASE("a timing is an outlier only when it is over budget and a frame in it 
     REQUIRE(back.timings.size() == 3);
     CHECK(back.timings[0].worstFrameMs > 0.0);
 }
+
+TEST_CASE("the rehearsal frame check fails a frozen window and passes a smooth one", "[studio][e2e]") {
+    using namespace avgen::ui::e2e;
+    CHECK(judgeFrames({.frames = 600, .worstMs = 43.1, .over33 = 1}, kRehearsalBaseline).empty());
+    CHECK(judgeFrames({.frames = 2147, .worstMs = 180.0, .over33 = 300}, kRehearsalWhileRendering).empty());
+    // As measured with glass pipelines built on the window's thread.
+    const std::string frozen =
+        judgeFrames({.frames = 2147, .worstMs = 4617.9, .over33 = 279}, kRehearsalWhileRendering);
+    CHECK(frozen.find("4618 ms") != std::string::npos);
+    CHECK_FALSE(
+        judgeFrames({.frames = 2147, .worstMs = 180.0, .over33 = 600}, kRehearsalWhileRendering).empty());
+    CHECK_FALSE(judgeFrames({.frames = 40, .worstMs = 20.0, .over33 = 0}, kRehearsalWhileRendering).empty());
+}

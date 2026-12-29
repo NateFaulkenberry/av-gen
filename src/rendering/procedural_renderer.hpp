@@ -458,6 +458,8 @@ public:
     // test -- they are created where first needed, as before.
     // How many of the on-demand pipelines (unlit fast path, refraction) a deferred frame started are still compiling.
     [[nodiscard]] std::size_t pendingPipelines() const;
+    // Starts the ones any of the scene's procedurals could need, in view or not (SceneRenderer's of the same name).
+    void prepareOnDemandPipelines(const scene::Scene& scene);
     // Keeps the finished ones alive on the device after this renderer (gpu::retainPipeline).
     void retainOnDemandPipelines();
     void setDeferredPipelines(bool on);

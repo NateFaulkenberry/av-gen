@@ -134,12 +134,12 @@ void DebugDraw::clear() {
 }
 
 void DebugDraw::line(const glm::vec3& a, const glm::vec3& b, const glm::vec4& color) {
-    lines_.push_back(DebugVertex{a, 0.0f, color});
-    lines_.push_back(DebugVertex{b, 0.0f, color});
+    lines_.push_back(DebugVertex{.position = a, .size = 0.0f, .color = color});
+    lines_.push_back(DebugVertex{.position = b, .size = 0.0f, .color = color});
 }
 
 void DebugDraw::point(const glm::vec3& p, float size, const glm::vec4& color) {
-    points_.push_back(DebugVertex{p, size, color});
+    points_.push_back(DebugVertex{.position = p, .size = size, .color = color});
 }
 
 void DebugDraw::box(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color) {

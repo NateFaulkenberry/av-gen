@@ -475,7 +475,7 @@ void SkinningRenderer::update(const scene::Scene& scene) {
                 continue;
             }
         }
-        slices_[i] = Slice{sliceBytes * i, joints};
+        slices_[i] = Slice{.offset = sliceBytes * i, .jointCount = joints};
         ++stats_.rigs;
         if (!sceneChanged && !rebuilt && uploadedVersions_[i] == rig.paletteVersion &&
             rig.previousPalette.size() == joints) {
