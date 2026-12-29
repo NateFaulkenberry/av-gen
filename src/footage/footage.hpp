@@ -62,6 +62,10 @@ struct Picture {
 [[nodiscard]] Result<std::size_t> readAt(const std::filesystem::path& file, const std::vector<double>& times, std::uint32_t side,
                                          const std::function<bool(std::size_t, const Picture&)>& each);
 
+// Test hook: the next `times` video readers fail, as a decoder can part way, after handing over `afterSamples` samples.
+// Process-wide; `times` 0 puts it back.
+void failReadersForTest(std::size_t afterSamples, int times);
+
 // Two films as one silent H.264 .mp4, `height` high, the first on the left: picture k is what `left` shows at leftAt[k] beside
 // what `right` shows at rightAt[k]. `step` is told how far it is, 0 to 1, and returns false to stop; what was written goes then,
 // as it does after an error. Nothing is drawn on either picture.

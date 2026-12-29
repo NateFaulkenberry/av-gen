@@ -207,6 +207,15 @@ ReadAccess ControlPlane::readAccessLocked() const {
     return access;
 }
 
+std::map<std::string, std::string> ControlPlane::agentModelsNow() const {
+    const std::lock_guard lock(configMutex_);
+    std::map<std::string, std::string> out;
+    for (const AgentRole& r : agentRoles(ArtApps{}, agentPlan_, false)) {
+        out[r.name] = r.model;
+    }
+    return out;
+}
+
 std::vector<AgentRole> ControlPlane::agentRolesNow() const {
     const std::lock_guard lock(configMutex_);
     return agentRoles(artLane_->status().apps, agentPlan_, !pluginDir_.empty()); // ADR-3091: the art text names only the apps that can run
@@ -1511,7 +1520,7 @@ void ControlPlane::syncDelegations(AgentTask& task, Drive& d) {
             Activity a;
             a.kind = ActivityKind::DelegationStarted;
             a.title = delegation.description.empty() ? "Delegated to " + delegation.role : delegation.description;
-            a.detail = "handed to the " + delegation.role + " agent";
+            a.detail = "handed to the " + delegation.role + (delegation.role == kReviewerRole ? "" : " agent");
             a.agent = delegation.role;
             a.delegation = delegation.id;
             a.data = delegation.toJson();

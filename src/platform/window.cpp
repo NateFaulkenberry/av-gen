@@ -84,6 +84,9 @@ bool initVideo() {
     // Plain fullscreen windows rather than macOS Spaces: an output per display must not start a
     // Space transition or hide the other windows.
     SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "0");
+    // The Mac's menu bar stays in reach in full screen (pointer to the top edge). By default SDL hides it for good once it
+    // counts the full screen as asked for by the program, which happens to a window the person put there too.
+    SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_MENU_VISIBILITY, "1");
     return true;
 }
 

@@ -33,7 +33,9 @@ struct GpuTexture {
 
 // Uploads with a full mip chain (box filter on the CPU; sRGB data is filtered in linear space).
 // Rgba32Float textures get no mips unless `mips` is true.
-Result<GpuTexture> uploadTexture(Context& context, const scene::TextureData& data, bool mips = true);
+// `chain`: the mip levels below level 0 when they were built already (`image::MipPrep`); else they are built here.
+Result<GpuTexture> uploadTexture(Context& context, const scene::TextureData& data, bool mips = true,
+                                 const std::vector<std::vector<std::uint8_t>>* chain = nullptr);
 
 // ADR-1642: uploads 8-bit images as one 2D array with a full mip chain, RGBA8UnormSrgb when `srgb` (filtered in linear
 // light) else RGBA8Unorm, viewed as a 2D array. Every layer takes the largest width and height among them (at most

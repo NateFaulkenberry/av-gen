@@ -83,6 +83,7 @@ inline constexpr int kAgentsAtOnceDefault = 2;
 struct AgentSettings {
     AgentChoice engine{true, "sonnet", "medium"};
     AgentChoice art{true, "opus", "high"};
+    AgentChoice reviewer{true, "opus", "high"}; // ADR-3371
     int atOnce = kAgentsAtOnceDefault;
     std::string blender;    // the Blender executable or its .app bundle
     std::string blenderMcp; // the blender-mcp launcher (inside its virtual environment)

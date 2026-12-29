@@ -1640,6 +1640,37 @@
       "type": "object",
       "x-avgen-unknownKeys": "drop"
     },
+    "approved": {
+      "description": "ADR-3371: what the person has approved. It locks nothing. Written only when there is an entry; undo and rollback leave it. Not patchable: project.approve and project.withdraw_approval write it.",
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "at": {
+            "description": "UTC, ISO 8601.",
+            "type": "string"
+          },
+          "id": {
+            "description": "\"a1\", \"a2\", ...",
+            "type": "string"
+          },
+          "picture": {
+            "description": "The picture they said it about, relative to the project.",
+            "type": "string"
+          },
+          "thing": {
+            "description": "What is approved. At most 200 characters.",
+            "type": "string"
+          },
+          "words": {
+            "description": "What the person said. At most 1000 characters.",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "x-avgen-unknownKeys": "drop"
+      },
+      "type": "array"
+    },
     "assets": {
       "$ref": "#/$defs/assets"
     },

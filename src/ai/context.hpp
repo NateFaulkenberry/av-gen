@@ -37,6 +37,10 @@ namespace avgen::ai {
 // descriptions come from the registry through MCP, so there is no second copy to drift, section 24).
 [[nodiscard]] std::string claudeRoleText();
 
+// The project's song while a live input has set it aside (`Engine::songSetAside`), as every state read reports it:
+// {file, why}. Null when no song is set aside.
+[[nodiscard]] nlohmann::json songNotInUse(const app::Engine& engine);
+
 // The volatile half, small and bounded. Sent with every user message (U-20: the briefing).
 [[nodiscard]] nlohmann::json ambientContext(const app::Engine& engine);
 

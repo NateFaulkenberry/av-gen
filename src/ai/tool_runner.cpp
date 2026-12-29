@@ -1,4 +1,5 @@
 #include "ai/tool_runner.hpp"
+#include "ai/approval_tools.hpp"
 
 #include "ai/director_tools.hpp"
 #include "api/session.hpp"
@@ -185,8 +186,9 @@ bool opensTransaction(const ToolDefinition& tool) {
     if (a.mutatesProject) {
         return true;
     }
-    const bool renderJob = a.effectiveExecutionClass() == ExecutionClass::Job && tool.domain() == "render";
-    return a.mutatesSession && !renderJob && tool.domain() != "transaction";
+    // ADR-3371: nor does a crop of a picture, or an approval (no undo takes one back).
+    const bool renderJob = a.effectiveExecutionClass() == ExecutionClass::Job && (tool.domain() == "render" || tool.domain() == "picture");
+    return a.mutatesSession && !renderJob && tool.domain() != "transaction" && !isApprovalTool(tool.name);
 }
 
 // ADR-2413: the per-role totals the outcome carries. `attribution` is the engine's (`affected.attribution`): for each

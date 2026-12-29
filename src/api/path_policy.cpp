@@ -451,8 +451,8 @@ PathResult PathPolicy::read(std::string_view given, Purpose purpose) const {
                             "the project's own files",
                             given),
                 "copy it into the project first, then use the id you get back: asset.import for a model, texture or "
-                "environment, asset.import_audio or audio.import_stem for sound. Another project is only looked at: it "
-                "is never opened or changed from here",
+                "environment, asset.import_audio or audio.import_stem for sound the person asked for in this project. "
+                "Another project is only looked at: it is never opened or changed from here",
                 nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}, {"readOnly", true}}));
         }
         // ADR-2208: a link inside a root that leads out of every root is refused like any outside file, but says so:

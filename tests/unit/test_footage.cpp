@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <signal.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include <array>
@@ -465,6 +466,59 @@ TEST_CASE("footage is read upright whichever way the phone was held, at the time
     fs::remove_all(dir);
 }
 
+namespace {
+// The decoder failing part way, as it did on a hosted CI runner (ADR-3381). Put back on the way out.
+struct FailingReaders {
+    FailingReaders(std::size_t afterSamples, int times) { failReadersForTest(afterSamples, times); }
+    ~FailingReaders() { failReadersForTest(0, 0); }
+};
+} // namespace
+
+TEST_CASE("a video whose decoder fails part way is read on from there, every picture once and the right one",
+          "[footage][video][adr3381]") {
+    const fs::path dir = freshDir("decoder");
+    const fs::path clock = film(dir / "clock.mp4", 6.0, [](double t) {
+        Canvas c(360, 640);
+        const auto v = static_cast<std::uint8_t>(std::lround(20.0 + 200.0 * t / 6.0));
+        c.box(0, 0, 360, 640, {v, v, v});
+        return c;
+    });
+    std::vector<double> at;
+    std::vector<int> bright;
+    const auto take = [&](std::size_t k, const Picture& p) {
+        CHECK(k == at.size());
+        at.push_back(p.seconds);
+        bright.push_back(p.rgba[(std::size_t{p.height / 2} * p.width + p.width / 2) * 4]);
+        return true;
+    };
+    const auto whole = read(clock, 0.0, 6.0, 10.0, 320, take);
+    REQUIRE(whole.has_value());
+    const std::vector<int> expected = bright;
+    REQUIRE(expected.size() == 60);
+    for (const int times : {1, 3}) {
+        at.clear();
+        bright.clear();
+        const FailingReaders failing(50, times);
+        const auto again = read(clock, 0.0, 6.0, 10.0, 320, take);
+        INFO(times << " failures: " << (again ? std::string() : again.error().message));
+        REQUIRE(again.has_value());
+        CHECK(*again == 60);
+        CHECK(bright == expected);
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a decoder that fails every time is given up on, and says where and why", "[footage][video][adr3381]") {
+    const fs::path dir = freshDir("decoder-dead");
+    const fs::path clip = film(dir / "clip.mp4", 2.0, [](double t) { return waving(t); });
+    const FailingReaders failing(0, 1000);
+    const auto r = read(clip, 0.0, 2.0, 10.0, 320, [](std::size_t, const Picture&) { return true; });
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().message.find("cannot be decoded at about") != std::string::npos);
+    CHECK(r.error().message.find("Cannot Decode (test)") != std::string::npos);
+    fs::remove_all(dir);
+}
+
 TEST_CASE("a file that is damaged, cut short or no video is an error in words, never a crash", "[footage][video][security]") {
     const fs::path dir = freshDir("damaged");
     const std::string whole = slurp(film(dir / "whole.mp4", 1.0, [](double t) { return waving(t); }));
@@ -656,6 +710,24 @@ TEST_CASE("footage.compare puts the take and the character side by side, each mo
     }
 }
 
+TEST_CASE("footage.compare and footage.split finish when the decoder fails once on the way", "[footage][tools][adr3381]") {
+    Rig rig("decoder-tools");
+    film(rig.project / "references" / "take.mp4", 6.0, [](double t) { return waving(t); });
+    fs::create_directories(rig.project / "art" / "preview");
+    film(rig.project / "art" / "preview" / "ann_wave.mp4", 3.0, [](double t) { return waving(t); });
+    {
+        const FailingReaders failing(20, 1);
+        const json split = rig.call("footage.split", json{{"file", "references/take.mp4"}});
+        INFO(split.dump(2));
+        CHECK(split.at("state") == "succeeded");
+    }
+    const FailingReaders failing(20, 1);
+    const json made = rig.call("footage.compare", json{{"file", "references/take.mp4"}, {"film", "art/preview/ann_wave.mp4"},
+                                                       {"match", json{{0.0, 2.0}, {3.0, 5.0}}}});
+    INFO(made.dump(2));
+    CHECK(made.at("state") == "succeeded");
+}
+
 TEST_CASE("footage.read says where to set the reader up when it is missing, and refuses clips it cannot read", "[footage][tools]") {
     Rig rig("missing");
     film(rig.project / "references" / "take.mp4", 3.0, [](double t) { return waving(t); });
@@ -705,7 +777,10 @@ TEST_CASE("footage.read runs the reader shut in: no network, nothing of the home
     CHECK(said.find("home shut") != std::string::npos);
     CHECK(said.find("outside shut") != std::string::npos);
     CHECK(said.find("net 1\n") != std::string::npos); // not permitted, rather than refused by the port
-    CHECK(std::ranges::any_of(std::array{"nice 15", "nice 16", "nice 17", "nice 18", "nice 19", "nice 20"}, [&](const char* n) { return said.find(n) != std::string::npos; })); // on top of the test's own
+    // 15 below the test's own priority, which is not 0 everywhere (a hosted CI runner starts below it); 20 is the floor.
+    const int own = getpriority(PRIO_PROCESS, 0);
+    INFO("the test's own niceness " << own);
+    CHECK(said.find("nice " + std::to_string(std::min(own + 15, 20)) + "\n") != std::string::npos);
     CHECK_FALSE(fs::exists(outside));
     CHECK(takesLeft().empty());
     const json note = json::parse(slurp(rig.project / "art" / "footage" / "wave" / "take.json"));

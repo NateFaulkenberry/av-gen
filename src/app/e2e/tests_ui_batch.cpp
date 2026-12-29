@@ -45,14 +45,14 @@ void addUiBatchTests(std::vector<TestDef>& out) {
             .waitFor("frame 2",
                      [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && c->frame() == 2; },
                      "the playhead on frame 2", 10.0)
-            .step("Space + click pins a note on the frame",
+            .step("Cmd + click pins a note on the frame",
                   [](Driver& d) {
                       const auto& panes = d.create()->viewer().panes();
                       if (panes.empty() || !panes.front().ready) {
                           return StepResult::fail("no picture");
                       }
                       const auto& im = panes.front().image;
-                      return d.dragHeld("Space", im.x + im.w * 0.4f, im.y + im.h * 0.5f, im.x + im.w * 0.4f, im.y + im.h * 0.5f, 0);
+                      return d.cmdClickAt(im.x + im.w * 0.4f, im.y + im.h * 0.5f);
                   })
             .frames("let the field open", 6)
             .step("type the words",

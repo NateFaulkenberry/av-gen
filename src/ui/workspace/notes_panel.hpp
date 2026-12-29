@@ -7,8 +7,8 @@
 // button before it, no window after it. The node under the mark is found while the person types; when the answer comes
 // after the add it is recorded as a snap on the added note.
 //
-//   - the VIEWPORT (Inspect's picture): its left button looks around and selects, so a note is made with Space held
-//     (Space + click pins, Space + drag boxes), or from the right-click menu; the same field;
+//   - the VIEWPORT (Inspect's picture): its left button looks around and selects, so a note is made with Cmd held
+//     (Cmd + click pins, Cmd + drag boxes), or from the right-click menu; the same field;
 //   - the RESULT VIEWER: marking is its left button (the wipe's divider excepted); a click on a note selects it, a
 //     double-click edits its words in the field, Delete removes the selected one;
 //   - the notes LIST in Create: numbered rows with jump-to (the moment, the node), Open in Inspect, snap and unsnap,
@@ -91,7 +91,7 @@ public:
     // ---- the viewport ----------------------------------------------------------------------------------------------
     // How many marks the viewport drew last frame (the E2E suite asks; the clean view draws none).
     [[nodiscard]] int marksDrawn() const { return marksDrawn_; }
-    // The pins over the viewport picture, the Space gesture (Space + click pins, Space + drag boxes) and the field. True
+    // The pins over the viewport picture, the note gesture (Cmd + click pins, Cmd + drag boxes) and the field. True
     // while the pointer is on a note or on the field (the scene must not take the click).
     bool drawViewport(const CanvasRect& image);
     // The viewport's menu "Add note here": a pin at the screen point (x, y) of `image`, its field open at once.

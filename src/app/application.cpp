@@ -1617,6 +1617,7 @@ namespace {
 // person's session reads it; Studio's agents are offered none of it (ADR-3101 amendment).
 std::vector<std::filesystem::path> appContentFolders(const std::filesystem::path& executablePath) {
     std::vector<std::filesystem::path> folders = exampleSearchDirs(executablePath);
+    folders.push_back(executablePath.parent_path() / ".." / "Resources" / "assets"); // the app bundle's library
 #ifdef AVGEN_SOURCE_DIR // ADR-2160: a package build has no source tree to read assets from
     folders.push_back(std::filesystem::path(AVGEN_SOURCE_DIR) / "assets");
 #endif
@@ -1739,7 +1740,8 @@ void Application::applyClaudeSettings() {
     // ADR-2451: Settings > Claude > Agents: each delegated agent's switch, model and effort, and how many run at once.
     ai_->setAgents(ai::AgentPlan{{c.agents.engine.enabled, c.agents.engine.model, c.agents.engine.effort},
                                  {c.agents.art.enabled, c.agents.art.model, c.agents.art.effort},
-                                 c.agents.atOnce});
+                                 c.agents.atOnce,
+                                 {c.agents.reviewer.enabled, c.agents.reviewer.model, c.agents.reviewer.effort}});
     // ADR-3085: Settings > Claude > Readable folders (the Desktop and ~/Documents/AV Gen by default), and the places that stay closed whatever
     // it says, worked out from this process's homes, the preferences folder and the art lane's temporary folder.
     ai_->setReadableFolders(c.readableFolders, ai::currentFileAccessEnv(prefs));
@@ -1991,6 +1993,8 @@ void Application::initStudioShell() {
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
     commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
+    commands_.rebind(ui::shell::cmd::kExit,
+                     [this] { requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; }); });
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
     std::string start = options_.startWorkspace;
     if (start.empty() && !options_.captureUiPanels.empty()) {
@@ -3372,6 +3376,7 @@ void Application::runInspectDemo(int lastStage) {
 std::string Application::playingStatusLine() {
     ui::studio::PlayingFacts f;
     f.apart = engine_->playingApart();
+    f.played = engine_->performance().played();
     f.heldBack = engine_->heldBack();
     const Engine::PlayedApart& last = engine_->playedApart();
     const auto now = std::chrono::steady_clock::now();
@@ -6014,8 +6019,6 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
     viewportGesture_ = ViewportGesture::None;
     viewportLookStarted_ = false;
     viewportNoteGesture_ = false;
-    spaceHeldOnViewport_ = false;
-    spacePressedOnViewport_ = false;
     if (panel_ != nullptr) {
         panel_->leftOffEditor = false;
     }
@@ -6987,13 +6990,13 @@ void Application::handleViewportEvent(const SDL_Event& event) {
         viewportLookStarted_ = false;
         if (inInspect) {
             // ADR-3169. In Inspect only the left button moves the camera: a drag looks around (a right or middle press is
-            // nothing to the camera: the right button is the menu's). Space held makes the press a note's.
+            // nothing to the camera: the right button is the menu's). Cmd alone makes the press a note's (ADR-3373).
             if (event.button.button != SDL_BUTTON_LEFT) {
                 break;
             }
             viewportNoteGesture_ = false;
-            if (spaceHeldOnViewport_) {
-                spacePressedOnViewport_ = true;
+            if ((mods & SDL_KMOD_GUI) != 0 && (mods & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_ALT)) == 0 &&
+                !imgui_->wantsTextInput() && !imgui_->popupOpen()) {
                 viewportNoteGesture_ = true;
                 if (panel_ != nullptr) {
                     panel_->leftOffEditor = true; // the editor draws no selection box from a note's drag
@@ -7207,39 +7210,6 @@ bool Application::flyKeyEvent(const SDL_Event& event) {
     }
     flyKeys_ = static_cast<std::uint8_t>(flyKeys_ | bit);
     viewportGlide_.cancel();
-    return true;
-}
-
-// Space over Inspect's viewport. Held, it makes a left press a note (the notes read Space from ImGui): while it is down
-// nothing else may act on it, so it must not play the transport or press a focused button. Tapped (released with no
-// press between), it plays and pauses as it does everywhere. Never while typing, with Cmd, Ctrl or Alt, or off the picture.
-bool Application::inspectSpaceKey(const SDL_Event& event) {
-    if (event.key.key != SDLK_SPACE) {
-        return false;
-    }
-    const auto reset = [this] {
-        spaceHeldOnViewport_ = false;
-        spacePressedOnViewport_ = false;
-    };
-    const bool inInspect = store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect;
-    const bool scope = inInspect && canvas_.valid() && canvas_.hovered && !imgui_->wantsTextInput() &&
-                       !imgui_->itemActive() && !imgui_->popupOpen();
-    if (event.type == SDL_EVENT_KEY_UP) {
-        const bool tap = spaceHeldOnViewport_ && !spacePressedOnViewport_;
-        const bool was = spaceHeldOnViewport_;
-        reset();
-        if (tap && scope && engine_ != nullptr) {
-            engine_->togglePlay();
-        }
-        return was;
-    }
-    if ((SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) != 0 || !scope) {
-        return false;
-    }
-    if (!event.key.repeat) {
-        spaceHeldOnViewport_ = true;
-        spacePressedOnViewport_ = false;
-    }
     return true;
 }
 
@@ -7638,10 +7608,6 @@ void Application::handleInputEvent(const SDL_Event& event) {
             const auto saveChord = [](const std::optional<ui::shell::KeyChord>& c) {
                 return c && (c->label() == "Cmd+S" || c->label() == "Cmd+Shift+S");
             };
-            // ADR-3169: Space over Inspect's viewport is the notes' (Space + click, Space + drag); a tap keeps play and pause.
-            if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && inspectSpaceKey(event)) {
-                return;
-            }
             if (event.type == SDL_EVENT_KEY_DOWN && store_ != nullptr &&
                 (!typing || saveChord(ui::shell::chordFromSdl(event.key.key, event.key.mod)))) {
                 const auto chord = ui::shell::chordFromSdl(event.key.key, event.key.mod);
@@ -7680,8 +7646,9 @@ void Application::handleInputEvent(const SDL_Event& event) {
             // by frame, which is the gesture frame stepping exists for -- so they are tested before
             // the non-repeat block below rather than inside it.
             if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !imgui_->itemActive() &&
-                !(clipOwnsKeys && (event.key.key == SDLK_SPACE || event.key.key == SDLK_LEFT ||
-                                   event.key.key == SDLK_RIGHT)) &&
+                (store_ == nullptr || ui::workspaceGivesKeyToTransport(
+                                          store_->workspace.current, event.key.key == SDLK_SPACE,
+                                          event.key.key == SDLK_LEFT || event.key.key == SDLK_RIGHT, clipOwnsKeys)) &&
                 handleTransportShortcut(event)) {
                 return;
             }

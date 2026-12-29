@@ -53,6 +53,7 @@ void InspectModel::resetForProject() {
     assetsKnown_ = false;
     assetCall_ = {};
     assets_ = AssetList{};
+    mainTrack_ = {};
     assetsError_.clear();
     assetDetail_.reset();
     assetDetailError_.reset();
@@ -270,6 +271,13 @@ void InspectModel::updateAssets(Clock::time_point now, const Visible& visible) {
         }
         assetsKnown_ = true;
         assetCall_ = {};
+    }
+    if (visible.assets) {
+        const session::ReadCache::Read r =
+            cache_.read(tool::sequence_get_state, json{{"limit", 1}}, session::Refetch::Watched);
+        if (r.value != nullptr) {
+            mainTrack_ = edit::parseMainTrack(*r.value);
+        }
     }
     if (visible.assets &&
         (referencesFolder_ != store_->session.project.folder || now - referencesAt_ >= std::chrono::seconds(2))) {

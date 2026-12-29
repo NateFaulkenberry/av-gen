@@ -21,7 +21,7 @@ namespace {
 constexpr const char* kThread = "###create.thread";
 constexpr const char* kGoLive = "###perform.golive";
 constexpr const char* kPerform = "###perform.body";
-constexpr const char* kApart = "not being saved while the assistant works";
+constexpr const char* kApart = "don't change the project while the assistant works";
 
 std::optional<std::string> says(const std::string& line, const char* where) {
     if (line.find(kApart) == std::string::npos) {
@@ -63,7 +63,7 @@ void addPlayingTests(std::vector<TestDef>& out) {
             .screen("Create and Perform")
             .component("status bar, Perform monitor")
             .expect("while the assistant works a played knob leaves the project's value alone; the status bar and Perform "
-                    "both say the playing is not being saved")
+                    "both say that keys and knobs don't change the project, and only once something was played")
             .tag("real-input")
             .tag("regress")
             .step("project", needProject, 20.0)
@@ -90,6 +90,11 @@ void addPlayingTests(std::vector<TestDef>& out) {
             .click("Send", exactly(kThread, "Send"))
             .waitFor("the assistant is working", [](Driver& d) { return d.store().agents.writer() != nullptr; },
                      "a task holding the writer", 60.0)
+            .check("nothing is said before anything is played",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const std::string line = d.statusPlayingLine();
+                       return line.empty() ? std::nullopt : std::optional("the status bar says \"" + line + "\"");
+                   })
             .step("turn the knob", [](Driver& d) {
                 d.engine()->control().injectMidi(std::array<std::uint8_t, 3>{0xB0, 1, 127});
                 return StepResult::done();
@@ -118,6 +123,11 @@ void addPlayingTests(std::vector<TestDef>& out) {
             .waitFor("in Perform", [](Driver& d) { return d.workspace() == "perform"; }, "Perform")
             .step("a tool call reaches the show", [](Driver& d) {
                 d.engine()->noteAgentCall();
+                return StepResult::done();
+            })
+            .frames("the playing is kept apart again", 4)
+            .step("turn the knob again", [](Driver& d) {
+                d.engine()->control().injectMidi(std::array<std::uint8_t, 3>{0xB0, 1, 100});
                 return StepResult::done();
             })
             .frames("settle", 20)
