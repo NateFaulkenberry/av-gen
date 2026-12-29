@@ -272,6 +272,7 @@ crowd and shot; do not key lights or particles to single steps by hand.
   clip, add to the actor's clip cue (with `"adjust": "final"`): `"contacts": [{"from": 1.2, "to": 3, "joint": "hand.R", "point": [0, 0.08, 0],
   "with": {"node": "mushroom"}}]`, in seconds of the clip, the point in the joint's own space. The hips on a seat or a back on a wall go
   the same way. The nearest of the thing's surface counts; `"point"` and `"normal"` (out of it) in the node's space name one place.
+  A plant bends as far as the hand pushes it while the contact lasts, and swings back when it ends: start it as the hand meets the leaf, end it as it lets go.
   Rules answer it: `{"name": "wakes", "when": {"kind": "hand", "with": "plant"}, "do": [{"pulse": {"parameter": "nodes/{other}/emissiveBoost",
   "amount": 2}}, {"burst": {"look": "spores"}}]}`. It does not move the hand: when it did not touch, `contact.explain` with the
   character and the `target` says how many centimetres were missing, and where. Move one of the two by that much.

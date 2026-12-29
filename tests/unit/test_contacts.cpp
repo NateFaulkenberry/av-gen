@@ -1210,7 +1210,8 @@ TEST_CASE("what writes contacts knows nothing of what reads them", "[contact][ad
         return out.str();
     };
     const std::set<std::string> detectors{"recorder.hpp", "recorder.cpp", "feet.hpp", "feet.cpp", "statics.hpp", "statics.cpp",
-                                          "planned.hpp", "planned.cpp", "contact_log.hpp", "contact_log.cpp", "flight.hpp", "flight.cpp"};
+                                          "planned.hpp", "planned.cpp", "contact_log.hpp", "contact_log.cpp", "flight.hpp", "flight.cpp",
+                                          "plant_lean.hpp", "plant_lean.cpp"}; // how a plant bends: arithmetic for both sides
     for (const std::string& name : detectors) {
         std::istringstream lines(text(src / "contact" / name));
         for (std::string line; std::getline(lines, line);) {

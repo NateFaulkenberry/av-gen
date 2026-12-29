@@ -229,6 +229,10 @@ void Recorder::carryOn(const Fingerprints& before, const Fingerprints& plannedBe
         if (p.open && !still(p.record)) {
             p = {};
         }
+        if (p.open && p.plant >= 0) { // the plants are numbered afresh
+            const Record& r = log_.records()[p.record];
+            p.plant = plantAt(log_.name(r.other), r.instance, r.point);
+        }
     }
 }
 

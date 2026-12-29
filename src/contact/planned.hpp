@@ -83,6 +83,8 @@ struct Plan {
 struct PlanMemory {
     bool open = false;
     std::uint32_t record = 0;
+    std::int32_t plant = -1;   // the plant that a hand pushes, into the field of them (ADR-3261)
+    glm::vec3 began{0.0f};     // and where the hand was as it met it
     [[nodiscard]] bool operator==(const PlanMemory&) const = default;
 };
 

@@ -1,4 +1,5 @@
 // What a passing body presses aside (ADR-3235): the same after any scrub, whatever order it is taken in, and smooth.
+#include "contact/plant_lean.hpp"
 #include "contact/press.hpp"
 #include "contact/recorder.hpp"
 #include "rendering/contact_map_view.hpp"
@@ -200,4 +201,46 @@ TEST_CASE("a blade that lies across the middle of a press is not pulled into a s
     CHECK(parted.x > 0.6f + 0.3f);
     // And a narrow one next to the body still goes away from it.
     CHECK(contact::leanOf(contact::pushAt({&body, 1}, {0.2f, 0.0f}), 0.4f, 0.4f).x > 0.2f);
+}
+
+TEST_CASE("a hand takes a plant along from where the body beside it has it", "[contact][press][adr3261]") {
+    const glm::vec2 plant(0.0f, 0.0f);
+    contact::Present body;
+    body.base = {-0.35f, 0.0f, -0.3f}; // near enough to lean on it, towards +x and +z
+    body.radius = 0.4f;
+    contact::ContactLog log;
+    contact::Record r;
+    r.begin = 1.0;
+    r.kind = contact::Kind::Hand;
+    const std::uint32_t record = log.begin(r);
+    const auto at = [&](double now) {
+        std::vector<Press> out;
+        contact::pressesAt(log, std::span(&body, 1), now, out);
+        return contact::pushAt(out, plant);
+    };
+    const glm::vec2 alone = at(1.0);
+    REQUIRE(alone.x > 0.1f);
+    REQUIRE(alone.y > 0.1f);
+    contact::Push p;
+    p.record = record;
+    p.place = plant;
+    for (const glm::vec2 over : {glm::vec2(0.0f), glm::vec2(-0.02f, 0.0f), glm::vec2(-0.6f, 0.1f), glm::vec2(0.3f, -0.4f)}) {
+        p.at += 1.0;
+        p.over = over;
+        log.push(p);
+        const glm::vec2 is = at(p.at);
+        INFO(over.x << ", " << over.y << " gives " << is.x << ", " << is.y << " from " << alone.x << ", " << alone.y);
+        CHECK(glm::length(is - (alone + over)) < 1e-4f);
+    }
+    // The map is read between samples that are off the root, and there it goes the same way.
+    std::vector<Press> hand;
+    contact::pressesAt(log, {}, p.at, hand);
+    for (const glm::vec2 beside : {glm::vec2(0.08f, 0.08f), glm::vec2(-0.08f, 0.08f), glm::vec2(0.08f, -0.08f), glm::vec2(-0.08f, -0.08f)}) {
+        CHECK(glm::length(contact::pushAt(hand, beside) - p.over) < 0.03f);
+    }
+    // Let go: upright within a second, past it, and at rest where the body has it.
+    log.end(record, p.at);
+    CHECK(glm::length(at(p.at + 0.01) - (alone + p.over)) < 0.01f);
+    CHECK((at(p.at + 1.0) - alone).x < 0.0f);
+    CHECK(glm::length(at(p.at + 4.5) - alone) < 1e-6f);
 }

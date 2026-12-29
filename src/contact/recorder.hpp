@@ -194,6 +194,8 @@ private:
     std::vector<BodyMemory> memory_;
     std::vector<Plan> plans_;
     std::vector<PlanMemory> planned_; // as `plans_`
+    [[nodiscard]] std::int32_t plantAt(const std::string& node, std::int32_t instance, const glm::vec3& point) const;
+    void pushPlant(double now, const PlanMemory& m, const glm::vec3& hand);
     std::vector<Shape> shapes_, before_; // scratch
     std::vector<std::uint8_t> jumped_;
     std::vector<Touching> touching_;
