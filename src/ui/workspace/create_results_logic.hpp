@@ -121,8 +121,8 @@ struct IterationWindow {
 [[nodiscard]] std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolder,
                                                      const std::vector<IterationWindow>& windows);
 
-// When Create asks for the project's outputs again. A project opened, an iteration that started or ended and a job that
-// finished ask in every workspace; the 15 s look for files made elsewhere only while Create is on screen. During a show
+// When Create asks for the project's outputs again. A project opened, an iteration that started or ended, a job that
+// finished and a clean-up that removed files ask in every workspace; the 15 s look for files made elsewhere only while Create is on screen. During a show
 // nothing is asked: the audience's frames come first, and what came due meanwhile is asked once when the show ends.
 class ResultsPoll {
 public:
@@ -131,6 +131,7 @@ public:
         std::size_t iterations = 0;
         std::size_t outcomes = 0;
         std::size_t unfinishedJobs = 0;
+        std::uint64_t cleanups = 0;   // clean-ups that removed files (ADR-3385)
         bool known = false;   // an answer for this project is in
         bool visible = false; // the Create workspace is the one on screen
         bool show = false;    // a show is running, or Perform is on

@@ -1869,6 +1869,44 @@ namespace {
 bool says(const std::string& all, const char* words) { return all.find(words) != std::string::npos; }
 } // namespace
 
+// ADR-3385: what Create shows of a clip the clean-up removed: one card a marked moment, each opening its own picture.
+TEST_CASE("The kept moments of a removed clip open in the viewer, each with its own note", "[ui][review-panel][cleanup][real-input]") {
+    ArrivalRig r;
+    const auto clip = r.dir / "renders" / "walk.mp4";
+    nlohmann::json kept = nlohmann::json::array();
+    for (const int ms : {300, 2400}) {
+        const auto file = r.dir / ".avgen/studio/kept" / ("mark-" + std::string(32, 'a') + "-" + std::to_string(ms) + ".jpg");
+        std::filesystem::create_directories(file.parent_path());
+        REQUIRE(assets::writeJpeg(file, 64, 36, std::vector<std::uint8_t>(64 * 36 * 4, static_cast<std::uint8_t>(ms / 10)), 90).has_value());
+        kept.push_back(file.string());
+    }
+    r.outputs.push_back({{"manifest", clip.string() + ".avgen-render.json"}, {"job", "job-walk"}, {"tool", "render.start"}, {"kind", "sequence"},
+                         {"state", "completed"}, {"created", "2026-12-06T09:00:00Z"}, {"current", false},
+                         {"files", {{{"path", clip.string()}, {"bytes", 10}, {"sha256", "x"}, {"present", false}, {"smallCopies", kept}}}}});
+    r.regroup();
+    r.h.frames(4);
+    std::vector<ResultCard> moments;
+    for (const ResultGroup& g : r.groups) {
+        for (const ResultCard& c : g.cards) {
+            if (c.keptAt) {
+                moments.push_back(c);
+            }
+        }
+    }
+    REQUIRE(moments.size() == 2);
+    REQUIRE(moments[0].job != moments[1].job);
+    for (const ResultCard& c : moments) {
+        (void)r.cache.get(c.image, c.imageHash);
+        REQUIRE(r.cache.waitIdle(std::chrono::milliseconds(5000)));
+        r.showJob(c.job);
+        REQUIRE(r.viewer.panes().size() == 1);
+        CHECK(r.viewer.panes().front().ready);
+        REQUIRE(r.viewer.panes().front().card != nullptr);
+        CHECK(r.viewer.panes().front().card->image == c.image);
+        CHECK(c.title == (*c.keptAt == 300 ? "walk, 0.30 s" : "walk, 2.40 s"));
+    }
+}
+
 TEST_CASE("Sending a message takes every note still being written", "[ui][notes][send][real-input]") {
     ArrivalRig r;
     r.withAssistant();

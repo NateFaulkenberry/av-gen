@@ -265,6 +265,7 @@ void ProjectCleaner::collect(const Conditions& c) {
                 log::info("clean-up: nothing to remove");
             }
             if (!w->report->removed.empty()) {
+                ++removals_;
                 log::info("clean-up: removed {} old files ({:.2f} GB), kept {} small copies{}", w->report->removed.size(),
                           static_cast<double>(w->report->bytes) / 1e9, w->report->smallCopies, w->finished ? "" : "; it was stopped and goes on later");
             }

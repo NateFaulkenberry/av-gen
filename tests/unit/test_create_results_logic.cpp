@@ -10,6 +10,7 @@
 #include "ui/workspace/render_logic.hpp"
 
 #include "ui/workspace/create_logic.hpp"
+#include "ui/workspace/create_thread_logic.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,6 +21,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 
 using namespace avgen;
 using namespace avgen::ui::workspace;
@@ -405,6 +408,8 @@ TEST_CASE("Create looks for new outputs every 15 s only on screen, and asks noth
     CHECK(asks(std::chrono::seconds(20)) == 0);
     f.unfinishedJobs = 0;
     CHECK(asks(std::chrono::seconds(120)) == 1); // a job finished
+    f.cleanups = 1;
+    CHECK(asks(std::chrono::seconds(120)) == 1); // a clean-up removed files
 
     f.show = true; // a show, whichever workspace is up
     f.visible = true;
@@ -425,6 +430,27 @@ TEST_CASE("a result whose standing is not known is neither current nor older", "
     REQUIRE(parsed.size() == 1);
     CHECK_FALSE(parsed[0].currentKnown);
     CHECK(standingOf(parsed[0]) == OutputStanding::Unknown);
+}
+
+// ADR-3385: a clip of the review set is listed by its job; its kept moments share the job's place and name.
+TEST_CASE("the kept moments of a review clip stay in its iteration, each under its own name", "[create][results][cleanup]") {
+    const std::string kMark = "/p/.avgen/studio/kept/mark-" + std::string(32, 'a') + "-";
+    json clip = file("/p/renders/review/it1-1.mp4", false);
+    clip["smallCopies"] = {kMark + "600.jpg", kMark + "900.jpg"};
+    const std::vector<IterationWindow> windows{{"it1", 1, *parseIsoTime("2026-12-06T09:00:00Z"), *parseIsoTime("2026-12-06T09:30:00Z")}};
+    const std::map<std::string, ResultAttachment> attached{{"r", {"it1", "chorus", 12.0}}};
+    // Rendered after the iteration's outcome, as the review set is.
+    const auto groups = groupResults(parseOutputs(json{{"outputs", {output("r", "sequence", "2026-12-06T10:00:00Z", {clip})}}}), windows,
+                                     ResultFilter::Everything, {}, attached);
+    REQUIRE(groups.size() == 1);
+    CHECK(groups[0].n == 1);
+    REQUIRE(groups[0].cards.size() == 2);
+    std::set<std::string> titles;
+    for (const ResultCard& c : groups[0].cards) {
+        titles.insert(c.title);
+        CHECK(c.moment == "chorus");
+    }
+    CHECK(titles == std::set<std::string>{"chorus, 0.60 s", "chorus, 0.90 s"});
 }
 
 // ADR-3385: what the clean-up left of an older result.
@@ -450,7 +476,9 @@ TEST_CASE("a removed result shows the small copy that was kept, and says so; wit
     CHECK(cards[2].small);
     CHECK(cards[2].image == kMark + "900.jpg");
     CHECK(cards[2].job != "b");
-    CHECK(cards[1].title != cards[2].title);
+    CHECK(cards[0].title == "a"); // the result's own name, not its small copy's
+    CHECK(cards[1].title == "b, 0.60 s");
+    CHECK(cards[2].title == "b, 0.90 s");
     CHECK_FALSE(cards[3].present);
     CHECK_FALSE(cards[3].small);
 

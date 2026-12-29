@@ -15,6 +15,7 @@ namespace avgen::assets {
 inline constexpr std::string_view kSmallCopies = ".avgen/studio/kept"; // in the project's folder
 // `path` and `clip` are relative to the project, with '/' between their parts.
 [[nodiscard]] std::string smallCopyName(std::string_view path);                  // of a picture
+[[nodiscard]] std::string markedCopyStem(std::string_view clip);                 // how the names of a clip's marked moments begin
 [[nodiscard]] std::string markedCopyName(std::string_view clip, double seconds); // of a marked moment of a clip
 // The moment a marked copy's file name carries, in milliseconds; none for any other name.
 [[nodiscard]] std::optional<std::int64_t> markedCopyTime(const std::filesystem::path& file);

@@ -1090,7 +1090,13 @@ Plan planCleanup(const Facts& facts, Level level) {
         }
     }
 
-    // A render's record stays as long as anything it made does.
+    // A render's record stays as long as anything it made does, or a picture of a marked moment: only the record says what
+    // that picture shows, and the results are listed by their records.
+    const auto momentKept = [&](const std::string& clip) {
+        const std::string first = std::string(kSmallCopies) + "/" + assets::markedCopyStem(clip);
+        const auto f = files.lower_bound(first);
+        return f != files.end() && f->first.starts_with(first);
+    };
     for (const auto& [record, outputs] : recordOutputs) {
         const auto f = files.find(record);
         if (f == files.end() || items.contains(record)) {
@@ -1098,7 +1104,7 @@ Plan planCleanup(const Facts& facts, Level level) {
         }
         const bool any = !recordByStudio.at(record) || isCurrent(record) || std::any_of(outputs.begin(), outputs.end(), [&](const std::string& o) {
             const auto i = items.find(o);
-            return small.contains(o) || (i != items.end() && i->second.action != Action::Go);
+            return small.contains(o) || momentKept(o) || (i != items.end() && (i->second.action != Action::Go || !i->second.clipFrames.empty()));
         });
         put(*f->second, any ? Action::Keep : Action::Go, any ? "the record of a render that stays" : "the record of a render that goes");
         if (!any) {

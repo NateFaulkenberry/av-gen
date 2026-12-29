@@ -207,6 +207,23 @@ TEST_CASE("approved and marked pictures stay, also when only their words name th
         const Item& clip = *p.find("renders/checks/walk.mp4");
         CHECK(clip.action == Action::Go);
         CHECK(clip.clipFrames == std::vector<double>{0.6}); // its marked moment is saved first
+        // Its record says what the kept moment shows: without it no list finds the picture.
+        CHECK(p.find("renders/checks/walk.mp4.avgen-render.json")->action == Action::Keep);
+    }
+}
+
+TEST_CASE("the record of a clip stays as long as a picture of a marked moment does, also when the clip has gone", "[cleanup]") {
+    World w;
+    w.made("renders/checks/walk.mp4", 1, MadeKind::Clip, 1000, true, 3.0).made("renders/checks/run.mp4", 1, MadeKind::Clip, 1000, true, 3.0);
+    for (const char* clip : {"renders/checks/walk.mp4", "renders/checks/run.mp4"}) { // both removed by an earlier clean-up
+        std::erase_if(w.f.files, [&](const File& f) { return f.path == clip; });
+    }
+    const std::string moment = std::string(kSmallCopies) + "/" + avgen::assets::markedCopyName("renders/checks/walk.mp4", 0.6);
+    w.file(moment, 1);
+    for (const Level l : kLevels) {
+        CHECK(w.of(moment, l) == Action::Keep);
+        CHECK(w.of("renders/checks/walk.mp4.avgen-render.json", l) == Action::Keep);
+        CHECK(w.of("renders/checks/run.mp4.avgen-render.json", l) == Action::Go);
     }
 }
 

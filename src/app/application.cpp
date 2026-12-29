@@ -4137,6 +4137,9 @@ void Application::serviceCleanup() {
                                                               : "";
     f.input = hands.held || f.now - lastInputSeconds_ < 2.0;
     cleanup_->frame(f);
+    if (create_ != nullptr) {
+        create_->cleanups = cleanup_->cleaner().removals();
+    }
     if (panel_ != nullptr) {
         panel_->settings.cleanupPaused = cleanup_->cleaner().paused();
     }

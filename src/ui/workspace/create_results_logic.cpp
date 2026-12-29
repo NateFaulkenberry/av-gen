@@ -67,6 +67,8 @@ void showSmallCopy(ResultCard& c, std::string file) {
     c.small = true;
 }
 
+std::string momentTitle(const std::string& clip, std::int64_t ms) { return fmt::format("{}, {:.2f} s", clip, static_cast<double>(ms) / 1000.0); }
+
 // A card for each marked moment of a removed clip after the first, which `c` shows.
 void addKeptMoments(std::vector<ResultCard>& out, ResultCard c, const std::vector<std::string>& files) {
     if (!c.keptAt) {
@@ -81,7 +83,7 @@ void addKeptMoments(std::vector<ResultCard>& out, ResultCard c, const std::vecto
         }
         ResultCard one = c;
         showSmallCopy(one, file);
-        one.title = fmt::format("{}, {:.2f} s", title, static_cast<double>(*at) / 1000.0);
+        one.title = momentTitle(title, *at);
         if (at != c.keptAt) {
             one.clipJob = job;
             one.job = fmt::format("{}@{}", job, *at);
@@ -293,7 +295,7 @@ std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolde
 
 bool ResultsPoll::due(const Facts& f, std::chrono::steady_clock::time_point now) {
     wanted_ = wanted_ || !f.known || f.generation != asked_.generation || f.iterations != asked_.iterations ||
-              f.outcomes != asked_.outcomes || f.unfinishedJobs < asked_.unfinishedJobs;
+              f.outcomes != asked_.outcomes || f.unfinishedJobs < asked_.unfinishedJobs || f.cleanups != asked_.cleanups;
     asked_ = f;
     if (f.show || (!wanted_ && !(f.visible && now - at_ > kEvery))) {
         return false;
@@ -389,9 +391,6 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
                 }
             }
         }
-        if (!kept.empty()) {
-            showSmallCopy(c, kept.front());
-        }
         // A render of one picture (a one-frame range written as PNG) is a still, not a clip of one frame: nothing to play.
         // Two or more PNGs stay a sequence, and a video stays a clip. It keeps its folder's name: every one would be
         // called frame_000000 otherwise.
@@ -411,6 +410,9 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
                       : p.stem().string();
         if (c.title.empty()) {
             c.title = c.job;
+        }
+        if (!kept.empty()) { // after the title: it is the result's own, not the small copy's
+            showSmallCopy(c, kept.front());
         }
         addKeptMoments(out, std::move(c), kept);
     }
@@ -482,13 +484,14 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
         c.madeAt = parseIsoTime(c.at);
         const auto made = c.madeAt;
         const IterationWindow* owner = nullptr;
-        if (const auto a = attached.find(c.job); a != attached.end()) {
+        const std::string& job = c.clipJob.empty() ? c.job : c.clipJob; // a kept moment of a clip goes where the clip went
+        if (const auto a = attached.find(job); a != attached.end()) {
             for (const IterationWindow& w : windows) {
                 if (w.id == a->second.iteration) {
                     owner = &w;
                     c.moment = a->second.moment;
                     c.momentTime = a->second.time;
-                    c.title = a->second.moment;
+                    c.title = c.keptAt ? momentTitle(a->second.moment, *c.keptAt) : a->second.moment;
                 }
             }
         }
@@ -501,7 +504,7 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
                 }
             }
         }
-        if (const auto s = sources.find(c.job); s != sources.end() && c.author.empty()) {
+        if (const auto s = sources.find(job); s != sources.end() && c.author.empty()) {
             c.author = s->second == "Assistant" ? std::string("Orchestrator") : s->second;
         }
         if (owner != nullptr) {

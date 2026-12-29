@@ -1048,6 +1048,7 @@ void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) 
     }
     facts.iterations = model_.log().iterations().size();
     facts.unfinishedJobs = store->jobs.unfinished;
+    facts.cleanups = cleanups;
     facts.known = outputsKnown_;
     facts.visible = store->workspace.current == shell::WorkspaceId::Create;
     facts.show = store->show.active || store->show.performanceMode;

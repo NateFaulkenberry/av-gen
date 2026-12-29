@@ -85,6 +85,7 @@ public:
     // ADR-2730: makes the texture a clip plays through (null: clips show a placeholder).
     std::function<std::unique_ptr<kit::TextureSink>()> clipSink;
     std::function<shell::GateContext()> gates; // the shell's gate context, now
+    std::uint64_t cleanups = 0; // clean-ups that removed files (ADR-3385): the results are listed again when it moves
     std::function<void()> openSettings;        // Settings, on the assistant's section
     // C1 (ADR-2281): the change-set card's node rows. `nodeExists` asks the live scene (rows for a node that is gone read
     // as removed); `revealNode` selects the node in the store's one selection and switches to Inspect.

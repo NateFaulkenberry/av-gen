@@ -18,6 +18,12 @@
 #include "assets/small_copies.hpp"
 #include "integration/fake_claude_rig.hpp"
 #include "ui/workspace/create_logic.hpp"
+#include "ui/workspace/create_results_logic.hpp"
+#include "ui/workspace/notes_model.hpp"
+#include "app/take_playback.hpp"
+#include "app/take_recorder.hpp"
+#include "audio/audio_player.hpp"
+#include "take/replay_input.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -186,7 +192,10 @@ struct Studio {
         if (journal) {
             round(4, "2026-01-04T08:00:00Z");
         }
-        rig.script({fake::Turn{"Widening the view.", {fake::Call{"c1", "parameter.set", json{{"path", "camera/fov"}, {"value", 41.25}}}}}, fake::Turn{"Done."}});
+        if (task == nullptr) { // one conversation: the turns of a second request follow the first's
+            rig.script({fake::Turn{"Widening the view.", {fake::Call{"c1", "parameter.set", json{{"path", "camera/fov"}, {"value", 41.25}}}}}, fake::Turn{"Done."},
+                        fake::Turn{"Wider still.", {fake::Call{"c2", "parameter.set", json{{"path", "camera/fov"}, {"value", 43.5}}}}}, fake::Turn{"Done."}});
+        }
         task = plane->submit("widen the view");
         REQUIRE(task != nullptr);
         REQUIRE(until([&] { return task->finished(); }));
@@ -222,6 +231,7 @@ TEST_CASE("A saved round starts the clean-up by itself, and the project's textur
     const auto report = s.cleaner->cleaner().takeReport();
     REQUIRE(report);
     CHECK_FALSE(report->stopped);
+    CHECK(s.cleaner->cleaner().removals() == 1);
     CHECK(s.left() == 0);
     CHECK(fs::exists(s.project / "renders/mine.png"));
     CHECK(fs::exists(s.project / "cave.json"));
@@ -311,7 +321,96 @@ TEST_CASE("A clean-up that is due waits while a take is watched, and starts afte
     REQUIRE(s.until([&] { return s.left() == 0 && !s.running(); }));
 }
 
+TEST_CASE("A real take, recorded and watched with a clean-up due, stays; the clean-up goes on after it", "[integration][ai][cleanup]") {
+    Studio s;
+    app::Engine& engine = s.host->engine();
+    s.open();
+    app::TakeRecorderOptions o;
+    o.takesDir = s.project / "takes";
+    o.name = "Take one";
+    o.countInSeconds = 0.0;
+    std::uint64_t now = take::kReplayOriginNs;
+    o.now = [&now] { return now; };
+    auto recorder = app::TakeRecorder::start(engine, o);
+    INFO((recorder ? std::string() : recorder.error().message));
+    REQUIRE(recorder);
+    now += 2'000'000'000;
+    (*recorder)->frame();
+    REQUIRE((*recorder)->stop().has_value());
+    s.playRound();
+    s.save();
+
+    double clock = 100.0;
+    app::TakePlaybackOptions p;
+    p.now = [&clock] { return clock; };
+    p.output = audio::AudioPlayer::Output::Pulled;
+    auto playback = app::TakePlayback::start(engine, s.project / "takes/Take one", p);
+    INFO((playback ? std::string() : playback.error().message));
+    REQUIRE(playback);
+    s.away = true;
+    for (int i = 0; i < 5; ++i) {
+        clock += 0.2;
+        REQUIRE((*playback)->service());
+        s.skipped += 600.0;
+        s.frame();
+        CHECK_FALSE(s.running());
+    }
+    CHECK(s.cleaner->cleaner().waiting() == "a take is being watched");
+    CHECK(s.left() == kPictures);
+    playback->reset(); // Stop: the person's project is back
+    s.away = false;
+    CHECK(engine.projectPath() == s.project / "cave.json");
+    CHECK_FALSE(engine.revisions().dirty());
+    s.frame();
+    s.skipped += 60.0;
+    REQUIRE(s.until([&] { return s.left() == 0 && !s.running(); }));
+    for (const char* f : {"take.json", "events.log"}) {
+        CHECK(fs::exists(s.project / "takes/Take one" / f));
+    }
+}
+
 namespace {
+// Create's own list for the project, made as the Results region makes it: what `output.list` answers, in its iterations.
+// Every marked moment has one card, named by the clip and the moment, with the marked frame and only the note made on it.
+void checkMomentCards(Studio& s, const ui::workspace::IterationLog& log) {
+    namespace fixture = app::e2e::cleanup_fixture;
+    using namespace ui::workspace;
+    const api::CallResult listed = s.plane->session().call("output.list", json{{"limit", 200}});
+    INFO(listed.toWire().dump(2));
+    REQUIRE(listed.success);
+    const std::vector<ResultGroup> groups = groupResults(parseOutputs(listed.result), iterationWindows(log), ResultFilter::Everything);
+    const auto journal = app::readJournal(s.project / ".avgen/studio/journal.jsonl");
+    REQUIRE(journal);
+    NotesModel notes;
+    notes.reset(journal->notes);
+    REQUIRE(notes.live().size() == fixture::kMarks.size());
+    for (const int frame : fixture::kMarks) {
+        std::vector<ResultCard> found;
+        for (const ResultGroup& g : groups) {
+            for (const ResultCard& c : g.cards) {
+                if (c.title == fmt::format("walk, {:.2f} s", frame / fixture::kClipFps)) {
+                    CHECK(g.n == 1); // the round the clip was made in
+                    found.push_back(c);
+                }
+            }
+        }
+        INFO("the moment at frame " << frame);
+        REQUIRE(found.size() == 1);
+        CHECK(found[0].present);
+        CHECK(found[0].small);
+        const auto picture = assets::loadImage(found[0].image, true);
+        REQUIRE(picture);
+        CHECK(std::abs(static_cast<int>(picture->data[(std::size_t{picture->height} / 2 * picture->width + picture->width / 2) * 4]) - fixture::grey(frame)) <= 6);
+        for (const Note* n : notes.live()) {
+            const bool its = n->text == fmt::format("frame {}", frame);
+            CHECK(noteOnCard(*n, found[0]) == its);
+            if (its) {
+                CHECK(cardForNote(*n, groups) == found[0].job);
+            }
+        }
+    }
+}
+
 // The project the Studio E2E tests open (tests_cleanup.cpp), with the round written to its history as Create writes it.
 void cleanMadeProject(bool clips) {
     namespace fixture = app::e2e::cleanup_fixture;
@@ -353,6 +452,18 @@ void cleanMadeProject(bool clips) {
             CHECK(std::abs(static_cast<int>(picture->data[(std::size_t{picture->height} / 2 * picture->width + picture->width / 2) * 4]) -
                            fixture::grey(fixture::kMarks[i])) <= 6);
         }
+        checkMomentCards(s, log);
+        // A round later the clip has long gone: its moments are still there.
+        s.playRound(false);
+        for (const json& r : log.sync({s.task}, app::journalTime(std::chrono::system_clock::now()))) {
+            REQUIRE(app::appendJournalRecord(journal, r));
+        }
+        REQUIRE(s.host->engine().saveProject(s.host->engine().projectPath()).has_value());
+        s.frame();
+        s.skipped += 60.0;
+        REQUIRE(s.until([&] { return s.running(); }));
+        REQUIRE(s.until([&] { return !s.running(); }));
+        checkMomentCards(s, log);
     }
 }
 } // namespace

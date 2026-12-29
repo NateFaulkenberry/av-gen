@@ -72,6 +72,8 @@ public:
     [[nodiscard]] const std::string& paused() const { return paused_; }
     // Why a clean-up that is due has not begun, as last written to the log; empty when none is due.
     [[nodiscard]] const std::string& waiting() const { return waiting_; }
+    // How many runs have removed files.
+    [[nodiscard]] std::uint64_t removals() const { return removals_; }
     // What the last whole run did, once.
     [[nodiscard]] std::optional<RunReport> takeReport();
 
@@ -103,6 +105,7 @@ private:
     LinkCache links_;
     std::unique_ptr<Work> work_;
     std::optional<RunReport> report_;
+    std::uint64_t removals_ = 0;
     std::string paused_;
     std::string waiting_; // the last reason written to the log
 };

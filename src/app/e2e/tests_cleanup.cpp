@@ -249,7 +249,9 @@ void addCleanupTests(std::vector<TestDef>& out) {
             "with a clean-up due and one quiet second asked for, four seconds of typing, of scrolling, of playback and of a take remove nothing; "
             "once nothing goes on the old pictures go");
         openMade(t, "E2E Clean-up Waits");
-        recordTake(t, 7.0);
+        // Three of these are the count-in, which is not played back: a take well longer than the four seconds it is watched
+        // before Stop is pressed.
+        recordTake(t, 18.0);
         t.key("Cmd+S", "Cmd+S").waitFor("saved", [](Driver& d) { return !d.store().session.dirty() && !d.saving(); }, "the save", 20.0);
         cleanUp(t, kNever);
         playRound(t);
@@ -271,7 +273,7 @@ void addCleanupTests(std::vector<TestDef>& out) {
             }
             return std::nullopt;
         });
-        t            .step("play", [](Driver& d) {
+        t.step("play", [](Driver& d) {
                 d.setPlaying(true);
                 return StepResult::done();
             })

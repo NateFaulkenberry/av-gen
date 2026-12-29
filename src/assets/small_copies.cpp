@@ -15,8 +15,9 @@ namespace avgen::assets {
 namespace fs = std::filesystem;
 
 std::string smallCopyName(std::string_view path) { return "pic-" + sha256Hex(path).substr(0, 32) + ".jpg"; }
+std::string markedCopyStem(std::string_view clip) { return "mark-" + sha256Hex(clip).substr(0, 32) + "-"; }
 std::string markedCopyName(std::string_view clip, double seconds) {
-    return fmt::format("mark-{}-{}.jpg", sha256Hex(clip).substr(0, 32), static_cast<long long>(std::llround(seconds * 1000.0)));
+    return fmt::format("{}{}.jpg", markedCopyStem(clip), static_cast<long long>(std::llround(seconds * 1000.0)));
 }
 
 std::optional<std::int64_t> markedCopyTime(const fs::path& file) {
@@ -42,7 +43,7 @@ std::vector<std::string> smallCopiesOf(const fs::path& project, const fs::path& 
         out.push_back(small.string());
         return out;
     }
-    const std::string mark = "mark-" + sha256Hex(name).substr(0, 32) + "-";
+    const std::string mark = markedCopyStem(name);
     std::vector<std::pair<long long, std::string>> marks;
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         if (const std::string n = it->path().filename().string(); n.starts_with(mark)) {
