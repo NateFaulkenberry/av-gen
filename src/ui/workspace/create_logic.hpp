@@ -29,6 +29,7 @@
 #include "ui/studio/store.hpp"
 #include "ui/workspace/notes_model.hpp"
 
+#include <array>
 #include <nlohmann/json.hpp>
 
 #include <atomic>
@@ -202,6 +203,8 @@ public:
     void setWeeklyProbe(std::function<std::optional<double>()> probe) { weeklyProbe_ = std::move(probe); }
     [[nodiscard]] std::optional<double> weeklyNow() const { return weeklyProbe_ ? weeklyProbe_() : std::nullopt; }
     [[nodiscard]] const std::vector<app::JournalMessage>& messages() const { return messages_; }
+    // Moves when an iteration or a message of the log changes (a live task's own changes are `AgentTask::changes`).
+    [[nodiscard]] std::uint64_t revision() const { return revision_; }
     // U-4: a decision the control plane closed, as the journal's record. Kept on its iteration (a live one reads its
     // task's own list; this is what the reopened project's thread shows, and what a closed decision is). Not found: false.
     bool addDecision(const app::JournalDecision& decision);
@@ -222,6 +225,7 @@ public:
 private:
     void syncSaid(Iteration& it, std::string_view at, std::vector<nlohmann::json>& records);
     [[nodiscard]] Iteration* mutableFind(std::string_view id);
+    std::uint64_t revision_ = 1;
     std::vector<Iteration> iterations_;
     std::vector<app::JournalMessage> messages_;
     std::map<std::string, std::vector<std::string>> expected_; // task id -> the person's messages
@@ -255,6 +259,8 @@ struct LiveAgents {
 };
 // ADR-2451: the models the next launch gives the delegated roles, by role name.
 [[nodiscard]] std::map<std::string, std::string> agentModelsOf(const ai::ControlPlane* plane);
+// The whole seconds the running task has run (its rows show durations), or -1 with none running.
+[[nodiscard]] std::int64_t liveSecond(const IterationLog& log);
 // ADR-2450: the active account's weekly utilisation (0..1) as Claude Code last reported it; nothing when it reported a
 // different window or none.
 [[nodiscard]] std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane);
@@ -399,6 +405,7 @@ public:
         std::function<BriefingFacts()> facts; // for the open notes' briefing; asked only when notes go
         std::function<bool()> typingNote;     // a note's words are being typed: what is held waits for them
         std::function<void()> notesSent;      // notes went with a message
+        std::function<void()> leaving;        // another project is about to be adopted; the journal is still the old one's
     };
     Host host;
 
@@ -436,7 +443,11 @@ public:
     [[nodiscard]] std::vector<Addressed> addressed() const;
 
     [[nodiscard]] const IterationLog& log() const { return log_; }
+    // How many times the store's agents were made again (a test counts them over unchanged frames).
+    [[nodiscard]] std::uint64_t agentProjections() const { return projections_; }
     [[nodiscard]] const std::filesystem::path& journalFile() const { return journalFile_; }
+    // Moves with every record written or to be written (review frames among them).
+    [[nodiscard]] std::uint64_t journalWrites() const { return journalWrites_; }
     [[nodiscard]] JournalFacts journalFacts() const;
     [[nodiscard]] ComposerFacts composerFacts(bool hasText) const;
     // Bumps on every project reset.
@@ -470,6 +481,13 @@ private:
     ReviewPlanner review_;
     std::vector<std::string> waiting_;
     NotesModel notes_;
+    std::uint64_t journalWrites_ = 0;
+    // What the per-frame work was last done for (ADR-3374): each is made again only when this moved.
+    std::uint64_t returnedSeen_ = 0;
+    std::array<std::uint64_t, 3> settledFor_{};
+    std::array<std::uint64_t, 3> projectedFor_{};
+    std::int64_t projectedSecond_ = 0;
+    std::uint64_t projections_ = 0;
     std::uint64_t generation_ = 0;
     bool sawProject_ = false;
     std::uint64_t resets_ = 0;

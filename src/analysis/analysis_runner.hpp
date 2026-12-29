@@ -4,7 +4,6 @@
 // thread calls latest() once per frame. Also keeps a short ring of recent frames for the debug UI.
 
 #include "analysis/analyzer.hpp"
-#include "analysis/beat_tracker.hpp"
 #include "analysis/causal_onsets.hpp"
 #include "audio/analysis_stream.hpp"
 #include "core/triple_buffer.hpp"
@@ -28,7 +27,7 @@ public:
 
 class AnalysisRunner {
 public:
-    AnalysisRunner(AnalyzerConfig config, audio::AnalysisStream& stream, BeatTrackerConfig beatConfig = {});
+    AnalysisRunner(AnalyzerConfig config, audio::AnalysisStream& stream);
     ~AnalysisRunner();
     AnalysisRunner(const AnalysisRunner&) = delete;
     AnalysisRunner& operator=(const AnalysisRunner&) = delete;
@@ -40,6 +39,10 @@ public:
     void start();
     void stop();
     [[nodiscard]] bool running() const { return running_.load(); }
+
+    // ADR-3338: analyses everything in the stream now, on the calling thread, and returns the frames produced. It is
+    // the thread's own work without the thread, for replaying a take; does nothing on a runner that was started.
+    std::size_t pump();
 
     // Render-thread side. Returns true if a newer frame is now in latest().
     bool acquire();
@@ -54,11 +57,14 @@ public:
 
 private:
     void threadMain(std::stop_token token);
+    // One read of the stream and every frame it completes. False when there was nothing to read.
+    bool step(std::vector<float>& chunk, AnalysisFrame& frame, std::size_t& producedNow);
+    std::vector<float> pumpChunk_;
+    AnalysisFrame pumpFrame_;
 
     AnalyzerConfig config_;
     audio::AnalysisStream& stream_;
     Analyzer analyzer_;
-    BeatTracker beatTracker_; // fills the beat fields of every frame
     CausalOnsetDetector causal_; // ADR-1060: the causal onsets (low, onset) live
     // ADR-1060: the event carry. `pending_` holds the newest event of each kind until a frame holding it has been
     // acquired (`consumed_`, the serial of the newest acquired frame, written by the render thread in acquire()).

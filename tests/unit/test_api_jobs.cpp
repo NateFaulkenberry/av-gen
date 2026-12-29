@@ -21,6 +21,7 @@
 #include "pathtrace/denoise.hpp"
 #include "support/temp_dir.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -156,6 +157,7 @@ struct FakeStats {
     std::atomic<int> createdOnHost{0};
     std::atomic<int> createdElsewhere{0};
     std::atomic<int> createSleepMs{0};
+    std::string createSays; // what create says it is doing, before it sleeps
     std::string createWarning;
     // ADR-2341: a renderer "hybrid" frame traces (progress().tracing) until the test clears this.
     std::atomic<bool> traceHold{false};
@@ -163,8 +165,11 @@ struct FakeStats {
     std::optional<api::GpuJobRefusal> refuseAtStart;
     std::optional<api::GpuJobRefusal> refuseAtEnd;
     float supersample = 0.0f; // what outcome() reports; 0: nothing
+    std::vector<std::string> drawnPlain; // ADR-3345: what a hybrid outcome() names
     std::vector<double> brightness; // ADR-3206: what outcome() reports, cut to the frames rendered
     std::vector<float> oneFrame;    // ADR-3209: the same
+    api::LightGrid grid;            // the brightness of each block of each frame, as outcome() hands it on
+    json rehearsal = nullptr;       // ADR-3360: what a rehearsal job answers with
 };
 
 class FakeJob final : public api::GpuRenderJob {
@@ -248,6 +253,7 @@ public:
     }
     api::GpuJobOutcome outcome() const override {
         api::GpuJobOutcome o;
+        o.rehearsal = stats_.rehearsal;
         o.cancelled = cancelled_;
         o.frameHashes = hashes_;
         std::uint64_t seq = 14695981039346656037ull;
@@ -258,6 +264,7 @@ public:
         o.framesWritten = done_;
         o.pictureChange.oneFrame.assign(stats_.oneFrame.begin(), stats_.oneFrame.begin() + static_cast<std::ptrdiff_t>(
             std::min<std::size_t>(stats_.oneFrame.size(), done_ > 0 ? done_ - 1 : 0)));
+        o.pictureChange.grid = stats_.grid;
         o.frameBrightness.assign(stats_.brightness.begin(),
                                  stats_.brightness.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(stats_.brightness.size(), done_)));
         if (stats_.refuseAtEnd) {
@@ -269,7 +276,7 @@ public:
             o.drawnHeight = static_cast<std::uint32_t>(static_cast<float>(q_.height) * stats_.supersample);
         }
         if (q_.renderer == api::Renderer::Hybrid) {
-            o.trace = json{{"renderer", "hybrid"}, {"framesTraced", framesTraced_}, {"interruptions", interruptions_}};
+            o.trace = json{{"renderer", "hybrid"}, {"framesTraced", framesTraced_}, {"interruptions", interruptions_}, {"drawnPlain", stats_.drawnPlain}};
         }
         return o;
     }
@@ -309,6 +316,11 @@ public:
     Result<std::unique_ptr<api::GpuRenderJob>> create(const api::RenderRequest& q) override {
         ++stats_.created;
         (std::this_thread::get_id() == stats_.hostThread ? stats_.createdOnHost : stats_.createdElsewhere)++;
+        if (!stats_.createSays.empty() && q.note != nullptr) {
+            const std::lock_guard lock(q.note->mutex);
+            q.note->text = stats_.createSays;
+            q.note->progress = 0.3;
+        }
         if (stats_.createSleepMs > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(stats_.createSleepMs.load()));
         }
@@ -338,7 +350,8 @@ struct Rig {
     std::unique_ptr<api::Session> session;
 
     explicit Rig(const std::string& name, bool gpu = true,
-                 const std::function<void(api::EngineHostOptions&)>& configure = {}) {
+                 const std::function<void(api::EngineHostOptions&)>& configure = {},
+                 api::ClientKind kind = api::ClientKind::Test) {
         root = freshDir(name);
         lockDir = root / "lock" / "avgen-gpu.lock";
         fs::create_directories(lockDir.parent_path());
@@ -354,7 +367,7 @@ struct Rig {
         host = std::make_unique<api::EngineHost>(std::move(o));
         host->bindHostThread();
         api::SessionOptions so;
-        so.client = api::ClientInfo{api::ClientKind::Test, "jobs", "1"};
+        so.client = api::ClientInfo{kind, "jobs", "1"};
         so.permissions.readRoots = {root};
         so.permissions.writeRoots = {root};
         auto s = api::Session::create(std::move(so), *host);
@@ -1004,6 +1017,32 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
     CHECK(single.summary.find("one frame changes") == std::string::npos);
 }
 
+TEST_CASE("engine host jobs: a render whose light flashes says so in its result, its summary and its warnings",
+          "[api][jobs][light-repeats]") {
+    Rig rig("flashing");
+    rig.stats.grid = {1, 1, {}};
+    for (int f = 0; f < 30; ++f) {
+        rig.stats.grid.light.push_back(f % 4 == 0 ? 90.0f : 40.0f); // 3 s at 10, two and a half times a second
+    }
+    const auto run = [&](const char* folder) {
+        const std::string id = rig.start(json{{"range", "2:5"}, {"fps", 10}, {"width", 64}, {"height", 32}, {"output", "png"}, {"path", folder}});
+        return rig.call("job.wait", json{{"id", id}, {"timeoutMs", 20000}});
+    };
+    const auto flashing = run("renders/flash");
+    const json& result = flashing.result.at("result");
+    INFO(result.dump());
+    CHECK(result.at("lightRepeats").at("share") == 100.0);
+    CHECK(result.at("lightRepeats").at("over").at(0).at("start") == 2.0);
+    CHECK(flashing.summary.find("FLASHING: 100% of the picture") != std::string::npos);
+    CHECK(result.at("warnings").dump().find("the light flashes: 100% of the picture") != std::string::npos);
+    CHECK(rig.call("output.list").result.at("outputs").at(0).at("lightRepeats") == result.at("lightRepeats"));
+
+    rig.stats.grid.light.assign(30, 40.0f);
+    const auto calm = run("renders/calm");
+    CHECK(calm.result.at("result").at("lightRepeats").at("share") == 0.0);
+    CHECK(calm.result.at("result").at("warnings").dump().find("flashes") == std::string::npos);
+}
+
 TEST_CASE("engine host jobs: output outside the write roots is refused before any GPU work", "[api][jobs]") {
     Rig rig("outside");
     const fs::path outside = freshDir("outside_target");
@@ -1020,6 +1059,36 @@ TEST_CASE("engine host jobs: output outside the write roots is refused before an
     CHECK(rig.stats.devices == 0);
     CHECK_FALSE(rig.host->jobStats().deviceCreated);
     CHECK(rig.call("job.list").result.at("jobs").empty());
+}
+
+// ADR-3340: a take is named, the job is told its folder, and the whole performance is the range.
+TEST_CASE("engine host jobs: render.start renders a take of the project by name", "[api][jobs][take]") {
+    Rig rig("take-render");
+    const fs::path project = rig.host->engine().projectPath();
+    const fs::path takeDir = project.parent_path() / "takes" / "night one";
+    fs::create_directories(takeDir);
+    json header{{"format", "avgen-take"}, {"version", 1}, {"state", "complete"}, {"name", "night one"},
+                {"startHostNs", 1'000'000'000ull}, {"endHostNs", 6'000'000'000ull}, {"setup", {{"startAt", 3.0}}}};
+    std::ofstream(takeDir / "take.json") << header.dump();
+    std::ofstream(takeDir / "events.log") << "";
+
+    const api::CallResult none = rig.call("render.start", json{{"take", "nothing"}, {"output", "png"}, {"path", "a"}});
+    CHECK_FALSE(none.success);
+    const api::CallResult outside =
+        rig.call("render.start", json{{"take", "../night one"}, {"output", "png"}, {"path", "a"}});
+    CHECK_FALSE(outside.success);
+    CHECK(rig.stats.created == 0);
+
+    const std::string id = rig.start(json{{"take", "night one"}, {"output", "png"}, {"path", "a"}, {"fps", 10},
+                                          {"offsetMs", 12.5}, {"history", "seek"}});
+    const json done = rig.wait(id);
+    CHECK(rig.stats.last.takeDir == takeDir);
+    CHECK(rig.stats.last.takeOffsetMs == 12.5);
+    CHECK(rig.stats.last.startSeconds == 0.0);
+    CHECK(rig.stats.last.endSeconds == Catch::Approx(2.0));
+    CHECK(rig.stats.last.history == api::RenderHistory::Play);
+    CHECK(done.at("provenance").at("take").at("name") == "night one");
+    CHECK(done.at("provenance").at("take").at("offsetMs") == 12.5);
 }
 
 // ADR-3279: the same for a link in the project that leads outside, to a folder or to a file.
@@ -1814,6 +1883,127 @@ TEST_CASE("job ids are unique beyond the session and the process; another sessio
     (*second)->close();
 }
 
+TEST_CASE("output.list reads the manifests on the caller's thread, and a show's frames never pay for the scene's hash",
+          "[api][jobs][adr3362]") {
+    Rig rig("list_offhost");
+    const std::string first = rig.start(json{{"range", "0:0.2"}, {"fps", 8}, {"output", "png"}, {"path", "renders/a"}});
+    REQUIRE(rig.wait(first).at("state") == "succeeded");
+    // Many large manifests, as a project worked on for weeks has.
+    json m = json::parse(std::ifstream(rig.root / "proj" / "renders" / "a" / "avgen-render.json"));
+    for (int i = 0; i < 3000; ++i) {
+        m["padding"].push_back(fmt::format("frame {} of a long film, with the hash of its picture", i));
+    }
+    for (int i = 0; i < 300; ++i) {
+        const fs::path dir = rig.root / "proj" / "renders" / fmt::format("many{}", i);
+        fs::create_directories(dir);
+        std::ofstream(dir / "avgen-render.json") << m.dump();
+    }
+    struct Timed {
+        api::CallResult result;
+        double wholeMs = 0.0;
+        double hostMs = 0.0; // what the host thread spent running this call's bodies
+    };
+    const auto ms = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
+    // The call as Studio's panels and an agent make it: from another thread, while the host thread pumps.
+    const auto list = [&] {
+        Timed t;
+        std::atomic<bool> done{false};
+        const auto start = std::chrono::steady_clock::now();
+        std::thread caller([&] {
+            t.result = rig.session->call("output.list", json{{"limit", 1000}});
+            t.wholeMs = ms(start, std::chrono::steady_clock::now());
+            done = true;
+        });
+        while (!done) {
+            const auto before = std::chrono::steady_clock::now();
+            if (rig.host->queue().pump() > 0) {
+                t.hostMs += ms(before, std::chrono::steady_clock::now());
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        caller.join();
+        return t;
+    };
+    const Timed quiet = list();
+    INFO("whole " << quiet.wholeMs << " ms, host thread " << quiet.hostMs << " ms");
+    REQUIRE(quiet.result.success);
+    REQUIRE(quiet.result.result.at("outputs").size() == 301);
+    CHECK(quiet.result.result.at("outputs")[0].at("current") == true);
+    CHECK(quiet.hostMs < 0.25 * quiet.wholeMs);
+
+    // A show with nothing edited: the answer worked out before it still holds.
+    rig.host->local().setPerformanceMode(true);
+    const Timed show = list();
+    REQUIRE(show.result.success);
+    CHECK(show.result.result.at("outputs")[0].at("current") == true);
+    // A value moved during the show: whether a render is current is not worked out until the show ends.
+    REQUIRE(rig.call("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 0.5}}).success);
+    const Timed moved = list();
+    REQUIRE(moved.result.success);
+    CHECK(moved.result.result.at("outputs")[0].at("current").is_null());
+    rig.host->local().setPerformanceMode(false);
+    // The show is over: worked out again. That value is not in the scene's document; the background is.
+    CHECK(list().result.result.at("outputs")[0].at("current") == true);
+    REQUIRE(rig.call("document.patch", json{{"document", "scene"},
+                                            {"patch", json::array({{{"op", "replace"},
+                                                                    {"path", "/environment/background"},
+                                                                    {"value", {1.0, 0.0, 0.0}}}})}})
+                .success);
+    CHECK(list().result.result.at("outputs")[0].at("current") == false);
+    // One caller on the host thread itself (a one-shot client) gets the same answer.
+    CHECK(rig.call("output.list", json{{"limit", 1000}}).result.at("outputs").size() == 301);
+}
+
+TEST_CASE("a reviewer's capture is a new picture in its own folder, and never joins the person's results",
+          "[api][jobs][reviewer][adr3371][security]") {
+    Rig rig("reviewer_capture", true, {}, api::ClientKind::StudioAgent);
+    const fs::path project = rig.root / "proj";
+    fs::create_directories(project / "assets");
+    std::ofstream(project / "assets" / "rock.png") << "the rock's texture";
+    const auto capture = [&](const char* role, const std::string& path) {
+        api::CallOptions o;
+        o.actor = api::Actor{role, ""};
+        const api::CallResult r = rig.session->call("render.capture", json{{"time", 0.0}, {"path", path}}, o);
+        if (r.success) {
+            REQUIRE(rig.wait(*r.job).at("state") == "succeeded");
+        }
+        return r;
+    };
+    // Its own folder, a new name.
+    REQUIRE(capture("reviewer", "renders/visual-review/one.png").success);
+    REQUIRE(fs::exists(project / "renders" / "visual-review" / "one.png"));
+    const auto refused = [&](const std::string& path, const char* recovery = "renders/visual-review/") {
+        const api::CallResult r = capture("reviewer", path);
+        INFO(path);
+        CHECK_FALSE(r.success);
+        REQUIRE(r.error);
+        CHECK(r.error->code == ai::ToolErrorCode::PermissionDenied);
+        CHECK(r.error->recovery.find(recovery) != std::string::npos);
+    };
+    refused("renders/visual-review/one.png"); // already there
+    refused("assets/rock.png");
+    refused("renders/new.png");
+    refused("renders/visual-review/../new.png");
+    refused("renders/visual-review-2/new.png");
+    refused("renders/visual-review/new.exr");
+    fs::create_directory_symlink(project / "assets", project / "renders" / "visual-review" / "link");
+    refused("renders/visual-review/link/rock.png", "replace the link"); // refused for everyone, before the reviewer's rule
+    refused("renders/visual-review/link/new.png", "replace the link");
+    std::string kept;
+    std::getline(std::ifstream(project / "assets" / "rock.png") >> std::ws, kept);
+    CHECK(kept == "the rock's texture");
+    // Another agent's capture goes where it always could.
+    REQUIRE(capture("art", "renders/art.png").success);
+    REQUIRE(capture("avgen", "renders/shown.png").success);
+    // The results: what the others made, not what the reviewer looked at -- unless its folder is named.
+    const json listed = rig.call("output.list").result.at("outputs");
+    REQUIRE(listed.size() == 2);
+    for (const json& o : listed) {
+        CHECK(o.at("manifest").get<std::string>().find("visual-review") == std::string::npos);
+    }
+    CHECK(rig.call("output.list", json{{"under", "renders/visual-review"}}).result.at("outputs").size() == 1);
+}
+
 TEST_CASE("a render says what it rendered: revisions, document hashes, the transaction and its fate",
           "[api][jobs][api3][adr2163]") {
     Rig rig("provenance");
@@ -2175,6 +2365,32 @@ TEST_CASE("hybrid jobs: a show stops a running trace at its next check and the f
     CHECK(done.at("result").at("trace").at("framesTraced") == 1);
 }
 
+TEST_CASE("hybrid jobs: a model drawn plain is named in the result, its warnings and the file beside the output",
+          "[api][jobs][surface-shader]") {
+    Rig rig("hybrid_plain");
+    const json args{{"range", "0:0.25"}, {"fps", 4}, {"output", "png"}, {"path", "p"}, {"renderer", "hybrid"}};
+    json done = rig.wait(rig.start(args));
+    CHECK(done.at("result").at("warnings").empty()); // none worn, none named
+    rig.stats.drawnPlain = {"shell/body (skin)", "stone (rock)"};
+    done = rig.wait(rig.start(args));
+    INFO(done.dump());
+    REQUIRE(done.at("state") == "succeeded");
+    CHECK(done.at("result").at("trace").at("drawnPlain") == json(rig.stats.drawnPlain));
+    REQUIRE(done.at("result").at("warnings").size() == 1);
+    const std::string warning = done.at("result").at("warnings").at(0);
+    CHECK(warning.find("shell/body (skin), stone (rock)") != std::string::npos);
+    CHECK(warning.find("surface shader") != std::string::npos);
+    bool beside = false;
+    for (const auto& f : fs::recursive_directory_iterator(rig.root / "proj")) {
+        if (f.path().extension() == ".json" && f.path().filename().string().find("avgen-render") != std::string::npos) {
+            std::ifstream in(f.path());
+            const json manifest = json::parse(in);
+            beside = beside || manifest.at("warnings").dump().find("stone (rock)") != std::string::npos;
+        }
+    }
+    CHECK(beside);
+}
+
 TEST_CASE("hybrid jobs: renderer and pathtrace arguments -- the project's block, the request's on top, validated",
           "[api][jobs][adr2341]") {
     Rig rig("hybrid_args");
@@ -2424,4 +2640,164 @@ TEST_CASE("the whole-piece contact scan does not wait for the machine's GPU lock
     CHECK(rig.call("contact.summary", json{{"end", 2.0}}).success);
     (void)rig.call("job.cancel", json{{"id", render}});
     holder.kill();
+}
+
+TEST_CASE("rehearsal.run: one at a time, and a show stops it and frees its copy (ADR-3360)", "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_show", true, [](api::EngineHostOptions& o) { o.prepareOnWorker = true; });
+    ShowSwitch show;
+    show.install(*rig.host);
+    rig.stats.createSleepMs = 400; // the load, still running when the show starts
+    const api::CallResult first = rig.call("rehearsal.run", json{{"sweep", true}});
+    INFO(first.toWire().dump());
+    REQUIRE(first.success);
+    REQUIRE(first.job.has_value());
+    const api::CallResult second = rig.call("rehearsal.run", json{{"sweep", true}});
+    CHECK_FALSE(second.success);
+    CHECK(second.toWire().dump().find("already running") != std::string::npos);
+    (void)rig.host->stepJobs();
+    show.on = true;
+    const auto began = std::chrono::steady_clock::now();
+    (void)rig.host->stepJobs();
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::milliseconds(200)); // not waited for
+    const json record = recordOf(rig, *first.job);
+    CHECK(record.value("state", "") == "cancelled");
+    // Still loading, so its copy still exists.
+    show.on = false;
+    CHECK_FALSE(rig.call("rehearsal.run", json{{"sweep", true}}).success);
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    REQUIRE(rig.stats.last.stop != nullptr);
+    CHECK(rig.stats.last.stop->load()); // the load under way was told
+    (void)rig.host->stepJobs(); // the retired load is dropped
+    rig.stats.last = {};
+    const api::CallResult third = rig.call("rehearsal.run", json{{"sweep", true}});
+    INFO(third.toWire().dump());
+    CHECK(third.success);
+}
+
+TEST_CASE("rehearsal.run takes the ordinary playing with no notes, and a time budget (ADR-3360)",
+          "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_ordinary");
+    rig.stats.last = {};
+    const api::CallResult r = rig.call("rehearsal.run", json{{"phrase", "ordinary"}, {"maxSeconds", 120}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+    REQUIRE(rig.stats.last.rehearsal != nullptr);
+    CHECK(rig.stats.last.rehearsal->value("phrase", "") == "ordinary");
+    CHECK(rig.stats.last.rehearsal->value("maxSeconds", 0) == 120);
+}
+
+TEST_CASE("a job being prepared shows what it says it is doing (ADR-3360)", "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_said", true, [](api::EngineHostOptions& o) { o.prepareOnWorker = true; });
+    rig.stats.createSleepMs = 600;
+    rig.stats.createSays = "playing: 3 of 24 notes";
+    const api::CallResult r = rig.call("rehearsal.run", json{{"sweep", true}});
+    REQUIRE(r.success);
+    (void)rig.host->stepJobs();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    (void)rig.host->stepJobs();
+    const json record = recordOf(rig, *r.job);
+    INFO(record.dump());
+    CHECK(record.value("phase", "") == "playing: 3 of 24 notes");
+    CHECK(record.value("progress", 0.0) > 0.2);
+    REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+}
+
+TEST_CASE("rehearsal.run takes a sound file from the project's folder only (ADR-3360)", "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_sound");
+    const auto file = [&](const std::string& at) {
+        fs::create_directories((rig.root / at).parent_path());
+        std::ofstream(rig.root / at) << "x";
+    };
+    file("proj/inside.wav");
+    file("outside.wav"); // readable by the session, and not the project's
+    file("proj/takes/one/audio.wav");
+    const auto with = [&](const std::string& name) {
+        rig.stats.last = {};
+        const api::CallResult r = rig.call("rehearsal.run", json{{"sweep", true}, {"sound", {{"file", name}}}});
+        if (r.success && r.job) {
+            REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+        }
+        return r;
+    };
+    const api::CallResult inside = with("inside.wav");
+    INFO(inside.toWire().dump());
+    CHECK(inside.success);
+    REQUIRE(rig.stats.last.rehearsal != nullptr);
+    CHECK(fs::path(rig.stats.last.rehearsal->at("sound").at("file").get<std::string>()) ==
+          fs::weakly_canonical(rig.root / "proj" / "inside.wav"));
+    CHECK_FALSE(with("../outside.wav").success);
+    CHECK_FALSE(with((rig.root / "outside.wav").string()).success);
+    CHECK_FALSE(with("takes/one/audio.wav").success);
+}
+
+TEST_CASE("project.changes says a live project's keys are not rehearsed until they are (ADR-3360)",
+          "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_owed");
+    const auto ok = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = rig.call(tool, args);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+        return r.result;
+    };
+    const auto owed = [&] {
+        const json r = ok("project.changes", json::object());
+        return r.value("liveRehearsal", std::string{});
+    };
+    ok("project.set_live_mode", {{"live", true}});
+    CHECK(owed().empty()); // no key is mapped: there is nothing to play
+    ok("signal.create_source",
+       {{"kind", "macro"}, {"name", "k"}, {"settings", {{"knobs", json::array({{{"name", "a"}, {"default", 0.0}}})}}}});
+    ok("midi.add_mapping", {{"kind", "note"}, {"number", 60}, {"parameter", "macros/a"}});
+    CHECK(owed().find("not been rehearsed") != std::string::npos);
+    const auto rehearse = [&](int dead) {
+        rig.stats.last = {}; // the fake keeps a request, and with it the job's token
+        rig.stats.rehearsal = {{"keys", {{"dead", {{"count", dead}}}, {"weak", {{"count", 0}}}}}};
+        const api::CallResult r = rig.call("rehearsal.run", json{{"sweep", true}});
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
+        REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+    };
+    rehearse(1);
+    CHECK(owed().find("1 dead") != std::string::npos);
+    rehearse(0);
+    CHECK(owed().empty());
+    const std::string txn = ok("transaction.begin", {{"label", "one more key"}}).value("id", "");
+    api::CallOptions within;
+    within.transaction = txn;
+    const auto inTxn = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = rig.session->call(tool, args, within);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+        return r.result;
+    };
+    inTxn("midi.add_mapping", {{"kind", "note"}, {"number", 61}, {"parameter", "macros/a"}});
+    CHECK(inTxn("project.changes", json::object()).value("liveRehearsal", "").find("not been rehearsed") !=
+          std::string::npos);
+    inTxn("transaction.rollback", json{{"id", txn}});
+    CHECK(owed().empty()); // undone: the rehearsal is of this scene again
+}
+
+TEST_CASE("a full render queue says what is running and what to wait for", "[api][jobs][queue]") {
+    Rig rig("queue_full");
+    std::vector<std::string> ids;
+    for (int i = 0; i < 4; ++i) {
+        ids.push_back(rig.start(json{{"range", "0:0.2"}, {"fps", 10}, {"output", "png"}, {"path", fmt::format("p{}", i)}}));
+    }
+    (void)rig.host->stepJobs();
+    const api::CallResult fifth =
+        rig.call("render.start", json{{"range", "0:0.2"}, {"fps", 10}, {"output", "png"}, {"path", "p5"}});
+    REQUIRE_FALSE(fifth.success);
+    INFO(fifth.toWire().dump());
+    CHECK(fifth.error->message.find(ids[0]) != std::string::npos);
+    CHECK(fifth.error->message.find("render.start") != std::string::npos);
+    CHECK(fifth.error->recovery.find("job.wait") != std::string::npos);
+    CHECK(fifth.error->recovery.find(ids[0]) != std::string::npos);
+    CHECK(fifth.error->recovery.find("do not send it again") != std::string::npos);
+    REQUIRE(fifth.error->details.at("jobs").size() == 4);
+    CHECK(fifth.error->details.at("jobs").at(0).at("id") == ids[0]);
+    CHECK(fifth.error->details.at("jobs").at(0).at("tool") == "render.start");
+    for (const auto& id : ids) {
+        CHECK(rig.wait(id).at("state") == "succeeded");
+    }
 }

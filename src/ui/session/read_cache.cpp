@@ -29,6 +29,9 @@ bool ReadCache::stale(const Entry& e, Refetch rule) const {
     case Refetch::OnScene: return e.fetchedFor.scene != key_.scene;
     case Refetch::OnProject: return e.fetchedFor.project != key_.project || e.fetchedFor.scene != key_.scene;
     case Refetch::OnOpen: return false;
+    case Refetch::Watched:
+        return e.fetchedFor.project != key_.project || e.fetchedFor.scene != key_.scene ||
+               now_ - e.askedAt >= options_.watchInterval;
     }
     return true;
 }
@@ -61,6 +64,7 @@ ReadCache::Read ReadCache::read(const ToolId& tool, const nlohmann::json& args, 
     if (isStale && !e.pending && !debounced && !refusedHere) {
         e.pending = true;
         ++fetches_;
+        e.askedAt = now_;
         CallSpec spec;
         spec.onDone = [this, alive = std::weak_ptr<int>(alive_), key = it->first,
                        asked = key_](const api::CallResult& r) {
@@ -75,6 +79,7 @@ ReadCache::Read ReadCache::read(const ToolId& tool, const nlohmann::json& args, 
             entry.pending = false;
             if (r.success) {
                 entry.value = r.result;
+                ++entry.serial;
                 entry.fetchedFor = asked;
                 entry.error.reset();
                 entry.failedFor.reset();
@@ -91,6 +96,7 @@ ReadCache::Read ReadCache::read(const ToolId& tool, const nlohmann::json& args, 
     out.value = now.value ? &*now.value : nullptr;
     out.fresh = !stale(now, rule);
     out.pending = now.pending;
+    out.serial = now.serial;
     out.error = now.error;
     return out;
 }

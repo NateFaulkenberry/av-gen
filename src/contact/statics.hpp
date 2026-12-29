@@ -47,6 +47,16 @@ private:
     mutable std::vector<std::uint32_t> found_;
 };
 
+// How a thing that stays, but floats, goes about (ADR-3260). It is given where it rests.
+struct Floating {
+    std::uint32_t drift = 0;  // where it is just now is the drift-th of those `floatTo` is given; 0: it does not float
+    glm::vec3 reach{0.0f};    // the furthest it gets from there on each axis
+    std::uint64_t way = 0;    // another number when it floats another way
+};
+[[nodiscard]] inline glm::vec3 driftOf(const std::vector<glm::vec3>& drifts, std::uint32_t drift) {
+    return drift == 0 || drift > drifts.size() ? glm::vec3(0.0f) : drifts[drift - 1];
+}
+
 struct GroundHit {
     bool found = false;
     glm::vec3 point{0.0f};
@@ -63,6 +73,7 @@ public:
         std::string surface; // what it is made of
         std::int32_t instance = -1;
         bool water = false;
+        Floating floats{};
     };
 
     void clear();
@@ -71,15 +82,24 @@ public:
     [[nodiscard]] std::uint32_t addMesh(MeshFn mesh, const glm::vec3& lo, const glm::vec3& hi, std::uint64_t shape = 0);
     void addPiece(std::uint32_t mesh, const glm::mat4& toWorld, Piece piece);
     void build();
+    // Where what floats is from now on, from where it rests.
+    void floatTo(const std::vector<glm::vec3>& drifts) { drifts_ = drifts; }
+    [[nodiscard]] bool floats() const { return floats_; }
 
     // The first surface met going straight down from `straight`, no further than `reach`. That is the rule for layered
     // ground: a floor, a bridge or a rock ledge below it hides what is under it, and a ceiling above it is not
     // ground at all.
     [[nodiscard]] GroundHit below(const glm::vec3& straight, float reach) const;
+    // The first surface from one point to another, whichever way that is; of water, or of all that is not. Its normal looks back.
+    [[nodiscard]] GroundHit along(const glm::vec3& from, const glm::vec3& to, bool water = false) const;
+    // Whether nothing but water is within `radius` of a point. It may say no when there is nothing.
+    [[nodiscard]] bool clearOf(const glm::vec3& at, float radius) const;
+    [[nodiscard]] bool anyWater() const;
     [[nodiscard]] const Piece& piece(std::uint32_t i) const { return pieces_[i].piece; }
     [[nodiscard]] std::size_t size() const { return pieces_.size(); }
     [[nodiscard]] std::size_t indexed() const; // models indexed so far
     void fingerprint(Fingerprints& out) const;
+    [[nodiscard]] std::uint64_t print(glm::vec2 lo, glm::vec2 hi) const; // of all that stands over a piece of the ground
 
 private:
     struct Mesh {
@@ -88,15 +108,19 @@ private:
         std::uint64_t shape = 0;
         mutable std::unique_ptr<scene::route::TriBvh> bvh;
     };
+    [[nodiscard]] static const scene::route::TriBvh& treeOf(const Mesh& mesh);
     struct Placed {
         std::uint32_t mesh = 0;
         glm::mat4 toWorld, toLocal;
         float top = 0.0f, bottom = 0.0f;
         Piece piece;
     };
+    void mixPlaced(std::uint64_t& h, const Placed& p) const;
     std::vector<Mesh> meshes_;
     std::vector<Placed> pieces_;
     XzGrid grid_;
+    std::vector<glm::vec3> drifts_;
+    bool floats_ = false;
 };
 
 struct Plant {
@@ -114,6 +138,7 @@ public:
         std::string node;
         std::string surface;
         float givesWay = 1.0f; // as authored; a key on it moves the drawn plant and not this
+        Floating floats{};     // its plants' roots are where they rest
     };
     void clear();
     [[nodiscard]] std::uint32_t addKind(Kind kind);
@@ -124,6 +149,8 @@ public:
     [[nodiscard]] const std::vector<Kind>& kinds() const { return kinds_; }
     [[nodiscard]] std::size_t size() const { return plants_.size(); }
     [[nodiscard]] bool empty() const { return plants_.empty(); }
+    [[nodiscard]] bool floats() const { return floats_; }
+    // Those that may be there; what floats, wherever it is just now.
     void near(glm::vec2 lo, glm::vec2 hi, const std::function<void(std::uint32_t)>& fn) const { grid_.visit(lo, hi, fn); }
     void fingerprint(Fingerprints& out) const;
 
@@ -131,6 +158,7 @@ private:
     std::vector<Kind> kinds_;
     std::vector<Plant> plants_;
     XzGrid grid_;
+    bool floats_ = false;
 };
 
 // How much of a plant this tall and this wide a passing body pushes against: a tree's stem, a bush's leaves.

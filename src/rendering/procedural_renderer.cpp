@@ -7,6 +7,7 @@
 #include "rendering/toon_pack.hpp"
 #include "scene/wire_edges.hpp"
 
+#include "rendering/face_culling.hpp"
 #include "rendering/field_uniforms.hpp"
 #include "scene/material_compiler.hpp"
 #include "rendering/scene_renderer.hpp" // ObjectUniforms (the shared object slot layout)
@@ -65,6 +66,7 @@ constexpr std::uint32_t kShadowSlotBase = kMaxProceduralObjects;
 constexpr std::uint32_t kCullSlots = kMaxProceduralObjects * 2;
 constexpr std::uint32_t kObjectStride = SceneRenderer::kObjectStride; // dynamic-offset alignment
 constexpr std::uint32_t kInstanceStride = sizeof(scene::InstanceRecord); // 96
+constexpr std::uint64_t kMirroredKey = 0x3365336533653365ull; // ADR-3365: a mirrored mesh's place in the mesh cache
 constexpr std::uint32_t kStrandWorkgroup = 64;      // fiber_strands.wgsl cs_fiber_strands (ADR-1181)
 // ADR-1181: the strand pass parameters (shaders/fiber_strands.wgsl `StrandParams`, 224 bytes).
 struct FiberStrandUniforms {
@@ -325,6 +327,7 @@ struct ProceduralRenderer::Impl {
         // Whole-object record bounds, rebuilt with the instance upload. Lets the CPU prove, before
         // encoding anything, that the cull pass would reject every record (see objectFullyCulled).
         InstanceBounds bounds;
+        std::size_t mirroredRecords = 0; // ADR-3365: records whose scale mirrors them, counted with the bounds
         std::uint32_t cullCapacity = 0;         // records the cull buffers are sized for
         std::uint32_t cullLodCapacity = 0;      // levels the cull buffers are SIZED for (grow-only)
         std::uint32_t cullLodCount = 0;
@@ -398,11 +401,12 @@ struct ProceduralRenderer::Impl {
         // readback said it was occupied, because that readback is one to three frames old and the
         // frame an instance *arrives* on a level is exactly the frame it is wrong about.
         LevelRange levels{};
-        // Effect Library Wave 2 (FXL): the owner's clip is live, so its back faces are drawn -- the
-        // depth prepass never culls, and a back face it wrote where the clip removed the front one
-        // would otherwise be left unshaded (the clear colour: solid black through a dissolving
-        // saucer's holes). The mesh entities' `fxTwoSided`, for procedural nodes.
+        // Effect Library Wave 2 (FXL): the owner's clip is live, so its back faces are drawn, in the
+        // prepass and the colour alike: through a dissolving saucer's holes its inside shows. The mesh
+        // entities' `fxTwoSided`, for procedural nodes.
         bool fxTwoSided = false;
+        // ADR-3365: some of its instances are mirrored and some are not, and one draw has one winding: both faces draw.
+        bool mixedWinding = false;
         // ADR-1673: the lit pass may draw this object with fs_proc_unlit (scene::MaterialProgram::unlitFastEligible
         // and the material's own conditions; see update()).
         bool unlitFast = false;
@@ -478,7 +482,7 @@ struct ProceduralRenderer::Impl {
     // surfaces draw their fallback until they land. Off (offline renders, tests): created where first needed.
     bool deferPipelines = false;
     std::array<std::shared_ptr<gpu::BackgroundPipeline>, 4> unlitBackground; // ADR-2237: [2], [3] the plain pair
-    std::array<std::shared_ptr<gpu::BackgroundPipeline>, 3> refractBackground;
+    std::array<std::shared_ptr<gpu::BackgroundPipeline>, 4> refractBackground;
     bool backgroundFailed = false;
     // Starts `slots` the first time, then reports whether all landed; on a failure, warns and gives up for this module.
     template <std::size_t N>
@@ -497,6 +501,7 @@ struct ProceduralRenderer::Impl {
     // ADR-1603: the refractive surfaces' own depth, laid inside the scene pass before they shade (their colour targets
     // write-masked off), so each refracting pixel is shaded once however many crystals overlap it.
     wgpu::RenderPipeline pipelineRefractDepth;
+    wgpu::RenderPipeline pipelineRefractDepthCull; // ADR-3365
     bool ensureRefractPipelines();
     // `start`: the five render pipelines are started rather than created (init); a reload creates them.
     Result<void> createPipelines(const wgpu::ShaderModule& module, bool start = false);
@@ -513,12 +518,13 @@ struct ProceduralRenderer::Impl {
                                               const char* entry, const char* label,
                                               wgpu::ComputePipeline* startInto = nullptr);
     CachedMesh uploadMesh(const Result<scene::MeshData>& mesh, const std::string& name);
-    const CachedMesh* ensureMesh(const scene::ProceduralGeometry& object);
+    // `mirrored` (ADR-3365): the same triangles wound the other way, a mesh of its own in the cache.
+    const CachedMesh* ensureMesh(const scene::ProceduralGeometry& object, bool mirrored = false);
     // ADR-1959: the three-quad slab mesh of a box source, cached beside the source meshes.
     const CachedMesh* ensureSlabMesh(const scene::ProceduralGeometry& object);
     const WireMesh* ensureWireMesh(const scene::ProceduralGeometry& object);
     // The mesh of one LOD level, cached under a key derived from the object's meshHash.
-    const CachedMesh* ensureLodMesh(const scene::ProceduralGeometry& object, int level);
+    const CachedMesh* ensureLodMesh(const scene::ProceduralGeometry& object, int level, bool mirrored = false);
     // ADR-1814: builds, across worker threads, the LOD chains of every mesh-sourced procedural whose level 1 is not
     // cached yet, so the frame's `ensureLodMesh` calls find them in makeLodMesh's memo instead of simplifying one
     // source after another on this thread. Same chains, same bytes; only where they are computed changes.
@@ -548,6 +554,9 @@ struct ProceduralRenderer::Impl {
     wgpu::PipelineLayout pipelineLayout;
     wgpu::RenderPipeline pipelineCull;
     wgpu::RenderPipeline pipelineDepth; // depth-only: the prepass and the shadow passes (ADR-034)
+    // ADR-3365: the prepass of an object whose back faces the lit pass culls, and its plain-mesh twin
+    wgpu::RenderPipeline pipelineDepthCull;
+    wgpu::RenderPipeline pipelineDepthCullPlain;
     // ADR-1959: the slab fast path (vs_slab / vs_slab_depth / vs_slab_shadow; back-face culled in every pass).
     wgpu::RenderPipeline pipelineSlab;
     wgpu::RenderPipeline pipelineSlabDepth;
@@ -587,7 +596,7 @@ struct ProceduralRenderer::Impl {
     // [1] lit two-sided, [2] unlit, [3] unlit two-sided, [4] depth (prepass and shadow views; the base module's only).
     struct BatchPipelines {
         std::uint64_t key = 0; // the compiled-materials key, 0 for the base module
-        std::array<wgpu::RenderPipeline, 5> p;
+        std::array<wgpu::RenderPipeline, 6> p; // 0-3 lit, 4 depth (both faces), 5 depth without back faces (ADR-3365)
         int pending = 0;
         bool failed = false;
         [[nodiscard]] bool ready() const { return pending == 0 && !failed && p[0] && p[1]; }
@@ -1742,7 +1751,7 @@ bool ProceduralRenderer::Impl::ensureUnlitPipelines() {
 }
 
 bool ProceduralRenderer::Impl::ensureRefractPipelines() {
-    if (pipelineRefractCull && pipelineRefractNoCull && pipelineRefractDepth) {
+    if (pipelineRefractCull && pipelineRefractNoCull && pipelineRefractDepth && pipelineRefractDepthCull) {
         return true;
     }
     if (!litModule) {
@@ -1783,6 +1792,9 @@ bool ProceduralRenderer::Impl::ensureRefractPipelines() {
             static_cast<void>(createPipeline(litModule, true, false, nullptr, "fs_proc_refract", refractBackground[0]));
             static_cast<void>(createPipeline(litModule, false, false, nullptr, "fs_proc_refract", refractBackground[1]));
             gpu::startBackgroundRenderPipeline(context.device(), &desc, refractBackground[2]);
+            desc.label = "procedural-refract-depth-cull"; // ADR-3365
+            desc.primitive.cullMode = wgpu::CullMode::Back;
+            gpu::startBackgroundRenderPipeline(context.device(), &desc, refractBackground[3]);
             return false;
         }
         if (!landed(refractBackground, "refraction")) {
@@ -1791,6 +1803,7 @@ bool ProceduralRenderer::Impl::ensureRefractPipelines() {
         pipelineRefractCull = refractBackground[0]->pipeline;
         pipelineRefractNoCull = refractBackground[1]->pipeline;
         pipelineRefractDepth = refractBackground[2]->pipeline;
+        pipelineRefractDepthCull = refractBackground[3]->pipeline;
         return true;
     }
     auto cull = createPipeline(litModule, true, false, nullptr, "fs_proc_refract");
@@ -1806,6 +1819,9 @@ bool ProceduralRenderer::Impl::ensureRefractPipelines() {
     retainOnDemand(context.device(), pipelineRefractNoCull);
     context.device().PushErrorScope(wgpu::ErrorFilter::Validation);
     pipelineRefractDepth = gpu::createRenderPipeline(context.device(), &desc);
+    desc.label = "procedural-refract-depth-cull"; // ADR-3365
+    desc.primitive.cullMode = wgpu::CullMode::Back;
+    pipelineRefractDepthCull = gpu::createRenderPipeline(context.device(), &desc);
     std::string error;
     auto future = context.device().PopErrorScope(
         wgpu::CallbackMode::WaitAnyOnly, [&](wgpu::PopErrorScopeStatus, wgpu::ErrorType type, wgpu::StringView msg) {
@@ -1814,9 +1830,10 @@ bool ProceduralRenderer::Impl::ensureRefractPipelines() {
             }
         });
     context.waitFor(future);
-    if (!error.empty() || !pipelineRefractDepth) {
+    if (!error.empty() || !pipelineRefractDepth || !pipelineRefractDepthCull) {
         log::warn("procedural: the refraction depth pipeline failed ({}); refractive surfaces draw opaque", error);
         pipelineRefractDepth = nullptr;
+        pipelineRefractDepthCull = nullptr;
         return false;
     }
     return true;
@@ -1834,10 +1851,13 @@ Result<void> ProceduralRenderer::Impl::createPipelines(const wgpu::ShaderModule&
     pipelineRefractCull = nullptr;
     pipelineRefractNoCull = nullptr;
     pipelineRefractDepth = nullptr;
+    pipelineRefractDepthCull = nullptr;
     if (start) {
         // ADR-1562: the heaviest pipelines in the renderer; compiled in parallel with everything after them.
         for (auto r : {createPipeline(module, true, false, &pipelineCull), createPipeline(module, false, false, &pipelineNoCull),
                        createPipeline(module, false, true, &pipelineDepth),
+                       createPipeline(module, true, true, &pipelineDepthCull), // ADR-3365
+                       createPipeline(module, true, true, &pipelineDepthCullPlain, nullptr, nullptr, nullptr, true),
                        // ADR-2237: the plain-mesh twins
                        createPipeline(module, true, false, &pipelineCullPlain, nullptr, nullptr, nullptr, true),
                        createPipeline(module, false, false, &pipelineNoCullPlain, nullptr, nullptr, nullptr, true),
@@ -1860,6 +1880,13 @@ Result<void> ProceduralRenderer::Impl::createPipelines(const wgpu::ShaderModule&
     pipelineCull = *cull;
     pipelineNoCull = *noCull;
     pipelineDepth = *depthOnly;
+    // ADR-3365
+    auto depthCull = createPipeline(module, true, true);
+    if (!depthCull) return std::unexpected(depthCull.error());
+    auto depthCullPlain = createPipeline(module, true, true, nullptr, nullptr, nullptr, nullptr, true);
+    if (!depthCullPlain) return std::unexpected(depthCullPlain.error());
+    pipelineDepthCull = *depthCull;
+    pipelineDepthCullPlain = *depthCullPlain;
     // ADR-2237: the plain-mesh twins
     auto cullPlain = createPipeline(module, true, false, nullptr, nullptr, nullptr, nullptr, true);
     if (!cullPlain) return std::unexpected(cullPlain.error());
@@ -2053,7 +2080,7 @@ Result<wgpu::RenderPipeline> ProceduralRenderer::Impl::createPipeline(const wgpu
     const char* label = vertexEntry != nullptr ? vertexEntry
                         : unlitEntry ? (cull ? "procedural-unlit" : "procedural-unlit-twosided")
                         : fragmentEntry != nullptr ? (cull ? "procedural-refract" : "procedural-refract-twosided")
-                        : depthOnly                ? "procedural-depth"
+                        : depthOnly                ? (cull ? "procedural-depth-cull" : "procedural-depth")
                         : (cull ? "procedural-opaque" : "procedural-opaque-twosided");
     const std::string plainLabel = plain ? std::string(label) + "-plain" : std::string(); // ADR-2237
     wgpu::RenderPipelineDescriptor desc{};
@@ -2134,15 +2161,20 @@ ProceduralRenderer::Impl::CachedMesh ProceduralRenderer::Impl::uploadMesh(const 
     return cached;
 }
 
-const ProceduralRenderer::Impl::CachedMesh* ProceduralRenderer::Impl::ensureMesh(const scene::ProceduralGeometry& object) {
-    auto it = meshes.find(object.meshHash);
+const ProceduralRenderer::Impl::CachedMesh* ProceduralRenderer::Impl::ensureMesh(const scene::ProceduralGeometry& object,
+                                                                                 bool mirrored) {
+    const std::uint64_t key = object.meshHash ^ (mirrored ? kMirroredKey : 0u);
+    auto it = meshes.find(key);
     if (it == meshes.end()) {
         // Point sources are the billboard quad regardless of the generator (the vertex shader
         // builds the camera-facing quad from its XY); everything else goes through makeSourceMesh.
         Result<scene::MeshData> mesh = object.source.kind == scene::PrimitiveKind::Point
                                            ? Result<scene::MeshData>(scene::makePointQuad(object.source.pointSize))
                                            : scene::makeSourceMesh(object.source);
-        it = meshes.emplace(object.meshHash, uploadMesh(mesh, object.name)).first;
+        if (mirrored && mesh) {
+            mesh->indices = mirroredWinding(mesh->indices);
+        }
+        it = meshes.emplace(key, uploadMesh(mesh, object.name)).first;
     }
     it->second.lastUsed = frame;
     return it->second.indexCount > 0 ? &it->second : nullptr;
@@ -2251,16 +2283,16 @@ void ProceduralRenderer::Impl::prefetchLodChains(const scene::Scene& scene, bool
 }
 
 const ProceduralRenderer::Impl::CachedMesh* ProceduralRenderer::Impl::ensureLodMesh(const scene::ProceduralGeometry& object,
-                                                                                    int level) {
+                                                                                    int level, bool mirrored) {
     if (level <= 0) {
-        return ensureMesh(object);
+        return ensureMesh(object, mirrored);
     }
     // A cache key of its own: the level and (for the impostor levels) the billboard size are what
     // make the reduced mesh differ from the source's -- and so is the source transform's scale,
     // which is what the impostor is now built at. Two scatter layers over the same asset differ in
     // exactly that: `Composition::flatten` normalises the asset's height onto `sourceTransform`, so
     // a 0.45 m fern layer and a 14 m canopy layer share a `meshHash` and must not share a quad.
-    const std::uint64_t key = lodMeshKey(object, level);
+    const std::uint64_t key = lodMeshKey(object, level) ^ (mirrored ? kMirroredKey : 0u);
     auto it = meshes.find(key);
     if (it == meshes.end()) {
         // What the level actually comes back as, against the level above it. A LOD level is only
@@ -2273,11 +2305,14 @@ const ProceduralRenderer::Impl::CachedMesh* ProceduralRenderer::Impl::ensureLodM
         // before the emplace: ensureMesh() inserts into the same map.
         const CachedMesh* base = ensureMesh(object);
         const std::uint32_t sourceTris = base != nullptr ? base->indexCount / 3 : 0;
-        const CachedMesh uploaded =
-            uploadMesh(scene::makeLodMesh(object.source, level, object.lod.impostorSize,
-                                          object.sourceTransform.scale, object.lod.lockBorder,
-                                          object.lod.thinning),
-                       object.name);
+        Result<scene::MeshData> reduced = scene::makeLodMesh(object.source, level, object.lod.impostorSize,
+                                                             object.sourceTransform.scale, object.lod.lockBorder,
+                                                             object.lod.thinning);
+        // An impostor is a quad the shader turns to the camera: no transform mirrors it.
+        if (mirrored && reduced && !scene::lodLevelIsImpostor(object.source, level)) {
+            reduced->indices = mirroredWinding(reduced->indices);
+        }
+        const CachedMesh uploaded = uploadMesh(reduced, object.name);
         log::debug("procedural '{}': lod {} = {} triangles, {:.0f}% of the source mesh's {}",
                    object.name, level, uploaded.indexCount / 3,
                    sourceTris > 0 ? 100.0 * static_cast<double>(uploaded.indexCount / 3) /
@@ -2332,15 +2367,15 @@ ProceduralRenderer::Impl::startBatchPipelines(const std::string& base, std::uint
     desc.primitive.frontFace = wgpu::FrontFace::CCW;
     desc.depthStencil = &depth;
     desc.multisample.mask = 0xFFFFFFFFu;
-    static constexpr std::array<const char*, 5> kLabels = {"procedural-batch-opaque", "procedural-batch-opaque-twosided",
+    static constexpr std::array<const char*, 6> kLabels = {"procedural-batch-opaque", "procedural-batch-opaque-twosided",
                                                            "procedural-batch-unlit", "procedural-batch-unlit-twosided",
-                                                           "procedural-batch-depth"};
-    const int count = key == 0 ? 5 : 4; // the depth pipeline runs no program: the base module's serves every variant
+                                                           "procedural-batch-depth", "procedural-batch-depth-cull"};
+    const int count = key == 0 ? 6 : 4; // the depth pipelines run no program: the base module's serve every variant
     slot->pending = count;
     for (int k = 0; k < count; ++k) {
-        const bool depthOnly = k == 4;
-        // The prepass and the shadow views draw both faces, as the ordinary depth pipeline does.
-        const bool twoSided = k == 1 || k == 3 || depthOnly;
+        const bool depthOnly = k >= 4;
+        // As the ordinary depth pipelines: the shadow views draw both faces, the prepass those the colour draws.
+        const bool twoSided = k == 1 || k == 3 || k == 4;
         desc.label = kLabels[static_cast<std::size_t>(k)];
         desc.vertex.entryPoint = depthOnly ? "vs_proc_batch_depth" : "vs_proc_batch";
         fragment.entryPoint = k >= 2 ? "fs_proc_batch_unlit" : "fs_proc_batch";
@@ -3214,6 +3249,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         wind::MotionResponse windResponse;
         float windBaseY = 0.0f;
         float windExtent = 1.0f;
+        float halfWide = 0.0f; // from the copy's own origin, which is its root
         const float givesWay = object.pressGive * object.motion.givesWay;
         const bool leans = plantsLean_ && givesWay > 0.0f && scene.presses.any(); // ADR-3235
         if (windActive || leans) {
@@ -3233,9 +3269,10 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                 const glm::vec3 c((corner & 1) != 0 ? frameMax.x : frameMin.x,
                                   (corner & 2) != 0 ? frameMax.y : frameMin.y,
                                   (corner & 4) != 0 ? frameMax.z : frameMin.z);
-                const float y = (srcMatrix * glm::vec4(c, 1.0f)).y;
-                lo = std::min(lo, y);
-                hi = std::max(hi, y);
+                const glm::vec4 at = srcMatrix * glm::vec4(c, 1.0f);
+                lo = std::min(lo, at.y);
+                hi = std::max(hi, at.y);
+                halfWide = std::max({halfWide, std::abs(at.x), std::abs(at.z)});
             }
             windBaseY = lo;
             windExtent = std::max(hi - lo, 1e-4f);
@@ -3348,6 +3385,10 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             // The records are what the bounds are made of, so they are rebuilt exactly here and
             // nowhere else: once per scatter, not once per frame.
             state.bounds = instanceBounds(object.instances);
+            state.mirroredRecords = static_cast<std::size_t>(
+                std::count_if(object.instances.begin(), object.instances.end(), [](const scene::InstanceRecord& r) {
+                    return r.scale.x * r.scale.y * r.scale.z < 0.0f;
+                }));
             ++stats_.uploads;
         }
         const glm::mat4 model = i < objectMatrices.size() ? objectMatrices[i] : glm::mat4(1.0f);
@@ -3579,6 +3620,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         ProceduralUniforms u{};
         const std::size_t deformerCount = std::min<std::size_t>(object.deformers.size(), scene::kMaxDeformers);
         std::uint32_t enabled = 0;
+        bool pathMirrors = false; // ADR-3365: as procedural.wgsl's handedness, a path run backwards turns the mesh over
         for (std::size_t d = 0; d < static_cast<std::size_t>(scene::kMaxDeformers); ++d) {
             if (d < deformerCount) {
                 const auto& deformer = object.deformers[d];
@@ -3617,6 +3659,10 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                     u.deformers[d].params.z = strandsActive && state.strands ? 1.0f : 0.0f;
                 }
                 enabled += deformer.enabled ? 1u : 0u;
+                if (deformer.enabled && deformer.kind == scene::DeformerKind::Path && splineSlot >= 0 &&
+                    u.deformers[d].params.y < 0.0f && u.deformers[d].centerAmount.w > 0.5f) {
+                    pathMirrors = !pathMirrors;
+                }
             } else {
                 u.deformers[d].axisKind = glm::vec4(0.0f, 1.0f, 0.0f, -1.0f);
             }
@@ -3699,8 +3745,22 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         // ADR-1959: the slab fast path, for what it provably draws the same -- a plain box (no bevel), nothing that bends
         // a vertex (no enabled deformer, no wind, no effect lanes), not refractive. Level 0 becomes the slab mesh; any
         // further LOD level keeps its own mesh and the general path.
+        // ADR-3365: a mirrored object draws its meshes wound the other way, so the faces its passes cull are its inside.
+        // A quad turned to the camera and a fiber's strip are built in the shader and drawn from both sides.
+        const bool someMirrored = !generated && state.mirroredRecords > 0;
+        const bool mixedWinding = someMirrored && state.mirroredRecords < object.instances.size();
+        const bool mirrored = !mixedWinding && !isPoint && object.source.kind != scene::PrimitiveKind::Fiber &&
+                              ((mirrors(model) != mirrors(u.sourceMatrix)) != (someMirrored != pathMirrors));
+        if (mirrored) {
+            for (std::uint32_t level = 0; level < lodCount; ++level) {
+                const int source = level == 0 && lodMeshes[0] != mesh ? draftLevel : static_cast<int>(level);
+                if (const Impl::CachedMesh* wound = im.ensureLodMesh(object, source, true); wound != nullptr) {
+                    lodMeshes[level] = wound;
+                }
+            }
+        }
         bool slabDraw = false;
-        if (object.slabs && object.source.kind == scene::PrimitiveKind::Box && object.source.bevel <= 0.0f &&
+        if (object.slabs && !mirrored && !mixedWinding && object.source.kind == scene::PrimitiveKind::Box && object.source.bevel <= 0.0f &&
             enabled == 0 && !windActive && !leans && scene.entityFx.recordForProcedural(i) == 0 &&
             !object.material.refraction.enabled() && im.pipelineSlab && im.pipelineSlabDepth &&
             im.pipelineSlabShadow) {
@@ -3846,6 +3906,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         }
         if (leans) {
             obj.press = glm::vec4(givesWay, windBaseY, windExtent, 0.0f);
+            obj.pressRoot = glm::vec4(0.0f, 0.0f, halfWide, 0.0f);
         }
         obj.press.w = object.unmarked ? 1.0f : 0.0f; // ADR-3247
         obj.optics = packOptics(m); // ADR-1143
@@ -3900,11 +3961,13 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         std::memcpy(im.staging.data() + offset, &obj, sizeof(obj));
 
         im.items.push_back(Impl::DrawItem{i, lodMeshes, &state, offset, instanceCount, lodCount, cullActive,
-                                          fullyCulled, shadowFullyCulled, levels, fxTwoSided, unlitFast});
+                                          fullyCulled, shadowFullyCulled, levels, fxTwoSided});
+        im.items.back().unlitFast = unlitFast; // by name: a member added above it took this value's place once
         if (object.material.wire.enabled() && !isPoint) {
             im.items.back().wire = im.ensureWireMesh(object); // ADR-1073
         }
         im.items.back().slab = slabDraw;
+        im.items.back().mixedWinding = mixedWinding;
         // ADR-2237: decided every frame from this frame's deformer stack, so a toggle switches the variant with it.
         im.items.back().plain = im.plainEnabled && enabled == 0;
         // ADR-2510: a Draft city object the batch can draw the same -- the plain chain (no deformer, wind, effect lane or
@@ -3940,7 +4003,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                 draw.recordBase = member.recordBase;
                 draw.recordCount = member.recordCount;
                 draw.procVariant = variant;
-                draw.twoSided = m.doubleSided || fxTwoSided;
+                draw.twoSided = m.doubleSided || fxTwoSided || mixedWinding;
                 draw.unlitFast = unlitFast;
                 draw.camera = !fullyCulled;
                 draw.shadow = casts && !shadowFullyCulled;
@@ -4213,7 +4276,7 @@ void ProceduralRenderer::drawImpl(wgpu::RenderPassEncoder& pass, const scene::Sc
     const Impl::MaterialVariant* variant = depthOnly || refractPass ? nullptr : im.activeVariant();
     const bool layDown = refractPass && refractDepthLayDown_;
     const wgpu::RenderPipeline& litCull =
-        layDown ? im.pipelineRefractDepth
+        layDown ? im.pipelineRefractDepthCull
                 : (refractPass ? im.pipelineRefractCull : (variant != nullptr ? variant->cull : im.pipelineCull));
     const wgpu::RenderPipeline& litNoCull =
         layDown ? im.pipelineRefractDepth
@@ -4318,7 +4381,8 @@ void ProceduralRenderer::drawImpl(wgpu::RenderPassEncoder& pass, const scene::Sc
         // Point billboards face the camera by construction: never cull them.
         const bool twoSided =
             material.doubleSided || object.source.kind == scene::PrimitiveKind::Point ||
-            object.source.kind == scene::PrimitiveKind::Fiber || item.fxTwoSided;
+            object.source.kind == scene::PrimitiveKind::Fiber || item.fxTwoSided ||
+            item.mixedWinding;
         // Which of the two compacted lists this pass draws: the camera's, or the shadow caster
         // list's own slices of the same `visible` buffer.
         const auto& groups = shadowPass
@@ -4335,12 +4399,15 @@ void ProceduralRenderer::drawImpl(wgpu::RenderPassEncoder& pass, const scene::Sc
             const bool fast = unlitReady && item.unlitFast && im.unlitFastEnabled;
             if (item.slab) {
                 setPipeline(slabPipeline);
+            } else if (depthOnly) {
+                setPipeline(twoSided || shadowPass ? choose(item, im.pipelineDepth, depthPlain)
+                                                   : choose(item, im.pipelineDepthCull, im.pipelineDepthCullPlain));
+                stats_.plainDraws += item.plain ? 1u : 0u;
             } else {
-                setPipeline(depthOnly ? choose(item, im.pipelineDepth, depthPlain)
-                                      : (fast ? (twoSided ? choose(item, unlitNoCull, unlitNoCullPlain)
-                                                          : choose(item, unlitCull, unlitCullPlain))
-                                              : (twoSided ? choose(item, litNoCull, litNoCullPlain)
-                                                          : choose(item, litCull, litCullPlain))));
+                setPipeline(fast ? (twoSided ? choose(item, unlitNoCull, unlitNoCullPlain)
+                                             : choose(item, unlitCull, unlitCullPlain))
+                                 : (twoSided ? choose(item, litNoCull, litNoCullPlain)
+                                             : choose(item, litCull, litCullPlain)));
                 stats_.plainDraws += item.plain && !refractPass ? 1u : 0u;
             }
             const auto& direct = item.state->usesLive ? item.state->groupsLive : item.state->groups;
@@ -4384,12 +4451,15 @@ void ProceduralRenderer::drawImpl(wgpu::RenderPassEncoder& pass, const scene::Sc
             const bool noCullLevel = twoSided || mesh->impostor;
             if (item.slab && level == 0) {
                 setPipeline(slabPipeline);
+            } else if (depthOnly) {
+                setPipeline(noCullLevel || shadowPass ? choose(item, im.pipelineDepth, depthPlain)
+                                                      : choose(item, im.pipelineDepthCull, im.pipelineDepthCullPlain));
+                stats_.plainDraws += item.plain ? 1u : 0u;
             } else {
-                setPipeline(depthOnly ? choose(item, im.pipelineDepth, depthPlain)
-                                      : (fast ? (noCullLevel ? choose(item, unlitNoCull, unlitNoCullPlain)
-                                                             : choose(item, unlitCull, unlitCullPlain))
-                                              : (noCullLevel ? choose(item, litNoCull, litNoCullPlain)
-                                                             : choose(item, litCull, litCullPlain))));
+                setPipeline(fast ? (noCullLevel ? choose(item, unlitNoCull, unlitNoCullPlain)
+                                                : choose(item, unlitCull, unlitCullPlain))
+                                 : (noCullLevel ? choose(item, litNoCull, litNoCullPlain)
+                                                : choose(item, litCull, litCullPlain)));
                 stats_.plainDraws += item.plain && !refractPass ? 1u : 0u;
             }
             pass.SetBindGroup(1, groups[level], 1, &item.offset);
@@ -4454,7 +4524,7 @@ void ProceduralRenderer::drawBatch(wgpu::RenderPassEncoder& pass, const scene::S
             continue;
         }
         const std::uint32_t pipeline =
-            depthOnly ? 4u : ((d.unlitFast && unlitReady ? 2u : 0u) + (d.twoSided ? 1u : 0u));
+            depthOnly ? (shadowPass || d.twoSided ? 4u : 5u) : ((d.unlitFast && unlitReady ? 2u : 0u) + (d.twoSided ? 1u : 0u));
         list.push_back(Entry{pipeline, nullptr, d.procVariant, d.range, d.recordBase, &d,
                              static_cast<std::uint32_t>(list.size())});
     }
@@ -4506,7 +4576,7 @@ void ProceduralRenderer::drawBatch(wgpu::RenderPassEncoder& pass, const scene::S
         }
         flush();
         if (e.pipeline != boundPipeline) {
-            const wgpu::RenderPipeline& p = e.pipeline == 4u ? b.base->p[4] : lit.p[e.pipeline];
+            const wgpu::RenderPipeline& p = e.pipeline >= 4u ? b.base->p[e.pipeline] : lit.p[e.pipeline];
             pass.SetPipeline(p);
             boundPipeline = e.pipeline;
             ++stats_.state.pipelineBinds;

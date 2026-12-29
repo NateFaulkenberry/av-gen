@@ -266,7 +266,7 @@ TEST_CASE("App choice: every combination of installed apps offers the art agent 
         ai::ArtLane lane;
         lane.useStandIn(ai::ArtLaneStandIn{apps, [](const std::string&, const json&) { return api::CallResult{}; }});
         const auto roles = ai::agentRoles(apps, {}, true);
-        REQUIRE(roles.size() == 2);
+        REQUIRE(roles.size() == 3);
         const ai::AgentRole& engine = roles[0];
         const ai::AgentRole& art = roles[1];
         const std::string head = firstLine(art.prompt);
@@ -391,10 +391,11 @@ TEST_CASE("App choice: every lane tool a skill names exists, and 'chain N' point
     for (const ai::ArtToolSpec& s : ai::artToolSpecs()) {
         known.insert(s.name);
     }
+    known.insert("performance.profile_scene"); // the engine's own tool, which shares a lane's prefix
     const std::regex tool("\\b(blender|houdini|designer|painter|sampler|character|motion|performance)\\.([a-z_]+)\\b");
     std::string all;
     for (const std::string& folder : {"art-apps", "art-handoff", "character-performance", "filmed-takes", "designer-authoring", "houdini-authoring", "painter-authoring",
-                                      "rigged-models", "sampler-authoring", "scene-authoring", "shader-layers"}) {
+                                      "rigged-models", "sampler-authoring", "scene-authoring", "shader-layers", "tiling-materials"}) {
         const std::string text = skillText(folder);
         all += text + "\n";
         for (auto it = std::sregex_iterator(text.begin(), text.end(), tool); it != std::sregex_iterator(); ++it) {

@@ -25,9 +25,12 @@
 #include "core/time.hpp"
 #include "params/parameter.hpp"
 
+#include <functional>
+#include <map>
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -36,6 +39,8 @@
 namespace avgen::app {
 
 class Engine;
+class TakePlayer;
+class TakeRecorder;
 
 class ControlHub {
 public:
@@ -50,6 +55,11 @@ public:
     // (a port in use leaves OSC closed; see status()). ADR-1705: the hub's rig is kept -- whatever `map.midiRig`
     // holds is replaced by it -- so a project load, a live scene switch or a new document never drops the rig.
     void setMap(control::ControlMap map);
+    // ADR-3337: a take's own mappings play in place of map()'s while set. map() stays the document's: it is what is
+    // edited and saved. The rig stays the hub's.
+    void setPlayingMap(std::optional<control::ControlMap> map);
+    // The mappings messages go through: the take's while one is set, otherwise map().
+    [[nodiscard]] const control::ControlMap& activeMap() const { return playing_ ? *playing_ : map_; }
     // Opens/closes receivers (and the feedback sender) to match the current map (called by
     // setMap; call after editing the map's port/filter/feedback fields from the UI).
     void applyIo();
@@ -62,6 +72,12 @@ public:
     void setLiveIo(bool enabled);
     void setLiveOsc(bool enabled);
     void setLiveMidi(bool enabled);
+    // Off: no MIDI port on this Mac is opened, so a controller somebody is playing is not heard. Injected input
+    // still arrives. E2E runs turn this off.
+    void setSystemMidi(bool enabled);
+    // How a port is opened. Tests replace it to see whether one would have been.
+    using MidiOpener = std::function<Result<void>(control::MidiInput&, const std::string& filter)>;
+    void setMidiOpener(MidiOpener opener) { midiOpener_ = std::move(opener); }
     [[nodiscard]] bool liveIo() const { return liveOsc_ || liveMidi_; }
     [[nodiscard]] bool liveOsc() const { return liveOsc_; }
     [[nodiscard]] bool liveMidi() const { return liveMidi_; }
@@ -103,6 +119,10 @@ public:
     [[nodiscard]] const std::string& sceneKey() const { return sceneKey_; }
     // The UI changed map()'s MIDI mappings: rebuilt before the next message, keeping held gates and pickup latches.
     void mappingsChanged() { rebuildPending_ = true; }
+    // Lets every held key go, writing what a release writes.
+    void releaseGates(Engine& engine);
+    // Builds the mappings if they are due, and marks the toggles of `ids` as on.
+    void latchToggles(Engine& engine, const std::vector<std::string>& ids);
 
     // ---- ADR-1705: the rig ----
     // Replaces the rig (the app's file, at start-up): applied on the next update, fresh (gates released).
@@ -117,6 +137,12 @@ public:
         const int steps = liveSceneSteps_;
         liveSceneSteps_ = 0;
         return steps;
+    }
+    // The mapped Record / stop presses since the last call, taken once. The app performs them, in Perform only.
+    [[nodiscard]] int takeRecordToggles() {
+        const int presses = recordToggles_;
+        recordToggles_ = 0;
+        return presses;
     }
     // Actions fired through mappings since construction (tests and the panel).
     [[nodiscard]] std::uint64_t actionsFired() const { return actionsFired_; }
@@ -144,6 +170,10 @@ public:
     void setDisabledDevices(std::vector<std::string> ids);
     [[nodiscard]] const std::vector<std::string>& disabledDevices() const { return disabledDevices_; }
     [[nodiscard]] bool deviceEnabled(std::uint16_t slot) const;
+    // ADR-3359: the device whose clock, Start, Stop, Continue and song position are followed (by stable id), this
+    // machine's choice. "" follows the first device that sends clock, for as long as it keeps sending.
+    void setClockDevice(std::string id);
+    [[nodiscard]] const std::string& clockDevice() const { return clockDevice_; }
     // A test seam: the input's device removal for an injected source (as unplugging it).
     void injectMidiRemoval(const std::string& source);
 
@@ -181,8 +211,12 @@ private:
     void rebuildMappings(control::MidiTargets& targets);
     void noteRigChange();
     friend class HubTargets;
+    friend class TakePlayer; // ADR-3337: a take's device table stands in for this machine's
+    friend class TakeRecorder;
     void queueAction(control::MidiAction action);
     void performActions(Engine& engine);
+    // Whether the clock and transport of this message's device are the ones followed now.
+    [[nodiscard]] bool followsClock(const control::MidiMessage& message, bool replayed);
     // Query replies and feedback.
     [[nodiscard]] control::OscSender* replySender(const control::OscMessage& request);
     [[nodiscard]] control::OscMessage parameterMessage(const params::IParameter& parameter) const;
@@ -193,8 +227,11 @@ private:
     void pushFeedback(Engine& engine);
 
     control::ControlMap map_;
+    std::optional<control::ControlMap> playing_; // ADR-3337
     control::OscReceiver osc_;
     control::MidiInput midi_;
+    bool systemMidi_ = true;
+    MidiOpener midiOpener_ = [](control::MidiInput& input, const std::string& filter) { return input.open(filter); };
     control::MidiClockTracker clock_;
     control::OscSender feedback_;      // map().feedbackHost:feedbackPort
     std::string feedbackTarget_;       // "host:port" the feedback sender is open on
@@ -220,6 +257,18 @@ private:
     std::vector<DeviceActivity> activity_;
     std::vector<std::string> disabledDevices_;
     std::vector<bool> deviceDisabled_; // by slot
+    std::set<std::pair<std::uint16_t, std::uint8_t>> pedals_; // sustain pedals down: device, channel
+    std::string clockDevice_;                    // ADR-3359
+    std::string replayClockDevice_;              // the same, of the take being played
+    std::optional<std::uint16_t> clockSlot_;     // automatic: the device held to
+    std::uint64_t clockSeenNs_ = 0;              // its last clock, on the frame clock
+    std::vector<control::MidiMessage> pendingTransport_; // Start, Stop, Continue, song position to play
+    // What is down or away from rest now, as the message that put it there: held notes, pitch bend, the mod wheel and
+    // channel pressure. A take that starts now begins with these (ADR-3335).
+    std::map<std::uint64_t, control::MidiMessage> held_;
+    // Keys let go that the sustain pedal still holds: the note on and the note off, under the same key as `held_`.
+    std::map<std::uint64_t, std::pair<control::MidiMessage, control::MidiMessage>> sustained_;
+    void noteHeld(const control::MidiMessage& message);
     std::string sceneKey_;
     bool rebuildPending_ = true;
     bool freshRebuild_ = true;  // a new map or scene: gates released, runtime state forgotten
@@ -231,6 +280,7 @@ private:
     std::string rigFingerprint_;
     std::uint64_t rigRevision_ = 0;
     int liveSceneSteps_ = 0;
+    int recordToggles_ = 0;
     int pendingPlayToggles_ = 0;
     bool pendingReturnToStart_ = false;
     std::uint64_t actionsFired_ = 0;

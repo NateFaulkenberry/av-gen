@@ -1,15 +1,20 @@
 #include "ai/engine_tools.hpp"
+#include "ai/approval_tools.hpp"
+#include "ai/context.hpp"
 #include "ai/creative_direction_tools.hpp"
 #include "ai/profile_answer.hpp"
 #include "ai/signal_source_tools.hpp"
+#include "ai/sound_rule.hpp"
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
 #include "api/gltf_sidecars.hpp"
 #include "api/jobs.hpp"
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
+#include "api/path_policy.hpp"
 #include "assets/asset_catalog.hpp"
 #include "assets/asset_inspect.hpp"
+#include "assets/asset_notes.hpp"
 #include "assets/asset_preview.hpp"
 #include "assets/asset_probe.hpp"
 #include "assets/asset_registry.hpp"
@@ -972,12 +977,15 @@ json outputSchemaFor(std::string_view name) {
                                              "Matches")},
                     {"totalVisible", schema::integer("asset.list: every asset visible")},
                     {"matches", schema::integer("Every asset the query (and source) matches")},
+                    {"cut", schema::boolean("True when there are more files than a listing holds: some outside the "
+                                            "project are not in it")},
                     {"offset", schema::integer("Where this page starts among the matches")},
                     {"nextOffset", any("Pass as `offset` for the next page; null when this is the last")}},
                    {"assets", "matches", "offset"});
     }
     if (name == "asset.list_importable") {
         return obj({{"files", schema::array(any("{file, kind, ...}"), "Reachable files")},
+                    {"folders", schema::array(schema::string("path"), "With `folder` or `findFolder`")},
                     {"searched", schema::array(schema::string("folder"), "Where it looked")}},
                    {"files", "searched"});
     }
@@ -990,7 +998,8 @@ json outputSchemaFor(std::string_view name) {
                     {"frames", schema::integer("Sample frames")},
                     {"analyzed", schema::boolean("The analysis track was built")},
                     {"duplicate", schema::boolean("These bytes were already in the project's audio folder; nothing was copied")},
-                    {"beatCount", schema::integer("Beats detected")}},
+                    {"beatCount", schema::integer("Beats detected")},
+                    {"songNotInUse", any("{file, why}: set aside because a live input is on")}},
                    {"file", "source", "durationSeconds", "analyzed"});
     }
     if (name == "capability.list_tools") {
@@ -1023,7 +1032,8 @@ json outputSchemaFor(std::string_view name) {
                     {"parameterCount", schema::integer("Parameters")},
                     {"modulationRoutes", schema::integer("Routes")},
                     {"timelineTracks", schema::integer("Tracks")},
-                    {"hasAudio", schema::boolean("The project has audio")},
+                    {"hasAudio", schema::boolean("A song is loaded and in use")},
+                    {"songNotInUse", any("{file, why}: the project's song, set aside while a live input is on")},
                     {"revisions", any("{project, scene, savedAt, dirty}")},
                     {"fixes", any("The repairs on offer, as project.list_fixes lists them")},
                     {"timePolicy", schema::string("The world clock's policy")},
@@ -1229,6 +1239,131 @@ std::optional<ToolResult> writeProjectManifest(ToolContext& ctx, const std::file
 
 bool copyIntoProject(ToolContext& ctx, const std::filesystem::path& from, const std::filesystem::path& to,
                      std::error_code& ec);
+
+// The folders directly in `folder` that this session may look in, by name. Never a link, never a hidden one.
+std::vector<std::filesystem::path> foldersIn(const ToolContext& ctx, const std::filesystem::path& folder) {
+    std::vector<std::filesystem::path> out;
+    std::error_code ec;
+    for (auto it = std::filesystem::directory_iterator(folder, std::filesystem::directory_options::skip_permission_denied, ec);
+         !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+        std::error_code entryEc;
+        if (it->is_symlink(entryEc) || !it->is_directory(entryEc) || it->path().filename().string().starts_with(".")) {
+            continue;
+        }
+        if (ctx.paths().hasReadableFolders() && !ctx.paths().forImport(it->path().string())) {
+            continue; // a closed place
+        }
+        out.push_back(it->path());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// A name as it is compared: letters and digits as they are spoken, whatever stands between them.
+std::string folderKey(const std::string& name) {
+    std::string key;
+    for (const char c : name) {
+        if (c != ' ' && c != '_' && c != '-') {
+            key += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+    }
+    return key;
+}
+
+// Folders under `roots` whose name holds `name`, the exact ones first and then the nearest to a root.
+ToolResult findFolders(const ToolContext& ctx, const std::vector<std::filesystem::path>& roots, const std::string& name,
+                       std::size_t limit) {
+    constexpr std::size_t kMaxVisited = 20'000;
+    constexpr std::size_t kMaxDepth = 6;
+    const std::string wanted = folderKey(std::filesystem::path(name).filename().string());
+    if (wanted.empty()) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments, "`findFolder` is a folder's name", "",
+                                   json{{"field", "findFolder"}});
+    }
+    std::vector<std::filesystem::path> exact, partial, level = roots;
+    std::set<std::filesystem::path> seen;
+    std::size_t visited = 0;
+    bool truncated = false;
+    for (std::size_t depth = 0; depth < kMaxDepth && !level.empty() && !truncated; ++depth) {
+        std::vector<std::filesystem::path> next;
+        for (const std::filesystem::path& folder : level) {
+            for (const std::filesystem::path& child : foldersIn(ctx, folder)) {
+                if (++visited > kMaxVisited) {
+                    truncated = true;
+                    break;
+                }
+                if (!seen.insert(child).second) {
+                    continue;
+                }
+                next.push_back(child);
+                const std::string key = folderKey(child.filename().string());
+                if (key == wanted) {
+                    exact.push_back(child);
+                } else if (key.find(wanted) != std::string::npos) {
+                    partial.push_back(child);
+                }
+            }
+            if (truncated) {
+                break;
+            }
+        }
+        level = std::move(next);
+    }
+    exact.insert(exact.end(), partial.begin(), partial.end());
+    json folders = json::array();
+    for (std::size_t i = 0; i < std::min(exact.size(), limit); ++i) {
+        folders.push_back(exact[i].string());
+    }
+    truncated = truncated || exact.size() > limit;
+    json searched = json::array();
+    for (const auto& r : roots) {
+        searched.push_back(r.string());
+    }
+    const std::size_t count = folders.size();
+    return ToolResult::ok(json{{"files", json::array()}, {"folders", std::move(folders)}, {"searched", std::move(searched)},
+                               {"truncated", truncated}},
+                          fmt::format("{} folder(s)", count));
+}
+
+// The note beside a file of the project's, set to `text` (empty: taken away). Reported like any project file, so a
+// rollback puts the earlier one back.
+std::optional<ToolError> writeNotes(ToolContext& ctx, const std::filesystem::path& asset, const std::string& text) {
+    const auto place = ctx.paths().forWrite(assets::notesFileOf(asset).string());
+    if (!place) {
+        return place.error();
+    }
+    std::error_code ec;
+    const bool existed = std::filesystem::exists(*place, ec);
+    std::string previous;
+    if (existed) {
+        std::ifstream in(*place, std::ios::binary);
+        previous.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (text.empty()) {
+        if (existed && !std::filesystem::remove(*place, ec)) {
+            return ToolError{ToolErrorCode::Unavailable, "cannot remove the notes file: " + ec.message(), "", nullptr};
+        }
+    } else if (auto r = api::writeFileAtomic(*place, text); !r) {
+        return ToolError{ToolErrorCode::Unavailable, "cannot write the notes file: " + r.error().message, "", nullptr};
+    }
+    if (existed) {
+        ctx.noteReplacedFile(*place, std::move(previous), ToolContext::FileRole::ProjectAsset);
+    } else if (!text.empty()) {
+        ctx.noteCreatedFile(*place);
+    }
+    return std::nullopt;
+}
+
+// What a tool was given as notes: text, and no more than is ever read back.
+std::expected<std::string, ToolError> givenNotes(const std::string& text) {
+    const assets::Notes notes = assets::notesFrom(text);
+    if (!notes.isText || notes.truncated) {
+        return std::unexpected(ToolError{ToolErrorCode::InvalidArguments,
+                                         fmt::format("`notes` is plain text of at most {} bytes", assets::kNotesMaxBytes),
+                                         "shorten it to the open faults and the measured cost", json{{"field", "notes"}}});
+    }
+    return notes.text;
+}
 
 // Owner, 2026-12-14: a project never references a file outside itself. `file` is returned as it is when it is already
 // under the project folder; otherwise it is copied into assets/<subdir>/ (the same bytes already there are reused, other
@@ -1679,6 +1814,9 @@ void registerProjectTools(ToolRegistry& registry) {
                 j["audioFile"] = engine.audioPath().filename().generic_string();
                 j["durationSeconds"] = engine.durationSeconds();
             }
+            if (engine.songSetAside()) {
+                j["songNotInUse"] = songNotInUse(engine);
+            }
             // ADR-2154: "changed since the last save" from the revision counters (never a serialisation), and the
             // world clock's policy.
             j["revisions"] = api::revisionsJson(engine.revisions());
@@ -1711,6 +1849,10 @@ void registerProjectTools(ToolRegistry& registry) {
                         {"text", engine.creativeDirection().entry(field).text}};
                 }
                 j["creativeDirection"] = std::move(direction);
+            }
+            {
+                json approved = engine.approved().toJson(); // ADR-3371
+                j["approved"] = approved.is_null() ? json::array() : std::move(approved);
             }
             if (!engine.timeline().unboundTargets().empty()) {
                 j["unboundTimelineTargets"] = engine.timeline().unboundTargets();
@@ -2523,13 +2665,13 @@ void registerParameterTools(ToolRegistry& registry) {
     // an arbitrary-file-read primitive handed to a language model.
     // ADR-2156: the catalogue walks the read roots and, when the session may read it, the open project's
     // folder -- write roots are readable, and a project in one has assets an agent must be able to list.
-    const auto catalogFor = [](const ToolContext& ctx) {
+    const auto catalogFor = [](const ToolContext& ctx, bool* cut) {
         std::vector<std::filesystem::path> roots = ctx.paths().readRoots();
         const std::filesystem::path folder = ctx.paths().projectFolder();
         if (!folder.empty() && ctx.paths().forRead(folder.string())) {
             roots.push_back(folder);
         }
-        auto found = assets::catalogAssets(roots, folder);
+        auto found = assets::catalogAssets(roots, folder, 2000, cut);
         if (found && ctx.paths().hasReadableFolders()) {
             std::erase_if(*found, [&](const assets::AssetRecord& a) {
                 return a.source != assets::AssetSource::Project && ctx.paths().closed(a.path);
@@ -2556,7 +2698,8 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"offset", schema::integer("Skip this many matches (a previous page's nextOffset)", 0)}}),
         needs(readOnly(), {"read"}),
         [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
-            auto catalog = catalogFor(ctx);
+            bool cut = false;
+            auto catalog = catalogFor(ctx, &cut);
             if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
             // ADR-2667: filter by source BEFORE the limit, so a project's own files are never cut off by the
             // thousands of other assets listed ahead of them.
@@ -2583,10 +2726,12 @@ void registerParameterTools(ToolRegistry& registry) {
                                        {"totalVisible", catalog->size()},
                                        {"matches", found.size()},
                                        {"offset", offset},
+                                       {"cut", cut},
                                        {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
-                                  page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
-                                                          found.size(), offset, *page.next)
-                                            : fmt::format("{} asset(s) visible", sent));
+                                  (page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
+                                                           found.size(), offset, *page.next)
+                                             : fmt::format("{} asset(s) visible", sent)) +
+                                      (cut ? "; the listing was cut: there are more files than it holds" : ""));
         });
 
     add(registry, "asset.search", "Search available assets",
@@ -2599,7 +2744,8 @@ void registerParameterTools(ToolRegistry& registry) {
         [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string query = args.value("query", std::string{});
             if (query.empty()) return ToolResult::failure(ToolErrorCode::InvalidArguments, "query must not be empty");
-            const auto catalog = catalogFor(ctx);
+            bool cut = false;
+            const auto catalog = catalogFor(ctx, &cut);
             if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
             const auto found = assets::searchAssets(*catalog, query, std::numeric_limits<std::size_t>::max());
             std::vector<json> records;
@@ -2613,10 +2759,12 @@ void registerParameterTools(ToolRegistry& registry) {
             return ToolResult::ok(json{{"assets", std::move(page.items)},
                                        {"matches", found.size()},
                                        {"offset", offset},
+                                       {"cut", cut},
                                        {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
-                                  page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
-                                                          found.size(), offset, *page.next)
-                                            : fmt::format("{} matching asset(s)", sent));
+                                  (page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
+                                                           found.size(), offset, *page.next)
+                                             : fmt::format("{} matching asset(s)", sent)) +
+                                      (cut ? "; the listing was cut: there are more files than it holds" : ""));
         });
 
     addContract(registry, "asset.get", "Get asset metadata",
@@ -2748,6 +2896,8 @@ void registerParameterTools(ToolRegistry& registry) {
                                                    {"exportProfile", schema::string("The export profile's name")},
                                                    {"exportSettingsSha256",
                                                     schema::string("SHA-256 of the export settings")}})},
+                        {"notes", schema::string("Open faults and measured cost of this file, kept beside the copy (4 KB "
+                                                 "of text). Without it, the notes beside the source file are copied")},
                         {"ifExists", schema::string("When the project already has a DIFFERENT file of this name: refuse "
                                                     "(the default) answers CONFLICT with both hashes and writes nothing; "
                                                     "version imports it as <stem>-<n><ext>, a new asset with its own id",
@@ -2764,7 +2914,8 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"copied", schema::array(schema::string("path"), "Files copied (the asset, then its glTF dependencies)")},
                         {"import", importSummarySchema()},
                         {"versionOf", anything("ifExists: version -- the id of the asset this one is a new version of; "
-                                               "else null")}},
+                                               "else null")},
+                        {"notes", anything("What is recorded about the copy: {about, text}; absent when nothing is")}},
                        {"id", "source", "type", "path", "sha256", "size", "duplicate", "copied", "import"},
                        true),
         3,
@@ -2792,6 +2943,32 @@ void registerParameterTools(ToolRegistry& registry) {
             const auto assetRootChecked = ctx.paths().forWrite((projectDir / "assets" / type).string());
             if (!assetRootChecked) return ToolResult::failure(assetRootChecked.error());
             const std::filesystem::path assetRoot = *assetRootChecked;
+            // What is to be recorded beside the copy, decided before anything is written.
+            std::optional<std::string> notes;
+            if (args.contains("notes")) {
+                auto given_ = givenNotes(args.value("notes", std::string{}));
+                if (!given_) return ToolResult::failure(std::move(given_.error()));
+                notes = std::move(*given_);
+            }
+            std::optional<std::string> sourceNotes;
+            if (const auto note = ctx.paths().forImport(assets::notesFileOf(*source).string())) {
+                if (const auto read = assets::readNotes(*note); read && read->isText && !read->text.empty()) {
+                    sourceNotes = read->text;
+                }
+            }
+            const auto recorded = [&](const std::filesystem::path& copy, json& out) -> std::optional<ToolError> {
+                std::error_code noteEc;
+                const bool has = std::filesystem::exists(assets::notesFileOf(copy), noteEc);
+                if (notes) {
+                    if (auto failed = writeNotes(ctx, copy, *notes)) return failed;
+                } else if (!has && sourceNotes) {
+                    if (auto failed = writeNotes(ctx, copy, *sourceNotes)) return failed;
+                }
+                if (const auto now = assets::readNotes(assets::notesFileOf(copy))) {
+                    out["notes"] = assets::notesAnswer(*now);
+                }
+                return std::nullopt;
+            };
             // Read before anything is written: a manifest this build cannot read is refused, never overwritten.
             auto manifest = assets::readManifest(projectDir);
             if (!manifest) {
@@ -2896,12 +3073,13 @@ void registerParameterTools(ToolRegistry& registry) {
                     manifest->upsert(std::move(e));
                     if (auto failed = writeManifest(*manifest)) return std::move(*failed);
                 }
-                return ToolResult::ok(json{{"id", id}, {"source", "project"}, {"type", type},
-                                           {"path", entry.path().string()}, {"sha256", *hash},
-                                           {"size", static_cast<std::uint64_t>(std::filesystem::file_size(entry.path(), ec))},
-                                           {"duplicate", true}, {"copied", json::array()}, {"import", summary},
-                                           {"versionOf", nullptr}},
-                                      "asset already imported");
+                json already{{"id", id}, {"source", "project"}, {"type", type},
+                             {"path", entry.path().string()}, {"sha256", *hash},
+                             {"size", static_cast<std::uint64_t>(std::filesystem::file_size(entry.path(), ec))},
+                             {"duplicate", true}, {"copied", json::array()}, {"import", summary},
+                             {"versionOf", nullptr}};
+                if (auto failed = recorded(entry.path(), already)) return ToolResult::failure(std::move(*failed));
+                return ToolResult::ok(std::move(already), "asset already imported");
             }
             const auto copyInto = [&](const std::filesystem::path& from, const std::filesystem::path& to) {
                 return copyIntoProject(ctx, from, to, ec);
@@ -3014,13 +3192,55 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             manifest->upsert(std::move(e));
             if (auto failed = writeManifest(*manifest)) return std::move(*failed);
-            return ToolResult::ok(json{{"id", id}, {"source", "project"}, {"type", type},
-                                       {"path", target.string()}, {"sha256", *hash}, {"size", bytes},
-                                       {"duplicate", false}, {"copied", copied}, {"import", summary},
-                                       {"versionOf", versionOf}},
+            json imported{{"id", id}, {"source", "project"}, {"type", type},
+                          {"path", target.string()}, {"sha256", *hash}, {"size", bytes},
+                          {"duplicate", false}, {"copied", copied}, {"import", summary},
+                          {"versionOf", versionOf}};
+            if (auto failed = recorded(target, imported)) return ToolResult::failure(std::move(*failed));
+            return ToolResult::ok(std::move(imported),
                                   versionOf.is_null() ? std::string("asset imported into project")
                                                       : fmt::format("imported as a new version of {}",
                                                                     versionOf.get<std::string>()));
+        });
+
+    addContract(registry, "asset.set_notes", "Record what is known about an asset",
+        "Set the notes kept beside an asset file of the open project: its open faults and measured cost, so whoever "
+        "uses it next does not take it for finished. asset.inspect returns them, asset.import and Save As carry them. "
+        "Plain text, at most 4 KB; it replaces what was there, which is returned as `previous`; empty text takes the "
+        "notes away. Only for files in this project: another project's model is imported first.",
+        schema::object({{"id", schema::string("The asset://project/ id, or the path of a file in the open project")},
+                        {"notes", schema::string("The whole note")}},
+                       {"id", "notes"}),
+        withLive(needs(sessionWrite(), {"read", "write"}), LiveShow::Never, "it writes into the show's project"),
+        schema::object({{"id", schema::string("As given")},
+                        {"path", schema::string("The notes file, absolute")},
+                        {"previous", anything("The text that was there, or null")}},
+                       {"id", "path", "previous"}, true),
+        4,
+        [](const json& args, ToolContext& ctx) -> ToolResult {
+            const std::string given = args.value("id", std::string{});
+            const auto file = ctx.paths().forRead(given);
+            if (!file) return ToolResult::failure(file.error());
+            std::error_code ec;
+            const std::filesystem::path folder = ctx.paths().projectFolder();
+            if (folder.empty() || !api::pathInside(*file, folder) || !std::filesystem::is_regular_file(*file, ec) ||
+                importTypeFor(*file).empty()) {
+                return ToolResult::failure(
+                    ToolErrorCode::PermissionDenied,
+                    fmt::format("'{}' is not a model, texture or environment in the open project", given),
+                    "asset.import it first: notes are written only inside the project", json{{"field", "id"}});
+            }
+            if (auto refused = ctx.paths().projectWriteRefusal()) return ToolResult::failure(std::move(*refused));
+            auto text = givenNotes(args.value("notes", std::string{}));
+            if (!text) return ToolResult::failure(std::move(text.error()));
+            json previous = nullptr;
+            if (const auto was = assets::readNotes(assets::notesFileOf(*file)); was && was->isText) {
+                previous = was->text;
+            }
+            if (auto failed = writeNotes(ctx, *file, *text)) return ToolResult::failure(std::move(*failed));
+            return ToolResult::ok(json{{"id", given}, {"path", assets::notesFileOf(*file).string()},
+                                       {"previous", std::move(previous)}},
+                                  text->empty() ? "notes removed" : "notes recorded");
         });
 
     add(registry, "asset.list_importable", "List importable media",
@@ -3029,10 +3249,16 @@ void registerParameterTools(ToolRegistry& registry) {
         "given is refused, and guessing produces that refusal rather than a file. Without `folder` it looks in the open "
         "project and the session's own read roots (`searched`). The person's readable folders can be large, so they are "
         "named in `readableFolders` and looked through only when you pass one, or a folder inside one, as `folder`: "
-        "another project's folder, for example. `truncated` says there was more: name a folder further down.",
+        "another project's folder, for example. With `folder` the answer also names the folders directly in it. "
+        "`findFolder` finds folders by name in the project, the read roots and the readable folders (or under "
+        "`folder`), treating spaces, underscores, hyphens and case as the same: use it before saying a folder the "
+        "person named is not there, since a file pattern search never lists folders. `truncated` says there was more: "
+        "name a folder further down.",
         schema::object({{"kind", schema::string("audio, scene or environment; omit for all")},
                         {"folder", schema::string("Only this folder and what is under it: one in the project, a read root "
                                                   "or a readable folder")},
+                        {"findFolder", schema::string("A folder's name, or part of it: the answer is the matching "
+                                                      "`folders`, and no files")},
                         {"limit", schema::integer("Maximum results (default 40)", 1, kMaxLimit)}}),
         needs(readOnly(), {"read"}),
         [](const json& args, ToolContext& ctx) -> ToolResult {
@@ -3064,6 +3290,14 @@ void registerParameterTools(ToolRegistry& registry) {
                                                "pass a folder; asset.inspect describes one file", json{{"field", "folder"}});
                 }
                 searched.push_back(*folder);
+            }
+            if (const std::string wantedName = args.value("findFolder", std::string{}); !wantedName.empty()) {
+                if (named.empty()) {
+                    for (const auto& r : ctx.paths().readableFolders()) {
+                        searched.push_back(r);
+                    }
+                }
+                return findFolders(ctx, searched, wantedName, limit);
             }
             // A named folder may be a whole disk of projects: the walk stops after this many entries and says so.
             constexpr std::size_t kMaxVisited = 50'000;
@@ -3119,6 +3353,16 @@ void registerParameterTools(ToolRegistry& registry) {
                 roots.push_back(r.string());
             }
             json out{{"files", std::move(found)}, {"searched", std::move(roots)}, {"truncated", truncated}};
+            if (!named.empty()) {
+                json inside = json::array();
+                for (const std::filesystem::path& child : foldersIn(ctx, searched.front())) {
+                    if (inside.size() >= kMaxLimit) {
+                        break;
+                    }
+                    inside.push_back(child.string());
+                }
+                out["folders"] = std::move(inside);
+            }
             if (ctx.paths().hasReadableFolders()) {
                 json folders = json::array();
                 for (const auto& f : ctx.paths().readableFolders()) {
@@ -3138,7 +3382,7 @@ void registerParameterTools(ToolRegistry& registry) {
         "count read back from the decoder, because an import that silently decoded nothing is the "
         "failure worth catching. One undoable edit (assets.audio): an undo or a rollback puts the previous track back, "
         "so a copy never overwrites a file -- the same bytes already in the project's audio folder are the track, and "
-        "different bytes under the same name go beside it as <name>-2.<ext>.",
+        "different bytes under the same name go beside it as <name>-2.<ext>." AVGEN_SOUND_IMPORT_TOOL_RULE,
         schema::object({{"file", schema::string("Path to the audio file, as reported by "
                                                 "asset.list_importable")}}),
         projectAudio(false, "it replaces what the audience is hearing"),
@@ -3217,7 +3461,10 @@ void registerParameterTools(ToolRegistry& registry) {
                 out["channels"] = file->channels();
                 out["frames"] = file->frameCount();
             }
-            out["analyzed"] = engine.track() != nullptr;
+            out["analyzed"] = engine.track() != nullptr || engine.songSetAside();
+            if (engine.songSetAside()) {
+                out["songNotInUse"] = songNotInUse(engine);
+            }
             if (engine.track() != nullptr) {
                 out["beatCount"] = engine.track()->beats().beatTimes.size();
             }
@@ -5784,6 +6031,9 @@ void registerAudioTools(ToolRegistry& registry) {
                 audio["file"] = engine.audioPath().filename().generic_string();
                 audio["durationSeconds"] = engine.durationSeconds();
             }
+            if (engine.songSetAside()) {
+                audio["songNotInUse"] = songNotInUse(engine);
+            }
             if (const analysis::AnalysisTrack* track = engine.track(); track != nullptr) {
                 const std::vector<double>& beats = engine.beatGrid().beats.beatTimes; // ADR-1581: the clock's grid
                 audio["beatSource"] = avgen::audio::feedValue(engine.beatGrid().sourceKey);
@@ -6107,7 +6357,8 @@ void registerAudioTools(ToolRegistry& registry) {
         "never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never "
         "inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the "
         "project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and "
-        "the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it.",
+        "the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it."
+        AVGEN_SOUND_IMPORT_TOOL_RULE,
         schema::object({{"file", schema::string("Path to the stem's audio file (wav, aiff, flac, mp3)")},
                         {"key", schema::string("The signal identity, stem.<key>.*: [a-z0-9_]+, unique, e.g. drums")},
                         {"role", schema::string("What the stem is (default other)", stemRoleNames())},
@@ -6467,6 +6718,18 @@ void registerModulationTools(ToolRegistry& registry) {
             } else if (k == "delayMs") {
                 props[k] = schema::number("Read the signal as it was this long ago, milliseconds (the first stage)",
                                           0.0, params::ProcessorChain::kMaxDelayMs);
+            } else if (k == "envelopeRefractoryMs") {
+                props[k] = schema::number("The wait, milliseconds: once a hit has started the envelope, further hits are "
+                                          "ignored for this long, so that it plays out whole. Needs an envelope. Use a gate or "
+                                          "binary threshold before it and attackMs 0: with a slow attack it starts on the "
+                                          "first, faint moment of the hit and stays that faint. springHz softens the rise after it");
+            } else if (k == "envelopeRearm") {
+                props[k] = schema::number("The level the signal must fall to before the envelope can start again: for a level "
+                                          "that stays up, so that only a new rise starts it. Needs an envelope");
+            } else if (k == "envelopeFallPerSecond") {
+                props[k] = schema::number("How fast the envelope falls: 1 takes a second from full to dark");
+            } else if (k == "springHz") {
+                props[k] = schema::number("After the envelope: eases every change in and out. 1 is slow, 3 is quick; 0 is off");
             } else {
                 props[k] = schema::number(k);
             }
@@ -6996,7 +7259,10 @@ std::shared_ptr<DeferredResult> shortAnswer(ToolContext& ctx, std::shared_ptr<De
 void registerPerformanceTools(ToolRegistry& registry) {
     add(registry, "performance.get_stats", "Performance",
         "Frame cost and what it is spent on: frame time, GPU time where the device can measure it, "
-        "draw calls, triangles, visible and culled instances, light count and per-pass GPU time. "
+        "draw calls, triangles, visible and culled instances, light count and per-pass GPU time. In a show, "
+        "`pictures` says how evenly the pictures were on the display: `evenPercent`, and how many were held too long, too "
+        "short or missed, over the last 10 seconds and in total. A low evenPercent is visible judder even when fps is "
+        "on target. "
         "Read this before and after any change made under a frame-rate constraint. If no renderer "
         "is attached to this session the result says so rather than reporting zeros.",
         noArgs(), requiring(readOnly(), {"performance"}),
@@ -7017,6 +7283,15 @@ void registerPerformanceTools(ToolRegistry& registry) {
             } else {
                 j["gpuFrameMs"] = nullptr;
                 j["gpuTimingNote"] = "this device reports no timestamp queries";
+            }
+            if (snapshot.pictures.times() == app::PictureTimes::Measured) {
+                j["pictures"] = json{{"window", snapshot.pictures.window},
+                                     {"turnMs", snapshot.pictures.turnMs},
+                                     {"last10Seconds", app::pictureCountsJson(snapshot.pictures.recent)},
+                                     {"total", app::pictureCountsJson(snapshot.pictures.total)}};
+            } else {
+                j["pictures"] = nullptr;
+                j["picturesNote"] = std::string("not measured: ") + snapshot.pictures.whyNot();
             }
             j["drawCalls"] = snapshot.drawCalls;
             j["triangles"] = snapshot.triangles;
@@ -7308,6 +7583,7 @@ void registerEngineTools(ToolRegistry& registry) {
     registerModulationTools(registry);
     registerSignalSourceTools(registry);
     registerCreativeDirectionTools(registry); // ADR-3203
+    registerApprovalTools(registry); // ADR-3371
     registerPerformanceTools(registry);
 }
 

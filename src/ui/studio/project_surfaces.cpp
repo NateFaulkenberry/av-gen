@@ -827,6 +827,31 @@ void drawDirection(ProjectController& c, StudioStore& store, SurfaceState& ui, c
     }
 }
 
+// ADR-3371: what the person said is right. Remove stays in reach however long the words are: they wrap beside it.
+void drawApproved(ProjectController& c, StudioStore& store, const AppState& state, const std::vector<ApprovedRow>& rows) {
+    const bool editable =
+        !state.readOnly && !c.busy() && store.availability.gate(session::tool::project_withdraw_approval).enabled();
+    const float buttonW = ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    for (const ApprovedRow& row : rows) {
+        const float left = ImGui::GetCursorPosX();
+        const float textW = std::max(120.0f, ImGui::GetContentRegionAvail().x - buttonW - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(left + textW);
+        ImGui::TextUnformatted(row.thing.data(), row.thing.data() + row.thing.size());
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
+        ImGui::TextUnformatted(row.words.data(), row.words.data() + row.words.size());
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        ImGui::SameLine(left + textW + ImGui::GetStyle().ItemSpacing.x);
+        ImGui::BeginDisabled(!editable);
+        if (ImGui::Button(("Remove##approved-" + row.id).c_str())) {
+            (void)c.withdrawApproval(row.id);
+        }
+        ImGui::EndDisabled();
+    }
+}
+
 // Typing that was never committed because its box stopped being drawn (another workspace, the window closing): committed
 // here, once the box is a frame or two stale.
 void flushDirection(ProjectController& c, SurfaceState& ui, const AppState& state) {
@@ -872,6 +897,10 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
     }
     heading("Creative direction");
     drawDirection(c, store, ui, state, m.direction);
+    if (!m.approved.empty()) {
+        heading("Approved");
+        drawApproved(c, store, state, m.approved);
+    }
     if (!m.elsewhere.empty()) {
         heading("Outside this project");
         muted("The project uses these files where they are.");

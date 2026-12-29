@@ -354,3 +354,54 @@ TEST_CASE("Clip pacing: the frame ring gives the newest frame the clock has reac
     REQUIRE(again == a);
     CHECK(ring.slot(again).pixels.data() == p);
 }
+
+// ---- the sound (ADR-3379) ----
+
+namespace {
+
+struct Followed {
+    double worst = 0.0; // the largest part between sound and picture after the first two seconds
+    int shifts = 0;
+    bool wholePeriods = true;
+};
+
+// 100 s of pumps at 60 Hz with a sound that runs at `rate` of the clock and is read in `buffer`-second steps.
+Followed follow(double rate, double buffer) {
+    clip::SoundFollow f;
+    const double dt = 1.0 / 60.0;
+    double correction = 0.0;
+    Followed out;
+    for (int i = 1; i <= 6000; ++i) {
+        const double t = i * dt;
+        const double sound = t * rate;
+        const double seen = std::floor(sound / buffer) * buffer + buffer * 0.5; // a device's position moves in steps
+        const double shift = f.update(seen - (t + correction), dt, dt);
+        if (shift != 0.0) {
+            ++out.shifts;
+            out.wholePeriods = out.wholePeriods && std::abs(shift / dt - std::round(shift / dt)) < 1e-9;
+            correction += shift;
+        }
+        if (t > 2.0) {
+            out.worst = std::max(out.worst, std::abs(sound - (t + correction)));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Clip pacing: the picture follows a sound that runs fast or slow, by whole pumps", "[clip-pacing][clip-sound]") {
+    for (const double rate : {1.002, 0.998, 1.0005, 0.9995}) {
+        for (const double buffer : {0.0107, 0.0427}) {
+            INFO("sound at " << rate << " of the clock, in " << buffer * 1000.0 << " ms steps");
+            const Followed r = follow(rate, buffer);
+            CHECK(r.worst < 0.045);
+            CHECK(r.wholePeriods);
+            // 100 s of drift, a pump at a time, and no more than that.
+            CHECK(r.shifts >= static_cast<int>(std::abs(rate - 1.0) * 100.0 * 60.0) - 3);
+            CHECK(r.shifts <= static_cast<int>(std::abs(rate - 1.0) * 100.0 * 60.0) + 3);
+        }
+    }
+    const Followed level = follow(1.0, 0.0107); // the same rate: nothing to correct
+    CHECK(level.shifts == 0);
+}

@@ -364,7 +364,9 @@ params::liveness::SignalFacts SceneLivenessFacts::signal(std::string_view name) 
         facts.silentBecause = fmt::format("the project has no audio and no tempo, so '{}' never moves", name);
     }
     const bool notes = startsWith("notes.");
-    if (in_.judgeLiveSignals && (notes || startsWith("response.") || startsWith("sonic.") || startsWith("timbre.")) &&
+    const bool contactHit = (!in_.contactHits[0].empty() && (name == "response.low" || name == "response.lowEnv")) ||
+                            (!in_.contactHits[1].empty() && (name == "response.onset" || name == "response.onsetEnv"));
+    if (in_.judgeLiveSignals && !contactHit && (notes || startsWith("response.") || startsWith("sonic.") || startsWith("timbre.")) &&
         !in_.liveInputRunning && !(notes ? in_.hasSongNotes : in_.hasSongCharacter)) {
         const std::string_view source = notes ? "MIDI notes" : "the live audio input";
         if (!in_.projectLive) {

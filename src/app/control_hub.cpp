@@ -1,6 +1,8 @@
 #include "app/control_hub.hpp"
+#include "app/take_run.hpp"
 
 #include "app/engine.hpp"
+#include "app/take_recorder.hpp"
 #include "control/midi_rig.hpp"
 #include "core/log.hpp"
 
@@ -124,6 +126,19 @@ public:
 
 namespace {
 void EngineTargets::action(control::MidiAction a) {
+    if (a == control::MidiAction::TapTempo || a == control::MidiAction::BeatOne) {
+        if (engine_.takeRun() != nullptr) {
+            return; // a take carries its own tempo and beat
+        }
+        if (a == control::MidiAction::BeatOne) {
+            engine_.beatOneNow(); // writes nothing, so it is not held back (ADR-3342)
+        } else if (engine_.playingApart()) {
+            engine_.noteHeldBack(); // a tap writes the project's tempo
+        } else {
+            engine_.tapTempo();
+        }
+        return;
+    }
     if (engine_.playingApart()) {
         engine_.noteHeldBack(); // ADR-3342: transport and scene steps change what the agent is working on
         return;
@@ -158,6 +173,31 @@ bool ControlHub::deviceEnabled(std::uint16_t slot) const {
     return slot >= deviceDisabled_.size() || !deviceDisabled_[slot];
 }
 
+void ControlHub::setClockDevice(std::string id) {
+    if (id == clockDevice_) {
+        return;
+    }
+    clockDevice_ = std::move(id);
+    clockSlot_.reset();
+    clock_.reset(); // another device's ticks are another song
+}
+
+bool ControlHub::followsClock(const control::MidiMessage& message, bool replayed) {
+    const std::string& wanted = replayed ? replayClockDevice_ : clockDevice_;
+    if (!wanted.empty()) {
+        return message.device < devices_.size() && devices_[message.device].id == wanted;
+    }
+    constexpr auto kHoldNs = static_cast<std::uint64_t>(control::MidiClockTracker::kPresenceSeconds * 1e9);
+    if (clockSlot_ && *clockSlot_ != message.device && frameNs_ - clockSeenNs_ <= kHoldNs) {
+        return false;
+    }
+    if (message.kind == control::MidiKind::Clock) {
+        clockSlot_ = message.device;
+        clockSeenNs_ = frameNs_;
+    }
+    return true;
+}
+
 void ControlHub::injectMidiRemoval(const std::string& source) {
     midi_.injectRemoval(source);
 }
@@ -176,6 +216,22 @@ void ControlHub::syncDevices() {
                              disabledDevices_.end();
     }
     mapper_.setDevices(devices_);
+}
+
+void ControlHub::releaseGates(Engine& engine) {
+    EngineTargets targets(engine, activeMap(), *this);
+    mapper_.releaseAll(targets);
+}
+
+void ControlHub::latchToggles(Engine& engine, const std::vector<std::string>& ids) {
+    EngineTargets targets(engine, activeMap(), *this);
+    setSceneKey(engine.midiSceneKey()); // or the first frame rebuilds afresh and drops them
+    if (rebuildPending_) {
+        rebuildMappings(targets);
+    }
+    for (const std::string& id : ids) {
+        mapper_.latchToggle(id);
+    }
 }
 
 void ControlHub::noteRigChange() {
@@ -204,6 +260,9 @@ void ControlHub::queueAction(control::MidiAction a) {
     case control::MidiAction::TransportReturnToStart: pendingReturnToStart_ = true; break;
     case control::MidiAction::LiveNextScene: ++liveSceneSteps_; break;
     case control::MidiAction::LivePreviousScene: --liveSceneSteps_; break;
+    case control::MidiAction::TapTempo:
+    case control::MidiAction::BeatOne: break; // done as they arrive: their time is the point
+    case control::MidiAction::RecordToggle: ++recordToggles_; break;
     }
 }
 
@@ -217,16 +276,47 @@ void ControlHub::performActions(Engine& engine) {
     for (; pendingPlayToggles_ > 0; --pendingPlayToggles_) {
         engine.togglePlay();
     }
+    for (const control::MidiMessage& m : pendingTransport_) {
+        using K = control::MidiKind;
+        if (m.kind == K::Stop) {
+            engine.pause(); // where it is: Continue goes on from there
+            continue;
+        }
+        if (m.kind == K::SongPosition) {
+            // Four sixteenths to a beat, at the sender's tempo (its song position is in its own beats).
+            const double bpm = clock_.hasTempo() ? clock_.bpm() : engine.resolvedTempo().second;
+            if (bpm > 0.0) {
+                engine.seekSeconds(static_cast<double>(m.value14) / 4.0 * 60.0 / bpm);
+            }
+            continue;
+        }
+        if (m.kind == K::Start) {
+            engine.seekSeconds(engine.transport().playStartSeconds());
+        }
+        if (auto r = engine.play(); !r) {
+            log::warn("play: {}", r.error().message);
+        }
+    }
+    pendingTransport_.clear();
 }
 
 void ControlHub::rebuildMappings(control::MidiTargets& targets) {
     noteRigChange(); // an edit may have changed the rig, which the app then saves (on rebuild only, never per frame)
-    mapper_.rebuild(map_, sceneKey_, targets, !freshRebuild_);
+    mapper_.rebuild(activeMap(), sceneKey_, targets, !freshRebuild_);
     mapper_.setDevices(devices_);
     rebuildPending_ = false;
     freshRebuild_ = false;
 }
 ControlHub::~ControlHub() { closeAll(); }
+
+void ControlHub::setPlayingMap(std::optional<control::ControlMap> map) {
+    if (map) {
+        map->midiRig = map_.midiRig;
+    }
+    playing_ = std::move(map);
+    freshRebuild_ = true;
+    rebuildPending_ = true;
+}
 
 void ControlHub::setMap(control::ControlMap map) {
     map.midiRig = std::move(map_.midiRig); // ADR-1705: the rig is the performer's, not the project's
@@ -251,6 +341,16 @@ void ControlHub::setLiveOsc(bool enabled) {
     }
     liveOsc_ = enabled;
     applyIo();
+}
+
+void ControlHub::setSystemMidi(bool enabled) {
+    if (enabled == systemMidi_) {
+        return;
+    }
+    systemMidi_ = enabled;
+    if (ioApplied_) {
+        applyIo();
+    }
 }
 
 void ControlHub::setLiveMidi(bool enabled) {
@@ -326,12 +426,12 @@ void ControlHub::applyIo() {
     }
     feedbackCache_.clear(); // re-prime: nothing is pushed until a value changes from here on
     // MIDI -- ADR-2133: likewise only on a hub that was asked to.
-    if (!liveMidi_) {
+    if (!liveMidi_ || !systemMidi_) {
         midi_.close();
         midiError_.clear();
     } else if (map_.midiEnabled && control::hasMidiBackend()) {
         midi_.close();
-        if (auto r = midi_.open(map_.midiFilter); !r) {
+        if (auto r = midiOpener_(midi_, map_.midiFilter); !r) {
             midiError_ = r.error().message;
             log::warn("midi: {}", midiError_);
         } else {
@@ -365,7 +465,7 @@ void ControlHub::injectOsc(control::OscMessage message) {
 std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
     frameNs_ = frameNanoseconds(time);
     std::size_t count = 0;
-    EngineTargets targets(engine, map_, *this);
+    EngineTargets targets(engine, activeMap(), *this);
     syncDevices();
     if (rebuildPending_) {
         rebuildMappings(targets);
@@ -374,13 +474,46 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
     midiScratch_.clear();
     midi_.drain(midiScratch_);
     syncDevices(); // a device that connected while those were queued (its slot is in them)
-    const double now = clockSeconds();
+    const TakeRun* take = engine.takeRun();
+    double now = clockSeconds();
+    if (take != nullptr) {
+        // ADR-3337: what is played now is thrown away; the frame's messages are the take's, on the take's clock.
+        midiScratch_ = take->midi;
+        now = static_cast<double>(take->nanos) * 1e-9;
+    }
     for (const auto& m : midiScratch_) {
+        if (take == nullptr) {
+            if (m.kind == control::MidiKind::ControlChange && m.data1 == 64) {
+                if (m.data2 >= 64) {
+                    pedals_.insert({m.device, m.channel});
+                } else {
+                    pedals_.erase({m.device, m.channel});
+                }
+            } else if (m.kind == control::MidiKind::DeviceRemoved) {
+                std::erase_if(pedals_, [&](const auto& p) {
+                    return m.device == control::kAllMidiDevices || p.first == m.device;
+                });
+            }
+            if (deviceEnabled(m.device)) {
+                noteHeld(m);
+            }
+            if (engine.takeRecorder() != nullptr && deviceEnabled(m.device)) {
+                engine.takeRecorder()->midi(m); // as drained, before any decoding (ADR-3335)
+            }
+        }
         applyMidiWith(engine, m, targets, now);
         ++count;
     }
     mapper_.advance(time.deltaTime, targets); // smoothing, this frame
-    performActions(engine);                    // ADR-1705
+    if (take != nullptr) {
+        // A recorded button starts no show and switches no scene.
+        pendingPlayToggles_ = 0;
+        pendingReturnToStart_ = false;
+        liveSceneSteps_ = 0;
+        recordToggles_ = 0;
+        programChange_.reset();
+    }
+    performActions(engine); // ADR-1705
     clock_.advance(frameNs_);
     oscScratch_.clear();
     osc_.drain(oscScratch_);
@@ -388,13 +521,73 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
         oscScratch_.push_back(std::move(m));
     }
     injectedOsc_.clear();
+    if (take != nullptr) {
+        oscScratch_ = take->osc;
+    }
     for (const auto& m : oscScratch_) {
+        if (take == nullptr && engine.takeRecorder() != nullptr) {
+            engine.takeRecorder()->osc(m);
+        }
         applyOsc(engine, m);
         ++count;
     }
-    pushFeedback(engine);
+    if (take == nullptr) {
+        pushFeedback(engine);
+    }
     oscWritten_.clear();
+    if (engine.takeRecorder() != nullptr) {
+        engine.takeRecorder()->frame();
+    }
     return count;
+}
+
+void ControlHub::noteHeld(const control::MidiMessage& m) {
+    using Kind = control::MidiKind;
+    const auto key = [&](Kind kind, std::uint8_t number) {
+        return (std::uint64_t{m.device} << 24) | (std::uint64_t{static_cast<std::uint8_t>(kind)} << 16) |
+               (std::uint64_t{m.channel} << 8) | number;
+    };
+    const auto keep = [&](std::uint64_t at, bool away) {
+        if (away) {
+            held_.insert_or_assign(at, m);
+        } else {
+            held_.erase(at);
+        }
+    };
+    switch (m.kind) {
+    case Kind::NoteOn:
+    case Kind::NoteOff: {
+        const std::uint64_t at = key(Kind::NoteOn, m.data1);
+        sustained_.erase(at);
+        if (const auto down = held_.find(at);
+            m.kind == Kind::NoteOff && down != held_.end() && pedals_.contains({m.device, m.channel})) {
+            sustained_.insert_or_assign(at, std::make_pair(down->second, m));
+        }
+        keep(at, m.kind == Kind::NoteOn);
+        break;
+    }
+    case Kind::PitchBend: keep(key(Kind::PitchBend, 0), m.value14 != 8192); break;
+    case Kind::ChannelPressure: keep(key(Kind::ChannelPressure, 0), m.data2 != 0); break;
+    case Kind::ControlChange:
+        if (m.data1 == 1) { // the mod wheel
+            keep(key(Kind::ControlChange, 1), m.data2 != 0);
+        }
+        if (m.data1 == 64 && m.data2 < 64) { // the pedal comes up
+            std::erase_if(sustained_, [&](const auto& s) {
+                return s.second.first.device == m.device && s.second.first.channel == m.channel;
+            });
+        }
+        break;
+    case Kind::DeviceRemoved:
+        std::erase_if(held_, [&](const auto& h) {
+            return m.device == control::kAllMidiDevices || h.second.device == m.device;
+        });
+        std::erase_if(sustained_, [&](const auto& s) {
+            return m.device == control::kAllMidiDevices || s.second.first.device == m.device;
+        });
+        break;
+    default: break;
+    }
 }
 
 void ControlHub::applyTarget(Engine& engine, const control::BindingTarget& target, const control::Match& match) {
@@ -413,7 +606,7 @@ void ControlHub::applyTarget(Engine& engine, const control::BindingTarget& targe
 }
 
 void ControlHub::applyMidi(Engine& engine, const control::MidiMessage& message) {
-    EngineTargets targets(engine, map_, *this);
+    EngineTargets targets(engine, activeMap(), *this);
     syncDevices();
     if (rebuildPending_) {
         rebuildMappings(targets);
@@ -427,20 +620,36 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
     using K = control::MidiKind;
     const bool known = message.device < activity_.size();
     if (message.kind == K::Clock || message.kind == K::Start || message.kind == K::Continue ||
-        message.kind == K::Stop) {
+        message.kind == K::Stop || message.kind == K::SongPosition) {
         // Tempo sync: not learnable, not mapped, never unmatched (and its own counter, not the monitor's rows).
-        clock_.feed(message, frameNs_);
+        const bool replay = engine.takeRun() != nullptr;
+        if ((replay || deviceEnabled(message.device)) && followsClock(message, replay)) {
+            clock_.feed(message, frameNs_);
+            // ADR-3359: the option of a project that plays a song file. Never on live input, never from a take.
+            if (message.kind != K::Clock && !replay && activeMap().midiTransport && !engine.liveTempo()) {
+                if (engine.playingApart()) {
+                    engine.noteHeldBack(); // ADR-3342
+                } else {
+                    pendingTransport_.push_back(message);
+                }
+            }
+        }
         ++clockMessages_;
         if (known) {
             ++activity_[message.device].clock;
             activity_[message.device].lastSeconds = now;
         }
         if (monitor_.showClock()) {
-            monitor_.push(message, now, 0, false);
+            if (engine.takeRun() == nullptr) {
+                monitor_.push(message, now, 0, false);
+            }
         }
         return;
     }
     if (message.kind == K::DeviceRemoved) {
+        if (clockSlot_ && (message.device == control::kAllMidiDevices || message.device == *clockSlot_)) {
+            clockSlot_.reset();
+        }
         // ADR-1701: its note-offs will never come. Its held gates are released and its NRPN state forgotten.
         if (message.device == control::kAllMidiDevices) {
             nrpn_.reset();
@@ -448,7 +657,9 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
             nrpn_.resetDevice(message.device);
         }
         mapper_.apply(message, targets, now);
-        monitor_.push(message, now, 0, false);
+        if (engine.takeRun() == nullptr) {
+            monitor_.push(message, now, 0, false);
+        }
         return;
     }
     if (known) {
@@ -464,17 +675,24 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
     }
     control::MidiMessage raw = message;
     const std::optional<control::MidiMessage> decoded = nrpn_.feed(raw); // marks raw as an NRPN part when it is one
-    if (!deviceEnabled(message.device)) {
+    if (engine.takeRun() == nullptr && !deviceEnabled(message.device)) {
         // Switched off on this machine: seen (so the person can tell it is sending), never applied.
-        monitor_.push(raw, now, 0, true);
+        if (engine.takeRun() == nullptr) {
+            monitor_.push(raw, now, 0, true);
+        }
         if (decoded) {
-            monitor_.push(*decoded, now, 0, true);
+            if (engine.takeRun() == nullptr) {
+                monitor_.push(*decoded, now, 0, true);
+            }
         }
         ++ignored_;
         return;
     }
     lastMidi_ = raw;
-    learn_.feed(raw);
+    const bool replayed = engine.takeRun() != nullptr; // not Learn's, not the monitor's, not this machine's filters
+    if (!replayed) {
+        learn_.feed(raw);
+    }
     // ADR-1025: live Sonic input takes the notes (and the sustain pedal) into its note model. Mappings still see every
     // message, so a project can also map a key or a CC as it always could.
     bool matched = engine.liveSonic() && engine.liveSonicMidi(raw);
@@ -487,12 +705,18 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
         matched = true;
     }
     const int moved = mapper_.apply(raw, targets, now);
-    monitor_.push(raw, now, static_cast<std::uint16_t>(moved), false);
+    if (engine.takeRun() == nullptr) {
+        monitor_.push(raw, now, static_cast<std::uint16_t>(moved), false);
+    }
     matched = matched || moved > 0;
     if (decoded) {
-        learn_.feed(*decoded);
+        if (!replayed) {
+            learn_.feed(*decoded);
+        }
         const int movedDecoded = mapper_.apply(*decoded, targets, now);
-        monitor_.push(*decoded, now, static_cast<std::uint16_t>(movedDecoded), false);
+        if (engine.takeRun() == nullptr) {
+            monitor_.push(*decoded, now, static_cast<std::uint16_t>(movedDecoded), false);
+        }
         matched = matched || movedDecoded > 0;
     } else if ((raw.flags & control::kMidiNrpnPart) != 0 && !matched) {
         return; // a parameter select: half of a message, neither applied nor unmatched
@@ -503,7 +727,7 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
 void ControlHub::applyOsc(Engine& engine, const control::OscMessage& message) {
     lastOsc_ = message;
     bool matched = false;
-    for (const auto& binding : map_.osc) {
+    for (const auto& binding : activeMap().osc) {
         if (auto match = control::matchOsc(binding, message)) {
             applyTarget(engine, binding.target, *match);
             if (!binding.target.parameter.empty()) {
@@ -512,10 +736,17 @@ void ControlHub::applyOsc(Engine& engine, const control::OscMessage& message) {
             matched = true;
         }
     }
-    if (map_.directOsc) {
-        if (auto cmd = control::parseDirectOsc(message, map_.oscPrefix)) {
+    if (activeMap().directOsc) {
+        if (auto cmd = control::parseDirectOsc(message, activeMap().oscPrefix)) {
             using K = control::DirectCommand::Kind;
             matched = true;
+            const bool machine = cmd->kind == K::Play || cmd->kind == K::Pause || cmd->kind == K::Stop ||
+                                 cmd->kind == K::Toggle || cmd->kind == K::Seek || cmd->kind == K::Query ||
+                                 cmd->kind == K::QueryAll || cmd->kind == K::QueryPresets;
+            if (machine && engine.takeRun() != nullptr) {
+                ++applied_; // the take's transport lines move the transport, and a replay answers nobody
+                return;
+            }
             // ADR-3342: while an agent works, what changes the project or moves the transport waits.
             const bool waits = engine.playingApart() &&
                                (cmd->kind == K::PresetRecall || cmd->kind == K::PresetMorph || cmd->kind == K::StateGo ||

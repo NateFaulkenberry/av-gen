@@ -80,7 +80,14 @@ void rootEntries(std::vector<TypingEntry>& e) {
                   {"contacts", arrayOf(open({{"from", number()}, {"to", number()}, {"joint", string()},
                                              {"point", arrayOf(number(), "Where on the joint, in its own space.")},
                                              {"part", string("What contact answers call it; absent, from the joint's name.")},
-                                             {"with", described(json{{"type", "object"}}, "The other: actor (its id), joint and point.")}}),
+                                             {"with", described(json{{"type", "object"}}, "The other: actor (its id), joint and point; or node, a thing of the scene.")},
+                                             {"carry", described(json{{"type", "boolean"}},
+                                                                 "With a node: from the touch until `to` the thing goes with the joint, and stays where that leaves it.")},
+                                             {"release", described(json{{"x-avgen-untyped", true}},
+                                                                   "With carry: what the thing does once let go. fall: it leaves with the hand's speed, falls, bounces a little and "
+                                                                   "comes to rest. Or an object: to ([x, y, z] in the scene, where a throw first comes down; without it, it falls), height "
+                                                                   "(metres a throw rises over the hand), bounce (0 to 1, default 0.25), spin (turns a second, forwards). Only against what "
+                                                                   "stays where it is; in water it sinks.")}}),
                                        "Contacts the clip was made to make, in the clip's own seconds. performance.actor writes "
                                        "them, on one of the two actors.")}}),
             "One clip on a moving body's track.");
@@ -156,6 +163,16 @@ void rootEntries(std::vector<TypingEntry>& e) {
                       "Status \"yours\" is the person's own text; \"draft\" is an assistant's. Written only when some "
                       "field has text. Not patchable: assistants use project.set_creative_direction."));
     }
+    add(e, "/approved",
+        described(json{{"type", "array"},
+                       {"items", object({{"id", string("\"a1\", \"a2\", ...")},
+                                         {"thing", string("What is approved. At most 200 characters.")},
+                                         {"words", string("What the person said. At most 1000 characters.")},
+                                         {"picture", string("The picture they said it about, relative to the project.")},
+                                         {"at", string("UTC, ISO 8601.")}},
+                                        "drop")}},
+                  "ADR-3371: what the person has approved. It locks nothing. Written only when there is an entry; undo and "
+                  "rollback leave it. Not patchable: project.approve and project.withdraw_approval write it."));
     add(e, "/songAnalysis",
         described(object({{"song", string("Hash of the song's decoded audio (32 hex characters). The block is read only "
                                           "while the loaded song has this hash.")},

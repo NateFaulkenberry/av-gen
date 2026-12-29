@@ -398,9 +398,12 @@ std::string readableFoldersRoleText(const std::vector<fs::path>& folders) {
            "everything in these folders, subfolders included; you can never write there. AV Gen's own asset tools reach "
            "them too: asset.list_importable with `folder` lists the models, sound and environments in one, "
            "asset.inspect and asset.preview look at a file there, and asset.import (asset.import_audio and "
-           "audio.import_stem for sound) copies it into the open project with everything it references. To use something "
+           "audio.import_stem for sound, only sound the person asked for in this project) copies it into the open project "
+           "with everything it references. To use something "
            "from another project, import it and work with the id you get back; the other project is never opened, "
-           "changed or linked to. When you hand work to an agent that needs one of these folders, name the path in your "
+           "changed or linked to. A file pattern search never lists folders: before saying a folder the person named "
+           "is not there, list its parent (asset.list_importable with `folder`) or look for it with its `findFolder`, "
+           "which treats spaces, underscores, hyphens and case as the same. When you hand work to an agent that needs one of these folders, name the path in your "
            "brief. The art agent Reads the project folder only, but the asset tools above work for it as well." +
            list;
 }

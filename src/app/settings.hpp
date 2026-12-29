@@ -102,6 +102,10 @@ struct AppSettings {
     bool renderFramePreview = false;
     // ADR-2751: Inspect's clean view (no helpers drawn, no selecting in the picture); how a person looks, so theirs.
     bool viewportCleanView = false;
+    // ADR-2360: how Create's review viewer shows results ("single", "wipe", "side", "flip"): the person's choice.
+    std::string reviewViewMode = "single";
+    // ADR-3379: the speaker button in the review viewer's clip bar.
+    bool clipSound = true;
     // ADR-3010: the timeline's track height ("compact", "normal" or "expanded") for a project that has not chosen its
     // own. How this person likes to work, so it follows them; a project's own choice outranks it.
     std::string timelineDensity = "normal";
@@ -138,6 +142,7 @@ struct AppSettings {
         std::string audioInput;     // capture device id (Core Audio UID), or a name substring; "" = none chosen yet
         std::string midiInput = "*"; // MIDI source filter: "*" every source, else a name substring
         std::vector<std::string> midiDisabled; // ADR-1704: MIDI devices switched off on this machine, by stable id
+        std::string midiClockDevice; // ADR-3359: whose clock is followed, by stable id; "" = the first that sends one
         float smoothing = 1.0f;     // multiplier on the Sonic Character's time constants (0.25..4)
         // ADR-1521: the analysis sources on each device's channels, by device id: this rig's patching (a mixer's drum
         // bus on input 1) belongs to the machine, not the project. Channels are 0-based here, 1-based in the file.

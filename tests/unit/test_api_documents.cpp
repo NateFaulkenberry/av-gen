@@ -975,3 +975,32 @@ TEST_CASE("document.read shortens a long value and says how to go deeper", "[api
     CHECK(r.result.dump().size() < 12000);
     CHECK(rig.ok("document.read", json{{"pointers", {"/lights/79/name"}}}).result.at("values")[0].at("value") == "rim79");
 }
+
+TEST_CASE("A patch that leaves no trace in the scene says so, and notes stay allowed", "[api][documents][noeffect]") {
+    Rig rig("noeffect");
+    rig.ok("project.create", json{{"path", "poc"}, {"scene", "empty"}});
+    const auto patched = [&](const std::string& path, const json& value) {
+        return rig.ok("document.patch", json{{"document", "scene"}, {"patch", json::array({json{{"op", "add"}, {"path", path}, {"value", value}}})}})
+            .result;
+    };
+    // A real change is not remarked on.
+    const json on = patched("/environment/depthPrepass", true);
+    CHECK_FALSE(on.at("changed").empty());
+    CHECK(on.at("findings").empty());
+    patched("/environment/depthPrepass", false);
+    // The default, which the scene does not hold: applied, and nothing is different.
+    const json same = patched("/environment/depthPrepass", false);
+    INFO(same.dump(2));
+    CHECK(same.at("changed").empty());
+    REQUIRE(same.at("findings").size() == 1);
+    CHECK(same.at("findings")[0].at("code") == "scene.noEffect");
+    CHECK(same.at("findings")[0].at("pointer") == "/environment/depthPrepass");
+    CHECK(same.at("findings")[0].at("message").get<std::string>().find("nothing changed") != std::string::npos);
+    // A key inside a block the schema does not describe, which the loader drops.
+    const json unread = patched("/environment/dayNight", json{{"noSuchKey", 1}});
+    INFO(unread.dump(2));
+    REQUIRE(unread.at("findings").size() == 1);
+    CHECK(unread.at("findings")[0].at("message").get<std::string>().find("does not read") != std::string::npos);
+    const json note = patched("/environment/_why", "a note");
+    CHECK(note.at("findings").empty());
+}

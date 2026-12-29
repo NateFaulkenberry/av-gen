@@ -370,6 +370,29 @@ TEST_CASE("a hand on a thing: how near, how deep, and whether it lies still", "[
     CHECK(std::abs(on(palm, turned).moments.front().inside - 0.02f) < 0.001f);
     const ai::Palm moving{slides, &*notesSlides, "hand.r", {"hand.r"}, {}, {}, 0.0f, 1.0f};
     CHECK(on(moving, wall(0.0f)).moments.back().moved > 0.05f);
+    // A thing that gives way: a hand that stays is left by it, and one that goes along lies still on it.
+    ai::StageBox caught = wall(0.0f);
+    caught.gives = {0.0f, 0.0f, 0.2f};
+    caught.givesFrom = 0.1;
+    caught.givesTo = 0.5;
+    const auto left = on(palm, caught);
+    CHECK(left.moments.front().apart < 0.001f);
+    CHECK(std::abs(left.moments.back().apart - 0.2f) < 0.001f);
+    CHECK(std::abs(left.moments.back().moved - 0.2f) < 0.001f);
+    const PoseAt goes = [&](double u) {
+        Stander s;
+        s.hips += caught.gone(u);
+        return stand(s);
+    };
+    const auto along = writeRigGlb("rest_goes", biped::joints(), {clipOf("act", goes, 31)});
+    const auto notesGoes = ai::readMadeTake(notesOf("act", goes, 31));
+    REQUIRE(notesGoes);
+    for (const auto& m : on(ai::Palm{along, &*notesGoes, "hand.r", {"hand.r"}, {}, {}, 0.0f, 1.0f}, caught).moments) {
+        CHECK(m.apart < 0.002f);
+        CHECK(m.inside < 0.002f);
+        CHECK(m.moved < 0.002f);
+    }
+    std::filesystem::remove(along);
     // The body in it, though the hand is not looked at.
     const auto clear = ai::measureThrough(palm, ai::StageBox{.at = {0.0f, 3.0f}, .size = {1.0f, 3.0f, 0.1f}});
     const auto in = ai::measureThrough(palm, ai::StageBox{.at = {0.0f, 0.0f}, .size = {4.0f, 3.0f, 0.1f}});

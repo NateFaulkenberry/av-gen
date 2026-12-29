@@ -11,6 +11,7 @@
 //   - a role's ticket attaches again for the next delegation; a hostile agent naming another call's id gets no delegation;
 //   - a usage limit inside a subagent is a pause, and the concurrency cap refuses an agent over it.
 
+#include "ai/read_guard.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/studio_plugin.hpp"
 #include "support/destructive_probe.hpp"
@@ -21,6 +22,9 @@
 #include "app/job_system.hpp"
 #include "integration/fake_claude_rig.hpp"
 
+#include <sys/wait.h>
+#include <fstream>
+#include <cstdlib>
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
@@ -155,7 +159,7 @@ TEST_CASE("Delegation is on by default: the child gets --agents, the subagent va
     REQUIRE(allowed != argv.end());
     CHECK((*(allowed + 1)).find("mcp__avgen-art__*") != std::string::npos);
     const json rec = r.rig.records("agents").at(0);
-    CHECK(rec.at("names") == json::array({"art", "engine"}));
+    CHECK(rec.at("names") == json::array({"art", "engine", "reviewer"}));
     CHECK(rec.at("spawnDepth") == "1");
     CHECK(rec.at("maxConcurrent") == "2");
     CHECK(rec.at("backgroundDisabled") == "");
@@ -175,9 +179,127 @@ TEST_CASE("Delegation is on by default: the child gets --agents, the subagent va
     }
 }
 
+TEST_CASE("No role's Read, Glob or Grep reaches a take's audio: the hooks Studio launches Claude Code with refuse it",
+          "[integration][ai][claude][take][adr3336][security]") {
+    Rig r("take-guard");
+    r.rig.script({fake::Turn{"Nothing to do."}});
+    auto task = r.plane.submit("hello");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    const auto argv = r.rig.records("start").at(0).at("argv").get<std::vector<std::string>>();
+    const auto valueOf = [&](const char* flag) {
+        const auto it = std::find(argv.begin(), argv.end(), flag);
+        REQUIRE(it != argv.end());
+        return *(it + 1);
+    };
+    std::ifstream settingsFile(valueOf("--settings"));
+    const json settings = json::parse(settingsFile, nullptr, false);
+    REQUIRE(settings.is_object());
+    const json definitions = r.rig.records("agents").at(0).at("definitions");
+
+    const fs::path project = r.dir / "take-project";
+    fs::create_directories(project / "takes" / "night");
+    fs::create_directories(project / "notes");
+    std::ofstream(project / "takes" / "night" / "audio.wav") << "a voice";
+    std::ofstream(project / "takes" / "night" / "take.json") << "{}";
+    std::ofstream(project / "notes" / "a.md") << "a note";
+    fs::create_symlink(project / "takes" / "night" / "audio.wav", project / "notes" / "song.txt");
+    fs::create_directory_symlink(project / "takes" / "night", project / "notes-link");
+
+    // The hooks Claude Code would run for a role's call: the session's, and the role's own.
+    const auto commandsFor = [&](const std::string& role, const std::string& tool) {
+        std::vector<std::string> out;
+        const auto add = [&](const json& hooks) {
+            for (const json& matcher : hooks.value("PreToolUse", json::array())) {
+                if (matcher.value("matcher", "").find(tool) != std::string::npos) {
+                    for (const json& h : matcher.at("hooks")) {
+                        out.push_back(h.at("command").get<std::string>());
+                    }
+                }
+            }
+        };
+        add(settings.value("hooks", json::object()));
+        if (role != "avgen") {
+            add(definitions.at(role).value("hooks", json::object()));
+        }
+        return out;
+    };
+    // True when the call is refused. The art agent's own guard holds it to the session's project, which this folder is
+    // not, so for that role only the session's hooks are asked about calls that must pass.
+    const auto exitOf = [&](const std::string& command, const json& in) {
+        const fs::path input = r.dir / "hook-in.json";
+        std::ofstream(input) << in.dump();
+        const std::string sh = "/bin/sh -c " + json(command).dump() + " < '" + input.string() + "' 2>/dev/null";
+        const int status = std::system(sh.c_str());
+        return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    };
+    const auto refused = [&](const std::string& role, const std::string& tool, const json& input) {
+        const json in{{"tool_name", tool}, {"tool_input", input}, {"cwd", project.string()}};
+        for (const std::string& command : commandsFor(role, tool)) {
+            const int code = exitOf(command, in);
+            CHECK((code == 0 || code == 2));
+            if (code == 2) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const std::string audio = (project / "takes" / "night" / "audio.wav").string();
+    for (const std::string role : {"avgen", "engine", "art"}) {
+        INFO(role);
+        CHECK(refused(role, "Read", {{"file_path", audio}}));
+        CHECK(refused(role, "Read", {{"file_path", "takes/night/audio.wav"}}));
+        CHECK(refused(role, "Read", {{"file_path", "notes/../takes/night/audio.wav"}}));
+        CHECK(refused(role, "Read", {{"file_path", (project / "TAKES" / "Night" / "Audio.WAV").string()}}));
+        CHECK(refused(role, "Read", {{"file_path", (project / "notes" / "song.txt").string()}}));
+        CHECK(refused(role, "Read", {{"file_path", (project / "notes-link" / "audio.wav").string()}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", audio}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", project.string()}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", (project / "takes").string()}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", r.dir.string()}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", (project / "notes").string()}})); // it holds links
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", project.string()}, {"glob", "*.wav"}}));
+        CHECK(refused(role, "Grep", {{"pattern", "voice"}, {"path", project.string()}, {"glob", "*"}}));
+        CHECK(refused(role, "Glob", {{"pattern", "*"}, {"path", audio}}));
+    }
+    for (const std::string role : {"avgen", "engine"}) {
+        INFO(role);
+        CHECK_FALSE(refused(role, "Read", {{"file_path", (project / "takes" / "night" / "take.json").string()}}));
+        CHECK_FALSE(refused(role, "Read", {{"file_path", "notes/a.md"}}));
+        CHECK_FALSE(refused(role, "Glob", {{"pattern", "**/*"}, {"path", project.string()}}));
+        CHECK_FALSE(refused(role, "Grep", {{"pattern", "x"}, {"path", project.string()}, {"glob", "*.json"}}));
+        CHECK_FALSE(refused(role, "Grep", {{"pattern", "x"}, {"path", (project / "takes" / "night" / "take.json").string()}}));
+    }
+    // Odd input, and a guard that cannot run, refuse.
+    REQUIRE_FALSE(commandsFor("avgen", "Read").empty());
+    CHECK(exitOf(commandsFor("avgen", "Read").front(), json("garbage")) == 2);
+    CHECK(exitOf(ai::takeGuardShellCommand(r.dir / "no-such-avgen"), json{{"tool_name", "Read"}}) == 2);
+}
+
+TEST_CASE("A reviewer looks and reports: its edit is refused and the project is as it was", "[integration][ai][claude][adr3371]") {
+    Rig r("reviewer");
+    const std::uint64_t revision = r.engine.revisions().project;
+    r.rig.script({delegate("I'll have it looked at.",
+                           json::array({delegation("toolu_R", "reviewer",
+                                                   json::array({call("toolu_r1", "scene.get_summary"),
+                                                                call("toolu_r2", "scene.create_node", json{{"name", "sneaked"}, {"kind", "group"}}),
+                                                                call("toolu_r3", "project.approve", json{{"thing", "x"}, {"words", "y"}})}))})),
+                  fake::Turn{"It found two things."}});
+    auto task = r.plane.submit("does it look right?");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    REQUIRE(task->outcome().delegations.size() == 1);
+    CHECK(task->outcome().delegations[0].at("state") == "completed");
+    CHECK(Rig::startsOf(task, "scene.get_summary") == std::vector<std::pair<std::string, std::string>>{{"reviewer", "toolu_R"}});
+    CHECK(Rig::startsOf(task, "scene.create_node").empty()); // never offered, so it never reached the engine
+    CHECK(Rig::startsOf(task, "project.approve").empty());
+    CHECK_FALSE(r.nodeExists("sneaked"));
+    CHECK(r.engine.approved().empty());
+    CHECK(r.engine.revisions().project == revision);
+}
+
 TEST_CASE("Delegation off launches the child as before", "[integration][ai][claude][adr2413]") {
     Rig r("off");
-    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2});
+    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2, {false, "", ""}});
     r.rig.script({fake::Turn{"Plain."}});
     auto task = r.plane.submit("hello");
     REQUIRE(r.runUntil(task, ai::TaskState::Completed));
@@ -337,10 +459,10 @@ TEST_CASE("One decision holds the whole task, reads go on, and Stop mid-art ends
     REQUIRE(decision);
     CHECK(decision->tool == "test.discard_work");
 
-    // session.info.assistant.agents: the orchestrator, then each role; the held task holds them all.
+    // session.info.assistant.agents: the orchestrator, then each role that is on; the held task holds them all.
     const json info = r.plane.assistantInfo();
     REQUIRE(info.at("agents").is_array());
-    CHECK(info.at("agents").size() == 3);
+    CHECK(info.at("agents").size() == 4);
     CHECK(info.at("agents")[0].at("role") == "avgen");
     json engine;
     json art;
@@ -397,7 +519,7 @@ TEST_CASE("A usage limit inside a subagent is a pause, not a failure", "[integra
 TEST_CASE("The concurrency cap refuses an agent over it, and the refused delegation is a failed one",
           "[integration][ai][claude][adr2413]") {
     Rig r("cap");
-    r.plane.setAgents(ai::AgentPlan{{}, {}, 1});
+    r.plane.setAgents(ai::AgentPlan{{}, {}, 1, {}});
     r.rig.script({
         delegate("Two at once.",
                  json::array({delegation("toolu_E", "engine",
@@ -543,7 +665,7 @@ TEST_CASE("Skills: with the plugin the engine and art agents preload them and no
 TEST_CASE("Skills: with agents off the launch has no plugin even when one was found", "[integration][ai][claude][adr2452]") {
     Rig r("skills_off");
     r.plane.setStudioPluginDir(ai::studioPluginDir(fs::path(AVGEN_SOURCE_DIR) / "build" / "avgen"));
-    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2});
+    r.plane.setAgents(ai::AgentPlan{{false, "", ""}, {false, "", ""}, 2, {false, "", ""}});
     r.rig.script({fake::Turn{"Plain."}});
     auto task = r.plane.submit("hello");
     REQUIRE(r.runUntil(task, ai::TaskState::Completed));

@@ -48,8 +48,10 @@ struct TimedFeed {
     ResponseFeed feed;
 };
 
-// Where each part of the response reads from: -1 the mix, otherwise an index into the fed sources.
+// Where each part of the response reads from: -1 the mix, otherwise an index into the fed sources. A hit class on `kElsewhere`
+// has no hits here: they come from outside the sound (ADR-3256).
 struct FeedRouting {
+    static constexpr int kElsewhere = -2;
     std::array<int, kHitClassCount> hit{-1, -1};
     int levels = -1;
     [[nodiscard]] bool any() const;

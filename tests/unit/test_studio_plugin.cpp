@@ -7,6 +7,7 @@
 #include "ai/studio_plugin.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
+#include "app/engine.hpp"
 #include "music/timeline.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -80,6 +81,17 @@ TEST_CASE("The Blender hand-off skill warns that a second UV map read in Cycles 
     CHECK(text.find("CORNER") != std::string::npos);
 }
 
+TEST_CASE("The skills never have an agent bring in a song to test with", "[ai][skills][music]") {
+    const auto text = [](const char* name) {
+        // Joined into one line, so that a wording check does not depend on where a sentence wraps.
+        return std::regex_replace(slurp(sourcePlugin() / "skills" / name / "SKILL.md"), std::regex("\\s+"), " ");
+    };
+    CHECK(text("audio-analysis").find("never import one to try the tools or a link on") != std::string::npos);
+    CHECK(text("audio-visual-direction").find("never import any to check with") != std::string::npos);
+    CHECK(text("scene-authoring").find("never import a song or sound to stand in for the input") != std::string::npos);
+    CHECK(text("scene-authoring").find("only when the person asked for that sound in this project") != std::string::npos);
+}
+
 TEST_CASE("The plugin's tracked files name no user, machine or ADR", "[ai][skills][adr2452][security]") {
     for (const auto& entry : fs::recursive_directory_iterator(sourcePlugin())) {
         if (!entry.is_regular_file()) {
@@ -125,7 +137,7 @@ TEST_CASE("The plugin folder is found from the app's location, and a folder that
 TEST_CASE("agents.json lists the skills for the engine and art agents only", "[ai][skills][adr2452]") {
     const std::map<std::string, std::string> tickets{{"engine", "a"}, {"art", "b"}};
     const auto withSkills = ai::agentRoles(ai::ArtApps{}, {}, true);
-    REQUIRE(withSkills.size() == 2);
+    REQUIRE(withSkills.size() == 3);
     const json file = json::parse(ai::agentsFileText(withSkills, "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
     const json base{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"};
     CHECK(file.at("art").at("skills") == base);
@@ -143,9 +155,10 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     // The art lane's text carries them too, and the application chooser once any application can run; the engine agent
     // never preloads the art skills.
     const auto blender = ai::agentRoles(ai::ArtApps::blenderOnly(true), {}, true);
-    CHECK(blender.back().skills ==
+    CHECK(blender[1].skills ==
           std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:art-apps",
-                                   "avgen-studio:rigged-models", "avgen-studio:character-performance", "avgen-studio:filmed-takes"});
+                                   "avgen-studio:rigged-models", "avgen-studio:tiling-materials",
+                                   "avgen-studio:character-performance", "avgen-studio:filmed-takes"});
     CHECK(blender.front().skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff",
                                                              "avgen-studio:shader-layers", "avgen-studio:audio-analysis",
                                                              "avgen-studio:audio-visual-direction"});
@@ -153,7 +166,7 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     ai::AgentPlan plan;
     plan.engine.enabled = false;
     const auto onlyArt = ai::agentRoles(ai::ArtApps{}, plan, true);
-    REQUIRE(onlyArt.size() == 1);
+    REQUIRE(onlyArt.size() == 2); // and the reviewer (ADR-3371), which preloads none
     CHECK(onlyArt[0].skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"});
 }
 
@@ -187,6 +200,23 @@ TEST_CASE("The launch carries --plugin-dir only with delegation, and with agents
 // A skill that names a tool or an argument that does not exist sends an agent into refusals. In this skill every tool is
 // written in backticks as `namespace.name`, with any arguments beside it in braces: names alone (`{stems, start}`) or an
 // example call with bare keys (`{resolution: "section"}`), which must also hold values the schema takes.
+TEST_CASE("Every setting of a touched thing that the skills name exists", "[ai][skills][contact]") {
+    app::Engine engine{app::EngineMode::Offline};
+    REQUIRE(engine.setCompositionJson(json::parse(R"({"format": "avgen-scene", "version": 1, "name": "one", "nodes": [{"name": "it", "kind": "procedural",
+        "procedural": {"source": {"kind": "box", "size": [1, 1, 1]}, "distribution": {"kind": "single"}}}]})")).has_value());
+    int named = 0;
+    const std::regex setting(R"(nodes/\{other\}/([A-Za-z/]+))");
+    for (const auto& entry : fs::directory_iterator(sourcePlugin() / "skills")) {
+        const std::string text = slurp(entry.path() / "SKILL.md");
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), setting); it != std::sregex_iterator(); ++it) {
+            INFO(entry.path().filename().string() << " names " << it->str());
+            CHECK(engine.params().find("nodes/it/" + (*it)[1].str()) != nullptr);
+            ++named;
+        }
+    }
+    CHECK(named >= 2); // the pattern still finds them
+}
+
 TEST_CASE("Every tool and argument the music skills name exists", "[ai][skills][music]") {
     const std::string skill = GENERATE("audio-analysis", "audio-visual-direction");
     CAPTURE(skill);

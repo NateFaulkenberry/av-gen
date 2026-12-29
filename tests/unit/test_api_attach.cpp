@@ -391,6 +391,14 @@ TEST_CASE("The attach endpoint refuses a relative parent and bad role names, and
     CHECK_FALSE(ep->registerChild(::getpid(), *api::processStartTime(::getpid())).has_value()); // once
 }
 
+TEST_CASE("A temporary folder too long for the attach socket falls back to /tmp", "[api][attach][adr2321]") {
+    CHECK(api::attachParentDir("/tmp") == "/tmp");
+    // sun_path holds 103 bytes; the run folder and socket add 22 to the parent.
+    const fs::path fits("/" + std::string(80, 'a'));
+    CHECK(api::attachParentDir(fits) == fits);
+    CHECK(api::attachParentDir(fs::path("/" + std::string(81, 'a'))) == "/tmp");
+}
+
 TEST_CASE("The attach endpoint stops by itself when the registered child exits", "[api][attach][adr2321]") {
     Rig rig;
     auto ep = rig.endpoint();
@@ -999,6 +1007,33 @@ TEST_CASE("Only the person's session may set performance mode", "[api][session][
             CHECK_FALSE((*s)->availability(api::kPerformanceModeSetter).permitted);
         }
         CHECK(api::maySetPerformanceMode(kind) == (kind == api::ClientKind::Studio));
+    }
+}
+
+TEST_CASE("while a take plays every client may read and none may change anything", "[api][session][live][take]") {
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadFile(helixScene()).has_value());
+    api::LocalHost host(engine);
+    bool watching = true;
+    host.setWatchingTake([&watching] { return watching; });
+    for (const api::ClientKind kind : {api::ClientKind::Studio, api::ClientKind::StudioAgent, api::ClientKind::Mcp}) {
+        api::SessionOptions o;
+        o.client = api::ClientInfo{kind, "k", "1"};
+        auto s = api::Session::create(std::move(o), host);
+        REQUIRE(s.has_value());
+        (*s)->pump();
+        INFO(api::clientKindName(kind));
+        watching = true;
+        const api::CallResult held = (*s)->call("scene.create_node", json{{"name", "held"}, {"kind", "group"}});
+        REQUIRE_FALSE(held.success);
+        CHECK(held.error->code == ai::ToolErrorCode::Busy);
+        CHECK(held.error->message.find("take is playing") != std::string::npos);
+        CHECK(engine.composition()->findNode("held") == nullptr);
+        CHECK((*s)->call("session.info").success);
+        CHECK_FALSE((*s)->availability("scene.create_node").available);
+        watching = false;
+        const std::string name = std::string("made-") + api::clientKindName(kind);
+        CHECK((*s)->call("scene.create_node", json{{"name", name}, {"kind", "group"}}).success);
     }
 }
 

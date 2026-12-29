@@ -1,4 +1,7 @@
 #include "rendering/scene_renderer.hpp"
+
+#include "core/mip_prep.hpp"
+#include "rendering/face_culling.hpp"
 #include "rendering/lit_features.hpp"
 #include "gpu/frame_input_hash.hpp"
 #include "gpu/work_slicer.hpp"
@@ -451,6 +454,19 @@ Result<void> SceneRenderer::initPart0() {
         desc.entryCount = entries.size();
         desc.entries = entries.data();
         materialLayout_ = device.CreateBindGroupLayout(&desc);
+        // ADR-3345: the same group with a surface shader's two uniforms after it, for its pipelines only.
+        std::array<wgpu::BindGroupLayoutEntry, 15> surface{};
+        std::copy(entries.begin(), entries.end(), surface.begin());
+        for (std::uint32_t i = 13; i < 15; ++i) {
+            surface[i].binding = i;
+            surface[i].visibility = wgpu::ShaderStage::Fragment;
+            surface[i].buffer.type = wgpu::BufferBindingType::Uniform;
+        }
+        surface[13].buffer.minBindingSize = sizeof(shaders::StdUniforms);
+        desc.label = "surface-material-layout";
+        desc.entryCount = surface.size();
+        desc.entries = surface.data();
+        surfaceMaterialLayout_ = device.CreateBindGroupLayout(&desc);
     }
     {
         std::array<wgpu::BindGroupLayoutEntry, 6> entries{};
@@ -509,6 +525,9 @@ Result<void> SceneRenderer::initPart0() {
         desc.bindGroupLayoutCount = layouts.size();
         desc.bindGroupLayouts = layouts.data();
         scenePipelineLayout_ = device.CreatePipelineLayout(&desc);
+        layouts[2] = surfaceMaterialLayout_; // ADR-3345
+        desc.label = "surface-pipeline-layout";
+        surfacePipelineLayout_ = device.CreatePipelineLayout(&desc);
     }
     { // ADR-1820: glossy SSR's pyramid and group 3 (its pipelines are built the first frame a scene asks)
         glossySsr_ = std::make_unique<GlossySsr>(context_, shaders_);
@@ -667,6 +686,14 @@ Result<void> SceneRenderer::initPart2() {
                 }
             }
             return true;
+        });
+    // ADR-3345: every lighting feature on, so a scene that starts using one never waits for a surface to be built again.
+    surfaceShaders_ = std::make_unique<SurfaceShaders>(
+        context_, shaders_, [this](const wgpu::ShaderModule& module, std::size_t variant, const SurfaceShaders::Start& start) {
+            static constexpr LitVariant kOrder[] = {LitVariant::OpaqueCull, LitVariant::OpaqueNoCull, LitVariant::Blend};
+            return createLitPipeline(module, kOrder[variant], nullptr, false, &start, kAllLitFeatures, false, false,
+                                     &surfacePipelineLayout_)
+                .has_value();
         });
     // ADR-099: water draws inside the scene pass with the scene's own frame, object and IBL
     // groups, and one of its own for the surface settings.
@@ -1345,18 +1372,40 @@ Result<void> SceneRenderer::createAuxTargets(std::uint32_t width, std::uint32_t 
 }
 
 void SceneRenderer::setInteractivePipelineDeferral(bool on) {
+    deferOnDemand_ = on;
     if (procedurals_) {
         procedurals_->setDeferredPipelines(on);
+    }
+    if (volumes_) {
+        volumes_->setDeferredPipelines(on); // ADR-3383
     }
 }
 
 std::size_t SceneRenderer::onDemandPipelinesPending() const {
-    return procedurals_ ? procedurals_->pendingPipelines() : 0;
+    std::size_t pending = (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0);
+    for (const auto& slot : entityRefractBuilding_) {
+        pending += slot && !slot->done ? 1 : 0;
+    }
+    return pending;
 }
 
 void SceneRenderer::retainOnDemandPipelines() {
     if (procedurals_) {
         procedurals_->retainOnDemandPipelines();
+    }
+    if (volumes_) {
+        volumes_->retainOnDemandPipelines();
+    }
+    for (const auto& slot : entityRefractBuilding_) {
+        if (slot && slot->done && !slot->failed) {
+            gpu::retainPipeline(context_.device(), slot->pipeline);
+        }
+    }
+    for (const wgpu::RenderPipeline* made :
+         {&entityRefractCull_, &entityRefractNoCull_, &entityRefractDepth_, &entityRefractDepthCull_}) {
+        if (*made) {
+            gpu::retainPipeline(context_.device(), *made);
+        }
     }
 }
 
@@ -1422,6 +1471,12 @@ Result<void> SceneRenderer::createPipelines() {
     auto dn = createDepthOnlyPipeline(*pbr, true); // ADR-1813
     if (!dn) return std::unexpected(dn.error());
     depthNormalPipeline_ = *dn;
+    auto dc = createDepthOnlyPipeline(*pbr, false, true); // ADR-3365
+    if (!dc) return std::unexpected(dc.error());
+    depthCullPipeline_ = *dc;
+    auto dnc = createDepthOnlyPipeline(*pbr, true, true);
+    if (!dnc) return std::unexpected(dnc.error());
+    depthNormalCullPipeline_ = *dnc;
     auto l = createLinearDepthPipeline(*linear);
     if (!l) return std::unexpected(l.error());
     linearDepthPipeline_ = *l;
@@ -1482,7 +1537,8 @@ static_assert(sizeof(scene::Vertex) == 32);
 Result<wgpu::RenderPipeline> SceneRenderer::createLitPipeline(const wgpu::ShaderModule& module, LitVariant variant,
                                                                wgpu::RenderPipeline* startInto, bool programTextures,
                                                                const CompiledMaterialVariants::Start* sink,
-                                                               std::uint32_t litFeatures, bool refract, bool ssr) {
+                                                               std::uint32_t litFeatures, bool refract, bool ssr,
+                                                               const wgpu::PipelineLayout* layout) {
     VertexLayoutStorage vertex;
     wgpu::BlendState blend{};
     blend.color.operation = wgpu::BlendOperation::Add;
@@ -1552,7 +1608,9 @@ Result<wgpu::RenderPipeline> SceneRenderer::createLitPipeline(const wgpu::Shader
                                : variant == LitVariant::OpaqueNoCull ? "pbr-opaque-twosided"
                                                                      : "pbr-blend");
     desc.label = ssr ? "pbr-glossy-ssr" : label;
-    desc.layout = ssr ? glossySsr_->pipelineLayout() : scenePipelineLayout_; // ADR-1820: group 3 + the pyramid
+    desc.layout = layout != nullptr ? *layout
+                  : ssr             ? glossySsr_->pipelineLayout() // ADR-1820: group 3 + the pyramid
+                                    : scenePipelineLayout_;
     desc.vertex.module = module;
     // `vs_main` plus the Effect Library's per-entity displacement (pbr.wgsl); the depth-only pipeline
     // below uses the same entry, so the prepass, the shadows and the colour see the same surface.
@@ -1602,15 +1660,57 @@ bool SceneRenderer::ensureEntitySsrPipelines(std::uint32_t litFeatures) {
 bool SceneRenderer::ensureEntityRefractPipelines(std::uint32_t litFeatures) {
     // ADR-1819: specialised to the scene's lit features (ADR-1815), as the opaque entities around the glass are: the
     // general shader on the glass's pixels cost +1.3 ms on the S3 lab. Rebuilt when the (sticky) mask grows.
-    if (entityRefractCull_ && entityRefractNoCull_ && entityRefractDepth_ && entityRefractFeatures_ == litFeatures) {
+    // Pipelines for a smaller feature mask still draw glass while the ones for a grown mask are built.
+    bool have = entityRefractCull_ && entityRefractNoCull_ && entityRefractDepth_ && entityRefractDepthCull_;
+    if (have && entityRefractFeatures_ == litFeatures) {
         return true;
     }
     if (entityRefractFailed_ || !pbrModule_) {
         return false;
     }
-    entityRefractFeatures_ = litFeatures;
-    auto a = createLitPipeline(pbrModule_, LitVariant::OpaqueCull, nullptr, false, nullptr, litFeatures, true);
-    auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, false, nullptr, litFeatures, true);
+    if (entityRefractBuilding_[0]) {
+        for (const auto& slot : entityRefractBuilding_) {
+            if (!slot->done) {
+                return have;
+            }
+        }
+        for (const auto& slot : entityRefractBuilding_) {
+            if (slot->failed) {
+                log::warn("the entity refraction pipelines failed ({}); refractive entities draw opaque (ADR-1819)",
+                          slot->error);
+                entityRefractFailed_ = true;
+                entityRefractBuilding_ = {};
+                return false;
+            }
+        }
+        entityRefractCull_ = entityRefractBuilding_[0]->pipeline;
+        entityRefractNoCull_ = entityRefractBuilding_[1]->pipeline;
+        entityRefractDepth_ = entityRefractBuilding_[2]->pipeline;
+        entityRefractDepthCull_ = entityRefractBuilding_[3]->pipeline;
+        entityRefractFeatures_ = entityRefractBuildingFeatures_; // a mask grown meanwhile is built from the next frame
+        entityRefractBuilding_ = {};
+        log::info("entity refraction pipelines built (an imported glass or a refractive entity; ADR-1819)");
+        return true;
+    }
+    const auto background = [this](std::size_t i) -> CompiledMaterialVariants::Start {
+        entityRefractBuilding_[i] = std::make_shared<gpu::BackgroundPipeline>();
+        return [this, slot = entityRefractBuilding_[i]](const wgpu::RenderPipelineDescriptor& d) {
+            gpu::startBackgroundRenderPipeline(context_.device(), &d, slot);
+        };
+    };
+    CompiledMaterialVariants::Start startCull;
+    CompiledMaterialVariants::Start startNoCull;
+    if (deferOnDemand_) {
+        startCull = background(0);
+        startNoCull = background(1);
+        entityRefractBuildingFeatures_ = litFeatures;
+    } else {
+        entityRefractFeatures_ = litFeatures;
+    }
+    auto a = createLitPipeline(pbrModule_, LitVariant::OpaqueCull, nullptr, false, startCull ? &startCull : nullptr,
+                               litFeatures, true);
+    auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, false,
+                               startNoCull ? &startNoCull : nullptr, litFeatures, true);
     // The depth lay-down: the prepass's stages inside the scene pass, its colour targets written by nothing.
     VertexLayoutStorage vertex;
     std::array<wgpu::ColorTargetState, kSceneTargetCount> colorTargets{};
@@ -1638,16 +1738,27 @@ bool SceneRenderer::ensureEntityRefractPipelines(std::uint32_t litFeatures) {
     desc.multisample.count = 1;
     desc.multisample.mask = 0xFFFFFFFFu;
     desc.fragment = &fragment;
+    if (deferOnDemand_) {
+        background(2)(desc);
+        desc.label = "entity-refract-depth-cull"; // ADR-3365
+        desc.primitive.cullMode = wgpu::CullMode::Back;
+        background(3)(desc);
+        return have;
+    }
     auto c = finishPipeline(desc, "entity-refract-depth");
-    if (!a || !b || !c) {
+    desc.label = "entity-refract-depth-cull"; // ADR-3365: laid down for the faces the colour draws
+    desc.primitive.cullMode = wgpu::CullMode::Back;
+    auto d = finishPipeline(desc, "entity-refract-depth-cull");
+    if (!a || !b || !c || !d) {
         log::warn("the entity refraction pipelines failed ({}); refractive entities draw opaque (ADR-1819)",
-                  (!a ? a : !b ? b : c).error().message);
+                  (!a ? a : !b ? b : !c ? c : d).error().message);
         entityRefractFailed_ = true;
         return false;
     }
     entityRefractCull_ = *a;
     entityRefractNoCull_ = *b;
     entityRefractDepth_ = *c;
+    entityRefractDepthCull_ = *d;
     log::info("entity refraction pipelines built (an imported glass or a refractive entity; ADR-1819)");
     return true;
 }
@@ -1843,8 +1954,10 @@ Result<wgpu::RenderPipeline> SceneRenderer::createSkyboxPipeline(const wgpu::Sha
 
 // Depth-only entities and meshed SDFs: the same vertex stage as the lit pipeline, so the depth it
 // writes matches exactly, used by the prepass and by every shadow view (ADR-034).
+// `cullBack` (ADR-3365): the prepass of a surface whose back faces the colour pass culls. A shadow view draws both faces
+// of everything: an open one-sided surface still stops the light that reaches its back.
 Result<wgpu::RenderPipeline> SceneRenderer::createDepthOnlyPipeline(const wgpu::ShaderModule& module,
-                                                                    bool withNormal) {
+                                                                    bool withNormal, bool cullBack) {
     VertexLayoutStorage vertex;
     wgpu::FragmentState fragment{};
     fragment.module = module;
@@ -1859,7 +1972,9 @@ Result<wgpu::RenderPipeline> SceneRenderer::createDepthOnlyPipeline(const wgpu::
     depth.depthWriteEnabled = wgpu::OptionalBool::True;
     depth.depthCompare = wgpu::CompareFunction::Less;
     wgpu::RenderPipelineDescriptor desc{};
-    desc.label = withNormal ? "depth-normal" : "depth-only";
+    const char* label = withNormal ? (cullBack ? "depth-normal-cull" : "depth-normal")
+                                   : (cullBack ? "depth-only-cull" : "depth-only");
+    desc.label = label;
     desc.layout = scenePipelineLayout_;
     desc.vertex.module = module;
     desc.vertex.entryPoint = "vs_entity"; // the lit pipelines' vertex stage, displacement included
@@ -1867,12 +1982,12 @@ Result<wgpu::RenderPipeline> SceneRenderer::createDepthOnlyPipeline(const wgpu::
     desc.vertex.buffers = &vertex.layout;
     desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
     desc.primitive.frontFace = wgpu::FrontFace::CCW;
-    desc.primitive.cullMode = wgpu::CullMode::None;
+    desc.primitive.cullMode = cullBack ? wgpu::CullMode::Back : wgpu::CullMode::None;
     desc.depthStencil = &depth;
     desc.multisample.count = 1;
     desc.multisample.mask = 0xFFFFFFFFu;
     desc.fragment = &fragment;
-    return finishPipeline(desc, withNormal ? "depth-normal" : "depth-only");
+    return finishPipeline(desc, label);
 }
 
 // ADR-115: the overdraw / fragment-density counting pass's own bind group layout and pipeline
@@ -1931,8 +2046,7 @@ Result<wgpu::RenderPipeline> SceneRenderer::createOverdrawCountPipeline(const wg
     // depth-only pipeline this otherwise mirrors. A closed mesh has a front face and a back face at
     // every covered pixel; counting both would report two hits for one solid object sitting alone in
     // the scene, which is not overdraw at all. Two-sided materials are outside this diagnostic's
-    // scope for the same reason the depth prepass's conservative culling doesn't matter here: this
-    // pass estimates depth complexity, not exact renderer cost.
+    // scope: this pass estimates depth complexity, not exact renderer cost.
     desc.primitive.cullMode = wgpu::CullMode::Back;
     desc.depthStencil = &depth;
     desc.multisample.count = 1;
@@ -2437,6 +2551,7 @@ void SceneRenderer::setCompiledMaterials(CompiledMaterialsMode mode) {
 
 std::size_t SceneRenderer::compiledMaterialsPending() const {
     return procedurals_->pendingCompiles() + (entityMaterials_ ? entityMaterials_->pendingCompiles() : 0) +
+           (surfaceShaders_ ? surfaceShaders_->pending() : 0) + // ADR-3345
            skinning_->compiledMaterialsPending() + sdfs_->compiledMaterialsPending();
 }
 
@@ -2866,13 +2981,18 @@ Result<void> SceneRenderer::reloadEngineShaders() {
             entityRefractCull_ = nullptr; // ADR-1819: rebuilt from the reloaded module on next need
             entityRefractNoCull_ = nullptr;
             entityRefractDepth_ = nullptr;
+            entityRefractDepthCull_ = nullptr;
             entityRefractFailed_ = false;
+            entityRefractBuilding_ = {};
             entitySsrCull_ = nullptr; // ADR-1820
             entitySsrNoCull_ = nullptr;
             entitySsrFailed_ = false;
             sdfs_->setMeshPipelines(litOpaqueCull_, litOpaqueNoCull_);
             if (entityMaterials_) {
                 entityMaterials_->reset(); // ADR-1812: rebuilt from the reloaded source on the next frame
+            }
+            if (surfaceShaders_) {
+                surfaceShaders_->reset(); // ADR-3345
             }
         } else {
             keep("pbr.wgsl", std::unexpected((!a ? a : !b ? b : c).error()));
@@ -3085,6 +3205,7 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
     ++probe2::frame().meshUploadPasses;
     probe2::frame().meshesUploaded += scene.meshes.size();
     meshes_.clear();
+    mirroredIndices_.clear(); // ADR-3365: keyed by the meshes about to go
     meshes_.reserve(scene.meshes.size());
     meshWire_->invalidate(); // ADR-1862: its bind groups name the buffers about to go
     // ADR-351. Rebuilt with the meshes and from the same version, because a chain is geometry and
@@ -3138,11 +3259,13 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
         // Rung 0 is the source, so the selector's level index and this array agree without an
         // off-by-one anywhere: `levels[n - 1]` is what rung n draws.
         out.rungs.push_back(LodRung{chain.sourceSurfaceArea, chain.sourceTriangles, 0.0f});
-        for (const scene::MeshLodLevel& level : chain.levels) {
+        for (std::size_t l = 0; l < chain.levels.size(); ++l) {
+            const scene::MeshLodLevel& level = chain.levels[l];
             if (!level.mesh.valid() || level.mesh.indices.empty()) {
                 continue;
             }
             GpuMesh rung;
+            rung.sourceLevel = static_cast<int>(l);
             wgpu::BufferDescriptor vdesc{};
             vdesc.label = "mesh-lod-vertices";
             vdesc.size = level.mesh.vertices.size() * sizeof(scene::Vertex);
@@ -3168,6 +3291,32 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
     meshScene_ = &scene;
     meshIdentity_ = scene.identity;
     meshVersion_ = scene.meshVersion;
+}
+
+const wgpu::Buffer& SceneRenderer::mirroredIndices(const scene::Scene& scene, std::uint32_t mesh,
+                                                   const GpuMesh& geometry) {
+    if (const auto it = mirroredIndices_.find(&geometry); it != mirroredIndices_.end()) {
+        return it->second;
+    }
+    const std::vector<std::uint32_t>* source = geometry.sourceLevel < 0 ? &scene.meshes[mesh].indices : nullptr;
+    if (source == nullptr) {
+        for (const scene::MeshLodChain& chain : scene.meshLods) {
+            if (chain.base == mesh && static_cast<std::size_t>(geometry.sourceLevel) < chain.levels.size()) {
+                source = &chain.levels[static_cast<std::size_t>(geometry.sourceLevel)].mesh.indices;
+            }
+        }
+    }
+    if (source == nullptr || source->size() != geometry.indexCount) {
+        return geometry.indices;
+    }
+    const std::vector<std::uint32_t> wound = mirroredWinding(*source);
+    wgpu::BufferDescriptor desc{};
+    desc.label = "mesh-indices-mirrored";
+    desc.size = wound.size() * sizeof(std::uint32_t);
+    desc.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst;
+    wgpu::Buffer buffer = context_.device().CreateBuffer(&desc);
+    gpu::writeBuffer(context_.queue(), buffer, 0, wound.data(), desc.size);
+    return mirroredIndices_.emplace(&geometry, std::move(buffer)).first->second;
 }
 
 void SceneRenderer::uploadTerrainHeight(const scene::Scene& scene) {
@@ -3350,25 +3499,96 @@ void SceneRenderer::pollCompressedTextures() {
     }
 }
 
+namespace {
+
+std::vector<image::MipSource> mipSources(const scene::Scene& scene) {
+    std::vector<image::MipSource> out(scene.textures.size());
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const scene::TextureData& data = scene.textures[i];
+        if (!data.isHdr() && data.valid()) {
+            out[i] = {&data.data, data.width, data.height, data.format == scene::TextureFormat::Rgba8Srgb};
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+struct SceneMips {
+    std::uint64_t identity = 0;
+    std::uint64_t version = 0;
+    std::size_t count = 0;
+    image::MipPrep prep;
+    explicit SceneMips(const scene::Scene& scene)
+        : identity(scene.identity), version(scene.textureVersion), count(scene.textures.size()), prep(mipSources(scene)) {}
+    [[nodiscard]] bool of(const scene::Scene& scene) const {
+        return identity == scene.identity && version == scene.textureVersion && count == scene.textures.size();
+    }
+};
+
+bool SceneRenderer::texturesUploaded(const scene::Scene& scene) const {
+    return &scene == textureScene_ && scene.identity == textureIdentity_ && scene.textureVersion == textureVersion_ &&
+           textures_.size() == scene.textures.size();
+}
+
 void SceneRenderer::uploadTextures(const scene::Scene& scene) {
-    if (&scene == textureScene_ && scene.identity == textureIdentity_ &&
-        scene.textureVersion == textureVersion_ && textures_.size() == scene.textures.size()) {
+    if (texturesUploaded(scene)) {
         pollCompressedTextures();
         return;
     }
     // TEMPORARY (ui-responsiveness phase 2): same shape as the mesh probe above.
     const probe2::Add probeTexUpload(probe2::frame().textureUploadMs);
     probe2::frame().texturesUploaded += scene.textures.size();
+    // The chains on several threads, waited for here: nothing is drawn with a texture missing (ADR-3374).
+    image::MipPrep mips(mipSources(scene));
+    mips.wait();
+    beginTextureUpload(scene);
+    for (std::size_t i = 0; i < scene.textures.size(); ++i) {
+        uploadNextTexture(scene, &mips.chain(i));
+        mips.chain(i) = {};
+    }
+    finishTextureUpload(scene);
+}
+
+bool SceneRenderer::prepareTextures(const scene::Scene& scene, std::shared_ptr<SceneMips>& mips,
+                                    std::chrono::steady_clock::time_point deadline) {
+    if (texturesUploaded(scene)) {
+        return true;
+    }
+    if (!mips || !mips->of(scene)) {
+        textureUploadFor_ = nullptr;
+        mips = std::make_shared<SceneMips>(scene);
+    }
+    if (!mips->prep.ready()) {
+        return false;
+    }
+    if (textureUploadFor_ != mips.get() || textureScene_ != nullptr) {
+        beginTextureUpload(scene);
+        textureUploadFor_ = mips.get();
+    }
+    while (textures_.size() < scene.textures.size()) {
+        uploadNextTexture(scene, &mips->prep.chain(textures_.size()));
+        if (textures_.size() < scene.textures.size() && std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+    }
+    finishTextureUpload(scene);
+    return true;
+}
+
+void SceneRenderer::beginTextureUpload(const scene::Scene& scene) {
+    textureScene_ = nullptr; // until it is finished, a `render` starts it again, whole
+    textureUploadFor_ = nullptr;
     textures_.clear();
     textures_.reserve(scene.textures.size());
     textureSlots_.assign(scene.textures.size(), TextureSlot{});
     // ADR-3124: a texture any material reads as its normal map is encoded as one (more effort, never sRGB).
-    std::vector<bool> isNormal(scene.textures.size(), false);
+    textureIsNormal_.assign(scene.textures.size(), false);
     const bool compress = compressionActive();
     if (compress) {
         const auto mark = [&](const scene::Material& m) {
-            if (m.normalTexture.valid() && m.normalTexture.texture < isNormal.size()) {
-                isNormal[m.normalTexture.texture] = true;
+            if (m.normalTexture.valid() && m.normalTexture.texture < textureIsNormal_.size()) {
+                textureIsNormal_[m.normalTexture.texture] = true;
             }
         };
         for (const auto& e : scene.entities) {
@@ -3381,42 +3601,49 @@ void SceneRenderer::uploadTextures(const scene::Scene& scene) {
             mark(o.material);
         }
     }
-    for (std::size_t i = 0; i < scene.textures.size(); ++i) {
-        // Environment maps are consumed by the EnvironmentProcessor, not bound as material textures.
-        const scene::TextureData& data = scene.textures[i];
-        if (data.isHdr()) {
-            textures_.push_back(gpu::GpuTexture{});
-            continue;
-        }
-        if (compress && assets::compressible(data)) {
-            const assets::TextureRole role = isNormal[i] && data.format != scene::TextureFormat::Rgba8Srgb
-                                                 ? assets::TextureRole::Normal
-                                                 : assets::defaultRole(data);
-            TextureSlot& slot = textureSlots_[i];
-            slot.key = assets::compressionKey(data, {role, compressionSettings_.quality});
-            slot.eligible = true;
-            auto ready = compressor_->find(slot.key);
-            if (!ready) {
-                ready = compressor_->request(slot.key, std::make_shared<const scene::TextureData>(data), role);
-            }
-            if (ready) {
-                if (auto tex = gpu::uploadCompressedTexture(context_, *ready, data.name.c_str())) {
-                    textures_.push_back(std::move(*tex));
-                    slot.compressed = true;
-                    continue;
-                }
-                slot.eligible = false;
-            }
-        }
-        auto tex = gpu::uploadTexture(context_, data, true);
-        if (!tex) {
-            log::warn("texture {} not uploaded: {}", i, tex.error().message);
-            textures_.push_back(gpu::GpuTexture{});
-            continue;
-        }
-        textures_.push_back(std::move(*tex));
+}
+
+void SceneRenderer::uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain) {
+    const std::size_t i = textures_.size();
+    const bool compress = compressionActive();
+    // Environment maps are consumed by the EnvironmentProcessor, not bound as material textures.
+    const scene::TextureData& data = scene.textures[i];
+    if (data.isHdr()) {
+        textures_.push_back(gpu::GpuTexture{});
+        return;
     }
+    if (compress && assets::compressible(data)) {
+        const assets::TextureRole role = textureIsNormal_[i] && data.format != scene::TextureFormat::Rgba8Srgb
+                                             ? assets::TextureRole::Normal
+                                             : assets::defaultRole(data);
+        TextureSlot& slot = textureSlots_[i];
+        slot.key = assets::compressionKey(data, {role, compressionSettings_.quality});
+        slot.eligible = true;
+        auto ready = compressor_->find(slot.key);
+        if (!ready) {
+            ready = compressor_->request(slot.key, std::make_shared<const scene::TextureData>(data), role);
+        }
+        if (ready) {
+            if (auto tex = gpu::uploadCompressedTexture(context_, *ready, data.name.c_str())) {
+                textures_.push_back(std::move(*tex));
+                slot.compressed = true;
+                return;
+            }
+            slot.eligible = false;
+        }
+    }
+    auto tex = gpu::uploadTexture(context_, data, true, chain);
+    if (!tex) {
+        log::warn("texture {} not uploaded: {}", i, tex.error().message);
+        textures_.push_back(gpu::GpuTexture{});
+        return;
+    }
+    textures_.push_back(std::move(*tex));
+}
+
+void SceneRenderer::finishTextureUpload(const scene::Scene& scene) {
     materialBindGroups_.clear();
+    textureUploadFor_ = nullptr;
     textureScene_ = &scene;
     textureIdentity_ = scene.identity;
     textureVersion_ = scene.textureVersion;
@@ -3513,20 +3740,24 @@ const gpu::GpuTexture& SceneRenderer::textureOrDefault(const scene::TextureRef& 
 // Two copies of a six-line frustum test in two files is how a diagnostic and the pass it describes
 // come to disagree about one entity, which is the whole subject of the Shadow Lab's §37 note.
 
-const wgpu::BindGroup& SceneRenderer::materialBindGroup(const scene::Material& material) {
+const wgpu::BindGroup& SceneRenderer::materialBindGroup(const scene::Material& material,
+                                                        const SurfaceShaders::Version* surface) {
     // The program slot is part of the key: the same textures with a different program need their
     // own group (it binds a different 16-byte region of the select buffer).
     // ADR-1098: the `noprograms` diagnostic arm draws every program-driven material as its base material, so the live
     // profiler can MEASURE what the programs cost. Part of the key below, so both states keep their own groups.
     const int programSlot = qualitySettings_.materialProgramsOff ? -1 : materialPrograms_->slotOf(material.program);
-    const std::uint64_t key = materialKey(material) * 31ull + static_cast<std::uint64_t>(programSlot + 1);
+    std::uint64_t key = materialKey(material) * 31ull + static_cast<std::uint64_t>(programSlot + 1);
+    if (surface != nullptr) {
+        key = (key ^ (surface->serial + 0x51ull)) * 0x9e3779b97f4a7c15ull; // ADR-3345
+    }
     if (auto it = materialBindGroups_.find(key); it != materialBindGroups_.end()) {
         return it->second;
     }
     if (!programTexturesSrgb_.valid()) {
         uploadProgramTextures(scene::Scene{}); // ADR-1642: the 1x1 defaults, before any scene names an image
     }
-    std::array<wgpu::BindGroupEntry, 13> entries{};
+    std::array<wgpu::BindGroupEntry, 15> entries{};
     entries[0].binding = 0;
     entries[0].sampler = samplers_->get(materialSamplerRef(material));
     entries[1].binding = 1;
@@ -3560,7 +3791,17 @@ const wgpu::BindGroup& SceneRenderer::materialBindGroup(const scene::Material& m
     wgpu::BindGroupDescriptor desc{};
     desc.label = "material-bind-group";
     desc.layout = materialLayout_;
-    desc.entryCount = entries.size();
+    desc.entryCount = 13;
+    if (surface != nullptr) { // ADR-3345
+        entries[13].binding = 13;
+        entries[13].buffer = surface->std;
+        entries[13].size = sizeof(shaders::StdUniforms);
+        entries[14].binding = 14;
+        entries[14].buffer = surface->inputs;
+        entries[14].size = surface->inputsSize;
+        desc.layout = surfaceMaterialLayout_;
+        desc.entryCount = 15;
+    }
     desc.entries = entries.data();
     return materialBindGroups_.emplace(key, context_.device().CreateBindGroup(&desc)).first->second;
 }
@@ -4670,6 +4911,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // chose a rung, and a pointer rather than a level index so that every draw site reads one
         // field and none of them can look the choice up a second time and get a different answer.
         const GpuMesh* geometry = nullptr;
+        // ADR-3365: the index buffer every pass binds: the geometry's, or its mirrored winding.
+        const wgpu::Buffer* indices = nullptr;
         std::uint8_t lodLevel = 0;
         // Effect Library Wave 2 (FXL): the owner is clipped (Dissolve, Growth), so its inside shows
         // through the holes -- drawn without back-face culling, as a double-sided material is.
@@ -4678,6 +4921,16 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // reaches the refraction phase. Where the ladder has no refraction it stays the blend it was exported as.
         bool blendGlassRefracts = false;
         [[nodiscard]] bool skinned() const { return skin.valid(); }
+        // ADR-3365: whether the colour pass leaves its back faces out; the prepass asks the same.
+        [[nodiscard]] bool cullsBack() const {
+            // A skinned mesh's lit pipelines have no variant for an effect's holes: its back faces stay culled there.
+            return cullsBackFaces(entity->material, fxTwoSided && !skinned(), blendGlassRefracts);
+        }
+    };
+    // Which lit pipeline an entity's material asks for: opaque, opaque two-sided, blended (LitVariant's order).
+    const auto litVariantOf = [](const DrawItem& item) -> std::size_t {
+        const scene::Material& m = item.entity->material;
+        return m.alphaMode == scene::AlphaMode::Blend ? 2u : (m.doubleSided || item.fxTwoSided) ? 1u : 0u;
     };
     std::vector<DrawItem> opaque;
     std::vector<DrawItem> grid;
@@ -4987,6 +5240,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         if (entity.press.give > 0.0f) { // ADR-3235
             obj.press = glm::vec4(entity.press.give * entity.sway.motion.givesWay, obj.model[3].y + entity.press.rootAbove, entity.press.height, 0.0f);
+            obj.pressRoot = glm::vec4(obj.model[3].x + entity.press.rootAside.x, obj.model[3].z + entity.press.rootAside.y, entity.press.halfWidth, 0.0f);
         }
         obj.press.w = entity.unmarked ? 1.0f : 0.0f; // ADR-3247
         // A model swaying as one tree: the species response, once per draw, and the model's shared frame.
@@ -5032,7 +5286,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // ADR-1819: a BLEND-exported glass that refracts draws as the opaque glass it is (its alpha was the fallback for
         // a viewer without transmission): full alpha, no blend dither in its depth. Skinned glass is not refracted.
         const bool blendGlassRefracts = glassRefracts && m.alphaMode == scene::AlphaMode::Blend &&
-                                        m.refraction.transmission > 0.0f && !skin.valid();
+                                        m.refraction.transmission > 0.0f && !skin.valid() &&
+                                        entity.surfaceShader == 0; // ADR-3345
         // ADR-1873: the world-space data mosh's targets (and their echo copies). Zero for everything else.
         if (entity.corruptTarget) {
             obj.corrupt = glm::vec4(1.0f, static_cast<float>(entity.corruptEcho), 0.0f, 0.0f);
@@ -5073,6 +5328,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 }
             }
         }
+        out.indices = mirrors(obj.model) ? &mirroredIndices(scene, entity.mesh, *out.geometry) : &out.geometry->indices;
         return out;
     };
     std::size_t entityIndex = 0;
@@ -5365,6 +5621,22 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             skinning_->waitForCompiledMaterials();
             sdfs_->waitForCompiledMaterials();
         }
+        if (surfaceShaders_) { // ADR-3345
+            std::map<std::uint32_t, std::uint32_t> used;
+            for (const auto* list : {&opaque, &blended}) {
+                for (const DrawItem& item : *list) {
+                    if (item.entity->surfaceShader != 0 && !item.skinned()) {
+                        used[item.entity->surfaceShader] |= 1u << litVariantOf(item);
+                    }
+                }
+            }
+            surfaceShaders_->sync(layerSet, used, compiledMode_ != CompiledMaterialsMode::Async);
+            if (compiledMode_ != CompiledMaterialsMode::Async) {
+                if (const std::string why = surfaceShaders_->failure(); !why.empty()) {
+                    return fail("surface shader {}", why);
+                }
+            }
+        }
         // Mesh-mode SDF objects draw through the entity lit pipelines (ADR-027), so they take the variant too.
         const wgpu::RenderPipeline cull = entityMaterials_ ? entityMaterials_->pipeline(0) : wgpu::RenderPipeline{};
         const wgpu::RenderPipeline noCull = entityMaterials_ ? entityMaterials_->pipeline(1) : wgpu::RenderPipeline{};
@@ -5397,7 +5669,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // ADR-1819: refractive entities (imported glass): static meshes in the opaque list (a BLEND-exported glass is there
     // when it refracts this frame); a skinned one, or a blended one, draws as it did.
     const auto refractiveEntity = [](const DrawItem& item) {
-        return !item.skinned() && item.entity->material.refraction.enabled();
+        return !item.skinned() && item.entity->material.refraction.enabled() && item.entity->surfaceShader == 0; // ADR-3345
     };
     const bool entityRefractive =
         qualitySettings_.refraction && std::any_of(opaque.begin(), opaque.end(), refractiveEntity);
@@ -5428,7 +5700,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         const float roughnessCap = glossySsr_->settings().roughnessFadeEnd;
         for (const DrawItem& item : opaque) {
             const scene::Material& m = item.entity->material;
-            if (!item.skinned() && m.program.empty() && !m.unlit && !m.toon.enabled() && m.roughness < roughnessCap) {
+            if (!item.skinned() && m.program.empty() && !m.unlit && !m.toon.enabled() && m.roughness < roughnessCap &&
+                item.entity->surfaceShader == 0) { // ADR-3345: its roughness is the shader's
                 glossy.push_back(item);
             }
         }
@@ -5688,7 +5961,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             }
             const GpuMesh& mesh = *item.geometry;
             if (item.skinned()) {
-                bindSkinned(rp, item, mesh, skinning_->depthPipeline(), skinnedBound);
+                bindSkinned(rp, item, mesh, skinning_->depthPipeline(false), skinnedBound);
                 ++stats_.state.pipelineBinds;
             } else {
                 if (skinnedBound) {
@@ -5700,7 +5973,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             }
             rp.SetBindGroup(2, materialBindGroup(item.entity->material));
             rp.SetVertexBuffer(0, mesh.vertices);
-            rp.SetIndexBuffer(mesh.indices, wgpu::IndexFormat::Uint32);
+            rp.SetIndexBuffer(*item.indices, wgpu::IndexFormat::Uint32);
             rp.DrawIndexed(mesh.indexCount);
             stats_.geometry.shadow.record(mesh.indexCount, 1, false);
             stats_.state.bindGroupBinds += 2;
@@ -5778,8 +6051,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // ADR-2254: a traced frame writes depth only; GTAO takes its normals from that depth (the ADR-1813 fallback).
         const bool prepassNormals = !traced && ao_->active() && !qualitySettings_.aoDepthNormals && depthNormalPipeline_ &&
                                     prepassNormal_.valid() &&
-                                    skinning_->depthNormalPipeline();
+                                    skinning_->depthNormalPipeline(false);
+        // ADR-3365: two each, so the prepass lays down exactly the faces the colour pass will draw.
         const wgpu::RenderPipeline& entityDepth = prepassNormals ? depthNormalPipeline_ : depthOnlyPipeline_;
+        const wgpu::RenderPipeline& entityDepthCull = prepassNormals ? depthNormalCullPipeline_ : depthCullPipeline_;
         wgpu::RenderPassColorAttachment normalAttachment{};
         normalAttachment.view = prepassNormal_.view;
         normalAttachment.loadOp = wgpu::LoadOp::Clear;
@@ -5802,28 +6077,30 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             rp.Draw(3);
             ++stats_.drawCalls;
         } else {
-        rp.SetPipeline(entityDepth);
         stats_.state.bindGroupBinds += 2;
-        ++stats_.state.pipelineBinds;
+        const wgpu::RenderPipeline* bound = nullptr;
         bool skinnedBound = false;
         for (const auto& item : opaque) {
             const GpuMesh& mesh = *item.geometry;
             if (item.skinned()) {
                 bindSkinned(rp, item, mesh,
-                            prepassNormals ? skinning_->depthNormalPipeline() : skinning_->depthPipeline(),
+                            prepassNormals ? skinning_->depthNormalPipeline(item.cullsBack())
+                                           : skinning_->depthPipeline(item.cullsBack()),
                             skinnedBound);
                 ++stats_.state.pipelineBinds;
+                bound = nullptr;
             } else {
-                if (skinnedBound) {
-                    rp.SetPipeline(entityDepth);
+                const wgpu::RenderPipeline& pipeline = item.cullsBack() ? entityDepthCull : entityDepth;
+                if (&pipeline != bound) {
+                    rp.SetPipeline(pipeline);
                     ++stats_.state.pipelineBinds;
-                    skinnedBound = false;
+                    bound = &pipeline;
                 }
                 rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
             }
             rp.SetBindGroup(2, materialBindGroup(item.entity->material));
             rp.SetVertexBuffer(0, mesh.vertices);
-            rp.SetIndexBuffer(mesh.indices, wgpu::IndexFormat::Uint32);
+            rp.SetIndexBuffer(*item.indices, wgpu::IndexFormat::Uint32);
             rp.DrawIndexed(mesh.indexCount);
             stats_.geometry.depth.record(mesh.indexCount, 1, false);
             stats_.state.bindGroupBinds += 2;
@@ -5831,7 +6108,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             ++stats_.state.indexBufferBinds;
         }
         sdfs_->drawMeshes(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); },
-                          &entityDepth);
+                          &entityDepth, &entityDepthCull);
         } // ADR-2254: not traced
         };
         const auto drawRest = [&](wgpu::RenderPassEncoder& rp) {
@@ -6011,12 +6288,21 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                                 skinning_->litPipeline(m.alphaMode == scene::AlphaMode::Blend, m.doubleSided),
                                 skinnedBound);
                     rp.SetBindGroup(2, materialBindGroup(m));
+                } else if (const SurfaceShaders::Version* surface =
+                               lit && item.entity->surfaceShader != 0 && surfaceShaders_
+                                   ? surfaceShaders_->ready(item.entity->surfaceShader, litVariantOf(item))
+                                   : nullptr;
+                           surface != nullptr) {
+                    // ADR-3345: the model's surface as its shader draws it; its own material until that is ready.
+                    rp.SetPipeline(surface->pipelines[litVariantOf(item)]);
+                    rp.SetBindGroup(2, materialBindGroup(m, surface));
+                    rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
                 } else if (lit) {
                     // ADR-1642: a program that samples a texture draws through the textured variant.
                     const bool textured = programSamplesTexture(m) && ensureTexturedLitPipelines();
                     const std::size_t which = (m.alphaMode == scene::AlphaMode::Blend ? 2u
-                                               : (m.doubleSided || item.fxTwoSided) ? 1u
-                                                                                    : 0u) +
+                                               : item.cullsBack()                     ? 0u
+                                                                                      : 1u) +
                                               (textured ? 3u : 0u);
                     // ADR-1812: the compiled-materials variant when one is ready for this frame's programs.
                     const wgpu::RenderPipeline compiled =
@@ -6024,9 +6310,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                     rp.SetPipeline(compiled ? compiled
                                    : m.alphaMode == scene::AlphaMode::Blend
                                        ? (textured ? litTexturedBlend_ : litBlend_)
-                                   : (m.doubleSided || item.fxTwoSided)
-                                       ? (textured ? litTexturedOpaqueNoCull_ : litOpaqueNoCull_)
-                                       : (textured ? litTexturedOpaqueCull_ : litOpaqueCull_));
+                                   : item.cullsBack()
+                                       ? (textured ? litTexturedOpaqueCull_ : litOpaqueCull_)
+                                       : (textured ? litTexturedOpaqueNoCull_ : litOpaqueNoCull_));
                     rp.SetBindGroup(2, materialBindGroup(m));
                     rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
                 } else {
@@ -6035,7 +6321,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                     rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
                 }
                 rp.SetVertexBuffer(0, mesh.vertices);
-                rp.SetIndexBuffer(mesh.indices, wgpu::IndexFormat::Uint32);
+                rp.SetIndexBuffer(*item.indices, wgpu::IndexFormat::Uint32);
                 rp.DrawIndexed(mesh.indexCount);
                 // One draw, one instance, and the CPU knows both: no estimate here.
                 stats_.geometry.camera.record(mesh.indexCount, 1, false);
@@ -6274,11 +6560,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             for (const DrawItem& item : glossy) {
                 const GpuMesh& mesh = *item.geometry;
                 const auto& m = item.entity->material;
-                rp.SetPipeline((m.doubleSided || item.fxTwoSided) ? entitySsrNoCull_ : entitySsrCull_);
+                rp.SetPipeline(item.cullsBack() ? entitySsrCull_ : entitySsrNoCull_);
                 rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
                 rp.SetBindGroup(2, materialBindGroup(m));
                 rp.SetVertexBuffer(0, mesh.vertices);
-                rp.SetIndexBuffer(mesh.indices, wgpu::IndexFormat::Uint32);
+                rp.SetIndexBuffer(*item.indices, wgpu::IndexFormat::Uint32);
                 rp.DrawIndexed(mesh.indexCount);
                 ++stats_.state.pipelineBinds;
                 stats_.state.bindGroupBinds += 2;
@@ -6308,7 +6594,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
                 rp.SetBindGroup(2, water_->bindGroup(item.water), 1, &waterOffset);
                 rp.SetVertexBuffer(0, mesh.vertices);
-                rp.SetIndexBuffer(mesh.indices, wgpu::IndexFormat::Uint32);
+                rp.SetIndexBuffer(*item.indices, wgpu::IndexFormat::Uint32);
                 rp.DrawIndexed(mesh.indexCount);
                 stats_.geometry.camera.record(mesh.indexCount, 1, false);
                 stats_.state.bindGroupBinds += 2;
@@ -6348,13 +6634,13 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 for (const DrawItem& item : refractive) {
                     const GpuMesh& mesh = *item.geometry;
                     const auto& m = item.entity->material;
-                    rp.SetPipeline(layDown ? entityRefractDepth_
-                                   : (m.doubleSided || item.fxTwoSided) ? entityRefractNoCull_
-                                                                         : entityRefractCull_);
+                    const bool culls = item.cullsBack();
+                    rp.SetPipeline(layDown ? (culls ? entityRefractDepthCull_ : entityRefractDepth_)
+                                           : (culls ? entityRefractCull_ : entityRefractNoCull_));
                     rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
                     rp.SetBindGroup(2, materialBindGroup(m));
                     rp.SetVertexBuffer(0, mesh.vertices);
-                    rp.SetIndexBuffer(mesh.indices, wgpu::IndexFormat::Uint32);
+                    rp.SetIndexBuffer(*item.indices, wgpu::IndexFormat::Uint32);
                     rp.DrawIndexed(mesh.indexCount);
                     ++stats_.state.pipelineBinds;
                     stats_.state.bindGroupBinds += 2;
@@ -6865,7 +7151,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             const GpuMesh& mesh = *item.geometry;
             rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
             rp.SetVertexBuffer(0, mesh.vertices);
-            rp.SetIndexBuffer(mesh.indices, wgpu::IndexFormat::Uint32);
+            rp.SetIndexBuffer(*item.indices, wgpu::IndexFormat::Uint32);
             rp.DrawIndexed(mesh.indexCount);
         }
         rp.End();

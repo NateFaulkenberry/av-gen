@@ -121,6 +121,8 @@ struct ParticlePreRoll {
 };
 [[nodiscard]] ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps, double window = 0.0);
 
+class TakeRender;
+
 class RenderJob {
 public:
     // `engine` must be an Offline engine with the project already loaded. `baseDir` resolves a
@@ -287,6 +289,8 @@ private:
         // plane is hundreds of metres -- so those two are written wide and the rest are not.
         std::string aov;
         bool aovHalf = true;
+        bool linear = false; // the beauty frame is `imageF` (ADR-3374)
+        bool write = true;   // ... and goes to the encoders once hashed
     };
     // One auxiliary target to export: what to call it, where to get it, how it is laid out, and
     // what has to happen to it before it is a file somebody else can use.
@@ -309,10 +313,6 @@ private:
     // ADR-251: box-average a supersampled HDR frame down to the output size. Not static: it needs
     // `settings_.width`/`height` to know what it is resolving to.
     void resolveToOutput(gpu::ImageF& image);
-    // ADR-320's tap. `frame` is **const** on purpose: the one way a preview could reach the
-    // deliverable is by converting the float image in place to save an allocation, and a const
-    // reference makes that a compile error rather than a code review.
-    void capturePreview(const gpu::ReadbackRing::Frame& frame);
     // True when the frame was encoded; false when the frame hook said Pending (the frame is held for the next step).
     [[nodiscard]] Result<bool> renderOne();
     FrameHook frameHook_;
@@ -348,11 +348,13 @@ private:
         return replayWindow_ > 0.0 && history_ == RenderHistory::Seek && settings_.startSeconds > replayWindow_;
     }
     enum class StartStage : std::uint8_t {
-        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Started
+        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Textures, Started
     };
     int initPart_ = 0; // yielding: the next SceneRenderer::initPart of the renderer being made
     StartStage stage_ = StartStage::Setup;
     std::unique_ptr<rendering::SceneRenderer> warm_; // the warm-up's throwaway renderer, between yielding stages
+    // ADR-3374, yielding: the scene's mip chains, built once on worker threads and given to both renderers.
+    std::shared_ptr<rendering::SceneMips> mips_;
     FrameTime warmTime_{};
     int warmFrames_ = 0;
     std::chrono::steady_clock::time_point warmCompileBegan_{}; // yielding: when the warm-up's variants were first waited on
@@ -392,17 +394,27 @@ private:
     // which is `startSeconds` minus a whole number of frames), and how many frames it discards before the range.
     [[nodiscard]] double playStartSeconds() const;
     [[nodiscard]] std::uint64_t playHistoryFrames() const;
+    // The next frame of the job's clock, or of its take: the engine is updated to it.
+    [[nodiscard]] Result<FrameTime> advance();
     // Hands completed readbacks to the encoders; `all` waits for every frame in flight first.
     [[nodiscard]] Result<void> drain(bool all);
     void handleFrame(gpu::ReadbackRing::Frame frame);
     [[nodiscard]] Result<void> finish();
     void encoderLoop();
+    // ADR-3374: a frame's hash is a second pass over every byte of it, so it is taken on a thread of its own, in frame
+    // order, between the readback and the encoders. The hashes are the ones taken on the render's thread before.
+    void hasherLoop();
+    void stopHasher(); // hashes what is left, then joins
+    // ADR-320's tap, on the hasher's thread. `frame` is **const** on purpose: the one way a preview could reach the
+    // deliverable is by converting the float image in place to save an allocation.
+    void capturePreview(const Pending& frame, std::uint64_t hash);
     void fail(std::string message);
 
     const std::uint64_t id_;
     gpu::Context& context_;
     gpu::ShaderLibrary& shaders_;
     std::unique_ptr<Engine> engine_;
+    std::unique_ptr<TakeRender> take_; // after engine_, which it plays into
     RenderSettings settings_;
     std::filesystem::path baseDir_;
     std::filesystem::path output_;
@@ -510,7 +522,12 @@ private:
     // Encoder threads: PNG frames are independent (any thread, any order); video frames must be
     // written in order by one thread, so the queue is consumed by one thread in that case.
     std::vector<std::thread> encoders_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
+    std::thread hasher_;
+    std::condition_variable hashCv_;
+    std::deque<Pending> hashQueue_;
+    bool hashing_ = false;
+    bool stopHasher_ = false;
     std::condition_variable cv_;
     std::condition_variable spaceCv_;
     std::deque<Pending> queue_;

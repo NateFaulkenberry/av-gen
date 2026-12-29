@@ -40,13 +40,16 @@ struct LiveControlAsk {
     bool oscFlag = false;     // --osc-port or --osc-bind
     bool midiFlag = false;    // --midi <filter>
     bool noOsc = false;       // --no-osc
+    bool e2e = false;         // --e2e: the window is driven by tests, not by a controller
 };
 struct LiveControl {
     bool osc = false;
     bool midi = false;
+    bool systemMidi = true; // may open this Mac's MIDI ports; injected input arrives either way
 };
 [[nodiscard]] constexpr LiveControl liveControlFor(const LiveControlAsk& ask) {
-    return LiveControl{.osc = !ask.noOsc && (ask.interactive || ask.oscFlag), .midi = ask.interactive || ask.midiFlag};
+    return LiveControl{.osc = !ask.noOsc && ((ask.interactive && !ask.e2e) || ask.oscFlag), .midi = ask.interactive || ask.midiFlag,
+                       .systemMidi = !ask.e2e};
 }
 
 } // namespace avgen::app

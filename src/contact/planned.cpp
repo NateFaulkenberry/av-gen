@@ -1,14 +1,18 @@
 #include "contact/planned.hpp"
 
+#include "contact/plant_lean.hpp"
 #include "contact/recorder.hpp"
 #include "scene/animation.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace avgen::contact {
 
 namespace {
+
+glm::vec2 xz(const glm::vec3& v) { return {v.x, v.z}; }
 
 constexpr const char* kHandWords[] = {"hand", "wrist", "palm", "finger", "thumb", "index", "middle", "ring", "pinky"};
 
@@ -42,8 +46,8 @@ float surfaceGap(const Surface& surface, const glm::vec3& from, bool placed, flo
 
 float plannedHeight(const scene::Skeleton& skeleton) { return bodySize(skeleton).height; }
 
-std::optional<glm::vec3> plannedPoint(const scene::Skeleton& skeleton, const scene::AnimationClip& clip, float time, const PlannedSide& side) {
-    const int joint = skeleton.find(side.joint);
+std::optional<glm::mat4> plannedJoint(const scene::Skeleton& skeleton, const scene::AnimationClip& clip, float time, const std::string& name) {
+    const int joint = skeleton.find(name);
     if (joint < 0) {
         return std::nullopt;
     }
@@ -54,7 +58,12 @@ std::optional<glm::vec3> plannedPoint(const scene::Skeleton& skeleton, const sce
     for (int j = joint; j >= 0; j = skeleton.joints[static_cast<std::size_t>(j)].parent) {
         model = pose.local[static_cast<std::size_t>(j)].matrix() * model;
     }
-    return glm::vec3(model * glm::vec4(side.point, 1.0f));
+    return model;
+}
+
+std::optional<glm::vec3> plannedPoint(const scene::Skeleton& skeleton, const scene::AnimationClip& clip, float time, const PlannedSide& side) {
+    const std::optional<glm::mat4> model = plannedJoint(skeleton, clip, time, side.joint);
+    return model ? std::optional<glm::vec3>(*model * glm::vec4(side.point, 1.0f)) : std::nullopt;
 }
 
 void Recorder::stepPlans(double now, std::span<const BodyStep> bodies, const SurfaceFn& surface) {
@@ -148,13 +157,13 @@ void Recorder::stepPlans(double now, std::span<const BodyStep> bodies, const Sur
                 } else if (!plan.exact || !mine || !on.found) {
                     fail(Reason::NotMeasured);
                 } else {
-                    r.gap = surfaceGap(on, *mine, plan.thing.placed && plan.thing.normal != glm::vec3(0.0f), height);
+                    r.gap = on.gap ? *on.gap : surfaceGap(on, *mine, plan.thing.placed && plan.thing.normal != glm::vec3(0.0f), height);
                     r.normal = on.normal;
                     constexpr double kBefore = 1.0 / 60.0;
                     const glm::vec3 closing = *mine - at(a, plan.who, back + kBefore).value_or(*mine);
                     r.speed = glm::length(closing) / static_cast<float>(kBefore);
                     r.intensity = impactIntensity(r.speed, height);
-                    if (r.gap > surfaceReach(height)) {
+                    if (on.gap ? !on.reached : r.gap > surfaceReach(height)) {
                         fail(Reason::OutOfReach);
                     }
                 }
@@ -189,12 +198,71 @@ void Recorder::stepPlans(double now, std::span<const BodyStep> bodies, const Sur
             }
             m.record = log_.begin(r);
             m.open = true;
+            m.plant = -1;
+            if (r.state == State::Touched && r.with == With::Plant && r.kind == Kind::Hand && !plan.carry.is && mine) {
+                m.plant = plantAt(plan.with.node, r.instance, r.point);
+                m.began = *mine;
+            }
+        }
+        if (m.open && m.plant >= 0 && here) {
+            const Playing& play = bodies[static_cast<std::size_t>(who)].playing;
+            const std::optional<glm::vec3> hand = play.clips != nullptr && play.clip < play.clips->size()
+                                                      ? plannedPoint(*bodies_[static_cast<std::size_t>(who)].skeleton, (*play.clips)[play.clip], play.time, plan.who)
+                                                      : std::nullopt;
+            if (hand && now < plan.to) { // what is past the plan's end is the hand leaving
+                pushPlant(now, m, glm::vec3(bodies[static_cast<std::size_t>(who)].world * glm::vec4(*hand, 1.0f)));
+            }
         }
         if (m.open && (plan.to <= now || !here || (with >= 0 && !there && !begins))) {
             log_.end(m.record, std::min(plan.to, now));
             m.open = false;
         }
     }
+}
+
+std::int32_t Recorder::plantAt(const std::string& node, std::int32_t instance, const glm::vec3& point) const {
+    std::int32_t found = -1;
+    float best = std::numeric_limits<float>::max();
+    for (std::uint32_t i = 0; i < plants_.size(); ++i) {
+        const Plant& plant = plants_[i];
+        const std::string& name = plants_.kind(plant).node;
+        if (instance >= 0 && plant.instance >= 0 && plant.instance != instance) {
+            continue;
+        }
+        if (name != node && !name.starts_with(node + "/")) { // one part of a model with several
+            continue;
+        }
+        const float away = glm::length(xz(point) - xz(plant.root + driftOf(driftsBefore_, plants_.kind(plant).floats.drift)));
+        if (away < best) {
+            best = away;
+            found = static_cast<std::int32_t>(i);
+        }
+    }
+    return found;
+}
+
+// The plant is where the hand has it: it leans as far as brings it, at the height of the hand, as far over as the hand has gone since
+// it met it. A hand that goes away from the plant lets it come after, and does not pull it.
+void Recorder::pushPlant(double now, const PlanMemory& m, const glm::vec3& hand) {
+    const Plant& plant = plants_[static_cast<std::uint32_t>(m.plant)];
+    const PlantField::Kind& kind = plants_.kind(plant);
+    const glm::vec2 root = xz(plant.root + driftOf(driftsBefore_, kind.floats.drift));
+    glm::vec2 gone = xz(hand - m.began);
+    const glm::vec2 toRoot = root - xz(m.began);
+    if (glm::length(toRoot) > 0.02f) {
+        const glm::vec2 inward = glm::normalize(toRoot);
+        gone -= inward * std::min(glm::dot(gone, inward), 0.0f);
+    }
+    const float far = glm::length(gone);
+    Push p;
+    p.at = now;
+    p.record = m.record;
+    p.place = glm::mix(root, xz(hand), plantParts(plant.spread));
+    p.radius = std::max(0.5f, plant.radius);
+    if (far > 1e-4f) {
+        p.over = gone / far * pushFor(far, hand.y - plant.root.y, plant.height, kind.givesWay);
+    }
+    log_.push(p);
 }
 
 } // namespace avgen::contact

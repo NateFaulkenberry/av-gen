@@ -868,8 +868,9 @@ fn procVertex(in: VertexIn, instanceIndex: u32, depthOnly: bool) -> ProcVertexOu
     // fourth, whether something presses this copy, is not.
     // ADR-3235: read here with the rest, before the chain (see the handedness note above).
     let pressScale = inst.scale.y * length(object.model[1].xyz);
-    let pressed = !isFiber && !isPoint &&
-                  plantsPressed((object.model * vec4<f32>(inst.position.xyz, 1.0)).xyz, max(1.0, object.press.z * abs(pressScale)));
+    let pressWide = object.pressRoot.z * max(abs(inst.scale.x), abs(inst.scale.z)) * length(object.model[0].xyz);
+    let pressRoot = (object.model * vec4<f32>(inst.position.xyz, 1.0)).xyz;
+    let pressed = !isFiber && !isPoint && plantsPressed(pressRoot, max(max(1.0, pressWide), object.press.z * abs(pressScale)));
     let bends = deforms || proc.windSway.w > 0.5 || pressed ||
                 (object.fxA.z != 0.0 && (u32(object.fxA.z + 0.5) & FX_DISPLACE) != 0u);
     let needNormal = (!depthOnly || proc.timeInfo.w > 0.5) && bends;
@@ -939,17 +940,18 @@ fn procVertex(in: VertexIn, instanceIndex: u32, depthOnly: bool) -> ProcVertexOu
     }
 
     // ---- ADR-3235: what passes leans on it ----
-    // Read where this vertex stands, so a wide clump is pressed on the side that was touched.
+    // Read at the copy's root; a wide clump where each vertex stands, so it is pressed on the side that was touched.
     var pressPrev = vec3<f32>(0.0);
     if (pressed) {
-        let stands = p0;
+        let stands = pressReadAt(p0, pressRoot.xz, pressWide);
         p0 = p0 + pressLean(srcPos.y, stands, pressScale, 0);
         if (needNormal) {
             p1 = p1 + pressLean(srcPos.y + t1.y * eps, stands, pressScale, 0);
             p2 = p2 + pressLean(srcPos.y + t2.y * eps, stands, pressScale, 0);
         }
         if (!skipVelocity) {
-            pressPrev = pressLean(srcPos.y, pPrevChain, pressScale, 1);
+            let rootPrev = (object.prevModel * vec4<f32>(inst.position.xyz, 1.0)).xyz;
+            pressPrev = pressLean(srcPos.y, pressReadAt(pPrevChain, rootPrev.xz, pressWide), pressScale, 1);
         }
     }
 
@@ -1513,8 +1515,10 @@ fn wireSurfacePoint(pIn: vec3<f32>, nIn: vec3<f32>, inst: InstanceRecord, record
     let nRef = normalize((object.normalMatrix * vec4<f32>(nInst, 0.0)).xyz);
     let now = proc.timeInfo.x;
     var p = deformChain(srcPos, n, nRef, inst, now, object.model);
-    if (plantsPressed(p, 0.0)) {
-        p = p + pressLean(srcPos.y, p, inst.scale.y * length(object.model[1].xyz), 0);
+    let asks = pressReadAt(p, (object.model * vec4<f32>(inst.position.xyz, 1.0)).xz,
+                           object.pressRoot.z * max(abs(s.x), abs(s.z)) * length(object.model[0].xyz));
+    if (plantsPressed(asks, 0.0)) {
+        p = p + pressLean(srcPos.y, asks, s.y * length(object.model[1].xyz), 0);
     }
     if (proc.windSway.w > 0.5) {
         let root = (object.model * vec4<f32>(inst.position.xyz, 1.0)).xyz;

@@ -115,7 +115,7 @@ TEST_CASE("The claude child: Studio's argv and environment, the project folder, 
     const fs::path toolResults = r.rig.account("acc-a") / "projects" / ai::claudeProjectKey(project) / session / "tool-results";
     CHECK(fake::Rig::flag(argv, "--allowedTools") ==
           "mcp__avgen__*,Read(/" + project.string() + "/**),Read(/" + toolResults.string() +
-              "/**),WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*");
+              "/**),WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*,mcp__avgen-reviewer__*");
     // ADR-3085: the closed places are denied on every launch, readable folders or none.
     CHECK(fake::Rig::flag(argv, "--disallowedTools").find("/.ssh/**)") != std::string::npos);
     CHECK(fake::Rig::flag(argv, "--max-turns").empty()); // ADR-2652: no turn cap
@@ -578,7 +578,8 @@ TEST_CASE("After a usage limit, a child that does not end is terminated, its pro
         r.rig.script({fake::Turn{"", {}, "", json{{"limit", true}, {"hangOnLimit", "hang"}}}});
         auto task = r.plane.submit("anything");
         REQUIRE(r.runUntil(task, ai::TaskState::Paused));
-        REQUIRE(r.rig.records("hanging").size() == 1);
+        // The child writes this just after the limit it reports, so the pause can be seen first.
+        REQUIRE(waitUntil([&] { return r.rig.records("hanging").size() == 1; }, std::chrono::seconds{2}));
         CHECK(waitUntil([&] { return !r.plane.claudeSession()->running(); }, std::chrono::seconds{5}));
         CHECK(r.rig.records("signal").empty()); // it did not get to log: SIGTERM ended it
     }

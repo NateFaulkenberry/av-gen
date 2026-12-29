@@ -10,6 +10,7 @@
 #include "ai/context.hpp"
 #include "app/claude_accounts.hpp"
 #include "app/settings.hpp"
+#include "take/take_audio.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -229,9 +230,10 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
           "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),Read(//Users/someone/Desktop/**),"
           "Read(//Volumes/Work/refs/**),"
           "Read(//prefs/claude/accounts/acc-1/projects/p-1/11111111-1111-4111-8111-111111111111/tool-results/**),"
-          "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*");
+          "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*,mcp__avgen-reviewer__*");
     CHECK(at(argv, "--disallowedTools") ==
-          "Read(//Users/someone/.claude/**),Read(//Users/someone/.ssh/**),Read(//private/var/folders/x/T/avgen-art-*/**)");
+          "Read(//**/takes/*/audio.wav),Read(//Users/someone/.claude/**),Read(//Users/someone/.ssh/**),"
+          "Read(//private/var/folders/x/T/avgen-art-*/**)");
     CHECK(all(argv, "--add-dir") ==
           std::vector<std::string>{"/Users/someone/Projects/Tide", "/Users/someone/Desktop", "/Volumes/Work/refs"});
     for (const char* banned : {"Bash", "Edit", "Write", "NotebookEdit", "MultiEdit"}) {
@@ -262,7 +264,7 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
         const auto bare = ai::claudeArguments(c, "/run/mcp.json", "s", std::nullopt);
         CHECK(at(bare, "--allowedTools") ==
               "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),Read(//prefs/claude/accounts/acc-1/projects/p-1/s/tool-results/**),"
-              "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*");
+              "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*,mcp__avgen-reviewer__*");
         CHECK(all(bare, "--add-dir") == std::vector<std::string>{"/Users/someone/Projects/Tide"});
         CHECK(at(bare, "--disallowedTools") != "<absent>");
     }
@@ -271,7 +273,7 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
         c.readableFolders.clear();
         const auto odd = ai::claudeArguments(c, "/run/mcp.json", "s", std::nullopt);
         CHECK(at(odd, "--allowedTools") == "mcp__avgen__*,Read(//prefs/claude/accounts/acc-1/projects/p-1/s/tool-results/**),"
-                                            "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*");
+                                            "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*,mcp__avgen-reviewer__*");
         CHECK(all(odd, "--add-dir") == std::vector<std::string>{"/Users/someone/a,Glob"});
     }
 }
@@ -514,5 +516,33 @@ TEST_CASE("The app's own examples and assets are closed to every role's Read, un
     for (const std::string& d : denied) {
         INFO(d);
         CHECK(rules.find(ai::readRule(d)) != std::string::npos);
+    }
+}
+
+TEST_CASE("No agent reads a take's audio: the launch rules, the art agent's guard and the sandbox",
+          "[ai][file-access][take][adr3336]") {
+    CHECK(take::isTakeAudio("/p/takes/night/audio.wav"));
+    CHECK(take::isTakeAudio("/p/Takes/night/AUDIO.WAV"));
+    CHECK_FALSE(take::isTakeAudio("/p/takes/night/take.json"));
+    CHECK_FALSE(take::isTakeAudio("/p/assets/audio.wav"));
+
+    ai::ClaudeSessionConfig c;
+    c.executable = "/usr/local/bin/claude";
+    c.configDir = "/acc";
+    c.projectDir = "/projects/Tide";
+    c.projectKey = "p";
+    c.roleText = "role";
+    const auto argv = ai::claudeArguments(c, "/run/mcp.json", "11111111-1111-4111-8111-111111111111", std::nullopt);
+    CHECK(at(argv, "--disallowedTools").find("Read(//**/takes/*/audio.wav)") != std::string::npos);
+
+    Tree t;
+    const fs::path audio = t.root / "takes" / "night" / "audio.wav";
+    fs::create_directories(audio.parent_path());
+    std::ofstream(audio) << "a voice";
+    fs::create_symlink(audio, t.root / "other.wav");
+    for (const fs::path& named : {audio, t.root / "other.wav"}) {
+        const nlohmann::json call = {{"tool_name", "Read"}, {"tool_input", {{"file_path", named.string()}}}};
+        INFO(named.string());
+        CHECK_FALSE(ai::readGuardRefusal(call, t.root).empty());
     }
 }

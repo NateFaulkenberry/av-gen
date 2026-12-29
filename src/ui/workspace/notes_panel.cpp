@@ -48,8 +48,11 @@ constexpr float kFieldWidth = 330.0f;
 } // namespace
 
 void NotesController::reset() {
+    enteredAt_ = -1;
     composer_ = InlineComposer{};
     field_.reset();
+    parked_.clear();
+    gestureJob_.clear();
     lateSnaps_.clear();
     viewportPickFor_.clear();
     selected_.clear();
@@ -60,6 +63,101 @@ void NotesController::reset() {
     paneRects_.clear();
     stroke_.reset();
     shownFrame_.clear();
+}
+
+bool NotesController::holds(const std::string& job) const {
+    if (job.empty()) {
+        return false;
+    }
+    const bool writing = field_ && field_->surface == Surface::Pane && !field_->script && composer_.draft().outputJob == job;
+    return writing || (stroke_ && stroke_->target.job == job) || (paneTool_.dragging() && gestureJob_ == job);
+}
+
+namespace {
+bool hasWords(const char* text) { return std::string_view(text).find_first_not_of(" \t\r\n") != std::string_view::npos; }
+} // namespace
+
+void NotesController::keep(InlineComposer& composer, Field& field) {
+    composer.setText(field.text.data());
+    if (composer.draft().kind == "time" && field.timeTo > composer.draft().time.value_or(0.0)) {
+        composer.draft().timeEnd = field.timeTo;
+    }
+    // Words typed over a note that has been sent since are a note of their own: the sent one keeps what was sent.
+    if (composer.editing() && model != nullptr) {
+        const Note* edited = model->notes().find(composer.editId());
+        if (edited != nullptr && edited->status == "sent" && edited->text != field.text.data() && hasWords(field.text.data())) {
+            NoteDraft draft = composer.draft();
+            draft.text = field.text.data();
+            (void)model->addNote(draft, std::chrono::system_clock::now());
+            return;
+        }
+    }
+    apply(composer.finish(ComposeEnd::Enter), field);
+}
+
+void NotesController::keepDrafts() {
+    if (model == nullptr) {
+        return;
+    }
+    for (auto& [job, parked] : parked_) {
+        keep(parked.composer, parked.field);
+    }
+    parked_.clear();
+    if (field_ && !field_->script) {
+        keep(composer_, *field_);
+        composer_ = InlineComposer{};
+        field_.reset();
+    }
+    // Words being changed in the list's own row.
+    if (!editing_.empty()) {
+        if (const Note* n = model->notes().find(editing_)) {
+            if (const auto text = editOutcome(n->text, editText_.data(), ComposeEnd::Blur)) {
+                model->record(model->notes().setText(editing_, *text));
+            }
+        }
+        editing_.clear();
+    }
+}
+
+std::size_t NotesController::draftsWithWords() const {
+    std::size_t out = 0;
+    for (const auto& [job, parked] : parked_) {
+        out += !parked.composer.editing() && hasWords(parked.field.text.data()) ? 1 : 0;
+    }
+    out += field_ && !field_->script && !composer_.editing() && hasWords(field_->text.data()) ? 1 : 0;
+    return out;
+}
+
+void NotesController::park() {
+    composer_.setText(field_->text.data());
+    const std::string job = composer_.draft().outputJob;
+    // One picture holds one note being written: an older one still put away becomes a note now.
+    if (const auto it = parked_.find(job); it != parked_.end()) {
+        keep(it->second.composer, it->second.field);
+    }
+    parked_.insert_or_assign(job, Parked{std::move(composer_), std::move(*field_)});
+    composer_ = InlineComposer{};
+    field_.reset();
+}
+
+void NotesController::unpark(const ResultViewer& viewer) {
+    for (const ViewerPane& pane : viewer.panes()) {
+        const auto it = pane.card == nullptr ? parked_.end() : parked_.find(pane.card->job);
+        if (it == parked_.end()) {
+            continue;
+        }
+        // Words being edited on a note that has since been removed or sent have nothing to go back to.
+        const Note* edited = it->second.composer.editing() ? model->notes().find(it->second.composer.editId()) : nullptr;
+        if (it->second.composer.editing() && (edited == nullptr || edited->status != "open")) {
+            parked_.erase(it);
+            continue;
+        }
+        composer_ = std::move(it->second.composer);
+        field_ = std::move(it->second.field);
+        field_->focus = false;
+        parked_.erase(it);
+        return;
+    }
 }
 
 bool NotesController::snapPending() const {
@@ -117,24 +215,43 @@ void NotesController::beginField(NoteDraft draft, Surface surface, const ResultV
     if (target != nullptr) {
         next.target = *target;
     }
-    ComposeOutcome before = composer_.begin(std::move(draft));
-    if (field_) {
-        apply(before, *field_);
+    if (field_ && field_->surface == Surface::Pane && surface != Surface::Pane && !field_->script) {
+        park();
     }
+    closeForNewField();
+    (void)composer_.begin(std::move(draft));
     field_ = std::move(next);
     startPick();
 }
 
 void NotesController::beginEdit(const Note& note, Surface surface) {
-    ComposeOutcome before = composer_.beginEdit(note);
-    if (field_) {
-        apply(before, *field_);
+    if (field_ && field_->surface == Surface::Pane && surface != Surface::Pane && !field_->script) {
+        park();
     }
+    Note edited = note; // closing the open field may add a note, which moves the model's notes
+    closeForNewField();
+    if (model != nullptr) {
+        if (const Note* current = model->notes().find(edited.id)) {
+            edited = *current; // with the words just kept, when the open field was this note's
+        }
+    }
+    (void)composer_.beginEdit(edited);
     field_ = Field{};
     field_->surface = surface;
-    copyText(field_->text, note.text);
-    composer_.setText(note.text);
-    selected_ = note.id;
+    copyText(field_->text, edited.text);
+    composer_.setText(edited.text);
+    selected_ = edited.id;
+}
+
+// The open field's words are kept as a click elsewhere keeps them. A script's words are in the composer already.
+void NotesController::closeForNewField() {
+    if (field_ && !field_->script) {
+        finishField(ComposeEnd::Blur);
+    } else if (field_) {
+        const ComposeOutcome out = composer_.finish(ComposeEnd::Blur);
+        apply(out, *field_);
+        field_.reset();
+    }
 }
 
 void NotesController::finishField(ComposeEnd how) {
@@ -148,6 +265,9 @@ void NotesController::finishField(ComposeEnd how) {
     const ComposeOutcome out = composer_.finish(how);
     Field done = std::move(*field_);
     field_.reset();
+    if (how == ComposeEnd::Enter && !done.script && out.kind != ComposeOutcome::Kind::Drop) {
+        enteredAt_ = ImGui::GetFrameCount();
+    }
     apply(out, done);
 }
 
@@ -260,7 +380,6 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
     if (!field_ || model == nullptr || field_->surface != surface || field_->script) {
         return false;
     }
-    typingAt_ = ImGui::GetFrameCount();
     Field& f = *field_;
     const bool opened = f.focus; // the frame it opened: the click that opened it is not a click away
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -294,6 +413,9 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
         enter = ImGui::InputTextWithHint("##words", composer_.editing() ? "The note's words" : "What should change here?",
                                          f.text.data(), f.text.size(), ImGuiInputTextFlags_EnterReturnsTrue);
         deactivated = ImGui::IsItemDeactivated();
+        if (opened || ImGui::IsItemActive()) {
+            typingAt_ = ImGui::GetFrameCount();
+        }
         std::string status;
         if (composer_.editing()) {
             status = "Enter saves \xc2\xb7 Esc cancels";
@@ -321,7 +443,7 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
         finishField(ComposeEnd::Enter);
     } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && (deactivated || onField)) {
         finishField(ComposeEnd::Escape);
-    } else if (!opened && !onField &&
+    } else if (surface != Surface::Pane && !opened && !onField &&
                (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
         finishField(ComposeEnd::Blur); // a click elsewhere keeps the words (and a new mark begins with its own field)
     }
@@ -386,11 +508,10 @@ bool NotesController::drawViewport(const CanvasRect& image) {
     }
     viewportImage_ = viewRectOf(image);
     const ImGuiIO& io = ImGui::GetIO();
-    // A note is made with Space held over the picture, nobody typing and no Cmd, Ctrl or Alt; a gesture that began with
-    // Space stays the notes' to its end, even if Space is let go first.
-    viewportTool_.active = viewportTool_.dragging() ||
-                           (image.hovered && ImGui::IsKeyDown(ImGuiKey_Space) && !io.WantTextInput && !io.KeyCtrl &&
-                            !io.KeySuper && !io.KeyAlt);
+    // A note is made with Cmd held over the picture, nobody typing; a gesture that began with Cmd stays the notes' to its
+    // end, even if Cmd is let go first.
+    viewportTool_.active =
+        viewportTool_.dragging() || (image.hovered && noteModifierHeld(io) && !io.WantTextInput);
     const double t = now();
     NotesOverlayOptions o;
     o.time = t;
@@ -546,6 +667,9 @@ void NotesController::drawRow(const Note& n, float width) {
                 model->record(model->notes().setText(n.id, *text));
             }
             editing_.clear();
+            if (enter) {
+                enteredAt_ = ImGui::GetFrameCount();
+            }
         }
     } else {
         ImGui::PushStyleColor(ImGuiCol_Text, dim ? p.textMuted : p.text);
@@ -902,7 +1026,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     const bool pointerHere = pane.hovered && pane.pane.contains(m.x, m.y);
     if (mine.empty() && !field_ && !paneTool_.dragging() &&
         (pointerHere || (!pane.hovered && pane.role == 'A' && model->notes().live().empty()))) {
-        const char* hint = "Space + click to pin a note  \xc2\xb7  Space + drag to box one";
+        const char* hint = "Cmd + click to pin a note  \xc2\xb7  Cmd + drag to box one";
         const ImVec2 sz = ImGui::CalcTextSize(hint);
         const float padX = 8.0f;
         const float padY = 4.0f;
@@ -927,7 +1051,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
         }
         std::optional<NoteDraft> made = paneTool_.update(rect, over, "result", target.time);
         if (!made && pendingPin_ && pendingPin_->job == card.job) {
-            // The viewer's menu asked for a pin here: the same mark a Space + click makes.
+            // The viewer's menu asked for a pin here: the same mark a Cmd + click makes.
             const auto u = [&](float x) { return std::clamp(static_cast<double>((x - rect.x) / rect.width), 0.0, 1.0); };
             const auto v = [&](float y) { return std::clamp(static_cast<double>((y - rect.y) / rect.height), 0.0, 1.0); };
             const double minSpan = 6.0 / std::max(1.0f, std::min(rect.width, rect.height));
@@ -948,6 +1072,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
             beginField(std::move(*draft), Surface::Pane, &target);
         }
         paneOwner_ = paneTool_.dragging() ? pane.role : char(0);
+        gestureJob_ = paneTool_.dragging() ? card.job : std::string();
     }
 }
 
@@ -966,7 +1091,10 @@ void NotesController::drawViewerField(const ResultViewer& viewer) {
         }
         stroke_.reset();
     }
-    if (viewerHovered && !field_) {
+    if (field_ && field_->surface == Surface::Pane && !field_->script && viewerHovered && !io.WantTextInput &&
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        finishField(ComposeEnd::Escape);
+    } else if (viewerHovered && !io.WantTextInput) {
         const bool hasSelection = !selected_.empty() && model->notes().find(selected_) != nullptr;
         const auto key = [&](ImGuiKey k, NoteKey nk) {
             return ImGui::IsKeyPressed(k, false) ? viewerKey(nk, io.WantTextInput, hasSelection) : KeyAction::None;
@@ -981,17 +1109,25 @@ void NotesController::drawViewerField(const ResultViewer& viewer) {
             }
         }
     }
+    if (!field_) {
+        unpark(viewer);
+    }
     if (!field_ || field_->surface != Surface::Pane) {
         return;
     }
-    const std::string& job = composer_.draft().outputJob;
+    const std::string job = composer_.draft().outputJob;
     const auto it = paneRects_.find(job);
     if (it == paneRects_.end() || it->second.frame != ImGui::GetFrameCount()) {
         const bool shown = std::any_of(viewer.panes().begin(), viewer.panes().end(), [&](const ViewerPane& p) {
             return p.card != nullptr && p.card->job == job;
         });
         if (!shown) {
-            finishField(ComposeEnd::Blur); // its result is no longer in the viewer: keep what was typed
+            if (field_->script) {
+                finishField(ComposeEnd::Blur);
+            } else {
+                park(); // its result is not the one shown: kept until it is
+                unpark(viewer);
+            }
         }
         return; // shown but its picture is not drawn yet: the field waits for it
     }

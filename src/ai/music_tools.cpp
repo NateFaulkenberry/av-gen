@@ -25,9 +25,11 @@
 #include "music/song_answers.hpp"
 #include "music/song_job.hpp"
 #include "music/timeline.hpp"
+#include "scene/composition.hpp"
 #include "seq/apply_structure.hpp"
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include <algorithm>
 #include <atomic>
@@ -835,6 +837,11 @@ std::string eventTypeList() {
     return out;
 }
 
+constexpr const char* kNoBuildFound =
+    "No build was found here. That does not mean there is none: builds are often missed in finished masters, which hardly get "
+    "louder. Look for a stem named for one (build, riser, sweep, fill), and at onsets, brightness and bass in the bars before a "
+    "big entrance.";
+
 ToolResult findEventsTool(const json& args, ToolContext& ctx) {
     app::Engine& engine = ctx.engine();
     const SongRead read = readSong(engine);
@@ -870,6 +877,7 @@ ToolResult findEventsTool(const json& args, ToolContext& ctx) {
 
     const music::EventsResult found = music::findEvents(read.input);
     json events = json::array();
+    bool buildFound = false; // among all that match, shown or not
     std::size_t total = 0;
     for (const music::MusicEvent& e : found.events) {
         if (!types.empty() && !types.contains(music::eventTypeName(e.type))) {
@@ -883,6 +891,7 @@ ToolResult findEventsTool(const json& args, ToolContext& ctx) {
             continue;
         }
         ++total;
+        buildFound = buildFound || e.type == music::EventType::Build;
         if (events.size() < limit) {
             events.push_back(eventJson(e));
         }
@@ -901,7 +910,12 @@ ToolResult findEventsTool(const json& args, ToolContext& ctx) {
     out["barSeconds"] = round3(found.barSeconds);
     out["barsFromBeatGrid"] = found.barsFromBeatGrid;
     out["unavailable"] = unavailableJson(found.unavailable);
-    return ToolResult::ok(std::move(out), fmt::format("{} event(s)", total));
+    // The rules look for a level that climbs, which a loud, finished master hardly does (docs/music-intelligence/05-evaluation.md).
+    // An answer without a build must not read as a song without one.
+    if ((types.empty() || types.contains("build")) && !buildFound) {
+        out["buildsNote"] = kNoBuildFound;
+    }
+    return ToolResult::ok(std::move(out), fmt::format("{} event(s){}", total, out.contains("buildsNote") ? "; no build found, which does not mean there is none" : ""));
 }
 
 // ---- audio.compare_sections -----------------------------------------------------------------------------------------
@@ -1018,7 +1032,7 @@ ToolResult compareStems(const json& args, ToolContext& ctx) {
     if (keys.empty() && engine.stems().size() < 2) {
         return refuse(ToolErrorCode::FailedPrecondition,
                       fmt::format("comparing needs at least two stems and this project has {}", engine.stems().size()),
-                      "audio.import_stem adds a stem");
+                      "audio.import_stem adds a stem the person asks for; never bring one in to have something to compare");
     }
     const SongRead read = readSong(engine);
     music::TimeSpan span;
@@ -1114,6 +1128,15 @@ ToolResult setFeeds(const json& args, ToolContext& ctx) {
                 return refuse(ToolErrorCode::InvalidArguments,
                               fmt::format("'{}' is not a role (the roles are {})", given, joinNames(audio::kSourceRoleNames)),
                               "use role.<role>, a stem key, or audio for the mix", json{{"field", name}});
+            }
+            value = given;
+        } else if (audio::feedIsContact(given)) {
+            const std::vector<std::string> sent = engine.composition() != nullptr ? engine.composition()->contactSignalNames() : std::vector<std::string>{};
+            if (std::find(sent.begin(), sent.end(), given) == sent.end()) {
+                return refuse(ToolErrorCode::InvalidArguments,
+                              fmt::format("no contact rule of this scene sends the signal '{}' (sent now: {})", given,
+                                          sent.empty() ? "none" : fmt::format("{}", fmt::join(sent, ", "))),
+                              "add it first: contact.set_rule with a `signal`", json{{"field", name}});
             }
             value = given;
         } else {
@@ -1668,7 +1691,7 @@ void registerMusicTools(ToolRegistry& registry) {
         "Entrances and exits of stems, silences, builds, drops and breaks, found by rules over the finished analysis (no model, "
         "nothing named by an instrument). Each event has its type, when (start and end, or `at` for an instant), the stems "
         "it is about, a confidence, kind and the plain-words `basis` it was found from. Builds and drops are the least "
-        "certain: read the basis, and check a surprising one with audio.get_timeline. No chord changes, melody or notes are found. Filters: types, start and end, stem. "
+        "certain: read the basis, and check a surprising one with audio.get_timeline. Most builds in finished songs are missed: none listed does not mean none there. No chord changes, melody or notes are found. Filters: types, start and end, stem. "
         "Time order; `limit` (default 40, most 200) cuts the list and `total`, `leftOut` and `note` say so. Starts nothing. "
         "Refused in a live show: it takes tens of milliseconds on a long song.",
         schema::object({{"types", schema::array(schema::string("An event type", {"entrance", "exit", "silence", "build", "drop", "break"}),
@@ -1682,6 +1705,7 @@ void registerMusicTools(ToolRegistry& registry) {
                         {"total", schema::integer("Events that match")},
                         {"shown", schema::integer("Events returned")},
                         {"leftOut", schema::integer("Events not returned")},
+                        {"buildsNote", schema::string("Present when no build was found: builds are often missed, so it is not proof there is none")},
                         {"limit", schema::integer("The limit used")},
                         {"barSeconds", schema::number("What a bar was taken to be")},
                         {"barsFromBeatGrid", schema::boolean("True when bars came from the beat grid, else two seconds")},
@@ -1729,12 +1753,16 @@ void registerMusicTools(ToolRegistry& registry) {
 
     json feedProps = json::object();
     for (const char* n : kFeedNames) {
-        feedProps[n] = schema::string(std::string("Source for ") + n + ": audio or \"\" (the mix), a stem key, or role.<role>");
+        const std::string_view feed = n;
+        const bool hit = feed == "hits" || feed == "low" || feed == "onset";
+        feedProps[n] = schema::string(std::string("Source for ") + n + ": audio or \"\" (the mix), a stem key" +
+                                      (hit ? ", role.<role>, or contact.<name>" : ", or role.<role>"));
     }
     add(registry, "audio.set_feeds", "Choose the audio feeds",
         "Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, "
-        "historyOnsets. A value is \"audio\" or \"\" (the mix), a stem key (or stem.<key>), or role.<role>. Feeds you do "
-        "not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid "
+        "historyOnsets. A value is \"audio\" or \"\" (the mix), a stem key (or stem.<key>), or role.<role>. hits, low and onset also take "
+        "contact.<name>, a signal that a contact rule of the scene sends (contact.set_rule): then steps, landings or touches "
+        "drive all that follows the music's hits, and the sound does not. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid "
         "names. One undoable step. Refused in a live show: it rebuilds the beat grid.",
         schema::object(std::move(feedProps)),
         editAnnotations("changing a feed rebuilds the beat grid and the response feed, which stalls the live frame"),

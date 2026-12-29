@@ -17,7 +17,8 @@
 //
 // THE TEXTURE is one RGBA8 texture the size of the clip, made on the UI thread by `makeSink` once the file's size is
 // known, and written in place by `pump` (one upload per new frame). The player is GPU-free: the sink is the seam.
-// Audio is not played.
+// THE SOUND (ADR-3379) is kit::ClipSound's. The player only offers what it needs: the time its clock is at
+// (`playSeconds`), how often the playhead jumped (`jumps`), and `followSound`, which moves the clock to the sound.
 //
 // UI thread: everything except the worker. `pump` once per frame.
 
@@ -83,6 +84,17 @@ public:
     // Pauses and moves the playhead by `delta` frames (clamped).
     void step(int delta);
 
+    // ---- the sound's view of the clock (ADR-3379) -------------------------------------------------------------------
+    // Playing, and a pump has started the clock since the last jump.
+    [[nodiscard]] bool clockRunning() const { return playing_ && !rebase_; }
+    // The clip's time now by the playing clock (seconds from frame 0; not rounded to a frame).
+    [[nodiscard]] double playSeconds() const;
+    // Rises on every jump: a play, a pause, a seek, a step.
+    [[nodiscard]] std::uint64_t jumps() const { return jumps_; }
+    // The sound is at `seconds` of the clip now (after `pump`): the clock is moved toward it when they part
+    // (clip::SoundFollow). The playhead never goes back while playing.
+    void followSound(double seconds);
+
     // ---- counts since the player opened (measurement) -------------------------------------------------------------
     struct Stats {
         std::uint64_t shown = 0;   // frames uploaded to the texture
@@ -112,6 +124,9 @@ private:
     double playClock_ = 0.0;     // the clock when the playhead was last (re)based while playing
     bool rebase_ = false;        // a jump since the last pump: the next pump is the play clock's zero
     std::uint64_t playFrom_ = 0; // the playhead then
+    std::uint64_t jumps_ = 0;
+    clip::SoundFollow follow_;
+    double followAt_ = 0.0; // the clock at the last `followSound`
 
     // Shared with the worker.
     mutable std::mutex mutex_;

@@ -648,6 +648,9 @@
           ],
           "type": "string"
         },
+        "anisotropy": {
+          "x-avgen-untyped": true
+        },
         "baseColor": {
           "items": {
             "type": "number"
@@ -684,8 +687,14 @@
         "program": {
           "type": "string"
         },
+        "refraction": {
+          "x-avgen-untyped": true
+        },
         "roughness": {
           "type": "number"
+        },
+        "thinFilm": {
+          "x-avgen-untyped": true
         },
         "toon": {
           "description": "ADR-1071.",
@@ -2046,13 +2055,126 @@
         "distribution": {
           "anyOf": [
             {
-              "description": "single: one copy.",
+              "description": "single: one copy. The other keys belong to other kinds; a saved scene carries them and a single copy ignores them.",
               "properties": {
+                "alignToSpline": {
+                  "type": "boolean"
+                },
+                "center": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
                 "count": {
                   "type": "integer"
                 },
+                "end": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "endAngle": {
+                  "type": "number"
+                },
+                "generator": {
+                  "x-avgen-untyped": true
+                },
+                "gridCount": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "gridSpacing": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
                 "kind": {
                   "const": "single"
+                },
+                "orientAlong": {
+                  "type": "boolean"
+                },
+                "orientation": {
+                  "enum": [
+                    "none",
+                    "outward",
+                    "inward",
+                    "tangent"
+                  ],
+                  "type": "string"
+                },
+                "plane": {
+                  "enum": [
+                    "xz",
+                    "xy",
+                    "yz"
+                  ],
+                  "type": "string"
+                },
+                "points": {
+                  "x-avgen-untyped": true
+                },
+                "radius": {
+                  "type": "number"
+                },
+                "radiusGrowth": {
+                  "type": "number"
+                },
+                "roll": {
+                  "type": "number"
+                },
+                "spacing": {
+                  "type": "number"
+                },
+                "spiralAngle": {
+                  "type": "number"
+                },
+                "spiralHeight": {
+                  "type": "number"
+                },
+                "spline": {
+                  "type": "string"
+                },
+                "splineEnd": {
+                  "type": "number"
+                },
+                "splineOffset": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "splineStart": {
+                  "type": "number"
+                },
+                "start": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "startAngle": {
+                  "type": "number"
+                },
+                "turns": {
+                  "type": "number"
                 }
               },
               "required": [
@@ -2155,16 +2277,88 @@
         "source": {
           "anyOf": [
             {
-              "description": "box",
+              "description": "box: uses size, subdivisions, bevel and bevelSegments. The other keys belong to other kinds; a saved scene carries them and a box ignores them.",
               "properties": {
+                "asset": {
+                  "type": "string"
+                },
                 "bevel": {
                   "type": "number"
                 },
                 "bevelSegments": {
                   "type": "integer"
                 },
+                "caps": {
+                  "type": "boolean"
+                },
+                "curve": {
+                  "x-avgen-untyped": true
+                },
+                "fiberLength": {
+                  "type": "number"
+                },
+                "fiberMinPixels": {
+                  "type": "number"
+                },
+                "fiberSegments": {
+                  "type": "integer"
+                },
+                "fiberTaper": {
+                  "type": "number"
+                },
+                "fiberWidth": {
+                  "type": "number"
+                },
+                "font": {
+                  "x-avgen-untyped": true
+                },
+                "generated": {
+                  "x-avgen-untyped": true
+                },
+                "generatedPart": {
+                  "type": "integer"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "heightSegments": {
+                  "type": "integer"
+                },
                 "kind": {
                   "const": "box"
+                },
+                "majorRadius": {
+                  "type": "number"
+                },
+                "majorSegments": {
+                  "type": "integer"
+                },
+                "meshBudget": {
+                  "type": "integer"
+                },
+                "minorRadius": {
+                  "type": "number"
+                },
+                "minorSegments": {
+                  "type": "integer"
+                },
+                "pointSize": {
+                  "type": "number"
+                },
+                "radialSegments": {
+                  "type": "integer"
+                },
+                "radius": {
+                  "type": "number"
+                },
+                "reference": {
+                  "type": "string"
+                },
+                "rings": {
+                  "type": "integer"
+                },
+                "segments": {
+                  "type": "integer"
                 },
                 "size": {
                   "description": "Metres.",
@@ -2177,6 +2371,42 @@
                 },
                 "subdivisions": {
                   "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "textAlign": {
+                  "type": "integer"
+                },
+                "textDepth": {
+                  "type": "number"
+                },
+                "textSize": {
+                  "type": "number"
+                },
+                "textTracking": {
+                  "type": "number"
+                },
+                "textVAlign": {
+                  "type": "integer"
+                },
+                "tubeCaps": {
+                  "type": "boolean"
+                },
+                "tubeRadius": {
+                  "type": "number"
+                },
+                "tubeSegments": {
+                  "type": "integer"
+                },
+                "tubeSides": {
+                  "type": "integer"
+                },
+                "tubeTaper": {
+                  "type": "number"
+                },
+                "tubeTwist": {
+                  "type": "number"
                 }
               },
               "required": [
@@ -2657,7 +2887,7 @@
                     },
                     "glow": {
                       "additionalProperties": true,
-                      "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock.",
+                      "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock. It does not light the things near it.",
                       "properties": {
                         "color": {
                           "description": "Its colour, red green blue, 0 to 1",

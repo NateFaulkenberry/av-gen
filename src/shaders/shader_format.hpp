@@ -88,6 +88,7 @@ struct ShaderDescription {
     std::vector<InputDesc> inputs;
     std::vector<PassDesc> passes; // at least one (a default output pass is added when empty)
     bool depth = false;           // "DEPTH": reads the scene's depth and camera (ADR-3330)
+    bool surface = false;         // the body defines `surface`, not `mainImage` (ADR-3345, surface_shader.hpp)
 };
 
 struct ParsedShader {
@@ -122,6 +123,12 @@ void packInputs(const ShaderDescription& description, const InputsLayout& layout
 // `// ---- user body ----`; its first line reads `... N prologue lines; body starts at line N+1`,
 // so a compiler line L maps to body line L - N and to source line bodyLineOffset + (L - N) - 1.
 std::string generateModuleSource(const ShaderDescription& description, const std::string& body);
+
+// The pieces of the prologue a surface shader shares: the `Std` and `Inputs` structs with their uniforms, in `group` at
+// `binding` and `binding + 1`.
+std::string standardUniformsWgsl(const ShaderDescription& description, std::uint32_t group, std::uint32_t binding);
+// The triangle over the whole picture and the fragment entry that calls mainImage.
+std::string fullScreenEntryPointsWgsl();
 
 // Resolves a pass size expression against the layer size. Errors on malformed expressions.
 Result<std::uint32_t> evaluateSizeExpression(const std::string& expr, std::uint32_t width, std::uint32_t height);

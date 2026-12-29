@@ -32,6 +32,7 @@ enum class MidiKind : std::uint8_t {
     Start,
     Continue,
     Stop,
+    SongPosition,    // system common F2: value14 = sixteenth notes from the start of the song
     Nrpn,            // ADR-1702: decoded from CC 99/98 + 6/38/96/97 (NrpnDecoder), never by the parser
     Rpn,             // ADR-1702: decoded from CC 101/100 + 6/38/96/97
     DeviceRemoved,   // ADR-1701: a source went away (device = its slot, or kAllMidiDevices); queued in order
@@ -103,6 +104,7 @@ struct MidiDeviceSlot {
     case MidiKind::Start:
     case MidiKind::Continue:
     case MidiKind::Stop:
+    case MidiKind::SongPosition:
     case MidiKind::DeviceRemoved:
     case MidiKind::Other: return false;
     default: return !device.id.starts_with("inject:");

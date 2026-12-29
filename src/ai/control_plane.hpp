@@ -129,6 +129,8 @@ public:
     // and the closed places (and the entries refused, with why).
     [[nodiscard]] ReadAccess readAccessNow() const;
     // The delegated roles as the next launch will define them (empty: no delegation), and each one's model by role name.
+    // Each role's model, without asking which applications can run (that walks their folders): for a view.
+    [[nodiscard]] std::map<std::string, std::string> agentModelsNow() const;
     [[nodiscard]] std::vector<AgentRole> agentRolesNow() const;
     // ADR-2419: where Blender and blender-mcp are, for the art agent's lane. Applies to the next art call (a running
     // server is ended). Without both, or without the macOS sandbox, the art lane is off and `artLaneStatus` says why.

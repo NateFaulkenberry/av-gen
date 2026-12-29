@@ -1321,6 +1321,10 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     if (nlohmann::json direction = creativeDirection_.toJson(); !direction.is_null()) {
         doc["creativeDirection"] = std::move(direction);
     }
+    // ADR-3371: what the person has approved, only when there is something.
+    if (nlohmann::json approved = approved_.toJson(); !approved.is_null()) {
+        doc["approved"] = std::move(approved);
+    }
     // ADR-3204: the answers kept about the song, only when there are some, so a project without them saves as it did.
     if (songAnalysis_) {
         doc["songAnalysis"] = songAnalysis_->toJson();
@@ -1453,7 +1457,7 @@ constexpr std::string_view kProjectKeys[] = {
     "staging",       "states",          "palette",       "director",      "worldMacros",    "composition",
     "sequence",      "render",          "pathtrace",     "transport",     "feeds",          "sonic",
     "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects", "editor",
-    "timelineGroups", "creativeDirection", "songAnalysis",
+    "timelineGroups", "creativeDirection", "songAnalysis", "approved",
 };
 
 } // namespace
@@ -1549,6 +1553,35 @@ std::size_t Engine::dropPinnedOverrides() {
         parameterBasis_.loaded.erase(path);
     }
     return pinned.paths.size();
+}
+
+Result<void> Engine::reloadCurrentProject(const std::filesystem::path& scratch) {
+    if (auto r = writeProjectCopy(scratch); !r) {
+        return std::unexpected(r.error());
+    }
+    return returnTo(projectPlace(), scratch);
+}
+
+Engine::ProjectPlace Engine::projectPlace() const {
+    return {projectPath_,     compositionPath_,     sceneEdit_,       sceneEdit_.projectGeneration == projectGeneration_,
+            projectBaseline_, projectBaselineValid_, parameterBasis_, revisions_};
+}
+
+Result<void> Engine::returnTo(const ProjectPlace& place, const std::filesystem::path& copy) {
+    if (auto r = loadProject(copy); !r) {
+        return std::unexpected(r.error());
+    }
+    projectPath_ = place.project;
+    compositionPath_ = place.composition;
+    sceneEdit_ = place.sceneEdit;
+    if (place.editedThisDocument) {
+        sceneEdit_.projectGeneration = projectGeneration_;
+    }
+    projectBaseline_ = place.baseline;
+    projectBaselineValid_ = place.baselineValid;
+    parameterBasis_ = place.basis;
+    revisions_ = place.revisions;
+    return {};
 }
 
 Result<void> Engine::writeProjectCopy(const std::filesystem::path& path) {
@@ -2246,6 +2279,15 @@ std::uint64_t Engine::bumpProjectRevisionFromHistory(RevisionScope scope) {
     return revisions_.project;
 }
 
+void Engine::setApproved(params::ApprovedList next) {
+    if (next == approved_) {
+        return;
+    }
+    approved_ = std::move(next);
+    ++approvedChanges_;
+    bumpProjectRevision();
+}
+
 void Engine::noteAuthoredWriteWithoutUndo(RevisionScope scope) { bumpProjectRevision(scope); }
 
 bool Engine::setAuthoredBaseWithoutUndo(params::IParameter& param, std::size_t component, float value) {
@@ -2723,13 +2765,13 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     // playing before: opening a project with no `assets.audio` used to leave the previous piece
     // loaded, under a scene it was never written for, with a transport whose duration came from it.
     //
-    // A live *input* is a device choice rather than project state and is left alone -- it already
-    // holds no file, so there is nothing here for this to clear.
+    // A live *input* is a device choice rather than project state and is left running; a song it had
+    // set aside goes with the project that owned it.
     {
         const auto assets = doc.find("assets");
         const bool statesAudio = assets != doc.end() && assets->is_object() &&
                                  (assets->contains("audioClips") || assets->contains("audio"));
-        if (!statesAudio && input_ == nullptr && (hasAudio() || !audioClips_.empty())) {
+        if (!statesAudio && (hasAudio() || !audioClips_.empty())) {
             if (auto r = setAudioClips({}); !r) {
                 warn("audio: " + r.error().message);
             }
@@ -3387,6 +3429,14 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
             warn(problem);
         }
     }
+    // ADR-3371: lenient, like the direction.
+    {
+        std::vector<std::string> problems;
+        approved_ = params::ApprovedList::fromJsonLenient(doc.contains("approved") ? doc["approved"] : nlohmann::json(), problems);
+        for (const std::string& problem : problems) {
+            warn(problem);
+        }
+    }
     // ADR-3204: lenient, like the direction: a block that cannot be read is one warning and no stored analysis, never a
     // failed load. Nothing is analysed here and no provider is asked; the beat clock reads the block in rebuildFeeds.
     {
@@ -3637,10 +3687,14 @@ void Engine::newProject() {
     render_ = RenderSettings{};
     editorDraft_ = {}; // ADR-2203
     creativeDirection_ = {}; // ADR-3203: a new project starts with no direction
+    approved_ = {};          // ADR-3371: nor approvals
     songAnalysis_.reset();   // ADR-3204: nor stored answers
     controlHub_.setMap(control::ControlMap{});
     outputs_ = nlohmann::json::array();
     setTempoSource(TempoSource::Analysis);
+    clock_.live = {}; // ADR-3359: beat 1 is the start
+    pendingBeatMark_ = -1;
+    taps_.clear();
     // The meter's settings belong to a piece (ADR-896); a new one starts detected.
     setMeterSettings(MeterSettings{});
     ensureControlSource();
@@ -3656,9 +3710,7 @@ void Engine::newProject() {
     // were saved with it.
     setStems({});
     setFeeds(audio::Feeds{});
-    if (input_ == nullptr) {
-        static_cast<void>(installAudio(nullptr));
-    }
+    static_cast<void>(installAudio(nullptr)); // with a live input open, this drops a song set aside
     projectPath_.clear();
     projectWarnings_.clear();
     projectSceneError_.clear();

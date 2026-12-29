@@ -236,6 +236,36 @@ TEST_CASE("live profile: the record builds, and its JSON keeps estimated and mea
     CHECK(text.find("specific to this machine") != std::string::npos);
 }
 
+TEST_CASE("live profile: the report says how evenly the pictures were shown", "[live-profile][adr3364]") {
+    std::vector<LiveProfileFrame> frames(60);
+    for (auto& f : frames) {
+        f.frameMs = 33.3;
+        f.gpuMs = 12.0;
+    }
+    LiveProfileRecord r;
+    r.conditions.budgetMs = 1000.0 / 30.0;
+    r.conditions.displayRefreshHz = 60.0;
+    buildLiveProfile(r, frames, true);
+    CHECK(r.budget.deadlineMisses == 0);
+    CHECK(liveProfileJson(r).at("pictures").is_null());
+    CHECK(liveProfileText(r).find("even pictures: not measured: no picture has been timed yet") != std::string::npos);
+    r.pictures.handover = {true, false, 450, 0, 0};
+    CHECK(liveProfileText(r).find("the system has not said when any picture was shown (450 handed over, 0 reported, 0 of "
+                                  "those never shown)") != std::string::npos);
+    CHECK(liveProfileJson(r).at("picturesHandover").at("given") == 450);
+
+    r.pictures = {true, "projection", 33.3, {}, {300, 40, 38, 2, 83.4, 10.0}, {}, 0};
+    const nlohmann::json j = liveProfileJson(r);
+    CHECK(j.at("pictures").at("evenPercent") == 74.0);
+    CHECK(j.at("pictures").at("missed") == 2);
+    CHECK(liveProfileText(r).find("even pictures: 74.0% of 300 on the display; 40 held too long, 38 too short, 2 missed") !=
+          std::string::npos);
+
+    r.pictures = {};
+    buildLiveProfile(r, frames, false); // headless: nothing is shown, and the text does not mention it
+    CHECK(liveProfileText(r).find("even pictures") == std::string::npos);
+}
+
 TEST_CASE("live profile: headless budgets the pipelined frame, not the serial wall clock", "[live-profile]") {
     std::vector<LiveProfileFrame> frames(60);
     for (auto& f : frames) {

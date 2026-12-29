@@ -131,6 +131,8 @@ public:
     // unsaved. False when no project is open.
     bool setDirection(const std::string& field, std::string text);
     bool keepDirection(const std::string& field);
+    // ADR-3371: Remove on an entry of Overview's Approved list. False when no project is open.
+    bool withdrawApproval(const std::string& id);
     [[nodiscard]] int directionCallsInFlight() const { return directionInFlight_; }
     // Which project typed-but-uncommitted text belongs to. It stays the same when Save As gives the open project another
     // file, and changes when another project is opened or made, so text is neither lost nor written into the wrong one.

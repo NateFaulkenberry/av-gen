@@ -179,7 +179,7 @@ public:
     // A drag with the right button, as a person looks around.
     StepResult dragRight(float x0, float y0, float x1, float y1, int steps = 8);
     StepResult key(const std::string& chord);
-    // A left drag with a key held through the press, the travel and the release (Space + drag pans the result viewer).
+    // A left drag with a key held through the press, the travel and the release (D + drag draws on a result).
     StepResult dragHeld(const std::string& chord, float x0, float y0, float x1, float y1, int steps = 8);
     // A drag with another button held (1 right, 2 middle).
     StepResult dragButton(int button, float x0, float y0, float x1, float y1, int steps = 8);
@@ -210,7 +210,22 @@ public:
     // This machine's saved live audio input (Show setup's choice), for a case about who may open it. Scratch settings
     // only: a run has its own preferences folder.
     void setSavedAudioInput(const std::string& name);
+    // ADR-3336: Studio's generated test signal as this machine's chosen input, opened the way Show setup opens one (no
+    // device is in its list and none is touched); and both put back.
+    [[nodiscard]] std::string openSyntheticInput(); // "" when it opened
+    void closeSyntheticInput();
+    // ADR-3335..3338: what is being recorded or watched, and the take the Render page has been given.
+    struct TakeNow {
+        bool recording = false;
+        double countIn = 0.0;
+        double seconds = 0.0;
+        std::filesystem::path directory; // of the take being recorded, or the last one
+        std::string watching;            // the take playing in Studio, "" when none
+    };
+    [[nodiscard]] TakeNow takeNow() const;
+    [[nodiscard]] std::string renderTake() const;
     [[nodiscard]] ContactSoundPreview::State contactSounds() const; // ADR-3241
+    [[nodiscard]] std::array<float, 2> clockFromSize() const; // the MIDI panel's "Clock from" box, zero before drawn
     // The edit history's undo stack, labels oldest first, and who made the newest entry ("" is the person).
     [[nodiscard]] std::vector<std::string> historyLabels() const;
     [[nodiscard]] std::string newestAuthor() const;
@@ -276,18 +291,20 @@ public:
     [[nodiscard]] Pose viewportPose() const;
     // The camera the newest frame was drawn through, whatever chose it.
     [[nodiscard]] Pose drawnPose() const;
-    // Perform's Output picture: its texels and the pixels it covers on screen; shown false for a placeholder.
-    struct OutputPicture {
-        bool shown = false;
-        std::uint32_t width = 0, height = 0;
-        float pixelsWide = 0.0f, pixelsHigh = 0.0f;
-    };
-    [[nodiscard]] OutputPicture outputPicture() const;
+    // The picture the world is drawn into, in texels: what outputs and the projector are given.
+    [[nodiscard]] std::array<std::uint32_t, 2> liveTarget() const;
     [[nodiscard]] bool projecting() const;
     // Arranging this machine's choice (scratch settings): a 640x360 window on this screen, as with one display.
     void chooseWindowedProjection();
-    // The longest time between two frames since the last reset.
-    void resetWorstFrame() { worstFrameMs_ = 0.0; }
+    // The longest time between two frames since the last reset, how many frames there were, and how many of them
+    // took over 33 ms (two refreshes of a 60 Hz screen).
+    void resetWorstFrame() {
+        worstFrameMs_ = 0.0;
+        timedFrames_ = 0;
+        longFrames_ = 0;
+    }
+    [[nodiscard]] int timedFrames() const { return timedFrames_; }
+    [[nodiscard]] int longFrames() const { return longFrames_; }
     [[nodiscard]] double worstFrameMs() const { return worstFrameMs_; }
     // The project's output frame (render width and height).
     [[nodiscard]] std::array<std::uint32_t, 2> outputFrame() const;
@@ -424,11 +441,14 @@ private:
     bool done_ = false;
     std::chrono::steady_clock::time_point lastFrameAt_{};
     double worstFrameMs_ = 0.0;
+    int timedFrames_ = 0;
+    int longFrames_ = 0;
     bool injecting_ = false;
     int failures_ = 0;
     int warmup_ = 0;
     int settle_ = 0;
     int settleEscapes_ = 0;
+    bool closeSettings_ = false; // a failed test left Settings open: closed once its picture is taken
     bool testStarted_ = false; // startTest() ran for tests_[test_]
     bool cleaningUp_ = false;  // the verdict is in; tests_[test_].cleanup is running
     std::size_t cleanupStep_ = 0;

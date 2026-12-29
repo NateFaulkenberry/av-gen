@@ -217,11 +217,15 @@ const NoteTrack& LiveNotes::at(double seconds) {
 LiveSonic::LiveSonic() = default;
 
 void LiveSonic::begin() {
+    beginAt(hostNowNs());
+}
+
+void LiveSonic::beginAt(std::uint64_t originNs) {
     const float scale = runtime_.timeScale();
     runtime_.reset();
     runtime_.setTimeScale(scale);
     notes_.clear();
-    originNs_ = hostNowNs();
+    originNs_ = originNs;
     lastPublish_ = 0.0;
     lastMidiSeconds_ = -1e9;
     lastAudioSeconds_ = -1e9;

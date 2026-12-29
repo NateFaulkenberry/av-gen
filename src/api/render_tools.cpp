@@ -17,8 +17,12 @@
 // first, so a capture of frame N is frame N of a render from 0; `seek` jumps there, which is O(1) but may differ by
 // small amounts on stateful content (route envelopes, simulations, temporal history: the probe in ADR-2159).
 
+#include "take/take_format.hpp"
+#include "take/take_reader.hpp"
+#include "take/take_writer.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
+#include "api/picture_tools.hpp"
 #include "api/jobs.hpp"
 #include "api/light_steps.hpp"
 #include "api/picture_change.hpp"
@@ -30,6 +34,7 @@
 #include "api/view_host.hpp"
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
+#include "take/take_audio.hpp"
 #include "core/hash.hpp"
 #include "core/time.hpp"
 #include "pathtrace/denoise.hpp"
@@ -37,6 +42,7 @@
 #include "scene/camera_move.hpp"
 #include "scene/composition.hpp"
 
+#include <memory>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
@@ -143,7 +149,11 @@ json jobRecordSchema(bool withTimedOut) {
         {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of "
                             "the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, "
                             "step}]}, times in the song; a cut is a large step too, so check the times against your own "
-                            "cuts; null for one frame or EXR), pictureChange (how much of the picture changes, in percent of it: "
+                            "cuts; null for one frame or EXR), lightRepeats (how often the light repeats: {share, perSecond, "
+                            "start, end, over: [{start, end}], limit}. `share` is the most of the picture, in percent, that "
+                            "brightens and dims twice a second or more in any 2 s, `perSecond` how often; `over` is where the "
+                            "share is above `limit`, which reads as flashing however small each step is. Null for less than "
+                            "2 s, under 10 frames a second, or EXR), pictureChange (how much of the picture changes, in percent of it: "
                             "{oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, "
                             "moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are "
                             "in order of how much moves in them, most first, with changes of the light taken off; camera "
@@ -152,7 +162,8 @@ json jobRecordSchema(bool withTimedOut) {
                             "(the size it was drawn at inside: the project's render supersample multiplies both sides), "
                             "timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace "
                             "(hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, "
-                            "denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for "
+                            "denoiseSeconds, interruptions, drawnPlain: the models whose surface shader the trace "
+                            "could not run, by name (their own material was drawn), coverage: render.coverage's {rows, caveats, findings} for "
                             "the first traced frame}; null for raster); null before")},
         {"cancelRequested", schema::boolean("job.cancel was called")},
         {"created", schema::string("UTC, ISO 8601")},
@@ -633,6 +644,17 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                         {"camera", renderCameraJson(request)},
                         {"final", final},
                         {"renderer", rendererName(request.renderer)}}}};
+    if (!request.takeDir.empty()) { // ADR-3340: which performance, as it was, and how its sound was moved
+        const auto events = sha256File(request.takeDir / take::kEventsFile);
+        const auto header = sha256File(request.takeDir / take::kHeaderFile);
+        provenance["take"] = json{{"name", request.takeDir.filename().string()},
+                                  {"eventsSha256", events ? json(*events) : json(nullptr)},
+                                  {"headerSha256", header ? json(*header) : json(nullptr)},
+                                  {"offsetMs", request.takeOffsetMs}};
+    }
+    if (request.rehearsal) {
+        provenance["liveFingerprint"] = liveFingerprint(engine); // ADR-3360
+    }
     JobTable& table = session->jobs();
     const std::string id = table.create(tool, request.capture ? "capture" : "sequence", normalised, snapshot.string());
     request.jobId = id;
@@ -830,7 +852,7 @@ void findManifests(const fs::path& dir, int depth, std::vector<fs::path>& out) {
             continue;
         }
         if (entry.is_directory(ec)) {
-            if (depth > 0 && name != "assets") {
+            if (depth > 0 && name != "assets" && name != kReviewPicturesFolder) { // ADR-3371
                 findManifests(entry.path(), depth - 1, out);
             }
         } else if (entry.is_regular_file(ec) && isManifestName(name)) {
@@ -839,6 +861,29 @@ void findManifests(const fs::path& dir, int depth, std::vector<fs::path>& out) {
     }
 }
 
+// The open scene's document hash, from any thread: the host thread hands the document over (or says it is not known during
+// a show) and the serialising to text and the hashing happen here. Null: no scene, or not known now.
+json openSceneHash(Host* host, const ai::CancelToken& cancel) {
+    if (host == nullptr) {
+        return nullptr;
+    }
+    Host::SceneHashAnswer answer;
+    if (!host->queue().run([&] { answer = host->sceneHash(); }, cancel)) {
+        return nullptr;
+    }
+    if (answer.document.is_null()) {
+        return answer.hash.empty() ? json(nullptr) : json(answer.hash);
+    }
+    const std::string hash = documentHash(answer.document);
+    answer.document = nullptr;
+    (void)host->queue().run([&] { host->rememberSceneHash(answer, hash); }, cancel);
+    return hash;
+}
+
+ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool verify, std::size_t limit,
+                        const std::function<json()>& sceneHash);
+
+// ADR-3362: the host thread only says which folder and which scene; the walk and the parsing are the caller's.
 ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
     fs::path under;
     if (args.contains("under")) {
@@ -857,6 +902,20 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
     const std::string onlyJob = args.value("job", std::string{});
     const bool verify = args.value("verify", false);
     const std::size_t limit = static_cast<std::size_t>(std::max<std::int64_t>(1, args.value("limit", std::int64_t{200})));
+    if (ctx.session() == nullptr) {
+        app::Engine& engine = ctx.engine();
+        return outputsUnder(under, onlyJob, verify, limit, [&] {
+            return engine.composition() != nullptr ? json(documentHash(engine.composition()->toJson())) : json(nullptr);
+        });
+    }
+    auto rest = [under, onlyJob, verify, limit, host = &ctx.session()->host(), cancel = ctx.cancel()] {
+        return outputsUnder(under, onlyJob, verify, limit, [host, &cancel] { return openSceneHash(host, cancel); });
+    };
+    return ctx.finishElsewhere(rest) ? ToolResult::ok(json::object(), "") : rest();
+}
+
+ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool verify, std::size_t limit,
+                        const std::function<json()>& sceneHash) {
     std::vector<fs::path> manifests;
     std::error_code ec;
     if (fs::is_regular_file(under, ec) && isManifestName(under.filename().string())) {
@@ -864,9 +923,7 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
     } else {
         findManifests(under, 6, manifests);
     }
-    app::Engine& engine = ctx.engine();
-    const json currentScene =
-        engine.composition() != nullptr ? json(documentHash(engine.composition()->toJson())) : json(nullptr);
+    std::optional<json> currentScene; // asked for once, and only when a manifest names the scene it was made from
     std::vector<json> found;
     for (const fs::path& m : manifests) {
         std::ifstream in(m);
@@ -903,6 +960,13 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
         }
         const json documents = provenance.value("documents", json::object());
         const json scene = documents.value("scene", json(nullptr));
+        json current = false;
+        if (!scene.is_null()) {
+            if (!currentScene) {
+                currentScene = sceneHash();
+            }
+            current = currentScene->is_null() ? json(nullptr) : json(scene == *currentScene);
+        }
         found.push_back(json{{"manifest", m.string()},
                              {"job", doc.value("id", std::string{})},
                              {"tool", doc.value("tool", std::string{})},
@@ -911,10 +975,13 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
                              {"created", doc.value("created", json(nullptr))},
                              {"finished", doc.value("finished", json(nullptr))},
                              {"provenance", provenance},
-                             {"current", !scene.is_null() && scene == currentScene},
+                             {"current", std::move(current)},
                              {"files", std::move(files)}});
         if (const auto steps = doc.find("lightSteps"); steps != doc.end() && steps->is_object()) {
             found.back()["lightSteps"] = *steps; // ADR-3206
+        }
+        if (const auto repeats = doc.find("lightRepeats"); repeats != doc.end() && repeats->is_object()) {
+            found.back()["lightRepeats"] = *repeats;
         }
         if (const auto change = doc.find("pictureChange"); change != doc.end() && change->is_object()) {
             found.back()["pictureChange"] = *change; // ADR-3209
@@ -961,6 +1028,9 @@ CallResult jobWaitResult(const JobRecord& record, bool timedOut) {
     // ADR-3206: a long film's frame hashes make the answer too large to send; the summary still arrives.
     if (record.result.is_object()) {
         if (const std::string line = lightStepsLine(record.result.value("lightSteps", json(nullptr))); !line.empty()) {
+            out.summary += "; " + line;
+        }
+        if (const std::string line = lightRepeatsLine(record.result.value("lightRepeats", json(nullptr))); !line.empty()) {
             out.summary += "; " + line;
         }
         if (const std::string line = pictureChangeLine(record.result.value("pictureChange", json(nullptr))); !line.empty()) {
@@ -1014,6 +1084,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             if (!path) {
                 return ToolResult::failure(path.error());
             }
+            if (auto refused = reviewerPictureRefusal(ctx, *path)) { // ADR-3371
+                return ToolResult::failure(std::move(*refused));
+            }
             const std::string ext = lowerExtension(*path);
             if (ext != ".png" && ext != ".exr") {
                 return ToolResult::failure(ToolErrorCode::InvalidArguments,
@@ -1047,6 +1120,128 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             return submit(args, ctx, "render.capture", std::move(request), *path);
         });
 
+    add(registry, "rehearsal.run", "Rehearse a live scene",
+        "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same "
+        "code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a "
+        "scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped "
+        "key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the "
+        "same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to "
+        "play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
+        "without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the "
+        "project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, "
+        "and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would "
+        "and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether "
+        "anything still moves afterwards. It also draws: `bright` (the share near white at the loudest moment and with "
+        "every key held, each against no keys), `flashing` (brightness jumps at 30 fps over 4 s round the loudest moment), "
+        "`hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, "
+        "one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use "
+        "performance.profile_scene to see what that moment costs. The open project, its history and every device are left "
+        "alone. It takes about a minute at most: on a heavy project some keys or pictures are left out and named "
+        "(`partial`, `notDrawn`), so read those before saying it was rehearsed. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: "
+        "job.wait for the result's `rehearsal`.",
+        schema::object({{"sweep", schema::boolean("Press every mapped key, one at a time (ignores `notes`)")},
+                        {"velocity", schema::integer("The sweep's velocity (default 64)", 1.0, 127.0)},
+                        {"length", schema::number("The sweep's note length in seconds (default 0.15)", 0.01, 0.8)},
+                        {"notes", schema::array(schema::object({{"note", schema::integer("The MIDI note", 0.0, 127.0)},
+                                                                {"velocity", schema::integer("Default 64", 1.0, 127.0)},
+                                                                {"at", schema::number("Seconds from the start (default: a second after the last)", 0.0)},
+                                                                {"length", schema::number("Seconds held (default 0.15)", 0.01)}},
+                                                               {"note"}),
+                                                "The phrase to play")},
+                        {"knobs", schema::array(schema::object({{"number", schema::integer("The controller", 0.0, 127.0)},
+                                                                {"value", schema::integer("Its value", 0.0, 127.0)},
+                                                                {"at", schema::number("Seconds from the start", 0.0)}},
+                                                               {"number", "value"}),
+                                                "Knobs to turn")},
+                        {"phrase", schema::string("Built-in playing from the project's own mappings, instead of "
+                                                  "`notes`: every key soft, hard and held, rolled chords, the sustain "
+                                                  "pedal, every knob and wheel moved up and down",
+                                                  {"ordinary"})},
+                        {"sound", anything("What plays under the keys: \"synthetic\" (default: a made-up loop of "
+                                               "kick, bass, hats, a chord and a rising tone) or {\"file\": path} for a "
+                                               "sound file in the project's folder. Never a device or a recorded take")},
+                        {"maxSeconds", schema::number("About how long it may take (default 60). What there was no time "
+                                                      "for is named in `partial` and `notDrawn`",
+                                                      10.0, 600.0)},
+                        {"details", schema::boolean("Every route's peak and every note, not only the summary")},
+                        {"capture", schema::boolean("Draw the pair of pictures (default true)")},
+                        {"width", schema::integer("The pictures' width (default 960)", 64.0, 3840.0)},
+                        {"path", schema::string("The picture with the notes, .png (default rehearsals/strongest.png); "
+                                                "the one without goes beside it")}},
+                       {}),
+        renderAnnotations(), submittedSchema(),
+        [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            if (ctx.session() == nullptr) {
+                return noSession("rehearsal.run");
+            }
+            // One at a time: a rehearsal is a second copy of the project. The token lives as long as its job does.
+            static std::mutex mutex;
+            static std::weak_ptr<std::atomic<bool>> running;
+            const std::lock_guard lock(mutex);
+            if (running.lock() != nullptr) { // a stopped one still holds its copy until its load is over
+                return ToolResult::failure(ToolErrorCode::Busy, "a rehearsal is already running",
+                                           "job.wait for it, or job.cancel it", json{{"field", "job"}});
+            }
+            const std::string given = args.value("path", std::string("rehearsals/strongest.png"));
+            auto path = ctx.paths().forWrite(given);
+            if (!path) {
+                return ToolResult::failure(path.error());
+            }
+            if (lowerExtension(*path) != ".png") {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a .png path", given),
+                                           "name the image file, e.g. rehearsals/a.png", json{{"field", "path"}});
+            }
+            json play = args;
+            if (args.contains("sound") && args.at("sound").is_object()) {
+                const json& sound = args.at("sound");
+                const std::string name = sound.value("file", std::string{});
+                const auto refuse = [&](const char* why) {
+                    return ToolResult::failure(ToolErrorCode::PermissionDenied, fmt::format("'{}' {}", name, why),
+                                               "name a sound file in the project's folder, or use \"synthetic\"",
+                                               json{{"field", "sound"}});
+                };
+                const std::string folder = ctx.paths().projectFolder().string();
+                auto file = ctx.paths().forRead(name);
+                if (!file) {
+                    return ToolResult::failure(file.error());
+                }
+                std::error_code ec;
+                const fs::path real = fs::weakly_canonical(*file, ec);
+                const fs::path within = folder.empty() ? fs::path{}
+                                                       : real.lexically_relative(fs::weakly_canonical(folder, ec));
+                if (name.empty() || within.empty() || *within.begin() == "..") {
+                    return refuse("is not in the project's folder");
+                }
+                if (take::isTakeAudio(real) || take::isTakeAudio(*file)) {
+                    return refuse("is a take's recording, which may hold a voice and is not read");
+                }
+                play["sound"] = json{{"file", real.string()}};
+            }
+            if (args.value("sweep", false)) {
+                play["sweep"] = json{{"velocity", args.value("velocity", 64)}, {"length", args.value("length", 0.15)}};
+            } else if (args.value("phrase", std::string{}) != "ordinary" && args.value("notes", json::array()).empty() &&
+                       args.value("knobs", json::array()).empty()) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, "there is nothing to play",
+                                           "give `notes` or `knobs`, `phrase: \"ordinary\"`, or `sweep: true`", json{{"field", "notes"}});
+            }
+            RenderRequest request;
+            request.capture = true;
+            request.file = *path;
+            request.format = RenderFormat::Png;
+            request.endSeconds = 1.0 / 60.0; // the job picks its own moment
+            request.rehearsal = std::make_shared<const json>(std::move(play));
+            request.stop = std::make_shared<std::atomic<bool>>(false);
+            request.note = std::make_shared<JobNote>();
+            running = request.stop;
+            json size = args;
+            size["fps"] = 60.0;
+            if (!size.contains("width")) {
+                size["width"] = 960;
+            }
+            size.erase("height");
+            return submit(size, ctx, "rehearsal.run", std::move(request), *path);
+        });
+
     add(registry, "render.start", "Render a sequence",
         "Render a range of the project as it is in this session (unsaved edits included; nothing is saved) to a PNG "
         "or EXR sequence in a folder (frame_000000.png, numbered from the range's first frame) or to a video file. "
@@ -1055,12 +1250,18 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "`history` as render.capture: play (the default) renders and discards the frames before a range that does "
         "not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so "
         "far are kept and listed). The result's `lightSteps` measures flicker: a cut counts as a large step, so check its "
-        "times against your own cuts. `pictureChange` says how much of the picture one frame changes at once, and ranks "
+        "times against your own cuts. `lightRepeats` says how much of the picture brightens and dims several times a second, "
+        "and where that reads as flashing (it is in the warnings then). `pictureChange` says how much of the picture one frame changes at once, and ranks "
         "the passages of this render, and only of this render, by how much moves in them. `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU "
         "(render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass "
         "`camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is "
         "(nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
-        schema::object({{"range", schema::string("\"start:end\" in seconds, end exclusive, e.g. \"0:4\"")},
+        schema::object({{"range", schema::string("\"start:end\" in seconds, end exclusive, e.g. \"0:4\"; with `take` it may "
+                                                 "be left out, for the whole performance")},
+                        {"take", schema::string("The name of a recorded take of this project, to render the "
+                                                "performance with its sound; times count from where it begins")},
+                        {"offsetMs", schema::number("With take: move its sound this much earlier, for an instrument "
+                                                    "whose sound arrived after its notes")},
                         {"fps", schema::number("Frames per second (default: the project's render fps)", 0.001)},
                         {"width", schema::integer("Pixels (default: the project's render width; give a width alone and the height follows the project's aspect)", 1.0, 16384.0)},
                         {"height", schema::integer("Pixels (default: the project's render height; a height alone sets the width the same way)", 1.0, 16384.0)},
@@ -1079,7 +1280,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"preRoll", schema::boolean("history: seek -- play the frames before the range that its "
                                                     "clouds and particles need (default true); false is a quick "
                                                     "preview, recorded in the result as preRoll skipped")}},
-                       {"range", "output", "path"}),
+                       {"output", "path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
             if (ctx.session() == nullptr) {
@@ -1090,11 +1291,35 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             if (!path) {
                 return ToolResult::failure(path.error());
             }
-            const auto range = parseRange(args.at("range").get<std::string>());
+            std::filesystem::path takeDir;
+            std::optional<std::pair<double, double>> range;
+            if (args.contains("take")) { // ADR-3340: the job reads the take's sound; the caller never does
+                const std::string name = args.at("take").get<std::string>();
+                const fs::path project = ctx.engine().projectPath();
+                if (project.empty() || !take::validTakeName(name)) {
+                    return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("no take called '{}'", name));
+                }
+                takeDir = project.parent_path() / "takes" / name;
+                const auto taken = take::loadTake(takeDir);
+                if (!taken) {
+                    return ToolResult::failure(ToolErrorCode::NotFound,
+                                               fmt::format("take '{}': {}", name, taken.error().message));
+                }
+                const double seconds =
+                    taken->header.seconds() - taken->header.setup.value("startAt", 0.0);
+                range = std::pair{0.0, seconds};
+            }
+            if (args.contains("range")) {
+                const auto asked = parseRange(args.at("range").get<std::string>());
+                range = asked && (!range || asked->first < range->second)
+                            ? std::optional(std::pair{asked->first,
+                                                      range ? std::min(asked->second, range->second) : asked->second})
+                            : std::nullopt;
+            }
             if (!range || range->first < 0.0 || range->second <= range->first) {
                 return ToolResult::failure(ToolErrorCode::InvalidArguments,
                                            fmt::format("range '{}' is not \"start:end\" with 0 <= start < end",
-                                                       args.at("range").get<std::string>()),
+                                                       args.value("range", std::string{})),
                                            "e.g. \"0:4\" for the first four seconds", json{{"field", "range"}});
             }
             const auto history = historyArg(args);
@@ -1106,6 +1331,11 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             request.history = *history;
             request.startSeconds = range->first;
             request.endSeconds = range->second;
+            request.takeDir = takeDir;
+            request.takeOffsetMs = args.value("offsetMs", 0.0);
+            if (!takeDir.empty()) {
+                request.history = RenderHistory::Play;
+            }
             if (output == "video") {
                 const std::string ext = lowerExtension(*path);
                 if (ext != ".mp4" && ext != ".mov") {
@@ -1218,8 +1448,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an "
         "avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, "
         "<file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and "
-        "hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/ and "
-        "dot folders. `current` says whether the output shows the scene as it is now (its provenance's scene hash "
+        "hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, "
+        "dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash "
         "equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
         schema::object({{"under", schema::string("A folder (or one manifest) to search; default the project folder")},
                         {"job", schema::string("Only this job id")},
@@ -1235,11 +1465,13 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                        {"created", anything("UTC, ISO 8601")},
                                                        {"finished", anything("UTC, ISO 8601")},
                                                        {"provenance", anything("As the job record's")},
-                                                       {"current", schema::boolean("Its scene hash is the open scene's")},
+                                                       {"current", anything("true or false: made from the scene as it is now. null: not known "
+                                                                             "(no scene is open, or it was edited during the show that is running)")},
                                                        {"files", schema::array(anything("{path, frame?, bytes, sha256, "
                                                                                         "present, matches?}"),
                                                                                "Its files")},
                                                        {"lightSteps", anything("As the job's result; absent when it has none")},
+                                                       {"lightRepeats", anything("As the job's result; absent when it has none")},
                                                        {"pictureChange", anything("As the job's result; absent when it has none")}},
                                                       {"manifest", "job", "state", "current", "files"}, true),
                                        "Newest first")},

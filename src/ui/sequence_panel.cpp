@@ -178,7 +178,7 @@ void SequencePanel::draw(app::Engine& engine) {
     // The one automatic trigger: audio arrived, the option is on, and this piece has no structure
     // of its own yet. A project that was saved with a structure is *not* re-analyzed on open --
     // that is the whole point of caching it -- and re-running is an explicit button.
-    if (analyzeOnImport_ && work_ == nullptr && engine.track() != nullptr &&
+    if (analyzeOnImport_ && work_ == nullptr && !engine.takeReplaying() && engine.track() != nullptr &&
         engine.audioRevision() != structureRevision_ &&
         engine.sequence().sectionTimeline.sections.empty()) {
         startStructureAnalysis(engine, false);
@@ -4846,8 +4846,8 @@ void SequencePanel::startStructureAnalysis(app::Engine& engine, bool merge) {
 }
 
 void SequencePanel::pollStructureAnalysis(app::Engine& engine) {
-    if (work_ == nullptr || !work_->finished.load(std::memory_order_acquire)) {
-        return;
+    if (work_ == nullptr || engine.takeReplaying() || !work_->finished.load(std::memory_order_acquire)) {
+        return; // a take is playing: the result waits for the project to be back
     }
     const std::shared_ptr<StructureWork> work = std::exchange(work_, nullptr);
     workJob_ = 0;
@@ -4855,7 +4855,7 @@ void SequencePanel::pollStructureAnalysis(app::Engine& engine) {
         status_ = work->error;
         return;
     }
-    if (work->revision != engine.audioRevision()) {
+    if (!engine.sameAudioAs(work->revision)) {
         // The audio changed while this was running. Its answer is about a file that is no longer
         // open, and merging it would put another song's sections on this one.
         status_ = "the audio changed while the song was being analyzed; nothing applied";

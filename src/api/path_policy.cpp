@@ -1,5 +1,7 @@
 #include "api/path_policy.hpp"
 
+#include "take/take_audio.hpp"
+
 #include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 
@@ -196,7 +198,7 @@ std::vector<fs::path> PathPolicy::readableFolders() const {
 
 bool PathPolicy::closed(const fs::path& file) const {
     const Access* a = access();
-    return a != nullptr && a->closed.holds(canonicalOrEmpty(file));
+    return take::isTakeAudio(file) || (a != nullptr && a->closed.holds(canonicalOrEmpty(file)));
 }
 
 std::vector<fs::path> PathPolicy::readRoots() const {
@@ -441,6 +443,12 @@ PathResult PathPolicy::read(std::string_view given, Purpose purpose) const {
         return resolved;
     }
     const fs::path target = leadsTo(*resolved);
+    if (take::isTakeAudio(target) || take::isTakeAudio(*resolved)) { // ADR-3336
+        return std::unexpected(refusal(ai::ToolErrorCode::PermissionDenied,
+                                       fmt::format("'{}' is a recording's audio, which the assistant may never read", given),
+                                       "take.json beside it says how long it is and what it was recorded with",
+                                       nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}}));
+    }
     const Admitted how = admitted(target, purpose);
     if (how == Admitted::No) {
         // In a readable folder, for a tool that works on the project's own files: the way in is an import.
@@ -451,8 +459,8 @@ PathResult PathPolicy::read(std::string_view given, Purpose purpose) const {
                             "the project's own files",
                             given),
                 "copy it into the project first, then use the id you get back: asset.import for a model, texture or "
-                "environment, asset.import_audio or audio.import_stem for sound. Another project is only looked at: it "
-                "is never opened or changed from here",
+                "environment, asset.import_audio or audio.import_stem for sound the person asked for in this project. "
+                "Another project is only looked at: it is never opened or changed from here",
                 nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}, {"readOnly", true}}));
         }
         // ADR-2208: a link inside a root that leads out of every root is refused like any outside file, but says so:

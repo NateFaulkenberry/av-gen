@@ -6,6 +6,7 @@
 #include "app/engine.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
+#include "pathtrace/snapshot.hpp"
 
 #include <fmt/format.h>
 #include <spdlog/sinks/base_sink.h>
@@ -82,6 +83,7 @@ struct EngineHost::Pending {
     // ADR-2165: the operator's own job (Studio's Render panel and queue, headless --render/--queue): its CPU half
     // is `prepare`, it does not count against an API client's capacity, and it may wait HELD for Run queue.
     std::function<Result<std::unique_ptr<GpuRenderJob>>()> prepare;
+    std::string said; // the last thing the preparing job said it was doing
     bool local = false;
     bool held = false;
     bool lockTaken = false;
@@ -147,6 +149,7 @@ void writeRenderManifest(const JobRecord& record, const RenderRequest& q) {
              {"frameHashes", result.value("frameHashes", json::array())},
              {"sequenceHash", result.value("sequenceHash", json(nullptr))},
              {"lightSteps", result.value("lightSteps", json(nullptr))},
+             {"lightRepeats", result.value("lightRepeats", json(nullptr))},
              {"pictureChange", result.value("pictureChange", json(nullptr))},
              {"supersample", result.value("supersample", json(nullptr))},
              {"drawnSize", result.value("drawnSize", json(nullptr))},
@@ -382,11 +385,41 @@ std::optional<ai::ToolError> EngineHost::submitJob(JobSubmission submission) {
         std::count_if(pending_.begin(), pending_.end(), [](const std::unique_ptr<Pending>& p) { return !p->local; }) +
         (active_ && !active_->local ? 1 : 0));
     if (apiInFlight >= options_.queueCapacity) {
+        // What is in the queue, the running one first, and which to wait for.
+        json jobs = json::array();
+        std::string first, tool, wait;
+        double progress = 0.0;
+        const auto add = [&](const Pending& p) {
+            const auto record = p.table->get(p.id());
+            if (p.local || !record) {
+                return;
+            }
+            jobs.push_back(json{{"id", record->id}, {"tool", record->tool}, {"state", jobStateName(record->state)},
+                                {"phase", record->phase}, {"progress", record->progress}});
+            if (first.empty()) {
+                first = record->id;
+                tool = record->tool;
+                progress = record->progress;
+                wait = p.table == submission.table ? "" : " (another client's)";
+            }
+        };
+        if (active_) {
+            add(*active_);
+        }
+        for (const auto& p : pending_) {
+            add(*p);
+        }
         return jobError(ai::ToolErrorCode::Busy,
-                        fmt::format("the render queue is full: {} job(s) queued or running (capacity {})", apiInFlight,
-                                    options_.queueCapacity),
-                        "job.wait for one of them, or job.cancel one, then submit again",
-                        json{{"field", "queue"}, {"capacity", options_.queueCapacity}});
+                        fmt::format("the render queue is full: {} job(s) queued or running (capacity {}); first is {} "
+                                    "({}{}, {}% done)",
+                                    apiInFlight, options_.queueCapacity, first, tool, wait,
+                                    static_cast<int>(progress * 100.0)),
+                        wait.empty() ? fmt::format("do not send it again yet: job.wait {{\"id\": \"{}\"}}, and submit "
+                                                   "when it answers (job.cancel one you no longer need)",
+                                                   first)
+                                     : std::string("do not send it again at once: the jobs are not yours to wait on; try "
+                                                   "again in a minute"),
+                        json{{"field", "queue"}, {"capacity", options_.queueCapacity}, {"jobs", std::move(jobs)}});
     }
     if (auto r = ensureBackend(); !r) {
         return jobError(ai::ToolErrorCode::Unavailable, r.error().message);
@@ -538,6 +571,29 @@ bool EngineHost::stepJobs() {
                !(p->job && p->job->replaying());
     });
 
+    // ADR-3360: a rehearsal does not wait for a show to end as a render does: it is stopped, and its copy is freed.
+    {
+        const bool show = showState().active;
+        const auto end = [&](Pending& p) {
+            if (!p.request.stop) {
+                return;
+            }
+            if (show && !p.table->cancelRequested(p.id())) {
+                p.table->requestCancel(p.id());
+                p.warnings.emplace_back("stopped because a show started");
+            }
+            if (p.table->cancelRequested(p.id())) {
+                p.request.stop->store(true);
+            }
+        };
+        for (const auto& p : pending_) {
+            end(*p);
+        }
+        if (active_) {
+            end(*active_);
+        }
+    }
+
     // Jobs cancelled while queued (or held) never start.
     for (auto it = pending_.begin(); it != pending_.end();) {
         Pending& p = **it;
@@ -657,6 +713,22 @@ bool EngineHost::stepJobs() {
             }
             if (p.preparing.valid() &&
                 p.preparing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                if (p.request.note != nullptr) {
+                    std::string text;
+                    double progress = 0.0;
+                    {
+                        const std::lock_guard lock(p.request.note->mutex);
+                        text = p.request.note->text;
+                        progress = p.request.note->progress;
+                    }
+                    if (!text.empty() && text != p.said) {
+                        p.said = text;
+                        p.table->update(p.id(), [&](JobRecord& r) {
+                            r.phase = text;
+                            r.progress = progress;
+                        });
+                    }
+                }
                 return true;
             }
             Result<std::unique_ptr<GpuRenderJob>> made = std::unexpected(Error{"not prepared"});
@@ -856,6 +928,11 @@ void EngineHost::reportRunning(Pending& a, const GpuJobProgress& g) {
     a.table->update(a.id(), [&](JobRecord& r) {
         r.framesDone = g.framesDone;
         r.framesTotal = g.framesTotal;
+        if (!g.note.empty()) {
+            r.phase = g.note;
+            r.progress = g.overall;
+            return;
+        }
         r.progress = work == 0 ? 0.0
                                : std::min(1.0, (static_cast<double>(g.historyDone + g.framesDone) + tracedPart) /
                                                    static_cast<double>(work));
@@ -933,6 +1010,18 @@ void EngineHost::finishActive() {
         hashes.push_back(hashHex(h));
     }
     const double total = secondsSince(a.submitted);
+    // ADR-3345: among the warnings too, where a render's reader looks, and which the file beside the output keeps.
+    if (out.trace.is_object() && out.trace.contains("drawnPlain") && !out.trace["drawnPlain"].empty()) {
+        a.warnings.push_back("drawn with the model's own material, because a surface shader does not run in a traced render: " +
+                             pathtrace::namesText(out.trace["drawnPlain"].get<std::vector<std::string>>()));
+    }
+    // How often the light repeats: among the warnings too when it reads as flashing, so that nobody has to look for it.
+    json repeats = lightRepeatsJson(out.pictureChange.grid, q.startSeconds, q.fps);
+    if (lightFlashes(repeats)) {
+        a.warnings.push_back("the light flashes: " + lightRepeatsLine(repeats).substr(std::string_view("FLASHING: ").size()) +
+                             ". Look at it before you show it: a light that answers every hit, or a wave whose places all light "
+                             "together, does this; so does a camera that flies fast past bright things, or a storm that is meant");
+    }
     json result{
         {"kind", q.capture ? "capture" : "sequence"},
         {"format", renderFormatName(q.format)},
@@ -953,6 +1042,7 @@ void EngineHost::finishActive() {
         {"frameHashes", std::move(hashes)},
         {"sequenceHash", hashHex(out.sequenceHash)},
         {"lightSteps", lightStepsJson(out.frameBrightness, q.startSeconds, q.fps)}, // ADR-3206
+        {"lightRepeats", std::move(repeats)},
         {"pictureChange", pictureChangeJson(out.pictureChange, q.startSeconds, q.fps)}, // ADR-3209
         {"frameHash", out.frameHashes.empty() ? json(nullptr) : json(hashHex(out.frameHashes.back()))},
         {"outputs", outputs},
@@ -977,6 +1067,14 @@ void EngineHost::finishActive() {
         {"trace", out.trace}};
     if (!out.shaderCheck.is_null()) {
         result["shaderCheck"] = out.shaderCheck; // ADR-3187: a shader.check job's probe, passed or not
+    }
+    if (!out.rehearsal.is_null()) {
+        result["rehearsal"] = out.rehearsal;
+        for (const fs::path& f : out.extraOutputs) {
+            if (fs::exists(f, ec)) {
+                result["outputs"].push_back(fileEntry(f, std::nullopt));
+            }
+        }
     }
     if (!a.local) { // ADR-2206: what it drew and through what; a Draft render is never a final
         json rows = json::array();
@@ -1027,6 +1125,9 @@ void EngineHost::finishActive() {
         if (const auto record = a.table->get(a.id())) {
             writeRenderManifest(*record, q);
         }
+    }
+    if (owned->job && owned->job->replaying()) {
+        retiring_.push_back(std::move(owned)); // ADR-3360: dropped when its worker is done, not waited for
     }
 }
 

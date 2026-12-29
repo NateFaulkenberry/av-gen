@@ -19,6 +19,7 @@
 
 #include <glm/glm.hpp>
 
+#include <span>
 #include <string>
 #include <vector>
 
@@ -98,6 +99,7 @@ struct TriangleMesh {
     // object space and the transform is identity", which is what a hand-assembled mesh is.
     std::vector<glm::vec3> objectPositions;
     glm::mat4 objectToWorld{1.0f};
+    bool mirrored = false; // ADR-3365: that transform is a mirror, so the triangles above are wound inside out
     // The vertices are posed by a rig, so they may change in place every frame. Such a mesh gets
     // an acceleration structure of its own rather than sharing one with static meshes that happen
     // to have the same transform -- one walking character must not rebuild the scenery.
@@ -228,6 +230,10 @@ struct Snapshot {
 
     CapabilityReport capabilities;
 
+    // ADR-3345: the traced surfaces a surface shader draws in the raster, traced with the model's own material instead:
+    // the entity's name and its material's.
+    std::vector<std::string> drawnPlain;
+
     // The material programs, as the scene holds them (ADR-2246); `TriangleMesh::program` indexes this.
     std::vector<scene::MaterialProgram> programs;
     // The render clock this frame is evaluated at -- the `FrameTime::renderTime` the engine was updated with, which is
@@ -259,6 +265,8 @@ struct SnapshotOptions {
 // split. The raster's lists (scene_renderer.cpp): blended (Blend, including a BLEND-exported glass that refracts),
 // water, grid, and the refraction phase (a material with `refraction` enabled; a skinned one draws opaque in the
 // raster and is traced). A procedural's Blend material is drawn OPAQUE by the raster, so it stays traced.
+// "a, b, c", the first dozen and how many more.
+[[nodiscard]] std::string namesText(std::span<const std::string> names);
 [[nodiscard]] bool rasterOwnedEntity(const scene::Entity& entity, bool skinned);
 [[nodiscard]] bool rasterOwnedProcedural(const scene::ProceduralGeometry& procedural);
 

@@ -7,7 +7,7 @@
 # CPU suite can check it.
 file(GLOB_RECURSE AVGEN_CORE_SOURCES CONFIGURE_DEPENDS
     core/*.cpp labs/*.cpp nav/*.cpp crowd/*.cpp audio/*.cpp analysis/*.cpp signals/*.cpp params/*.cpp scene/*.cpp spatial/*.cpp world/*.cpp graph/*.cpp shaders/*.cpp assets/*.cpp ai/*.cpp entity/*.cpp stage/*.cpp search/*.cpp organism/*.cpp directing/*.cpp api/*.cpp footage/*.cpp
-    control/*.cpp comp/*.cpp contact/*.cpp seq/*.cpp song/*.cpp help/*.cpp pathtrace/*.cpp sonic/*.cpp music/*.cpp)
+    control/*.cpp comp/*.cpp contact/*.cpp seq/*.cpp song/*.cpp help/*.cpp pathtrace/*.cpp sonic/*.cpp music/*.cpp take/*.cpp)
 # The cinematic shot vocabulary (ADR-062) is pure geometry and JSON, and the sequencer (ADR-089)
 # holds an app::Shot by value in every shot it bakes. It lives in app/ for history's sake; it
 # belongs to the library, or seq/ could not be tested without linking the editor.
@@ -183,8 +183,10 @@ if(AVGEN_PLATFORM_SOURCES AND TARGET avgen_gpu)
     target_link_libraries(avgen_platform PUBLIC avgen_gpu SDL3::SDL3-static imgui::imgui)
     avgen_set_warnings(avgen_platform)
     if(APPLE)
-        set_source_files_properties(platform/power.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-        target_link_libraries(avgen_platform PUBLIC "-framework IOKit" "-framework Foundation")
+        set_source_files_properties(platform/power.mm platform/present_times.mm platform/trash.mm
+                                    PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_link_libraries(avgen_platform PUBLIC "-framework IOKit" "-framework Foundation"
+                              "-framework Metal" "-framework QuartzCore")
     endif()
 endif()
 

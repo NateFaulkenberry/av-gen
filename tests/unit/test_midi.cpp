@@ -228,11 +228,11 @@ TEST_CASE("parseMidiBytes ignores data bytes without a status and reports system
     REQUIRE(m.size() == 1);
     CHECK(m[0].kind == MidiKind::ControlChange);
 
-    // Song position pointer (F2 + 2 data bytes), tune request (F6); their data does not leak.
+    // Song position pointer (F2 + 2 data bytes, ADR-3359), tune request (F6); their data does not leak.
     auto sc = parse({0xF2, 0x10, 0x20, 0xF6, 0x90, 60, 1});
     REQUIRE(sc.size() == 3);
-    CHECK(sc[0].kind == MidiKind::Other);
-    CHECK(sc[0].data1 == 0xF2);
+    CHECK(sc[0].kind == MidiKind::SongPosition);
+    CHECK(sc[0].value14 == 0x10 + (0x20 << 7));
     CHECK(sc[1].kind == MidiKind::Other);
     CHECK(sc[1].data1 == 0xF6);
     CHECK(sc[2].kind == MidiKind::NoteOn);
@@ -345,7 +345,8 @@ TEST_CASE("listMidiInputs does not crash", "[control][midi]") {
     }
 }
 
-TEST_CASE("MidiInput open reports missing backend or missing filter match", "[control][midi]") {
+// Opening, even with a filter nothing matches, makes a client of the system's MIDI service.
+TEST_CASE("MidiInput open reports missing backend or missing filter match", "[control][midi][needs-lock]") {
     MidiInput input;
     auto r = input.open("no-such-midi-source-avgen-xyz");
     CHECK_FALSE(r.has_value());

@@ -113,8 +113,20 @@ struct PathSample {
     float above = 0.0f; // metres from the ground to its lowest point; far when nothing is under it
     glm::vec3 normal{0.0f, 1.0f, 0.0f}; // of the ground under it
     NameId surface = kNoName;           // and what that is made of; none on water, or with nothing under it
+    NameId on = kNoName;                // and what that is
     bool went = false;  // it came here over the ground, along `direction`: not where it began, and not straight down
     [[nodiscard]] bool operator==(const PathSample&) const = default;
+};
+
+// A planned hand on a plant pushes it (ADR-3261): how far over it had it at one step. The newest of a contact says how the
+// plant goes on from there.
+struct Push {
+    double at = 0.0;
+    std::uint32_t record = 0; // the contact it is of
+    glm::vec2 place{0.0f};    // world xz: the plant's root, or by the hand on one wide enough to be parted
+    glm::vec2 over{0.0f};     // the way it leans, 0..1 long
+    float radius = 0.5f;      // metres
+    [[nodiscard]] bool operator==(const Push&) const = default;
 };
 
 // A body as it is this instant.
@@ -143,21 +155,23 @@ public:
     void end(std::uint32_t index, double at);
     void path(const PathSample& sample) { path_.push(sample); }
     void print(const Print& print) { prints_.push(print); }
-    // Forgets the records `keep` is false for, and says where each went: its new index, or kForgotten. A print goes with
-    // the contact it is of. Names, ordinals and paths stay.
+    void push(const Push& push) { pushes_.push(push); }
+    // Forgets the records `keep` is false for, and says where each went: its new index, or kForgotten. A print and a push go
+    // with the contact they are of. Names, ordinals and paths stay.
     static constexpr std::uint32_t kForgotten = 0xFFFFFFFFu;
     std::vector<std::uint32_t> keepOnly(const std::function<bool(const Record&)>& keep);
 
     [[nodiscard]] const ChunkedList<Record>& records() const { return records_; }
     [[nodiscard]] const ChunkedList<PathSample>& path() const { return path_; }
     [[nodiscard]] const ChunkedList<Print>& prints() const { return prints_; }
+    [[nodiscard]] const ChunkedList<Push>& pushes() const { return pushes_; }
     [[nodiscard]] std::string idOf(const Record& record) const; // "visitor/left_foot/21"
 
     [[nodiscard]] bool operator==(const ContactLog& o) const {
-        return names_ == o.names_ && records_ == o.records_ && path_ == o.path_ && prints_ == o.prints_;
+        return names_ == o.names_ && records_ == o.records_ && path_ == o.path_ && prints_ == o.prints_ && pushes_ == o.pushes_;
     }
     [[nodiscard]] std::size_t snapshotBytes() const {
-        return records_.snapshotBytes() + path_.snapshotBytes() + prints_.snapshotBytes() + ordinals_.size() * sizeof(Ordinal);
+        return records_.snapshotBytes() + path_.snapshotBytes() + prints_.snapshotBytes() + pushes_.snapshotBytes() + ordinals_.size() * sizeof(Ordinal);
     }
 
 private:
@@ -172,6 +186,7 @@ private:
     ChunkedList<Record> records_;
     ChunkedList<PathSample> path_;
     ChunkedList<Print> prints_;
+    ChunkedList<Push> pushes_;
 };
 
 } // namespace avgen::contact

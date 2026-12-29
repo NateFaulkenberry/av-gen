@@ -11,6 +11,11 @@ Result<std::unique_ptr<VideoReader>> openVideoReader(const std::filesystem::path
     return fail("video: playing '{}' needs the native backend, which is not available on this platform", file.string());
 }
 
+Result<audio::AudioFile> readClipAudio(const std::filesystem::path& file, const std::atomic<bool>& /*cancel*/) {
+    return fail("video: playing the sound of '{}' needs the native backend, which is not available on this platform",
+                file.string());
+}
+
 } // namespace avgen::assets
 
 #endif // !__APPLE__

@@ -1,7 +1,9 @@
 #include "api/session.hpp"
+#include "api/picture_tools.hpp"
 #include "api/asset_root.hpp"
 #include "api/camera_route_tools.hpp"
 
+#include "ai/approval_tools.hpp"
 #include "ai/director_tools.hpp"
 #include "ai/engine_tools.hpp"
 #include "ai/music_tools.hpp"
@@ -11,6 +13,9 @@
 #include "assets/asset_registry.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
+#include "control/control_map.hpp"
+#include "params/modulation.hpp"
+#include "params/serialization.hpp"
 #include "scene/composition.hpp"
 
 #include <fmt/format.h>
@@ -211,6 +216,28 @@ ShowState LocalHost::showState() {
     return s;
 }
 
+Host::SceneHashAnswer Host::sceneHash() {
+    SceneHashAnswer out;
+    app::Engine& e = engine();
+    if (e.composition() == nullptr) {
+        return out;
+    }
+    out.edits = edits_;
+    out.project = e.revisions().project;
+    out.scene = e.revisions().scene;
+    if (!showRunning()) {
+        out.document = e.composition()->toJson();
+    } else if (knownSceneHash_ && knownSceneHash_->edits == edits_ && knownSceneHash_->project == out.project &&
+               knownSceneHash_->scene == out.scene) {
+        out.hash = knownSceneHash_->hash;
+    }
+    return out;
+}
+
+void Host::rememberSceneHash(const SceneHashAnswer& of, const std::string& hash) {
+    knownSceneHash_ = KnownSceneHash{hash, of.edits, of.project, of.scene};
+}
+
 ShowState Host::showState() {
     ShowState s;
     s.active = showRunning();
@@ -256,6 +283,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerRenderTools(registry);
     registerAssetTools(registry);
     registerReferenceTools(registry);
+    registerPictureTools(registry); // ADR-3371
     registerFootageTools(registry);
     registerViewTools(registry);
     registerNavTools(registry);
@@ -615,6 +643,16 @@ std::optional<std::vector<std::string>> valuePathsOf(app::Engine& engine, const 
 } // namespace
 
 std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, const json* args, bool showApproved) {
+    // ADR-3337: while a take plays, only reads are answered. Refused for every client and tier: the change would land in
+    // the take's state and be thrown away when it stops.
+    if (!tool.definition.annotations.readOnly && host_->watchingTake()) {
+        return err(ai::ToolErrorCode::Busy,
+                   fmt::format("'{}' is refused while a recorded take is playing in Studio: the change would be lost "
+                               "when the take stops",
+                               tool.definition.name),
+                   "reads stay available; stop the take and call again; the call is not queued",
+                   json{{"field", "policy"}});
+    }
     // ADR-2397: a patch of the project document rewrites the audio, the source rack or the sequence, none of which a
     // show can take mid-frame. Refused for every client, Studio's own sessions and an approval included: this rule has
     // no exemption. A dry run builds a patched document (tens of milliseconds on a large project), so it is refused too.
@@ -739,13 +777,15 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
         return waitOnCaller(args, options);
     }
     CallResult out;
+    CallArtifacts own;
+    CallArtifacts& left = artifacts != nullptr ? *artifacts : own;
     ai::ToolContext::OffloadFn offload;
     std::optional<std::shared_future<void>> pending;
     std::uint64_t asked = 0;
     bool ran = host_->queue().run(
         [&] {
             asked = host_->engine().seenCopiesStarted();
-            out = runOnHost(*tool, args, options, artifacts, pending, &offload);
+            out = runOnHost(*tool, args, options, &left, pending, &offload);
         },
         options.cancel, options.timeout);
     // ADR-3342: the call reads a copy that is still being built. It is waited for here, on the caller's thread, and the
@@ -763,7 +803,7 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
         ran = host_->queue().run(
             [&] {
                 host_->engine().setSeenOwed(asked);
-                out = runOnHost(*tool, args, options, artifacts, pending, &offload);
+                out = runOnHost(*tool, args, options, &left, pending, &offload);
                 host_->engine().setSeenOwed(std::nullopt);
             },
             options.cancel, options.timeout);
@@ -774,6 +814,14 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
                                                    "service it in time",
                                                    toolName),
                                        "retry; nothing was applied"));
+    }
+    if (auto rest = std::exchange(left.rest, {})) {
+        // ADR-3362: a read's file work, here on the caller's thread: the host thread (Studio's frames) is not held by it.
+        const ai::ToolResult r = rest();
+        out.success = r.success;
+        out.result = r.success ? r.value : json::object();
+        out.summary = r.summary;
+        out.error = r.error;
     }
     if (offload) {
         return finishOffloaded(std::move(out), std::move(offload), options);
@@ -806,9 +854,10 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     const bool sessionTool = isSessionTool(tool);
     // ADR-2159: a render job changes neither the project nor anything a transaction restores (it reads a snapshot
     // and writes files outside the document), so a client may preview an open transaction's state.
+    // ADR-3371: a crop of a picture is the same, and an approval is the person's word, which no transaction takes back.
     const bool renderJob = a.effectiveExecutionClass() == ai::ExecutionClass::Job && !a.mutatesProject &&
-                           tool.definition.domain() == "render";
-    const bool mutating = !a.readOnly && !sessionTool && !renderJob;
+                           (tool.definition.domain() == "render" || tool.definition.domain() == "picture");
+    const bool mutating = !a.readOnly && !sessionTool && !renderJob && !ai::isApprovalTool(name);
 
     OpenTransaction* joined = nullptr;
     if (options.transaction) {
@@ -889,6 +938,7 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     const Actor actor = effectiveActor(options);
     ctx.setActor(actor.toJson());
     ctx.onProgress = options.onProgress;
+    ctx.setCanFinishElsewhere(artifacts != nullptr && a.readOnly);
     if (artifacts != nullptr) {
         ctx.setObservation(artifacts->observation);
     }
@@ -906,6 +956,9 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         engine.setPersonReading(before);
         return result;
     }();
+    if (joined != nullptr && a.mutatesProject) {
+        engine.noteTransactionEdit(); // a failed one too: nothing puts back what it did before it failed
+    }
     if (offload != nullptr && r.success && !a.mutatesProject) {
         *offload = ctx.takeOffload();
     }
@@ -953,6 +1006,10 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         artifacts->proposal = ctx.proposal();
         artifacts->deferredProposal = ctx.deferredProposal();
         artifacts->deferredResult = ctx.deferredResult();
+        artifacts->rest = r.success ? ctx.takeRest() : std::function<ai::ToolResult()>{};
+    }
+    if (r.success && a.mutatesProject) {
+        host_->noteEdit();
     }
     const auto referenced = [this](const fs::path& p) { return referencedOutside(p); };
     if (!r.success) {
@@ -1337,6 +1394,7 @@ ai::ToolResult Session::beginTransaction(const std::string& label, const std::st
     t.revisionsProject = revisions.project;
     t.revisionsScene = revisions.scene;
     t.revisionsSavedAt = revisions.savedAt;
+    t.approvedChanges = host_->engine().approvedChanges();
     explicit_ = std::move(t);
     if (keepsPlayingApart_) {
         host_->engine().setAgentTransaction(true);
@@ -1423,7 +1481,8 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
     app::Engine& engine = host_->engine();
     const bool savedInside = engine.revisions().savedAt != t.revisionsSavedAt;
     engine.restoreProjectRevisions(app::ProjectRevisions{t.revisionsProject, t.revisionsScene, t.revisionsSavedAt});
-    if (savedInside) {
+    // ADR-3371: nor does a rollback take back what the person approved meanwhile, which is then still to be saved.
+    if (savedInside || engine.approvedChanges() != t.approvedChanges) {
         engine.bumpProjectRevision();
     }
     const CompensationLog::Outcome files = t.files.rollback([this](const fs::path& p) { return referencedOutside(p); });
@@ -1467,6 +1526,10 @@ ai::ToolResult Session::transactionStatus(const std::string& id) const {
     return ai::ToolResult::ok(transactionJson(*explicit_), fmt::format("{} open", explicit_->id));
 }
 
+namespace {
+std::string rehearsalState(app::Engine& engine, const JobTable& jobs); // below, with the fingerprint
+}
+
 ai::ToolResult Session::persistentChanges(const json& args) {
     json changes = json::array();
     if (explicit_ && !explicit_->valuesScope) {
@@ -1474,6 +1537,12 @@ ai::ToolResult Session::persistentChanges(const json& args) {
             ai::SnapshotStore::affected(explicit_->before, ai::SnapshotStore::captureDocument(host_->engine())));
     }
     json out = ai::compactChanges(changes, args);
+    // ADR-3360: a live project's keys are not done until they have been played. A warning, not a refusal: a rehearsal
+    // cannot run during a show.
+    const std::string rehearsal = rehearsalState(host_->engine(), jobs());
+    if (!rehearsal.empty()) {
+        out["liveRehearsal"] = rehearsal;
+    }
     const std::size_t count = changes.size();
     const std::size_t shown = out.at("changes").size();
     std::string summary = count == 0 ? std::string("this request has changed nothing that stays in the project")
@@ -1482,8 +1551,54 @@ ai::ToolResult Session::persistentChanges(const json& args) {
         summary += fmt::format(" ({} listed, {} more: page with offset, or filter by kind or target)", shown,
                                out.at("matches").get<std::size_t>() - shown);
     }
+    if (!rehearsal.empty()) {
+        summary += "; " + rehearsal;
+    }
     return ai::ToolResult::ok(std::move(out), summary);
 }
+
+std::string liveFingerprint(app::Engine& engine) {
+    json all{{"midi", engine.control().map().toJson()}, {"routes", json::array()}};
+    for (const params::ModRoute& route : engine.modulator().routes()) {
+        all["routes"].push_back(params::routeToJson(route));
+    }
+    return documentHash(all);
+}
+
+namespace {
+
+std::string rehearsalState(app::Engine& engine, const JobTable& jobs) {
+    // Every mapping that plays, as the live path resolves them: the scene's, the person's and this machine's.
+    const auto mappings = control::resolveMidiMappings(engine.control().activeMap(), engine.midiSceneKey());
+    const bool keys = std::any_of(mappings.begin(), mappings.end(), [](const control::ResolvedMapping& r) {
+        return r.state == control::MidiMappingState::Active && (r.binding->kind == control::MidiBindKind::Note ||
+                                                              r.binding->kind == control::MidiBindKind::NoteEvent);
+    });
+    if (!keys || !engine.projectIsLive()) {
+        return {};
+    }
+    const std::string now = liveFingerprint(engine);
+    const std::vector<JobRecord> all = jobs.list();
+    for (auto it = all.rbegin(); it != all.rend(); ++it) {
+        if (it->tool != "rehearsal.run" || it->state != JobState::Succeeded ||
+            it->provenance.value("liveFingerprint", std::string{}) != now || !it->result.is_object()) {
+            continue;
+        }
+        const json report = it->result.value("rehearsal", json::object());
+        if (!report.contains("keys")) {
+            continue; // a phrase presses only some of the keys
+        }
+        const auto dead = report.at("keys").at("dead").value("count", 0);
+        const auto weak = report.at("keys").at("weak").value("count", 0);
+        if (dead == 0 && weak == 0) {
+            return {};
+        }
+        return fmt::format("the last rehearsal found {} dead and {} weak key(s): fix them, or say so", dead, weak);
+    }
+    return "the live keys and routes have not been rehearsed as they are now: run rehearsal.run with sweep: true";
+}
+
+} // namespace
 
 // ---- discovery -----------------------------------------------------------------------------------------------
 

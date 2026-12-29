@@ -466,6 +466,59 @@ TEST_CASE("footage is read upright whichever way the phone was held, at the time
     fs::remove_all(dir);
 }
 
+namespace {
+// The decoder failing part way, as it did on a hosted CI runner (ADR-3381). Put back on the way out.
+struct FailingReaders {
+    FailingReaders(std::size_t afterSamples, int times) { failReadersForTest(afterSamples, times); }
+    ~FailingReaders() { failReadersForTest(0, 0); }
+};
+} // namespace
+
+TEST_CASE("a video whose decoder fails part way is read on from there, every picture once and the right one",
+          "[footage][video][adr3381]") {
+    const fs::path dir = freshDir("decoder");
+    const fs::path clock = film(dir / "clock.mp4", 6.0, [](double t) {
+        Canvas c(360, 640);
+        const auto v = static_cast<std::uint8_t>(std::lround(20.0 + 200.0 * t / 6.0));
+        c.box(0, 0, 360, 640, {v, v, v});
+        return c;
+    });
+    std::vector<double> at;
+    std::vector<int> bright;
+    const auto take = [&](std::size_t k, const Picture& p) {
+        CHECK(k == at.size());
+        at.push_back(p.seconds);
+        bright.push_back(p.rgba[(std::size_t{p.height / 2} * p.width + p.width / 2) * 4]);
+        return true;
+    };
+    const auto whole = read(clock, 0.0, 6.0, 10.0, 320, take);
+    REQUIRE(whole.has_value());
+    const std::vector<int> expected = bright;
+    REQUIRE(expected.size() == 60);
+    for (const int times : {1, 3}) {
+        at.clear();
+        bright.clear();
+        const FailingReaders failing(50, times);
+        const auto again = read(clock, 0.0, 6.0, 10.0, 320, take);
+        INFO(times << " failures: " << (again ? std::string() : again.error().message));
+        REQUIRE(again.has_value());
+        CHECK(*again == 60);
+        CHECK(bright == expected);
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a decoder that fails every time is given up on, and says where and why", "[footage][video][adr3381]") {
+    const fs::path dir = freshDir("decoder-dead");
+    const fs::path clip = film(dir / "clip.mp4", 2.0, [](double t) { return waving(t); });
+    const FailingReaders failing(0, 1000);
+    const auto r = read(clip, 0.0, 2.0, 10.0, 320, [](std::size_t, const Picture&) { return true; });
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().message.find("cannot be decoded at about") != std::string::npos);
+    CHECK(r.error().message.find("Cannot Decode (test)") != std::string::npos);
+    fs::remove_all(dir);
+}
+
 TEST_CASE("a file that is damaged, cut short or no video is an error in words, never a crash", "[footage][video][security]") {
     const fs::path dir = freshDir("damaged");
     const std::string whole = slurp(film(dir / "whole.mp4", 1.0, [](double t) { return waving(t); }));
@@ -655,6 +708,24 @@ TEST_CASE("footage.compare puts the take and the character side by side, each mo
     for (const auto& e : fs::directory_iterator(rig.project / "art" / "preview")) {
         CHECK(e.path().string().find(".part") == std::string::npos);
     }
+}
+
+TEST_CASE("footage.compare and footage.split finish when the decoder fails once on the way", "[footage][tools][adr3381]") {
+    Rig rig("decoder-tools");
+    film(rig.project / "references" / "take.mp4", 6.0, [](double t) { return waving(t); });
+    fs::create_directories(rig.project / "art" / "preview");
+    film(rig.project / "art" / "preview" / "ann_wave.mp4", 3.0, [](double t) { return waving(t); });
+    {
+        const FailingReaders failing(20, 1);
+        const json split = rig.call("footage.split", json{{"file", "references/take.mp4"}});
+        INFO(split.dump(2));
+        CHECK(split.at("state") == "succeeded");
+    }
+    const FailingReaders failing(20, 1);
+    const json made = rig.call("footage.compare", json{{"file", "references/take.mp4"}, {"film", "art/preview/ann_wave.mp4"},
+                                                       {"match", json{{0.0, 2.0}, {3.0, 5.0}}}});
+    INFO(made.dump(2));
+    CHECK(made.at("state") == "succeeded");
 }
 
 TEST_CASE("footage.read says where to set the reader up when it is missing, and refuses clips it cannot read", "[footage][tools]") {
@@ -897,6 +968,134 @@ TEST_CASE("the reader's files are the ones the command-line installer fetches, a
             CHECK(slurp(e.path()).find("setReaderStandIn") == std::string::npos);
         }
     }
+}
+
+TEST_CASE("a close look shows every frame in turn, so a one-frame flash is in it, and a part of the picture shows a slow fade",
+          "[footage][tools][adr3371]") {
+    Rig rig("close");
+    // 6 s at 30: a white square for frame 47 only, and beside it a square that comes up from black over the whole clip.
+    {
+        assets::VideoSettings s;
+        s.width = 640;
+        s.height = 360;
+        s.fps = 30.0;
+        s.backend = "native";
+        auto w = assets::openVideoWriter(rig.project / "references" / "move.mp4", s);
+        REQUIRE(w.has_value());
+        for (int k = 0; k < 180; ++k) {
+            Canvas c(640, 360);
+            c.box(0, 0, 640, 360, {60, 60, 60});
+            const auto up = static_cast<std::uint8_t>(k * 255 / 179);
+            c.box(400, 90, 560, 270, {up, up, up});
+            if (k == 47) {
+                c.box(80, 90, 240, 270, {255, 255, 255});
+            }
+            REQUIRE((*w)->writeFrame(c.px).has_value());
+        }
+        REQUIRE((*w)->finish().has_value());
+    }
+    const auto red = [](const auto& image, std::uint32_t x, std::uint32_t y) {
+        return static_cast<int>(image.data[(std::size_t{y} * image.width + x) * 4]);
+    };
+
+    const json run = rig.call("footage.look", json{{"file", "references/move.mp4"}, {"from", 44.0 / 30.0}, {"consecutive", true}});
+    INFO(run.dump(2));
+    REQUIRE(run.at("state") == "succeeded");
+    CHECK(run.at("result").at("frames") == json({44, 45, 46, 47, 48, 49, 50, 51, 52}));
+    CHECK(run.at("result").at("summary").get<std::string>().find("frames 44 to 52") != std::string::npos);
+    const auto sheet = assets::loadImage(rig.project / run.at("result").at("relativePath").get<std::string>(), true);
+    REQUIRE(sheet.has_value());
+    CHECK(sheet->width == 3 * 646 + 6); // three to a row, each the video's own 640 wide
+    for (std::uint32_t k = 0; k < 9; ++k) {
+        INFO("frame " << 44 + k);
+        const int at = red(*sheet, 6 + (k % 3) * 646 + 160, 6 + (k / 3) * 388 + 180);
+        if (k == 3) {
+            CHECK(at > 220);
+        } else {
+            CHECK(at < 100);
+        }
+    }
+
+    const json spread = rig.call("footage.look", json{{"file", "references/move.mp4"}, {"count", 4},
+                                                      {"part", {{"x0", 0.5}, {"y0", 0.0}, {"x1", 1.0}, {"y1", 1.0}}}});
+    INFO(spread.dump(2));
+    REQUIRE(spread.at("state") == "succeeded");
+    const auto parts = assets::loadImage(rig.project / spread.at("result").at("relativePath").get<std::string>(), true);
+    REQUIRE(parts.has_value());
+    CHECK(parts->width == 4 * 486 + 6); // the part is taller than wide: 480 each, four to a row
+    std::vector<int> levels;
+    for (std::uint32_t k = 0; k < 4; ++k) {
+        levels.push_back(red(*parts, 6 + k * 486 + 240, 6 + 270)); // the fading square's middle, 1.5 times its size
+    }
+    INFO(levels[0] << " " << levels[1] << " " << levels[2] << " " << levels[3]);
+    for (int k = 1; k < 4; ++k) {
+        CHECK(levels[k] > levels[k - 1] + 30);
+    }
+
+    // At most 12 to a close look, and a part that is empty is refused.
+    const json many = rig.call("footage.look", json{{"file", "references/move.mp4"}, {"consecutive", true}, {"count", 60}});
+    REQUIRE(many.at("state") == "succeeded");
+    CHECK(many.at("result").at("frames").size() == 12);
+    CHECK(rig.call("footage.look", json{{"file", "references/move.mp4"}, {"part", {{"x0", 0.6}, {"y0", 0.0}, {"x1", 0.4}, {"y1", 1.0}}}})
+              .at("state") == "refused");
+}
+
+TEST_CASE("a look at the light tells flashing from a wave, and draws it over time", "[footage][tools][light-repeats]") {
+    Rig rig("light");
+    // 8 s at 30: four squares that light one after another every 2 s, then the same four all together four times a second.
+    {
+        assets::VideoSettings s;
+        s.width = 640;
+        s.height = 360;
+        s.fps = 30.0;
+        s.backend = "native";
+        auto w = assets::openVideoWriter(rig.project / "references" / "lights.mp4", s);
+        REQUIRE(w.has_value());
+        for (int f = 0; f < 480; ++f) {
+            Canvas c(640, 360);
+            c.box(0, 0, 640, 360, {40, 40, 40});
+            const double t = f / 30.0;
+            for (int k = 0; k < 4; ++k) {
+                const double since = t < 8.0 ? std::fmod(t + 2.0 - 0.3 * k, 2.0) : std::fmod(t, 0.25);
+                const double fade = t < 8.0 ? 0.7 : 0.2;
+                const auto up = static_cast<std::uint8_t>(40.0 + 160.0 * std::max(0.0, 1.0 - since / fade));
+                c.box(k * 160, 90, (k + 1) * 160, 270, {up, up, up});
+            }
+            REQUIRE((*w)->writeFrame(c.px).has_value());
+        }
+        REQUIRE((*w)->finish().has_value());
+    }
+    json areas = json::array();
+    for (int k = 0; k < 4; ++k) {
+        areas.push_back(json{{"name", "lamp " + std::to_string(k)}, {"x0", 0.25 * k + 0.02}, {"y0", 0.3}, {"x1", 0.25 * k + 0.23}, {"y1", 0.7}});
+    }
+    const std::string before = slurp(rig.project / "Film.json");
+    const json wave = rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"from", 0.0}, {"to", 7.9}, {"areas", areas}});
+    INFO(wave.dump(2));
+    REQUIRE(wave.at("state") == "succeeded");
+    const json& calm = wave.at("result").at("light");
+    CHECK(calm.at("areas").at("verdict") == "in turn");
+    CHECK(calm.at("areas").at("travelSeconds").get<double>() == Approx(0.9).margin(0.1));
+    CHECK(calm.at("lightRepeats").at("over").empty());
+    const auto picture = assets::loadImage(rig.project / wave.at("result").at("relativePath").get<std::string>(), true);
+    REQUIRE(picture.has_value());
+    CHECK(picture->width >= 1200);
+
+    const json all = rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"from", 8.1}, {"areas", areas}});
+    INFO(all.dump(2));
+    REQUIRE(all.at("state") == "succeeded");
+    CHECK(all.at("result").at("light").at("areas").at("verdict") == "together");
+    CHECK(all.at("result").at("light").at("lightRepeats").at("share").get<double>() > 40.0);
+    CHECK(all.at("result").at("summary").get<std::string>().find("FLASHING") != std::string::npos);
+    CHECK(slurp(rig.project / "Film.json") == before);
+
+    const json whole = rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"light", true}});
+    REQUIRE(whole.at("state") == "succeeded");
+    CHECK_FALSE(whole.at("result").at("light").contains("areas"));
+    CHECK(whole.at("result").at("light").at("lightRepeats").at("over").at(0).at("start").get<double>() == Approx(7.0).margin(1.1));
+
+    CHECK(rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"areas", json::array({areas[0]})}}).at("state") == "refused");
+    CHECK(rig.call("footage.look", json{{"file", "references/lights.mp4"}, {"light", true}, {"consecutive", true}}).at("state") == "refused");
 }
 
 TEST_CASE("the art agent may use the footage tools; times and durations are said plainly", "[footage][tools][ai]") {

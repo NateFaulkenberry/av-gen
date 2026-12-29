@@ -28,6 +28,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -150,6 +151,13 @@ struct RenderTrace {
     bool denoise = false;
 };
 
+// What a job that is still being prepared says it is doing; written by the worker, read by the host each frame.
+struct JobNote {
+    std::mutex mutex;
+    std::string text;
+    double progress = 0.0; // 0..1 of the whole job
+};
+
 struct RenderRequest {
     std::string jobId;
     bool capture = false;                 // one frame, written to `file`
@@ -171,12 +179,19 @@ struct RenderRequest {
     rendering::ViewMode view = rendering::ViewMode::Full;
     Renderer renderer = Renderer::Raster;
     RenderTrace trace; // renderer: hybrid only
+    std::filesystem::path takeDir;        // ADR-3340: the take to render; empty: the project's own clock
+    double takeOffsetMs = 0.0;
     bool preRoll = true;                  // ADR-2235: false skips the seek path's pre-roll (quick previews; recorded)
     // ADR-3187 (shader.check): the shader layer of this name in the snapshot is compiled and probed alone, off-screen,
     // before the capture; a layer that fails is reported in the outcome's `shaderCheck` and nothing is rendered.
     std::string shaderProbe;
     // ADR-3352: a preview replays at most this much before its frame (seconds; 0: all of it, from 0).
     double replayWindowSeconds = 0.0;
+    // ADR-3360, rehearsal.run: the tool's arguments. The job plays the made-up notes into its own copy, compares, and
+    // draws the strongest moment with them (`file`) and without (beside it). Null for any other job.
+    std::shared_ptr<const nlohmann::json> rehearsal;
+    std::shared_ptr<std::atomic<bool>> stop; // set when the rehearsal must end: a cancel, or a show starting
+    std::shared_ptr<JobNote> note;           // null: the job says nothing while it is prepared
 };
 
 // ADR-3352. What is replayed before a preview's frame when it is not all of it, and how far in a still keeps the frame a
@@ -204,6 +219,9 @@ struct GpuJobProgress {
     std::uint64_t framesWritten = 0;
     // ADR-2341, a hybrid job: a frame's trace runs on the CPU (the job has settled its GPU work and keeps the
     // machine's GPU lock), in TraceJob's stage names, with the frame's samples so far.
+    // A job of several parts says which it is on, and how far through the whole of it is.
+    std::string note;
+    double overall = 0.0;
     bool tracing = false;
     std::string traceStage;          // building scene, building acceleration, rendering, denoising
     std::uint64_t framesTraced = 0;
@@ -223,7 +241,7 @@ struct GpuJobOutcome {
     std::uint64_t pipelinesCreated = 0; // pipeline creations that landed during start, compiled or from a cache
     std::vector<rendering::DraftFeatureState> draftFeatures; // ADR-2206: the treatments a Draft render drew with
     // ADR-2341, a hybrid job: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds,
-    // denoiseSeconds, interruptions} and `coverage`, the first traced frame's capability rows as render.coverage reports them.
+    // denoiseSeconds, interruptions, drawnPlain (ADR-3345: names)} and `coverage`, the first traced frame's capability rows as render.coverage reports them.
     // Null for a raster job.
     nlohmann::json trace = nullptr;
     std::uint64_t preRollFrames = 0;    // ADR-2235: frames played and discarded before a seek range
@@ -236,6 +254,8 @@ struct GpuJobOutcome {
     std::uint32_t drawnHeight = 0;
     // ADR-3187: a shader.check job's probe (rendering::ShaderProbeResult::toJson); null for any other job.
     nlohmann::json shaderCheck = nullptr;
+    nlohmann::json rehearsal = nullptr;               // ADR-3360: what the notes did
+    std::vector<std::filesystem::path> extraOutputs;  // files the job placed itself
 };
 
 // ADR-3274: a render refused, or stopped by macOS, for the GPU's sake: the code and the recovery a client is given.

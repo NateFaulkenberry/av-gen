@@ -15,6 +15,8 @@
 #include "platform/power.hpp"
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
+#include "app/picture_evenness.hpp"
+#include "platform/present_times.hpp"
 #include "app/live_drop_reason.hpp"
 #include "app/viewport_camera.hpp"
 #include "app/live_profile.hpp"
@@ -31,7 +33,7 @@
 #include "api/engine_host.hpp"
 #include "app/render_source.hpp"
 #include "app/output_manager.hpp"
-#include "ui/studio/perform_preview.hpp"
+#include "ui/studio/perform_target.hpp"
 #include "app/examples.hpp"
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
@@ -96,6 +98,7 @@
 #include <optional>
 #include "directing/compiler.hpp"
 #include "app/director_stills.hpp"
+#include "ui/workspace/takes_logic.hpp"
 #include <map>
 #include <string>
 #include <utility>
@@ -224,8 +227,10 @@ struct AppOptions {
     int liveTargetFps = 0;
     // --live-frame-cap <on|off> (ADR-1107): pace the live loop at the target. Unset = the setting.
     std::optional<bool> liveFrameCap;
-    // --live-vsync-align <on|off> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on.
+    // --live-vsync-align <on|off|ms> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on. A
+    // number is on with that much more room, for measuring how early a composited window's picture has to be done.
     std::optional<bool> liveVsyncAlign;
+    double liveVsyncRoomMs = 0.0;
     // --live-late-latch <on|off> (ADR-1610): with live input, the UI is built before the engine update. Default on.
     std::optional<bool> liveLateLatch;
     // --adaptive-floor <scale>: the lowest scale the ladder may reach (ADR-1024). 0 = use the
@@ -235,8 +240,9 @@ struct AppOptions {
     // editor, and nothing on a headless run; set, it applies to either -- which is how a bench
     // measures what the editor shows.
     std::optional<bool> liveAntialias;
-    // --supersample: an offline render's multiple of the output size (ADR-212). 1 = off.
-    float supersample = 1.0f;
+    // --supersample: an offline render's multiple of the output size (ADR-212). 1 = off, whatever the project asks for;
+    // unset = the project's own.
+    std::optional<float> supersample;
     // --particle-warmup: ADR-360's bounded particle warm-up, in frames. 0 = off, which is the
     // behaviour every render has had: a range that starts at t > 0 opens with empty particle pools
     // and the field blooms in over one lifetime. Set it to at least the longest particle lifetime
@@ -449,6 +455,9 @@ class DemoDriver;
 namespace e2e {
 class Driver;
 }
+
+class TakeControl;
+class TakePlayback;
 
 class Application {
 public:
@@ -697,7 +706,7 @@ private:
     // `resetProjectViewState` applies them and resets everything else the editor holds about the project it replaced.
     ProjectSwitch projectSwitch_;
     void serviceProjectSwitch();
-    void resetProjectViewState(rendering::DebugViewOptions overlays, bool fromLab);
+    void resetProjectViewState(rendering::DebugViewOptions overlays, bool fromLab, bool keepHistory = false);
     void applyOutputsFromProject();
     void storeOutputsToProject();
     // ADR-1026: the Live panel's projection. Start/stop from the panel; serviceProjection once per frame before the
@@ -707,6 +716,10 @@ private:
     void stopProjection();
     void openProjectionWindow();
     void serviceProjection();
+    // Takes (ADR-3336): Record and Stop are the person's, in Perform. A take ends and is kept when the show does.
+    void toggleRecording();
+    void serviceTakes();
+    [[nodiscard]] ui::workspace::RecordFacts recordFacts();
     // ADR-1080/1083: the live quality ladder. `liveQualitySettings` is what the controller should be
     // configured with now (this machine's settings, the run's flags, the project's hint);
     // `serviceLiveQuality` reconfigures it when that moved and applies the rung in force.
@@ -716,6 +729,12 @@ private:
     void serviceLiveQuality();
     Projection projection_;
     SetList setList_;                               // ADR-2425: the performer's own projects, in play order
+    std::vector<take::TakeSummary> takesFound_;     // what the last reading of the takes folder held
+    std::filesystem::path takesReadFolder_;
+    std::unique_ptr<TakePlayback> watching_;        // a take being played in Studio
+    bool watchingClosedInput_ = false;              // live input was on, and comes back at Stop
+    std::string watchProblem_;
+    std::chrono::steady_clock::time_point takesRead_{};
     WarmLedger warmLedger_;                         // ADR-2425: the loads this machine has done (cold or warm)
     std::int64_t exeStamp_ = 0;                     // the executable's modification time, one half of a warm stamp
     std::optional<ResponseCarry> carryResponse_;    // ADR-1063: the performer's response, across a switch
@@ -727,6 +746,14 @@ private:
     void setListChanged();      // the list was edited: saved, the legacy panel's labels refreshed
     void noteWarmProject();     // the open project is in the list and loaded: this machine has compiled it now
     [[nodiscard]] ui::studio::SetListView setListView() const;
+    [[nodiscard]] std::filesystem::path takesFolder() const;
+    [[nodiscard]] ui::workspace::TakesView takesList(); // Show setup's list of the project's takes
+    // Watching a take (ADR-3337). `playTake` returns why it cannot, or nothing.
+    [[nodiscard]] std::string playTake(const std::string& name);
+    void serviceTakePlayback();
+    void stopTakePlayback();
+    void followTakeReload(); // the engine loaded the project again: the interface follows, keeping Undo
+    void drawTakePlayback();
     void serviceLiveScenes();
     std::vector<ProjectionDisplay> projectionDisplays_;
     std::chrono::steady_clock::time_point projectionLastScan_{};
@@ -860,16 +887,20 @@ private:
     std::unique_ptr<ui::workspace::PerformWorkspace> perform_;
     double performFrameMs_ = 0.0, performGpuMs_ = -1.0, performCpuMs_ = 0.0;
     void initPerformWorkspace();
+    // ADR-3364: when the pictures of the window the audience sees (the projection, else the editor) went up.
+    PictureEvenness pictureEvenness_;
+    PictureReport pictures_;
+    platform::PresentTimes::Counts pictureCountsFrom_; // the window's counts when it became the one measured
+    std::vector<double> shownTimes_; // the times that arrived this frame, for a live profile's own count
+    double pictureTurnMs_ = 0.0, pictureRefreshMs_ = 0.0;
+    void notePictures(double turnMs, double refreshHz);
     std::unique_ptr<ui::workspace::ShowSetupWorkspace> setup_; // ADR-2426 (F-8): the page before Perform
     void initShowSetup();
     [[nodiscard]] ui::workspace::SetupFacts showSetupFacts() const;
     [[nodiscard]] ui::studio::MonitorInputs performMonitorInputs();
-    // ADR-3343: the Output picture and the live target's size while Perform is on screen.
-    bool previewArmed_ = false;                 // Perform drew its Output picture this frame
-    ui::studio::PreviewSize performPanelPixels_; // the room that picture has
-    bool appliedFilm_ = true;                   // the view pushed to the composition this frame is the film's
-    bool drawnFilm_ = false;                    // ...and the world in the live target was drawn with it
-    [[nodiscard]] ui::studio::PreviewView performPreviewView(float maxWidth, float maxHeight);
+    // ADR-3343: the live target's size while Perform is on screen.
+    bool performDrawing_ = false;                // Perform drew its page this frame: the show is being drawn
+    ui::studio::TargetSize performRoomPixels_;   // the room its live target is sized for
     // ADR-3343: a show is what the audience sees, so it is drawn with the film's camera and no gesture moves a camera.
     [[nodiscard]] bool showInProgress() const;
     // ADR-3353: once a frame, what the Mac is asked to hold: the screen saver off during a show, the system awake while
@@ -1091,13 +1122,10 @@ private:
     float sceneRadius() const;
     glm::vec2 viewportLastMouse_{0.0f};
     glm::vec2 viewportDragTotal_{0.0f};   // how far this drag has travelled, to tell a click from a drag
-    // Inspect's pointer (ADR-3169). The left button looks around once it has travelled `kViewportDragThreshold`; with Space
-    // held it is the notes' instead (no look, no pick); the right and middle buttons do nothing to the camera.
+    // Inspect's pointer (ADR-3169, ADR-3373). The left button looks around once it has travelled `kViewportDragThreshold`;
+    // with Cmd held it is the notes' instead (no look, no pick); the right and middle buttons do nothing to the camera.
     bool viewportLookStarted_ = false;    // the left-drag has passed the threshold and is turning the camera
-    bool viewportNoteGesture_ = false;    // a left press made with Space held: the notes' gesture, never a pick
-    bool spaceHeldOnViewport_ = false;    // Space went down over Inspect's viewport (not typing) and is still down
-    bool spacePressedOnViewport_ = false; // a left press came while it was held: a note, not a tap
-    bool inspectSpaceKey(const SDL_Event& event); // true when the event was Space and is Inspect's
+    bool viewportNoteGesture_ = false;    // a left press made with Cmd held: the notes' gesture, never a pick
     // A click asks a question about the frame that was on screen when it happened, so it is
     // answered after the next frame is drawn rather than inside the event handler, where the
     // identifier target still holds the previous frame and the camera may already have moved.
@@ -1212,6 +1240,7 @@ private:
     // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
+    std::unique_ptr<TakeControl> takes_; // made on first use
     std::uint64_t shellFrames_ = 0; // frames the Studio shell has drawn (for --capture-ui-open's timing)
     void serviceClaudeAccounts();
     // ADR-1705: the MIDI rig's file (`<preferences>/midi-rig.json`; empty in a headless run: no rig) and the hub's rig

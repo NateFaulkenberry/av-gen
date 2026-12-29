@@ -17,6 +17,11 @@
 
 namespace avgen::control::detail {
 
+// Test hook. While a guard is set it is asked before a device input or a virtual source is opened, and a
+// non-empty answer refuses the open with that text. inject() opens nothing and is not asked. Process-wide.
+using MidiOpenGuard = std::string (*)(const std::string& what);
+void setMidiOpenGuard(MidiOpenGuard guard);
+
 // ADR-1701: the bounded queue every transport (device backend, inject) feeds, and the device table.
 // Producers may run on any thread (CoreMIDI's receive thread, tests); the consumer drains from the
 // engine thread. The ring is allocated once (setQueueLimit) and a push never allocates: a message is

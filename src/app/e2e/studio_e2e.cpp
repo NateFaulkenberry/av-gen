@@ -3,10 +3,13 @@
 #include "app/e2e/studio_e2e.hpp"
 
 #include "app/application.hpp"
+#include "app/take_control.hpp"
+#include "app/take_playback.hpp"
 #include "assets/image.hpp"
 #include "core/log.hpp"
 #include "platform/window.hpp"
 #include "ui/workspace/perform_workspace.hpp"
+#include "ui/workspace/render_workspace.hpp"
 #include "gpu/readback.hpp"
 #include "params/parameter.hpp"
 #include "scene/composition.hpp"
@@ -408,9 +411,41 @@ bool Driver::sceneHasNode(const std::string& name) {
 }
 ui::SequencePanel* Driver::sequencePanel() { return app_.panel_ != nullptr ? &app_.panel_->sequence : nullptr; }
 ContactSoundPreview::State Driver::contactSounds() const { return app_.contactSounds_.state(); }
+std::array<float, 2> Driver::clockFromSize() const {
+    if (app_.panel_ == nullptr) {
+        return {};
+    }
+    const auto box = app_.panel_->midi.clockBox();
+    return {box.maxX - box.minX, box.maxY - box.minY};
+}
 
 Engine* Driver::engine() { return app_.engine_.get(); }
 void Driver::setSavedAudioInput(const std::string& name) { app_.settings_.live.audioInput = name; }
+std::string Driver::openSyntheticInput() {
+    app_.settings_.live.audioInput = "synthetic:2";
+    const auto r = app_.openAudioInput(app_.settings_.live.audioInput);
+    return r ? std::string() : r.error().message;
+}
+void Driver::closeSyntheticInput() {
+    app_.settings_.live.audioInput.clear();
+    if (app_.engine_ != nullptr) {
+        app_.engine_->stopAudioInput();
+    }
+}
+Driver::TakeNow Driver::takeNow() const {
+    TakeNow n;
+    if (app_.takes_ != nullptr) {
+        n.recording = app_.takes_->recording();
+        n.countIn = app_.takes_->countIn();
+        n.seconds = app_.takes_->seconds();
+        n.directory = app_.takes_->directory();
+    }
+    if (app_.watching_ != nullptr) {
+        n.watching = app_.watching_->name();
+    }
+    return n;
+}
+std::string Driver::renderTake() const { return app_.render_ != nullptr ? app_.render_->form().take : std::string(); }
 std::vector<std::string> Driver::historyLabels() const { return app_.edits_.history().labels(); }
 std::string Driver::newestAuthor() const {
     const auto entries = app_.edits_.history().undoEntries();
@@ -1376,15 +1411,7 @@ Driver::Pose Driver::drawnPose() const {
     return {{c.position.x, c.position.y, c.position.z}, {c.target.x, c.target.y, c.target.z}};
 }
 
-Driver::OutputPicture Driver::outputPicture() const {
-    OutputPicture out;
-    if (app_.perform_ != nullptr) {
-        const auto& p = app_.perform_->shownPicture();
-        const float scale = std::max(app_.window_->pixelScale(), 1e-3f);
-        out = {p.shown, p.width, p.height, p.shownWidth * scale, p.shownHeight * scale};
-    }
-    return out;
-}
+std::array<std::uint32_t, 2> Driver::liveTarget() const { return {app_.finalWidth_, app_.finalHeight_}; }
 
 bool Driver::projecting() const { return app_.projection_.active(); }
 
@@ -1562,9 +1589,11 @@ void Driver::step() {
     ++frames_;
     const auto frameAt = std::chrono::steady_clock::now();
     if (lastFrameAt_ != std::chrono::steady_clock::time_point{}) {
-        const double gap = std::chrono::duration<double, std::milli>(frameAt - lastFrameAt_).count();
-        worstFrameMs_ = std::max(worstFrameMs_, gap);
-        stepWorstFrameMs_ = std::max(stepWorstFrameMs_, gap); // every frame, not only those that call a step (ADR-3356)
+        const double frameMs = std::chrono::duration<double, std::milli>(frameAt - lastFrameAt_).count();
+        worstFrameMs_ = std::max(worstFrameMs_, frameMs);
+        stepWorstFrameMs_ = std::max(stepWorstFrameMs_, frameMs); // every frame, not only those that call a step (ADR-3356)
+        ++timedFrames_;
+        longFrames_ += frameMs > 100.0 / 3.0 ? 1 : 0;
     }
     lastFrameAt_ = frameAt;
     if (!started_) {
@@ -1639,6 +1668,13 @@ void Driver::step() {
             pushFrame({esc});
             pushFrame({escUp});
             pushFrame({});
+            settle_ = kSettleFrames;
+            return;
+        }
+        // Settings is a window, not a popup, so Escape leaves it: over the workspace it would fail every test after this one.
+        if (closeSettings_) {
+            closeSettings_ = false;
+            app_.shell_.closeSettings();
             settle_ = kSettleFrames;
             return;
         }
@@ -1758,6 +1794,7 @@ void Driver::finishTest(Verdict v, const std::string& detail) {
         r.failedStep = step_ < t.steps.size() ? t.steps[step_].name : std::string("(after the last step)");
         // Evidence: the state at the failure, photographed on the next frame.
         capture("FAIL-" + t.id);
+        closeSettings_ = true;
     }
     if (!t.knownDefect.empty()) {
         if (v == Verdict::Fail) {

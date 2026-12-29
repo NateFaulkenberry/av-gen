@@ -2414,3 +2414,215 @@ TEST_CASE("adding and deleting a light is one undo step each") {
     REQUIRE(history.redo(f.engine).ok());
     CHECK(lightNames() == std::vector<std::string>{"Key"});
 }
+
+// ---- a light that rides a node: the editor finds it where it lights from -------------------------------------------
+
+namespace {
+// "post" hangs under "turned", which is moved, turned a quarter and scaled unevenly; "riding" hangs on "post".
+void ridingLightScene(Fixture& f) {
+    using nlohmann::json;
+    const json box{{"name", "post"}, {"kind", "procedural"}, {"parent", "turned"}, {"position", {1.0, 0.0, 0.0}},
+                   {"procedural", {{"source", {{"kind", "box"}, {"size", {0.2, 0.2, 0.2}}}},
+                                   {"distribution", {{"kind", "single"}}}}}};
+    const json turned{{"name", "turned"}, {"kind", "group"}, {"position", {10.0, 0.0, 0.0}},
+                      {"rotation", {0.0, 90.0, 0.0}}, {"scale", {2.0, 1.0, 3.0}}};
+    const json riding{{"name", "riding"}, {"type", "spot"}, {"node", "post"}, {"position", {0.5, 2.0, 0.0}},
+                      {"direction", {0.0, -1.0, 0.0}}};
+    const json free{{"name", "free"}, {"type", "point"}, {"position", {-10.0, 2.0, 0.0}}};
+    const auto loaded = f.engine.setCompositionJson(json{{"format", "avgen-scene"}, {"version", 1}, {"name", "light"},
+                                                         {"nodes", {turned, box}}, {"lights", {riding, free}}});
+    REQUIRE(loaded.has_value());
+    f.engine.update(FrameTime{0.0, 0.0, 0});
+}
+
+const scene::PunctualLight& drawnLight(Fixture& f, const std::string& name) {
+    for (const scene::PunctualLight& l : f.engine.composition()->scene().lights) {
+        if (l.name == name) {
+            return l;
+        }
+    }
+    FAIL("no drawn light " << name);
+    return f.engine.composition()->scene().lights.front();
+}
+
+glm::vec3 markerOf(const ui::WorldEditor& editor, const std::string& name) {
+    for (const auto& m : editor.visuals().lightMarkers) {
+        if (m.name == name) {
+            return m.position;
+        }
+    }
+    FAIL("no marker " << name);
+    return {};
+}
+
+bool near3(glm::vec3 a, glm::vec3 b, float eps = 1e-3f) { return glm::length(a - b) < eps; }
+
+glm::vec3 localLightPosition(Fixture& f) {
+    const auto* p = f.engine.params().find("lights/riding/position");
+    REQUIRE(p != nullptr);
+    return {p->baseComponent(0), p->baseComponent(1), p->baseComponent(2)};
+}
+
+scene::Camera lookingAt(glm::vec3 p) {
+    scene::Camera camera = lookingDown();
+    camera.position = p + glm::vec3(0.0f, 12.0f, 12.0f);
+    camera.target = p;
+    return camera;
+}
+
+// A move along the gizmo's X arm, or a turn about its X ring, pressed, dragged and released.
+void dragX(Fixture& f, GizmoRig& rig, ui::WorldEditor& editor, XDrag& d) {
+    d.input.overCanvas = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    REQUIRE(editor.visuals().showGizmo);
+    std::vector<glm::vec2> path;
+    if (editor.gizmoMode == ui::GizmoMode::Move) {
+        d.aim(editor);
+        for (int i = 0; i <= 8; ++i) {
+            path.push_back(d.at(editor, d.grab + 0.04f * static_cast<float>(i)));
+        }
+    } else {
+        const auto ring = ui::rotationRing(editor.visuals().gizmo, ui::GizmoHandle::AxisX, 72);
+        for (std::size_t s = 0; s < ring.size() && path.empty(); ++s) {
+            const glm::vec2 at = ui::projectPoint(d.camera, d.aspect, ring[s]).ndc;
+            if (ui::pickHandle(d.camera, d.aspect, editor.visuals().gizmo, editor.gizmoMode, at,
+                               ui::kHandlePickRadius) == ui::GizmoHandle::AxisX) {
+                for (std::size_t i = 0; i <= 6; ++i) {
+                    path.push_back(ui::projectPoint(d.camera, d.aspect, ring[(s + i) % ring.size()]).ndc);
+                }
+            }
+        }
+    }
+    REQUIRE(!path.empty());
+    d.input.ndc = path.front();
+    d.input.leftPressed = true;
+    d.input.leftDown = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    REQUIRE(rig.gizmo->dragging());
+    d.input.leftPressed = false;
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        d.input.ndc = path[i];
+        editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+        rig.frame();
+        f.engine.update(FrameTime{0.0, 0.0, 0});
+    }
+    d.input.leftDown = false;
+    d.input.leftReleased = true;
+    editor.update(f.engine, nullptr, d.camera, d.aspect, d.input);
+    rig.frame();
+    f.engine.update(FrameTime{0.0, 0.0, 0});
+}
+} // namespace
+
+TEST_CASE("A riding light's marker is where it lights from", "[ui][editor][ridinglight]") {
+    Fixture f;
+    ridingLightScene(f);
+    ui::Selection selection;
+    ui::WorldEditor editor{selection};
+    editor.update(f.engine, nullptr, lookingDown(), 16.0f / 9.0f, ui::EditorInput{});
+    CHECK(near3(drawnLight(f, "riding").position, glm::vec3(10.0f, 2.0f, -3.0f)));
+    CHECK(near3(markerOf(editor, "riding"), drawnLight(f, "riding").position));
+    CHECK(near3(markerOf(editor, "free"), glm::vec3(-10.0f, 2.0f, 0.0f)));
+
+    // The node it rides moves: so does the marker.
+    auto* parent = f.engine.params().find("nodes/turned/position");
+    REQUIRE(parent != nullptr);
+    parent->setBaseComponent(0, 14.0f);
+    f.engine.update(FrameTime{0.0, 0.0, 0});
+    editor.update(f.engine, nullptr, lookingDown(), 16.0f / 9.0f, ui::EditorInput{});
+    CHECK(near3(markerOf(editor, "riding"), glm::vec3(14.0f, 2.0f, -3.0f)));
+}
+
+TEST_CASE("A click on a riding light finds it, and framing goes to it", "[ui][editor][ridinglight]") {
+    Fixture f;
+    ridingLightScene(f);
+    const glm::vec3 at = drawnLight(f, "riding").position;
+    scene::Camera camera = lookingDown();
+    camera.position = at + glm::vec3(0.0f, 0.0f, 5.0f);
+    camera.target = at;
+    CHECK(ui::pickLightMarker(*f.engine.composition(), camera, 16.0f / 9.0f, glm::vec2(0.0f)) == 0);
+
+    scene::WorldBounds bounds;
+    const std::vector<ui::SelectionRef> refs{{ui::SelectionRef::Kind::Light, "riding"}};
+    ui::includeSelectedPoints(bounds, *f.engine.composition(), refs);
+    REQUIRE(bounds.valid);
+    CHECK(near3(bounds.centre(), at));
+}
+
+TEST_CASE("Dragging a riding light moves it along the world, writing its own offset", "[ui][editor][ridinglight]") {
+    Fixture f;
+    ridingLightScene(f);
+    app::EditSystem edits;
+    ui::Selection selection;
+    ui::WorldEditor editor{selection};
+    editor.attachEdits(edits);
+    GizmoRig rig(f, edits, editor);
+    editor.gizmoMode = ui::GizmoMode::Move;
+    editor.selection.set({ui::SelectionRef::Kind::Light, "riding"});
+    const glm::vec3 before = drawnLight(f, "riding").position;
+    const glm::vec3 local = localLightPosition(f);
+
+    XDrag d;
+    d.camera = lookingAt(before);
+    dragX(f, rig, editor, d);
+    const glm::vec3 moved = drawnLight(f, "riding").position - before;
+    CHECK(moved.x > 0.1f);
+    CHECK(std::abs(moved.y) < 1e-3f);
+    CHECK(std::abs(moved.z) < 1e-3f);
+    // turned a quarter and scaled by 3 across: world east is the light's own +Z, a third as far
+    CHECK(near3(localLightPosition(f), local + glm::vec3(0.0f, 0.0f, moved.x / 3.0f)));
+    CHECK(near3(markerOf(editor, "riding"), drawnLight(f, "riding").position));
+    REQUIRE(edits.history().undoSize() == 1);
+    REQUIRE(edits.execute(app::EditAction::Undo, f.engine));
+    f.engine.update(FrameTime{0.0, 0.0, 0});
+    CHECK(near3(localLightPosition(f), local));
+    CHECK(near3(drawnLight(f, "riding").position, before));
+}
+
+TEST_CASE("Turning a riding light turns its beam about the world axis", "[ui][editor][ridinglight]") {
+    Fixture f;
+    ridingLightScene(f);
+    app::EditSystem edits;
+    ui::Selection selection;
+    ui::WorldEditor editor{selection};
+    editor.attachEdits(edits);
+    GizmoRig rig(f, edits, editor);
+    editor.gizmoMode = ui::GizmoMode::Rotate;
+    editor.selection.set({ui::SelectionRef::Kind::Light, "riding"});
+    const glm::vec3 place = drawnLight(f, "riding").position;
+    const glm::vec3 before = drawnLight(f, "riding").direction;
+
+    XDrag d;
+    d.camera = lookingAt(place);
+    d.camera.position.x += 10.0f; // from the side too: head on, the ring about X is a line
+    dragX(f, rig, editor, d);
+    const glm::vec3 after = drawnLight(f, "riding").direction;
+    CHECK(glm::length(after - before) > 0.05f);
+    CHECK(std::abs(after.x - before.x) < 1e-3f); // a turn about world X leaves X alone
+    CHECK(near3(drawnLight(f, "riding").position, place));
+    CHECK(edits.history().undoSize() == 1);
+}
+
+TEST_CASE("A light dragged along with the node it rides moves once", "[ui][editor][ridinglight]") {
+    Fixture f;
+    ridingLightScene(f);
+    app::EditSystem edits;
+    ui::Selection selection;
+    ui::WorldEditor editor{selection};
+    editor.attachEdits(edits);
+    GizmoRig rig(f, edits, editor);
+    editor.gizmoMode = ui::GizmoMode::Move;
+    editor.selection.set("turned"); // the light rides a node inside it
+    editor.selection.toggle({ui::SelectionRef::Kind::Light, "riding"});
+    const glm::vec3 before = drawnLight(f, "riding").position;
+    const glm::vec3 local = localLightPosition(f);
+    const glm::vec3 node = f.positionOf("turned");
+
+    XDrag d;
+    d.camera = lookingAt(before);
+    dragX(f, rig, editor, d);
+    CHECK(f.positionOf("turned").x > node.x + 0.1f);
+    CHECK(near3(localLightPosition(f), local));
+    CHECK(near3(drawnLight(f, "riding").position - before, f.positionOf("turned") - node));
+    CHECK(edits.history().undoSize() == 1);
+}

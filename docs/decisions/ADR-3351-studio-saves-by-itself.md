@@ -27,6 +27,15 @@ what was last read or written (someone else changed it; the person is told). The
 project, or in the preferences folder's `recovery` when the project's folder is not ours to write. It is removed by a save, by
 an ordinary close or quit, and when the request it covered ends.
 
+**What counts as a change.** The project's revision differs from the last write's, or an edit was made inside an open
+transaction since. A request is one transaction, and its revision moves once for all of it (ADR-2154, ADR-3156): taken alone
+it gave a long request one copy, of its first edits, and none of any later one (found 28 December 2026). A write that failed,
+or was dropped because a save was made meanwhile, is still owed and is tried again an interval later.
+
+**Saying why nothing is written.** Unsaved changes with nothing written for 5 minutes past the interval are logged with the
+reason, once per reason until the next write: a show or Perform is open, nothing changed since the last one, a write or a
+save has not finished.
+
 **The person's last save.** Before a save's files are replaced they are copied to
 `<project>/.avgen/history/<date time> <saved|autosave>/`. The newest `saved` version is never deleted. Up to 5 autosaves are
 kept and the folder is capped at 2 GB per project. Only folders with this feature's marker are ever deleted. If the copy

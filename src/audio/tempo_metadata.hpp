@@ -43,6 +43,7 @@ enum class TempoProvenance {
     Detected,         // estimated from the waveform by the analysis path
     ExternalClock,    // an incoming MIDI clock is driving the beat (app::TempoSource::MidiClock)
     UserOverride,     // the artist typed it; outranks everything and is never overwritten
+    TransportDefault, // live, with no clock and nothing typed (ADR-3359)
 };
 
 [[nodiscard]] std::string_view tempoProvenanceName(TempoProvenance source);      // "Embedded Metadata"

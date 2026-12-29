@@ -117,8 +117,11 @@ public:
     // ADR-2416: true during a show. A write then changes the value and nothing else: no revision moves, so the project
     // is not marked unsaved (the show's end asks whether to keep the values: `ShowRides`).
     bool quiet = false;
+    [[nodiscard]] app::Engine& engine() { return *engine_; }
 
 private:
+    // What a take being recorded keeps of a ride: the value it became.
+    void record(PerformerControl id) const;
     app::Engine* engine_;
     std::function<void(float)> onSmoothing_;
 };

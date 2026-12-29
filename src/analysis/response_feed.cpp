@@ -27,7 +27,7 @@ ResponseFeed ResponseFeed::inactive() {
 }
 
 bool FeedRouting::any() const {
-    return levels >= 0 || std::any_of(hit.begin(), hit.end(), [](int s) { return s >= 0; });
+    return levels >= 0 || std::any_of(hit.begin(), hit.end(), [](int s) { return s != -1; });
 }
 
 ResponseFeed FeedFolder::fold(std::span<const TimedFeed> hops, double to, bool active) {
@@ -82,6 +82,9 @@ ResponseFeed mergeFeeds(const ResponseFeed& mix, std::span<const ResponseFeed> s
             if (k == static_cast<std::size_t>(HitClass::Onset)) {
                 out.onsetRegister = s->onsetRegister; // ADR-1604: the onset's register comes with it
             }
+        } else if (routing.hit[k] == FeedRouting::kElsewhere) {
+            out.hit[k] = false;
+            out.strength[k] = 0.0f;
         }
     }
     return out;

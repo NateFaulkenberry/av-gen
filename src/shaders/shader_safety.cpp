@@ -1,5 +1,7 @@
 #include "shaders/shader_safety.hpp"
 
+#include "shaders/surface_shader.hpp"
+
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
@@ -197,8 +199,11 @@ public:
                 std::vector<ShaderDiagnostic>& out)
         : t_(tokens), limits_(limits), lineOffset_(lineOffset), out_(out) {}
 
-    void run(SafetyReport& report) {
+    void run(SafetyReport& report, bool surface = false) {
         collectModuleScope();
+        if (surface) {
+            checkSurfaceNames();
+        }
         for (std::size_t i = 0; i < t_.size(); ++i) {
             const Token& k = t_[i];
             if (k.kind == TokenKind::Ident && (k.text == "loop" || k.text == "while")) {
@@ -224,20 +229,55 @@ public:
             }
         }
         report.loops = loops_.size();
-        const auto main = functions_.find("mainImage");
+        const char* entry = surface ? "surface" : "mainImage";
+        const auto main = functions_.find(entry);
         if (main != functions_.end()) {
             std::set<std::string> visiting;
             report.workPerPixel = cost(main->second.bodyOpen + 1, main->second.bodyClose, visiting);
             if (report.workPerPixel > limits_.maxWorkPerPixel) {
                 error(t_[main->second.bodyOpen],
-                      fmt::format("the loops reached from mainImage run about {} times per pixel, more than the {} a "
+                      fmt::format("the loops reached from {} run about {} times per pixel, more than the {} a "
                                   "shader layer may: use fewer or shorter loops (nested loops multiply)",
-                                  report.workPerPixel, limits_.maxWorkPerPixel));
+                                  entry, report.workPerPixel, limits_.maxWorkPerPixel));
             }
         }
     }
 
 private:
+    // ADR-3345: what a surface shader is given and may not do. A read of a neighbouring pixel or a dropped one would
+    // break the lit shader round it (its own derivatives come after the call), and it has no picture or texture to read.
+    void checkSurfaceNames() {
+        std::set<std::string> own;
+        for (std::size_t i = 0; i + 1 < t_.size(); ++i) {
+            if (t_[i].text == "fn" || t_[i].text == "struct" || t_[i].text == "alias" || t_[i].text == "const" ||
+                t_[i].text == "let" || t_[i].text == "var") {
+                own.insert(t_[i + 1].text);
+                if ((t_[i].text == "fn" || t_[i].text == "struct" || t_[i].text == "alias") && t_[i + 1].text != "surface" &&
+                    isSurfaceName(t_[i + 1].text)) {
+                    error(t_[i + 1], fmt::format("'{}' is declared by the engine in a surface shader; give yours another name",
+                                                 t_[i + 1].text));
+                }
+            }
+        }
+        for (std::size_t i = 0; i < t_.size(); ++i) {
+            const std::string& name = t_[i].text;
+            if (t_[i].kind != TokenKind::Ident || own.contains(name) || (i > 0 && t_[i - 1].text == ".")) {
+                continue;
+            }
+            if (name == "discard") {
+                error(t_[i], "a surface shader may not discard; return an opacity (a see-through material fades by it)");
+            } else if (name.starts_with("dpdx") || name.starts_with("dpdy") || name.starts_with("fwidth")) {
+                error(t_[i], fmt::format("'{}' is not available in a surface shader; p.pixel is the size of a pixel on the "
+                                         "surface in metres, for fading detail finer than it",
+                                         name));
+            } else if (name.starts_with("texture") || name == "inputImage" || name == "audioSpectrum" || name == "linearSampler") {
+                error(t_[i], fmt::format("'{}' is not available in a surface shader; the model's own textures are already in "
+                                         "`base`, and sound reaches it through sys.audio, sys.beat and its INPUTS",
+                                         name));
+            }
+        }
+    }
+
     void error(const Token& at, std::string message) {
         ShaderDiagnostic d;
         d.line = lineOffset_ + at.line - 1;
@@ -730,7 +770,7 @@ SafetyReport checkShaderSafety(const std::string& source, const std::string& nam
     }();
     checkHeaderLimits(*parsed, limits, headerLine, report.diagnostics);
     const std::vector<Token> tokens = tokenize(parsed->body);
-    BodyChecker(tokens, limits, parsed->bodyLineOffset, report.diagnostics).run(report);
+    BodyChecker(tokens, limits, parsed->bodyLineOffset, report.diagnostics).run(report, parsed->description.surface);
     checkSceneDepthNames(tokens, *parsed, report.diagnostics);
     report.ok = std::none_of(report.diagnostics.begin(), report.diagnostics.end(),
                              [](const ShaderDiagnostic& d) { return d.severity == "error"; });
@@ -761,6 +801,33 @@ std::optional<std::size_t> sourceLineForModuleLine(std::size_t moduleLine, std::
     return parsed.bodyLineOffset + bodyLine - 1;
 }
 
+namespace {
+
+// ADR-3345: a surface body's own names are compiled with a prefix; the author's message has the names, and the columns,
+// they wrote.
+void unprefix(std::string& message, const std::string& moduleSource, std::size_t moduleLine, std::size_t& column) {
+    for (std::size_t at = message.find(kSurfaceNamePrefix); at != std::string::npos; at = message.find(kSurfaceNamePrefix, at)) {
+        message.erase(at, kSurfaceNamePrefix.size());
+    }
+    std::size_t from = 0;
+    for (std::size_t l = 1; l < moduleLine && from != std::string::npos; ++l) {
+        from = moduleSource.find('\n', from);
+        from = from == std::string::npos ? from : from + 1;
+    }
+    if (from == std::string::npos) {
+        return;
+    }
+    const std::string_view before = std::string_view(moduleSource).substr(from, column > 0 ? column - 1 : 0);
+    std::size_t added = 0;
+    for (std::size_t at = before.find(kSurfaceNamePrefix); at != std::string_view::npos;
+         at = before.find(kSurfaceNamePrefix, at + kSurfaceNamePrefix.size())) {
+        added += kSurfaceNamePrefix.size();
+    }
+    column -= std::min(added, column > 0 ? column - 1 : 0);
+}
+
+} // namespace
+
 std::vector<ShaderDiagnostic> mapCompilerMessages(const std::string& compilerText, const std::string& moduleSource,
                                                   const ParsedShader& parsed) {
     static const std::regex message(R"(:(\d+):(\d+): (error|warning): (.*)$)");
@@ -778,10 +845,14 @@ std::vector<ShaderDiagnostic> mapCompilerMessages(const std::string& compilerTex
             ShaderDiagnostic d;
             d.severity = m[3].str();
             d.message = m[4].str();
+            std::size_t column = static_cast<std::size_t>(std::stoul(m[2].str()));
+            if (parsed.description.surface) {
+                unprefix(d.message, moduleSource, static_cast<std::size_t>(std::stoul(m[1].str())), column);
+            }
             const std::size_t moduleLine = static_cast<std::size_t>(std::stoul(m[1].str()));
             if (auto mapped = sourceLineForModuleLine(moduleLine, prologue, parsed)) {
                 d.line = *mapped;
-                d.column = static_cast<std::size_t>(std::stoul(m[2].str()));
+                d.column = column;
                 // The body's first line starts after the header's "}*/" on the same source line, so a column there
                 // counts from that point; every later line's columns are the source's own.
                 if (moduleLine == prologue + 1) {
@@ -790,8 +861,11 @@ std::vector<ShaderDiagnostic> mapCompilerMessages(const std::string& compilerTex
                 d.where = "body";
             } else {
                 d.where = "generated";
-                d.message += " (in the code the engine wraps the body in: check the INPUTS and PASSES names and types, "
-                             "and that mainImage takes (uv: vec2<f32>, fragCoord: vec2<f32>) and returns vec4<f32>)";
+                d.message += parsed.description.surface
+                                 ? " (in the code the engine wraps the body in: check the INPUTS names and types, and that "
+                                   "surface takes (p: SurfacePoint, base: Surface) and returns Surface)"
+                                 : " (in the code the engine wraps the body in: check the INPUTS and PASSES names and types, "
+                                   "and that mainImage takes (uv: vec2<f32>, fragCoord: vec2<f32>) and returns vec4<f32>)";
             }
             out.push_back(std::move(d));
         }

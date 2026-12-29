@@ -60,6 +60,7 @@ std::vector<Command> studioCommands() {
     add({"file.auto_director_settings", "Auto-Director Settings...", "File", 3, {}, false, ""});
     add({cmd::kSettings, "Settings...", "File", 3, {"Cmd+,"}, false,
          "appearance, rendering and Claude accounts"});
+    add({cmd::kExit, "Exit", "File", 4, {}, false, "close AV Gen; asks first when there are unsaved changes"});
 
     // ---- Edit (labels come from the edit system: "Undo Move 3 objects") ----
     add({cmd::kUndo, "Undo", "Edit", 0, {"Cmd+Z"}, false, "take back the last edit, whoever made it"});
@@ -97,6 +98,7 @@ std::vector<Command> studioCommands() {
         out.push_back(std::move(c));
     }
     add({cmd::kPerform, "Perform", "View", 1, {"Cmd+Shift+L"}, true, "enter performance mode"});
+    add({cmd::kRecord, "Record / Stop Recording", "View", 1, {"Cmd+Shift+R"}, true, "record the performance as a take, in Perform"});
     // Live-safe: it only opens the page, which is where a projection or an output is closed, and the page holds back what
     // a show may not change. Inside a show it is still refused ("Leave Perform first", the gate the application binds).
     add({cmd::kShowSetup, "Show Setup...", "View", 1, {}, true, "devices, outputs, projection, live quality and the set list"});

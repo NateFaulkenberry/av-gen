@@ -27,6 +27,7 @@ struct Facts {
     double intervalSeconds = 300.0;
     std::uint64_t revision = 0;   // the project's change counter
     std::uint64_t written = 0;    // the counter's value at the last write
+    bool edited = false;          // changed since the last write without moving the counter: inside a transaction
     bool dirty = false;           // the person has unsaved changes
     bool hasFile = false;         // the project has a file of its own
     bool writable = false;        // ... in a folder that can be written
@@ -47,6 +48,8 @@ enum class Action : std::uint8_t {
 };
 
 [[nodiscard]] Action decide(const Facts& facts);
+// Why `decide` answers Nothing while there are unsaved changes, for the log. Null when it does write, or has no cause to.
+[[nodiscard]] const char* whyNothing(const Facts& facts);
 
 // ---- the files as they were ----------------------------------------------------------------------------------------
 

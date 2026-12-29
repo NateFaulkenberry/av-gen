@@ -7,6 +7,7 @@
 // Window it belongs to; pollEvents keeps the single-window contract for the primary window.
 
 #include "core/error.hpp"
+#include "platform/present_times.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -97,12 +98,19 @@ public:
     [[nodiscard]] bool wantsClose() const { return wantsClose_; }
     [[nodiscard]] bool focused() const { return focused_; }
     [[nodiscard]] bool fullscreen() const;
+    // Nothing of the window can be seen: other windows are over all of it, it is minimised or hidden, or the display is
+    // off. The system then shows none of its pictures and slows it down.
+    [[nodiscard]] bool covered() const;
+    // In front of the other windows, other programs' too.
+    void bringToFront();
     [[nodiscard]] std::uint32_t id() const { return id_; } // SDL_WindowID
     // Index of the display the window is on (into displays()), -1 when unknown.
     [[nodiscard]] int displayIndex() const;
 
     [[nodiscard]] void* metalLayer() const { return metalLayer_; } // CAMetalLayer*
     [[nodiscard]] SDL_Window* handle() const { return window_; }
+    // When this window's pictures went up on the display (ADR-3364); null where the system does not say.
+    [[nodiscard]] PresentTimes* presentTimes() const { return presentTimes_.get(); }
 
     void setTitle(const std::string& title);
     // Borderless desktop fullscreen (SDL's fullscreen with no exclusive mode). A display index
@@ -162,6 +170,7 @@ private:
     SDL_Window* window_ = nullptr;
     void* metalView_ = nullptr;  // SDL_MetalView
     void* metalLayer_ = nullptr;
+    std::unique_ptr<PresentTimes> presentTimes_;
     std::uint32_t id_ = 0;
     std::uint32_t pixelWidth_ = 0;
     std::uint32_t pixelHeight_ = 0;

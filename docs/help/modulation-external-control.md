@@ -53,9 +53,29 @@ parameter's units.
 
 ### Clock
 
-`Clock`, `Start`, `Continue` and `Stop` never bind and never count as unmatched — they feed the
-tempo tracker. Set `tempo source` to `MIDI clock` to let an incoming clock own the tempo instead of
-the analyzer.
+`Clock`, `Start`, `Continue`, `Stop` and the song position never bind and never count as unmatched — they feed the
+tempo tracker. While live, a clock that has a tempo drives the beat by itself, and the transport bar's
+tempo does when there is none. For a loaded file, set `tempo source` to `MIDI clock` to let an
+incoming clock own the tempo instead of the analysis.
+
+**Whose clock.** By default the first device that sends a clock is followed for as long as it keeps sending, and the
+Start, Stop and song position of other devices are ignored. **Clock from**, on the MIDI panel's Devices tab, names one
+device instead. The choice belongs to this computer, not to the project. A device that is switched off is never
+followed.
+
+**Sending the clock from Logic Pro.** Logic has its own MIDI output for this; nothing has to be set up in macOS.
+
+1. In Logic, open **File > Project Settings > Synchronization** and choose the **MIDI** tab.
+2. On an empty row, set **Destination** to **Logic Pro Virtual Out**.
+3. Tick **Clock** on that row. Leave its delay at 0 ms.
+4. In AV Gen, **Logic Pro Virtual Out** is then listed among the inputs on the MIDI panel's Devices tab. AV Gen listens to
+   all inputs unless told otherwise, and follows an arriving clock without being asked. If something else also sends a
+   clock, choose **Logic Pro Virtual Out** in **Clock from**.
+
+**Playing a song from a DAW.** **MIDI Start and Stop control playback**, on the Modulation tab's Control section and off
+by default, is saved with the project. Start plays from the beginning, Stop pauses where it is, Continue goes on from
+there, and a song position moves the playhead, counting beats at the clock's tempo. It never acts while the tempo is
+live.
 
 ## OSC
 

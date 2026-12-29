@@ -327,6 +327,38 @@ void addDialogTests(std::vector<TestDef>& out) {
                       .waitFor("hidden", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 3.0)
                       .take());
 
+    out.push_back(T("dialogs.exit-asks", "dialogs", "File > Exit with unsaved work asks first; Cancel keeps AV Gen open")
+                      .screen("Unsaved changes")
+                      .component("File > Exit, unsaved-changes dialog")
+                      .expect("after an edit, File > Exit asks; Cancel keeps the app and the edited project open")
+                      .step("project", needProject, 20.0)
+                      .step("make an edit",
+                            [](Driver& d) {
+                                std::string err;
+                                (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 43.5}}, &err);
+                                return err.empty() ? StepResult::done()
+                                                   : StepResult::skip("could not make an edit to exit over: " + err);
+                            })
+                      .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the project to be dirty", 5.0)
+                      .step("File > Exit", [](Driver& d) { return openMenuItem(d, "File", "Exit"); })
+                      .waitFor("a question", [](Driver& d) { return d.anyModal(); }, "the unsaved-changes dialog", 5.0)
+                      .step("Cancel",
+                            [](Driver& d) {
+                                Query q;
+                                q.label = "Cancel";
+                                q.exact = true;
+                                return d.click(q);
+                            })
+                      .waitFor("closed", [](Driver& d) { return !d.anyModal(); }, "the dialog to close", 3.0)
+                      .check("still open and edited",
+                             [](Driver& d) -> std::optional<std::string> {
+                                 if (!d.projectOpen() || !d.store().session.dirty()) {
+                                     return std::string("Cancel lost the project or its edit");
+                                 }
+                                 return std::nullopt;
+                             })
+                      .take());
+
     out.push_back(T("dialogs.unsaved-prompt", "dialogs", "Closing an edited project asks first; Cancel keeps it open")
                       .screen("Unsaved changes")
                       .component("Close Project, unsaved-changes dialog")

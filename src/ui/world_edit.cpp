@@ -25,7 +25,7 @@ glm::mat4 parentFrame(const scene::Composition& composition, const scene::Compos
     if (parent == nullptr) {
         return glm::mat4(1.0f);
     }
-    return composition.nodeWorldTransform(*parent).matrix();
+    return composition.nodeUncarriedWorldTransform(*parent).matrix();
 }
 
 std::string nodeParamPath(const std::string& node, const char* field) {
@@ -619,7 +619,7 @@ EditCommand groupNodes(app::Engine& engine, std::span<const std::string> names, 
         if (node == nullptr || node->name == madeName) {
             continue;
         }
-        const glm::mat4 world = composition->nodeWorldTransform(*node).matrix();
+        const glm::mat4 world = composition->nodeUncarriedWorldTransform(*node).matrix();
         command.parents.push_back(ParentChange{member, node->parent, madeName});
         if (auto ok = composition->setParent(member, madeName); !ok) {
             log::warn("group: {}", ok.error().message);
@@ -671,7 +671,7 @@ EditCommand ungroupNode(app::Engine& engine, const std::string& groupName,
         if (node == nullptr) {
             continue;
         }
-        const glm::mat4 world = composition->nodeWorldTransform(*node).matrix();
+        const glm::mat4 world = composition->nodeUncarriedWorldTransform(*node).matrix();
         command.parents.push_back(ParentChange{child, groupName, grandParent});
         if (auto ok = composition->setParent(child, grandParent); !ok) {
             log::warn("ungroup: {}", ok.error().message);
@@ -859,7 +859,7 @@ EditCommand moveNodes(app::Engine& engine, std::span<const std::string> names, g
         // the delta expressed in its parent's frame, or dragging a grouped object east moves it
         // somewhere else entirely.
         const glm::mat4 frame = parentFrame(*composition, *node);
-        const glm::vec3 world = glm::vec3(composition->nodeWorldTransform(*node).position) + delta;
+        const glm::vec3 world = glm::vec3(composition->nodeUncarriedWorldTransform(*node).position) + delta;
         const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
         setNodePosition(engine, name, glm::vec3(local));
         closeChange(engine, std::move(change), command.params);

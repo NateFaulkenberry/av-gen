@@ -101,30 +101,6 @@ StepResult clickFirst(Driver& d, const std::string& window, const std::string& n
     return d.click(byId(d.vars[std::string(var) + "_win"], d.vars[var]));
 }
 
-// A tab inside a panel (the Modulation panel's Routes, Sources and Presets) reports no label to the hooks, as a dock tab
-// does not: its place is its tab bar's, found by the tab's name.
-StepResult clickInnerTab(Driver& d, const char* name) {
-    if (d.phase() == 0) {
-        ImGuiContext* g = ImGui::GetCurrentContext();
-        for (int i = 0; i < g->TabBars.GetMapSize(); ++i) {
-            ImGuiTabBar* bar = g->TabBars.TryGetMapData(i);
-            if (bar == nullptr) {
-                continue;
-            }
-            for (ImGuiTabItem& t : bar->Tabs) {
-                const char* shown = ImGui::TabBarGetTabName(bar, &t);
-                if (shown != nullptr && std::string(shown) == name) {
-                    d.setNum("_tabX", bar->BarRect.Min.x + t.Offset + t.Width * 0.5f);
-                    d.setNum("_tabY", (bar->BarRect.Min.y + bar->BarRect.Max.y) * 0.5f);
-                    return d.clickAt(static_cast<float>(d.num("_tabX")), static_cast<float>(d.num("_tabY")));
-                }
-            }
-        }
-        return StepResult::fail(std::string("no tab called ") + name + " in any tab bar");
-    }
-    return d.clickAt(static_cast<float>(d.num("_tabX")), static_cast<float>(d.num("_tabY")));
-}
-
 } // namespace
 
 void addModulationTests(std::vector<TestDef>& out) {

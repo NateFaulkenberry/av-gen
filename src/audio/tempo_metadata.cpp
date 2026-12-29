@@ -439,6 +439,8 @@ std::string_view tempoProvenanceName(TempoProvenance source) {
         return "MIDI Clock";
     case TempoProvenance::UserOverride:
         return "User Override";
+    case TempoProvenance::TransportDefault:
+        return "Default";
     }
     return "None";
 }
@@ -455,6 +457,8 @@ std::string_view tempoProvenanceToken(TempoProvenance source) {
         return "midi";
     case TempoProvenance::UserOverride:
         return "user";
+    case TempoProvenance::TransportDefault:
+        return "default";
     }
     return "none";
 }
@@ -471,6 +475,9 @@ TempoProvenance tempoProvenanceFromToken(std::string_view token) {
     }
     if (token == "user") {
         return TempoProvenance::UserOverride;
+    }
+    if (token == "default") {
+        return TempoProvenance::TransportDefault;
     }
     return TempoProvenance::None;
 }

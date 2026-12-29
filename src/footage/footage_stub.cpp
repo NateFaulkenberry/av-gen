@@ -23,4 +23,6 @@ Result<void> sideBySide(const std::filesystem::path&, const std::filesystem::pat
 Result<Sighting> findPerson(const Picture&, bool) { return fail("{}", kWhy); }
 Result<void> writeSheet(const std::filesystem::path&, const std::vector<SheetCell>&, std::uint32_t, std::uint32_t) { return fail("{}", kWhy); }
 
+void failReadersForTest(std::size_t, int) {}
+
 } // namespace avgen::footage

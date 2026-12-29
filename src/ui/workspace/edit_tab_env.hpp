@@ -55,8 +55,9 @@ public:
         if (read.value == nullptr) {
             return value_;
         }
-        if (read.value != from_ || (read.fresh && key_ != key) || !parsed_) {
+        if (read.value != from_ || read.serial != serial_ || (read.fresh && key_ != key) || !parsed_) {
             from_ = read.value;
+            serial_ = read.serial;
             key_ = read.fresh ? std::optional<session::RevisionKey>(key) : std::nullopt;
             value_ = parse(*read.value);
             parsed_ = true;
@@ -73,6 +74,7 @@ public:
 
 private:
     const nlohmann::json* from_ = nullptr;
+    std::uint64_t serial_ = 0;
     std::optional<session::RevisionKey> key_;
     T value_{};
     bool parsed_ = false;

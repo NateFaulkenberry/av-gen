@@ -86,6 +86,31 @@ std::pair<float, float> modelComboAt(Driver& d, int row, const char* column = "M
     return {found[static_cast<std::size_t>(row)]->centre().x, found[static_cast<std::size_t>(row)]->centre().y};
 }
 
+// Wheels Settings > Claude down, one notch at a time, until the Agents table's header and its rows 0..`lastRow` are in view:
+// how far that is depends on what the page shows above the table.
+StepResult scrollToAgents(Driver& d, int lastRow) {
+    const ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+    if (w == nullptr) {
+        return StepResult::fail("Settings has no window");
+    }
+    if (d.phase() == 0) {
+        if (modelComboAt(d, lastRow).first >= 0.0f) {
+            d.setNum("_notches", 0.0);
+            return StepResult::done();
+        }
+        d.setNum("_notches", d.num("_notches") + 1.0);
+        if (d.num("_notches") > 40.0) {
+            return StepResult::fail("the Agents table did not come into view");
+        }
+    }
+    const StepResult r = d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -1.0f, 1);
+    if (r.state != StepState::Done) {
+        return r;
+    }
+    d.setPhase(0);
+    return StepResult::running("scrolling to the Agents table");
+}
+
 std::string fakeClaudeLog(Driver& d) {
     std::ifstream in(d.outDir() / "fake-claude.jsonl");
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -321,13 +346,7 @@ T& chooseOrchestrator(T& t, const std::string& model, const std::string& effort)
         .click("Claude", exactly(kSettings, "Claude"))
         .frames("the page", 6)
         .step("scroll to the Agents table",
-              [](Driver& d) {
-                  ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-                  if (w == nullptr) {
-                      return StepResult::fail("Settings has no window");
-                  }
-                  return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -8.0f, 6);
-              },
+              [](Driver& d) { return scrollToAgents(d, 0); },
               15.0)
         .frames("settled", 4);
     for (const auto& [column, choice] : {std::pair<const char*, std::string>{"Model", model}, {"Effort", effort}}) {
@@ -807,7 +826,7 @@ void addRegressTests(std::vector<TestDef>& out) {
         T("regress.notes-pin-click", "regress", "a click on the Create result viewer's picture opens a note there")
             .screen("Create > Results viewer")
             .component("result viewer, notes")
-            .expect("with a still in the viewer, Space held and one left click on the picture opens the inline note field at that point")
+            .expect("with a still in the viewer, Cmd held and one left click on the picture opens the inline note field at that point")
             .tag("smoke")
             .tag("regress")
             .step("project", needProject, 20.0)
@@ -832,11 +851,10 @@ void addRegressTests(std::vector<TestDef>& out) {
                      "a result in the viewer (Results lists outputs again within 15 s)", 40.0)
             .frames("the picture loads", 30)
             .capture("regress-notes-pin-before")
-            .step("Space + click the picture", [](Driver& d) {
+            .step("Cmd + click the picture", [](Driver& d) {
                 const Item* stage = d.find(byId("###create.results", "##stage"));
                 return stage == nullptr ? StepResult::fail("no stage")
-                                        : d.dragHeld("Space", stage->centre().x, stage->centre().y, stage->centre().x,
-                                                     stage->centre().y, 0);
+                                        : d.cmdClickAt(stage->centre().x, stage->centre().y);
             })
             .frames("let the field open", 6)
             .check("the note field opened", [](Driver& d) -> std::optional<std::string> {
@@ -998,8 +1016,7 @@ void addRegressTests(std::vector<TestDef>& out) {
                           return StepResult::fail("no picture");
                       }
                       const auto& im = panes.front().image;
-                      return d.dragHeld("Space", im.x + im.w * 0.4f, im.y + im.h * 0.5f, im.x + im.w * 0.4f,
-                                        im.y + im.h * 0.5f, 0);
+                      return d.cmdClickAt(im.x + im.w * 0.4f, im.y + im.h * 0.5f);
                   })
             .frames("let the field open", 6)
             .step("type the words",
@@ -1284,11 +1301,10 @@ void addRegressTests(std::vector<TestDef>& out) {
             .frames("the picture loads", 30)
             .click("show one picture, not a comparison", exactly("###create.results", "Single"))
             .frames("let the pane settle", 6)
-            .step("Space + click the picture", [](Driver& d) {
+            .step("Cmd + click the picture", [](Driver& d) {
                 const Item* stage = d.find(byId("###create.results", "##stage"));
                 return stage == nullptr ? StepResult::fail("no stage")
-                                        : d.dragHeld("Space", stage->centre().x, stage->centre().y, stage->centre().x,
-                                                     stage->centre().y, 0);
+                                        : d.cmdClickAt(stage->centre().x, stage->centre().y);
             })
             .frames("let the field open", 6)
             .step("type the words",
@@ -1853,13 +1869,7 @@ void addRegressTests(std::vector<TestDef>& out) {
             .click("Claude", exactly(kSettings, "Claude"))
             .frames("the page", 6)
             .step("scroll to the Agents table",
-                  [](Driver& d) {
-                      ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-                      if (w == nullptr) {
-                          return StepResult::fail("Settings has no window");
-                      }
-                      return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -8.0f, 6);
-                  },
+                  [](Driver& d) { return scrollToAgents(d, 2); },
                   15.0)
             .frames("settled", 4);
         for (int row = 0; row < 3; ++row) {
@@ -2305,7 +2315,85 @@ void addRegressTests(std::vector<TestDef>& out) {
         out.push_back(t.take());
     }
 
-    // Hold Space and left-drag pans the result viewer (in every mode and on clips); a Space tap still flips or plays.
+    // A plain left drag pans the result viewer (in every mode and on clips); Cmd marks a note; a Space tap flips or plays
+    // and never starts the project.
+    // ADR-3373. Space never starts or stops the project in Create, whatever has the keyboard or the pointer.
+    {
+        const auto notPlaying = [](const char* where) {
+            return [where](Driver& d) -> std::optional<std::string> {
+                return d.engine()->isPlaying() ? std::optional<std::string>(fmt::format("Space {} played the project", where))
+                                               : std::nullopt;
+            };
+        };
+        const auto canvasPoint = [](Driver& d, float u, float v) {
+            const auto& panes = d.create()->viewer().panes();
+            const auto r = panes.empty() ? ui::workspace::ViewRect{} : panes.front().image;
+            return std::array<float, 2>{r.x + r.w * u, r.y + r.h * v};
+        };
+        T t("regress.create-space-never-plays", "regress", "Space in Create never starts or stops the project");
+        t.screen("Create")
+            .component("transport keys")
+            .expect("with nothing focused, with a result card clicked, over a still and after a note is placed, Space leaves "
+                    "the project stopped; in Advanced it plays")
+            .tag("regress")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("a still",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("render.capture", {{"path", "renders/e2e-space.png"}, {"time", 1.0}, {"history", "seek"},
+                                                          {"width", 480}, {"height", 270}},
+                                       &err);
+                      d.setPlaying(false);
+                      return err.empty() ? StepResult::done() : StepResult::fail("render.capture refused: " + err);
+                  },
+                  90.0)
+            .waitFor("Results lists it",
+                     [](Driver& d) { return d.present(byId("###create.results", "##card")); }, "the still in the rail", 120.0)
+            .key("nothing focused", "Escape")
+            .key("Space, nothing focused", "Space")
+            .frames("settle", 8)
+            .check("stopped", notPlaying("with nothing focused"))
+            .click("click a result card", withIndex(byId("###create.results", "##card"), 0))
+            .frames("settle", 8)
+            .key("Space, a card focused", "Space")
+            .frames("settle", 8)
+            .check("stopped", notPlaying("with a result card focused"))
+            .step("over the still", [canvasPoint](Driver& d) {
+                const auto at = canvasPoint(d, 0.5f, 0.5f);
+                return d.moveTo(at[0], at[1]);
+            })
+            .frames("hovered", 4)
+            .key("Space over the still", "Space")
+            .frames("settle", 8)
+            .check("stopped", notPlaying("over a still"))
+            .step("Cmd + click", [canvasPoint](Driver& d) {
+                const auto at = canvasPoint(d, 0.4f, 0.5f);
+                return d.cmdClickAt(at[0], at[1]);
+            })
+            .frames("the field opens", 6)
+            .step("type the note", [](Driver& d) { return d.typeText("warmer"); })
+            .key("Enter adds it", "Enter")
+            .frames("the note is added", 8)
+            .key("Space after a note", "Space")
+            .frames("settle", 8)
+            .check("stopped", notPlaying("after a note"))
+            .step("go to Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .key("Escape", "Escape")
+            .key("Space in Advanced", "Space")
+            .frames("settle", 8)
+            .check("playing", [](Driver& d) -> std::optional<std::string> {
+                return d.engine()->isPlaying() ? std::nullopt : std::optional<std::string>("Space in Advanced did not play");
+            })
+            .cleanup("stop and clear", [](Driver& d) {
+                d.setPlaying(false);
+                d.clearNotes();
+                return StepResult::done();
+            });
+        out.push_back(t.take());
+    }
+
     {
         using ui::workspace::ViewMode;
         const auto stageRect = [](Driver& d) -> std::optional<ui::workspace::ViewRect> {
@@ -2340,12 +2428,12 @@ void addRegressTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             };
         };
-        T t("regress.viewer-space-pan", "regress", "a plain left drag pans Create's result viewer, Space + click or drag makes a note, a Space tap is unchanged");
+        T t("regress.viewer-pan", "regress", "a plain left drag pans Create's result viewer, Cmd + click or drag makes a note, a Space tap is unchanged");
         t.screen("Create > Results viewer")
-            .component("result viewer, Space")
-            .expect("on a zoomed still a plain left drag moves the view and makes no note; Space + click and Space + drag make a "
+            .component("result viewer, pan and notes")
+            .expect("on a zoomed still a plain left drag moves the view and makes no note; Cmd + click and Cmd + drag make a "
                     "note and leave the view; a plain drag on the wipe divider moves the divider; a Space tap in Flip still "
-                    "flips and Space + click does not; on a clip a Space tap plays and pauses and Space + click does not")
+                    "flips and Cmd + click does not; on a clip a Space tap plays and pauses and Cmd + click does not")
             .tag("regress")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -2426,39 +2514,51 @@ void addRegressTests(std::vector<TestDef>& out) {
                 *viewBefore = d.create()->viewer().state().view;
                 return StepResult::done();
             })
-            .step("Space + click",
+            .step("the project stopped, pointer on the still",
+                  [stageRect](Driver& d) {
+                      d.setPlaying(false);
+                      const auto r = stageRect(d);
+                      return r ? d.moveTo(r->x + r->w * 0.5f, r->y + r->h * 0.5f) : StepResult::fail("no picture");
+                  })
+            .frames("the viewer is hovered", 4)
+            .key("Space over a still", "Space")
+            .frames("settle", 8)
+            .check("the project did not start", [](Driver& d) -> std::optional<std::string> {
+                return d.engine()->isPlaying() ? std::optional<std::string>("Space over a still result played the project")
+                                               : std::nullopt;
+            })
+            .step("Cmd + click",
                   [stageRect](Driver& d) {
                       const auto r = stageRect(d);
-                      return r ? d.dragHeld("Space", r->x + r->w * 0.4f, r->y + r->h * 0.5f, r->x + r->w * 0.4f,
-                                            r->y + r->h * 0.5f, 0)
+                      return r ? d.cmdClickAt(r->x + r->w * 0.4f, r->y + r->h * 0.5f)
                                : StepResult::fail("no picture");
                   })
             .frames("let the field open", 6)
             .check("a note opened and the view stayed", [viewBefore](Driver& d) -> std::optional<std::string> {
                 if (!d.create()->notes().composing()) {
-                    return std::string("Space + click made no note");
+                    return std::string("Cmd + click made no note");
                 }
                 if (d.create()->viewer().state().view != *viewBefore) {
-                    return std::string("Space + click moved the view");
+                    return std::string("Cmd + click moved the view");
                 }
                 return std::nullopt;
             })
             .key("close the note", "Escape")
             .frames("settle", 4)
-            .step("Space + drag",
+            .step("Cmd + drag",
                   [stageRect](Driver& d) {
                       const auto r = stageRect(d);
-                      return r ? d.dragHeld("Space", r->x + r->w * 0.3f, r->y + r->h * 0.3f, r->x + r->w * 0.5f,
+                      return r ? d.cmdDrag(r->x + r->w * 0.3f, r->y + r->h * 0.3f, r->x + r->w * 0.5f,
                                             r->y + r->h * 0.5f, 8)
                                : StepResult::fail("no picture");
                   })
             .frames("let the field open", 6)
             .check("a box note opened and the view stayed", [viewBefore](Driver& d) -> std::optional<std::string> {
                 if (!d.create()->notes().composing()) {
-                    return std::string("Space + drag made no note");
+                    return std::string("Cmd + drag made no note");
                 }
                 if (d.create()->viewer().state().view != *viewBefore) {
-                    return std::string("Space + drag moved the view");
+                    return std::string("Cmd + drag moved the view");
                 }
                 return std::nullopt;
             })
@@ -2513,20 +2613,19 @@ void addRegressTests(std::vector<TestDef>& out) {
                 return d.create()->viewer().state().flipB ? std::nullopt
                                                            : std::optional<std::string>("a Space tap in Flip did not flip");
             })
-            .step("Space + click in flip",
+            .step("Cmd + click in flip",
                   [stageRect](Driver& d) {
                       const auto r = stageRect(d);
-                      return r ? d.dragHeld("Space", r->x + r->w * 0.5f, r->y + r->h * 0.5f, r->x + r->w * 0.5f,
-                                            r->y + r->h * 0.5f, 0)
+                      return r ? d.cmdClickAt(r->x + r->w * 0.5f, r->y + r->h * 0.5f)
                                : StepResult::fail("no picture");
                   })
             .frames("let the field open", 6)
             .check("a note, and no flip", [](Driver& d) -> std::optional<std::string> {
                 if (!d.create()->viewer().state().flipB) {
-                    return std::string("Space + click flipped as well as marking");
+                    return std::string("Cmd + click flipped as well as marking");
                 }
                 return d.create()->notes().composing() ? std::nullopt
-                                                        : std::optional<std::string>("Space + click in Flip made no note");
+                                                        : std::optional<std::string>("Cmd + click in Flip made no note");
             })
             .key("close the note", "Escape")
             .frames("settle", 4)
@@ -2556,21 +2655,24 @@ void addRegressTests(std::vector<TestDef>& out) {
             .key("Space tap pauses", "Space")
             .waitFor("paused", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && !c->playing(); },
                      "a Space tap did not pause the clip", 10.0)
-            .step("Space + click on the clip",
+            .check("the project never started", [](Driver& d) -> std::optional<std::string> {
+                return d.engine()->isPlaying() ? std::optional<std::string>("Space over a clip played the project")
+                                               : std::nullopt;
+            })
+            .step("Cmd + click on the clip",
                   [stageRect](Driver& d) {
                       const auto r = stageRect(d);
-                      return r ? d.dragHeld("Space", r->x + r->w * 0.5f, r->y + r->h * 0.5f, r->x + r->w * 0.5f,
-                                            r->y + r->h * 0.5f, 0)
+                      return r ? d.cmdClickAt(r->x + r->w * 0.5f, r->y + r->h * 0.5f)
                                : StepResult::fail("no picture");
                   })
             .frames("settle", 8)
             .check("a note and no play", [](Driver& d) -> std::optional<std::string> {
                 auto* c = d.create()->viewer().clip();
                 if (c != nullptr && c->playing()) {
-                    return std::string("Space + click on a clip toggled play");
+                    return std::string("Cmd + click on a clip toggled play");
                 }
                 return d.create()->notes().composing() ? std::nullopt
-                                                        : std::optional<std::string>("Space + click on a clip made no note");
+                                                        : std::optional<std::string>("Cmd + click on a clip made no note");
             })
             .key("close the note", "Escape")
             .check("no error logged", noErrorsLogged);
@@ -2832,7 +2934,7 @@ void addRegressTests(std::vector<TestDef>& out) {
             "dragging a box on a result opens the note field on the next frame, however long finding the node takes");
         t.screen("Create > Results viewer")
             .component("result viewer, note field, render.probe")
-            .expect("with the look at the scene made to take 3 s, a Space + drag on a result opens the note field within a "
+            .expect("with the look at the scene made to take 3 s, a Cmd + drag on a result opens the note field within a "
                     "frame or two and no frame takes 150 ms or more while the node is looked for")
             .tag("regress")
             .tag("real-input")
@@ -2869,7 +2971,7 @@ void addRegressTests(std::vector<TestDef>& out) {
                 app::offline::setRunInline(std::getenv("AVGEN_E2E_PICK_INLINE") != nullptr);
                 return StepResult::done();
             })
-            .step("Space + drag, timing every frame",
+            .step("Cmd + drag, timing every frame",
                   [stageRect, timing](Driver& d) -> StepResult {
                       const auto now = std::chrono::steady_clock::now();
                       Timing& w = *timing;
@@ -2883,7 +2985,7 @@ void addRegressTests(std::vector<TestDef>& out) {
                           if (!r) {
                               return StepResult::fail("no picture");
                           }
-                          const StepResult s = d.dragHeld("Space", r->x + r->w * 0.3f, r->y + r->h * 0.3f,
+                          const StepResult s = d.cmdDrag(r->x + r->w * 0.3f, r->y + r->h * 0.3f,
                                                           r->x + r->w * 0.5f, r->y + r->h * 0.5f, 8);
                           if (s.state == StepState::Failed) {
                               return s;

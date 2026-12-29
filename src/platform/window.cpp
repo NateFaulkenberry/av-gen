@@ -84,6 +84,9 @@ bool initVideo() {
     // Plain fullscreen windows rather than macOS Spaces: an output per display must not start a
     // Space transition or hide the other windows.
     SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "0");
+    // The Mac's menu bar stays in reach in full screen (pointer to the top edge). By default SDL hides it for good once it
+    // counts the full screen as asked for by the program, which happens to a window the person put there too.
+    SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_MENU_VISIBILITY, "1");
     return true;
 }
 
@@ -172,6 +175,9 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
     if (window->metalLayer_ == nullptr) {
         return fail("SDL_Metal_GetLayer returned null");
     }
+#if defined(__APPLE__)
+    window->presentTimes_ = PresentTimes::watch(window->metalLayer_);
+#endif
     if (dialogState().eventType == 0) {
         dialogState().eventType = SDL_RegisterEvents(1);
     }
@@ -189,6 +195,9 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
 }
 
 Window::~Window() {
+#if defined(__APPLE__)
+    presentTimes_.reset(); // while its layer is alive
+#endif
     if (metalView_ != nullptr) {
         SDL_Metal_DestroyView(metalView_);
     }
@@ -342,6 +351,12 @@ FrameEvents Window::pollEvents(const std::function<void(const SDL_Event&)>& sink
 }
 
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0; }
+
+bool Window::covered() const {
+    return (SDL_GetWindowFlags(window_) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) != 0;
+}
+
+void Window::bringToFront() { SDL_RaiseWindow(window_); }
 
 int Window::displayIndex() const { return indexForDisplayId(SDL_GetDisplayForWindow(window_)); }
 

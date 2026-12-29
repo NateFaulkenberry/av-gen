@@ -170,6 +170,9 @@ MainTrack parseMainTrack(const json& r) {
         return t;
     }
     t.hasAudio = a->value("hasAudio", false);
+    if (const auto aside = a->find("songNotInUse"); aside != a->end() && aside->is_object()) {
+        t.setAside = text(*aside, "file");
+    }
     t.file = fileName(text(*a, "file"));
     t.durationSeconds = number(*a, "durationSeconds");
     t.beatCount = static_cast<int>(number(*a, "beatCount"));
@@ -224,6 +227,9 @@ std::string feedLabel(const std::string& value, const std::vector<StemRow>& stem
     }
     if (value.rfind("role.", 0) == 0) {
         return "Any " + value.substr(5);
+    }
+    if (value.rfind("contact.", 0) == 0) {
+        return "Contacts: " + value.substr(8);
     }
     return value;
 }

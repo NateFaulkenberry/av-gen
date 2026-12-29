@@ -132,8 +132,12 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"shader.remove", LiveShow::Never},
     {"project.set_creative_direction", LiveShow::Never},   // ADR-3203: an edit of the project document, like document.patch
     {"project.write_creative_direction", LiveShow::Never}, // ADR-3203: the person's own typing and Keep
+    {"project.approve", LiveShow::Never},           // ADR-3371: a change to the project's file
+    {"project.withdraw_approval", LiveShow::Never}, // ADR-3371
+    {"picture.crop", LiveShow::Never},              // ADR-3371: a CPU job
     {"scene.set_parent", LiveShow::Never},
     {"asset.import", LiveShow::Never},
+    {"asset.set_notes", LiveShow::Never},
     {"asset.import_audio", LiveShow::Never},
     {"audio.import_stem", LiveShow::Never},
     {"project.localize_assets", LiveShow::Never}, // ADR-2791: copies files, rewrites what the project points at
@@ -158,6 +162,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"render.capture", LiveShow::Never},
     {"render.start", LiveShow::Never},
     {"render.coverage", LiveShow::Never},
+    {"rehearsal.run", LiveShow::Never},
 };
 
 // The tools that change something and are still Safe, named so that adding one is a decision a reviewer sees:

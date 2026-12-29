@@ -481,6 +481,28 @@ bool ProjectController::keepDirection(const std::string& field) {
     return writeDirection(json{{"field", field}, {"keep", true}});
 }
 
+bool ProjectController::withdrawApproval(const std::string& id) {
+    if (!store_->session.projectOpen()) {
+        return false;
+    }
+    std::weak_ptr<bool> alive = alive_;
+    session::CallSpec spec;
+    spec.onDone = [this, alive](const api::CallResult& r) {
+        if (!alive.lock()) {
+            return;
+        }
+        stateKey_ = 0; // project.get_state is read again
+        if (!r.success) {
+            store_->notify({.severity = Severity::Error,
+                            .title = "Couldn't remove the approval" + (r.error ? ": " + r.error->message : std::string{}),
+                            .source = "Project"},
+                           Clock::now());
+        }
+    };
+    (void)client_->call(tool::project_withdraw_approval, json{{"id", id}}, std::move(spec));
+    return true;
+}
+
 // Several of these can be in flight at once (the person leaves one box and goes straight into the next): the client runs
 // them in the order they were made.
 bool ProjectController::writeDirection(json args) {

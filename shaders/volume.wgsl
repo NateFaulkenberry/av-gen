@@ -101,6 +101,11 @@ fn mediumVortexUniforms(s: u32) -> VortexUniformsWgsl {
                               mediaLane(s, 7u), mediaLane(s, 8u));
 }
 
+// ADR-3383: the march's features, compiled out of a frame that uses neither (rendering/volume_features.hpp). Behind a
+// uniform branch they cost half the march while switched off: the loop holds registers for them at every step.
+override VOL_SELF_SHADOW: bool = true; // ADR-570/3176 a medium shades the light that crosses it
+override VOL_KINDS: bool = true;       // a placed medium that is not a fog; without it every slot is one
+
 @group(1) @binding(1) var<uniform> vol: VolumeUniforms;
 @group(1) @binding(2) var<uniform> fieldBlock: FieldBlock;
 @group(1) @binding(3) var sceneDepth: texture_depth_2d;
@@ -236,6 +241,9 @@ fn vortexFilterWidth() -> f32 {
 const kMediumKindFog: u32 = 4u; // AtmosphereKind::VolumetricFog
 
 fn mediumKind(s: u32) -> u32 {
+    if (!VOL_KINDS) {
+        return kMediumKindFog;
+    }
     return u32(mediaLane(s, 15u).x + 0.5);
 }
 
@@ -443,6 +451,12 @@ fn mediumEmissionAt(s: u32, p: vec3<f32>, shape: f32, t: f32) -> vec3<f32> {
         let c = mix(thin.rgb, thick.rgb, smoothstep(0.0, 0.85, shape));
         return c * (shape * thick.w);
     }
+    return mediumGlowAt(s, p, shape, fogColourKeys(shape));
+}
+
+// The vortex's and the fog's own light, with the two colour keys given (ADR-3366: a fog read over a
+// whole step hands in the keys averaged over it).
+fn mediumGlowAt(s: u32, p: vec3<f32>, shape: f32, keys: vec2<f32>) -> vec3<f32> {
     let l3 = mediaLane(s, 3u);
     if (shape <= 0.0 || l3.z <= 0.0) {
         return vec3<f32>(0.0);
@@ -450,8 +464,8 @@ fn mediumEmissionAt(s: u32, p: vec3<f32>, shape: f32, t: f32) -> vec3<f32> {
     // Colour hierarchy: DARK -> MID -> LUMINOUS ACCENT, keyed on density, so the bright colour
     // appears only in the dense filaments and the bulk of the cloud stays deep. Saturating
     // everything is the failure mode the brief names.
-    var c = mix(mediaLane(s, 9u).rgb, mediaLane(s, 10u).rgb, smoothstep(0.0, 0.45, shape));
-    let filament = smoothstep(0.62, 0.95, shape) * clamp(l3.w, 0.0, 4.0);
+    var c = mix(mediaLane(s, 9u).rgb, mediaLane(s, 10u).rgb, keys.x);
+    let filament = keys.y * clamp(l3.w, 0.0, 4.0);
     c = c + mediaLane(s, 11u).rgb * filament;
     // ADR-575 (§26): the emission's own height influence, as a per-kind ARM rather than a lane
     // read. `mediumEmissionAt` is a shared accessor and lane 12's meaning is per-kind, which is
@@ -844,6 +858,9 @@ fn lightTowards(index: i32, p: vec3<f32>) -> vec3<f32> {
 // defaults to 0, which returns 1.0 from the first branch and leaves every existing frame
 // bit-identical.
 fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
+    if (!VOL_SELF_SHADOW) {
+        return 1.0;
+    }
     let steps = i32(vol.selfShadow.x);
     let strength = vol.selfShadow.y;
     // ADR-3176: a placed volume shades itself on its own terms -- its own strength (lane 4 z), a step count the
@@ -1173,7 +1190,16 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
     // `maxDistance / steps`, so the field is the same function it was and only where it is
     // sampled moved. A finer filter would be a second density change in the same edit, which is
     // the attribution trap the plan's §4 ordering exists to avoid.
-    let schedule = marchSchedule(intervals, maxDistance, steps, vol.params0.x > 0.0);
+    // ADR-3366: a march this short cannot carry a fog's flow, so a ray through one takes twice the steps.
+    var marched = steps;
+    if (steps < kFogSparseSteps) {
+        for (var s = 0u; s < mediumCount; s = s + 1u) {
+            if (mediumKind(s) == kMediumKindFog && slotMax[s] > slotMin[s] && mediaLane(s, 7u).y > 0.0) {
+                marched = 2 * steps;
+            }
+        }
+    }
+    let schedule = marchSchedule(intervals, maxDistance, marched, vol.params0.x > 0.0);
     var samples = 0;
     for (var g = 0u; g < schedule.segments; g = g + 1u) {
         samples = samples + schedule.count[g];
@@ -1189,6 +1215,12 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
     // accumulates front to back across them exactly as it did across the one grid.
     var segment = 0u;
     var inSegment = 0;
+    // ADR-3366: the last fog's flow in its last step, for the slope across the next one. One, not one a slot: an
+    // array indexed in this loop costs more than the read it would save where two fogs overlap.
+    var flowSlot = 4u;
+    var flowEnd = -1.0; // where that step ended,
+    var flowAt = 0.0;   // where the flow was read
+    var flowD = vec3<f32>(0.0);
     for (var k = 0; k < samples; k = k + 1) {
         if (inSegment >= schedule.count[segment]) {
             segment = segment + 1u;
@@ -1196,6 +1228,8 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
         }
         let segmentStep = schedule.step[segment];
         let t = schedule.start[segment] + (f32(inSegment) + jitter) * segmentStep;
+        let cellStart = schedule.start[segment] + f32(inSegment) * segmentStep; // ADR-3366
+        let cellEnd = schedule.start[segment] + f32(inSegment + 1) * segmentStep;
         inSegment = inSegment + 1;
         let p = origin + direction * t;
         // ADR-371/562: every placed medium is part of ONE medium as far as the march is
@@ -1218,11 +1252,70 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
         var mediumScatter = vec3<f32>(0.0); // ADR-3176: per channel, so a placed volume can scatter in its own colour
         var mediumEmission = vec3<f32>(0.0);
         var cometLit = 0.0;
+        var cellDensity = 0.0; // ADR-3366: the density read finer than the step, and where on the ray it is
+        var cellMoment = 0.0;
         for (var s = 0u; s < mediumCount; s = s + 1u) {
+            // ADR-3366: a fog this step is too long to resolve is read over the whole of the step
+            // that lies inside its bound, not at the one jittered point.
+            if (mediumKind(s) == kMediumKindFog && slotMax[s] > slotMin[s]) {
+                if (cellEnd <= slotMin[s] || cellStart >= slotMax[s]) {
+                    continue;
+                }
+                let f = mediumFogUniforms(s);
+                let flows = f.f3.y > 0.0;
+                if (flows || fogCellSamples(f, direction * segmentStep, 1.0) > 1u) {
+                    let enter = max(cellStart, slotMin[s]);
+                    let leave = min(cellEnd, slotMax[s]);
+                    let entry = origin + direction * enter;
+                    let span = direction * (leave - enter);
+                    let now = fogNow(f, vol.noiseParams.w);
+                    var densest = 1.0;
+                    var d0 = vec3<f32>(0.0);
+                    var d1 = vec3<f32>(0.0);
+                    if (flows) {
+                        densest = fogCellDensest(f, now, entry, span);
+                        if (densest <= 0.0) {
+                            continue;
+                        }
+                        let middle = 0.5 * (enter + leave);
+                        let band = fogFlowBand(fogFlowCycles(f, now.turn, direction * segmentStep));
+                        let d = fogTurbulenceAt(f, entry + span * 0.5, now.t, now.turn, band);
+                        var turn = vec3<f32>(0.0); // over half the step
+                        if (flowSlot == s && flowEnd == enter) {
+                            turn = (d - flowD) * (0.5 * (leave - enter) / (middle - flowAt));
+                        }
+                        d0 = d - turn;
+                        d1 = d + turn;
+                        flowSlot = s;
+                        flowEnd = leave;
+                        flowAt = middle;
+                        flowD = d;
+                    }
+                    let cell = fogCellAt(f, now, entry, span, d0, d1, fogCellSamples(f, span + d1 - d0, densest), jitter);
+                    if (cell.shape <= 0.0) {
+                        continue;
+                    }
+                    let shape = cell.shape * ((leave - enter) / segmentStep);
+                    let at = enter + cell.at * (leave - enter);
+                    let d = shape * mediumDensityCoeff(s);
+                    mediumDensity = mediumDensity + d;
+                    mediumScatter = mediumScatter + (d * mediumScatterWeight(s)) * mediumAlbedo(s);
+                    mediumEmission = mediumEmission + mediumGlowAt(s, origin + direction * at, shape, cell.keys);
+                    cometLit = cometLit + shape * mediumCometResponse(s);
+                    cellDensity = cellDensity + d;
+                    cellMoment = cellMoment + d * at;
+                    continue;
+                }
+            }
             if (t < slotMin[s] || t > slotMax[s]) {
                 continue;
             }
-            let shape = mediumShape(s, p, vol.noiseParams.w, direction * segmentStep);
+            var shape: f32;
+            if (mediumKind(s) == kMediumKindFog) {
+                shape = fogShapeStill(mediumFogUniforms(s), p, vol.noiseParams.w); // one with flow was read above
+            } else {
+                shape = mediumShape(s, p, vol.noiseParams.w, direction * segmentStep);
+            }
             if (shape <= 0.0) {
                 continue;
             }
@@ -1320,8 +1413,16 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
         }
         // The particle glow arrives as light to scatter, not as fog emission, so denser dust
         // catches more of it - which is what reads as "the sparks are lighting the dust".
-        let local = localInScatterAt(p, screenUv, max(t * depthAlongRay, 1e-3), direction, anisotropy);
-        let source = scattering * (inScatterAt(p, direction, anisotropy, lightMask) + particleGlowAt(p) + local) + emission;
+        // ADR-3366: and the light is taken where the density is, so a step crossing a thin fog beside a
+        // lamp is lit at the fog rather than at a point that moves metres every frame.
+        var litT = t;
+        var lit = p;
+        if (cellDensity > 0.0) {
+            litT = mix(t, cellMoment / cellDensity, cellDensity / density);
+            lit = origin + direction * litT;
+        }
+        let local = localInScatterAt(lit, screenUv, max(litT * depthAlongRay, 1e-3), direction, anisotropy);
+        let source = scattering * (inScatterAt(lit, direction, anisotropy, lightMask) + particleGlowAt(lit) + local) + emission;
         scattered = scattered + transmittance * source * segmentStep;
         transmittance = transmittance * exp(-extinction * segmentStep);
         if (transmittance < 0.002) {

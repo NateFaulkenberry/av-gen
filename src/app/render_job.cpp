@@ -2,6 +2,8 @@
 #include "api/picture_change.hpp"
 #include "api/open_for_write.hpp"
 #include "app/render_job.hpp"
+
+#include "app/take_render.hpp"
 #include "gpu/pipeline_compile.hpp"
 
 #include <iterator>
@@ -117,6 +119,7 @@ RenderJob::~RenderJob() {
     while (replay_.working()) { // it stops at its next step; everything it touches is this job's
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+    stopHasher();
     {
         std::lock_guard lock(mutex_);
         stopEncoders_ = true;
@@ -210,12 +213,16 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
         return budgetSeconds > 0.0 &&
                std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() >= budgetSeconds;
     };
+    const auto deadline = budgetSeconds > 0.0
+                              ? begin + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                            std::chrono::duration<double>(budgetSeconds))
+                              : std::chrono::steady_clock::time_point::max();
     for (;;) {
         {
             static const char* const names[] = {"start:setup",         "start:warm-renderer", "start:warm-engine",
                                                 "start:warm-submit",   "start:warm-wait",     "start:warm-compile",
                                                 "start:renderer",      "start:renderer-setup", "start:outputs",
-                                                "start:position",      "start:started"};
+                                                "start:position",      "start:textures",      "start:started"};
             const auto index = static_cast<std::size_t>(stage_);
             gpu::setPipelinePhase(index < std::size(names) ? names[index] : "start:?");
         }
@@ -279,6 +286,10 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             stage_ = StartStage::WarmSubmit;
             break;
         case StartStage::WarmSubmit: {
+            // The textures first, off this thread and in pieces, so that the warm-up frame uploads none (ADR-3374).
+            if (!warm_->prepareTextures(engine_->scene(), mips_, deadline)) {
+                return false;
+            }
             // `start()`'s warm-up frame exactly (`renderToImage` is `render` into an RGBA8 target, submitted), without
             // its readback: the frame is thrown away, and only the pipelines it ran matter.
             const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
@@ -366,6 +377,14 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             } else if (!*r) {
                 return false;
             }
+            stage_ = StartStage::Textures;
+            break;
+        case StartStage::Textures:
+            // The job's own renderer takes the chains the warm-up built, when the scene's textures are still those.
+            if (!renderer_->prepareTextures(engine_->scene(), mips_, deadline)) {
+                return false;
+            }
+            mips_.reset();
             startEncoders();
             stage_ = StartStage::Started;
             return true;
@@ -433,7 +452,7 @@ bool RenderJob::outputSettled() {
         return false;
     }
     std::lock_guard lock(mutex_);
-    return !error_.empty() || (queue_.empty() && written_ >= handedToEncoders_);
+    return hashQueue_.empty() && !hashing_ && (!error_.empty() || (queue_.empty() && written_ >= handedToEncoders_));
 }
 
 // ADR-3274: the rule for starting a render in a process that has lost GPU work. The window's own lost frame ends nothing:
@@ -505,7 +524,24 @@ Result<void> RenderJob::startSetup() {
     if (auto r = mayStart(); !r) {
         return r;
     }
-    end_ = settings_.resolvedEnd(engine_->durationSeconds(), engine_->timeline().durationSeconds());
+    if (!settings_.take.empty()) { // ADR-3340
+        if (!settings_.camera.film() || settings_.resume || windowed()) {
+            return avgen::fail("a take is rendered whole, through the film's own camera");
+        }
+        auto taken = TakeRender::open(settings_.take, settings_.fps);
+        if (!taken) {
+            return std::unexpected(taken.error());
+        }
+        take_ = std::move(*taken);
+        end_ = settings_.endSeconds < 0.0 ? take_->length() : std::min(settings_.endSeconds, take_->length());
+        if (!(end_ > settings_.startSeconds)) {
+            return avgen::fail("the range starts after the take ends ({:.1f}s)", take_->length());
+        }
+        settings_.endSeconds = end_;
+        history_ = RenderHistory::Play; // a take's frame is the take played up to it (ADR-3339)
+    } else {
+        end_ = settings_.resolvedEnd(engine_->durationSeconds(), engine_->timeline().durationSeconds());
+    }
     total_ = settings_.frameCount(end_);
     if (settings_.resume) { // ADR-2701: go on where the folder stops
         auto first = settings_.resumeInto(output_, end_);
@@ -554,7 +590,7 @@ Result<void> RenderJob::startSetup() {
                   settings_.startSeconds, replayWindow_);
     }
 
-    if (!isSequence(settings_.output) && settings_.muxAudio) { // ADR-3241
+    if (!isSequence(settings_.output) && settings_.muxAudio && !take_) { // ADR-3241
         if (auto r = contactSounds_.begin(*engine_, settings_.fps, end_); !r) {
             return r;
         }
@@ -861,7 +897,21 @@ Result<void> RenderJob::startOutputs() {
         vs.codec = settings_.codec;
         vs.backend = settings_.backend;
         vs.quality = settings_.quality;
-        if (settings_.muxAudio) {
+        if (settings_.muxAudio && take_) {
+            static std::atomic<unsigned> serial{0};
+            std::error_code tempEc;
+            const std::filesystem::path wav = std::filesystem::temp_directory_path(tempEc) /
+                                              fmt::format("avgen-take-audio-{}-{}.wav", ::getpid(), serial++);
+            auto made = take_->writeSound(engine_->audioFile().get(), settings_.takeOffsetMs, wav);
+            if (!made) {
+                return std::unexpected(made.error());
+            }
+            if (*made) {
+                videoAudio_ = RenderAudio::adopt(wav);
+                vs.audio = wav;
+                vs.audioOffsetSeconds = settings_.startSeconds;
+            }
+        } else if (settings_.muxAudio) {
             auto sounds = contactSounds_.take(); // ADR-3241
             if (!sounds) {
                 return std::unexpected(sounds.error());
@@ -935,6 +985,8 @@ void RenderJob::startEncoders() {
     for (int i = 0; i < threads; ++i) {
         encoders_.emplace_back([this] { encoderLoop(); });
     }
+    frameHashes_.reserve(total_); // the hasher appends while the job's owner may look at a frame's own
+    hasher_ = std::thread([this] { hasherLoop(); });
     startedAt_ = std::chrono::steady_clock::now();
     started_ = true;
     log::info("render: {} frames {}x{} @ {} fps, {:.3f}s..{:.3f}s -> {} ({}, {} encoder thread(s), {} readback slots)",
@@ -1665,6 +1717,9 @@ double RenderJob::playStartSeconds() const {
 }
 
 std::uint64_t RenderJob::playHistoryFrames() const {
+    if (take_) {
+        return take_->framesBefore(settings_.startSeconds); // the count-in too
+    }
     if (settings_.startSeconds <= 0.0) {
         return 0;
     }
@@ -1672,10 +1727,23 @@ std::uint64_t RenderJob::playHistoryFrames() const {
     return static_cast<std::uint64_t>(std::floor(settings_.startSeconds * settings_.fps + 1.0e-6));
 }
 
-Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
+Result<FrameTime> RenderJob::advance() {
+    if (take_) {
+        engine_->setViewport(settings_.width, settings_.height);
+        return take_->next(*engine_); // the take updates the engine
+    }
     const FrameTime time = engine_->tick(*clock_);
     engine_->setViewport(settings_.width, settings_.height);
     engine_->update(time);
+    return time;
+}
+
+Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
+    const auto advanced = advance();
+    if (!advanced) {
+        return std::unexpected(advanced.error());
+    }
+    const FrameTime time = *advanced;
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
                                                     engine_->barPhase()};
@@ -1757,9 +1825,11 @@ Result<bool> RenderJob::renderOne() {
         time = *heldFrame_; // ADR-2341: the frame a Pending hook held; the engine is still at it
         heldFrame_.reset();
     } else {
-        time = engine_->tick(*clock_);
-        engine_->setViewport(settings_.width, settings_.height);
-        engine_->update(time);
+        const auto advanced = advance();
+        if (!advanced) {
+            return std::unexpected(advanced.error());
+        }
+        time = *advanced;
     }
     if (frameHook_) {
         auto r = frameHook_(*engine_, time, *renderer_);
@@ -1894,9 +1964,6 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
     // The resolve comes BEFORE the hash, because the hash is the deliverable's proof and it has to
     // describe the frame that is written rather than an intermediate nobody receives.
     resolveToOutput(frame.imageF);
-    lastHash_ = frame.format == gpu::ReadbackRing::Format::Rgba16Float ? gpu::hashImage(frame.imageF)
-                                                                       : gpu::hashImage(frame.image);
-    sequenceHash_ = (sequenceHash_ ^ lastHash_) * 1099511628211ull;
     {
         // A frame that is entirely black straight after a lit one is not a picture any scene here draws; it is a pass
         // that wrote nothing (found 2026-12-08: one frame in a Full render, no GPU error, and the temporal history it
@@ -1952,41 +2019,85 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
         lastMeanSample_ = mean;
         errorsSeen_ = errors_.raised();
     }
-    frameHashes_.push_back(lastHash_);
     if (frame.format != gpu::ReadbackRing::Format::Rgba16Float) {
         frameBrightness_.push_back(api::meanBrightness(frame.image.rgba)); // ADR-3206
         pictureChange_.add(frame.image.rgba, frame.image.width, frame.image.height); // ADR-3209
     }
     ++readBack_;
-    log::debug("render frame {} hash={:016x}", frame.index, lastHash_);
-    // ADR-320, and it has to be HERE: after `resolveToOutput` (so a supersampled EXR frame is the
-    // resolved one that gets written, not the 2x intermediate) and after the hash (so the copy can
-    // carry the hash of the frame it is a copy of), but before the `std::move` below hands the
-    // image to the encoder queue and leaves `frame` empty. There is no other point in this
-    // function where both the final pixels and their hash exist.
-    if (previewEnabled_.load(std::memory_order_relaxed)) {
-        capturePreview(frame);
-    }
     {
         std::unique_lock lock(mutex_);
         // Frames already on the GPU when a cancel arrives are still written (partial output is
         // kept); only a failed encoder drops them, since it stops consuming.
-        if (queue_.size() >= queueLimit_) {
+        const auto room = [&] { return hashQueue_.size() + queue_.size() < queueLimit_; };
+        if (!room()) {
             const auto begin = std::chrono::steady_clock::now();
-            spaceCv_.wait(lock, [&] { return queue_.size() < queueLimit_ || stopEncoders_ || !error_.empty(); });
+            spaceCv_.wait(lock, [&] { return room() || stopEncoders_ || !error_.empty(); });
             encoderWaitSeconds_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
         }
-        if (error_.empty() && !stopEncoders_) {
-            queue_.push_back(Pending{frame.index, std::move(frame.image), std::move(frame.imageF)});
+        Pending item;
+        item.index = frame.index;
+        item.linear = frame.format == gpu::ReadbackRing::Format::Rgba16Float;
+        item.image = std::move(frame.image);
+        item.imageF = std::move(frame.imageF);
+        item.write = error_.empty() && !stopEncoders_;
+        if (item.write) {
             ++handedToEncoders_;
         }
+        hashQueue_.push_back(std::move(item));
     }
-    cv_.notify_one();
+    hashCv_.notify_one();
 }
 
-void RenderJob::capturePreview(const gpu::ReadbackRing::Frame& frame) {
+void RenderJob::hasherLoop() {
+    for (;;) {
+        Pending item;
+        {
+            std::unique_lock lock(mutex_);
+            hashCv_.wait(lock, [&] { return stopHasher_ || !hashQueue_.empty(); });
+            if (hashQueue_.empty()) {
+                return; // stopHasher_ and drained
+            }
+            item = std::move(hashQueue_.front());
+            hashQueue_.pop_front();
+            hashing_ = true;
+        }
+        const std::uint64_t hash = item.linear ? gpu::hashImage(item.imageF) : gpu::hashImage(item.image);
+        log::debug("render frame {} hash={:016x}", item.index, hash);
+        // ADR-320, and it has to be HERE: after `resolveToOutput` (the images handed over are the resolved ones) and
+        // after the hash (so the copy can carry the hash of the frame it is a copy of), but before the image goes to
+        // the encoder queue.
+        if (previewEnabled_.load(std::memory_order_relaxed)) {
+            capturePreview(item, hash);
+        }
+        {
+            std::lock_guard lock(mutex_);
+            lastHash_ = hash;
+            sequenceHash_ = (sequenceHash_ ^ hash) * 1099511628211ull;
+            frameHashes_.push_back(hash);
+            if (item.write) {
+                queue_.push_back(std::move(item));
+            }
+            hashing_ = false;
+        }
+        cv_.notify_one();
+        spaceCv_.notify_all();
+    }
+}
+
+void RenderJob::stopHasher() {
+    {
+        std::lock_guard lock(mutex_);
+        stopHasher_ = true;
+    }
+    hashCv_.notify_all();
+    if (hasher_.joinable()) {
+        hasher_.join();
+    }
+}
+
+void RenderJob::capturePreview(const Pending& frame, std::uint64_t hash) {
     const auto began = std::chrono::steady_clock::now();
-    const bool linear = frame.format == gpu::ReadbackRing::Format::Rgba16Float;
+    const bool linear = frame.linear;
     const std::uint32_t sw = linear ? frame.imageF.width : frame.image.width;
     const std::uint32_t sh = linear ? frame.imageF.height : frame.image.height;
     if (sw == 0 || sh == 0 || (linear ? frame.imageF.rgba.empty() : frame.image.rgba.empty())) {
@@ -2007,7 +2118,7 @@ void RenderJob::capturePreview(const gpu::ReadbackRing::Frame& frame) {
     out.sourceHeight = sh;
     out.step = step;
     out.index = frame.index;
-    out.hash = lastHash_;
+    out.hash = hash;
     out.linearSource = linear;
     out.rgba.resize(static_cast<std::size_t>(out.width) * out.height * 4);
     std::uint8_t* dst = out.rgba.data();
@@ -2179,6 +2290,7 @@ Result<void> RenderJob::finish() {
         }
         sampleGpuTime();
     }
+    stopHasher(); // first: what it still holds goes to the encoders
     {
         std::lock_guard lock(mutex_);
         stopEncoders_ = true;
@@ -2402,7 +2514,8 @@ bool RenderJob::step(int maxFrames, double budgetSeconds) {
                 break;
             }
             std::lock_guard lock(mutex_);
-            if (!queue_.empty() && queue_.size() + 1 + aovs_.size() > queueLimit_) {
+            const std::size_t held = queue_.size() + hashQueue_.size();
+            if (held > 0 && held + 1 + aovs_.size() > queueLimit_) {
                 break;
             }
         }
@@ -2481,8 +2594,11 @@ RenderProgress RenderJob::progress() const {
     p.framesRendered = rendered_;
     p.framesReadBack = readBack_;
     p.framesTotal = total_;
-    p.lastFrameHash = lastHash_;
-    p.sequenceHash = sequenceHash_;
+    {
+        const std::lock_guard lock(mutex_);
+        p.lastFrameHash = lastHash_;
+        p.sequenceHash = sequenceHash_;
+    }
     p.finished = done_;
     p.cancelled = cancelled_;
     p.preRollFrames = preRollFrames_;

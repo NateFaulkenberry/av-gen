@@ -11,6 +11,8 @@
 #       looks/                               the art-direction looks (<exe>/../Resources/looks)
 #       assets/                              Generate World's library: manifest.json and the CC0 meshes the repository
 #                                            holds that it names
+#       models/beat_this/                    the Beat This! beat model and its licence, when it has been fetched
+#                                            (Install.cmake and BeatThisModel.cmake)
 #       LICENSE, THIRD-PARTY.md, VERSION.json
 #       install.sh, docs/install.md          the installer and its instructions, when the repository has them
 #

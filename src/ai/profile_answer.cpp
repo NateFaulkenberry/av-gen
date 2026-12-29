@@ -156,6 +156,7 @@ json summariseProfile(const json& record) {
     }
     put(out, "note", at(record, "/contended")); // Studio shared the GPU: said in the answer, not only in the file
     put(out, "percentUnderBudget", at(record, "/frame/budget/percentUnder"));
+    put(out, "pictures", at(record, "/pictures"));
     if (const json over = at(record, "/frame/budget/overBudget"); over.is_number()) {
         json slow{{"count", over}};
         put(slow, "of", at(record, "/frame/budget/frames"));

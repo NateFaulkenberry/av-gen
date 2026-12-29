@@ -448,7 +448,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     // The movement keys along the bottom edge, wrapped to the viewport's width; the x puts it away (the Keys button brings it back).
     bool onTip = false;
     if (tipShown_) {
-        const char* text = "WASD fly  \xc2\xb7  Q/E down/up  \xc2\xb7  Arrows nudge  \xc2\xb7  1-4 tools  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  Space+click note  \xc2\xb7  Right-click menu  \xc2\xb7  F frame  \xc2\xb7  H clean";
+        const char* text = "WASD fly  \xc2\xb7  Q/E down/up  \xc2\xb7  Arrows nudge  \xc2\xb7  1-4 tools  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  Cmd+click note  \xc2\xb7  Right-click menu  \xc2\xb7  F frame  \xc2\xb7  H clean";
         const float pad = 6.0f;
         const float wrap = std::max(80.0f, image.width - 16.0f - pad * 2.0f - 22.0f);
         const ImVec2 size = ImGui::CalcTextSize(text, nullptr, false, wrap);
@@ -482,7 +482,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
             if (ImGui::MenuItem("Frame selection", "F", false, !store_->workspace.project.selection.empty()) && host.frame) {
                 host.frame(false);
             }
-            if (ImGui::MenuItem("Add note here", "Space+Click", false, static_cast<bool>(host.noteHere))) {
+            if (ImGui::MenuItem("Add note here", "Cmd+Click", false, static_cast<bool>(host.noteHere))) {
                 host.noteHere(image, menuAt_.x, menuAt_.y);
             }
             if (ImGui::MenuItem("Reset view", "Shift+F") && host.frame) {
@@ -1153,6 +1153,22 @@ void InspectWorkspace::drawAssets() {
     if (assetKind_.empty() || assetKind_ == "reference") {
         references = filterReferences(model_.references(), assetSearch_);
     }
+    // The project's song: by name, in use or set aside by a live input. It is in audio/, not assets/, so the listing may
+    // or may not reach it: a row that is the song says when it is set aside; otherwise the song gets a row of its own.
+    const edit::MainTrack& track = model_.mainTrack();
+    std::string song = track.hasAudio ? track.file : track.setAside;
+    const std::string search = assetSearch_;
+    const bool searched = std::search(song.begin(), song.end(), search.begin(), search.end(), [](char a, char b) {
+                              return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                          }) != song.end() || search.empty();
+    const auto isSong = [&](const AssetRow& r) {
+        const std::string name = track.hasAudio ? track.file : track.setAside;
+        return !name.empty() && r.type == "audio" && std::filesystem::path(r.path).filename().string() == name;
+    };
+    if ((!assetKind_.empty() && assetKind_ != "audio") || !searched ||
+        std::any_of(rows.begin(), rows.end(), [&](const AssetRow* r) { return isSong(*r); })) {
+        song.clear();
+    }
     ImGui::SameLine();
     muted(model_.assetsKnown()
               ? assetCountLabel(rows.size(), list.rows.size(), InspectModel::kAssetLimit, !model_.assetsFor().empty())
@@ -1161,7 +1177,7 @@ void InspectWorkspace::drawAssets() {
         kit::errorBlock("", model_.assetsError(), "");
         return;
     }
-    if (model_.assetsKnown() && rows.empty() && references.empty()) {
+    if (model_.assetsKnown() && rows.empty() && references.empty() && song.empty()) {
         if (model_.assetQuery().empty()) {
             kit::emptyState(kit::icon::kFolderOpen, "No assets in this project yet",
                             "Ask the art agent in Create to add some.");
@@ -1211,7 +1227,9 @@ void InspectWorkspace::drawAssets() {
                 ImGui::PopStyleColor();
             }
             ImGui::TableNextColumn();
-            if (r.present) {
+            if (!track.hasAudio && isSong(r)) {
+                ImGui::TextUnformatted("not in use");
+            } else if (r.present) {
                 ImGui::TextUnformatted(*r.present ? "present" : "missing");
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
@@ -1219,6 +1237,21 @@ void InspectWorkspace::drawAssets() {
                 ImGui::PopStyleColor();
             }
         }
+    }
+    if (!song.empty()) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        muted("Main track");
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(song.c_str());
+        ImGui::TableNextColumn();
+        muted("audio");
+        ImGui::TableNextColumn();
+        muted("project");
+        ImGui::TableNextColumn();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(track.hasAudio ? "in use" : "not in use");
     }
     if (!references.empty()) {
         ImGui::TableNextRow();

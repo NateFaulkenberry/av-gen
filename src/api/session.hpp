@@ -192,6 +192,7 @@ struct CallArtifacts {
     std::optional<ai::ToolContext::Proposal> proposal;          // out
     std::shared_ptr<ai::RecordingHandle> deferredProposal;      // out
     std::shared_ptr<ai::DeferredResult> deferredResult;         // out
+    std::function<ai::ToolResult()> rest; // ADR-3362: the call's file work, which `Session::call` runs and clears
 };
 
 class JobTable;
@@ -220,6 +221,9 @@ public:
     // ADR-2167: the show with its reasons (api/show_state.hpp). The default is the two answers above, with no
     // reasons; a host that knows them says so. `showRunning()` is `showState().active` on every host here.
     [[nodiscard]] virtual ShowState showState();
+    // ADR-3337: Studio is playing a recorded take, so what the engine holds is the take's, not the project: it is put
+    // back when the take stops, and a change made now would be lost with it.
+    [[nodiscard]] virtual bool watchingTake() { return false; }
     // U-4 (ADR-2391): the assistant's current task, its hold and the decision it waits on, for `session.info`. Null:
     // none (a host with no assistant, or no task).
     [[nodiscard]] virtual nlohmann::json assistantInfo() { return nullptr; }
@@ -240,8 +244,30 @@ public:
     // ADR-2154: the time policies this host's loop honours, which `transport.set_policy` may choose
     // between. Never empty: a host offers at least the one it runs (the default: the engine's setting).
     [[nodiscard]] virtual std::vector<app::TimePolicy> offeredTimePolicies();
+    // ADR-3362: the open scene's document hash for a caller that only compares it. Host thread. During a show the scene is
+    // not serialised: the answer is the one worked out before, while nothing was edited since, else nothing. Otherwise
+    // `document` is filled for the caller to hash on its own thread and hand back through `rememberSceneHash`.
+    struct SceneHashAnswer {
+        std::string hash;           // known already
+        nlohmann::json document;    // or: hash this (null: there is no scene, or it is not known now)
+        std::uint64_t edits = 0;
+        std::uint64_t project = 0, scene = 0; // the engine's revisions it was read at
+    };
+    [[nodiscard]] SceneHashAnswer sceneHash();
+    void rememberSceneHash(const SceneHashAnswer& of, const std::string& hash);
+    // Host thread: a call changed the project (inside a transaction the revisions move only at its commit).
+    void noteEdit() { ++edits_; }
     // ADR-2204: the host's viewport, for `view.*` and `render.* camera: "viewport"`. Null: this host has none.
     [[nodiscard]] virtual ViewHost* view() { return nullptr; }
+
+private:
+    std::uint64_t edits_ = 0;
+    struct KnownSceneHash {
+        std::string hash;
+        std::uint64_t edits = 0;
+        std::uint64_t project = 0, scene = 0; // the engine's revisions it was read at
+    };
+    std::optional<KnownSceneHash> knownSceneHash_;
 };
 
 // A host over an engine someone else owns, with its own queue and the hooks an application installs.
@@ -291,6 +317,8 @@ public:
     }
     // ADR-2167: the show with its reasons (Studio's: transport, live input, outputs, share).
     void setShowState(std::function<ShowState()> show) { show_ = std::move(show); }
+    void setWatchingTake(std::function<bool()> watching) { watchingTake_ = std::move(watching); }
+    [[nodiscard]] bool watchingTake() override { return watchingTake_ && watchingTake_(); }
     // ADR-2176: explicit performance mode, the operator's statement that this is a show whatever is open. Host
     // thread. The live workspace will set it; no tool sets it yet (ADR-2176 proposes the contract of one).
     void setPerformanceMode(bool on); // and tells the engine, which then puts off what would hold up a frame
@@ -308,6 +336,7 @@ private:
     ai::DirectorSeam ownSeam_{&ownDirector_, {}, {}};
     ai::DirectorSeam director_;
     std::function<ShowState()> show_;
+    std::function<bool()> watchingTake_;
     std::function<nlohmann::json()> assistantInfo_;
     bool performanceMode_ = false;
     std::vector<app::TimePolicy> offered_;
@@ -477,6 +506,7 @@ private:
         std::uint64_t revisionsProject = 0;
         std::uint64_t revisionsScene = 0;
         std::uint64_t revisionsSavedAt = 0;
+        std::uint64_t approvedChanges = 0; // ADR-3371: Engine::approvedChanges at begin
         bool pendingBump = false;
         bool pendingScene = false;
     };
@@ -540,6 +570,9 @@ void registerAllTools(ai::ToolRegistry& registry);
 void registerSessionTools(ai::ToolRegistry& registry);
 // `render.capture`, `render.start` and `job.*` (api/render_tools.cpp, ADR-2159).
 void registerRenderTools(ai::ToolRegistry& registry);
+// ADR-3360: what a rehearsal's answer depends on (the routes and the MIDI mappings), so that one made before an edit is
+// known to be of another scene, and one made before an edit that was undone is good again.
+[[nodiscard]] std::string liveFingerprint(app::Engine& engine);
 // ADR-2440..2444: asset.inspect and asset.preview, the CPU-job asset tools (api/asset_tools.cpp).
 void registerAssetTools(ai::ToolRegistry& registry);
 // ADR-3102: reference.fetch_image (api/reference_tools.cpp).

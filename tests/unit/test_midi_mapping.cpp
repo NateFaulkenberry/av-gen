@@ -526,6 +526,135 @@ TEST_CASE("no stuck gates: device removal, a lost note, disabling, another scene
     CHECK(rig.send(noteOn(60, 100)) == 0); // and the scene mapping is not active there
 }
 
+TEST_CASE("the sustain pedal holds a key mapping until it comes up", "[midi][mapping][pedal]") {
+    Rig rig;
+    MidiBinding gate;
+    gate.kind = MidiBindKind::Note;
+    gate.number = 60;
+    gate.numberHigh = 64;
+    gate.target.parameter = "p";
+    gate.target.min = 0.0f;
+    gate.target.max = 1.0f;
+    gate.velocity = false;
+    rig.map.midi = {gate};
+    rig.targets.params["p"] = {};
+    rig.build();
+    const auto value = [&] { return rig.targets.params["p"].value; };
+    const auto frame = [&] { rig.mapper.beginFrame(rig.targets); };
+
+    // Pedal down, key down and up: still held, until the pedal comes up.
+    rig.send(cc(64, 127));
+    rig.send(noteOn(60, 100));
+    frame();
+    rig.send(noteOff(60));
+    frame();
+    CHECK(value() == 1.0f);
+    rig.send(cc(64, 0));
+    frame();
+    CHECK(value() == 0.0f);
+
+    // A key still down when the pedal comes up stays.
+    rig.send(cc(64, 127));
+    rig.send(noteOn(60, 100));
+    rig.send(noteOn(62, 100));
+    frame();
+    rig.send(noteOff(60));
+    rig.send(noteOff(62));
+    rig.send(noteOn(62, 100)); // struck again under the pedal: down, not merely sustained
+    frame();
+    rig.send(cc(64, 0));
+    frame();
+    CHECK(value() == 1.0f);
+    rig.send(noteOff(62));
+    frame();
+    CHECK(value() == 0.0f);
+
+    // The pedal of another channel, or of another device, holds nothing here.
+    for (const MidiMessage& other : {cc(64, 127, 1, 0), cc(64, 127, 0, 1)}) {
+        rig.send(other);
+        rig.send(noteOn(60, 100));
+        frame();
+        rig.send(noteOff(60));
+        frame();
+        CHECK(value() == 0.0f);
+    }
+
+    // Under half is up.
+    rig.send(cc(64, 63));
+    rig.send(noteOn(60, 100));
+    frame();
+    rig.send(noteOff(60));
+    frame();
+    CHECK(value() == 0.0f);
+
+    // More notes under one pedal than a gate remembers: the pedal coming up still closes it, and a key held through
+    // it still holds.
+    MidiBinding all = gate;
+    all.number = -1;
+    all.numberHigh = -1;
+    rig.map.midi = {all};
+    rig.build();
+    rig.send(cc(64, 127));
+    for (std::uint8_t n = 20; n < 60; ++n) {
+        rig.send(noteOn(n, 100));
+        rig.send(noteOff(n));
+    }
+    rig.send(noteOn(70, 100));
+    frame();
+    rig.send(cc(64, 0));
+    frame();
+    CHECK(value() == 1.0f);
+    rig.send(noteOff(70));
+    frame();
+    CHECK(value() == 0.0f);
+
+    // A removed device takes its pedal with it.
+    rig.send(cc(64, 127));
+    rig.send(noteOn(60, 100));
+    rig.send(noteOff(60));
+    frame();
+    rig.send(removed(0));
+    CHECK(value() == 0.0f);
+    rig.send(noteOn(60, 100));
+    frame();
+    rig.send(noteOff(60));
+    frame();
+    CHECK(value() == 0.0f);
+}
+
+TEST_CASE("the sustain pedal leaves toggles, triggers and a mapping of the pedal itself alone", "[midi][mapping][pedal]") {
+    Rig rig;
+    MidiBinding toggle;
+    toggle.kind = MidiBindKind::Note;
+    toggle.number = 40;
+    toggle.toggle = true;
+    toggle.target.signal = "toggle";
+    MidiBinding hit;
+    hit.kind = MidiBindKind::NoteEvent;
+    hit.number = 41;
+    hit.velocity = false;
+    hit.target.signal = "hit";
+    rig.map.midi = {toggle, hit, ccTo(64, "pedal")};
+    rig.build();
+
+    rig.send(cc(64, 127));
+    CHECK(rig.targets.signals["pedal"] == 1.0f); // a project's own pedal logic still gets the CC
+    rig.send(noteOn(40, 100));
+    rig.send(noteOff(40));
+    CHECK(rig.targets.signals["toggle"] == 1.0f);
+    rig.send(noteOn(40, 100));
+    rig.send(noteOff(40));
+    CHECK(rig.targets.signals["toggle"] == 0.0f);
+    rig.send(noteOn(41, 100));
+    CHECK(rig.targets.pulses["hit"] == 1.0f);
+    rig.send(noteOff(41));
+    rig.targets.pulses.clear();
+    rig.send(cc(64, 0));
+    CHECK(rig.targets.signals["pedal"] == 0.0f);
+    CHECK(rig.targets.signals["toggle"] == 0.0f);
+    CHECK(rig.targets.pulses.empty()); // the pedal fires no trigger again
+}
+
 TEST_CASE("one source, many destinations; many sources, one destination", "[midi][mapping][combine]") {
     Rig rig;
     rig.targets.params["palette"] = {0.0f};

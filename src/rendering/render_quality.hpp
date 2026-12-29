@@ -180,6 +180,10 @@ struct QualitySettings {
     // detail at silhouettes, steps trade depth banding along the ray. 1.0 is the authored count.
     // Offline never scales either (§5.9).
     float volumeStepScale = 1.0f;
+    // ADR-3383: the march may be drawn by a pipeline without the features the frame does not use. Every live tier.
+    // Offline keeps the general one: the same arithmetic in a shorter program may round the last bit another way, and
+    // an offline picture does not move.
+    bool volumeSpecialised = false;
 
     // ---- ADR-919: floors under the sample counts a scene authored --------------------------------
     //
@@ -497,6 +501,7 @@ struct QualitySettings {
             q.temporalHistoryScale = 0.25f;
             q.postEffectTapScale = 0.5f; // ADR-1065
             q.volumeStepScale = 0.5f;
+            q.volumeSpecialised = true;
             q.cosmicOctaveScale = 0.75f; // 4 nebula octaves -> 3
             q.cosmicSampleScale = 0.34f; // 3x3 planet cells -> 1x1, and the dust off
             q.cosmicNebulaScale = 0.25f; // the nebulae at a quarter of each axis
@@ -510,6 +515,7 @@ struct QualitySettings {
             q.volumetricLightLocalLights = 4;
             break;
         case QualityTier::Realtime:
+            q.volumeSpecialised = true; // ADR-3383
             // ADR-450: the nebulae at a quarter of each axis. Measured against a control in which
             // they paint 81% of the frame, quarter moves 0.83% of it -- 0.007% of pixels by more
             // than two levels -- so this is a resolution the eye cannot find and the clock can.
@@ -545,6 +551,7 @@ struct QualitySettings {
             // tier exists to say what the frame looks like with no auxiliary pass downsampled.
             q.temporalHistoryScale = 0.5f;
             q.volumeResolutionScale = 1.0f;
+            q.volumeSpecialised = true;
             q.cosmicOctaveScale = 1.25f; // 4 nebula octaves -> 5
             q.volumetricLightTile = 8.0f; // ADR-2213: 240x135x128 at 1080p
             q.volumetricLightSlices = 128;

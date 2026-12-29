@@ -3,6 +3,7 @@
 #include "control/midi_backend.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <unordered_map>
 #include <utility>
@@ -24,6 +25,7 @@ const char* midiKindName(MidiKind kind) {
     case MidiKind::Start: return "Start";
     case MidiKind::Continue: return "Continue";
     case MidiKind::Stop: return "Stop";
+    case MidiKind::SongPosition: return "SongPosition";
     case MidiKind::Nrpn: return "NRPN";
     case MidiKind::Rpn: return "RPN";
     case MidiKind::DeviceRemoved: return "DeviceRemoved";
@@ -141,8 +143,12 @@ MidiMessage makeChannelVoice(std::uint8_t status, const std::uint8_t* data, std:
         m.value14 = static_cast<std::uint16_t>((static_cast<std::uint16_t>(data[1] & 0x7F) << 7) |
                                                (data[0] & 0x7F));
         break;
-    default:
-        m.kind = MidiKind::Other;
+    default: // of the system common messages, only the song position carries data here
+        m.kind = status == 0xF2 ? MidiKind::SongPosition : MidiKind::Other;
+        m.channel = 0;
+        if (status == 0xF2) {
+            m.value14 = static_cast<std::uint16_t>((static_cast<std::uint16_t>(data[1] & 0x7F) << 7) | (data[0] & 0x7F));
+        }
         break;
     }
     return m;
@@ -175,11 +181,11 @@ std::size_t parseMidiBytes(std::span<const std::uint8_t> bytes, MidiParserState&
             // Any status byte terminates an unterminated sysex.
             state.inSysex = false;
             state.pendingCount = 0;
-            if (isChannelVoice(byte)) {
-                state.runningStatus = byte;
+            if (isChannelVoice(byte) || byte == 0xF2) {
+                state.runningStatus = byte; // F2 gathers its two data bytes, and runs no further
             } else {
-                // System common (F1..F6): delivered as Other on the status byte; their data bytes
-                // (if any) are discarded because running status is cleared.
+                // Other system common (F1, F3..F6): delivered as Other on the status byte; their data
+                // bytes (if any) are discarded because running status is cleared.
                 state.runningStatus = 0;
                 MidiMessage m;
                 m.kind = MidiKind::Other;
@@ -198,6 +204,9 @@ std::size_t parseMidiBytes(std::span<const std::uint8_t> bytes, MidiParserState&
         if (state.pendingCount >= channelVoiceDataCount(state.runningStatus)) {
             out.push_back(makeChannelVoice(state.runningStatus, state.pending, timestampNs, device));
             state.pendingCount = 0;
+            if (state.runningStatus == 0xF2) {
+                state.runningStatus = 0;
+            }
         }
     }
     return out.size() - before;
@@ -408,6 +417,20 @@ bool midiFilterMatches(const std::string& filter, const std::string& name) {
     return n.find(f) != std::string::npos;
 }
 
+namespace {
+std::atomic<MidiOpenGuard> gOpenGuard{nullptr};
+
+// The guard's refusal, or nothing. Without a backend there is no device to protect.
+std::string openRefusal(const std::string& what) {
+    const MidiOpenGuard guard = gOpenGuard.load();
+    return guard != nullptr && hasMidiBackend() ? guard(what) : std::string();
+}
+} // namespace
+
+void setMidiOpenGuard(MidiOpenGuard guard) {
+    gOpenGuard.store(guard);
+}
+
 } // namespace detail
 
 // ---- MidiInput -----------------------------------------------------------------------------
@@ -435,6 +458,9 @@ MidiInput::~MidiInput() {
 
 Result<void> MidiInput::open(const std::string& filter) {
     close();
+    if (const std::string why = detail::openRefusal("input, filter '" + filter + "'"); !why.empty()) {
+        return fail("{}", why);
+    }
     return impl_->backend->open(filter);
 }
 
@@ -510,6 +536,9 @@ MidiVirtualSource::~MidiVirtualSource() {
 }
 
 Result<void> MidiVirtualSource::open(const std::string& name) {
+    if (const std::string why = detail::openRefusal("virtual source '" + name + "'"); !why.empty()) {
+        return fail("{}", why);
+    }
     close();
     return impl_->backend->open(name);
 }

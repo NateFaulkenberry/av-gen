@@ -4,6 +4,8 @@
 // change a large part of the picture at once, and which passages of this render have the most going on. Both are read
 // from a 320-wide copy of each frame. Pure: pixels in, numbers out.
 
+#include "api/light_repeats.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
@@ -23,6 +25,8 @@ struct PictureChange {
     // of the light taken off first (each place against its surroundings), so a pulsing light is not movement.
     std::vector<float> moving;
     std::size_t sampleFrames = 1;
+    // Every frame's brightness in blocks, for how often the light repeats (light_repeats.hpp).
+    LightGrid grid;
 };
 
 inline constexpr float kBlockStep = 16.5f; // over 16 whole steps

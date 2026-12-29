@@ -24,6 +24,7 @@
 // capabilities say so, the runner's `avgen_export_glb` refuses, and the agent takes the OBJ to Blender for the GLB.
 // The licence is read once per configuration by a short probe run, and again from every run's result.
 
+#include "ai/lane_stops.hpp"
 #include "ai/art_apps.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
@@ -186,6 +187,7 @@ private:
     std::atomic<bool> stopping_{false};
     int jobs_ = 0;
     // What a cancel reaches, under its own mutex so a cancel never waits behind a run.
+    LaneStops stops_; // ADR-3382
     mutable std::mutex handleMutex_;
     pid_t running_ = -1; // the run's process group
     pid_t probing_ = -1; // the probe's process group

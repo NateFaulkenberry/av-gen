@@ -26,6 +26,8 @@
 #include "core/env_overrides.hpp"
 #include "core/log.hpp"
 #include "labs/lab.hpp"
+#include "music/providers/apple_music.hpp"
+#include "music/providers/beat_this_model.hpp"
 #include "ui/session/tool_ids_gen.hpp"
 
 #include <nlohmann/json.hpp>
@@ -95,12 +97,21 @@ int runCheckInstall(const std::filesystem::path& executable) {
             break;
         }
     }
+    namespace beats = avgen::music::providers::beat_this;
+    const auto model = beats::locateModel(beats::defaultModelRoots(executable.parent_path(), {}));
+    const std::string beatModel =
+        model && beats::requireShippedModel(*model) ? model->dir.lexically_normal().string() : "";
+    const auto helper = avgen::music::providers::apple::locateHelper(executable.parent_path());
+    const std::string appleHelper = helper ? helper->string() : "";
     const nlohmann::json found = {{"shaders", shaders.string()},
                                   {"help", report.loadedFrom.string()},
                                   {"helpTopics", report.documents},
                                   {"studioPlugin", plugin.string()},
                                   {"assetLibrary", library.string()},
-                                  {"looks", looks.string()}};
+                                  {"looks", looks.string()},
+                                  // Optional: song analysis works without either, so they never fail the check.
+                                  {"beatModel", beatModel},
+                                  {"appleMusicHelper", appleHelper}};
     std::printf("%s\n", found.dump(2).c_str());
     return !shaders.empty() && report.documents > 0 && !plugin.empty() && !library.empty() && !looks.empty() ? 0 : 1;
 }

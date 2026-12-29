@@ -132,9 +132,9 @@ TEST_CASE("The art role, its skills and its text follow the application set", "[
     const auto none = ai::agentRoles(ai::ArtApps{}, {}, true);
     const auto blender = ai::agentRoles(ai::ArtApps{{app("blender", true), app("houdini", false)}}, {}, true);
     const auto two = ai::agentRoles(ai::ArtApps{{app("blender", true), app("houdini", true)}}, {}, true);
-    REQUIRE(none.size() == 2);
-    REQUIRE(blender.size() == 2);
-    REQUIRE(two.size() == 2);
+    REQUIRE(none.size() == 3);
+    REQUIRE(blender.size() == 3);
+    REQUIRE(two.size() == 3);
     // The engine agent is the same whatever the art agent has.
     CHECK(none[0] == blender[0]);
     CHECK(none[0] == two[0]);

@@ -82,11 +82,16 @@ json Engine::shadersBlockJson(const fs::path& dir) const {
             }
             values[inputs[i].name] = std::move(v);
         }
-        out.push_back(json{{"name", layer->name},
-                           {"path", relativeTo(dir, layer->path)},
-                           {"stage", shaders::layerStageName(layer->stage)},
-                           {"enabled", layer->enabled},
-                           {"values", std::move(values)}});
+        json entry{{"name", layer->name},
+                   {"path", relativeTo(dir, layer->path)},
+                   {"stage", shaders::layerStageName(layer->stage)},
+                   {"enabled", layer->enabled},
+                   {"values", std::move(values)}};
+        if (layer->stage == shaders::LayerStage::Surface) { // ADR-3345
+            entry["node"] = layer->node;
+            entry["material"] = layer->material;
+        }
+        out.push_back(std::move(entry));
     }
     return out;
 }
@@ -106,6 +111,8 @@ Result<void> Engine::checkShadersBlock(const json& value, const fs::path& dir) c
         }
         if (auto stage = shaders::layerStageFromName(e.value("stage", std::string("background"))); !stage) {
             return fail("shaders[{}]: {}", i, stage.error().message);
+        } else if (*stage == shaders::LayerStage::Surface && (!e.contains("node") || !e["node"].is_string())) {
+            return fail("shaders[{}]: a surface shader names the node whose model it draws", i); // ADR-3345
         }
         const fs::path file = resolveIn(dir, e["path"].get<std::string>());
         const std::string name = e.contains("name") && e["name"].is_string() ? e["name"].get<std::string>()
@@ -141,6 +148,8 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
         fs::path path;
         shaders::LayerStage stage = shaders::LayerStage::Background;
         bool enabled = true;
+        std::string node; // ADR-3345
+        std::string material;
         json values;
     };
     std::vector<Wanted> wanted;
@@ -157,13 +166,21 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
             w.stage = *stage;
             w.enabled = e.value("enabled", true);
             w.values = e.value("values", json());
+            if (w.stage == shaders::LayerStage::Surface) {
+                w.node = e.value("node", std::string{});
+                w.material = e.value("material", std::string{});
+            }
             wanted.push_back(std::move(w));
         }
     }
     // Removed first, so a name that moves to a new file is free.
     std::vector<std::uint32_t> gone;
     for (const auto& layer : shaderLayers_.layers()) {
-        const bool kept = std::any_of(wanted.begin(), wanted.end(), [&](const Wanted& w) { return w.name == layer->name; });
+        // ADR-3345: a surface shader and a picture layer are different things under one name; one gives way to the other.
+        const bool surface = layer->stage == shaders::LayerStage::Surface;
+        const bool kept = std::any_of(wanted.begin(), wanted.end(), [&](const Wanted& w) {
+            return w.name == layer->name && (w.stage == shaders::LayerStage::Surface) == surface;
+        });
         if (!kept) {
             gone.push_back(layer->id);
         }
@@ -187,6 +204,8 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
         }
         layer->stage = w.stage;
         layer->enabled = w.enabled;
+        layer->node = w.node;
+        layer->material = w.material;
         if (w.values.is_object()) {
             const auto& inputs = layer->parsed.description.inputs;
             for (std::size_t i = 0; i < layer->inputParams.size() && i < inputs.size(); ++i) {
@@ -210,6 +229,24 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
     shaderLayers_.reorder(order);
     rebind(); // routes and tracks on shader/<name>/<input> resolve against the parameters as they now are
     return {};
+}
+
+// ADR-3345. After the scene is final for the frame: a flatten makes the entities anew, so the mark on them is written
+// every frame rather than kept.
+void Engine::applySurfaceShaders() {
+    scene::Composition* comp = composition();
+    const auto& layers = shaderLayers_.layers();
+    const bool any = std::any_of(layers.begin(), layers.end(), [](const auto& l) { return l->stage == shaders::LayerStage::Surface; });
+    if (comp == nullptr || (!any && !surfaceShadersApplied_)) {
+        return;
+    }
+    comp->clearSurfaceShaders();
+    surfaceShadersApplied_ = any;
+    for (const auto& layer : layers) {
+        if (layer->stage == shaders::LayerStage::Surface && layer->enabled) {
+            comp->setSurfaceShader(layer->node, layer->material, layer->id);
+        }
+    }
 }
 
 } // namespace avgen::app

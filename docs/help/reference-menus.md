@@ -35,6 +35,7 @@ cannot run now is greyed with the reason in its tooltip. Go to Anything (`Cmd+K`
 | Save Scene As... | | write the current scene |
 | Auto-director settings... | | open Edit on the camera's Direction rows: shot mode, timing, limits, song freedom, seed |
 | Settings... | `Cmd+,` | appearance, rendering, and the Claude account the assistant runs on, in any workspace |
+| Exit | | close AV Gen, as `Cmd+Q` does; asks first when there are unsaved changes. Greyed during a show |
 
 ## Edit
 

@@ -63,6 +63,8 @@ json AppSettings::toJson() const {
                           {"appearance", appearanceThemeName(appearance)},
                           {"renderFramePreview", renderFramePreview},
                           {"viewportCleanView", viewportCleanView},
+                          {"clipSound", clipSound},
+                          {"reviewViewMode", reviewViewMode},
                           {"timelineDensity", timelineDensity},
                           {"suspendViewportDuringRender", suspendViewportDuringRender}};
     doc["outputPreview"] = json{
@@ -85,6 +87,9 @@ json AppSettings::toJson() const {
     doc["live"] = json{{"audioInput", live.audioInput}, {"midiInput", live.midiInput}, {"smoothing", live.smoothing}};
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
+    }
+    if (!live.midiClockDevice.empty()) {
+        doc["live"]["midiClockDevice"] = live.midiClockDevice; // ADR-3359
     }
     if (!live.setList.empty()) {
         doc["live"]["setList"] = live.setList; // ADR-2425
@@ -190,6 +195,8 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         }
         out.renderFramePreview = general->value("renderFramePreview", out.renderFramePreview);
         out.viewportCleanView = general->value("viewportCleanView", out.viewportCleanView);
+        out.clipSound = general->value("clipSound", out.clipSound);
+        out.reviewViewMode = general->value("reviewViewMode", out.reviewViewMode);
         if (const auto d = general->find("timelineDensity"); d != general->end()) {
             const std::string name = d->is_string() ? d->get<std::string>() : std::string{};
             if (name != "compact" && name != "normal" && name != "expanded") {
@@ -225,6 +232,7 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
             out.live.midiInput = "*";
         }
         out.live.smoothing = std::clamp(lv->value("smoothing", out.live.smoothing), 0.25f, 4.0f);
+        out.live.midiClockDevice = lv->value("midiClockDevice", out.live.midiClockDevice); // ADR-3359
         if (const auto off = lv->find("midiDisabled"); off != lv->end() && off->is_array()) { // ADR-1704
             for (const auto& id : *off) {
                 if (id.is_string()) {

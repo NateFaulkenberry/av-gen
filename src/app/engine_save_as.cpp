@@ -11,10 +11,12 @@
 // An exported bundle is the same, and always puts the session back: it is a Save As that nobody moves into.
 
 #include "app/engine.hpp"
+#include "take/take_format.hpp"
 
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
 #include "api/open_for_write.hpp"
+#include "assets/asset_notes.hpp"
 #include "assets/asset_probe.hpp"
 #include "core/log.hpp"
 #include "graph/graph.hpp"
@@ -202,6 +204,10 @@ struct Plan {
             });
         }
         add(source, dest);
+        // What is recorded about a file goes where the file goes.
+        if (const fs::path note = assets::notesFileOf(source); isFile(note) && (!canRead || canRead(note))) {
+            add(note, assets::notesFileOf(dest));
+        }
         follow(source, dest, body, depth);
         return dest;
     }
@@ -730,6 +736,26 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     }
     if (sonic_) {
         project(sonic_->notesPath, "audio");
+    }
+    // ADR-3335: Save As carries the project's takes. A bundle leaves them out: a take's sound may hold a voice.
+    if (options.copyFiles && !options.keepSession && !plan.from.empty()) {
+        std::error_code ec;
+        for (fs::directory_iterator take(plan.from / "takes", ec), end; !ec && take != end; take.increment(ec)) {
+            // The projects a take switched to are beside its events (`scene-1.json`, ...).
+            std::vector<std::string> names{take::kHeaderFile, take::kEventsFile, take::kAudioFile};
+            std::error_code listed;
+            for (fs::directory_iterator f(take->path(), listed), last; !listed && f != last; f.increment(listed)) {
+                const std::string name = f->path().filename().string();
+                if (name.starts_with("scene-") && name.ends_with(".json")) {
+                    names.push_back(name);
+                }
+            }
+            for (const std::string& name : names) {
+                if (const fs::path source = take->path() / name; isFile(source)) {
+                    plan.add(source, plan.to / "takes" / take->path().filename() / name);
+                }
+            }
+        }
     }
     if (const auto* gltf = gltfScene(); gltf != nullptr && options.copyFiles) {
         plan.place(gltf->path(), Body::Model, "assets/models", 0);
