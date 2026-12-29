@@ -1,0 +1,394 @@
+// ADR-3385: the part of the automatic clean-up that decides. Every project here is made up; nothing touches a disk.
+#include "app/project_cleanup.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+
+using namespace avgen::app::cleanup;
+
+namespace {
+
+constexpr std::int64_t kRound = 100'000;
+constexpr std::uint64_t kBig = 5'000'000;
+
+// Five rounds; round n starts at n * kRound. Every file is dated inside the round that made it.
+struct World {
+    Facts f;
+    explicit World(int rounds = 5) {
+        for (int n = 1; n <= rounds; ++n) {
+            f.rounds.push_back({n, n * kRound});
+        }
+    }
+    World& file(const std::string& path, int round, std::uint64_t bytes = 1000) {
+        f.files.push_back({path, bytes, (round * kRound) + 10, true});
+        return *this;
+    }
+    World& made(const std::string& path, int round, MadeKind kind, std::uint64_t bytes = 1000, bool byStudio = true, double seconds = 0.0) {
+        file(path, round, bytes);
+        Made m{path, bytes, "sha:" + path, round, kind, byStudio, std::to_string(round * kRound), seconds, {}};
+        if (kind != MadeKind::AgentFile && kind != MadeKind::Crop) {
+            m.record = path + ".avgen-render.json";
+            f.files.push_back({m.record, 300, (round * kRound) + 11, true});
+        }
+        f.made.push_back(m);
+        return *this;
+    }
+    World& agent(const std::string& path, int round, std::uint64_t bytes = 1000) { return made(path, round, MadeKind::AgentFile, bytes); }
+    World& asset(const std::string& path, int round, const std::string& source = {}, const std::string& sha = {}, bool byStudio = true) {
+        file(path, round);
+        f.imports.push_back({path, sha.empty() ? "sha:" + path : sha, source, byStudio, round});
+        return *this;
+    }
+    World& scene(const std::string& text) {
+        f.documents.push_back({"cave.scene.json", text});
+        return *this;
+    }
+    [[nodiscard]] Plan plan(Level level = Level::Balanced) const {
+        const Plan p = planCleanup(f, level);
+        REQUIRE(p.refused.empty());
+        REQUIRE(p.items.size() == f.files.size()); // one verdict a file, always
+        return p;
+    }
+    [[nodiscard]] Action of(const std::string& path, Level level = Level::Balanced) const {
+        const Plan p = plan(level);
+        const Item* i = p.find(path);
+        REQUIRE(i != nullptr);
+        INFO(path << ": " << i->reason);
+        return i->action;
+    }
+};
+constexpr std::array kLevels{Level::Least, Level::Balanced, Level::More};
+
+} // namespace
+
+TEST_CASE("the clean-up never removes what has no sure origin", "[cleanup]") {
+    World w;
+    w.file("renders/mine.png", 1);                                          // no record
+    w.made("renders/theirs.png", 1, MadeKind::Still, 1000, false);          // a person's render
+    w.made("renders/edited.png", 1, MadeKind::Still);                       // recorded, then changed
+    w.f.files[w.f.files.size() - 2].bytes = 999;
+    w.file("art/work/photo.npz", 1);
+    w.file("takes/one/controls.json", 1).file("audio/song.wav", 1).file("notes.txt", 1).file("references/web/a.jpg", 1);
+    w.agent("audio/made.wav", 1); // even an agent's file, outside the folders Studio builds in
+    w.made("renders/linked.png", 1, MadeKind::Still);
+    w.f.files[w.f.files.size() - 2].plain = false;
+    w.agent("art/work/caf\xc3\xa9.npz", 1);
+    for (const Level l : kLevels) {
+        const Plan p = w.plan(l);
+        for (const Item& i : p.items) {
+            INFO(i.path);
+            CHECK(i.action == Action::Keep);
+        }
+    }
+}
+
+TEST_CASE("nothing is removed when something could not be read", "[cleanup]") {
+    World w;
+    w.made("renders/checks/a.png", 1, MadeKind::Still);
+    REQUIRE(w.of("renders/checks/a.png", Level::Least) == Action::Go);
+    w.f.problems.push_back("a render's record could not be read");
+    const Plan p = planCleanup(w.f, Level::Least);
+    CHECK(p.items.empty());
+    CHECK(p.refused == "a render's record could not be read");
+    Facts none;
+    CHECK_FALSE(planCleanup(none, Level::Least).refused.empty());
+}
+
+TEST_CASE("frames of a motion check go at every level once their round is over", "[cleanup]") {
+    World w;
+    for (int i = 0; i < 6; ++i) {
+        const std::string n = "/frame_00000" + std::to_string(i) + ".png";
+        w.made("renders/checks/old" + n, 4, MadeKind::Frame).made("renders/checks/now" + n, 5, MadeKind::Frame);
+    }
+    w.f.marks.push_back({"/somewhere/else/cave/renders/checks/old/frame_000000.png", 3, 0.1}); // the folder's first frame, and a number
+    w.f.approvedPictures.push_back("renders/checks/old/frame_000005.png");
+    for (const Level l : kLevels) {
+        CHECK(w.of("renders/checks/old/frame_000001.png", l) == Action::Go);
+        CHECK(w.of("renders/checks/old/frame_000003.png", l) == Action::Keep);
+        CHECK(w.of("renders/checks/old/frame_000005.png", l) == Action::Keep);
+        CHECK(w.of("renders/checks/now/frame_000001.png", l) == Action::Keep);
+    }
+    SECTION("a mark is found after the first frame is gone") {
+        std::erase_if(w.f.files, [](const File& f) { return f.path == "renders/checks/old/frame_000000.png"; });
+        CHECK(w.of("renders/checks/old/frame_000003.png") == Action::Keep);
+    }
+}
+
+TEST_CASE("the three levels keep different amounts of the past", "[cleanup]") {
+    World w;
+    for (int n = 1; n <= 5; ++n) {
+        const std::string r = std::to_string(n);
+        for (int i = 0; i < 6; ++i) {
+            w.made("renders/checks/r" + r + "_" + std::to_string(i) + ".png", n, MadeKind::Still);
+        }
+        for (int i = 1; i <= 4; ++i) {
+            w.made("renders/checks/c" + r + "_" + std::to_string(i) + ".mp4", n, MadeKind::Clip, 1000, true, i * 5.0);
+            w.made("renders/review/it" + r + "-" + std::to_string(i) + ".png", n, MadeKind::Still);
+            w.f.reviewPictures[n].push_back("renders/review/it" + r + "-" + std::to_string(i) + ".png");
+        }
+    }
+    const auto count = [&](Level l, int round, Action a, const std::string& ext) {
+        const Plan p = w.plan(l);
+        return std::count_if(p.items.begin(), p.items.end(), [&](const Item& i) {
+            return i.action == a && i.path.ends_with(ext) && (i.path.contains("r" + std::to_string(round) + "_") || i.path.contains("c" + std::to_string(round) + "_") || i.path.contains("it" + std::to_string(round) + "-"));
+        });
+    };
+    for (const Level l : kLevels) { // the round in hand, whole
+        CHECK(count(l, 5, Action::Keep, ".png") == 10);
+        CHECK(count(l, 5, Action::Keep, ".mp4") == 4);
+        CHECK(count(l, 4, Action::Keep, ".mp4") >= 1);
+    }
+    CHECK(count(Level::Balanced, 4, Action::Keep, ".mp4") == 1);
+    CHECK(w.of("renders/checks/c4_4.mp4") == Action::Keep); // the longest
+    CHECK(count(Level::Balanced, 4, Action::Small, ".png") == 4);
+    CHECK(count(Level::Balanced, 4, Action::Go, ".png") == 6);
+    CHECK(count(Level::Balanced, 3, Action::Keep, ".mp4") + count(Level::Balanced, 2, Action::Keep, ".mp4") + count(Level::Balanced, 1, Action::Keep, ".mp4") == 2);
+    CHECK(count(Level::Balanced, 3, Action::Small, ".png") == 4);
+    CHECK(count(Level::Balanced, 1, Action::Small, ".png") == 0);
+    CHECK(count(Level::Least, 4, Action::Small, ".png") == 4);
+    CHECK(count(Level::Least, 3, Action::Go, ".mp4") == 4);
+    CHECK(count(Level::Least, 3, Action::Go, ".png") == 10);
+    for (const int n : {3, 4}) { // More: the last three rounds as made
+        CHECK(count(Level::More, n, Action::Keep, ".png") == 10);
+        CHECK(count(Level::More, n, Action::Keep, ".mp4") == 4);
+    }
+    for (const int n : {1, 2}) {
+        CHECK(count(Level::More, n, Action::Keep, ".mp4") == 2);
+        CHECK(count(Level::More, n, Action::Small, ".png") == 4);
+    }
+    const auto after = [&](Level l) { return w.plan(l).bytesAfter(); };
+    CHECK(after(Level::Least) < after(Level::Balanced));
+    CHECK(after(Level::Balanced) < after(Level::More));
+}
+
+TEST_CASE("what the project names stays", "[cleanup]") {
+    World w;
+    w.agent("art/work/ground.npz", 1).made("renders/checks/plate.png", 1, MadeKind::Still).agent("art/work/a b.npz", 1);
+    w.agent("art/footage/walk/f_0001.jpg", 1).agent("art/footage/run/f_0001.jpg", 1).agent("art/footage/seq/f_0001.jpg", 1);
+    w.made("renders/checks/undone.png", 1, MadeKind::Still);
+    for (const Item& i : w.plan(Level::Least).items) {
+        CHECK(i.action == Action::Go);
+    }
+    w.scene(R"({"x":"art/work/ground.npz","y":"art/work/a b.npz","clip":"art/footage/walk","sheet":"art/footage/seq/f_%04d.jpg"})");
+    w.f.documents.push_back({".avgen/history/one/cave.json", R"(["RENDERS/checks/Plate.PNG"])"}); // the disk ignores case
+    w.f.documents.push_back({"", R"({"texture":"/Users/x/cave/renders/checks/undone.png"})"});    // what Undo can bring back
+    for (const char* p : {"art/work/ground.npz", "art/work/a b.npz", "art/footage/walk/f_0001.jpg", "art/footage/seq/f_0001.jpg", "renders/checks/plate.png", "renders/checks/undone.png"}) {
+        CHECK(w.of(p, Level::Least) == Action::Keep);
+    }
+    CHECK(w.of("art/footage/run/f_0001.jpg", Level::Least) == Action::Go);
+}
+
+TEST_CASE("approved and marked pictures stay, also when only their words name them", "[cleanup]") {
+    World w;
+    w.made("renders/checks/portal_83s_v2.png", 1, MadeKind::Still).made("renders/checks/dome.png", 1, MadeKind::Still);
+    w.made("renders/checks/note.png", 1, MadeKind::Still).made("renders/checks/walk.mp4", 1, MadeKind::Clip, 1000, true, 3.0);
+    w.made("renders/checks/walk2.mp4", 1, MadeKind::Clip, 1000, true, 9.0).made("renders/checks/walk3.mp4", 1, MadeKind::Clip, 1000, true, 9.0);
+    w.f.approvedTexts.push_back("the geode, as in portal_83s_v2");
+    w.f.approvedPictures.push_back("renders/checks/dome.png");
+    w.f.marks.push_back({"renders/checks/note.png", std::nullopt, std::nullopt});
+    w.f.marks.push_back({"renders/checks/walk.mp4", 18, 0.6});
+    for (const Level l : kLevels) {
+        CHECK(w.of("renders/checks/portal_83s_v2.png", l) == Action::Keep);
+        CHECK(w.of("renders/checks/dome.png", l) == Action::Keep);
+        CHECK(w.of("renders/checks/note.png", l) == Action::Keep);
+        const Plan p = w.plan(l);
+        const Item& clip = *p.find("renders/checks/walk.mp4");
+        CHECK(clip.action == Action::Go);
+        CHECK(clip.clipFrames == std::vector<double>{0.6}); // its marked moment is saved first
+    }
+}
+
+TEST_CASE("a model's own source, its newest real version and what they link to stay", "[cleanup]") {
+    World w;
+    w.agent("art/src/blender/rock.blend", 1, 90'000);            // the model's own file, an empty scene
+    w.agent("art/src/blender/rock-2.blend", 1, kBig).agent("art/src/blender/rock-3.blend", 2, kBig);
+    w.agent("art/src/blender/rock-4.blend", 3, 85'000);          // the newest, and empty
+    w.agent("art/work/lib/stone.blend", 1, kBig).agent("art/work/lib/stone_col.png", 1).agent("art/work/lib/other.png", 1);
+    w.f.links["art/src/blender/rock.blend"] = {};
+    w.f.links["art/src/blender/rock-3.blend"] = {"//../../work/lib/stone.blend"};
+    w.f.links["art/work/lib/stone.blend"] = {"//stone_col.png"};
+    CHECK(w.of("art/src/blender/rock.blend") == Action::Keep);
+    CHECK(w.of("art/src/blender/rock-3.blend") == Action::Keep);
+    CHECK(w.of("art/src/blender/rock-2.blend") == Action::Go);
+    CHECK(w.of("art/src/blender/rock-4.blend") == Action::Go);
+    CHECK(w.of("art/work/lib/stone.blend") == Action::Keep);
+    CHECK(w.of("art/work/lib/stone_col.png") == Action::Keep);
+    CHECK(w.of("art/work/lib/other.png") == Action::Go);
+    CHECK(w.plan().unread.empty());
+    CHECK(w.of("art/src/blender/rock-3.blend", Level::Least) == Action::Go); // no model in the project comes from it
+    SECTION("links not given yet are asked for") {
+        w.f.links.erase("art/src/blender/rock-3.blend");
+        CHECK(w.plan().unread == std::vector<std::string>{"art/src/blender/rock-3.blend"});
+    }
+    SECTION("a source that cannot be read protects everything it might use") {
+        w.f.links.erase("art/src/blender/rock-3.blend");
+        w.f.unreadableSources.insert("art/src/blender/rock-3.blend");
+        CHECK(w.of("art/work/lib/other.png") == Action::Keep);
+        CHECK(w.of("art/src/blender/rock-2.blend") == Action::Keep);
+    }
+}
+
+TEST_CASE("the source the asset list names for a model in the scene stays at every level", "[cleanup]") {
+    World w;
+    w.agent("art/src/blender/dome_try-7.blend", 1, kBig).agent("art/src/blender/dome_try-8.blend", 2, kBig);
+    w.f.links["art/src/blender/dome_try-7.blend"] = w.f.links["art/src/blender/dome_try-8.blend"] = {};
+    w.asset("assets/models/dome.glb", 1, "art/src/blender/dome_try-7.blend").scene(R"({"asset":"asset://project/models/dome.glb"})");
+    for (const Level l : kLevels) {
+        CHECK(w.of("assets/models/dome.glb", l) == Action::Keep);
+        CHECK(w.of("art/src/blender/dome_try-7.blend", l) == Action::Keep);
+    }
+}
+
+TEST_CASE("a copy of a model goes only while its twin stays", "[cleanup]") {
+    World w;
+    const auto pair = [&](const std::string& name, int round) {
+        w.agent("art/out/" + name + ".glb", round);
+        w.f.made.back().sha256 = "sha:" + name;
+        w.asset("assets/models/" + name + ".glb", round, "art/src/blender/" + name + ".blend", "sha:" + name);
+    };
+    pair("used", 1);
+    pair("spare", 1);  // nothing names it; its source stays
+    pair("orphan", 1); // nothing names it, and it has no source
+    pair("lately", 4);
+    w.scene(R"(["assets/models/used.glb"])");
+    w.agent("art/src/blender/spare.blend", 1, kBig);
+    w.f.links["art/src/blender/spare.blend"] = {};
+    const Plan p = w.plan();
+    const auto copy = [&](const std::string& n) { return *p.find("art/out/" + n + ".glb"); };
+    const auto twin = [&](const std::string& n) { return *p.find("assets/models/" + n + ".glb"); };
+    CHECK(twin("used").action == Action::Keep);
+    CHECK(copy("used").action == Action::Go);
+    CHECK(copy("used").reason == "a copy of a file in assets");
+    CHECK(copy("used").needs == std::vector<std::string>{"assets/models/used.glb"});
+    CHECK(copy("used").twinSha256 == "sha:used");
+    CHECK(twin("spare").action == Action::Go);
+    CHECK(copy("spare").action == Action::Go);
+    CHECK(copy("spare").reason == twin("spare").reason);
+    CHECK(copy("spare").reason != copy("used").reason);
+    CHECK(twin("spare").needs == std::vector<std::string>{"art/src/blender/spare.blend"});
+    CHECK(twin("orphan").action == Action::Keep); // one of the two stays
+    CHECK(copy("orphan").action == Action::Go);
+    CHECK(twin("lately").action == Action::Keep); // it may not have been placed yet
+    // At the least, the sources of models outside the scene go; the model itself is then what is left of it.
+    const Plan least = w.plan(Level::Least);
+    CHECK(least.find("art/src/blender/spare.blend")->action == Action::Go);
+    CHECK(least.find("assets/models/spare.glb")->action == Action::Keep);
+    // Whatever the level: a copy that goes for its twin's sake has a twin that stays, and what a file needs stays.
+    for (const Level l : kLevels) {
+        const Plan each = w.plan(l);
+        for (const Item& i : each.items) {
+            for (const std::string& n : i.needs) {
+                INFO(i.path << " needs " << n);
+                CHECK(each.find(n)->action == Action::Keep);
+            }
+        }
+    }
+}
+
+TEST_CASE("a model somebody else brought in stays", "[cleanup]") {
+    World w;
+    w.asset("assets/models/theirs.glb", 1, "art/src/blender/theirs.blend", {}, false);
+    w.agent("art/src/blender/theirs.blend", 1, kBig);
+    w.f.links["art/src/blender/theirs.blend"] = {};
+    for (const Level l : kLevels) {
+        CHECK(w.of("assets/models/theirs.glb", l) == Action::Keep);
+    }
+}
+
+TEST_CASE("the previous round's working data stays, except at the least", "[cleanup]") {
+    World w;
+    for (const char* e : {".npz", ".npy", ".pkl", ".glb"}) {
+        w.agent("art/work/cave/now" + std::string(e), 4).agent("art/work/cave/then" + std::string(e), 3);
+        CHECK(w.of("art/work/cave/now" + std::string(e)) == Action::Keep);
+        CHECK(w.of("art/work/cave/now" + std::string(e), Level::More) == Action::Keep);
+        CHECK(w.of("art/work/cave/now" + std::string(e), Level::Least) == Action::Go);
+        CHECK(w.of("art/work/cave/then" + std::string(e)) == Action::Go);
+    }
+    w.agent("art/work/cave/look.png", 4);
+    CHECK(w.of("art/work/cave/look.png") == Action::Go); // a picture is not working data
+    w.agent("art/work/cave/build.py", 1);
+    CHECK(w.of("art/work/cave/build.py", Level::Least) == Action::Keep);
+}
+
+TEST_CASE("a script of the last two rounds keeps the files, folders and patterns it names", "[cleanup]") {
+    World w;
+    w.agent("art/work/walls/a.npz", 1).agent("art/work/roof/part_7.npz", 1).agent("art/work/roof/other.npz", 1);
+    w.agent("art/work/floor/heights.npy", 1).agent("art/work/old/z.npz", 1);
+    w.agent("art/work/new/build.py", 4).agent("art/work/old/build.py", 2);
+    w.f.scripts.push_back({"art/work/new/build.py", "D='art/work/walls'\nnp.load(f\"art/work/roof/part_{i}.npz\")\nopen('../floor/heights.npy')\n"});
+    w.f.scripts.push_back({"art/work/old/build.py", "np.load('art/work/old/z.npz')"});
+    for (const Level l : kLevels) {
+        CHECK(w.of("art/work/walls/a.npz", l) == Action::Keep);
+        CHECK(w.of("art/work/roof/part_7.npz", l) == Action::Keep);
+        CHECK(w.of("art/work/floor/heights.npy", l) == Action::Keep);
+        CHECK(w.of("art/work/roof/other.npz", l) == Action::Go);
+        CHECK(w.of("art/work/old/z.npz", l) == Action::Go); // an old round's script
+    }
+}
+
+TEST_CASE("materials nothing uses go only at the least", "[cleanup]") {
+    World w;
+    w.agent("art/materials/moss/moss_col.png", 1);
+    CHECK(w.of("art/materials/moss/moss_col.png", Level::More) == Action::Keep);
+    CHECK(w.of("art/materials/moss/moss_col.png", Level::Balanced) == Action::Keep);
+    CHECK(w.of("art/materials/moss/moss_col.png", Level::Least) == Action::Go);
+}
+
+TEST_CASE("a reviewer's old cut-outs go only from their own folder and by the tool's own names", "[cleanup]") {
+    World w;
+    w.made("renders/checks/cave_35.png", 1, MadeKind::Still);
+    const std::string crops = "renders/visual-review/crops/";
+    w.file(crops + "cave_35-2.png", 1).file(crops + "cave_35.png", 1).file(crops + "holiday-2.png", 1).file(crops + "cave_35-x.png", 1);
+    w.file("renders/visual-review/cave_35-2.png", 1).file(crops + "more/cave_35-2.png", 1).file(crops + "cave_35-9.png", 5).file(crops + "cave_35-4.png", 1);
+    w.f.marks.push_back({crops + "cave_35-4.png", std::nullopt, std::nullopt});
+    w.made("renders/visual-review/crops/new-1.png", 2, MadeKind::Crop); // recorded
+    CHECK(w.of(crops + "cave_35-2.png") == Action::Go);
+    CHECK(w.of(crops + "new-1.png") == Action::Go);
+    for (const std::string& p : {crops + "cave_35.png", crops + "holiday-2.png", crops + "cave_35-x.png", std::string("renders/visual-review/cave_35-2.png"),
+                                 crops + "more/cave_35-2.png", crops + "cave_35-9.png", crops + "cave_35-4.png"}) {
+        CHECK(w.of(p, Level::Least) == Action::Keep);
+    }
+}
+
+TEST_CASE("a render's record stays as long as anything it made", "[cleanup]") {
+    World w;
+    w.made("renders/checks/a.png", 1, MadeKind::Still).made("renders/checks/b.png", 1, MadeKind::Still);
+    w.f.approvedPictures.push_back("renders/checks/b.png");
+    CHECK(w.of("renders/checks/a.png.avgen-render.json", Level::Least) == Action::Go);
+    CHECK(w.of("renders/checks/b.png.avgen-render.json", Level::Least) == Action::Keep);
+}
+
+TEST_CASE("a file touched since the round began stays", "[cleanup]") {
+    World w;
+    w.made("renders/checks/a.png", 1, MadeKind::Still);
+    w.f.files.front().modified = (5 * kRound) + 1;
+    CHECK(w.of("renders/checks/a.png", Level::Least) == Action::Keep);
+}
+
+TEST_CASE("small copies are thrown out with their round, marked ones never", "[cleanup]") {
+    World w;
+    w.made("renders/review/it4-1.png", 4, MadeKind::Still);
+    const std::string kept = std::string(kSmallCopies) + "/";
+    w.file(kept + smallCopyName("renders/review/it4-1.png"), 4).file(kept + smallCopyName("renders/review/it1-1.png"), 1);
+    w.file(kept + markedCopyName("renders/checks/walk.mp4", 0.6), 1);
+    CHECK(w.of(kept + smallCopyName("renders/review/it4-1.png")) == Action::Keep);
+    CHECK(w.of(kept + smallCopyName("renders/review/it1-1.png")) == Action::Go);
+    CHECK(w.of(kept + markedCopyName("renders/checks/walk.mp4", 0.6), Level::Least) == Action::Keep);
+}
+
+TEST_CASE("file names are found in documents, scripts and addresses", "[cleanup]") {
+    const auto has = [](std::string_view text, const std::string& name) {
+        const auto n = fileNamesIn(text);
+        return std::find(n.begin(), n.end(), name) != n.end();
+    };
+    CHECK(has(R"({"a":"assets/models/x.glb"})", "assets/models/x.glb"));
+    CHECK(has(R"({"a":"assets/models/two words.glb"})", "assets/models/two words.glb"));
+    CHECK(has("see renders/a.png.", "renders/a.png"));
+    CHECK(has("uri=tex%20one.png", "tex one.png"));
+    CHECK(has("f'out/{name}_{i:03d}.npz'", "out/*_*.npz"));
+    CHECK(has("don't open 'art/work/x.npz'", "art/work/x.npz")); // an apostrophe opens nothing
+    CHECK(globMatch("part_*.npz", "part_12.npz"));
+    CHECK_FALSE(globMatch("part_*.npz", "parts.npz"));
+}

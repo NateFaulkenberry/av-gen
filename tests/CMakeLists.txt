@@ -218,6 +218,10 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/shell/account_menu_logic.cpp" # ADR-2298
     # ADR-2277..2279 (A2): the Create workspace's journal and its ImGui-free model.
     "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
+    # ADR-3385: the automatic project clean-up.
+    "${CMAKE_SOURCE_DIR}/src/app/project_cleanup.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/project_cleanup_scan.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/project_cleanup_run.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/demo_run.cpp" # ADR-2520: the acceptance demos' step bookkeeping
     "${CMAKE_SOURCE_DIR}/src/ui/e2e/e2e_logic.cpp" # ADR-2690: the Studio E2E suite's matching, layout checks, report
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp"
@@ -461,6 +465,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/hybrid_cli.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/settings.cpp" # ADR-3359: the clock device is kept there
+        "${CMAKE_SOURCE_DIR}/src/app/project_cleanup.cpp" # settings.cpp names its levels
         "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/projection.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/live_mode.cpp"

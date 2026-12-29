@@ -1,0 +1,335 @@
+// ADR-3385: the clean-up's reading and removing halves, on made-up projects in temporary folders.
+#include "app/project_cleanup_run.hpp"
+#include "app/project_cleanup_scan.hpp"
+
+#include "core/hash.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <set>
+
+using namespace avgen;
+using namespace avgen::app::cleanup;
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+namespace {
+
+// Round 1 began on 1 Jan, round 2 on 2 Jan, round 3 on 3 Jan 2026. Files are dated on their round's day.
+struct Project {
+    fs::path base, dir;
+    Project() {
+        std::string name = (fs::temp_directory_path() / "avgen-cleanup-XXXXXX").string();
+        base = fs::weakly_canonical(::mkdtemp(name.data()));
+        dir = base / "cave";
+        fs::create_directories(dir / ".avgen/studio");
+        for (int n = 1; n <= 3; ++n) {
+            journal({{"v", 1}, {"type", "iteration"}, {"id", "s/task-" + std::to_string(n)}, {"n", n}, {"request", "go"}, {"at", day(n)}});
+        }
+        write("cave.json", R"({"format":"avgen-project","scene":"cave.scene.json"})", 3);
+        write("cave.scene.json", R"({"nodes":[]})", 3);
+    }
+    ~Project() {
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+    Project(const Project&) = delete;
+    Project& operator=(const Project&) = delete;
+
+    static std::string day(int n) { return "2026-01-0" + std::to_string(n) + "T08:00:00Z"; }
+    void journal(const json& record) const { std::ofstream(dir / ".avgen/studio/journal.jsonl", std::ios::app) << record.dump() << "\n"; }
+    void date(const fs::path& file, int round) const {
+        const auto t = std::chrono::sys_days(std::chrono::year(2026) / 1 / round) + std::chrono::hours(9);
+        fs::last_write_time(file, std::chrono::file_clock::from_sys(t));
+    }
+    void write(const std::string& path, const std::string& text, int round) const {
+        fs::create_directories((dir / path).parent_path());
+        std::ofstream(dir / path, std::ios::binary) << text;
+        date(dir / path, round);
+    }
+    // A picture an agent rendered, with its record.
+    void still(const std::string& path, int round) const {
+        write(path, "picture " + path, round);
+        record(path + ".avgen-render.json", "capture", {path}, round);
+    }
+    void record(const std::string& at, const std::string& kind, const std::vector<std::string>& files, int round, const std::string& role = "art") const {
+        json outputs = json::array();
+        for (const std::string& f : files) {
+            const std::string text = read(f);
+            outputs.push_back({{"path", fs::path(f).lexically_relative(fs::path(at).parent_path()).generic_string()}, {"bytes", text.size()}, {"sha256", sha256Hex(text)}});
+        }
+        write(at, json{{"format", "avgen-render"}, {"version", 1}, {"id", "s/job-" + at}, {"kind", kind}, {"outputs", outputs}, {"created", day(round)}, {"finished", day(round)},
+                       {"request", {{"start", 0.0}, {"end", 2.0}}},
+                       {"provenance", {{"actor", {{"role", role}}}, {"session", {{"client", {{"kind", role == "person" ? "studio" : "studio-agent"}}}}}}}}.dump(), round);
+    }
+    [[nodiscard]] std::string read(const std::string& path) const {
+        std::ifstream in(dir / path, std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), {}};
+    }
+    [[nodiscard]] bool has(const std::string& path) const { return fs::exists(fs::symlink_status(dir / path)); }
+    [[nodiscard]] Plan plan(Level level = Level::Balanced) const {
+        auto facts = scanProject(dir, {});
+        REQUIRE(facts);
+        LinkCache cache;
+        auto p = planProject(dir, *facts, level, cache);
+        REQUIRE(p);
+        return *p;
+    }
+    [[nodiscard]] static RunHooks hooks() {
+        RunHooks h;
+        h.smallCopy = [](const fs::path&, const fs::path& to) -> Result<void> {
+            std::ofstream(to) << "small";
+            return {};
+        };
+        h.clipFrame = [](const fs::path&, double, const fs::path& to) -> Result<void> {
+            std::ofstream(to) << "frame";
+            return {};
+        };
+        return h;
+    }
+    RunReport run(const Plan& p, const RunHooks& h = hooks()) const {
+        auto r = runCleanup(dir, p, h);
+        REQUIRE(r);
+        return *r;
+    }
+    // Everything in the folder with its content, for "nothing was touched".
+    [[nodiscard]] std::map<std::string, std::string> contents() const {
+        std::map<std::string, std::string> out;
+        for (const auto& e : fs::recursive_directory_iterator(base)) {
+            if (e.is_regular_file()) {
+                std::ifstream in(e.path(), std::ios::binary);
+                out[e.path().string()] = {std::istreambuf_iterator<char>(in), {}};
+            }
+        }
+        return out;
+    }
+};
+
+} // namespace
+
+TEST_CASE("the clean-up empties a project of its old pictures and leaves the rest", "[cleanup]") {
+    const Project p;
+    for (int n = 1; n <= 3; ++n) {
+        const std::string r = std::to_string(n);
+        for (int i = 0; i < 7; ++i) {
+            p.still("renders/checks/r" + r + "_" + std::to_string(i) + ".png", n);
+        }
+        std::vector<std::string> frames;
+        for (int i = 0; i < 4; ++i) {
+            frames.push_back("renders/checks/walk" + r + "/frame_00000" + std::to_string(i) + ".png");
+            p.write(frames.back(), "frame " + frames.back(), n);
+        }
+        p.record("renders/checks/walk" + r + "/avgen-render.json", "sequence", frames, n);
+    }
+    p.write("renders/holiday.png", "mine", 1);
+    p.write("audio/song.wav", "song", 1);
+    p.write("renders/export.png", "person", 1);
+    p.record("renders/export.png.avgen-render.json", "capture", {"renders/export.png"}, 1, "person");
+    const RunReport r = p.run(p.plan());
+    CHECK(r.skipped.empty());
+    CHECK(p.has("renders/checks/r3_0.png"));
+    CHECK(p.has("renders/checks/walk3/frame_000002.png"));
+    CHECK_FALSE(p.has("renders/checks/walk1")); // the emptied folder too
+    CHECK_FALSE(p.has("renders/checks/walk2"));
+    CHECK_FALSE(p.has("renders/checks/r1_0.png"));
+    CHECK_FALSE(p.has("renders/checks/r1_0.png.avgen-render.json"));
+    CHECK(p.read("renders/holiday.png") == "mine");
+    CHECK(p.read("renders/export.png") == "person");
+    CHECK(p.read("audio/song.wav") == "song");
+    CHECK(r.smallCopies == 8);
+    CHECK(p.read(std::string(kSmallCopies) + "/" + smallCopyName("renders/checks/r2_6.png")) == "small");
+    // A second time there is nothing left to do.
+    const RunReport again = p.run(p.plan());
+    CHECK(again.removed.empty());
+    CHECK(again.skipped.empty());
+}
+
+TEST_CASE("the clean-up never follows a link or touches what it leads to", "[cleanup]") {
+    const Project p;
+    fs::create_directories(p.base / "outside");
+    std::ofstream(p.base / "outside/theirs.png") << "picture renders/checks/link.png";
+    p.still("renders/checks/link.png", 1);
+    fs::remove(p.dir / "renders/checks/link.png");
+    fs::create_symlink(p.base / "outside/theirs.png", p.dir / "renders/checks/link.png");
+    fs::create_directory_symlink(p.base / "outside", p.dir / "renders/checks/folder");
+    fs::create_hard_link(p.base / "outside/theirs.png", p.dir / "renders/checks/second.png");
+    const auto before = p.contents();
+    const Plan plan = p.plan(Level::Least);
+    CHECK(plan.find("renders/checks/link.png")->action == Action::Keep);
+    CHECK(plan.find("renders/checks/folder/theirs.png") == nullptr); // never looked into
+    CHECK(p.run(plan).removed.empty());
+    CHECK(p.contents() == before);
+
+    SECTION("nor when a plan says so") {
+        Plan forged;
+        const auto item = [&](const std::string& path) {
+            Item i;
+            i.path = path;
+            i.action = Action::Go;
+            const fs::path at = p.dir / path;
+            i.bytes = fs::file_size(at);
+            struct stat st {};
+            REQUIRE(::stat(at.c_str(), &st) == 0);
+            i.modified = st.st_mtimespec.tv_sec;
+            i.sha256 = sha256Hex(p.read(path));
+            forged.items.push_back(i);
+        };
+        for (const char* path : {"renders/checks/link.png", "renders/checks/folder/theirs.png", "renders/checks/second.png", "renders/../../outside/theirs.png",
+                                 "../outside/theirs.png", "cave.json", ".avgen/studio/journal.jsonl"}) {
+            item(path);
+        }
+        const RunReport r = p.run(forged);
+        CHECK(r.removed.empty());
+        CHECK(r.skipped.size() == forged.items.size());
+        CHECK(p.contents() == before);
+    }
+    SECTION("nor when a folder becomes a link after the plan") {
+        p.still("renders/checks/sub/a.png", 1);
+        const Plan ahead = p.plan(Level::Least);
+        fs::create_directories(p.base / "outside/sub");
+        fs::rename(p.dir / "renders/checks/sub/a.png", p.base / "outside/sub/a.png");
+        fs::remove_all(p.dir / "renders/checks/sub");
+        fs::create_directory_symlink(p.base / "outside/sub", p.dir / "renders/checks/sub");
+        CHECK(ahead.find("renders/checks/sub/a.png")->action != Action::Keep);
+        CHECK(p.run(ahead).removed.empty());
+        CHECK(fs::exists(p.base / "outside/sub/a.png"));
+    }
+}
+
+TEST_CASE("a file that changed after the plan stays", "[cleanup]") {
+    const Project p;
+    for (int i = 0; i < 9; ++i) {
+        p.still("renders/checks/a" + std::to_string(i) + ".png", 1);
+    }
+    const Plan plan = p.plan(Level::Least);
+    REQUIRE(plan.find("renders/checks/a0.png")->action == Action::Go);
+    p.write("renders/checks/a0.png", "Picture renders/checks/a0.png", 1); // the same size and time, other content
+    p.write("renders/checks/a1.png", "longer than it was, by far, at the same time", 1);
+    p.date(p.dir / "renders/checks/a2.png", 2);
+    RunHooks h = Project::hooks();
+    h.beforeRemoveForTest = [&](const std::string& path) { // replaced between the last look and the removal
+        if (path == "renders/checks/a3.png") {
+            fs::remove(p.dir / path);
+            p.write(path, "picture " + path, 1);
+        }
+    };
+    const RunReport r = p.run(plan, h);
+    for (const char* f : {"a0.png", "a1.png", "a2.png", "a3.png"}) {
+        CHECK(p.has(std::string("renders/checks/") + f));
+        CHECK(p.has(std::string("renders/checks/") + f + ".avgen-render.json")); // still says who made it
+    }
+    CHECK_FALSE(p.has("renders/checks/a8.png"));
+    CHECK(r.skipped.size() == 8);
+}
+
+TEST_CASE("a clean-up that is cut off halfway is finished by the next one", "[cleanup]") {
+    const Project whole;
+    const Project cut;
+    for (const Project* p : {&whole, &cut}) {
+        std::vector<std::string> frames;
+        for (int i = 0; i < 9; ++i) {
+            p->still("renders/checks/a" + std::to_string(i) + ".png", 1);
+            frames.push_back("renders/checks/walk/frame_00000" + std::to_string(i) + ".png");
+            p->write(frames.back(), "f" + std::to_string(i), 1);
+        }
+        p->record("renders/checks/walk/avgen-render.json", "sequence", frames, 1);
+    }
+    CHECK_FALSE(whole.run(whole.plan()).stopped);
+    int rounds = 0;
+    for (bool more = true; more && rounds < 100; ++rounds) { // stopped after every third file
+        int left = 3;
+        RunHooks h = Project::hooks();
+        h.beforeRemoveForTest = [&](const std::string&) { --left; };
+        h.stop = [&] { return left < 0; };
+        const RunReport r = cut.run(cut.plan(), h);
+        CHECK(r.skipped.empty());
+        more = r.stopped;
+    }
+    CHECK(rounds > 4);
+    const auto names = [](const Project& p) {
+        std::set<std::string> out;
+        for (const auto& [path, text] : p.contents()) {
+            out.insert(fs::path(path).lexically_relative(p.dir).generic_string());
+        }
+        return out;
+    };
+    CHECK(names(whole) == names(cut));
+}
+
+TEST_CASE("a picture stays when its small copy cannot be made", "[cleanup]") {
+    const Project p;
+    p.still("renders/checks/a.png", 2);
+    p.write("renders/checks/walk.mp4", "film", 1);
+    p.record("renders/checks/walk.mp4.avgen-render.json", "sequence", {"renders/checks/walk.mp4"}, 1);
+    p.write("renders/checks/longer.mp4", "long film", 1);
+    p.write("renders/checks/longer2.mp4", "longer film", 1);
+    p.journal({{"v", 1}, {"type", "note"}, {"id", "s/n1"}, {"author", "person"}, {"kind", "pin"}, {"text", "here"}, {"status", "sent"}, {"at", Project::day(1)}, {"iteration", "s/task-1"},
+               {"anchor", {{"source", "result"}, {"x", 0.1}, {"y", 0.1}, {"output", {{"job", "j"}, {"file", (p.dir / "renders/checks/walk.mp4").string()}, {"frame", 18}, {"clipTime", 0.6}, {"sha256", ""}, {"current", true}}}}}});
+    const Plan plan = p.plan(Level::Least);
+    REQUIRE(plan.find("renders/checks/a.png")->action == Action::Small);
+    REQUIRE(plan.find("renders/checks/walk.mp4")->clipFrames.size() == 1);
+    RunHooks h;
+    h.smallCopy = [](const fs::path&, const fs::path&) -> Result<void> { return fail("no"); };
+    h.clipFrame = [](const fs::path&, double, const fs::path& to) -> Result<void> { std::ofstream{to}; return {}; }; // empty
+    CHECK(p.run(plan, h).removed.empty());
+    CHECK(p.has("renders/checks/a.png"));
+    CHECK(p.has("renders/checks/walk.mp4"));
+    CHECK(p.run(plan).smallCopies == 2);
+    CHECK_FALSE(p.has("renders/checks/walk.mp4"));
+    CHECK(p.has(std::string(kSmallCopies) + "/" + markedCopyName("renders/checks/walk.mp4", 0.6)));
+}
+
+TEST_CASE("nothing is removed from a project with a damaged record", "[cleanup]") {
+    const Project p;
+    p.still("renders/checks/a.png", 1);
+    const auto refused = [&] {
+        const Plan plan = p.plan(Level::Least);
+        CHECK_FALSE(plan.refused.empty());
+        CHECK_FALSE(runCleanup(p.dir, plan, Project::hooks()));
+        CHECK(p.has("renders/checks/a.png"));
+    };
+    REQUIRE(p.plan(Level::Least).refused.empty());
+    SECTION("a render's") { p.write("renders/checks/b.png.avgen-render.json", "{\"outputs\":", 1); refused(); }
+    SECTION("the journal's") { std::ofstream(p.dir / ".avgen/studio/journal.jsonl", std::ios::app) << "{\"type\":\"no"; refused(); }
+    SECTION("the project's") { p.write("cave.json", "{", 3); refused(); }
+    SECTION("a history copy's") { p.write(".avgen/history/one/cave.json", "{", 1); refused(); }
+    SECTION("the asset list's") { p.write("assets/manifest.json", "[]", 1); refused(); }
+}
+
+TEST_CASE("a copy whose twin went after the plan stays", "[cleanup]") {
+    const Project p;
+    const std::string glb = "model";
+    p.write("assets/models/rock.glb", glb, 1);
+    p.write("art/out/rock.glb", glb, 1);
+    p.write("assets/manifest.json", json{{"format", "avgen-project-assets"}, {"version", 2}, {"assets", {{{"id", "asset://project/models/rock.glb"}, {"type", "models"}, {"path", "assets/models/rock.glb"},
+                                                                                                             {"size", glb.size()}, {"sha256", sha256Hex(glb)}, {"importedBy", {{"role", "art"}}}}}}}.dump(), 1);
+    p.write("cave.scene.json", R"({"asset":"assets/models/rock.glb"})", 3);
+    p.journal({{"v", 1}, {"type", "delegation"}, {"id", "s/task-1/toolu_1"}, {"iteration", "s/task-1"}, {"agent", "art"}, {"description", "d"}, {"state", "completed"}, {"at", Project::day(1)},
+               {"produced", {{{"path", "art/out/rock.glb"}, {"bytes", glb.size()}, {"sha256", sha256Hex(glb)}}}}});
+    const Plan plan = p.plan();
+    REQUIRE(plan.find("art/out/rock.glb")->action == Action::Go);
+    SECTION("it is there") {
+        p.run(plan);
+        CHECK_FALSE(p.has("art/out/rock.glb"));
+        CHECK(p.has("assets/models/rock.glb"));
+    }
+    SECTION("it is gone") {
+        fs::remove(p.dir / "assets/models/rock.glb");
+        p.run(plan);
+        CHECK(p.has("art/out/rock.glb"));
+    }
+    SECTION("it is another file now") {
+        p.write("assets/models/rock.glb", "other", 1);
+        p.run(plan);
+        CHECK(p.has("art/out/rock.glb"));
+    }
+}
