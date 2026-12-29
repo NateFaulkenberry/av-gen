@@ -1,0 +1,45 @@
+# ADR-3385: Projects are cleaned up by themselves
+
+Status: accepted (the owner approved the design on 28 Dec; "How much to keep" was added at the owner's request).
+
+## Context
+
+A project fills up with what agents make on the way. One real project held 50 GB after four rounds: 9,600 frames of motion
+checks (26 GB), working data (5 GB), older pictures and clips (4 GB), versions of Blender sources, and prepared textures.
+The scene itself needs a small part of that. Nobody wants to sort it by hand.
+
+## Decision
+
+- **It runs by itself**, after a round, once the project is saved and nothing has gone on for ten seconds: no request,
+  render, show, recording, playback, edit or input, and no other copy of AV Gen running. Anything that starts stops it
+  between two files, and it plans again from the beginning later. It runs on a thread of its own (`ProjectCleaner`).
+- **Files are deleted, not moved to a holding folder.** So the rules lean one way: a file goes only when a record says
+  Studio or one of its agents made it, it still has the recorded size and SHA-256, and nothing uses it. No sure origin: it
+  stays. A person's files are never touched.
+- **What uses a file** is asked of the project's documents, its history copies, the open project with unsaved changes,
+  every state Undo and Redo can return to, approvals, notes, scripts, and the links inside Blender files that stay. When a
+  record or a document cannot be read, nothing is removed and Settings says the clean-up is paused for that project.
+- **Deciding and deleting are apart.** `planCleanup` is a pure function: facts in, one verdict and reason a file out.
+  `runCleanup` takes only that plan, works only in `art/`, `renders/`, `assets/` and `.avgen/studio/kept/`, follows no link,
+  and looks at each file again just before it goes. A copy goes only while its twin is there. A small copy is written before its
+  original goes. An imported model's entry leaves the asset list with it, also after a crash between the two.
+- **Two settings**, for the person only: on or off (on), and how much to keep. All three levels keep the current round and
+  everything in use, approved or marked.
+  - Least: one clip and a few small pictures of the round before.
+  - Balanced: also a few small pictures of every older round and two of their clips, the round before's data and
+    what its scripts name (not pictures), and unused materials.
+  - More: the last three rounds' pictures and clips as made.
+- **Small copies** are JPEGs of at most 1280 pixels in `.avgen/studio/kept`. The results panel and `output.list`
+  (`smallCopies`) show them in place of the original. A marked clip leaves a picture of each marked moment.
+- **Prepared textures** (ADR-3124) move from `<project>/.avgen/gpu-textures` to one folder in the person's caches, shared by
+  content, at most 10 GB, the least recently used going first. The old folder goes when no other copy of AV Gen runs, since an
+  older one may read it.
+- **Fewer frames in the first place:** an agent's PNG or EXR sequence of more than 120 frames is refused with the way to do
+  it as a clip. At Studio's default bit rate, on three real shots, a clip kept 87 to 93% of the fine detail and of the shimmer
+  between frames, so flicker smaller than a pixel is judged on a few PNG frames. A person's renders are not limited, and
+  frames the person asked for (`deliverFrames`) are rendered and left alone by the clean-up.
+
+## Consequences
+
+A deleted file cannot be brought back. One damaged line in a project's history stops its clean-up until the line is
+repaired. `tools/avgen_cleanup_plan <project> <least|balanced|more>` prints a plan and removes nothing.
