@@ -163,7 +163,7 @@ TEST_CASE("Claude accounts: the preferences never hold anything token-like", "[a
     // the reader of takes is installed (a path) and that a person agreed to its licences in Settings (a yes or no).
     CHECK(keys == std::vector<std::string>{"accounts", "activeAccount", "agents", "effort", "executable", "model",
                                            "readableFolders"});
-    CHECK(doc.at("claude").at("readableFolders") == nlohmann::json::array({"~/Desktop", "~/Documents/AV Gen"}));
+    CHECK(doc.at("claude").at("readableFolders") == nlohmann::json::array({"~/Documents/AV Gen"}));
     {
         std::vector<std::string> agentKeys;
         for (const auto& [k, v] : doc.at("claude").at("agents").items()) agentKeys.push_back(k);

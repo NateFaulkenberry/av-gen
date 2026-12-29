@@ -31,8 +31,7 @@ path relates to it.
 ## What is safe to say today
 
 - A generated world is composed from a **recipe**; `--generate <file>` runs one at startup and the
-  World Builder panel does the same thing interactively. `examples/recipes/` holds several,
-  including the four **Glowmere Density** rungs used as performance references.
+  World Builder panel does the same thing interactively.
 - The composer budgets three depth bands with different view distances, minimum screen radii and
   instance caps. A practical consequence: **a hero standing more than about 90 m from the camera is
   already outside the foreground band**, and the composer clamps its own viewpoint accordingly.

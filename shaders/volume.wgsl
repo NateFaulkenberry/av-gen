@@ -101,6 +101,11 @@ fn mediumVortexUniforms(s: u32) -> VortexUniformsWgsl {
                               mediaLane(s, 7u), mediaLane(s, 8u));
 }
 
+// ADR-3383: the march's features, compiled out of a frame that uses neither (rendering/volume_features.hpp). Behind a
+// uniform branch they cost half the march while switched off: the loop holds registers for them at every step.
+override VOL_SELF_SHADOW: bool = true; // ADR-570/3176 a medium shades the light that crosses it
+override VOL_KINDS: bool = true;       // a placed medium that is not a fog; without it every slot is one
+
 @group(1) @binding(1) var<uniform> vol: VolumeUniforms;
 @group(1) @binding(2) var<uniform> fieldBlock: FieldBlock;
 @group(1) @binding(3) var sceneDepth: texture_depth_2d;
@@ -236,6 +241,9 @@ fn vortexFilterWidth() -> f32 {
 const kMediumKindFog: u32 = 4u; // AtmosphereKind::VolumetricFog
 
 fn mediumKind(s: u32) -> u32 {
+    if (!VOL_KINDS) {
+        return kMediumKindFog;
+    }
     return u32(mediaLane(s, 15u).x + 0.5);
 }
 
@@ -850,6 +858,9 @@ fn lightTowards(index: i32, p: vec3<f32>) -> vec3<f32> {
 // defaults to 0, which returns 1.0 from the first branch and leaves every existing frame
 // bit-identical.
 fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
+    if (!VOL_SELF_SHADOW) {
+        return 1.0;
+    }
     let steps = i32(vol.selfShadow.x);
     let strength = vol.selfShadow.y;
     // ADR-3176: a placed volume shades itself on its own terms -- its own strength (lane 4 z), a step count the

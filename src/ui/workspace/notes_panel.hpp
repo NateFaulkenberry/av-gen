@@ -120,6 +120,8 @@ public:
     void drawViewerField(const ResultViewer& viewer);
     // The inline field is open (a new mark's, or an edit's).
     [[nodiscard]] bool composing() const { return field_.has_value(); }
+    // The ImGui frame in which Enter last added or saved a note (-1: never): Create's message box takes the keyboard then.
+    [[nodiscard]] int enteredAt() const { return enteredAt_; }
     // A note is being made on screen: its words are typed, a new mark's or an edit's, or its stroke is drawn.
     [[nodiscard]] bool typing() const;
     // A note is being written, or a box or a stroke drawn, on result `job`'s picture.
@@ -263,6 +265,7 @@ private:
     std::map<std::string, PaneRect> paneRects_; // by the result's job
     std::string selected_;
     std::string editing_;
+    int enteredAt_ = -1;
     int typingAt_ = -2; // the ImGui frame a note's field was last drawn in
     std::array<char, 1024> editText_{};
     bool editFocus_ = false;

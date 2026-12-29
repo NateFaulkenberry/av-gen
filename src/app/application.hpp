@@ -35,6 +35,7 @@
 #include "app/render_source.hpp"
 #include "app/output_manager.hpp"
 #include "ui/studio/perform_target.hpp"
+#include "app/examples.hpp"
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
@@ -44,6 +45,7 @@
 #include "app/render_state.hpp"
 #include "app/settings.hpp"
 #include "labs/case.hpp"
+#include "labs/lab.hpp"
 #include "ai/control_plane.hpp"
 #include "rendering/composition_renderer.hpp"
 #include "app/ui_script.hpp"
@@ -241,8 +243,9 @@ struct AppOptions {
     // editor, and nothing on a headless run; set, it applies to either -- which is how a bench
     // measures what the editor shows.
     std::optional<bool> liveAntialias;
-    // --supersample: an offline render's multiple of the output size (ADR-212). 1 = off.
-    float supersample = 1.0f;
+    // --supersample: an offline render's multiple of the output size (ADR-212). 1 = off, whatever the project asks for;
+    // unset = the project's own.
+    std::optional<float> supersample;
     // --particle-warmup: ADR-360's bounded particle warm-up, in frames. 0 = off, which is the
     // behaviour every render has had: a range that starts at t > 0 opens with empty particle pools
     // and the field blooms in over one lifetime. Set it to at least the longest particle lifetime
@@ -1013,6 +1016,11 @@ private:
     // ADR-2272, ADR-2275: the project experience (Home, the project sheets, banners, Overview) on the operator session.
     // Torn down before the operator's client it calls through.
     std::unique_ptr<ui::studio::ProjectController> projectUi_;
+    // The bundled examples index (empty without an examples folder). Not offered in the interface: it tells the project
+    // flows which files are examples, so a save over one asks first, and serves `--open-sequence example:`.
+    std::vector<ExampleInfo> bundledExamples_;
+    // Opens a lab's fixture with its overlay profile (`--open-sequence lab:`).
+    std::function<void(const labs::LabDescriptor&)> openLab_;
     ui::studio::SurfaceState projectSurfaces_;
     std::unique_ptr<ui::ControlPanel> panel_;
 

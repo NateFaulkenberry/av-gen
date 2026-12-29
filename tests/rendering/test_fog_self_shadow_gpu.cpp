@@ -27,6 +27,7 @@
 //      this code. Make the shader read the strength before the step-count branch and case 3 fails.
 
 #include "gpu/context.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_renderer.hpp"
@@ -37,9 +38,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <string>
+#include <thread>
 
 using namespace avgen;
 
@@ -272,4 +276,105 @@ TEST_CASE("the record says how many media were marched", "[gpu][fog][instrumenta
     dropped.atmospherics.mediaDropped = 3;
     shot(renderer, dropped);
     CHECK(renderer.volumes().stats().mediaDropped == 3u);
+}
+
+TEST_CASE("a frame with fogs alone is drawn without what it does not use, and is the same picture",
+          "[gpu][fog][shadow][adr3383]") {
+    // ADR-3383. The live tiers draw such a frame with a pipeline that has the self-shadow march and the other kinds
+    // compiled out. It must be chosen for those frames only, and it must not be another picture.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    scene::Scene s = bankScene(0, 1.0f);
+    world::EffectInstance e = world::makeEffect(world::EffectKind::VolumetricFog, "bank"); // the cell's whole path
+    e.vortex.field.radius = 160.0f;
+    e.vortex.field.thickness = 120.0f;
+    e.vortex.field.cloudNoise = 0.6f;
+    e.vortex.density = 3.0f;
+    e.vortex.emission = 0.5f;
+    e.vortex.scattering = 1.0f;
+    e.values.setFloat("fog/turbulence", 0.4f);
+    world::packMediumSlot(e, 1.0f, s.atmospherics.media[1]);
+    s.atmospherics.mediumCount = 2;
+
+    rendering::QualitySettings q = rendering::QualitySettings::forTier(rendering::QualityTier::High);
+    REQUIRE(q.volumeSpecialised);
+    renderer.setQualitySettings(q);
+    const gpu::ImageF plain = shot(renderer, s);
+    CHECK(renderer.volumes().stats().plainMarch);
+    q.volumeSpecialised = false;
+    renderer.setQualitySettings(q);
+    const gpu::ImageF general = shot(renderer, s);
+    CHECK_FALSE(renderer.volumes().stats().plainMarch);
+    float brightest = 0.0f;
+    float worst = 0.0f;
+    for (std::uint32_t y = 0; y < kSize; ++y) {
+        for (std::uint32_t x = 0; x < kSize; ++x) {
+            brightest = std::max(brightest, luminanceAt(general, x, y));
+            worst = std::max(worst, std::abs(luminanceAt(plain, x, y) - luminanceAt(general, x, y)));
+        }
+    }
+    INFO("brightest " << brightest << ", worst difference " << worst);
+    CHECK(brightest > 0.05f);
+    CHECK(worst < 0.002f); // under half a level of 255: rounding, never a shape
+
+    // A shadow, or a medium that is not a fog, takes the general one on the same tier.
+    q.volumeSpecialised = true;
+    renderer.setQualitySettings(q);
+    shot(renderer, bankScene(6, 1.0f));
+    CHECK_FALSE(renderer.volumes().stats().plainMarch);
+    world::packMediumSlot(world::makeEffect(world::EffectKind::Vortex, "vortex"), 1.0f, s.atmospherics.media[1]);
+    shot(renderer, s);
+    CHECK_FALSE(renderer.volumes().stats().plainMarch);
+}
+
+TEST_CASE("a self-shadow or another medium turned on while playing never waits for a pipeline or changes the rest",
+          "[gpu][fog][shadow][adr3383]") {
+    // ADR-3383 in the live editor's mode: the pipeline without the unused features compiles behind the frames, the
+    // general one draws until it lands, and a scene that turns a feature on and off again goes over and back at once.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    renderer.setInteractivePipelineDeferral(true);
+    renderer.setQualitySettings(rendering::QualitySettings::forTier(rendering::QualityTier::High));
+    const scene::Scene quiet = bankScene(0, 1.0f);
+    const auto worst = [](const gpu::ImageF& a, const gpu::ImageF& b) {
+        float w = 0.0f;
+        for (std::uint32_t y = 0; y < kSize; ++y) {
+            for (std::uint32_t x = 0; x < kSize; ++x) {
+                w = std::max(w, std::abs(luminanceAt(a, x, y) - luminanceAt(b, x, y)));
+            }
+        }
+        return w;
+    };
+
+    const gpu::ImageF before = shot(renderer, quiet); // asked for, and drawn without waiting
+    CHECK_FALSE(renderer.volumes().stats().plainMarch);
+    for (int i = 0; i < 6000 && renderer.volumes().pendingPipelines() > 0; ++i) {
+        ctx->processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(renderer.volumes().pendingPipelines() == 0);
+    const gpu::ImageF after = shot(renderer, quiet);
+    CHECK(renderer.volumes().stats().plainMarch);
+    CHECK(worst(before, after) < 0.002f); // no pop as it goes over
+
+    gpu::clearPipelineStartLog();
+    const gpu::ImageF shaded = shot(renderer, bankScene(6, 1.0f)); // the shadow turned on: drawn this frame, shaded
+    CHECK_FALSE(renderer.volumes().stats().plainMarch);
+    CHECK(worst(shaded, after) > 0.01f);
+    scene::Scene mixed = quiet; // and a medium of another kind
+    world::packMediumSlot(world::makeEffect(world::EffectKind::Vortex, "vortex"), 1.0f, mixed.atmospherics.media[1]);
+    mixed.atmospherics.mediumCount = 2;
+    shot(renderer, mixed);
+    CHECK_FALSE(renderer.volumes().stats().plainMarch);
+    const gpu::ImageF back = shot(renderer, quiet);
+    CHECK(renderer.volumes().stats().plainMarch);
+    CHECK(worst(back, after) == 0.0f);
+    for (const std::string& label : gpu::pipelineStartLog()) { // nothing was compiled for any of it
+        INFO(label);
+        CHECK(label.find("volume") == std::string::npos);
+    }
 }

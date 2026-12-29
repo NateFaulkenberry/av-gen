@@ -7,10 +7,12 @@
 
 #include "api/asset_root.hpp"
 #include "api/session.hpp"
+#include "app/examples.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
 #include "app/recent_files.hpp"
 #include "audio/audio_file.hpp"
+#include "ui/workspace/create_workspace.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/session_client.hpp"
@@ -20,6 +22,7 @@
 #include "ui/studio/project_surfaces.hpp"
 #include "ui/studio/store.hpp"
 
+#include <fstream>
 #include <catch2/catch_test_macros.hpp>
 
 #include <imgui.h>
@@ -62,7 +65,7 @@ struct Rig {
     app::RecentFiles recent{root / "prefs" / "recent.json"};
     std::unique_ptr<ProjectController> controller;
 
-    Rig() {
+    explicit Rig(std::vector<fs::path> bundled = {}) {
         fs::remove_all(root);
         edits.attach(&engine);
         host = std::make_unique<api::LocalHost>(engine);
@@ -80,7 +83,7 @@ struct Rig {
             const auto r = op->session().grantWriteRoot(folder);
             return r ? std::string() : r.error().message;
         };
-        controller = std::make_unique<ProjectController>(*client, store, recent, std::vector<app::ExampleInfo>{},
+        controller = std::make_unique<ProjectController>(*client, store, recent, std::move(bundled),
                                                          ProjectSettings{root, false}, std::move(hooks));
         service();
     }
@@ -134,9 +137,20 @@ public:
         rig_->service();
         ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
         ImGui::NewFrame();
+        if (logging_) {
+            ImGui::LogToBuffer();
+        }
         const ImGuiID dock = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None);
         SurfaceHost host;
-        (void)drawProjectWorkspace(*rig_->controller, rig_->store, ui_, host, ui::shell::WorkspaceId::Overview, dock);
+        if (shown == ui::shell::WorkspaceId::Home) {
+            drawProjectSurfaces(*rig_->controller, rig_->store, ui_, host);
+        } else {
+            (void)drawProjectWorkspace(*rig_->controller, rig_->store, ui_, host, shown, dock);
+        }
+        if (logging_) {
+            drawn_ = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+        }
         ImGui::Render();
         for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
             if (t->Status == ImTextureStatus_WantCreate || t->Status == ImTextureStatus_WantUpdates) {
@@ -148,6 +162,15 @@ public:
             }
         }
     }
+    // Every word one frame draws.
+    std::string wordsDrawn() {
+        logging_ = true;
+        frame();
+        logging_ = false;
+        return drawn_;
+    }
+    ui::shell::WorkspaceId shown = ui::shell::WorkspaceId::Overview;
+    void newProjectSheet() { openNewProjectSheet(ui_); }
     void frames(int n) {
         for (int i = 0; i < n; ++i) {
             frame();
@@ -195,6 +218,8 @@ public:
 private:
     Rig* rig_;
     SurfaceState ui_;
+    bool logging_ = false;
+    std::string drawn_;
     ImGuiContext* ctx_ = nullptr;
 };
 
@@ -260,4 +285,47 @@ TEST_CASE("Overview: a real click on a row's Import, then on Import all, makes t
         screen.frames(4);
         CHECK(screen.find(screen.idOf("Import all")).x < 0.0f);
     }
+}
+
+TEST_CASE("Home and the New Project sheet offer no bundled examples", "[ui][studio][examplesmenu]") {
+    const auto index = app::loadExampleIndex(fs::path(AVGEN_SOURCE_DIR) / "examples" / "index.json");
+    REQUIRE(index.has_value());
+    std::vector<fs::path> files;
+    for (const app::ExampleInfo& e : *index) {
+        files.push_back(e.file);
+    }
+    Rig rig(files);
+    Screen screen(rig);
+    REQUIRE(screen.fontsOk);
+    screen.shown = ui::shell::WorkspaceId::Home;
+    rig.store.workspace.current = ui::shell::WorkspaceId::Home;
+    screen.frames(4);
+    const std::string home = screen.wordsDrawn();
+    INFO(home);
+    CHECK(home.find("Start Here") != std::string::npos);
+    CHECK(home.find("xample") == std::string::npos);
+    screen.newProjectSheet();
+    screen.frames(4);
+    const std::string sheet = screen.wordsDrawn();
+    INFO(sheet);
+    CHECK(sheet.find("An empty world") != std::string::npos);
+    CHECK(sheet.find("xample") == std::string::npos);
+}
+
+// The Desktop is not read by default; a file there is still the person's to attach by hand.
+TEST_CASE("A file from a folder the assistant may not read can still be attached", "[ui][studio][file-access]") {
+    Rig rig;
+    NewProjectRequest r;
+    r.name = "Tide";
+    r.location = rig.projects;
+    REQUIRE(rig.controller->newProject(r));
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen() && !rig.controller->busy(); }));
+    const fs::path outside = rig.songs / "brief.txt"; // outside every project and readable folder
+    std::ofstream(outside) << "a brief\n";
+    ui::workspace::CreateWorkspace create("test");
+    create.store = &rig.store;
+    create.client = rig.client.get();
+    REQUIRE(create.attachFiles({outside.string()}));
+    CHECK(create.attachments() == std::vector<std::string>{"references/brief.txt"});
+    CHECK(fs::is_regular_file(rig.projects / "Tide" / "references" / "brief.txt"));
 }

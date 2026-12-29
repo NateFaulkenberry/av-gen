@@ -1040,6 +1040,8 @@ std::string protocolMarkdown() {
            "- **Results**: `frameHashes` (FNV-1a over each frame's read-back pixels, 16 hex digits), `sequenceHash`, "
            "`frameHash` (the last), `lightSteps` (how far the mean brightness of the whole frame jumps between frames, of "
            "255; null for one frame or EXR; job.wait's `summary` and the render's manifest carry it too), "
+           "`lightRepeats` (how much of the picture brightens and dims twice a second or more, and where that reads as "
+           "flashing; null under 2 s, else carried the same way), "
            "`pictureChange` (how much of the picture one frame changes at once, and this render's passages ranked by how "
            "much moves in them; null and carried as `lightSteps`), "
            "`outputs` `[{path, frame, bytes, sha256}]`, `timing` (queued, load, lock wait, "

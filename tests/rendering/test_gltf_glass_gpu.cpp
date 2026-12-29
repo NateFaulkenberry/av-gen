@@ -15,11 +15,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 
 using namespace avgen;
 namespace fs = std::filesystem;
@@ -132,6 +134,46 @@ TEST_CASE("An imported glass refracts, and with refraction off is the opaque mat
     const Box solid = measure(before, 190, 100, 270, 170);
     INFO("stripe spread inside the sphere: glass " << through.stripeSpread << ", opaque " << solid.stripeSpread);
     CHECK(through.stripeSpread > 4.0 * std::max(solid.stripeSpread, 1.0));
+    CHECK(ctx->errorCount() == 0);
+}
+
+// Studio's renderer and a render job's warm-up renderer must not stop the window to compile: the glass pipelines are
+// two whole lit shaders, seconds when the machine has never built them. Such a renderer draws the glass opaque until
+// they are ready, and says how many it still waits for.
+TEST_CASE("A renderer that may not stall draws glass opaque until the glass pipelines are ready",
+          "[gpu][gltf][adr1819][adr1805]") {
+    const fs::path dir(AVGEN_GLASS_FIXTURE_DIR);
+    if (!fs::exists(dir / "glass.glb")) {
+        SKIP("the glass fixture was not generated");
+    }
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    scene::Scene glass;
+    REQUIRE(assets::loadGltf(dir / "glass.glb", glass).has_value());
+    lightIt(glass, {0.8f, 1.5f, 4.5f}, {0.0f, 1.0f, 0.0f});
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    r.setInteractivePipelineDeferral(true);
+    FrameTime t{};
+    t.renderTime = 1.0;
+
+    auto first = r.renderToImage(glass, t, kWidth, kHeight);
+    REQUIRE(first.has_value());
+    const Box meanwhile = measure(*first, 190, 100, 270, 170);
+    INFO("stripe spread inside the sphere on the first frame: " << meanwhile.stripeSpread);
+    CHECK(meanwhile.stripeSpread < 8.0); // opaque: nothing was compiled on this thread for it
+
+    const auto began = std::chrono::steady_clock::now();
+    while (r.onDemandPipelinesPending() > 0 && std::chrono::steady_clock::now() - began < std::chrono::minutes(3)) {
+        ctx->processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    REQUIRE(r.onDemandPipelinesPending() == 0);
+    auto after = r.renderToImage(glass, t, kWidth, kHeight);
+    REQUIRE(after.has_value());
+    const Box through = measure(*after, 190, 100, 270, 170);
+    INFO("stripe spread once they are ready: " << through.stripeSpread);
+    CHECK(through.stripeSpread > 4.0 * std::max(meanwhile.stripeSpread, 1.0));
     CHECK(ctx->errorCount() == 0);
 }
 

@@ -309,6 +309,22 @@ TEST_CASE("supersample is validated against the renderer's own ceiling", "[rende
     CHECK_FALSE(s.validate().has_value());
 }
 
+TEST_CASE("a supersample given on the command line wins over the project's, 1 included", "[render][settings]") {
+    // `--supersample 1` was read as "not given", so a project that asks for 2 drew four times the pixels while the
+    // command line said off.
+    RenderSettings s;
+    s.width = 640;
+    s.height = 360;
+    s.supersample = 2.0f;
+    avgen::app::applyAskedSupersample(s, std::nullopt); // not given: the project's
+    CHECK(s.supersample == 2.0f);
+    avgen::app::applyAskedSupersample(s, 1.0f);
+    CHECK(s.supersample == 1.0f);
+    CHECK(avgen::app::drawnSize(s).width == 640);
+    avgen::app::applyAskedSupersample(s, 1.5f);
+    CHECK(s.supersample == 1.5f);
+}
+
 TEST_CASE("supersample round-trips through a project", "[render][settings]") {
     RenderSettings s;
     s.supersample = 2.0f;

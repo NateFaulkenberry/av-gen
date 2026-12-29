@@ -4941,6 +4941,13 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     for (const auto& sink : animationSinks_) {
         sink->prepareChain();
     }
+    // ADR-3260: what floats is where it was at the second being replayed, not where the last frame left it.
+    struct Replaying {
+        std::optional<Replayed>& at;
+        ~Replaying() { at.reset(); }
+    } const replaying{replayed_};
+    const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
+    const auto replay = [&](double now) { replayed_ = Replayed{now, automation}; };
     staging_.reset(&entityWorld_, &params);
     seekPlacementLive_ = false;
     // ADR-870: the replay's bus. Reset to a play's frame-zero state here -- a replay from zero starts
@@ -4969,7 +4976,6 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     PoseReplay poses(*this, seconds, step);
     poses.reset();
     // ADR-3231: and what touches what, from the same bodies and clips, last on each step.
-    const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
     if (contacts_ != nullptr || contactsStale_) {
         prepareContacts();
     }
@@ -4990,6 +4996,8 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
         if (!poses.empty() || contacts_ != nullptr) {
             hooks.poseTail = poses.tail();
             hooks.pose = [&](double now, std::uint64_t stepsLeft) {
+                replay(now);
+                floatContacts();
                 poses.step(now, stepsLeft, params, /*offsetsApplied=*/false);
                 if (contacts_ != nullptr && seconds > 0.0) { // at 0 no clip has been asked for: the first frame records it
                     params.resetFinals();
@@ -5021,6 +5029,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
                 // bases, every body's offsets written on, recorded, and the finals put back as the
                 // director-less replay keeps them (reset, never written) so the step after reads
                 // exactly what it read before HIST existed.
+                replay(now);
                 params.resetFinals();
                 entityWorld_.applyAllOffsets();
                 recordHistory(*history, now, history->automation());
@@ -5094,6 +5103,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
         applyDirectives(now, dt); // ADR-824
     };
     hooks.after = [&](double now, double) {
+        replay(now);
         // The offsets a play's entity pass writes, and the "flattening" the next step's director
         // will ask about.
         entityWorld_.applyAllOffsets();
@@ -5148,6 +5158,8 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
         hooks.poseTail = poses.tail();
         // After `after`, which wrote the bodies' offsets.
         hooks.pose = [&](double now, std::uint64_t stepsLeft) {
+            replay(now);
+            floatContacts();
             poses.step(now, stepsLeft, params, /*offsetsApplied=*/true);
             if (seconds > 0.0) { // at 0 no clip has been asked for: the first frame records it
                 recordContacts(now, automation);
@@ -5621,7 +5633,8 @@ void Composition::markCameraCut() {
 Transform Composition::automatedWorldTransform(const CompositionNode& node, const world::HistoryAutomation& automation,
                                                double seconds) const {
     const auto localOf = [&](const CompositionNode& n) {
-        Transform t = nodeUncarriedTransform(n);
+        const glm::vec3 bob = n.bob.empty() ? glm::vec3(0.0f) : cloudBobAt(n.bob, seconds, &automation); // ADR-3260
+        Transform t = nodeFloatedTransform(n, bob);
         const auto at = [&](const auto* param, glm::vec3& value) {
             glm::vec3 to = param != nullptr ? param->value() : value;
             if (param == nullptr || !automation.transformAt(*param, seconds, to)) {
@@ -5631,7 +5644,9 @@ Transform Composition::automatedWorldTransform(const CompositionNode& node, cons
             return true;
         };
         glm::vec3 degrees(0.0f);
-        (void)at(n.positionParam, t.position);
+        if (at(n.positionParam, t.position) && !n.bob.empty()) {
+            t.position += bob;
+        }
         (void)at(n.scaleParam, t.scale);
         if (at(n.rotationParam, degrees)) {
             t.rotation = quatFromEulerDegrees(degrees);
@@ -8544,7 +8559,31 @@ void Composition::addDefaultRoutes(params::Modulator& modulator) {
 
 // ADR-2112: a formation's offset at this second, by name (zero for a name the clouds do not have). The lift is the
 // live one (this frame's or the last's: the routes move it over seconds), the bob a function of the second.
+glm::vec3 Composition::cloudBobAt(const std::string& name, double seconds, const world::HistoryAutomation* automation) const {
+    for (std::size_t i = 0; i < clouds_.bobs.size(); ++i) {
+        if (clouds_.bobs[i].name != name) continue;
+        CloudBob b = clouds_.bobs[i];
+        if (cloudParams_ && cloudParams_->lifts + i < cloudParams_->all.size()) {
+            const params::IParameter& lift = *cloudParams_->all[cloudParams_->lifts + i];
+            glm::vec3 value(lift.baseComponent(0));
+            if (automation != nullptr && automation->transformOfBase(lift, seconds, value)) {
+                b.lift = value.x;
+            } else {
+                b.lift = lift.baseComponent(0);
+            }
+        }
+        return cloudBobOffset(b, seconds);
+    }
+    return glm::vec3(0.0f);
+}
+
 glm::vec3 Composition::cloudBobFor(const std::string& name) const {
+    if (bobsRest_) {
+        return glm::vec3(0.0f);
+    }
+    if (replayed_) {
+        return cloudBobAt(name, replayed_->second, replayed_->automation);
+    }
     for (std::size_t i = 0; i < clouds_.bobs.size(); ++i) {
         if (clouds_.bobs[i].name != name) continue;
         CloudBob b = clouds_.bobs[i];
@@ -8611,6 +8650,10 @@ Transform Composition::nodeTransform(const CompositionNode& node) const {
 }
 
 Transform Composition::nodeUncarriedTransform(const CompositionNode& node) const {
+    return nodeFloatedTransform(node, node.bob.empty() ? glm::vec3(0.0f) : cloudBobFor(node.bob)); // ADR-2112
+}
+
+Transform Composition::nodeFloatedTransform(const CompositionNode& node, const glm::vec3& bob) const {
     Transform t = node.transform;
     if (node.positionParam != nullptr) {
         t.position = node.positionParam->value();
@@ -8622,7 +8665,7 @@ Transform Composition::nodeUncarriedTransform(const CompositionNode& node) const
         t.scale = node.scaleParam->value();
     }
     if (!node.bob.empty()) {
-        t.position += cloudBobFor(node.bob); // ADR-2112
+        t.position += bob;
     }
     if (node.journeyAnchor && journey_) {
         // ADR-1042: on the journey, wrapped with the camera (one reference for the whole frame), facing
@@ -10650,6 +10693,7 @@ void Composition::update(const FrameTime& time) {
     placeCarried(currentTime_);  // ADR-3254: before anything asks where a thing is
     cameraCutThisFrame_ = false; // ADR-912: `applyParameters` says whether this frame is a cut
     applyParameters();
+    floatContacts(); // ADR-3260: before a foot asks what it is on
     // ADR-346: after `applyParameters`, not before it. The day/night cycle asks for the map swap
     // from inside that call, so resolving first meant the swap landed a frame late -- and in a
     // one-frame headless render it never landed at all, which is how this was found: the night map

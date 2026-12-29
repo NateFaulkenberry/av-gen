@@ -579,7 +579,7 @@ void RenderWorkspace::drawSettings() {
         kit::formRow("Take");
         kit::monoText(form_.take, palette().textMuted);
         kit::flow(textWidth("Render the project instead"));
-        if (ImGui::SmallButton("Render the project instead###render.take.clear")) {
+        if (ImGui::Button("Render the project instead###render.take.clear")) {
             form_.take.clear();
             form_.takeOffsetMs = 0.0;
             form_.path.clear();

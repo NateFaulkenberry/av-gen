@@ -149,6 +149,7 @@ void writeRenderManifest(const JobRecord& record, const RenderRequest& q) {
              {"frameHashes", result.value("frameHashes", json::array())},
              {"sequenceHash", result.value("sequenceHash", json(nullptr))},
              {"lightSteps", result.value("lightSteps", json(nullptr))},
+             {"lightRepeats", result.value("lightRepeats", json(nullptr))},
              {"pictureChange", result.value("pictureChange", json(nullptr))},
              {"supersample", result.value("supersample", json(nullptr))},
              {"drawnSize", result.value("drawnSize", json(nullptr))},
@@ -1014,6 +1015,13 @@ void EngineHost::finishActive() {
         a.warnings.push_back("drawn with the model's own material, because a surface shader does not run in a traced render: " +
                              pathtrace::namesText(out.trace["drawnPlain"].get<std::vector<std::string>>()));
     }
+    // How often the light repeats: among the warnings too when it reads as flashing, so that nobody has to look for it.
+    json repeats = lightRepeatsJson(out.pictureChange.grid, q.startSeconds, q.fps);
+    if (lightFlashes(repeats)) {
+        a.warnings.push_back("the light flashes: " + lightRepeatsLine(repeats).substr(std::string_view("FLASHING: ").size()) +
+                             ". Look at it before you show it: a light that answers every hit, or a wave whose places all light "
+                             "together, does this; so does a camera that flies fast past bright things, or a storm that is meant");
+    }
     json result{
         {"kind", q.capture ? "capture" : "sequence"},
         {"format", renderFormatName(q.format)},
@@ -1034,6 +1042,7 @@ void EngineHost::finishActive() {
         {"frameHashes", std::move(hashes)},
         {"sequenceHash", hashHex(out.sequenceHash)},
         {"lightSteps", lightStepsJson(out.frameBrightness, q.startSeconds, q.fps)}, // ADR-3206
+        {"lightRepeats", std::move(repeats)},
         {"pictureChange", pictureChangeJson(out.pictureChange, q.startSeconds, q.fps)}, // ADR-3209
         {"frameHash", out.frameHashes.empty() ? json(nullptr) : json(hashHex(out.frameHashes.back()))},
         {"outputs", outputs},

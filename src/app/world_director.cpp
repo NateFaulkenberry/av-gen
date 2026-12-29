@@ -363,4 +363,23 @@ std::vector<LookPreset> scanLooks(const std::vector<std::filesystem::path>& dirs
     return out;
 }
 
+std::vector<std::filesystem::path> lookSearchDirs(const std::filesystem::path& executable) {
+    const auto dir = executable.parent_path();
+    std::vector<std::filesystem::path> out{dir / "looks", dir / ".." / "Resources" / "looks"};
+#ifdef AVGEN_SOURCE_DIR
+    out.push_back(std::filesystem::path(AVGEN_SOURCE_DIR) / "resources" / "looks");
+#endif
+    return out;
+}
+
+std::vector<LookPreset> loadShippedLooks(const std::filesystem::path& executable) {
+    for (const std::filesystem::path& dir : lookSearchDirs(executable)) {
+        auto looks = scanLooks({dir});
+        if (!looks.empty()) {
+            return looks;
+        }
+    }
+    return {};
+}
+
 } // namespace avgen::app

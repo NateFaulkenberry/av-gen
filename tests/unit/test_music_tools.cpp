@@ -1093,6 +1093,13 @@ TEST_CASE("music tools: find_events lists what happens, filtered, with a limit a
         CHECK(e.at("type") == "exit");
     }
     CHECK(onlyExits.at("events").size() >= 1);
+    // No build in an answer is never told as a song without one; a question that is not about builds says nothing of them.
+    CHECK_FALSE(onlyExits.contains("buildsNote"));
+    const json builds = rig.ok("audio.find_events", json{{"types", {"build"}}}).result;
+    CHECK(builds.contains("buildsNote") == (builds.at("total") == 0));
+    const json nothingYet = rig.ok("audio.find_events", json{{"types", {"build"}}, {"start", 0.0}, {"end", 0.1}}).result;
+    REQUIRE(nothingYet.at("total") == 0);
+    CHECK(nothingYet.at("buildsNote").get<std::string>().find("does not mean there is none") != std::string::npos);
     const json byStem = rig.ok("audio.find_events", json{{"stem", "lead"}}).result;
     CHECK(byStem.at("events").size() >= 2);
     for (const json& e : byStem.at("events")) {

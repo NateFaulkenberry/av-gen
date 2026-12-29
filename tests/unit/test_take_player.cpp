@@ -4,6 +4,7 @@
 #include "app/engine.hpp"
 #include "app/take_control.hpp"
 #include "app/take_playback.hpp"
+#include "app/autosaver.hpp"
 #include "app/take_player.hpp"
 #include "app/take_recorder.hpp"
 #include "app/take_render.hpp"
@@ -21,6 +22,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1636,3 +1638,79 @@ TEST_CASE("Watching a take with no recorded input plays the song with the take's
     rig.engine.stop();
 }
 
+
+// Studio's part around a watched take: the autosaver is told the project was loaded again, and is not run while it plays.
+TEST_CASE("Watching a take leaves autosave writing the person's edit", "[take][playback][autosave]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    stage.engine.update(stage.clock.tick());
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "before-the-edit"));
+    REQUIRE(recorder.has_value());
+    for (int f = 0; f < 30; ++f) {
+        stage.step();
+    }
+    REQUIRE((*recorder)->stop().has_value());
+
+    app::Autosaver saver(rig.engine, rig.dir / "prefs");
+    app::Autosaver::Conditions c;
+    c.enabled = true;
+    const auto autosave = [&](double at) {
+        c.now = at;
+        saver.service(c);
+        saver.flush();
+    };
+    autosave(0.0); // watching the project from its first look, as Studio's does
+    params::IParameter* knob = rig.engine.params().find(rig.project.knob);
+    REQUIRE(knob != nullptr);
+    const float edit = knob->baseComponent(0) + 0.25f;
+    knob->setBaseComponent(0, edit);
+    rig.engine.bumpProjectRevision();
+
+    double now = 100.0;
+    app::TakePlaybackOptions options;
+    options.now = [&] { return now; };
+    options.output = audio::AudioPlayer::Output::Pulled;
+    auto playback = app::TakePlayback::start(rig.engine, rig.dir / "takes" / "before-the-edit", options);
+    INFO((playback ? std::string() : playback.error().message));
+    REQUIRE(playback.has_value());
+    saver.adopt();
+    (*playback)->stop();
+    saver.adopt();
+
+    CHECK(rig.engine.revisions().dirty());
+    CHECK(rig.engine.params().find(rig.project.knob)->baseComponent(0) == Approx(edit)); // still in the engine
+    // The first look after it may find that something was written meanwhile and start the interval again.
+    autosave(400.0);
+    autosave(800.0);
+    app::Engine reopened(app::EngineMode::Offline);
+    REQUIRE(reopened.loadProject(rig.project.path).has_value());
+    CHECK(reopened.params().find(rig.project.knob)->baseComponent(0) == Approx(edit));
+}
+
+TEST_CASE("Watching a take leaves live input on or off as it was", "[take][playback]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    stage.engine.update(stage.clock.tick());
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "live"));
+    REQUIRE(recorder.has_value());
+    for (int f = 0; f < 30; ++f) {
+        stage.step();
+    }
+    REQUIRE((*recorder)->stop().has_value());
+
+    app::Engine studio{app::EngineMode::Live}; // no device is opened: live control off, no input asked for
+    studio.setLiveControl(false);
+    REQUIRE(studio.loadProject(rig.project.path).has_value());
+    const bool before = GENERATE(false, true);
+    INFO("live input on before: " << before);
+    REQUIRE(studio.setLiveSonic(before).has_value());
+    app::TakePlaybackOptions options;
+    options.output = audio::AudioPlayer::Output::Pulled;
+    auto playback = app::TakePlayback::start(studio, rig.dir / "takes" / "live", options);
+    INFO((playback ? std::string() : playback.error().message));
+    REQUIRE(playback.has_value());
+    (*playback)->stop();
+    CHECK(studio.liveSonic() == before);
+    CHECK_FALSE(studio.liveSonicFromEdit());
+    CHECK_FALSE(studio.hasLiveInput());
+}

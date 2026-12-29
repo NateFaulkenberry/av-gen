@@ -70,6 +70,10 @@ using ProcessStartTime = std::uint64_t;
 // The parent of a live process, or empty.
 [[nodiscard]] std::optional<pid_t> parentProcess(pid_t pid);
 
+// Where to make run folders: `preferred`, or /tmp when the socket under it would be longer than AF_UNIX allows (a long
+// TMPDIR would otherwise fail every request to the assistant).
+[[nodiscard]] std::filesystem::path attachParentDir(const std::filesystem::path& preferred);
+
 struct AttachOptions {
     // Studio's own temporary folder. The run folder is made inside it, mode 0700, with a fresh random name.
     std::filesystem::path parentDir;

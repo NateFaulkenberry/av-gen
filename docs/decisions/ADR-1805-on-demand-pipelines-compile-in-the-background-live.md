@@ -37,3 +37,11 @@ froze for a quarter of a minute.
   machine (ADR-1560), making their next launch cold.
 - On a cold cache the first seconds after a switch show the fallback look; nothing freezes.
 - Material-program variants (ADR-1493) already compiled in the background and are unchanged.
+
+## Addendum: imported glass on entities
+
+The deferral covered the procedural surfaces only. The entities' four refraction pipelines (two whole lit shaders and
+two depth passes) were still created on the calling thread, in Studio's renderer and in a render job's warm-up renderer:
+a rehearsal or a render on a machine that had not built them stopped the window for seconds. They now follow the same
+rule. Glass draws opaque until they land; when the lit feature mask grows, the older pipelines draw the glass while the
+new ones are built. A render job's own renderer still waits for what it draws with.

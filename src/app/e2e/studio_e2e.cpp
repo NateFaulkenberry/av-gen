@@ -411,6 +411,13 @@ bool Driver::sceneHasNode(const std::string& name) {
 }
 ui::SequencePanel* Driver::sequencePanel() { return app_.panel_ != nullptr ? &app_.panel_->sequence : nullptr; }
 ContactSoundPreview::State Driver::contactSounds() const { return app_.contactSounds_.state(); }
+std::array<float, 2> Driver::clockFromSize() const {
+    if (app_.panel_ == nullptr) {
+        return {};
+    }
+    const auto box = app_.panel_->midi.clockBox();
+    return {box.maxX - box.minX, box.maxY - box.minY};
+}
 
 Engine* Driver::engine() { return app_.engine_.get(); }
 void Driver::setSavedAudioInput(const std::string& name) { app_.settings_.live.audioInput = name; }
@@ -1664,6 +1671,13 @@ void Driver::step() {
             settle_ = kSettleFrames;
             return;
         }
+        // Settings is a window, not a popup, so Escape leaves it: over the workspace it would fail every test after this one.
+        if (closeSettings_) {
+            closeSettings_ = false;
+            app_.shell_.closeSettings();
+            settle_ = kSettleFrames;
+            return;
+        }
         --settle_;
         return;
     }
@@ -1780,6 +1794,7 @@ void Driver::finishTest(Verdict v, const std::string& detail) {
         r.failedStep = step_ < t.steps.size() ? t.steps[step_].name : std::string("(after the last step)");
         // Evidence: the state at the failure, photographed on the next frame.
         capture("FAIL-" + t.id);
+        closeSettings_ = true;
     }
     if (!t.knownDefect.empty()) {
         if (v == Verdict::Fail) {

@@ -375,6 +375,9 @@ struct RenderRefusal {
     std::string hint;    // what to do, with a size that should work
 };
 
+// The command line's `--supersample` over the project's own: any factor given wins, 1 (off) as much as 2; unset keeps
+// the project's.
+void applyAskedSupersample(RenderSettings& settings, std::optional<float> asked);
 // The size the renderer draws at: the asked size times the supersample (at most 2).
 struct DrawnSize {
     std::uint32_t width = 0;

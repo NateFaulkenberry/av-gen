@@ -90,6 +90,32 @@ kit::ClipPlayer* ResultViewer::clip() const {
     return it == players_.end() ? nullptr : it->second.get();
 }
 
+void ResultViewer::beginFrame() {
+    if (!drawn_) {
+        // Not on screen: nothing plays that is not seen.
+        for (auto& [file, player] : players_) {
+            player->pause();
+        }
+        scrubbing_ = false;
+        sound_.stop();
+        hush(false);
+    }
+    drawn_ = false;
+}
+
+void ResultViewer::serviceSound(kit::ClipPlayer* active) {
+    // Of the song and a clip, the one started last is heard: a clip started over the song silences the song's output
+    // while it sounds; the song started over a sounding clip pauses the clip.
+    const bool song = songPlaying && songPlaying();
+    if (song && !songWasPlaying_ && hushing_ && active != nullptr) {
+        active->pause();
+    }
+    songWasPlaying_ = song;
+    const bool audible = soundOn && (!mayBeHeard || mayBeHeard());
+    sound_.sync(active, audible, ImGui::GetTime());
+    hush(audible && active != nullptr && active->playing() && sound_.makeOutput && sound_.track(active->file()) != nullptr);
+}
+
 void ResultViewer::seekClip(const std::string& job, std::uint64_t frame) {
     if (state_.a != job) {
         pickA(state_, job);
@@ -354,6 +380,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         ImGui::EndChild();
         return;
     }
+    drawn_ = true;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImVec2 avail = ImGui::GetContentRegionAvail();
     const ResultCard* a = findCard(groups, state_.a);
@@ -383,6 +410,9 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     // The player of a clip no longer in the pair is let go (its decode thread and queue with it).
     for (auto it = players_.begin(); it != players_.end();) {
         const bool used = (a != nullptr && a->video == it->first) || (b != nullptr && b->video == it->first);
+        if (!used) {
+            sound_.forget(it->second->file());
+        }
         it = used ? std::next(it) : players_.erase(it);
     }
     if (active == nullptr && clipCard_ != nullptr) {
@@ -406,6 +436,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         const char* text = "No stills yet. Review frames and renders appear here as they finish.";
         const ImVec2 sz = ImGui::CalcTextSize(text);
         dl.AddText(toIm(stage.x + (stage.w - sz.x) * 0.5f, stage.y + (stage.h - sz.y) * 0.5f), p.textMuted, text);
+        serviceSound(nullptr);
         ImGui::EndChild();
         return;
     }
@@ -461,7 +492,9 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
                             ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) &&
                            !io.WantTextInput;
     const bool spaceScope = keysScope && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt;
-    const bool markHeld = keysScope && noteModifierHeld(io);
+    // Cmd on the picture marks even while a text field has the keyboard (the message box after a note): a click with Cmd
+    // types nothing.
+    const bool markHeld = (keysScope || hovered) && noteModifierHeld(io);
     const bool pencilScope = spaceScope;
     const bool spaceTap = spaceStep(space_, spaceScope && ImGui::IsKeyDown(ImGuiKey_Space), spaceScope,
                                     ImGui::IsMouseDown(ImGuiMouseButton_Left));
@@ -630,6 +663,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
             }
         }
     }
+    serviceSound(clipCard_ != nullptr ? active : nullptr);
     if (mode == ViewMode::Flip) {
         const char* hint = "Space flips A and B";
         const ImVec2 sz = ImGui::CalcTextSize(hint);
@@ -647,15 +681,15 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
     ImDrawList& dl = *ImGui::GetWindowDrawList();
     const float h = ImGui::GetFrameHeight();
     ImGui::Dummy(ImVec2(0.0f, 2.0f));
-    enum class Icon { Back, Play, Pause, Forward };
-    const auto button = [&](const char* id, Icon icon, const char* tip, ViewRect& where) {
+    enum class Icon { Back, Play, Pause, Forward, Sound, Muted };
+    const auto button = [&](const char* id, Icon icon, const char* tip, ViewRect& where, bool enabled = true) {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::InvisibleButton(id, ImVec2(h, h));
         where = ViewRect{at.x, at.y, h, h};
         const bool hot = ImGui::IsItemHovered();
         dl.AddRectFilled(at, ImVec2(at.x + h, at.y + h), ImGui::IsItemActive() ? p.accent : hot ? p.borderStrong : p.control,
                          4.0f);
-        const ImU32 ink = ImGui::IsItemActive() ? p.ground : p.text;
+        const ImU32 ink = !enabled ? withAlpha(p.text, 0.35f) : ImGui::IsItemActive() ? p.ground : p.text;
         const float cx = at.x + h * 0.5f;
         const float cy = at.y + h * 0.5f;
         const float r = h * 0.2f;
@@ -671,12 +705,28 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
             triangle(cx - r * 0.5f);
             break;
         case Icon::Play: triangle(cx); break;
+        case Icon::Sound:
+        case Icon::Muted:
+            // A speaker: its body and cone, then two waves, or a cross when it is off.
+            dl.AddRectFilled(ImVec2(cx - r * 1.6f, cy - r * 0.6f), ImVec2(cx - r * 0.8f, cy + r * 0.6f), ink);
+            dl.AddQuadFilled(ImVec2(cx - r * 0.9f, cy - r * 0.6f), ImVec2(cx + r * 0.1f, cy - r * 1.4f),
+                             ImVec2(cx + r * 0.1f, cy + r * 1.4f), ImVec2(cx - r * 0.9f, cy + r * 0.6f), ink);
+            if (icon == Icon::Sound) {
+                for (const float radius : {0.8f, 1.5f}) {
+                    dl.PathArcTo(ImVec2(cx + r * 0.2f, cy), r * radius, -0.8f, 0.8f);
+                    dl.PathStroke(ink, 0, 1.5f);
+                }
+            } else {
+                dl.AddLine(ImVec2(cx + r * 0.6f, cy - r * 0.6f), ImVec2(cx + r * 1.8f, cy + r * 0.6f), ink, 1.5f);
+                dl.AddLine(ImVec2(cx + r * 0.6f, cy + r * 0.6f), ImVec2(cx + r * 1.8f, cy - r * 0.6f), ink, 1.5f);
+            }
+            break;
         case Icon::Pause:
             dl.AddRectFilled(ImVec2(cx - r * 1.1f, cy - r * 1.3f), ImVec2(cx - r * 0.3f, cy + r * 1.3f), ink);
             dl.AddRectFilled(ImVec2(cx + r * 0.3f, cy - r * 1.3f), ImVec2(cx + r * 1.1f, cy + r * 1.3f), ink);
             break;
         }
-        if (hot) {
+        if (hot || (!enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))) {
             ImGui::SetTooltip("%s", tip);
         }
         return clicked;
@@ -693,6 +743,18 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
     ImGui::SameLine(0.0f, 4.0f);
     if (button("##clip-forward", Icon::Forward, "Forward one frame (Right; Shift: ten)", transportRects_.forward)) {
         pl.step(1);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine(0.0f, 4.0f);
+    const bool hasSound = ready && pl.hasAudio();
+    ImGui::BeginDisabled(!hasSound);
+    if (button("##clip-sound", soundOn && (hasSound || !ready) ? Icon::Sound : Icon::Muted,
+               !ready ? "Sound" : !hasSound ? "This clip has no sound" : soundOn ? "Turn sound off" : "Turn sound on",
+               transportRects_.speaker, hasSound)) {
+        soundOn = !soundOn;
+        if (soundChanged) {
+            soundChanged(soundOn);
+        }
     }
     ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 8.0f);

@@ -14,8 +14,10 @@
 // track's start. A constant frame rate is assumed (every clip this project writes has one); a variable-rate file reads
 // fine and its `fps` is the average.
 
+#include "audio/audio_file.hpp"
 #include "core/error.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -67,6 +69,12 @@ public:
 [[nodiscard]] Result<std::unique_ptr<VideoReader>> openClipReader(const std::filesystem::path& file);
 // A PNG named like a frame of a sequence (a name ending in digits).
 [[nodiscard]] bool isSequenceFrame(const std::filesystem::path& file);
+
+// The first sound track of a video file, decoded whole, on the picture's timeline (ADR-3379): sample 0 is frame 0's
+// moment, so a track that starts late has silence before it and what plays before the picture is dropped. Mono and stereo
+// are kept; more channels are mixed to stereo. `cancel` set during the decode ends it with an error. Slow (the whole
+// track): never on the UI thread.
+[[nodiscard]] Result<audio::AudioFile> readClipAudio(const std::filesystem::path& file, const std::atomic<bool>& cancel);
 
 // The video files the viewer can open: .mp4 and .mov (case does not matter).
 [[nodiscard]] bool isVideoFile(const std::filesystem::path& file);

@@ -225,6 +225,7 @@ public:
     [[nodiscard]] TakeNow takeNow() const;
     [[nodiscard]] std::string renderTake() const;
     [[nodiscard]] ContactSoundPreview::State contactSounds() const; // ADR-3241
+    [[nodiscard]] std::array<float, 2> clockFromSize() const; // the MIDI panel's "Clock from" box, zero before drawn
     // The edit history's undo stack, labels oldest first, and who made the newest entry ("" is the person).
     [[nodiscard]] std::vector<std::string> historyLabels() const;
     [[nodiscard]] std::string newestAuthor() const;
@@ -447,6 +448,7 @@ private:
     int warmup_ = 0;
     int settle_ = 0;
     int settleEscapes_ = 0;
+    bool closeSettings_ = false; // a failed test left Settings open: closed once its picture is taken
     bool testStarted_ = false; // startTest() ran for tests_[test_]
     bool cleaningUp_ = false;  // the verdict is in; tests_[test_].cleanup is running
     std::size_t cleanupStep_ = 0;

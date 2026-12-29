@@ -48,6 +48,7 @@ constexpr float kFieldWidth = 330.0f;
 } // namespace
 
 void NotesController::reset() {
+    enteredAt_ = -1;
     composer_ = InlineComposer{};
     field_.reset();
     parked_.clear();
@@ -264,6 +265,9 @@ void NotesController::finishField(ComposeEnd how) {
     const ComposeOutcome out = composer_.finish(how);
     Field done = std::move(*field_);
     field_.reset();
+    if (how == ComposeEnd::Enter && !done.script && out.kind != ComposeOutcome::Kind::Drop) {
+        enteredAt_ = ImGui::GetFrameCount();
+    }
     apply(out, done);
 }
 
@@ -663,6 +667,9 @@ void NotesController::drawRow(const Note& n, float width) {
                 model->record(model->notes().setText(n.id, *text));
             }
             editing_.clear();
+            if (enter) {
+                enteredAt_ = ImGui::GetFrameCount();
+            }
         }
     } else {
         ImGui::PushStyleColor(ImGuiCol_Text, dim ? p.textMuted : p.text);

@@ -1,4 +1,5 @@
 #include "rendering/volume_renderer.hpp"
+#include "rendering/volume_features.hpp"
 #include "rendering/volume_shadow_choice.hpp"
 #include "gpu/frame_input_hash.hpp"
 
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <set>
 #include <string>
 #include <vector>
@@ -60,6 +62,16 @@ struct VolumeRenderer::Impl {
     wgpu::BindGroupLayout volumeLayout;
     wgpu::PipelineLayout pipelineLayout;
     wgpu::RenderPipeline marchPipeline;
+    // ADR-3383: the march without the self-shadow march and the kinds that are not a fog, built the first time a frame
+    // can take it. While it compiles in the background (`deferPipelines`, the live editor) the general one draws.
+    wgpu::ShaderModule module;
+    wgpu::RenderPipeline plainMarchPipeline;
+    std::shared_ptr<gpu::BackgroundPipeline> plainBackground;
+    bool deferPipelines = false;
+    bool plainFailed = false;
+    bool plainThisFrame = false;
+    bool ensurePlainMarch();
+    void keepPlainMarch() const;
     wgpu::RenderPipeline compositePipeline;
     wgpu::Buffer uniforms;
     wgpu::Buffer fieldBlock;
@@ -306,20 +318,87 @@ Result<wgpu::RenderPipeline> VolumeRenderer::Impl::finish(const wgpu::RenderPipe
     return pipeline;
 }
 
-Result<void> VolumeRenderer::Impl::createPipelines(const wgpu::ShaderModule& module, bool start) {
+void VolumeRenderer::Impl::keepPlainMarch() const {
+    // The next renderer's identical pipeline is then Dawn's at once (see gpu::retainPipeline).
+    if (plainMarchPipeline && std::getenv("AVGEN_NO_PIPELINE_RETAIN") == nullptr) {
+        gpu::retainPipeline(context.device(), plainMarchPipeline);
+    }
+}
+
+bool VolumeRenderer::Impl::ensurePlainMarch() {
+    if (plainMarchPipeline) {
+        return true;
+    }
+    if (plainFailed || !module) {
+        return false;
+    }
+    if (!plainBackground) {
+        wgpu::ColorTargetState target{};
+        target.format = colorFormat;
+        target.writeMask = wgpu::ColorWriteMask::All;
+        std::array<wgpu::ConstantEntry, 2> off{}; // rendering/volume_features.hpp
+        off[0].key = "VOL_SELF_SHADOW";
+        off[1].key = "VOL_KINDS";
+        wgpu::FragmentState fragment{};
+        fragment.module = module;
+        fragment.entryPoint = "fs_volume";
+        fragment.targetCount = 1;
+        fragment.targets = &target;
+        fragment.constantCount = off.size();
+        fragment.constants = off.data();
+        wgpu::RenderPipelineDescriptor desc{};
+        desc.label = "volume-march-plain";
+        desc.layout = pipelineLayout;
+        desc.vertex.module = module;
+        desc.vertex.entryPoint = "vs_volume";
+        desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+        desc.primitive.cullMode = wgpu::CullMode::None;
+        desc.multisample.count = 1;
+        desc.multisample.mask = 0xFFFFFFFFu;
+        desc.fragment = &fragment;
+        if (deferPipelines) {
+            plainBackground = std::make_shared<gpu::BackgroundPipeline>();
+            gpu::startBackgroundRenderPipeline(context.device(), &desc, plainBackground);
+            return false;
+        }
+        auto made = finish(desc, "volume-march-plain");
+        if (!made) {
+            log::warn("volume: the march without the unused features failed ({}); the general one draws",
+                      made.error().message);
+            plainFailed = true;
+            return false;
+        }
+        plainMarchPipeline = *made;
+        keepPlainMarch();
+        return true;
+    }
+    if (!plainBackground->done) {
+        return false;
+    }
+    if (plainBackground->failed) {
+        log::warn("volume: the march without the unused features failed in the background ({}); the general one draws",
+                  plainBackground->error);
+        plainFailed = true;
+        return false;
+    }
+    plainMarchPipeline = plainBackground->pipeline;
+    return true;
+}
+
+Result<void> VolumeRenderer::Impl::createPipelines(const wgpu::ShaderModule& source, bool start) {
     // The march pass writes the half-res target unblended.
     wgpu::ColorTargetState marchTarget{};
     marchTarget.format = colorFormat;
     marchTarget.writeMask = wgpu::ColorWriteMask::All;
     wgpu::FragmentState marchFragment{};
-    marchFragment.module = module;
+    marchFragment.module = source;
     marchFragment.entryPoint = "fs_volume";
     marchFragment.targetCount = 1;
     marchFragment.targets = &marchTarget;
     wgpu::RenderPipelineDescriptor marchDesc{};
     marchDesc.label = "volume-march";
     marchDesc.layout = pipelineLayout;
-    marchDesc.vertex.module = module;
+    marchDesc.vertex.module = source;
     marchDesc.vertex.entryPoint = "vs_volume";
     marchDesc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
     marchDesc.primitive.cullMode = wgpu::CullMode::None;
@@ -348,7 +427,7 @@ Result<void> VolumeRenderer::Impl::createPipelines(const wgpu::ShaderModule& mod
     compositeTarget.blend = &blend;
     compositeTarget.writeMask = wgpu::ColorWriteMask::All;
     wgpu::FragmentState compositeFragment{};
-    compositeFragment.module = module;
+    compositeFragment.module = source;
     compositeFragment.entryPoint = "fs_composite";
     compositeFragment.targetCount = 1;
     compositeFragment.targets = &compositeTarget;
@@ -363,6 +442,10 @@ Result<void> VolumeRenderer::Impl::createPipelines(const wgpu::ShaderModule& mod
         marchPipeline = *march;
     }
     compositePipeline = *composite;
+    module = source;
+    plainMarchPipeline = nullptr; // a reload's is made from the new source when a frame next asks
+    plainBackground.reset();
+    plainFailed = false;
     return {};
 }
 
@@ -627,6 +710,11 @@ void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, st
 
     im.activeThisFrame = true;
     im.marchThisFrame = march;
+    im.plainThisFrame = march && quality.volumeSpecialised &&
+                        volumeFeatures(scene.atmospherics, static_cast<int>(u.selfShadow.x), u.selfShadow.y,
+                                       u.mediaInfo.y) == 0 &&
+                        im.ensurePlainMarch(); // ADR-3383
+    stats_.plainMarch = im.plainThisFrame;
     stats_.steps = march ? static_cast<std::uint32_t>(steps) : 0u;
     stats_.glowSystems = glowSystems;
     // ADR-578 (§39): the two numbers that decide this pass's cost and were not in any record.
@@ -666,7 +754,7 @@ void VolumeRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::TextureVi
             im.timeline != nullptr ? im.timeline->mark("volume.march", gpu::FrameTimeline::PassKind::Render)
                                    : nullptr;
         gpu::encodePass(im.timeline, encoder, desc, im.half.width(), im.half.height(), [&](wgpu::RenderPassEncoder& pass, bool) {
-            pass.SetPipeline(im.marchPipeline);
+            pass.SetPipeline(im.plainThisFrame ? im.plainMarchPipeline : im.marchPipeline);
             pass.SetBindGroup(0, frameBindGroup);
             pass.SetBindGroup(1, im.marchGroup);
             pass.Draw(3);
@@ -695,6 +783,19 @@ void VolumeRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::TextureVi
     stats_.volumeMs = im.lastMs;
     stats_.marchMs = im.lastMarchMs;
     stats_.compositeMs = im.lastCompositeMs;
+}
+
+void VolumeRenderer::setDeferredPipelines(bool on) { impl_->deferPipelines = on; }
+
+std::size_t VolumeRenderer::pendingPipelines() const {
+    return impl_->plainBackground && !impl_->plainBackground->done ? 1 : 0;
+}
+
+void VolumeRenderer::retainOnDemandPipelines() {
+    if (impl_->plainBackground && impl_->plainBackground->done) {
+        static_cast<void>(impl_->ensurePlainMarch());
+    }
+    impl_->keepPlainMarch();
 }
 
 void VolumeRenderer::setTimeline(gpu::FrameTimeline* timeline) { impl_->timeline = timeline; }
