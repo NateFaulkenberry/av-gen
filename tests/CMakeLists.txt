@@ -106,6 +106,7 @@ target_sources(avgen_tests PRIVATE
     # reason: an editor whose behaviour can only be checked by looking at it is an editor nobody
     # checks. The drawing half (viewport_overlay.cpp, world_edit_panel.cpp) is not on this list.
     "${CMAKE_SOURCE_DIR}/src/ui/edit_history.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/undo_files.cpp" # ADR-3385
     "${CMAKE_SOURCE_DIR}/src/ui/world_edit.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/world_probe.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/brush.cpp"
