@@ -43,6 +43,9 @@ Two failures on one day in Studio, on a project with no clouds.
    still starts it with a thin band, until that size itself was measured. The live window, whose scale moves in mid-show,
    draws it whole only when a quarter of the limit would cover the expected cost. A stamp the driver did not write reads
    0 ms and is not a measurement.
+   Measured without a window on Glowmere Valley 2 at 1280x720, High: with one cost for a label the motion blur's 2304-pixel tile
+   pass, 1 ms, made its full pass look like 280 ms, and 246 of 247 frames were cut and waited for. With a cost for each size
+   it was 1 of 250, the second frame.
 
    **Bands begin and end on multiples of 32 rows.** With band edges anywhere else, shaders that take a screen derivative
    (`fwidth`) drew a few pixels differently: the energy shield, the trail and the portal, out of the 49 effect kinds.
