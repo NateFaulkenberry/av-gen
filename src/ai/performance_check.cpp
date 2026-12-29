@@ -74,6 +74,14 @@ constexpr float kAlikePlace = 0.12f;
 constexpr float kPart = 45.0f;        // ... that are this far apart between
 constexpr double kPartSeconds = 1.5;
 
+// A hand that goes somewhere and a body that has no part in it (ADR-3387). Metres of a body with 0.9 m legs; the least is over what a breath gives.
+constexpr float kFarHand = 0.25f;     // from where it set off: less asks nothing of a body
+constexpr float kHandGoes = 0.05f;    // a second: slower is standing
+constexpr float kHeadPart = 0.03f;    // the head or ...
+constexpr float kHipsPart = 0.015f;   // ... the hips somewhere else, or ...
+constexpr float kTurnPart = 4.0f;     // ... the chest or the head turned, degrees
+constexpr double kPartAround = 0.25;  // seconds before the hand sets off and after it arrives that count
+
 struct Loaded {
     scene::Scene scene;
     [[nodiscard]] const scene::SkinnedRig& rig() const { return scene.rigs.front(); }
@@ -1522,6 +1530,81 @@ Result<void> findHead(PerformanceReport& report, const fs::path& glb, const Made
                                                "look from one place to the other in one move",
                                                most),
                                    static_cast<double>(at) / made.fps, head});
+    }
+    return {};
+}
+
+Result<void> findStillBody(PerformanceReport& report, const fs::path& glb, const MadeTake& made, std::span<const BodyPart> hands, const TrunkJoints& trunk) {
+    auto loaded = load(glb);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    const scene::SkinnedRig& rig = (*loaded)->rig();
+    const scene::AnimationClip* clip = findClip(rig, made.clip);
+    if (clip == nullptr) {
+        return fail("the file has no clip '{}'", made.clip);
+    }
+    const auto find = [&](const std::string& name) -> Result<std::size_t> {
+        const auto it = std::ranges::find(rig.skeleton.joints, name, &scene::Joint::name);
+        if (it == rig.skeleton.joints.end()) {
+            return fail("the file has no joint '{}'", name);
+        }
+        return static_cast<std::size_t>(it - rig.skeleton.joints.begin());
+    };
+    const auto hips = find(trunk.hips);
+    const auto chest = find(trunk.chest);
+    const auto head = find(trunk.head);
+    for (const auto* j : {&hips, &chest, &head}) {
+        if (!*j) {
+            return std::unexpected(j->error());
+        }
+    }
+    const auto model = sample(rig, *clip, made.fps, made.frames);
+    const auto place = [&](std::size_t f, std::size_t j) { return glm::vec3(model[f][j][3]); };
+    const auto around = static_cast<std::size_t>(std::lround(kPartAround * made.fps));
+    const auto still = [&](std::size_t from, std::size_t to) {
+        const std::size_t a = from > around ? from - around : 0;
+        const std::size_t b = std::min(model.size() - 1, to + around);
+        for (std::size_t f = a; f <= b; ++f) { // each against every other: a body that went and came back took part too
+            for (std::size_t g = a; g < f; ++g) {
+                if (glm::length(place(f, *head) - place(g, *head)) > kHeadPart * made.unit || glm::length(place(f, *hips) - place(g, *hips)) > kHipsPart * made.unit ||
+                    degreesBetween(turnOf(model[f][*chest]), turnOf(model[g][*chest])) > kTurnPart ||
+                    degreesBetween(turnOf(model[f][*head]), turnOf(model[g][*head])) > kTurnPart) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    float most = 0.0f;
+    std::string who;
+    double when = 0.0;
+    for (const BodyPart& hand : hands) {
+        const auto h = find(hand.joints.empty() ? std::string{} : hand.joints.front());
+        if (!h) {
+            return std::unexpected(h.error());
+        }
+        const auto goes = [&](std::size_t f) { return f < model.size() && glm::length(place(f, *h) - place(f - 1, *h)) * made.fps > kHandGoes * made.unit; };
+        for (std::size_t f = 1; f < model.size(); ++f) {
+            if (!goes(f)) {
+                continue;
+            }
+            const std::size_t from = f - 1;
+            float far = 0.0f;
+            for (; goes(f); ++f) {
+                far = std::max(far, glm::length(place(f, *h) - place(from, *h)));
+            }
+            if (far > std::max(most, kFarHand * made.unit) && still(from, f - 1)) {
+                most = far;
+                who = hand.name;
+                when = static_cast<double>(from) / made.fps;
+            }
+        }
+    }
+    if (most > 0.0f) {
+        report.notes.push_back(fmt::format("{} moved {:.2f} m from {:.2f} s on and nothing else did: an arm that goes alone looks like a machine's. Let the weight, the chest "
+                                           "or the head have a part in it, unless the stillness is meant",
+                                           who, most, when));
     }
     return {};
 }

@@ -704,3 +704,65 @@ TEST_CASE("a head that steps from one way of looking to another in one frame is 
     CHECK(steps.findings.front().joint == "head");
     CHECK(std::abs(steps.findings.front().at - 1.0) < 0.3);
 }
+
+TEST_CASE("a hand that goes somewhere while the rest of the body stands dead is pointed out, and is no fault", "[ai][performance][adr3387]") {
+    // Head, chest and hips one over the other, and an arm that swings from the chest: 0.6 m long.
+    const std::vector<RigJoint> joints{{"hips", -1, {0.0f, 0.9f, 0.0f}}, {"chest", 0, {0.0f, 0.4f, 0.0f}}, {"head", 1, {0.0f, 0.3f, 0.0f}},
+                                       {"arm.l", 1, {0.2f, 0.1f, 0.0f}}, {"hand.l", 3, {0.6f, 0.0f, 0.0f}}, {"arm.r", 1, {-0.2f, 0.1f, 0.0f}}, {"hand.r", 5, {-0.6f, 0.0f, 0.0f}}};
+    struct Body {
+        float left = 0.0f; // degrees each arm swings to the front
+        float right = 0.0f;
+        float lean = 0.0f;   // of the chest
+        float glance = 0.0f; // of the head
+        float aside = 0.0f;  // the hips, metres
+    };
+    const auto check = [&](const std::string& name, const std::function<Body(double)>& at, float unit = 1.0f) {
+        const auto pose = [&](double t) {
+            std::vector<scene::Transform> p(joints.size());
+            for (std::size_t j = 0; j < joints.size(); ++j) {
+                p[j].position = joints[j].offset;
+            }
+            const Body b = at(t);
+            const auto turn = [](float degrees, const glm::vec3& axis) { return glm::angleAxis(glm::radians(degrees), axis); };
+            p[0].position.x += b.aside;
+            p[1].rotation = turn(b.lean, {1.0f, 0.0f, 0.0f});
+            p[2].rotation = turn(b.glance, {0.0f, 1.0f, 0.0f});
+            p[3].rotation = turn(-b.left, {0.0f, 1.0f, 0.0f});
+            p[5].rotation = turn(b.right, {0.0f, 1.0f, 0.0f});
+            return p;
+        };
+        const auto glb = writeRigGlb("still_" + name, joints, {clipOf("act", pose, 91)});
+        ai::MadeTake made;
+        made.clip = "act";
+        made.frames = 91;
+        made.seconds = 3.0;
+        made.unit = unit;
+        ai::PerformanceReport report;
+        const std::vector<ai::BodyPart> hands{{"the left hand", {"hand.l"}}, {"the right hand", {"hand.r"}}};
+        const auto done = ai::findStillBody(report, glb, made, hands, {"hips", "chest", "head"});
+        const auto unknown = ai::findStillBody(report, glb, made, hands, {"hips", "trunk", "head"});
+        std::filesystem::remove(glb);
+        CHECK(done.has_value());
+        CHECK_FALSE(unknown.has_value());
+        CHECK(report.findings.empty());
+        return report.notes;
+    };
+    const auto swing = [](double t) { return 90.0f * eased(t, 1.0, 1.6); }; // 0.85 m as the crow flies
+    const auto dead = check("dead", [&](double t) { return Body{.right = swing(t)}; });
+    CHECK(dead.size() == 1);
+    for (const std::string& note : dead) {
+        INFO(note);
+        CHECK(note.find("the right hand moved 0.8") != std::string::npos);
+        CHECK(note.find("nothing else did") != std::string::npos);
+    }
+    CHECK(check("breath", [&](double t) { return Body{.right = swing(t), .lean = 1.6f * static_cast<float>(std::sin(t * 1.85))}; }).size() == 1); // breathing is not taking part
+    CHECK(check("late", [&](double t) { return Body{.right = swing(t), .lean = 12.0f * eased(t, 2.3, 2.8)}; }).size() == 1);                      // nor is what comes long after
+    CHECK(check("both", [&](double t) { return Body{.left = swing(t), .right = swing(t)}; }).size() == 1);                                        // two dead arms are one remark
+    CHECK(check("there_and_back", [](double t) { return Body{.right = 90.0f * eased(t, 0.5, 1.0) * (1.0f - eased(t, 1.0, 1.5))}; }).size() == 1);
+    CHECK(check("leans", [&](double t) { return Body{.right = swing(t), .lean = 7.0f * eased(t, 0.9, 1.5)}; }).empty());
+    CHECK(check("glances", [&](double t) { return Body{.right = swing(t), .glance = 9.0f * eased(t, 0.8, 1.2)}; }).empty());
+    CHECK(check("shifts", [&](double t) { return Body{.right = swing(t), .aside = 0.04f * eased(t, 0.8, 1.4)}; }).empty());
+    CHECK(check("small", [](double t) { return Body{.right = 14.0f * eased(t, 1.0, 1.6)}; }).empty()); // 15 cm asks nothing of a body ...
+    CHECK(check("small_body", [](double t) { return Body{.right = 14.0f * eased(t, 1.0, 1.6)}; }, 0.3f).size() == 1); // ... unless it is a little one
+    CHECK(check("nothing", [](double) { return Body{}; }).empty());
+}

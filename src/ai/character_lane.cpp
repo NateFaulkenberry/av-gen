@@ -793,6 +793,18 @@ Measured measureTake(const Project& project, const Take& take, const std::string
             out.report.notes.push_back(fmt::format("how the head moves cannot be measured: {}", held.error().message));
         }
     }
+    if (const TrunkJoints trunk{joints.value("hips", std::string{}), spine.empty() ? std::string{} : spine.back().get<std::string>(), joints.value("head", std::string{})};
+        !trunk.hips.empty() && !trunk.chest.empty() && !trunk.head.empty()) {
+        std::vector<BodyPart> hands;
+        for (const auto& [part, called] : {std::pair{"hand.L", "the left hand"}, std::pair{"hand.R", "the right hand"}}) {
+            if (const std::string hand = joints.value(part, std::string{}); !hand.empty()) {
+                hands.push_back({called, {hand}});
+            }
+        }
+        if (const auto held = findStillBody(out.report, take.glb, take.made, hands, trunk); !held) {
+            out.report.notes.push_back(fmt::format("whether the body has a part in what the hands do cannot be measured: {}", held.error().message));
+        }
+    }
     if (!take.stage.is_object()) {
         return out;
     }
