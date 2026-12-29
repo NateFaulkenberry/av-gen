@@ -22,6 +22,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1684,4 +1685,32 @@ TEST_CASE("Watching a take leaves autosave writing the person's edit", "[take][p
     app::Engine reopened(app::EngineMode::Offline);
     REQUIRE(reopened.loadProject(rig.project.path).has_value());
     CHECK(reopened.params().find(rig.project.knob)->baseComponent(0) == Approx(edit));
+}
+
+TEST_CASE("Watching a take leaves live input on or off as it was", "[take][playback]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    stage.engine.update(stage.clock.tick());
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "live"));
+    REQUIRE(recorder.has_value());
+    for (int f = 0; f < 30; ++f) {
+        stage.step();
+    }
+    REQUIRE((*recorder)->stop().has_value());
+
+    app::Engine studio{app::EngineMode::Live}; // no device is opened: live control off, no input asked for
+    studio.setLiveControl(false);
+    REQUIRE(studio.loadProject(rig.project.path).has_value());
+    const bool before = GENERATE(false, true);
+    INFO("live input on before: " << before);
+    REQUIRE(studio.setLiveSonic(before).has_value());
+    app::TakePlaybackOptions options;
+    options.output = audio::AudioPlayer::Output::Pulled;
+    auto playback = app::TakePlayback::start(studio, rig.dir / "takes" / "live", options);
+    INFO((playback ? std::string() : playback.error().message));
+    REQUIRE(playback.has_value());
+    (*playback)->stop();
+    CHECK(studio.liveSonic() == before);
+    CHECK_FALSE(studio.liveSonicFromEdit());
+    CHECK_FALSE(studio.hasLiveInput());
 }

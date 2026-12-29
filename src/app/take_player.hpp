@@ -92,6 +92,8 @@ private:
     bool running_ = false;
     bool opened_ = false; // this player told the engine a take is playing
     Engine::AudioPlace audioBefore_;
+    bool liveBefore_ = false;         // live input as it was when the take was opened
+    bool liveFromEditBefore_ = false;
     float smoothingBefore_ = 1.0f;
     audio::AudioTempo tempoBefore_;
     std::optional<double> anchorBefore_;
