@@ -6,6 +6,7 @@
 #include "app/engine.hpp"
 #include "core/log.hpp"
 #include "scene/composition.hpp"
+#include "ui/e2e/e2e_logic.hpp"
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
@@ -630,15 +631,20 @@ void addPerformTests(std::vector<TestDef>& out) {
         // ADR-3360: a rehearsal must not make Studio drop frames. Opt-in and on a heavy project: the numbers mean
         // nothing on the fixture, and the job takes a second copy of the project.
         T t("perf.rehearsal-frames", "perf", "Studio's frames while a rehearsal job runs");
-        const auto line = [](Driver& d, const std::string& what) {
+        // The limits (ui/e2e/e2e_logic.hpp) come from runs with an empty pipeline cache: tighten them after the first warm one.
+        // The line for the report, and what is over the limits in it (empty: within them).
+        const auto line = [](Driver& d, const std::string& what, const ui::e2e::FrameLimits& limits) {
             const std::string said = fmt::format("{}: {} frames, worst {:.1f} ms, {} over 33 ms", what, d.timedFrames(),
                                                  d.worstFrameMs(), d.longFrames());
             d.note(said);
             log::info("studio-e2e: rehearsal-frames: {}", said);
+            const std::string over = ui::e2e::judgeFrames(
+                {.frames = d.timedFrames(), .worstMs = d.worstFrameMs(), .over33 = d.longFrames()}, limits);
+            return over.empty() ? over : fmt::format("{}: {}", what, over);
         };
         t.screen("Create")
             .component("rehearsal.run, the frame loop")
-            .expect("the same report for a baseline and for a rehearsal job; the numbers are read by a person")
+            .expect("Studio's frames stay within the limits left alone, and while a rehearsal job runs")
             .step("asked for, with a project",
                   [](Driver& d) {
                       if (std::getenv("AVGEN_E2E_REHEARSAL_PERF") == nullptr) {
@@ -679,8 +685,8 @@ void addPerformTests(std::vector<TestDef>& out) {
                       if (d.timedFrames() < 600) {
                           return StepResult::running("600 frames");
                       }
-                      line(d, "baseline");
-                      return StepResult::done();
+                      const std::string over = line(d, "baseline", ui::e2e::kRehearsalBaseline);
+                      return over.empty() ? StepResult::done() : StepResult::fail(over);
                   },
                   60.0)
             .step("start a rehearsal",
@@ -709,13 +715,15 @@ void addPerformTests(std::vector<TestDef>& out) {
                           return StepResult::running("the job");
                       }
                       const std::string phase = r.is_object() ? r.value("phase", std::string{}) : std::string{};
-                      line(d, fmt::format("during the rehearsal ({} after {:.0f} s, {})", state, seconds, phase));
+                      const std::string slow = line(
+                          d, fmt::format("during the rehearsal ({} after {:.0f} s, {})", state, seconds, phase),
+                          ui::e2e::kRehearsalWhileRendering);
                       if (!error.empty() || state == "failed" || state == "cancelled") {
                           return StepResult::fail(error.empty() ? r.dump() : error);
                       }
                       if (!over) {
                           static_cast<void>(d.callAssistantTool("job.cancel", {{"id", d.vars["job"]}}, &error));
-                          return StepResult::done();
+                          return slow.empty() ? StepResult::done() : StepResult::fail(slow);
                       }
                       const nlohmann::json report =
                           r.value("result", nlohmann::json::object()).value("rehearsal", nlohmann::json::object());
@@ -724,7 +732,7 @@ void addPerformTests(std::vector<TestDef>& out) {
                               log::info("studio-e2e: rehearsal-frames: {}: {}", key, report.at(key).dump());
                           }
                       }
-                      return StepResult::done();
+                      return slow.empty() ? StepResult::done() : StepResult::fail(slow);
                   },
                   100.0);
         out.push_back(t.take());

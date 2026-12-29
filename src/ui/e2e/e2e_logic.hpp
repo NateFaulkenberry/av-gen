@@ -148,4 +148,29 @@ struct Report {
 [[nodiscard]] std::optional<Report> reportFromJson(std::string_view text);
 [[nodiscard]] Report mergeReports(const std::vector<Report>& parts);
 
+// ---- frame limits
+// --------------------------------------------------------------------------------------------------
+struct FrameRun {
+    int frames = 0;
+    double worstMs = 0.0;
+    int over33 = 0; // frames that took more than 33 ms
+};
+// The limits of one stretch of frames.
+struct FrameLimits {
+    int minFrames = 0;        // fewer: the window was stalled or not being drawn
+    double worstMs = 0.0;     // no frame longer than this
+    double over33Share = 0.0; // no more than this share of them over 33 ms
+};
+// The numbers below come from runs with an empty pipeline cache only; tighten them after the first warm run.
+// perf.rehearsal-frames: Studio left alone with a heavy project open. Measured with an empty pipeline cache:
+// 600 frames, worst 43 ms, 1 over 33.
+inline constexpr FrameLimits kRehearsalBaseline{.minFrames = 600, .worstMs = 100.0, .over33Share = 0.02};
+// While a rehearsal job draws beside the window, on the same GPU. A job's frame there takes 30 to 70 ms of
+// GPU time, which a window frame can have to wait out. A frame of 4.6 s, pipelines built on the window's
+// thread, is what this is here to catch.
+inline constexpr FrameLimits kRehearsalWhileRendering{
+    .minFrames = 600, .worstMs = 250.0, .over33Share = 0.20};
+// Empty when the run is within the limits, else what is over them, in words.
+[[nodiscard]] std::string judgeFrames(const FrameRun& run, const FrameLimits& limits);
+
 } // namespace avgen::ui::e2e
