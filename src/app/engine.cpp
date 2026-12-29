@@ -5874,7 +5874,8 @@ public:
         for (const params::Track& track : timeline_.tracks()) {
             const std::string_view target = track.target;
             if (!(target.ends_with("/position") || target.ends_with("/rotation") || target.ends_with("/scale") ||
-                  target.ends_with("/visible"))) { // ADR-3231: what is hidden touches nothing
+                  target.ends_with("/visible") || // ADR-3231: what is hidden touches nothing
+                  target.ends_with("/lift"))) {   // ADR-3260: what floats, and all that is on it
                 continue;
             }
             for (const char c : target) {

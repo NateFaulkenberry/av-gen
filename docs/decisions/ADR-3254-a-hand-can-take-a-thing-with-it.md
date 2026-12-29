@@ -41,12 +41,12 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
   Its measuring of a take does not know that a thing is taken away: a body that later goes through where it lay is refused as going into it.
 - The next clip, or a loop, ends a carry. A thing carried while walking is therefore one performance, with the walk in it.
 - A person's drag moves the thing's own authored place by what was dragged. Out of the hand's reach it is no longer carried.
-- A carried thing presses plants aside as any moving body does (ADR-3235), and a wide blade under its middle can be pulled into a sheet. Any
-  body with keys does it: `kenney/grass_large.glb` at scale 1.25 in a 44 by 56 grid 0.24 m apart (middle at z 3, seed 5, position 0.12, turn 3.14, scale 0.35), and a solid box
-  0.19 by 0.44 by 0.19 m at (-0.3, 0.22, 0.34) with keys that lift it from second 1. The blade shows at once, and not without the keys.
-- Contacts on ground that floats by itself (a cloud formation's `bob`) are wrong, played or after a jump: a jump works the float out at the second it starts from, and contacts take
-  such ground to be where it was when they were set up. Older than carrying. A box keyed along a deck, both with the same `bob` (1 m, 7 s), has five contacts in a play to 8.3 s and
-  four after a jump there; without `bob` it has the same two.
+- A carried thing presses plants aside as any moving body does (ADR-3235), and a wide blade under its middle could be pulled into a sheet (mended in ADR-3259). Any
+  body with keys did it: `kenney/grass_large.glb` at scale 1.25 in a 44 by 56 grid 0.24 m apart (middle at z 3, seed 5, position 0.12, turn 3.14, scale 0.35), and a solid box
+  0.19 by 0.44 by 0.19 m at (-0.3, 0.22, 0.34) with keys that lift it from second 1. The blade showed at once, and not without the keys.
+- Contacts on ground that floats by itself (a cloud formation's `bob`) were wrong, played or after a jump, which ADR-3260 mends: a jump worked the float out at the second it started from, and contacts took
+  such ground to be where it was when they were set up. Older than carrying. A box keyed along a deck, both with the same `bob` (1 m, 7 s), had five contacts in a play to 8.3 s and
+  four after a jump there; without `bob` it had the same two.
 - An edit during a show is looked for when the show is over (ADR-3251), so a carry edited then is worked out again only afterwards.
 
 ## Cost

@@ -591,8 +591,11 @@ struct ObjectUniforms {
     // and z = its own: in the world for a mesh, in the source's space (as windPlant) for copies.
     // w = 1: contacts leave no marks on it (ADR-3247, Entity::unmarked).
     glm::vec4 press{0.0f};
+    // ADR-3259: xy = the root's world xz for a mesh (a copy has its own), z = the plant's half width: in metres for a mesh,
+    // in the source's space for copies.
+    glm::vec4 pressRoot{0.0f};
 };
-static_assert(sizeof(ObjectUniforms) == 688);
+static_assert(sizeof(ObjectUniforms) == 704);
 static_assert(offsetof(ObjectUniforms, morph) == 656);
 static_assert(offsetof(ObjectUniforms, model) == 0);
 static_assert(offsetof(ObjectUniforms, normalMatrix) == 64);

@@ -147,6 +147,7 @@ struct Cause {
     std::uint32_t index = 0; // into what noted it
     glm::vec3 point{0.0f}, normal{0.0f, 1.0f, 0.0f}, direction{0.0f, 0.0f, 1.0f};
     std::string_view entity, other, surface;
+    std::uint32_t drift = 0; // as `Floating::drift`: `point` is then where it is while that rests
 };
 [[nodiscard]] Cause causeOf(const ContactLog& log, std::uint32_t record, const RuleSet& rules);
 // Of the print a foot left: where and when all of it was down, rather than where it first touched.

@@ -1,4 +1,5 @@
 // What a passing body presses aside (ADR-3235): the same after any scrub, whatever order it is taken in, and smooth.
+#include "contact/plant_lean.hpp"
 #include "contact/press.hpp"
 #include "contact/recorder.hpp"
 #include "rendering/contact_map_view.hpp"
@@ -172,4 +173,74 @@ TEST_CASE("presses fade before the map's edge, and a camera cut moves no plant",
     for (std::size_t i = 0; i < now.size(); ++i) {
         CHECK(now[i].amount == before[i].amount);
     }
+}
+
+// ADR-3259.
+TEST_CASE("a blade that lies across the middle of a press is not pulled into a sheet", "[contact][press][adr3235][adr3259]") {
+    const contact::Press body{{0.0f, 0.0f}, {0.0f, 0.0f}, 0.5f, 1.0f};
+    // Where the edges of a blade go: `half` metres to each side of a root at `root`, `up` metres above the ground.
+    const auto across = [&](const glm::vec2& root, float half, float up, float height, float halfWidth) {
+        glm::vec3 end[2];
+        for (int i = 0; i < 2; ++i) {
+            const glm::vec2 at = root + glm::vec2(i == 0 ? -half : half, 0.0f);
+            const glm::vec2 read = glm::mix(root, at, contact::plantParts(halfWidth));
+            end[i] = glm::vec3(at.x, up, at.y) + contact::leanOf(contact::pushAt({&body, 1}, read), up, height);
+        }
+        return end[1] - end[0];
+    };
+    for (const float root : {-0.2f, -0.08f, 0.0f, 0.05f, 0.12f, 0.3f}) {
+        for (const float half : {0.03f, 0.1f, 0.2f}) {
+            for (const float up : {0.1f, 0.25f, 0.4f}) {
+                INFO("root " << root << " half " << half << " up " << up);
+                CHECK(glm::length(across({root, 0.0f}, half, up, 0.4f, 0.3f)) < 1.05f * 2.0f * half);
+            }
+        }
+    }
+    // A wide bush still parts where the body goes through: each side goes its own way.
+    const glm::vec3 parted = across({0.0f, 0.0f}, 0.3f, 0.6f, 0.8f, 1.2f);
+    CHECK(parted.x > 0.6f + 0.3f);
+    // And a narrow one next to the body still goes away from it.
+    CHECK(contact::leanOf(contact::pushAt({&body, 1}, {0.2f, 0.0f}), 0.4f, 0.4f).x > 0.2f);
+}
+
+TEST_CASE("a hand takes a plant along from where the body beside it has it", "[contact][press][adr3261]") {
+    const glm::vec2 plant(0.0f, 0.0f);
+    contact::Present body;
+    body.base = {-0.35f, 0.0f, -0.3f}; // near enough to lean on it, towards +x and +z
+    body.radius = 0.4f;
+    contact::ContactLog log;
+    contact::Record r;
+    r.begin = 1.0;
+    r.kind = contact::Kind::Hand;
+    const std::uint32_t record = log.begin(r);
+    const auto at = [&](double now) {
+        std::vector<Press> out;
+        contact::pressesAt(log, std::span(&body, 1), now, out);
+        return contact::pushAt(out, plant);
+    };
+    const glm::vec2 alone = at(1.0);
+    REQUIRE(alone.x > 0.1f);
+    REQUIRE(alone.y > 0.1f);
+    contact::Push p;
+    p.record = record;
+    p.place = plant;
+    for (const glm::vec2 over : {glm::vec2(0.0f), glm::vec2(-0.02f, 0.0f), glm::vec2(-0.6f, 0.1f), glm::vec2(0.3f, -0.4f)}) {
+        p.at += 1.0;
+        p.over = over;
+        log.push(p);
+        const glm::vec2 is = at(p.at);
+        INFO(over.x << ", " << over.y << " gives " << is.x << ", " << is.y << " from " << alone.x << ", " << alone.y);
+        CHECK(glm::length(is - (alone + over)) < 1e-4f);
+    }
+    // The map is read between samples that are off the root, and there it goes the same way.
+    std::vector<Press> hand;
+    contact::pressesAt(log, {}, p.at, hand);
+    for (const glm::vec2 beside : {glm::vec2(0.08f, 0.08f), glm::vec2(-0.08f, 0.08f), glm::vec2(0.08f, -0.08f), glm::vec2(-0.08f, -0.08f)}) {
+        CHECK(glm::length(contact::pushAt(hand, beside) - p.over) < 0.03f);
+    }
+    // Let go: upright within a second, past it, and at rest where the body has it.
+    log.end(record, p.at);
+    CHECK(glm::length(at(p.at + 0.01) - (alone + p.over)) < 0.01f);
+    CHECK((at(p.at + 1.0) - alone).x < 0.0f);
+    CHECK(glm::length(at(p.at + 4.5) - alone) < 1e-6f);
 }

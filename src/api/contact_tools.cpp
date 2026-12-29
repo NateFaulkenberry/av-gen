@@ -11,6 +11,7 @@
 #include "api/version.hpp"
 #include "app/contact_scan.hpp"
 #include "app/engine.hpp"
+#include "contact/plant_lean.hpp"
 #include "contact/press.hpp"
 #include "contact/rules.hpp"
 #include "scene/composition.hpp"
@@ -329,6 +330,13 @@ public:
             if (path[i].entity == r.entity) {
                 const contact::Press p = contact::pressFrom(path[i]);
                 out.most = std::max(out.most, glm::length(contact::pushAt({&p, 1}, {plant.root.x, plant.root.z})) * gives);
+            }
+        }
+        const auto& pushes = scan_.log.pushes();
+        for (std::size_t i = 0; r.kind == Kind::Hand && i < pushes.size() && pushes[i].at <= end; ++i) { // ADR-3261
+            const Record& of = scan_.log.records()[pushes[i].record];
+            if (of.begin == r.begin && of.entity == r.entity && of.part == r.part) {
+                out.most = std::max(out.most, glm::length(pushes[i].over) * gives);
             }
         }
         out.most = std::min(out.most, 1.0f);
@@ -861,6 +869,11 @@ std::string plannedAdvice(const Record& r) {
         switch (r.reason) {
         case contact::Reason::NotThere: return "show it at that second, and check that the contact names a node of the scene or a layer of its plants";
         case contact::Reason::OutOfReach:
+            if (r.kind == Kind::Body) { // hips and spine are bones deep inside the body
+                return fmt::format("if the body is seen to rest on it, the contact is measured from the bone and not from the skin: give it a `point`, the skin's place in "
+                                   "the joint's own space. If not, move the character or the thing: the nearest of the surface is at [{:.2f}, {:.2f}, {:.2f}]", r.point.x,
+                                   r.point.y, r.point.z);
+            }
             return fmt::format("move the character or the thing: the nearest of the surface is at [{:.2f}, {:.2f}, {:.2f}] and has to come {} nearer to the hand", r.point.x,
                                r.point.y, r.point.z, centimetres(r.gap));
         case contact::Reason::NotMeasured: return "let the cue play with adjust final, blended in before the contact; a character is named by its actor, not by its node";

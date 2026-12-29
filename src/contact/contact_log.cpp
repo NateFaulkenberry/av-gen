@@ -78,6 +78,15 @@ std::vector<std::uint32_t> ContactLog::keepOnly(const std::function<bool(const R
         }
     }
     prints_ = std::move(prints);
+    ChunkedList<Push> pushes;
+    for (std::size_t i = 0; i < pushes_.size(); ++i) {
+        Push p = pushes_[i];
+        p.record = went[p.record];
+        if (p.record != kForgotten) {
+            pushes.push(p);
+        }
+    }
+    pushes_ = std::move(pushes);
     return went;
 }
 
@@ -87,6 +96,7 @@ void ContactLog::clear() {
     records_.clear();
     path_.clear();
     prints_.clear();
+    pushes_.clear();
 }
 
 NameId ContactLog::findName(std::string_view name) const {
