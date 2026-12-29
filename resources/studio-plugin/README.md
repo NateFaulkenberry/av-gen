@@ -10,6 +10,7 @@ where the app is installed (see `src/ai/studio_plugin.hpp`); nothing here names 
 | `houdini-authoring` | the art agent, when Houdini can run | `src/ai/houdini_lane.cpp` (the runner and its helpers), Houdini's own help |
 | `art-apps` | the art agent, when any art application can run | `src/ai/art_apps.hpp`, `src/ai/agent_roles.cpp` |
 | `rigged-models` | the art agent, when Blender can run | `src/ai/art_lane.cpp` (the prelude's rig helpers), `docs/api/gltf-export.md` |
+| `tiling-materials` | the art agent, when Blender can run | `src/ai/art_tiles.cpp` (the prelude's helpers), `src/api/material_tools.cpp` |
 | `character-performance` | the art agent, when Blender can run | `src/ai/performance_format.cpp`, `src/ai/character_motion/acting.py`, `src/ai/character_lane.cpp` |
 | `filmed-takes` | the art agent, when Blender can run | `src/api/footage_tools.cpp`, `src/footage/split.cpp`, `src/ai/character_motion/edits.py` |
 | `shader-layers` | the engine agent | `docs/shaders.md`, `src/api/shader_tools.cpp`, `src/shaders/shader_safety.hpp` |

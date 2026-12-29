@@ -395,7 +395,7 @@ TEST_CASE("App choice: every lane tool a skill names exists, and 'chain N' point
     const std::regex tool("\\b(blender|houdini|designer|painter|sampler|character|motion|performance)\\.([a-z_]+)\\b");
     std::string all;
     for (const std::string& folder : {"art-apps", "art-handoff", "character-performance", "filmed-takes", "designer-authoring", "houdini-authoring", "painter-authoring",
-                                      "rigged-models", "sampler-authoring", "scene-authoring", "shader-layers"}) {
+                                      "rigged-models", "sampler-authoring", "scene-authoring", "shader-layers", "tiling-materials"}) {
         const std::string text = skillText(folder);
         all += text + "\n";
         for (auto it = std::sregex_iterator(text.begin(), text.end(), tool); it != std::sregex_iterator(); ++it) {

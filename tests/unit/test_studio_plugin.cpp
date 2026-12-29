@@ -156,7 +156,8 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     const auto blender = ai::agentRoles(ai::ArtApps::blenderOnly(true), {}, true);
     CHECK(blender[1].skills ==
           std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:art-apps",
-                                   "avgen-studio:rigged-models", "avgen-studio:character-performance", "avgen-studio:filmed-takes"});
+                                   "avgen-studio:rigged-models", "avgen-studio:tiling-materials",
+                                   "avgen-studio:character-performance", "avgen-studio:filmed-takes"});
     CHECK(blender.front().skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff",
                                                              "avgen-studio:shader-layers", "avgen-studio:audio-analysis",
                                                              "avgen-studio:audio-visual-direction"});

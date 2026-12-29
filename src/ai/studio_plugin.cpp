@@ -14,7 +14,7 @@ constexpr const char* kSkillFolders[] = {"scene-authoring",   "art-handoff",    
                                          "houdini-authoring", "designer-authoring", "rigged-models",
                                          "painter-authoring", "sampler-authoring", "shader-layers",
                                          "audio-analysis",    "audio-visual-direction", "character-performance",
-                                         "filmed-takes"};
+                                         "filmed-takes",      "tiling-materials"};
 constexpr const char* kOrchestratorSkills[] = {"audio-analysis", "audio-visual-direction"};
 }
 
@@ -45,6 +45,7 @@ std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& a
     }
     if (role == "art" && apps.available("blender")) {
         out.push_back(name("rigged-models"));
+        out.push_back(name("tiling-materials"));      // ADR-3368
         out.push_back(name("character-performance")); // ADR-3283
         out.push_back(name("filmed-takes"));          // ADR-3296
     }
