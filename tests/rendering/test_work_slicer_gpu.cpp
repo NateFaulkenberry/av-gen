@@ -415,8 +415,8 @@ EFFECT_BANDS_CASE(A, "trail, shield, portal", Kind::Trail, Kind::EnergyShield, K
 EFFECT_BANDS_CASE(B, "plasma, force field, charge", Kind::Plasma, Kind::ForceField, Kind::ChargeUp)
 EFFECT_BANDS_CASE(C, "beam, halo, bubble", Kind::LightBeam, Kind::Halo, Kind::Bubble)
 EFFECT_BANDS_CASE(D, "tear, lightning, arc", Kind::RealityTear, Kind::Lightning, Kind::Arc)
-EFFECT_BANDS_CASE(E, "electric field, discharge, shockwave", Kind::ElectricField, Kind::Discharge, Kind::Shockwave)
-EFFECT_BANDS_CASE(F, "ripple, ground pulse", Kind::Ripple, Kind::GroundPulse)
+EFFECT_BANDS_CASE(E, "electric field, discharge", Kind::ElectricField, Kind::Discharge)
+EFFECT_BANDS_CASE(F, "shockwave, ripple, ground pulse", Kind::Shockwave, Kind::Ripple, Kind::GroundPulse)
 #undef EFFECT_BANDS_CASE
 
 TEST_CASE("every effect with geometry of its own is drawn in bands by one case", "[slices][effects][adr3274]") {

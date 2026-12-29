@@ -50,6 +50,16 @@ ADR-3274 puts a further band at 2 to 3 ms in a render and a wait at about 11 ms 
 pieces are about 0.15 s once per render and 0.7 s once per session in the window. A pass first seen later in a session, an
 effect switched on for one, pays its own share then: up to 17 waits. These times are worked out, not measured.
 
+Measured since, without a window: the live loop at 1280x720, High, warm pipeline cache, five runs each in turn, medians.
+
+| First frame | Waits before | Waits after | Before | After |
+|---|---|---|---|---|
+| Event Horizon | 30 | 92 | 103 ms | 162 ms |
+| Glowmere Valley 2 | 36 | 117 | 410 ms | 497 ms |
+
+No later frame waited, and the frames settled as soon as before. That is about 1 ms for each extra wait; in the window it
+may be more, and was not measured there.
+
 With the same 600 ms under a free sky, the longest piece is now under 170 ms at 540 rows and up, and under 200 ms at 360,
 where 64 rows are the smallest step.
 
