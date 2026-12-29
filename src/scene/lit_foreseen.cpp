@@ -5,6 +5,7 @@
 #include "world/effects/effect_instance.hpp"
 #include "world/effects/effect_registry.hpp"
 
+#include <algorithm>
 #include <string_view>
 
 namespace avgen::rendering {
@@ -24,7 +25,12 @@ std::uint32_t foreseenLitFeatures(const scene::Scene& scene, std::span<const wor
             continue;
         }
         const scene::Material& m = e.material;
-        if (!m.program.empty()) mask |= kLitPrograms;
+        // Only a program the scene carries is ever drawn (a water surface names one it does not).
+        if (!m.program.empty() && std::ranges::any_of(scene.materialPrograms, [&](const scene::MaterialProgram& p) {
+                return p.name == m.program;
+            })) {
+            mask |= kLitPrograms;
+        }
         if (m.toon.enabled()) mask |= kLitToon;
         if (m.thinFilm.enabled() || m.anisotropy.enabled()) mask |= kLitOptics;
         if (m.heightTexture.valid()) mask |= kLitHeight;

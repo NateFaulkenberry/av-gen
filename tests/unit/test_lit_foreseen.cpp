@@ -36,6 +36,7 @@ TEST_CASE("foreseen lit features: what a route, a track or a cue can switch on",
     const std::vector<std::string> stylized{"scene/stylized"};
     CHECK(foreseenLitFeatures(s, {}, stylized) == rendering::kLitStyled);
 
+    s.materialPrograms.emplace_back().name = "paint";
     scene::Entity& hidden = s.addEntity("later", s.addMesh(scene::makeIcosphere(1.0f, 1)));
     hidden.material.program = "paint";
     hidden.visible = false;
@@ -51,4 +52,11 @@ TEST_CASE("foreseen lit features: what a route, a track or a cue can switch on",
     CHECK(foreseenLitFeatures(s, {}, {}) == 0u);
     const std::vector<std::string> lights{"lights/panel/enabled"};
     CHECK(foreseenLitFeatures(s, {}, lights) == rendering::kLitAreaLights);
+}
+
+TEST_CASE("foreseen lit features: a program the scene does not carry is never drawn", "[render][litfeatures]") {
+    scene::Scene s;
+    scene::Entity& pool = s.addEntity("pool", s.addMesh(scene::makeIcosphere(1.0f, 1)));
+    pool.material.program = "pool_water";
+    CHECK(foreseenLitFeatures(s, {}, {}) == 0u);
 }
