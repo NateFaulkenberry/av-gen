@@ -151,7 +151,7 @@ Measured on 2026-12-29 with `tools/music_lab/score/bench.py` on an M2 Max with 6
 - **Questions after that are quick.** An agent's reads took 0.5 to 16 ms on the first song and at most 37 ms on the second.
 - **The answer was the same in every run.**
 - **Apple's helper is a separate process:** 4.6 s and 5.3 s of the analysis, with up to 650 MB of its own.
-- **The Mac was not idle.** Another program was rendering, and 60 to 83 % of the processor was free, below the script's bar of 85 %. The runs still agreed within 4 % on the three slow steps, so read these as slightly high.
+- **The Mac was not idle.** Another program was rendering, and 60 to 83 % of the processor was free, below the script's bar of 85 %. Runs of the same step still differed by at most about 5 % when opening for the first time and analysing, so read these as slightly high.
 
 ## What this does not show
 
