@@ -1,0 +1,46 @@
+#pragma once
+
+// The automatic clean-up of the open project (ADR-3385), as whoever runs the engine drives it: once a frame, with what only
+// the host knows. It hears that a round of the assistant's has ended, reads from the engine and its edit history whether
+// anything goes on, and hands both to the ProjectCleaner. Nothing here needs a window.
+
+#include "app/project_cleaner.hpp"
+
+#include <functional>
+#include <memory>
+
+namespace avgen::ai {
+class AgentTask;
+}
+namespace avgen::app {
+class EditSystem;
+class Engine;
+} // namespace avgen::app
+
+namespace avgen::app::cleanup {
+
+class CleanupHost {
+public:
+    struct Frame {
+        bool enabled = false;
+        Level level = Level::Balanced;
+        double now = 0.0;                    // seconds, steady
+        bool away = false;                   // a take is being watched: the engine holds the take's project, not the person's
+        bool writable = false;               // this session may write the open project, and it is no example
+        bool busy = false;                   // a render, a show, a recording, a take being watched, an edit held, or input
+        std::shared_ptr<ai::AgentTask> task; // the assistant's last request; may be null
+    };
+    // `textures`: the shared texture folder. `otherCopy`: whether another copy of Studio runs.
+    CleanupHost(Engine& engine, EditSystem& edits, std::filesystem::path textures, std::function<bool()> otherCopy);
+    void frame(const Frame& f);
+    [[nodiscard]] ProjectCleaner& cleaner() { return cleaner_; }
+
+private:
+    Engine& engine_;
+    EditSystem& edits_;
+    ProjectCleaner cleaner_;
+    std::shared_ptr<ai::AgentTask> seen_; // the last request whose end was heard of
+    bool following_ = false;
+};
+
+} // namespace avgen::app::cleanup
