@@ -4123,8 +4123,12 @@ void Application::serviceCleanup() {
         lastInputSeconds_ = f.now;
     }
     f.away = watching_ != nullptr;
-    f.busy = show || working || f.away || (takes_ != nullptr && takes_->recording()) || hands.held ||
-             store_->session.transaction.has_value() || f.now - lastInputSeconds_ < 2.0;
+    f.busyWith = show                                        ? "a show is running"
+                 : working                                    ? "a render or another job is running"
+                 : takes_ != nullptr && takes_->recording()   ? "a take is being recorded"
+                 : store_->session.transaction.has_value()    ? "an edit is open"
+                                                              : "";
+    f.input = hands.held || f.now - lastInputSeconds_ < 2.0;
     cleanup_->frame(f);
     if (panel_ != nullptr) {
         panel_->settings.cleanupPaused = cleanup_->cleaner().paused();
@@ -7656,6 +7660,11 @@ void Application::handleInputEvent(const SDL_Event& event) {
                     receipt - std::chrono::duration_cast<core::Clock::duration>(
                                   std::chrono::nanoseconds(ageNs)),
                     receipt);
+            }
+            // Dear ImGui forgets these when a frame ends, before autosave and the clean-up look (handsNow): a scroll, and
+            // text that comes without a key (dictation).
+            if (event.type == SDL_EVENT_MOUSE_WHEEL || event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_TEXT_EDITING) {
+                lastInputSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
             }
             if (event.type == SDL_EVENT_MOUSE_MOTION) {
                 ++uiMotionEvents_;

@@ -59,7 +59,9 @@ void CleanupHost::frame(const Frame& f) {
     }
     c.project = project_;
     c.writable = f.writable;
-    c.quiet = !request && !f.busy && !f.away && !engine_.isPlaying();
+    c.busyWith = request ? "a request is running" : f.away ? "a take is being watched" : !f.busyWith.empty() ? f.busyWith
+                 : engine_.isPlaying() ? "the project is playing" : std::string_view{};
+    c.quiet = c.busyWith.empty() && !f.input;
     c.saved = !engine_.revisions().dirty() && !engine_.savePending();
     // Anything that could make the project name another file moves one of these.
     c.state = {engine_.projectGeneration(), engine_.revisions().project, engine_.transactionEdits(), engine_.unrecordedEpoch(),

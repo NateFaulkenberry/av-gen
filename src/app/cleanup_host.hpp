@@ -29,7 +29,8 @@ public:
         double quietSeconds = ProjectCleaner::kQuietSeconds;
         bool away = false;                   // a take is being watched: the engine holds the take's project, not the person's
         bool writable = false;               // this session may write the open project, and it is no example
-        bool busy = false;                   // a render, a show, a recording, a take being watched, an edit held, or input
+        std::string_view busyWith;           // "a render is running", a show, a recording, an open edit; empty: nothing
+        bool input = false;                  // the person types, moves the pointer or holds something, or has just now
         std::shared_ptr<ai::AgentTask> task; // the assistant's last request; may be null
     };
     // `textures`: the shared texture folder. `usedElsewhere`: ProjectCleaner::Hooks.

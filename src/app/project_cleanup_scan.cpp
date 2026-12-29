@@ -76,6 +76,26 @@ bool studioRole(const std::string& role) { return !role.empty() && role != "pers
 
 } // namespace
 
+namespace {
+// A request that ended and changed nothing, rendered nothing and gave no agent work.
+bool madeNothing(const JournalState& journal, const JournalIteration& i) {
+    if (!i.outcome || !i.outcome->changedTargets.empty() ||
+        std::ranges::any_of(journal.delegations, [&](const JournalDelegation& d) { return d.iteration == i.id; })) {
+        return false;
+    }
+    const nlohmann::json& affected = i.outcome->affected;
+    if (affected.is_object() && affected.contains("jobs") && !affected.at("jobs").empty()) {
+        return false;
+    }
+    for (const auto& [role, v] : i.outcome->byAgent.items()) {
+        if (role != "avgen" && role != "orchestrator" && role != "assistant" && v.is_object() && v.value("toolCalls", 0) > 0) {
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
 Result<Facts> scanProject(const fs::path& project, const std::vector<std::string>& openState, const StopFn& stop) {
     Facts facts;
     std::error_code ec;
@@ -132,6 +152,12 @@ Result<Facts> scanProject(const fs::path& project, const std::vector<std::string
         const auto t = epochOf(i.at);
         if (!t) {
             problem("the project's history of requests has a round with no time");
+            continue;
+        }
+        if (madeNothing(journal, i)) {
+            // A question or a remark: Create gives it the number of the round to come, and what is on show is still the
+            // round before's. As a round of its own it would make that one old.
+            numbers[i.id] = facts.rounds.empty() ? 0 : facts.rounds.back().n;
             continue;
         }
         numbers[i.id] = i.n;

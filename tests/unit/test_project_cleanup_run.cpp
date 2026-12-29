@@ -692,7 +692,7 @@ TEST_CASE("the clean-up waits only for a copy that uses the same project", "[cle
     oldPictures(p);
     fs::create_directory_symlink(p.dir / "renders", linking.dir / "renders");
     naming.write("cave.json", R"({"scene":"cave.scene.json","song":"../../)" + p.base.filename().string() + R"(/cave/song.wav"})", 3);
-    const fs::path records = p.base / "records";
+    const fs::path records = unrelated.base / "records";
     const auto before = p.contents();
 
     // Runs one clean-up with this copy running, then says whether it was held.
@@ -832,6 +832,63 @@ TEST_CASE("a copy says which folders it has open, and only programs named avgen 
     const auto copies = runningCopies();
     CHECK(std::ranges::count(copies, copy.pid()) == 1);
     CHECK(std::ranges::count(copies, other.pid()) == 0);
+}
+
+TEST_CASE("a question after a round does not make the round an old one", "[cleanup]") {
+    const Project p;
+    oldPictures(p);
+    // Create gives a question the number of the round to come.
+    const auto ask = [&](int day, json outcome) {
+        p.journal({{"v", 1}, {"type", "iteration"}, {"id", "s/q" + std::to_string(day)}, {"n", 4}, {"request", "why is it dark?"}, {"at", Project::day(day)}});
+        outcome.update({{"v", 1}, {"type", "outcome"}, {"iteration", "s/q" + std::to_string(day)}, {"state", "completed"}, {"at", Project::day(day)}});
+        p.journal(outcome);
+    };
+    const Plan before = p.plan();
+    ask(4, {{"summary", "The sun is low."}});
+    const Plan after = p.plan();
+    CHECK(after.round == 3);
+    CHECK(after.find("renders/checks/r3_0.png")->action == Action::Keep);
+    for (std::size_t i = 0; i < before.items.size(); ++i) {
+        INFO(before.items[i].path);
+        CHECK(after.items[i].action == before.items[i].action);
+    }
+    SECTION("one that rendered is a round") {
+        ask(5, {{"transaction", {{"affected", {{"jobs", {"job-9"}}}}}}});
+        CHECK(p.plan().round == 4);
+    }
+    SECTION("one an agent worked on is a round") {
+        ask(5, {{"byAgent", {{"art", {{"toolCalls", 2}}}}}});
+        CHECK(p.plan().round == 4);
+    }
+    SECTION("one that changed the scene is a round") {
+        ask(5, {{"transaction", {{"changedTargets", {"camera/fov"}}}}});
+        CHECK(p.plan().round == 4);
+    }
+}
+
+TEST_CASE("a clean-up that is due says why it has not begun", "[cleanup]") {
+    const Project p;
+    oldPictures(p);
+    Cleaner w(p);
+    CHECK(w.cleaner.waiting().empty()); // none is due
+    w.cleaner.roundEnded();
+    w.c.quiet = false;
+    w.c.busyWith = "a render or another job is running";
+    w.after(1.0);
+    CHECK(w.cleaner.waiting() == "a render or another job is running");
+    w.c.quiet = true;
+    w.c.busyWith = {};
+    w.after(1.0);
+    CHECK(w.cleaner.waiting() == "waiting for a quiet moment");
+    w.c.saved = false;
+    w.after(60.0);
+    CHECK(w.cleaner.waiting() == "waiting for the project to be saved");
+    w.c.saved = true;
+    w.after(0.1);
+    CHECK(w.cleaner.waiting() == "starting");
+    w.settle();
+    w.after(0.1);
+    CHECK(w.cleaner.waiting().empty());
 }
 
 TEST_CASE("a project whose history cannot be read says that its clean-up is paused", "[cleanup]") {

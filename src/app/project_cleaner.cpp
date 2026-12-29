@@ -134,7 +134,18 @@ void ProjectCleaner::service(const Conditions& c) {
         }
         return;
     }
-    if (c.project.empty() || !c.writable || !c.quiet || c.now - quietSince_ < c.quietSeconds || c.now < notBefore_) {
+    const bool quiet = c.quiet && c.now - quietSince_ >= c.quietSeconds;
+    if (due_ && !c.project.empty()) {
+        note(!c.writable                ? "this project is not cleaned up: it is an example, or cannot be written"
+             : !c.busyWith.empty()      ? c.busyWith
+             : !quiet                   ? "waiting for a quiet moment"
+             : c.now < notBefore_       ? "trying again in a minute"
+             : !c.saved && !texturesDue_ ? "waiting for the project to be saved"
+                                        : "starting");
+    } else {
+        waiting_.clear();
+    }
+    if (c.project.empty() || !c.writable || !quiet || c.now < notBefore_) {
         return;
     }
     if (assetsDue_) {
@@ -155,6 +166,13 @@ void ProjectCleaner::service(const Conditions& c) {
             return;
         }
         start(c, std::move(state));
+    }
+}
+
+void ProjectCleaner::note(std::string_view reason) {
+    if (waiting_ != reason) {
+        waiting_ = reason;
+        log::info("clean-up is due: {}", reason);
     }
 }
 
@@ -198,6 +216,9 @@ void ProjectCleaner::start(const Conditions& c, std::optional<OpenState> state) 
                     if (!plan) {
                         return std::unexpected(plan.error());
                     }
+                    if (facts->rounds.empty()) {
+                        return RunReport{}; // only questions so far
+                    }
                     if (!plan->refused.empty()) {
                         return fail("{}", plan->refused);
                     }
@@ -239,6 +260,9 @@ void ProjectCleaner::collect(const Conditions& c) {
         if (w->report) {
             for (const Skipped& s : w->report->skipped) {
                 log::info("clean-up left {}: {}", s.path, s.why);
+            }
+            if (w->finished && w->report->removed.empty()) {
+                log::info("clean-up: nothing to remove");
             }
             if (!w->report->removed.empty()) {
                 log::info("clean-up: removed {} old files ({:.2f} GB), kept {} small copies{}", w->report->removed.size(),

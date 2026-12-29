@@ -179,10 +179,10 @@ void showMoment(T& t, std::size_t i) {
         .capture(fmt::format("cleanup-moment-{}", i + 1));
 }
 
-// Holds the clean-up off with `keep` (called every frame) for five seconds in which it could have started, and says so
+// Holds the clean-up off with `keep` (called every frame) for four seconds in which it could have started, and says so
 // when anything went.
 void heldOff(T& t, const std::string& what, std::function<std::optional<std::string>(Driver&)> keep) {
-    t.step("five seconds of " + what,
+    t.step("four seconds of " + what,
            [keep](Driver& d) {
                if (d.vars["heldFrom"].empty()) {
                    d.setNum("heldFrom", secondsNow());
@@ -195,7 +195,10 @@ void heldOff(T& t, const std::string& what, std::function<std::optional<std::str
                if (!problem && d.cleaningUp()) {
                    problem = "the clean-up started";
                }
-               if (!problem && secondsNow() - d.num("heldFrom") < 5.0) {
+               if (!problem && !d.cleanupDue()) {
+                   problem = "no clean-up is due: there is nothing to hold off";
+               }
+               if (!problem && secondsNow() - d.num("heldFrom") < 4.0) {
                    return StepResult::running("holding");
                }
                d.vars["heldFrom"].clear();
@@ -241,9 +244,9 @@ void addCleanupTests(std::vector<TestDef>& out) {
         out.push_back(t.take());
     }
     {
-        T t("cleanup.waits", "cleanup", "The clean-up holds off while a person types, plays the film and watches a take");
+        T t("cleanup.waits", "cleanup", "The clean-up holds off while a person types, scrolls, plays the film and watches a take");
         t.home().tag("cleanup").tag("last").tag("ai").tag("real-input").screen("Create, Show setup").component("clean-up").expect(
-            "with a clean-up due and one quiet second asked for, five seconds of typing, of playback and of a take remove nothing; "
+            "with a clean-up due and one quiet second asked for, four seconds of typing, of scrolling, of playback and of a take remove nothing; "
             "once nothing goes on the old pictures go");
         openMade(t, "E2E Clean-up Waits");
         recordTake(t, 7.0);
@@ -261,8 +264,14 @@ void addCleanupTests(std::vector<TestDef>& out) {
                 [](Driver& d) {
                     return d.create()->draft().size() > 20 ? std::nullopt : std::optional<std::string>("the typing did not arrive: \"" + d.create()->draft() + "\"");
                 })
-            .key("let go of the box", "Escape")
-            .step("play", [](Driver& d) {
+            .key("let go of the box", "Escape");
+        heldOff(t, "scrolling", [](Driver& d) -> std::optional<std::string> {
+            if (d.scroll(d.windowWidth() * 0.25f, d.windowHeight() * 0.4f, 1.0f).finished()) {
+                d.setPhase(0);
+            }
+            return std::nullopt;
+        });
+        t            .step("play", [](Driver& d) {
                 d.setPlaying(true);
                 return StepResult::done();
             })

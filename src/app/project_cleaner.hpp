@@ -20,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -43,6 +44,7 @@ public:
         std::filesystem::path project; // the open project's folder; empty: none
         bool writable = false;         // ... which this session may write, and which is no example
         bool quiet = false;            // no request, render, show, recording, playback, edit or input
+        std::string_view busyWith;     // what goes on, for the log, when it is more than a key press or the pointer
         bool saved = false;            // nothing unsaved, and no save being written
         std::array<std::uint64_t, 5> state{}; // moves with every change to the project or its undo steps
     };
@@ -63,10 +65,13 @@ public:
 
     void roundEnded() { due_ = true; }
     void service(const Conditions& c); // every frame
+    [[nodiscard]] bool due() const { return due_; }
     [[nodiscard]] bool running() const { return work_ != nullptr; }
     // Why the clean-up cannot work on the open project, in words for the person; empty when nothing is in its way. It is
     // looked for when a project is opened, and at every run.
     [[nodiscard]] const std::string& paused() const { return paused_; }
+    // Why a clean-up that is due has not begun, as last written to the log; empty when none is due.
+    [[nodiscard]] const std::string& waiting() const { return waiting_; }
     // What the last whole run did, once.
     [[nodiscard]] std::optional<RunReport> takeReport();
 
@@ -84,6 +89,7 @@ private:
         std::jthread thread; // last: joined before the rest goes
     };
     void collect(const Conditions& c);
+    void note(std::string_view reason); // why a clean-up that is due has not begun: a line in the log when it changes
     void start(const Conditions& c, std::optional<OpenState> state);
 
     Hooks hooks_;
@@ -98,6 +104,7 @@ private:
     std::unique_ptr<Work> work_;
     std::optional<RunReport> report_;
     std::string paused_;
+    std::string waiting_; // the last reason written to the log
 };
 
 // The picture writers: a JPEG no wider or taller than 1280 pixels.

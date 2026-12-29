@@ -225,6 +225,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/project_cleanup_run.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/project_cleaner.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/cleanup_host.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/project_users.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/demo_run.cpp" # ADR-2520: the acceptance demos' step bookkeeping
     "${CMAKE_SOURCE_DIR}/src/ui/e2e/e2e_logic.cpp" # ADR-2690: the Studio E2E suite's matching, layout checks, report
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp"

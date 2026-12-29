@@ -259,6 +259,7 @@ public:
     // ADR-3385: the same for the automatic clean-up, which then starts after this many quiet seconds; 0 switches it off.
     void cleanUpAfter(double quietSeconds);
     [[nodiscard]] bool cleaningUp() const;
+    [[nodiscard]] bool cleanupDue() const; // a round has ended and its clean-up has not been done
     [[nodiscard]] std::string cleanupPausedLine() const; // what Settings writes under the switch, "" when nothing
     [[nodiscard]] const ui::e2e::ItemRegistry& items() const { return ui::e2e::ItemRegistry::get(); }
     [[nodiscard]] const Item* find(const Query& q) const { return items().find(q); }

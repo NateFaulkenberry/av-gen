@@ -10,11 +10,14 @@
 #include "app/cleanup_host.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "app/e2e/cleanup_fixture.hpp"
 #include "app/job_system.hpp"
 #include "app/workspace_journal.hpp"
 #include "assets/texture_cache_store.hpp"
 #include "core/hash.hpp"
+#include "assets/small_copies.hpp"
 #include "integration/fake_claude_rig.hpp"
+#include "ui/workspace/create_logic.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -74,16 +77,20 @@ struct Studio {
     bool away = false; // a take is being watched
     double skipped = 0.0; // seconds the test's clock is ahead of the real one
 
-    Studio() {
-        project = rig.root / "cave";
+    // The project is made here, or `made`: a finished one, by its file.
+    explicit Studio(const std::function<fs::path(const fs::path&)>& made = {}) {
+        const fs::path file = made ? made(rig.root) : fs::path{};
+        project = made ? file.parent_path() : rig.root / "cave";
         textures = assets::sharedTextureCacheDir(rig.root / "cache");
-        for (int n = 1; n <= 3; ++n) {
+        for (int n = 1; !made && n <= 3; ++n) {
             round(n, fmt::format("2026-01-0{}T08:00:00Z", n));
         }
-        for (int i = 0; i < kPictures; ++i) {
+        for (int i = 0; !made && i < kPictures; ++i) {
             picture(fmt::format("renders/checks/a{}.png", i), "2026-01-01T09:00:00Z");
         }
-        write("renders/mine.png", "a picture of the person's own");
+        if (!made) {
+            write("renders/mine.png", "a picture of the person's own");
+        }
         write(".avgen/gpu-textures/0123456789abcdef0123456789abcdef.astc", "a prepared texture");
 
         api::EngineHostOptions o;
@@ -92,7 +99,7 @@ struct Studio {
         host = std::make_unique<api::EngineHost>(std::move(o));
         host->bindHostThread();
         app::Engine& engine = host->engine();
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE((made ? engine.loadProject(file) : engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")).has_value());
         api::SessionOptions options = ai::studioSessionOptions();
         options.permissions.readRoots = options.permissions.writeRoots = {rig.root};
         plane = std::make_unique<ai::ControlPlane>(*host, &jobs, std::move(options));
@@ -100,7 +107,9 @@ struct Studio {
         plane->setTransactionSink(sink.get());
         rig.apply(*plane);
         plane->session().pump();
-        REQUIRE(engine.saveProject(project / "cave.json").has_value());
+        if (!made) {
+            REQUIRE(engine.saveProject(project / "cave.json").has_value());
+        }
         edits.attach(&engine);
         cleaner = std::make_unique<cleanup::CleanupHost>(engine, edits, textures, nullptr);
     }
@@ -148,7 +157,7 @@ struct Studio {
         f.enabled = enabled;
         f.now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() + skipped;
         f.writable = true;
-        f.busy = host->hasJobs();
+        f.busyWith = host->hasJobs() ? "a render is running" : "";
         f.away = away;
         f.task = plane->currentTask();
         cleaner->frame(f);
@@ -173,8 +182,10 @@ struct Studio {
         REQUIRE(until([&] { return !running(); }));
     }
     // One request, played by the fake `claude`: it changes a parameter, and Studio saves the project when it ends.
-    void playRound() {
-        round(4, "2026-01-04T08:00:00Z");
+    void playRound(bool journal = true) {
+        if (journal) {
+            round(4, "2026-01-04T08:00:00Z");
+        }
         rig.script({fake::Turn{"Widening the view.", {fake::Call{"c1", "parameter.set", json{{"path", "camera/fov"}, {"value", 41.25}}}}}, fake::Turn{"Done."}});
         task = plane->submit("widen the view");
         REQUIRE(task != nullptr);
@@ -298,4 +309,55 @@ TEST_CASE("A clean-up that is due waits while a take is watched, and starts afte
     s.frame();
     s.skipped += 60.0;
     REQUIRE(s.until([&] { return s.left() == 0 && !s.running(); }));
+}
+
+namespace {
+// The project the Studio E2E tests open (tests_cleanup.cpp), with the round written to its history as Create writes it.
+void cleanMadeProject(bool clips) {
+    namespace fixture = app::e2e::cleanup_fixture;
+    Studio s([clips](const fs::path& root) {
+        std::string why;
+        fs::path file = fixture::make(AVGEN_SOURCE_DIR, root / "made", why, clips);
+        INFO(why);
+        REQUIRE(why.empty());
+        return file;
+    });
+    const fs::path journal = s.project / ".avgen/studio/journal.jsonl";
+    ui::workspace::IterationLog log;
+    auto past = app::readJournal(journal);
+    REQUIRE(past);
+    log.reset(std::move(*past), "s-now");
+    s.open();
+    s.playRound(false);
+    for (const json& r : log.sync({s.task}, app::journalTime(std::chrono::system_clock::now()))) {
+        REQUIRE(app::appendJournalRecord(journal, r));
+    }
+    CHECK(log.newestWork()->n == 4);
+    REQUIRE(s.host->engine().saveProject(s.host->engine().projectPath()).has_value());
+    CHECK(fixture::picturesLeft(s.project) == fixture::kPictures);
+    s.frame();
+    s.skipped += 60.0;
+    REQUIRE(s.until([&] { return s.running(); }));
+    REQUIRE(s.until([&] { return !s.running(); }));
+    CHECK(fixture::picturesLeft(s.project) == 0);
+    CHECK(fs::exists(s.project / fixture::kMine));
+    if (clips) {
+        CHECK_FALSE(fs::exists(s.project / fixture::kClip));
+        CHECK(fs::exists(s.project / "renders/clips/long.mp4"));
+        CHECK(fs::exists(s.project / "renders/clips/longest.mp4"));
+        const auto kept = assets::smallCopiesOf(s.project, s.project / fixture::kClip);
+        REQUIRE(kept.size() == fixture::kMarks.size());
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            const auto picture = assets::loadImage(kept[i], true);
+            REQUIRE(picture);
+            CHECK(std::abs(static_cast<int>(picture->data[(std::size_t{picture->height} / 2 * picture->width + picture->width / 2) * 4]) -
+                           fixture::grey(fixture::kMarks[i])) <= 6);
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("The project of Studio's clean-up tests is cleaned up after a round", "[integration][ai][cleanup]") { cleanMadeProject(false); }
+TEST_CASE("The project of Studio's clean-up tests keeps a picture of each marked moment", "[integration][ai][cleanup][needs-lock]") {
+    cleanMadeProject(true);
 }

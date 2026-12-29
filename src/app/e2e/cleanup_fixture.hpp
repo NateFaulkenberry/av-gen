@@ -83,7 +83,7 @@ inline std::string clip(const fs::path& project, const std::string& path, int fr
 }
 
 // Makes the project in `folder` (removed first) from the example in `repo`. Its file, or empty with `why` set.
-inline fs::path make(const fs::path& repo, const fs::path& folder, std::string& why) {
+inline fs::path make(const fs::path& repo, const fs::path& folder, std::string& why, bool clips = true) {
     std::error_code ec;
     fs::remove_all(folder, ec);
     for (const char* sub : {"renders/checks", "renders/clips"}) {
@@ -100,7 +100,8 @@ inline fs::path make(const fs::path& repo, const fs::path& folder, std::string& 
     for (int n = 1; n <= 3; ++n) {
         const std::string id = fmt::format("s-e2e/task-{}", n);
         journal(folder, json{{"v", 1}, {"type", "iteration"}, {"id", id}, {"n", n}, {"request", "Look at the scene"}, {"at", at(n)}}.dump());
-        journal(folder, json{{"v", 1}, {"type", "outcome"}, {"iteration", id}, {"state", "completed"}, {"summary", "Done."}, {"error", ""}, {"at", at(n)}}.dump());
+        journal(folder, json{{"v", 1}, {"type", "outcome"}, {"iteration", id}, {"state", "completed"}, {"summary", "Done."}, {"error", ""},
+                             {"byAgent", {{"art", {{"toolCalls", 3}}}}}, {"at", at(n)}}.dump());
     }
     // Nothing is rendered for review after a round: it would only take time.
     journal(folder, R"({"v":1,"type":"reviewset","enabled":false,"moments":[],"at":"2026-01-01T08:00:00Z"})");
@@ -120,6 +121,9 @@ inline fs::path make(const fs::path& repo, const fs::path& folder, std::string& 
     // The marked clip is the shortest: of an old round's clips the two longest stay whole.
     for (const auto& [path, frames] : {std::pair{std::string(kClip), 30}, std::pair{std::string("renders/clips/long.mp4"), 60},
                                        std::pair{std::string("renders/clips/longest.mp4"), 70}}) {
+        if (!clips) {
+            break;
+        }
         if (why = clip(folder, path, frames); !why.empty()) {
             return {};
         }

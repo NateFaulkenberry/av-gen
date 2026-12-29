@@ -22,6 +22,9 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
 - **Files are deleted, not moved to a holding folder.** So the rules lean one way: a file goes only when a record says
   Studio or one of its agents made it, it still has the recorded size and SHA-256, and nothing uses it. No sure origin: it
   stays. A person's files are never touched.
+- **A round is a request that made something.** Create gives a question the number of the round to come; counted as a round, it
+  would make the one on show an old one. So a request that ended with no change, render or agent work belongs to the round
+  before it.
 - **What uses a file** is asked of the project's documents, its history copies, the open project with unsaved changes,
   every state Undo and Redo can return to, approvals, notes, scripts, and the links inside Blender files that stay. When a
   record or a document cannot be read, nothing is removed and Settings says the clean-up is paused for that project.
