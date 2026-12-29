@@ -137,10 +137,20 @@ they are skipped, and the Jobs table says so.
   - `avgen_render_tests` in one process (one GPU; see `RESOURCE_LOCK` in `tests/CMakeLists.txt`);
   - then the headless smoke test (`avgen --headless --example Hyperspace --frames 1`), the same
     command ctest registers as `gpu.the-binary-renders-a-frame-headless`.
-- **App package** (`package`): `tools/package_app.sh` on a push to `main` or a dispatch, beside the build: `AV Gen.app`, checked (tracked
-  files only, no home paths, system libraries only, macOS 26.0, finds its own files), then an ad-hoc rehearsal of
+- **Beat model** (`beat-model`): the Beat This! model for the app. `tools/models/fetch_beat_this.py` fetches the official
+  checkpoint, checks its pinned checksum, converts it and refuses other weights than the app accepts. The model is never
+  committed; it is kept in the cache until the scripts change. A job of its own without secrets, so the Python packages it
+  installs never run on the machine that builds or signs the app.
+- **App package** (`package`): `tools/package_app.sh --require-music` on a push to `main` or a dispatch: `AV Gen.app`, checked (tracked
+  files and the beat model only, no home paths, system libraries only, macOS 26.0, finds its own files, analyses a short song),
+  then an ad-hoc rehearsal of
   signing and a dry run of publishing. No secret reaches it. It adds no time to the test jobs.
-- **Sign and notarize** (`sign`): a push to `main` only, after the build, the CPU tests and the package passed, in the
+  It runs on the `xcode-27` image with Xcode 27.3, unlike every test job: Apple's music analysis helper compiles only
+  with the macOS 27 SDK. `XCODE_VERSION` and `DEVELOPER_DIR` are set in the job.
+- **App on macOS 26** (`app-floor`): starts that app on `macos-26`, the oldest macOS it promises, and analyses a short
+  song (`tools/ci/check-song-analysis.py`): beats from the model, sections and key from the engine, with the reason.
+- **Sign and notarize** (`sign`): a push to `main` only, after the build, the CPU tests, the package and its check on
+  macOS 26 passed, in the
   `release` environment, and the one job with the signing secrets (`tools/ci/sign-app.sh`; `MACOS_APPLICATION_P12`,
   `MACOS_APPLICATION_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`).
   With any of them missing it says so and nothing is published: there is no unsigned release.
@@ -447,7 +457,8 @@ Why this runner:
 - `macos-26` is named explicitly rather than `macos-latest`, so a future image migration is a
   deliberate edit.
 - When the image drops Xcode 26.6, the Toolchain step fails with a message listing what is
-  available. Bump `XCODE_VERSION` and `DEVELOPER_DIR` in both workflow files together.
+  available. Bump `XCODE_VERSION` and `DEVELOPER_DIR` in both workflow files together. The `package` job has its own
+  pair (Xcode 27.3, runner `xcode-27`).
 
 ## Timings (measured 2026-09-24)
 

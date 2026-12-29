@@ -1,17 +1,22 @@
 #!/bin/bash
 # Builds "AV Gen.app", the ready-built download, unsigned (the engine/API package is tools/package_poc.sh).
 #
-#   tools/package_app.sh --out <dir> [--jobs N] [--build-dir <dir>]
+#   tools/package_app.sh --out <dir> [--jobs N] [--build-dir <dir>] [--require-music]
 #
 # <dir> (outside every git checkout, and without an earlier run's stage/ or handoff/) receives stage/AV Gen.app, and
 # handoff/unsigned.zip + handoff/meta.json, which tools/ci/sign-app.sh turns into the signed, notarized archive and
 # preview.json. Signing is not done here.
 #
+# The app carries the Beat This! beat model when models/beat_this holds it (tools/models/fetch_beat_this.py), and Apple's
+# music analysis helper when the macOS SDK is 27 or newer. It works without either. --require-music makes a package
+# without both an error; the published download is built with it.
+#
 # Steps, each of which fails the script:
 #   1. configure and build `avgen` in build/package-app with -DAVGEN_PACKAGE_APP=ON -DAVGEN_DEV_SOURCE_PATHS=OFF
 #      -DAVGEN_BUILD_TESTS=OFF -DAVGEN_BUNDLE_ID=com.avgen.avgen, without Open Image Denoise;
 #   2. `cmake --install` (cmake/Install.cmake and InstallApp.cmake are the layout);
-#   3. the allow-list: every file is one the build made, or a byte-for-byte copy of a file git tracks. A developer's
+#   3. the allow-list: every file is one the build made, a byte-for-byte copy of a file git tracks, or the beat model
+#      with the weights the app accepts. A developer's
 #      assets/ holds purchased packs, and this is the check that they cannot ride along;
 #   4. no source root, CPM cache or home directory in the programs, and only system libraries;
 #   5. macOS 26.0, and a copy in a folder of its own, with a scrubbed environment, finds all its files.
@@ -20,13 +25,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 OUT=""
 JOBS=4
+REQUIRE_MUSIC=0
 BUILD="$ROOT/build/package-app"
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) OUT="$2"; shift 2 ;;
         --jobs) JOBS="$2"; shift 2 ;;
         --build-dir) BUILD="$2"; shift 2 ;;
-        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+        --require-music) REQUIRE_MUSIC=1; shift ;;
+        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         *) echo "package_app: unknown argument '$1'" >&2; exit 2 ;;
     esac
 done
@@ -89,6 +96,11 @@ while IFS= read -r -d '' f; do
         Resources/studio-plugin/*) src="resources/studio-plugin/${rel#Resources/studio-plugin/}" ;;
         Resources/assets/manifest.json|Resources/assets/kenney/*|Resources/assets/quaternius/*) src="${rel#Resources/}" ;;
         Resources/LICENSE) src="LICENSE" ;;
+        Resources/models/beat_this/beat_this_model.json|Resources/models/beat_this/LICENSE-beat_this.txt|\
+        Resources/models/beat_this/BeatThis.mlmodelc/*)
+            # Fetched, never tracked: compared with the fetched folder here, and its weights with the pin below.
+            cmp -s "$ROOT/${rel#Resources/}" "$f" || { echo "  differs from the fetched model: $rel"; bad=1; }
+            continue ;;
         Resources/install.sh) src="install.sh" ;;
         *) echo "  not in the layout: $rel"; bad=1; continue ;;
     esac
@@ -101,6 +113,25 @@ for need in Info.plist MacOS/avgen Resources/VERSION.json Resources/THIRD-PARTY.
             Resources/studio-plugin/.claude-plugin/plugin.json Resources/assets/manifest.json; do
     [ -s "$APP/Contents/$need" ] || die "missing from the app: $need"
 done
+MODEL="$RES/models/beat_this"
+if [ -e "$MODEL" ]; then
+    for need in beat_this_model.json LICENSE-beat_this.txt BeatThis.mlmodelc/weights/weight.bin; do
+        [ -s "$MODEL/$need" ] || die "missing beside the Beat This! model: $need"
+    done
+    pin="$(sed -n 's/.*kShippedWeightsSha256 = "\([0-9a-f]*\)".*/\1/p' "$ROOT/src/music/providers/beat_this_model.hpp")"
+    [ "$(shasum -a 256 "$MODEL/BeatThis.mlmodelc/weights/weight.bin" | cut -d' ' -f1)" = "$pin" ] \
+        || die "the Beat This! weights are not the ones the app accepts"
+    grep -q '^## Beat This! (model weights' "$RES/THIRD-PARTY.md" || die "THIRD-PARTY.md has no Beat This! licence"
+    echo "  ok: the Beat This! model, with its licence"
+elif [ "$REQUIRE_MUSIC" = 1 ]; then
+    die "no Beat This! model in the app (tools/models/fetch_beat_this.py writes models/beat_this)"
+else
+    echo "  note: no Beat This! model in this app; song analysis uses the engine's own beats"
+fi
+if [ ! -x "$APP/Contents/MacOS/avgen_apple_music" ]; then
+    [ "$REQUIRE_MUSIC" = 0 ] || die "no avgen_apple_music in the app (it needs the macOS 27 SDK: Xcode 27)"
+    echo "  note: no Apple music helper in this app; song analysis uses the engine's own sections and key"
+fi
 nshaders="$(find "$RES/shaders" -name '*.wgsl' | wc -l | tr -d ' ')"
 nsrc="$(find "$ROOT/shaders" -name '*.wgsl' -not -path "$ROOT/shaders/examples/*" | wc -l | tr -d ' ')"
 [ "$nshaders" = "$nsrc" ] || die "the app has $nshaders shaders; shaders/ has $nsrc"
@@ -127,6 +158,14 @@ done
 step "5. run a copy, in a folder of its own, with a scrubbed environment"
 minos="$(otool -l "$APP/Contents/MacOS/avgen" | awk '/LC_BUILD_VERSION/{f=1} f && $1=="minos"{print $2; exit}')"
 [ "$minos" = 26.0 ] || die "avgen needs macOS $minos; the package and the installer say 26.0"
+helper="$APP/Contents/MacOS/avgen_apple_music"
+if [ -x "$helper" ]; then
+    # Newer than the app's floor on purpose: it is a program of its own, and on macOS 26 the app never starts it.
+    helper_minos="$(otool -l "$helper" | awk '/LC_BUILD_VERSION/{f=1} f && $1=="minos"{print $2; exit}')"
+    [ "$helper_minos" = 27.0 ] || die "avgen_apple_music needs macOS $helper_minos; the app starts it from 27.0"
+    ! otool -L "$APP/Contents/MacOS/avgen" | grep -q MusicUnderstanding \
+        || die "avgen itself links MusicUnderstanding: it would not start on macOS 26"
+fi
 plutil -lint "$APP/Contents/Info.plist" >/dev/null || die "Info.plist does not parse"
 cp -R "$APP" "$SCRATCH/"
 mkdir -p "$SCRATCH/home"
@@ -134,7 +173,11 @@ BIN="$SCRATCH/AV Gen.app/Contents/MacOS/avgen"
 probe() { (cd / && env -i HOME="$SCRATCH/home" PATH=/usr/bin:/bin "$BIN" "$@"); }
 probe --version || die "--version failed"
 probe --describe version | cmp - "$RES/VERSION.json" || die "--describe version differs from VERSION.json"
-probe --check-install || die "the app does not find its own files (--check-install)"
+probe --check-install > "$SCRATCH/found.json" || { cat "$SCRATCH/found.json"; die "the app does not find its own files (--check-install)"; }
+cat "$SCRATCH/found.json"
+if [ -e "$MODEL" ]; then
+    grep -q '"beatModel": "..*"' "$SCRATCH/found.json" || die "the app does not accept the beat model it carries"
+fi
 cat "$RES/VERSION.json"
 
 step "6. hand-off"
