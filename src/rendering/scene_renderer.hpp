@@ -79,6 +79,7 @@
 #include <glm/glm.hpp>
 #include <webgpu/webgpu_cpp.h>
 
+#include <array>
 #include <chrono>
 #include <array>
 #include <cstddef>
@@ -91,6 +92,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+namespace avgen::gpu {
+struct BackgroundPipeline;
+}
 
 namespace avgen::gpu {
 class Context;
@@ -1510,6 +1515,11 @@ private:
     wgpu::RenderPipeline entityRefractDepth_;  // ADR-1819: the depth lay-down
     wgpu::RenderPipeline entityRefractDepthCull_; // ADR-3365: the same without back faces
     bool entityRefractFailed_ = false;
+    // ADR-1805: with deferral on, the four are built on Dawn's workers (colour culled and not, depth culled and not) and
+    // glass draws with what there is meanwhile.
+    bool deferOnDemand_ = false;
+    std::array<std::shared_ptr<gpu::BackgroundPipeline>, 4> entityRefractBuilding_;
+    std::uint32_t entityRefractBuildingFeatures_ = 0;
     std::uint32_t entityRefractFeatures_ = 0x3FFu; // ADR-1819: the lit features the refraction pipelines keep
     std::unique_ptr<GlossySsr> glossySsr_;  // ADR-1820: the pyramid and the SSR draws' group 3
     wgpu::RenderPipeline entitySsrCull_;    // ADR-1820

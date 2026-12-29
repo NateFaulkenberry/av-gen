@@ -3958,7 +3958,8 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         std::memcpy(im.staging.data() + offset, &obj, sizeof(obj));
 
         im.items.push_back(Impl::DrawItem{i, lodMeshes, &state, offset, instanceCount, lodCount, cullActive,
-                                          fullyCulled, shadowFullyCulled, levels, fxTwoSided, unlitFast});
+                                          fullyCulled, shadowFullyCulled, levels, fxTwoSided});
+        im.items.back().unlitFast = unlitFast; // by name: a member added above it took this value's place once
         if (object.material.wire.enabled() && !isPoint) {
             im.items.back().wire = im.ensureWireMesh(object); // ADR-1073
         }

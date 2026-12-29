@@ -1372,6 +1372,7 @@ Result<void> SceneRenderer::createAuxTargets(std::uint32_t width, std::uint32_t 
 }
 
 void SceneRenderer::setInteractivePipelineDeferral(bool on) {
+    deferOnDemand_ = on;
     if (procedurals_) {
         procedurals_->setDeferredPipelines(on);
     }
@@ -1381,7 +1382,11 @@ void SceneRenderer::setInteractivePipelineDeferral(bool on) {
 }
 
 std::size_t SceneRenderer::onDemandPipelinesPending() const {
-    return (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0);
+    std::size_t pending = (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0);
+    for (const auto& slot : entityRefractBuilding_) {
+        pending += slot && !slot->done ? 1 : 0;
+    }
+    return pending;
 }
 
 void SceneRenderer::retainOnDemandPipelines() {
@@ -1390,6 +1395,17 @@ void SceneRenderer::retainOnDemandPipelines() {
     }
     if (volumes_) {
         volumes_->retainOnDemandPipelines();
+    }
+    for (const auto& slot : entityRefractBuilding_) {
+        if (slot && slot->done && !slot->failed) {
+            gpu::retainPipeline(context_.device(), slot->pipeline);
+        }
+    }
+    for (const wgpu::RenderPipeline* made :
+         {&entityRefractCull_, &entityRefractNoCull_, &entityRefractDepth_, &entityRefractDepthCull_}) {
+        if (*made) {
+            gpu::retainPipeline(context_.device(), *made);
+        }
     }
 }
 
@@ -1644,16 +1660,57 @@ bool SceneRenderer::ensureEntitySsrPipelines(std::uint32_t litFeatures) {
 bool SceneRenderer::ensureEntityRefractPipelines(std::uint32_t litFeatures) {
     // ADR-1819: specialised to the scene's lit features (ADR-1815), as the opaque entities around the glass are: the
     // general shader on the glass's pixels cost +1.3 ms on the S3 lab. Rebuilt when the (sticky) mask grows.
-    if (entityRefractCull_ && entityRefractNoCull_ && entityRefractDepth_ && entityRefractDepthCull_ &&
-        entityRefractFeatures_ == litFeatures) {
+    // Pipelines for a smaller feature mask still draw glass while the ones for a grown mask are built.
+    bool have = entityRefractCull_ && entityRefractNoCull_ && entityRefractDepth_ && entityRefractDepthCull_;
+    if (have && entityRefractFeatures_ == litFeatures) {
         return true;
     }
     if (entityRefractFailed_ || !pbrModule_) {
         return false;
     }
-    entityRefractFeatures_ = litFeatures;
-    auto a = createLitPipeline(pbrModule_, LitVariant::OpaqueCull, nullptr, false, nullptr, litFeatures, true);
-    auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, false, nullptr, litFeatures, true);
+    if (entityRefractBuilding_[0]) {
+        for (const auto& slot : entityRefractBuilding_) {
+            if (!slot->done) {
+                return have;
+            }
+        }
+        for (const auto& slot : entityRefractBuilding_) {
+            if (slot->failed) {
+                log::warn("the entity refraction pipelines failed ({}); refractive entities draw opaque (ADR-1819)",
+                          slot->error);
+                entityRefractFailed_ = true;
+                entityRefractBuilding_ = {};
+                return false;
+            }
+        }
+        entityRefractCull_ = entityRefractBuilding_[0]->pipeline;
+        entityRefractNoCull_ = entityRefractBuilding_[1]->pipeline;
+        entityRefractDepth_ = entityRefractBuilding_[2]->pipeline;
+        entityRefractDepthCull_ = entityRefractBuilding_[3]->pipeline;
+        entityRefractFeatures_ = entityRefractBuildingFeatures_; // a mask grown meanwhile is built from the next frame
+        entityRefractBuilding_ = {};
+        log::info("entity refraction pipelines built (an imported glass or a refractive entity; ADR-1819)");
+        return true;
+    }
+    const auto background = [this](std::size_t i) -> CompiledMaterialVariants::Start {
+        entityRefractBuilding_[i] = std::make_shared<gpu::BackgroundPipeline>();
+        return [this, slot = entityRefractBuilding_[i]](const wgpu::RenderPipelineDescriptor& d) {
+            gpu::startBackgroundRenderPipeline(context_.device(), &d, slot);
+        };
+    };
+    CompiledMaterialVariants::Start startCull;
+    CompiledMaterialVariants::Start startNoCull;
+    if (deferOnDemand_) {
+        startCull = background(0);
+        startNoCull = background(1);
+        entityRefractBuildingFeatures_ = litFeatures;
+    } else {
+        entityRefractFeatures_ = litFeatures;
+    }
+    auto a = createLitPipeline(pbrModule_, LitVariant::OpaqueCull, nullptr, false, startCull ? &startCull : nullptr,
+                               litFeatures, true);
+    auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, false,
+                               startNoCull ? &startNoCull : nullptr, litFeatures, true);
     // The depth lay-down: the prepass's stages inside the scene pass, its colour targets written by nothing.
     VertexLayoutStorage vertex;
     std::array<wgpu::ColorTargetState, kSceneTargetCount> colorTargets{};
@@ -1681,6 +1738,13 @@ bool SceneRenderer::ensureEntityRefractPipelines(std::uint32_t litFeatures) {
     desc.multisample.count = 1;
     desc.multisample.mask = 0xFFFFFFFFu;
     desc.fragment = &fragment;
+    if (deferOnDemand_) {
+        background(2)(desc);
+        desc.label = "entity-refract-depth-cull"; // ADR-3365
+        desc.primitive.cullMode = wgpu::CullMode::Back;
+        background(3)(desc);
+        return have;
+    }
     auto c = finishPipeline(desc, "entity-refract-depth");
     desc.label = "entity-refract-depth-cull"; // ADR-3365: laid down for the faces the colour draws
     desc.primitive.cullMode = wgpu::CullMode::Back;
@@ -2919,6 +2983,7 @@ Result<void> SceneRenderer::reloadEngineShaders() {
             entityRefractDepth_ = nullptr;
             entityRefractDepthCull_ = nullptr;
             entityRefractFailed_ = false;
+            entityRefractBuilding_ = {};
             entitySsrCull_ = nullptr; // ADR-1820
             entitySsrNoCull_ = nullptr;
             entitySsrFailed_ = false;
