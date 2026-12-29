@@ -194,10 +194,11 @@ TEST_CASE("live tempo: the tempo a file carries is not used while live", "[live-
     REQUIRE(rig.engine.useAudioInputBackend(std::make_unique<audio::SyntheticCapture>(config)).has_value());
     REQUIRE(rig.engine.liveTempo());
     rig.run(0.5);
-    REQUIRE(rig.engine.embeddedTempo().available); // the file is still in the project, and still says 128
+    CHECK_FALSE(rig.engine.embeddedTempo().available); // ADR-3375: the song is set aside, and its tag with it
     CHECK(rig.value("beat.bpm") == Approx(120.0f));
     CHECK(rig.engine.tempo().source == audio::TempoProvenance::TransportDefault);
     rig.engine.stopAudioInput();
+    CHECK(rig.engine.embeddedTempo().available); // the song is back, and still says 128
     std::filesystem::remove_all(dir);
 }
 
