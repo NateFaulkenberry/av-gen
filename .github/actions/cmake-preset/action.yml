@@ -71,8 +71,10 @@ runs:
         path: .cache/cpm
         key: ${{ steps.cpm.outputs.cache-primary-key }}
 
+    # Also after a failed or stopped build: its objects are good (ccache is content-addressed), and without
+    # them the next run starts from the same old cache and can run out of time in the same way.
     - name: Save compiler cache (main only)
-      if: github.ref == 'refs/heads/main'
+      if: always() && github.ref == 'refs/heads/main' && steps.ccache.outputs.cache-primary-key != ''
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.CCACHE_DIR }}

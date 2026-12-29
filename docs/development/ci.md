@@ -432,7 +432,7 @@ allows, and save none of their own. Each workflow's report job on `main` then ru
 `tools/ci/prune-caches.sh`, which keeps only the newest entry per key prefix. Before this
 (2026-09-28) every push on every branch saved a 150-550 MB ccache under its own commit key: 24
 entries, 10.7 GB against the repository's 10 GB quota, and GitHub was evicting the least recently
-used, which was `main`'s TSan cache. A job that fails saves no cache. Each build step prints the ccache hit rate, and the
+used, which was `main`'s TSan cache. A build that fails or runs out of time still saves its compiler cache (since 2026-12-29), so the next run continues from it. Each build step prints the ccache hit rate, and the
 summary shows whether each cache was restored.
 
 The build directory itself is not cached. Every run configures fresh. (The test globs use
