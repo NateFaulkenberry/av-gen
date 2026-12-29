@@ -39,3 +39,12 @@ review folder (114-studio-ui-overhaul/60-notes-fluid/REVIEW.md, SPEC.md).
 Noting a result is one click (or drag), typing and Enter, where it was a toggle, a click, typing and an Add button (four
 clicks from a card). Pins and boxes only: AV Agent's ellipse, arrow and freehand would need new journal kinds and were
 not added. The demo driver's note steps go through the field and wait for the snap before the revision.
+
+## Amendment (2026-12-29): Enter hands the keyboard to the message box
+
+The owner asked to send the notes with a second Enter. In Create, when Enter adds or saves a note (a picture's, a clip
+frame's, a region's, a time note's, a row's edit), the message box takes the keyboard, its cursor at the end of what is in
+it, and Enter there sends as the Send button does. The box takes it only once that Enter is released, so a held or
+repeating key never also sends. Escape and a click elsewhere leave the keyboard as before. So the next note can be begun
+from the message box, Cmd on the viewer's picture marks while a text field has the keyboard (Inspect's picture is
+unchanged).

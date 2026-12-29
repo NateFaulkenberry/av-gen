@@ -85,6 +85,14 @@ TakePlayer::~TakePlayer() {
     stop();
     if (opened_) {
         engine_.audioCameBack(audioBefore_);
+        // Live input is on or off as it was: playing a take ends the input it ran on, the person's with it. No device is
+        // opened here, and an input an edit switched on stays marked as one (ADR-3320).
+        if (engine_.liveSonic_.running() != liveBefore_) {
+            if (auto r = engine_.setLiveSonic(liveBefore_); !r) {
+                log::warn("take: live input did not come back: {}", r.error().message);
+            }
+        }
+        engine_.liveSonicFromEdit_ = liveFromEditBefore_;
         engine_.setTakeReplaying(false);
     }
     std::error_code ec;
@@ -138,6 +146,8 @@ Result<std::unique_ptr<TakePlayer>> TakePlayer::open(Engine& engine, const std::
         }
     }
     player->opened_ = true;
+    player->liveBefore_ = engine.liveSonic_.running();
+    player->liveFromEditBefore_ = engine.liveSonicFromEdit_;
     player->audioBefore_ = engine.audioPlace(); // before the take's input or another project takes its place
     engine.setTakeReplaying(true); // until the player goes, however it goes
     return player;

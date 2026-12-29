@@ -168,6 +168,7 @@ struct FakeStats {
     std::vector<std::string> drawnPlain; // ADR-3345: what a hybrid outcome() names
     std::vector<double> brightness; // ADR-3206: what outcome() reports, cut to the frames rendered
     std::vector<float> oneFrame;    // ADR-3209: the same
+    api::LightGrid grid;            // the brightness of each block of each frame, as outcome() hands it on
     json rehearsal = nullptr;       // ADR-3360: what a rehearsal job answers with
 };
 
@@ -263,6 +264,7 @@ public:
         o.framesWritten = done_;
         o.pictureChange.oneFrame.assign(stats_.oneFrame.begin(), stats_.oneFrame.begin() + static_cast<std::ptrdiff_t>(
             std::min<std::size_t>(stats_.oneFrame.size(), done_ > 0 ? done_ - 1 : 0)));
+        o.pictureChange.grid = stats_.grid;
         o.frameBrightness.assign(stats_.brightness.begin(),
                                  stats_.brightness.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(stats_.brightness.size(), done_)));
         if (stats_.refuseAtEnd) {
@@ -1013,6 +1015,32 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
     CHECK(single.result.at("result").at("lightSteps").is_null());
     CHECK(single.summary.find("light steps") == std::string::npos);
     CHECK(single.summary.find("one frame changes") == std::string::npos);
+}
+
+TEST_CASE("engine host jobs: a render whose light flashes says so in its result, its summary and its warnings",
+          "[api][jobs][light-repeats]") {
+    Rig rig("flashing");
+    rig.stats.grid = {1, 1, {}};
+    for (int f = 0; f < 30; ++f) {
+        rig.stats.grid.light.push_back(f % 4 == 0 ? 90.0f : 40.0f); // 3 s at 10, two and a half times a second
+    }
+    const auto run = [&](const char* folder) {
+        const std::string id = rig.start(json{{"range", "2:5"}, {"fps", 10}, {"width", 64}, {"height", 32}, {"output", "png"}, {"path", folder}});
+        return rig.call("job.wait", json{{"id", id}, {"timeoutMs", 20000}});
+    };
+    const auto flashing = run("renders/flash");
+    const json& result = flashing.result.at("result");
+    INFO(result.dump());
+    CHECK(result.at("lightRepeats").at("share") == 100.0);
+    CHECK(result.at("lightRepeats").at("over").at(0).at("start") == 2.0);
+    CHECK(flashing.summary.find("FLASHING: 100% of the picture") != std::string::npos);
+    CHECK(result.at("warnings").dump().find("the light flashes: 100% of the picture") != std::string::npos);
+    CHECK(rig.call("output.list").result.at("outputs").at(0).at("lightRepeats") == result.at("lightRepeats"));
+
+    rig.stats.grid.light.assign(30, 40.0f);
+    const auto calm = run("renders/calm");
+    CHECK(calm.result.at("result").at("lightRepeats").at("share") == 0.0);
+    CHECK(calm.result.at("result").at("warnings").dump().find("flashes") == std::string::npos);
 }
 
 TEST_CASE("engine host jobs: output outside the write roots is refused before any GPU work", "[api][jobs]") {

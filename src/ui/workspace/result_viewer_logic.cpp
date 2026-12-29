@@ -17,6 +17,16 @@ const char* modeLabel(ViewMode mode) {
     return "Single";
 }
 
+const char* modeName(ViewMode mode) {
+    switch (mode) {
+    case ViewMode::Single: return "single";
+    case ViewMode::Wipe: return "wipe";
+    case ViewMode::SideBySide: return "side";
+    case ViewMode::Flip: return "flip";
+    }
+    return "single";
+}
+
 std::optional<ViewMode> modeFromName(std::string_view name) {
     if (name == "single") return ViewMode::Single;
     if (name == "wipe") return ViewMode::Wipe;
@@ -246,21 +256,19 @@ void reconcile(ViewerState& state, const std::vector<ResultGroup>& groups, bool 
         state.defaultFor = want.iteration;
         state.view = {};
         state.flipB = false;
-        state.mode = state.b.empty() ? ViewMode::Single : ViewMode::Wipe;
         return;
     }
     if (completes && !state.behind) {
         // The previous iteration's counterpart arrived (a review frame finished): the default completes itself.
         state.b = want.b;
-        if (state.mode == ViewMode::Single) {
-            state.mode = ViewMode::Wipe;
-        }
     }
 }
 
 bool personComparing(const ViewerState& state) {
+    // The mode is not a sign of one: it is how this person looks, and stays through every new result.
     const ViewMode mode = effectiveMode(state);
-    return mode != ViewMode::Single && (state.picked || mode != ViewMode::Wipe || state.wipe != 0.5f);
+    return mode != ViewMode::Single && (state.picked || (mode == ViewMode::Wipe && state.wipe != 0.5f) ||
+                                        (mode == ViewMode::Flip && state.flipB));
 }
 
 void pickA(ViewerState& state, std::string job) {
@@ -327,7 +335,6 @@ void showMoment(ViewerState& state, const std::vector<ResultGroup>& groups, std:
     state.picked = false;
     state.view = {};
     state.flipB = false;
-    state.mode = state.b.empty() ? ViewMode::Single : ViewMode::Wipe;
 }
 
 ViewMode effectiveMode(const ViewerState& state) {

@@ -69,8 +69,11 @@ Needs macOS 26 or newer on an Apple silicon Mac. The app is signed with a Develo
 
 Install: use the AV Gen installer, or download $file, double-click it and move AV Gen.app to Applications.
 
-Compared with a build from source it has no path-tracer denoiser (Open Image Denoise), no Beat This! beat model, no
-example projects and no developer tools. NDI output does not work in it.
+Song analysis uses the Beat This! model for beats and bar lines (CPJKU, MIT licence, included) and, on macOS 27 or newer,
+Apple's music analysis for sections and key. On macOS 26 AV Gen's own analysis gives the sections and key.
+
+Compared with a build from source it has no path-tracer denoiser (Open Image Denoise), no example projects and no
+developer tools. NDI output does not work in it.
 
 Built from commit $commit ($date). SHA-256 of $file: $sha
 NOTES

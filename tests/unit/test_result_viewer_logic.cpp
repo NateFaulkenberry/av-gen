@@ -129,8 +129,8 @@ TEST_CASE("The default pair is the newest iteration against the previous one at 
     ViewerState state;
     reconcile(state, groups);
     CHECK(state.a == "b3");
-    CHECK(state.b == "a3");
-    CHECK(effectiveMode(state) == ViewMode::Wipe);
+    CHECK(state.b == "a3"); // ready to compare
+    CHECK(effectiveMode(state) == ViewMode::Single);
     CHECK_FALSE(state.picked);
 }
 
@@ -185,7 +185,7 @@ TEST_CASE("A person's pick survives until another iteration arrives, and a vanis
     CHECK(state.a == "c3");
     CHECK(state.b == "b3");
     CHECK_FALSE(state.picked);
-    CHECK(effectiveMode(state) == ViewMode::Wipe);
+    CHECK(effectiveMode(state) == ViewMode::Single);
 
     // A result that is gone: the default again.
     state.a = "nope";
@@ -204,7 +204,7 @@ TEST_CASE("A late-arriving counterpart completes the default pair", "[ui][create
     CHECK(state.b.empty());
     reconcile(state, w.groups()); // iteration 1's renders finish
     CHECK(state.b == "a3");
-    CHECK(effectiveMode(state) == ViewMode::Wipe);
+    CHECK(state.mode == ViewMode::Single);
 }
 
 TEST_CASE("Modes: flip toggles A and B in place, swap exchanges them, showMoment opens a named moment",
@@ -432,4 +432,49 @@ TEST_CASE("While the person is at work nothing shown changes, and following resu
     groups = arrive(4, "d4", "2026-12-06T10:33:00Z");
     reconcile(state, groups);
     CHECK(state.a == "b4");
+}
+
+TEST_CASE("No result changes the viewer's mode", "[ui][create][viewer][mode]") {
+    World w;
+    const auto groups = w.groups();
+    auto early = w.cards; // iteration 2 before iteration 1's renders have finished
+    std::erase_if(early, [](const ResultCard& c) { return c.job == "a3" || c.job == "a4"; });
+    const auto half = groupResults(early, iterationWindows(w.log), ResultFilter::Everything, {}, w.attached);
+
+    for (const ViewMode mode : {ViewMode::Single, ViewMode::Wipe, ViewMode::SideBySide, ViewMode::Flip}) {
+        INFO("the person's mode: " << modeName(mode));
+        ViewerState state;
+        CHECK(state.mode == ViewMode::Single);
+        setMode(state, mode);
+        reconcile(state, half); // a new iteration
+        CHECK(state.mode == mode);
+        CHECK(effectiveMode(state) == ViewMode::Single); // nothing to compare against yet
+        CHECK_FALSE(personComparing(state));
+        reconcile(state, groups); // the late counterpart
+        CHECK(state.b == "a3");
+        CHECK(state.mode == mode);
+        CHECK(effectiveMode(state) == mode);
+        CHECK_FALSE(personComparing(state)); // liking a mode is not a comparison set up: new results still come
+        showMoment(state, groups, "outro");
+        CHECK(state.a == "b4");
+        CHECK(state.mode == mode);
+        CHECK(modeFromName(modeName(mode)) == mode);
+    }
+    // A comparison the person set up is still one, in every comparing mode.
+    ViewerState state;
+    reconcile(state, groups);
+    setMode(state, ViewMode::SideBySide);
+    pickB(state, "a4");
+    CHECK(personComparing(state));
+    CHECK(state.mode == ViewMode::SideBySide);
+    ViewerState wiped;
+    reconcile(wiped, groups);
+    setMode(wiped, ViewMode::Wipe);
+    wiped.wipe = 0.3f;
+    CHECK(personComparing(wiped));
+    ViewerState flipped;
+    reconcile(flipped, groups);
+    setMode(flipped, ViewMode::Flip);
+    toggleFlip(flipped);
+    CHECK(personComparing(flipped));
 }

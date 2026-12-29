@@ -205,6 +205,26 @@ TEST_CASE("ADR-2429: modulation.set_route changes a route's chain, op, polarity 
     }
 }
 
+TEST_CASE("The wait of a route's envelope is set, listed and changed through the route tools", "[api][modulation][adr1574]") {
+    Bare b;
+    json chain{{"delayMs", 600.0}, {"threshold", "binary"}, {"envelope", "peakhold"}, {"envelopeRefractoryMs", 4000.0}, {"envelopeRearm", 0.25}};
+    const json route{{"source", "audio.bass"}, {"target", "test/gain"}, {"chain", chain}};
+    REQUIRE(b.call("modulation.create", route).success);
+    REQUIRE(b.call("modulation.create_many", json{{"routes", json::array({route})}}).success);
+    chain["envelopeRefractoryMs"] = 2500.0;
+    chain["envelopeRearm"] = 0.125;
+    REQUIRE(b.call("modulation.set_route", json{{"index", b.baseRoutes() + 1}, {"chain", chain}}).success);
+    const auto listed = b.call("modulation.list", json{{"target", "test/gain"}});
+    REQUIRE(listed.success);
+    INFO(listed.value.dump());
+    const json& routes = listed.value.at("routes");
+    REQUIRE(routes.size() == 2);
+    CHECK(routes[0].at("chain").at("envelopeRefractoryMs") == 4000.0);
+    CHECK(routes[0].at("chain").at("envelopeRearm") == 0.25);
+    CHECK(routes[1].at("chain").at("envelopeRefractoryMs") == 2500.0);
+    CHECK(routes[1].at("chain").at("envelopeRearm") == 0.125);
+}
+
 TEST_CASE("ADR-2429: a refused modulation.set_route leaves the route exactly as it was", "[api][modulation][adr2429]") {
     Bare b;
     REQUIRE(b.call("modulation.create", json{{"source", "audio.bass"}, {"target", "test/gain"}, {"amount", 0.5},

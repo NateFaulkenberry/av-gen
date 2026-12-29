@@ -49,7 +49,8 @@ struct ModelFolder {
 [[nodiscard]] Outcome<ModelFolder> locateModel(std::span<const std::filesystem::path> roots);
 
 // The places a built or installed app looks, in order ($AVGEN_BEAT_THIS_DIR, when set, is the only one): <exe>/models/beat_this,
-// <exe>/../share/avgen/models/beat_this, <repo>/models/beat_this (a development build; empty `sourceDir` skips it).
+// <exe>/../share/avgen/models/beat_this, <exe>/../Resources/models/beat_this ("AV Gen.app"), <repo>/models/beat_this (a
+// development build; empty `sourceDir` skips it).
 [[nodiscard]] std::vector<std::filesystem::path> defaultModelRoots(const std::filesystem::path& exeDir,
                                                                     const std::filesystem::path& sourceDir);
 

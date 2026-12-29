@@ -515,12 +515,6 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
                                "by the raster over the traced frame (ADR-2252); traced reflections and GI do not see it",
                                rasterOwnedEntities);
     }
-    if (rasterOwnedProcedurals > 0) {
-        snap.capabilities.note("refractive procedural", Support::Composited,
-                               "passed through by every ray and drawn by the raster's refraction phase over the traced "
-                               "frame (ADR-2252)",
-                               rasterOwnedProcedurals);
-    }
     if (!scene.particles.empty()) {
         snap.capabilities.note("particle system", rasterSide,
                                rasterDetail("GPU-only by construction (src/scene/particles.hpp): the CPU holds settings "
@@ -685,7 +679,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
     int proceduralFailed = 0;
     for (std::size_t pi = 0; pi < scene.procedurals.size(); ++pi) {
         const scene::ProceduralGeometry& proc = scene.procedurals[pi];
-        if (proc.instances.empty()) continue;
+        if (!proc.visible || proc.instances.empty()) continue; // hidden: the raster draws none of it
         if (hybrid && rasterOwnedProcedural(proc)) { ++rasterOwnedProcedurals; continue; }
 
         auto sourceMesh = scene::makeSourceMesh(proc.source);
@@ -765,6 +759,12 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         }
         proceduralInstances += static_cast<int>(obj.transforms.size());
         snap.instanced.push_back(std::move(obj));
+    }
+    if (rasterOwnedProcedurals > 0) {
+        snap.capabilities.note("refractive procedural", Support::Composited,
+                               "passed through by every ray and drawn by the raster's refraction phase over the traced "
+                               "frame (ADR-2252)",
+                               rasterOwnedProcedurals);
     }
     if (proceduralInstances > 0) {
         snap.capabilities.note("procedural instance", Support::Degraded,

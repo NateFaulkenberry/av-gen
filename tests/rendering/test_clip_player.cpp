@@ -3,10 +3,12 @@
 
 #include "support/clip_fixture.hpp"
 #include "ui/kit/clip_player.hpp"
+#include "ui/kit/clip_sound.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <chrono>
 #include <vector>
 #include <cmath>
@@ -328,4 +330,53 @@ TEST_CASE("Clip player bench", "[.clip-bench]") {
                     << changes << ", pumps " << ticks << " (" << latePumps << " more than 1.5 intervals after the last), pumps with no new frame " << repeats << ", jumps " << skips
                     << " (" << skipped << " frames skipped), upload copy mean "
                     << (sink->writes > 0 ? sink->writeMs / sink->writes : 0.0) << " ms");
+}
+
+// ---- the sound (ADR-3379): a `Pulled` output, so nothing here opens a device; the test takes the samples ----
+
+TEST_CASE("Clip sound: a long clip stays with a device that runs fast or slow", "[video][clip-player][clip-sound]") {
+    const auto wav = scratch("long").replace_extension(".wav");
+    const auto file = scratch("long").replace_extension(".mp4");
+    constexpr std::size_t kFrames = 2700; // 90 s at 30 fps
+    REQUIRE(testing::writeTone(wav, 90.0));
+    REQUIRE(testing::writeClip(file, 64, 64, kFrames, 30.0, wav));
+    for (const double rate : {1.002, 0.998}) {
+        INFO("the device runs at " << rate << " of the clock");
+        ui::kit::ClipPlayer player(file, [] { return std::make_unique<RecordingSink>(); });
+        ui::kit::ClipSound sound;
+        sound.makeOutput = [] { return std::make_unique<audio::AudioPlayer>(audio::AudioPlayer::Output::Pulled); };
+        double now = 1.0;
+        REQUIRE(pumpUntil(player, now, [&] {
+            sound.sync(&player, true, now);
+            return player.settled() && sound.ready(file);
+        }, 30000));
+        player.play();
+        double owed = 0.0;
+        double worst = 0.0;
+        std::uint64_t previous = 0;
+        bool back = false;
+        std::vector<float> block(2 * 512);
+        for (int i = 0; i < 89 * 60; ++i) {
+            now += 1.0 / 60.0;
+            player.pump(now);
+            sound.sync(&player, true, now);
+            if (sound.output() == nullptr || !sound.output()->isPlaying()) {
+                continue;
+            }
+            owed += 48000.0 / 60.0 * rate;
+            for (; owed >= 512.0; owed -= 512.0) { // a buffer at a time, as a device takes them
+                sound.output()->pull(block);
+            }
+            back = back || player.frame() < previous;
+            previous = player.frame();
+            if (i > 120) {
+                worst = std::max(worst, std::abs(sound.output()->positionSeconds() - player.playSeconds()));
+            }
+        }
+        CHECK(player.playing());
+        CHECK_FALSE(back);
+        CHECK(worst < 0.04); // unfollowed, 0.2 % of 89 s is 0.18 s
+    }
+    std::filesystem::remove(file);
+    std::filesystem::remove(wav);
 }

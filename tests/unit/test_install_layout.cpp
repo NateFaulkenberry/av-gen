@@ -199,7 +199,14 @@ TEST_CASE("the package carries the Beat This! model with its licence, or nothing
 
     bool expected = false;
     std::string pin = *pinned;
+    std::string destination = "share/avgen/models/beat_this";
+    std::string setDestination; // Install.cmake names it for "AV Gen.app"; left out, it is the folder above
     SECTION("complete, with the pinned weights") { expected = true; }
+    SECTION("inside the app") {
+        expected = true;
+        destination = "AV Gen.app/Contents/Resources/models/beat_this";
+        setDestination = "set(AVGEN_BEAT_THIS_DESTINATION \"" + destination + "\")\n";
+    }
     SECTION("no model folder") { fs::remove_all(model); }
     SECTION("no licence file") { fs::remove(model / "LICENSE-beat_this.txt"); }
     SECTION("other weights") { pin = std::string(64, 'a'); }
@@ -207,7 +214,7 @@ TEST_CASE("the package carries the Beat This! model with its licence, or nothing
 
     write(root / "src" / "CMakeLists.txt",
           "cmake_minimum_required(VERSION 3.25)\nproject(rule NONE)\nset(AVGEN_BEAT_THIS_DIR \"" + model.string() +
-              "\")\nset(AVGEN_BEAT_THIS_WEIGHTS_SHA256 " + pin + ")\ninclude(\"" +
+              "\")\nset(AVGEN_BEAT_THIS_WEIGHTS_SHA256 " + pin + ")\n" + setDestination + "include(\"" +
               (fs::path(AVGEN_SOURCE_DIR) / "cmake" / "BeatThisModel.cmake").string() + "\")\n");
     const auto run = [&](const std::string& args) {
         const std::string cmd = std::string("'") + AVGEN_CMAKE_COMMAND + "' " + args + " > '" + (root / "log.txt").string() + "' 2>&1";
@@ -226,7 +233,7 @@ TEST_CASE("the package carries the Beat This! model with its licence, or nothing
             }
         }
     }
-    const std::string at = "share/avgen/models/beat_this/";
+    const std::string at = destination + "/";
     const std::set<std::string> whole = {at + "beat_this_model.json", at + "LICENSE-beat_this.txt",
                                          at + "BeatThis.mlmodelc/weights/weight.bin"};
     CHECK(installed == (expected ? whole : std::set<std::string>{}));

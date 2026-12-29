@@ -273,11 +273,16 @@ crowd and shot; do not key lights or particles to single steps by hand.
   `{"depth": 0.035, "rim": 0.012, "wet": 1, "dries": 240}`. Snow carried onto a floor: `{"depth": 0, "stain": 0.7, "color":
   [0.8, 0.85, 0.92]}`. Grass trodden flat: `{"shape": "trail", "depth": 0, "flatten": 0.8}`. What lands leaves a round dent. A
   crowd wears the ground by itself. Prints need a low light from the side to be seen; under a high or flat one they vanish.
+- Thick grass hides a faint path. For one that reads, use `"flatten": 1` and a `size` (its width in metres) of 1.5 or more, light from the
+  side and a camera well above the walker's head. Without `seconds` it stays; with it, the grass has stood up again by then, so give 30
+  or more. Wet prints that dry within a shot need `"dries": 5` to 8, and a second mark round each makes the damp easy to see:
+  `{"shape": "round", "size": 0.5, "depth": 0, "wet": 1, "dries": 6}`. Keep the sun out of the view ahead, or wet ground turns into glare.
 - A `signal` works wherever a beat does: `{"signal": {"name": "contact.landing"}}` can drive a route or start an effect.
   Do not let a character's own reactions listen to one. To have steps or landings drive all that already follows the music's hits,
   feed them to it: `audio.set_feeds` with `{"hits": "contact.landing"}`. The song's own hits then drive nothing, so use it for a scene
   that plays its own rhythm; for one effect, route the signal itself. A `pulse` moves a parameter for a moment, and `{other}` in its path
-  is what was touched: `{"pulse": {"parameter": "nodes/{other}/emissive", "amount": 2}}`. It cannot move things.
+  is what was touched: `{"pulse": {"parameter": "nodes/{other}/emissiveBoost", "amount": 2, "fade": 1.5}}`. That strengthens a glow the
+  model already has; one that has none stays dark, so use `glow` or a light there. It cannot move things.
 - `sound` is heard under the music, in Studio and in videos: `{"sound": {"play": "step", "hardness": 0.1}}`. Match it to the
   surface: moss 0, wood 0.5, stone 1; `splash` for water, `rustle` for leaves, `thud` for a landing. Add sounds only when
   they are asked for. They can never be louder than 12 dB under the music; `level` takes one further down, and
@@ -286,6 +291,8 @@ crowd and shot; do not key lights or particles to single steps by hand.
   `minIntensity`), `budget` (newer ones took its place: `contact.set_tier` allows more), `off`, or `no_parameter`.
 - For one shot, `contact.set_override` changes a rule instead of a second rule: `{"rule": "footlights", "shot": "close-up",
   "set": {"glow.radius": 1.5, "burst.count": 80}}`, or `"enabled": false`.
+- One rule can change more than the spot: route its `signal` to a slow part of the world, a sky, a mist or a distant glow, with an `attackMs`
+  of a second or more in the route's `chain` and a longer `decayMs`. The direction decides what kind of world answers; two scenes with the same steps should not look alike.
 - Start faint. A walker takes two steps a second, so glows overlap; a dark scene needs an intensity near 1, not 10. A crowd
   asks for hundreds: give it a glow with a short `fade` and keep bursts for the leads.
 - One frame does not show motion: capture several close together, over a few steps, and compare them in order.

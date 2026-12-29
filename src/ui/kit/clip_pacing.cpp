@@ -41,6 +41,19 @@ std::uint64_t frameAt(std::uint64_t from, double elapsed, double fps, double pum
     return std::min(last, from + static_cast<std::uint64_t>(advanced));
 }
 
+double SoundFollow::update(double error, double dt, double pumpPeriod) {
+    if (!(dt > 0.0) || !(pumpPeriod > 0.0) || !std::isfinite(error)) {
+        return 0.0;
+    }
+    error_ += (error - error_) * (dt / (kSoundSmoothing + dt));
+    if (std::abs(error_) < std::max(pumpPeriod, kSoundSlack)) {
+        return 0.0;
+    }
+    const double shift = std::trunc(error_ / pumpPeriod) * pumpPeriod;
+    error_ -= shift;
+    return shift;
+}
+
 DecodeStep planPlaying(std::uint64_t next, std::uint64_t want, double fps, const DecoderCosts& costs,
                        const std::vector<std::uint64_t>& keyframes, std::uint64_t frames) {
     DecodeStep step;

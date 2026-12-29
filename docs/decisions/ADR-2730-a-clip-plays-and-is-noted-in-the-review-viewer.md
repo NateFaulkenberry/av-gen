@@ -19,7 +19,7 @@ review on a clip as on an image: play, pause, a frame back and forward, a slider
    the app gives it a pooled GPU texture, because ImGui keeps a bind group per texture id and a freed texture's address
    reused would show a stale picture). The playhead is a frame. Playing, the clock (frame = start + elapsed * fps)
    chooses the frame, so a slow decode drops frames and never slows the clip; it decodes up to four frames ahead. Standing,
-   it decodes exactly the playhead's frame; a jump discards frames decoded for an earlier one. Audio is not played.
+   it decodes exactly the playhead's frame; a jump discards frames decoded for an earlier one. Audio is not played (amended by ADR-3379: it is).
 3. The viewer takes a clip card in its panes like a still (`pickable` now includes a clip that is a video file; the default
    pair stays stills). A transport bar sits under the stage: back, play and pause, forward, a slider (drag to scrub; a
    scrub pauses and resumes on release), the time and the frame number against the total, and a tick for each note on the
@@ -70,8 +70,8 @@ Also: decoded frames go through a ring of reused buffers (`clip::FrameRing`) ins
 the reader keeps its place across a jump, so a step forward or a play from the paused frame reads on instead of
 restarting at a keyframe; the BGRA-to-RGBA copy works a word at a time. Not done, with the reason measured: zero-copy
 IOSurface textures through Dawn's SharedTextureMemory (the CPU upload copy is 0.1 to 0.5 ms of a 16.7 ms frame, and it
-would need two device features and access fences around ImGui's pass); audio (still not played, so there is nothing to
-keep in sync).
+would need two device features and access fences around ImGui's pass); audio (played since ADR-3379, which keeps the
+picture with it by whole pump periods).
 
 ## Tested
 

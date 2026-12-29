@@ -47,7 +47,7 @@ The frame's time is what the live app made it: the transport's second while the 
 ## Watching a take in Studio
 
 Play, in Show setup's list, plays a take on the open project, from where the performance starts, with what was heard that night: the take's recording, or, for a take with no recorded input, the project's song, started, stopped and moved with the take's transport. When it ends the project's own transport is where it was, playing if it was. It is watch-only: a small bar says what is playing and Stop, Escape or Space end it; nothing else can be edited or opened meanwhile.
-The player keeps to the sound's position (the clock, for a take without sound). Live input, if it was on, is turned off for the take and comes back at Stop. Autosave and set-list cues wait.
+The player keeps to the sound's position (the clock, for a take without sound). Live input, if it was on, is turned off for the take and comes back at Stop, live mode with it. Autosave and set-list cues wait.
 Tools may read while a take plays and may change nothing: a call that is not read-only is refused as busy, for every client, because what it changed would be thrown away at Stop.
 
 Work started before playback keeps its result until the take is over: a song analysis or a generated world that finishes meanwhile is installed after Stop (`Engine::takeReplaying`). An analysis is still installed when the take only took the song away for a while, by going to another project or by setting it aside for its recorded input (ADR-3375), and the same audio is back (`Engine::sameAudioAs`), and still refused when the audio itself changed.

@@ -150,7 +150,11 @@ json jobRecordSchema(bool withTimedOut) {
         {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of "
                             "the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, "
                             "step}]}, times in the song; a cut is a large step too, so check the times against your own "
-                            "cuts; null for one frame or EXR), pictureChange (how much of the picture changes, in percent of it: "
+                            "cuts; null for one frame or EXR), lightRepeats (how often the light repeats: {share, perSecond, "
+                            "start, end, over: [{start, end}], limit}. `share` is the most of the picture, in percent, that "
+                            "brightens and dims twice a second or more in any 2 s, `perSecond` how often; `over` is where the "
+                            "share is above `limit`, which reads as flashing however small each step is. Null for less than "
+                            "2 s, under 10 frames a second, or EXR), pictureChange (how much of the picture changes, in percent of it: "
                             "{oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, "
                             "moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are "
                             "in order of how much moves in them, most first, with changes of the light taken off; camera "
@@ -1003,6 +1007,9 @@ ToolResult outputsUnder(const fs::path& under, const fs::path& project, const st
         if (const auto steps = doc.find("lightSteps"); steps != doc.end() && steps->is_object()) {
             found.back()["lightSteps"] = *steps; // ADR-3206
         }
+        if (const auto repeats = doc.find("lightRepeats"); repeats != doc.end() && repeats->is_object()) {
+            found.back()["lightRepeats"] = *repeats;
+        }
         if (const auto change = doc.find("pictureChange"); change != doc.end() && change->is_object()) {
             found.back()["pictureChange"] = *change; // ADR-3209
         }
@@ -1048,6 +1055,9 @@ CallResult jobWaitResult(const JobRecord& record, bool timedOut) {
     // ADR-3206: a long film's frame hashes make the answer too large to send; the summary still arrives.
     if (record.result.is_object()) {
         if (const std::string line = lightStepsLine(record.result.value("lightSteps", json(nullptr))); !line.empty()) {
+            out.summary += "; " + line;
+        }
+        if (const std::string line = lightRepeatsLine(record.result.value("lightRepeats", json(nullptr))); !line.empty()) {
             out.summary += "; " + line;
         }
         if (const std::string line = pictureChangeLine(record.result.value("pictureChange", json(nullptr))); !line.empty()) {
@@ -1267,7 +1277,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "`history` as render.capture: play (the default) renders and discards the frames before a range that does "
         "not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so "
         "far are kept and listed). The result's `lightSteps` measures flicker: a cut counts as a large step, so check its "
-        "times against your own cuts. `pictureChange` says how much of the picture one frame changes at once, and ranks "
+        "times against your own cuts. `lightRepeats` says how much of the picture brightens and dims several times a second, "
+        "and where that reads as flashing (it is in the warnings then). `pictureChange` says how much of the picture one frame changes at once, and ranks "
         "the passages of this render, and only of this render, by how much moves in them. `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU "
         "(render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass "
         "`camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is "
@@ -1491,6 +1502,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                                                         "present, matches?, smallCopies?}"),
                                                                                "Its files")},
                                                        {"lightSteps", anything("As the job's result; absent when it has none")},
+                                                       {"lightRepeats", anything("As the job's result; absent when it has none")},
                                                        {"pictureChange", anything("As the job's result; absent when it has none")}},
                                                       {"manifest", "job", "state", "current", "files"}, true),
                                        "Newest first")},
