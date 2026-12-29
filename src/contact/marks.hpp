@@ -25,6 +25,7 @@ struct Mark {
     MarkShape shape = MarkShape::Foot;
     float length = 0.3f, width = 0.12f; // metres
     float depth = 0.0f, rim = 0.0f, wet = 0.0f, stain = 0.0f, glow = 0.0f, flatten = 0.0f;
+    float lies = 1.0f; // seconds the grass takes to go down
     glm::vec3 color{1.0f};
     float tread = 0.0f; // of worn ground: how long the prints in it are, metres
     std::uint32_t storey = 0; // 1: something was marked over or under this place before, as on a bridge and on the ground below

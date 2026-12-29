@@ -3,6 +3,7 @@
 
 #include "app/engine.hpp"
 #include "contact/marks.hpp"
+#include "contact/plant_lean.hpp"
 #include "core/time.hpp"
 #include "scene/composition.hpp"
 #include "support/contact_answers.hpp"
@@ -82,7 +83,8 @@ json snowClearing() {
 struct Show {
     app::Engine engine{app::EngineMode::Offline};
     long long frame = 0;
-    explicit Show(const fs::path& scene) {
+    double fps;
+    explicit Show(const fs::path& scene, int pictures = 60) : fps(pictures) {
         const auto loaded = engine.loadFile(scene);
         INFO((loaded ? std::string{} : loaded.error().message));
         REQUIRE(loaded.has_value());
@@ -90,14 +92,14 @@ struct Show {
     }
     void tick(bool landing = false) {
         FrameTime t;
-        t.renderTime = static_cast<double>(frame) / 60.0;
-        t.deltaTime = frame == 0 || landing ? 0.0 : 1.0 / 60.0;
+        t.renderTime = static_cast<double>(frame) / fps;
+        t.deltaTime = frame == 0 || landing ? 0.0 : 1.0 / fps;
         t.frameIndex = static_cast<std::uint64_t>(frame);
         engine.update(t);
         ++frame;
     }
     void seekTo(long long target) {
-        engine.seekSeconds(static_cast<double>(target) / 60.0);
+        engine.seekSeconds(static_cast<double>(target) / fps);
         frame = target;
         tick(true);
     }
@@ -326,6 +328,84 @@ TEST_CASE("grass that was trodden stays down behind a walker, the same after a s
         scrub.seekTo(to);
         INFO("frame " << to);
         CHECK(pressed(scrub).first == played.at(to));
+    }
+}
+
+TEST_CASE("grass goes down before a walker smoothly, and not by steps", "[contact][press][adr3262]") {
+    json doc = test::contacts::clearing(); // and one alone in it, going straight ahead
+    const auto others = [](const json& n) { return n["name"] == "birch" || n["name"] == "cedar"; };
+    for (const char* list : {"nodes", "entities"}) {
+        json kept = json::array();
+        for (const json& n : doc[list]) {
+            if (!others(n)) {
+                kept.push_back(n);
+            }
+        }
+        doc[list] = kept;
+    }
+    doc["nodes"].back()["position"] = {0.0, 0.0, -6.0};
+    REQUIRE(doc["nodes"].back()["name"] == "ash");
+    doc["entities"][0]["behaviors"] = json::parse(R"([{"kind": "motionScript", "segments": [{"seconds": 0.5}, {"seconds": 12, "speed": 1.1}]}])");
+    doc["camera"] = {{"mode", 1}, {"position", {0.0, 2.4, 9.0}}, {"target", {0.0, 0.4, 0.0}}, {"fov", 45.0}, {"orbitSpeed", 0.0}};
+    doc["contacts"] = json::parse(R"json({"rules": [{"name": "trodden", "do": [{"mark": {"shape": "trail", "depth": 0, "flatten": 1, "size": 1.7}}]}]})json");
+    const fs::path file = written(doc, "smoothly");
+    for (const int fps : {30, 60}) {
+        Show show(file, fps);
+        constexpr float kHigh = 0.5f; // metres, of one blade
+        struct Blade {
+            glm::vec2 at{0.0f};
+            std::vector<glm::vec3> tip;
+        };
+        std::vector<Blade> blades; // wherever somebody will have trodden
+        std::vector<std::vector<contact::Press>> frames;
+        for (int f = 0; f <= 9 * fps; ++f) {
+            show.tick();
+            frames.push_back(show.engine.composition()->scene().presses.now);
+        }
+        for (float x = -8.0f; x <= 8.0f; x += 0.4f) {
+            for (float z = -4.4f; z <= 8.0f; z += 0.4f) { // not where they stood before they set off
+                if (glm::length(contact::pushAt(frames.back(), {x, z})) > 0.6f) {
+                    blades.push_back({{x, z}, {}});
+                }
+            }
+        }
+        std::size_t went = 0, stood = 0;
+        float longestOfAll = 0.0f;
+        float most = 0.0f;
+        for (Blade& b : blades) {
+            for (const auto& presses : frames) {
+                b.tip.push_back(contact::leanOf(contact::pushAt(presses, b.at), kHigh, kHigh));
+            }
+            float down = 0.0f;
+            for (const glm::vec3& t : b.tip) {
+                down = std::max(down, glm::length(t));
+            }
+            std::size_t first = 0, last = 0;
+            while (glm::length(b.tip[first]) < 0.05f * down) {
+                ++first;
+            }
+            for (last = first; glm::length(b.tip[last]) < 0.9f * down;) {
+                ++last;
+            }
+            if (first == 0) { // somebody stood here from the start
+                continue;
+            }
+            ++went;
+            int still = 0, longest = 0;
+            for (std::size_t i = first; i <= last; ++i) {
+                const float speed = glm::length(b.tip[i] - b.tip[i - 1]) * static_cast<float>(fps); // metres a second
+                most = std::max(most, speed);
+                still = speed < 0.02f ? still + 1 : 0;
+                longest = std::max(longest, still);
+            }
+            const float seconds = static_cast<float>(longest) / static_cast<float>(fps);
+            longestOfAll = std::max(longestOfAll, seconds);
+            stood += seconds > 0.07f ? 1u : 0u;
+        }
+        INFO(fps << " pictures a second, " << went << " blades, " << stood << " of them stopped on the way, for up to " << longestOfAll << " s, fastest " << most << " m/s");
+        CHECK(went > 20);
+        CHECK(stood == 0);
+        CHECK(most < 5.0f);
     }
 }
 
