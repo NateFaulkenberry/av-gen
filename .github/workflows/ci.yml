@@ -97,7 +97,9 @@ jobs:
     # PR needs a pull_request run of its own. (Forks get read-only permissions and no secrets.)
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-26
-    timeout-minutes: 90
+    # Warm this takes minutes. A change to widely included headers recompiles most of the tree: on 2026-12-29
+    # a slow runner had done 2615 of 2985 steps, without an error, when a 90 minute limit stopped it.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
