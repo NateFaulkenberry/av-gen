@@ -99,20 +99,25 @@ public:
     Harness& operator=(const Harness&) = delete;
 
     bool fontsOk = false;
+    bool bare = false; // no host window: the body docks its own (the whole Create workspace)
     std::function<void()> body;
 
     void frame() {
         ImGuiIO& io = ImGui::GetIO();
         io.DeltaTime = 1.0f / 60.0f;
         ImGui::NewFrame();
-        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowSize(io.DisplaySize);
-        ImGui::Begin("host", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        if (!bare) {
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::Begin("host", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        }
         if (body) {
             body();
         }
-        ImGui::End();
+        if (!bare) {
+            ImGui::End();
+        }
         ImGui::Render();
         // No renderer: every texture the atlas asks for is "made".
         for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
@@ -1763,5 +1768,139 @@ TEST_CASE("A note being written is saved when the project changes or Studio clos
         }
         std::sort(saved.begin(), saved.end());
         CHECK(saved == both);
+    }
+}
+
+// ---- a note's Enter hands the keyboard to the message box (the whole Create workspace, real keys) ---------------------
+
+namespace {
+
+struct ComposerRig : ArrivalRig {
+    shell::CommandRegistry commands;
+    bool first = true;
+
+    ComposerRig() {
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        ImGui::GetIO().DisplaySize = ImVec2(1600.0f, 1000.0f);
+        withAssistant();
+        workspace.commands = &commands;
+        workspace.registerCommands();
+        workspace.images = &cache;
+        workspace.viewerImages = &cache;
+        workspace.showOutputs(nlohmann::json{{"outputs", outputs}});
+        h.bare = true;
+        h.body = [this] {
+            cache.pump();
+            assistant->plane.pump();
+            workspace.update();
+            const ImGuiID dock = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None);
+            workspace.draw(dock, first);
+            first = false;
+        };
+        h.frames(8);
+        REQUIRE_FALSE(viewer.panes().empty());
+        REQUIRE(viewer.panes().front().ready);
+    }
+    void enter() {
+        h.key(ImGuiKey_Enter);
+        h.frames(4);
+    }
+    // What the assistant has been sent, after giving a send the time to arrive.
+    std::vector<std::string> sent(int wait = 400) {
+        for (int i = 0; i < wait && assistant->rig.userMessages().empty(); ++i) {
+            h.frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        h.frames(10);
+        return assistant->rig.userMessages();
+    }
+    // A note on the picture, its words typed; Enter is left to the test.
+    void noteWords(float u, float v, const char* text) {
+        h.move(at(picture_(), u, v));
+        h.noteClick(at(picture_(), u, v));
+        h.frames(3);
+        REQUIRE(notes.composing());
+        h.type(text);
+    }
+};
+
+} // namespace
+
+TEST_CASE("Create: Enter adds a note and the next Enter sends it", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    r.noteWords(0.4f, 0.4f, "alpha words");
+    const ViewTransform view = r.viewer.state().view;
+    r.enter();
+    CHECK_FALSE(r.notes.composing());
+    CHECK(r.sent(40).empty()); // the Enter that added it sends nothing
+    CHECK(r.viewer.state().view == view);
+    r.enter();
+    const auto all = r.sent();
+    REQUIRE(all.size() == 1);
+    CHECK(says(all.front(), "alpha words"));
+}
+
+TEST_CASE("Create: a held Enter adds the note and never also sends", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    r.noteWords(0.4f, 0.4f, "alpha words");
+    r.h.keyDown(ImGuiKey_Enter);
+    r.h.frames(90); // well past the key's repeat delay
+    CHECK(r.sent(40).empty());
+    r.h.keyUp(ImGuiKey_Enter);
+    r.h.frames(10);
+    CHECK(r.sent(40).empty());
+    REQUIRE(r.model.notes().openCount() == 1);
+    r.enter();
+    CHECK(r.sent().size() == 1);
+}
+
+TEST_CASE("Create: the message being written is kept and goes with the notes", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    r.workspace.setDraft("make it darker"); // the keyboard is in the box
+    r.h.frames(4);
+    r.noteWords(0.3f, 0.3f, "alpha words"); // Cmd + click straight from the box
+    CHECK(r.workspace.draft() == "make it darker");
+    r.enter();
+    r.h.type(" please"); // at the end of what was there
+    CHECK(r.workspace.draft() == "make it darker please");
+    r.enter();
+    const auto all = r.sent();
+    REQUIRE(all.size() == 1);
+    CHECK(says(all.front(), "make it darker please"));
+    CHECK(says(all.front(), "alpha words"));
+}
+
+TEST_CASE("Create: two notes in a row, then one Enter sends both", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    r.noteWords(0.3f, 0.3f, "alpha words");
+    r.enter();
+    r.noteWords(0.7f, 0.6f, "beta words"); // from the message box
+    CHECK(r.workspace.draft().empty());
+    r.enter();
+    CHECK(r.sent(40).empty());
+    r.enter();
+    const auto all = r.sent();
+    REQUIRE(all.size() == 1);
+    CHECK(says(all.front(), "alpha words"));
+    CHECK(says(all.front(), "beta words"));
+}
+
+TEST_CASE("Create: a time note's Enter hands over too; Escape does not", "[ui][notes][send][note-enter][real-input]") {
+    ComposerRig r;
+    SECTION("a time note") {
+        r.notes.beginTimeNote();
+        r.h.frames(3);
+        r.h.type("alpha words");
+        r.enter();
+        REQUIRE(r.model.notes().openCount() == 1);
+        r.enter();
+        CHECK(r.sent().size() == 1);
+    }
+    SECTION("Escape leaves the keyboard where it was") {
+        r.noteWords(0.4f, 0.4f, "alpha words");
+        r.h.key(ImGuiKey_Escape);
+        r.h.frames(4);
+        r.enter();
+        CHECK(r.sent(40).empty());
     }
 }

@@ -2074,6 +2074,19 @@ void CreateWorkspace::drawComposer() {
     }
     ImGui::EndGroup();
     ImGui::SameLine();
+    // A note entered with Enter hands the keyboard to the message box, so the next Enter sends. Only once that Enter is up:
+    // a held key repeats, and one press does one thing.
+    if (const int at = notes_.enteredAt(); at != noteEnterSeen_) {
+        noteEnterSeen_ = at;
+        noteFocus_ = at >= ImGui::GetFrameCount() - 1;
+    }
+    if (notes_.composing()) {
+        noteFocus_ = false; // the next note's field is open: the keyboard is its
+    } else if (noteFocus_ && !ImGui::IsKeyDown(ImGuiKey_Enter) && !ImGui::IsKeyDown(ImGuiKey_KeypadEnter)) {
+        noteFocus_ = false;
+        focusComposer_ = true;
+        cursorToEnd_ = true;
+    }
     if (focusComposer_) {
         ImGui::SetKeyboardFocusHere();
         focusComposer_ = false;
@@ -2082,19 +2095,27 @@ void CreateWorkspace::drawComposer() {
     const float boxW = std::max(100.0f, ImGui::GetContentRegionAvail().x - buttonsW - style.ItemSpacing.x);
     // Enter sends; Shift+Enter (and Ctrl+Enter) insert a new line. Enter validates the field, which then drops its
     // focus, so it is given back to keep typing.
+    struct Box {
+        std::string* text;
+        bool* toEnd;
+    } box{&draft_, &cursorToEnd_};
     const bool entered = ImGui::InputTextMultiline(
         "##message", draft_.data(), draft_.capacity() + 1, ImVec2(boxW, h),
         ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_EnterReturnsTrue |
-            ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackResize,
+            ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackResize |
+            ImGuiInputTextFlags_CallbackAlways,
         [](ImGuiInputTextCallbackData* data) {
             if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) { // the draft grows with what is typed or pasted
-                auto* text = static_cast<std::string*>(data->UserData);
+                auto* text = static_cast<Box*>(data->UserData)->text;
                 text->resize(static_cast<std::size_t>(data->BufTextLen));
                 data->Buf = text->data();
+            } else if (bool* toEnd = static_cast<Box*>(data->UserData)->toEnd; *toEnd) {
+                data->CursorPos = data->SelectionStart = data->SelectionEnd = data->BufTextLen;
+                *toEnd = false;
             }
             return 0;
         },
-        &draft_);
+        &box);
     const bool typing = ImGui::IsItemActive();
     if (entered && commands != nullptr) {
         (void)commands->invoke(cmd::kSend, ctx);

@@ -461,7 +461,9 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
                             ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) &&
                            !io.WantTextInput;
     const bool spaceScope = keysScope && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt;
-    const bool markHeld = keysScope && noteModifierHeld(io);
+    // Cmd on the picture marks even while a text field has the keyboard (the message box after a note): a click with Cmd
+    // types nothing.
+    const bool markHeld = (keysScope || hovered) && noteModifierHeld(io);
     const bool pencilScope = spaceScope;
     const bool spaceTap = spaceStep(space_, spaceScope && ImGui::IsKeyDown(ImGuiKey_Space), spaceScope,
                                     ImGui::IsMouseDown(ImGuiMouseButton_Left));
