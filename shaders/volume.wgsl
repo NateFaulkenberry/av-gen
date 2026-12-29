@@ -105,6 +105,9 @@ fn mediumVortexUniforms(s: u32) -> VortexUniformsWgsl {
 // uniform branch they cost half the march while switched off: the loop holds registers for them at every step.
 override VOL_SELF_SHADOW: bool = true; // ADR-570/3176 a medium shades the light that crosses it
 override VOL_KINDS: bool = true;       // a placed medium that is not a fog; without it every slot is one
+// ADR-3384: the two a frame of smoke does without. Placed volumes shade themselves by reading their grids alone.
+override VOL_AIR_SHADOW: bool = true;  // ADR-570 the environment's own self-shadow, through every medium
+override VOL_STORMS: bool = true;      // a tornado or a vortex; without it every slot is a fog or a placed volume
 
 @group(1) @binding(1) var<uniform> vol: VolumeUniforms;
 @group(1) @binding(2) var<uniform> fieldBlock: FieldBlock;
@@ -410,10 +413,10 @@ fn mediumShape(s: u32, p: vec3<f32>, t: f32, step: vec3<f32>) -> f32 {
     if (mediumKind(s) == kMediumKindFog) {
         return fogShapeAt(mediumFogUniforms(s), p, t, step);
     }
-    if (mediumKind(s) == kMediumKindTornado) {
+    if (VOL_STORMS && mediumKind(s) == kMediumKindTornado) {
         return tornadoDensityAt(mediumTornadoUniforms(s), p, t, vortexFilterWidth());
     }
-    if (mediumKind(s) == kMediumKindVolume) {
+    if (!VOL_STORMS || mediumKind(s) == kMediumKindVolume) {
         return max(volumeGridAt(s, i32(mediaLane(s, 4u).x), p), 0.0);
     }
     return vortexShapeAt(mediumVortexUniforms(s), p, t, vortexFilterWidth());
@@ -865,7 +868,7 @@ fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
     let strength = vol.selfShadow.y;
     // ADR-3176: a placed volume shades itself on its own terms -- its own strength (lane 4 z), a step count the
     // renderer sets when any volume asks for it (`mediaInfo.y`), independent of the environment's two controls above.
-    let globalOn = steps > 0 && strength > 0.0;
+    let globalOn = VOL_AIR_SHADOW && steps > 0 && strength > 0.0;
     let volumeSteps = i32(vol.mediaInfo.y);
     if (!globalOn && volumeSteps <= 0) {
         return 1.0;
@@ -928,7 +931,12 @@ fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
             // accessor that already existed for exactly this and this is now its third call site.
             for (var k = 0; k < shadowSteps; k = k + 1) {
                 let x = p + towards * (iv.x + (f32(k) + 0.5) * dt);
-                let shape = mediumShape(s, x, t, towards * dt);
+                var shape = 0.0;
+                if (VOL_AIR_SHADOW) {
+                    shape = mediumShape(s, x, t, towards * dt);
+                } else { // only a placed volume gets here
+                    shape = max(volumeGridAt(s, i32(mediaLane(s, 4u).x), x), 0.0);
+                }
                 if (shape > 0.0) {
                     if (isVolume) {
                         tauVolume = tauVolume + shape * extinctionPerShape * dt * volumeStrength;
@@ -995,13 +1003,19 @@ fn inScatterAt(p: vec3<f32>, direction: vec3<f32>, anisotropy: f32, lightMask: u
         if (strength <= 0.0) {
             continue;
         }
+        // ADR-3384: a lamp whose light does not reach this sample (past its range, outside its cone) adds exactly zero,
+        // so it does not march a shadow for it.
+        let radiance = lightRadiance(i, p).rgb;
+        if (all(radiance == vec3<f32>(0.0))) {
+            continue;
+        }
         let towards = lightTowards(i, p);
         let phase = henyeyGreenstein(dot(direction, towards), anisotropy);
         // ADR-570: and how much of this light actually reaches `p` through the media. One shadow
         // march per light that lights the air; a light with `volumetricStrength` 0 skipped above
         // costs nothing here either, which is what makes a rig with one volumetric key affordable.
         let shadow = mediumSelfShadow(p, towards, vol.noiseParams.w);
-        total = total + strength * phase * shadow * lightRadiance(i, p).rgb;
+        total = total + strength * phase * shadow * radiance;
     }
     return total;
 }
