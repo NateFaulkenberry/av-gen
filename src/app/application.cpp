@@ -2445,11 +2445,11 @@ void Application::learnPresentLimit(const platform::Window* seen,
         return;
     }
     if (given > limitFor_.given) {
-        presentLimit_.drew(liveFrame_, given);
+        presentLimit_.drew(liveFrame_, given, liveSubmittedMs_);
         limitFor_.given = given;
     }
     for (const auto& f : finished) {
-        presentLimit_.finished(f.frame, static_cast<double>(f.endNs) / 1.0e6);
+        presentLimit_.finished(f.frame, f.gpuMs);
     }
     for (const auto& s : shown) {
         presentLimit_.shown(s.number, s.seconds * 1.0e3, 1000.0 / refreshHz);
@@ -9666,6 +9666,7 @@ int Application::runLive() {
         // ADR-1609: this frame's start -> submit, with the newest landed GPU span (the readback lags a frame or two).
         liveLead_.add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameWake).count(),
                       renderer_->timeline().frameMs());
+        liveSubmittedMs_ = static_cast<double>(sonic::hostNowNs()) / 1.0e6;
         performDrawing_ = false;
         // The editor, as a picture. After Submit so Dear ImGui's draw has actually happened, and
         // before `present()` because the swapchain texture is only ours until then. This is the one
@@ -12123,7 +12124,7 @@ void Application::writeLiveSonicLog(std::uint64_t presentNs, double gpuMs) {
     {
         // ADR-1605: the newest completed frame's last GPU timestamp, as the driver resolved it, and how many frames
         // have landed. The readback is a non-stalling ring, so this is an earlier frame's end, not this one's; the
-        // analysis joins it to the frame it belongs to (on Apple GPUs the timestamps are on the host clock).
+        // analysis joins it to the frame it belongs to. Its zero is not the host clock's, and jumps (ADR-3378).
         const gpu::FrameTimeline& tl = renderer_->timeline();
         const auto& ts = tl.timestamps(); // an unwritten slot reads 0, so the frame's end is the largest
         *liveLog_ << ',' << (ts.empty() ? std::uint64_t{0} : *std::max_element(ts.begin(), ts.end())) << ','

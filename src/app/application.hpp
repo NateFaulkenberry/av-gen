@@ -696,7 +696,8 @@ private:
     LiveLeadEstimate liveLead_;
     // ADR-3378: how early the compositor needs a picture, learned per window, display and full-screen state.
     PresentLimit presentLimit_;
-    std::uint64_t liveFrame_ = 0; // the frame being drawn, numbered for its GPU end
+    std::uint64_t liveFrame_ = 0; // the frame being drawn, numbered for its GPU time
+    double liveSubmittedMs_ = 0.0; // when it went to the GPU, on the host clock the display times are on
     struct LimitFor {
         const platform::PresentTimes* times = nullptr;
         double refreshHz = 0.0;

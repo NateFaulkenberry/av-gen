@@ -206,7 +206,7 @@ void FrameTimeline::collect() {
                     if (finished_.size() >= 2 * kSlots) {
                         finished_.erase(finished_.begin());
                     }
-                    finished_.push_back({slot.frame, *std::max_element(timestamps_.begin(), timestamps_.end())});
+                    finished_.push_back({slot.frame, frameMs_});
                 }
                 if (rawDump_) {
                     std::string line;

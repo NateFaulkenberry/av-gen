@@ -81,9 +81,9 @@ Show play(const Display& display, double phaseMs, std::optional<double> fixedRoo
             out.delayMs += refresh * kRefresh - start;
         }
         lastRefresh = refresh;
-        // Told as the program is: the picture at once, the GPU's end two frames later, the display's time three.
-        limit.drew(frame, frame + 7);
-        ends.push_back({frame, end});
+        // Told as the program is: the picture at once, the GPU's time two frames later, the display's time three.
+        limit.drew(frame, frame + 7, start + submit);
+        ends.push_back({frame, gpu});
         shows.push_back({frame + 7, refresh * kRefresh});
         if (ends.size() > 2) {
             limit.finished(ends.front().frame, ends.front().at);
@@ -114,8 +114,8 @@ void feed(app::PresentLimit& limit, std::uint64_t& n, double aheadMs, int times 
     for (int i = 0; i < times; ++i) {
         ++n;
         const double shown = 1.0e6 + static_cast<double>(n) * 2.0 * kRefresh;
-        limit.drew(n, n);
-        limit.finished(n, shown - aheadMs);
+        limit.drew(n, n, shown - aheadMs - 10.0);
+        limit.finished(n, 10.0);
         limit.shown(n, shown, kRefresh);
     }
 }
@@ -196,15 +196,15 @@ TEST_CASE("a picture that waited for the one before it, or was never shown, prov
     // One picture every refresh, each finished a refresh and 7 ms ahead: queued.
     for (std::uint64_t n = 1; n <= 300; ++n) {
         const double shown = 1.0e6 + static_cast<double>(n) * kRefresh;
-        limit.drew(n, n);
-        limit.finished(n, shown - kRefresh - 7.0);
+        limit.drew(n, n, shown - kRefresh - 17.0);
+        limit.finished(n, 10.0);
         limit.shown(n, shown, kRefresh);
     }
     CHECK_FALSE(limit.ready());
     CHECK(limit.roomMs() == 0.0);
     for (std::uint64_t n = 301; n <= 600; ++n) {
-        limit.drew(n, n);
-        limit.finished(n, 1.0e6 + static_cast<double>(n) * kRefresh);
+        limit.drew(n, n, 1.0e6 + static_cast<double>(n) * kRefresh);
+        limit.finished(n, 10.0);
         limit.shown(n, 0.0, kRefresh);
     }
     CHECK_FALSE(limit.ready());

@@ -123,12 +123,12 @@ public:
     // many frames uses this to avoid counting one frame's numbers five times.
     [[nodiscard]] std::uint64_t completedFrames() const { return completed_; }
 
-    // ADR-3378: when the GPU finished each frame, by the number the caller gave it before encoding (0 = not asked). The
-    // end is the last timestamp the driver wrote, nanoseconds; on Apple GPUs that is the host's clock.
+    // ADR-3378: how long the GPU took over each frame, by the number the caller gave it before encoding (0 = not asked).
+    // A length and not a time of day: the timestamps' own zero is seconds from the host clock's and jumps while it runs.
     void setFrame(std::uint64_t number) { frame_ = number; }
     struct Finished {
         std::uint64_t frame = 0;
-        std::uint64_t endNs = 0;
+        double gpuMs = 0.0;
     };
     // Those read back since the last call, at most the last few when nobody asks.
     [[nodiscard]] std::vector<Finished> takeFinished() { return std::exchange(finished_, {}); }

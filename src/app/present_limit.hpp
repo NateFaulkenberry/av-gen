@@ -26,17 +26,22 @@ public:
     static constexpr double kMostMs = 16.0;
     static constexpr double kMarginMs = 1.0;         // beside the lead's own (LiveLeadEstimate::kMarginMs)
 
-    // This frame's picture: the window's `picture`-th one. Asked once the frame has been handed over.
-    void drew(std::uint64_t frame, std::uint64_t picture) {
+    // This frame's picture, the window's `picture`-th one, and when its commands went to the GPU. Told once the frame has
+    // been handed over.
+    void drew(std::uint64_t frame, std::uint64_t picture, double submittedMs) {
         Pending& p = pending_[next_];
         next_ = (next_ + 1) % pending_.size();
-        p = {.frame = frame, .picture = picture, .used = true};
+        p = {.frame = frame, .picture = picture, .submittedMs = submittedMs, .used = true};
     }
-    // The GPU finished the frame. Told again when the frame had more than one part: the latest counts.
-    void finished(std::uint64_t frame, double endMs) {
+    // What the GPU took over the frame. It is finished that long after it was handed over: the same sum the lead is made of
+    // (LiveLeadEstimate), so whatever is not in it, an interface pass or a late start, is in the limit instead.
+    void finished(std::uint64_t frame, double gpuMs) {
+        if (!(gpuMs > 0.0)) {
+            return;
+        }
         for (Pending& p : pending_) {
             if (p.used && p.frame == frame) {
-                p.endMs = std::max(p.endMs, endMs);
+                p.endMs = p.submittedMs + gpuMs;
                 settle(p);
                 return;
             }
@@ -76,7 +81,7 @@ public:
 private:
     struct Pending {
         std::uint64_t frame = 0, picture = 0;
-        double endMs = 0.0, shownMs = 0.0, refreshMs = 0.0;
+        double submittedMs = 0.0, endMs = 0.0, shownMs = 0.0, refreshMs = 0.0;
         bool used = false;
     };
     template <std::size_t N> struct Ring {

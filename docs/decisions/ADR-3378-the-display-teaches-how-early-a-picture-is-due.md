@@ -2,7 +2,7 @@
 
 - Status: Accepted (fix/show-pacing-phase). Extends ADR-1609; `--live-vsync-align off` still turns the alignment off.
 - Code: `src/app/present_limit.hpp` (the learning), `Application::learnPresentLimit` (what it is told),
-  `gpu::FrameTimeline::takeFinished` (each frame's GPU end), `platform::PresentTimes::take` (each picture's number and time).
+  `gpu::FrameTimeline::takeFinished` (each frame's GPU time), `platform::PresentTimes::take` (each picture's number and time).
 - Tests: `tests/unit/test_present_limit.cpp` (`[adr3378]`).
 
 ## Problem
@@ -21,6 +21,8 @@ the quick frames then make the refresh before their own.
 - Both ends are measured: when the GPU finished a frame, and when the display showed its picture (ADR-3364). A picture
   finished `x` ms before a refresh and shown at the next one proves the limit is more than `x`. One shown `y` ms after it
   was finished proves it is at most `y`. The limit is the value the recent pictures contradict least; of equals, the smallest.
+- A frame's GPU end is its hand-over to the GPU plus its own GPU time, the sum the lead is made of. The GPU's timestamps
+  are not used as times of day: measured, their zero was 10.3 s from the host clock's and moved by 2.6 s within a run.
 - It rises only on late pictures, five at least. A picture that went up right after the one before it may have waited for
   that one, and is not counted; so at one picture every refresh nothing is learned and the pace stays ADR-1609's.
 - The lead becomes ADR-1609's plus the limit plus 1 ms. The phase still moves by at most 0.5 ms a frame.
