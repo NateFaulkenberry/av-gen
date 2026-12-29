@@ -140,4 +140,5 @@ The engine and Beat This! gave the same answer in every repeat tried. **Apple's 
 - **Metal is not covered, and this is closed.** No metal song with aligned stems and a free licence was found. The industrial rock song is the nearest. Dense double-kick drums may well be told at half or double speed; the tempo's `alternatives` name the other.
 - **Sections on five songs were marked from stem levels, not heard.** They count for less.
 - **Windows was not measured.** Every figure here comes from one Mac, and the engine does not build on Windows yet. Apple's analysis does not exist there.
+- **The download was tried on two systems only.** On 2026-12-29 the packaged app, signed for testing only, analysed a made 48-second song on macOS 27 (beats from Beat This!, sections and key from Apple) and in a virtual Mac on macOS 26.6 (beats from Beat This!, sections and key from the engine, each with the reason). `tools/ci/check-song-analysis.py` repeats this. The build on GitHub's machines has not run yet.
 - **Whether a scene looks better for it.** The next real scene made to music is the judge.
