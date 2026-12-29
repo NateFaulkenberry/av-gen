@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using avgen::gpu::BandWalk;
@@ -145,9 +146,45 @@ TEST_CASE("A pass that is dear at its own size stays dear whatever its other siz
     CHECK(book.decide("p", 480, 270, t) == SliceBook::How::Bands);
     // a size nobody has drawn: the dearer of what its neighbours say
     CHECK(book.decide("p", 960, 540, t) == SliceBook::How::Bands);
-    CHECK(book.decide("p", 3840, 2160, t) == SliceBook::How::Whole);
     book.learnWhole("p", 1920.0 * 1080.0, 60.0);
     CHECK(book.decide("p", 3840, 2160, t) == SliceBook::How::Bands);
+}
+
+TEST_CASE("A size never drawn is not taken to be cheap", "[gpu][slices][adr3274]") {
+    using How = SliceBook::How;
+    const SliceTuning t = SliceTuning::render();
+    SliceBook book;
+    book.learnWhole("p", 960.0 * 540.0, 0.3);
+    REQUIRE(book.decide("p", 960, 540, t) == How::Whole);
+    // a render begun at 1080p after a small preview, a jump to 4K and to 8K: a thin band first, however cheap the small one was
+    for (const auto& [w, h] : {std::pair{1920u, 1080u}, std::pair{3840u, 2160u}, std::pair{7680u, 4320u}}) {
+        CAPTURE(w, h);
+        CHECK(book.decide("p", w, h, t) == How::Probe);
+    }
+    // ... and it stays so until that size itself was measured: another size's time does not end it
+    book.learnWhole("p", 1920.0 * 1080.0, 1.2);
+    CHECK(book.decide("p", 1920, 1080, t) == How::Whole);
+    CHECK(book.decide("p", 3840, 2160, t) == How::Probe);
+    // a stamp the driver never wrote reads 0 ms and measures nothing
+    book.learnWhole("p", 3840.0 * 2160.0, 0.0);
+    CHECK(book.decide("p", 3840, 2160, t) == How::Probe);
+    book.learnBands("p", 3840.0 * 2160.0, 700.0, 0.4, 3840.0);
+    CHECK(book.decide("p", 3840, 2160, t) == How::Bands);
+    // back at the small size, and smaller than any: nothing dear is hidden by the cheap ones
+    CHECK(book.decide("p", 1920, 1080, t) == How::Whole);
+    CHECK(book.decide("p", 2700, 1500, t) == How::Bands);
+    CHECK(book.decide("p", 480, 270, t) == How::Probe);
+
+    // The live window's scale moves in mid-show and each wait there is 11 ms: a new size is drawn whole only where four
+    // times the expected cost would still not be cut.
+    const SliceTuning live = SliceTuning::live();
+    SliceBook show;
+    show.learnWhole("cheap", 1280.0 * 720.0, 2.0);
+    show.learnWhole("fair", 1280.0 * 720.0, 12.0);
+    CHECK(show.decide("cheap", 1920, 1080, live) == How::Whole);
+    CHECK(show.decide("fair", 1920, 1080, live) == How::Probe);
+    CHECK(show.decide("cheap", 3840, 2160, live.underPressure()) == How::Probe);
+    CHECK(show.decide("new", 1920, 1080, live) == How::Probe);
 }
 
 TEST_CASE("Work that is the same in every band is not paid many times over", "[gpu][slices][adr3274]") {

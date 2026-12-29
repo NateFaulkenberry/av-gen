@@ -41,6 +41,11 @@ const SliceBook::Cost* SliceBook::find(std::string_view label, double pixels) co
     return found;
 }
 
+bool SliceBook::measured(std::string_view label, double pixels) const {
+    const auto it = costs_.find(label);
+    return it != costs_.end() && it->second[sizeClass(pixels)].pixels > 0.0;
+}
+
 std::optional<double> SliceBook::predict(std::string_view label, double pixels) const {
     const Cost* c = find(label, pixels);
     return c == nullptr ? std::nullopt : std::optional<double>(scaled(*c, pixels));
@@ -61,12 +66,16 @@ SliceBook::How SliceBook::decide(std::string_view label, std::uint32_t width, st
     if (!ms) {
         return pixels > t.probePixels ? How::Probe : How::Whole;
     }
-    return *ms > t.sliceAboveMs ? How::Bands : How::Whole;
+    if (*ms > t.sliceAboveMs) {
+        return How::Bands;
+    }
+    const bool trusted = measured(label, pixels) || *ms < t.trustNewSize * t.sliceAboveMs;
+    return trusted || pixels <= t.probePixels ? How::Whole : How::Probe;
 }
 
 void SliceBook::learnWhole(std::string_view label, double pixels, double ms) {
-    if (pixels <= 0.0 || !(ms >= 0.0)) {
-        return;
+    if (pixels <= 0.0 || !(ms > 0.0)) {
+        return; // 0 is a stamp the driver did not write, not a pass that took no time
     }
     auto it = costs_.find(label);
     if (it == costs_.end()) {

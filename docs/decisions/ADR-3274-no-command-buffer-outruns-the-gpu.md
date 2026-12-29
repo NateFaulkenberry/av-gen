@@ -39,7 +39,10 @@ Two failures on one day in Studio, on a project with no clouds.
    **A size answers for itself**, within a factor of two of the pixels. One label names every level of a glow, and until
    29 December 2026 one cost, scaled by the pixels, spoke for them all. The clock charges a pass with whatever overlapped it,
    so a level of a few pixels can read a tenth of a millisecond: scaled up to the first level, that is seconds. A size never drawn
-   takes the dearer of what the nearest sizes on either side say.
+   takes the dearer of what the nearest sizes on either side say, and that never makes it cheap: under the limit, a render
+   still starts it with a thin band, until that size itself was measured. The live window, whose scale moves in mid-show,
+   draws it whole only when a quarter of the limit would cover the expected cost. A stamp the driver did not write reads
+   0 ms and is not a measurement.
 
    **Bands begin and end on multiples of 32 rows.** With band edges anywhere else, shaders that take a screen derivative
    (`fwidth`) drew a few pixels differently: the energy shield, the trail and the portal, out of the 49 effect kinds.

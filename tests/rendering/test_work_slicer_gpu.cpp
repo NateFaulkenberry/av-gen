@@ -445,6 +445,40 @@ TEST_CASE("a cheap frame is drawn whole once its passes are known", "[gpu][rende
     CHECK(ctx->errorCount() == 0);
 }
 
+TEST_CASE("a size not drawn before starts with a thin band, and only the first time", "[gpu][renderer][slices][adr3274]") {
+    auto ctx = makeContext();
+    if (!ctx->capabilities().timestampQuery) {
+        SKIP("no GPU timestamps");
+    }
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    renderer.setSplitSubmissions(true);
+    renderer.slicer().forceRows(0);
+    const scene::Scene s = testing::denseEntityGrid(9);
+    std::uint64_t f = 0;
+    const auto frames = [&](std::uint32_t w, std::uint32_t h) {
+        std::vector<std::uint32_t> cut;
+        for (int i = 0; i < 6; ++i, ++f) {
+            FrameTime t{};
+            t.renderTime = static_cast<double>(f) / 30.0;
+            t.frameIndex = f;
+            REQUIRE(renderer.renderToImage(s, t, w, h).has_value());
+            cut.push_back(renderer.slicer().stats().slicedPasses);
+        }
+        return cut;
+    };
+    const auto small = frames(640, 360);
+    REQUIRE(small.front() > 0);
+    REQUIRE(small.back() == 0); // known, and cheap
+    const auto large = frames(1920, 1080);
+    CHECK(large.front() > 0);
+    CHECK(large.back() == 0);
+    const auto again = frames(640, 360);
+    CHECK(again.front() == 0); // still known
+    CHECK(ctx->errorCount() == 0);
+}
+
 TEST_CASE("a waited piece says whether it ran", "[gpu][slices][adr3274]") {
     auto ctx = makeContext();
     wgpu::CommandEncoder encoder = ctx->device().CreateCommandEncoder();

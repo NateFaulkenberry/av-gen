@@ -31,6 +31,9 @@ struct SliceTuning {
     std::uint32_t minRows = kBandRowStep; // a band's rows are a multiple of this
     double waitMs = 1.0;        // what waiting for a submission costs however little it holds
     double probePixels = 65536.0; // an unmeasured pass smaller than this is not worth a probe
+    // A size never drawn, expected from another size's cost to be cheap: it still starts with a thin band, unless that cost
+    // is under this share of `sliceAboveMs`. 0: always the thin band, since a wait costs a render next to nothing.
+    double trustNewSize = 0.0;
 
     [[nodiscard]] static SliceTuning render() { return {}; }
     // The live window: a waited submission costs about 11 ms there (ADR-3064), so only a pass that would hold the display
@@ -41,6 +44,7 @@ struct SliceTuning {
         t.sliceAboveMs = 90.0;
         t.fixedCapMs = 100.0;
         t.waitMs = 11.0;
+        t.trustNewSize = 0.25; // the show's scale moves in mid-song, and a wait for each pass then would drop frames
         t.refuseAboveMs = 1.0e9; // the window goes on with whatever it can draw
         return t;
     }
@@ -79,6 +83,8 @@ public:
     // A pass drawn in bands: its bands' own times, summed. Taken as it is: it was measured on an idle queue.
     void learnBands(std::string_view label, double pixels, double ms, double peakRowMs, double width);
     void clear() { costs_.clear(); }
+    // Whether a pass near this size was measured.
+    [[nodiscard]] bool measured(std::string_view label, double pixels) const;
     // The cost that answers for this size.
     [[nodiscard]] const Cost* find(std::string_view label, double pixels) const;
 

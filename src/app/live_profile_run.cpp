@@ -502,11 +502,18 @@ int Application::runLiveProfileHeadless() {
     PassGrowthTracker growth; // ADR-1600
     int warmFrames = 0;
     int lastChange = 0;
+    // A frame that was cut into pieces waited for the GPU, which a live show pays for (ADR-3274): say which pass asked.
+    const auto noteCut = [&](int frame) {
+        if (const auto& cut = renderer_->slicer().stats(); !cut.why.empty()) {
+            log::info("live profile: frame {} was cut, {} pass(es) in pieces, {} submitted early: {}", frame, cut.slicedPasses, cut.cuts, cut.why);
+        }
+    };
     while (true) {
         LiveProfileFrame f;
         if (!step(f, nullptr)) {
             return 2;
         }
+        noteCut(warmFrames);
         if (warmFrames == 0) {
             record.cold.firstFrameMs = f.frameMs;
             record.cold.loadMs = std::chrono::duration<double, std::milli>(warmStart - initStart_).count();
@@ -592,6 +599,7 @@ int Application::runLiveProfileHeadless() {
         if (!step(f, capture ? &image : nullptr)) {
             return 2;
         }
+        noteCut(warmFrames + i);
         f.atSeconds = msSince(measureStart) / 1000.0;
         if (o.trace) {
             headlessTrace += headlessTraceRow('m', clock.current().renderTime, f, traceCounts(renderer_->stats()),
