@@ -459,6 +459,12 @@ void Driver::autosaveEvery(double seconds) {
     app_.autosaveInScripted_ = seconds > 0.0;
     app_.autosaveSecondsForTest_ = seconds;
 }
+void Driver::cleanUpAfter(double quietSeconds) {
+    app_.cleanupQuietForTest_ = quietSeconds > 0.0 ? std::optional(quietSeconds) : std::nullopt;
+}
+bool Driver::cleaningUp() const { return app_.cleanup_ != nullptr && app_.cleanup_->cleaner().running(); }
+bool Driver::cleanupDue() const { return app_.cleanup_ != nullptr && app_.cleanup_->cleaner().due(); }
+std::string Driver::cleanupPausedLine() const { return app_.panel_ != nullptr ? app_.panel_->settings.cleanupPaused : std::string(); }
 
 bool Driver::projectOpen() const { return app_.store_ != nullptr && app_.store_->session.projectOpen(); }
 

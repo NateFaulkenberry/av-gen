@@ -365,3 +365,28 @@ TEST_CASE("autosave is on by default, and its switch and interval are kept", "[a
     CHECK_FALSE(loaded->studio.autosave);
     CHECK(loaded->studio.autosaveMinutes == 12);
 }
+
+TEST_CASE("clean-up is on and balanced by default, and its switch and level are kept", "[app][settings][cleanup]") {
+    using Level = app::cleanup::Level;
+    app::AppSettings settings;
+    CHECK(settings.studio.cleanup);
+    CHECK(settings.studio.cleanupKeep == Level::Balanced);
+    nlohmann::json older = settings.toJson(); // a file from before the setting existed
+    older["studio"].erase("cleanup");
+    older["studio"].erase("cleanupKeep");
+    const auto upgraded = app::AppSettings::fromJson(older);
+    REQUIRE(upgraded.has_value());
+    CHECK(upgraded->studio.cleanup);
+    CHECK(upgraded->studio.cleanupKeep == Level::Balanced);
+    for (const Level level : {Level::Least, Level::Balanced, Level::More}) {
+        settings.studio.cleanup = false;
+        settings.studio.cleanupKeep = level;
+        const auto loaded = app::AppSettings::fromJson(settings.toJson());
+        REQUIRE(loaded.has_value());
+        CHECK_FALSE(loaded->studio.cleanup);
+        CHECK(loaded->studio.cleanupKeep == level);
+    }
+    nlohmann::json newer = settings.toJson();
+    newer["studio"]["cleanupKeep"] = "everything"; // a later build's word: keep the most
+    CHECK(app::AppSettings::fromJson(newer)->studio.cleanupKeep == Level::More);
+}

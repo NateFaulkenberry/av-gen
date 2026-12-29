@@ -1,7 +1,11 @@
 #include "assets/texture_compression.hpp"
 
+#include "assets/texture_cache_store.hpp"
+
 #include "core/image_mips.hpp"
 #include "core/log.hpp"
+
+#include <unistd.h>
 
 #include <astcenc.h>
 
@@ -223,7 +227,8 @@ Result<void> writeCompressedTexture(const fs::path& path, const Hash128& key, co
     put(header, key.lo);
     put(header, key.hi);
     fs::path tmp = path;
-    tmp += ".tmp" + std::to_string(reinterpret_cast<std::uintptr_t>(&texture));
+    // The process too: two running copies share the folder (ADR-3385).
+    tmp += ".tmp" + std::to_string(::getpid()) + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&texture));
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) {
@@ -411,6 +416,7 @@ void TextureCompressor::run() {
             if (auto t = readCompressedTexture(compressedTexturePath(dir, job.key), job.key)) {
                 result = std::make_shared<const CompressedTexture>(std::move(*t));
                 fromDisk = true;
+                noteTextureUsed(compressedTexturePath(dir, job.key));
             }
         }
         if (!result) {

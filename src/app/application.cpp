@@ -45,6 +45,7 @@
 #include "app/world_director.hpp"
 #include "app/examples.hpp"
 #include "app/open_history.hpp"
+#include "app/project_users.hpp"
 #include "assets/video_writer.hpp"
 
 #include <spawn.h>
@@ -69,6 +70,7 @@
 #include "gpu/readback.hpp"
 #include "gpu/surface.hpp"
 #include "gpu/shader_library.hpp"
+#include "assets/texture_cache_store.hpp"
 #include "platform/window.hpp"
 #include "rendering/environment.hpp"
 #include "rendering/particle_renderer.hpp" // ADR-360: kMaxWarmUpFrames, the --particle-warmup cap
@@ -1541,6 +1543,7 @@ Application::~Application() {
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
     saveMidiRig(true); // ADR-1705: an edit made in the last second
+    cleanup_.reset(); // ADR-3385: stops between two files
     if (autosaver_ != nullptr) {
         autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
         autosaver_.reset();   // before the engine it watches
@@ -4086,6 +4089,59 @@ void Application::serviceAutosave() {
         if (store_ != nullptr) {
             store_->notify({.severity = ui::studio::Severity::Warning, .title = *notice, .source = "Project"}, std::chrono::steady_clock::now());
         }
+    }
+}
+
+void Application::serviceCleanup() {
+    const bool scripted = options_.frames >= 0 || !options_.uiScript.empty() || options_.captureUi || !options_.uiAb.empty() ||
+                          options_.liveProfile.enabled || options_.headless;
+    if (engine_ == nullptr || window_ == nullptr || store_ == nullptr || settingsPath_.empty() || (scripted && !cleanupQuietForTest_)) {
+        return;
+    }
+    if (cleanup_ == nullptr) {
+        // The click tests work on a project of their own: a copy that does not say what it has open is not on it.
+        const bool countUnknown = options_.e2eFilter.empty();
+        cleanup_ = std::make_unique<cleanup::CleanupHost>(
+            *engine_, edits_, assets::sharedTextureCacheDir(platform::cacheDirectory()), [countUnknown](const std::filesystem::path& project) {
+                return [users = std::make_shared<cleanup::ProjectUsers>(project, countUnknown)] { return users->any(); };
+            });
+    }
+    cleanup::CleanupHost::Frame f;
+    f.enabled = settings_.studio.cleanup;
+    f.level = settings_.studio.cleanupKeep;
+    f.now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    f.quietSeconds = cleanupQuietForTest_.value_or(f.quietSeconds);
+    f.task = ai_ != nullptr ? ai_->currentTask() : nullptr;
+    const std::filesystem::path file = engine_->projectPath();
+    if (!file.empty()) {
+        f.writable = store_->session.project.open() && store_->session.project.writable &&
+                     ::access(file.parent_path().c_str(), W_OK) == 0;
+        const std::filesystem::path normal = file.lexically_normal();
+        for (const std::filesystem::path& folder : autosaveAppContent_) {
+            const std::filesystem::path under = normal.lexically_relative(folder);
+            f.writable = f.writable && (under.empty() || *under.begin() == "..");
+        }
+    }
+    const bool show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active || store_->show.performanceMode;
+    const bool working = (host_ != nullptr && host_->hasJobs()) ||
+                         std::ranges::any_of(store_->jobs.jobs, [](const ui::session::JobEntry& j) { return !api::jobFinished(j.job.state); });
+    const ui::studio::Hands hands = ui::studio::handsNow();
+    if (hands.input) {
+        lastInputSeconds_ = f.now;
+    }
+    f.away = watching_ != nullptr;
+    f.busyWith = show                                        ? "a show is running"
+                 : working                                    ? "a render or another job is running"
+                 : takes_ != nullptr && takes_->recording()   ? "a take is being recorded"
+                 : store_->session.transaction.has_value()    ? "an edit is open"
+                                                              : "";
+    f.input = hands.held || f.now - lastInputSeconds_ < 2.0;
+    cleanup_->frame(f);
+    if (create_ != nullptr) {
+        create_->cleanups = cleanup_->cleaner().removals();
+    }
+    if (panel_ != nullptr) {
+        panel_->settings.cleanupPaused = cleanup_->cleaner().paused();
     }
 }
 
@@ -7609,6 +7665,11 @@ void Application::handleInputEvent(const SDL_Event& event) {
                                   std::chrono::nanoseconds(ageNs)),
                     receipt);
             }
+            // Dear ImGui forgets these when a frame ends, before autosave and the clean-up look (handsNow): a scroll, and
+            // text that comes without a key (dictation).
+            if (event.type == SDL_EVENT_MOUSE_WHEEL || event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_TEXT_EDITING) {
+                lastInputSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            }
             if (event.type == SDL_EVENT_MOUSE_MOTION) {
                 ++uiMotionEvents_;
                 newestInputNs_ = std::max(newestInputNs_, event.motion.timestamp);
@@ -8941,8 +9002,8 @@ int Application::runLive() {
             }
         }
         // ADR-3124: compressed material textures, in Studio's interactive viewport only (offline renders keep RGBA8 so a
-        // sequence never changes mid-render). The cache lives in the open project's hidden folder when the session may
-        // write the project (never an example's folder); otherwise results stay in memory. A show pauses encoding.
+        // sequence never changes mid-render). The cache is one folder for every project, in the person's caches
+        // (ADR-3385). A show pauses encoding.
         if (store_ != nullptr) {
             static const bool disabledByEnv = [] {
                 const char* v = std::getenv("AVGEN_TEXTURE_COMPRESSION");
@@ -8950,10 +9011,8 @@ int Application::runLive() {
             }();
             rendering::TextureCompressionSettings tc = renderer_->textureCompression();
             tc.enabled = !disabledByEnv;
-            const ui::session::ProjectView& project = store_->session.project;
-            tc.cacheDir = project.open() && project.writable && !project.folder.empty()
-                              ? assets::projectTextureCacheDir(std::filesystem::path(project.folder))
-                              : std::filesystem::path{};
+            static const std::filesystem::path textures = assets::sharedTextureCacheDir(platform::cacheDirectory());
+            tc.cacheDir = textures;
             tc.encodingAllowed = !(host_ != nullptr ? host_->local().showState() : currentShowState()).active;
             footage::holdReading(!tc.encodingAllowed); // ADR-3296: a filmed take waits for the show to end
             panel_->settings.poll();
@@ -9330,6 +9389,7 @@ int Application::runLive() {
             serviceIterationAutosave();
         }
         serviceAutosave();
+        serviceCleanup();
 
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:
         // loading a project rebuilds the composition, and a policy applied once at the click would

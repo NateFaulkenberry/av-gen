@@ -140,6 +140,8 @@ void backHome(T& t) {
 
 } // namespace
 
+void projectBackHome(T& t) { backHome(t); }
+
 void addProjectTests(std::vector<TestDef>& out) {
     {
         T t("project.create-save-reopen", "project", "New project: create, edit, save, close, reopen from Recent");

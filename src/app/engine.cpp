@@ -2043,6 +2043,7 @@ Result<void> Engine::loadComposition(const std::filesystem::path& rawPath) {
 
 Result<void> Engine::loadComposition(const std::filesystem::path& rawPath, const nlohmann::json& nodeEdits) {
     const auto path = std::filesystem::absolute(rawPath).lexically_normal();
+    const project_use::Hold reading(path.parent_path()); // before the first file is read
     registry_.setBaseDirectory(path.parent_path());
     // ADR-1392: the asset cache keeps what THIS scene loads and lets the last one's go once it is installed.
     registry_.beginUse();

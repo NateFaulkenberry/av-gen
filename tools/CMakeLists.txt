@@ -57,6 +57,7 @@ set(AVGEN_TOOL_ENGINE_APP_SOURCES
     "${CMAKE_SOURCE_DIR}/src/app/interactive_resolution.cpp" # ADR-1100: the engine's live block
     "${CMAKE_SOURCE_DIR}/src/app/transport.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/settings.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/project_cleanup.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp" # ADR-2298: settings.cpp reads its section
     "${CMAKE_SOURCE_DIR}/src/app/recent_files.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/render_settings.cpp"
@@ -129,6 +130,13 @@ target_link_libraries(avgen_place_farm_animals PRIVATE avgen_core)
 # example that no longer matches the preset the UI offers under the same name.
 add_executable(avgen_atmos_presets atmos_presets.cpp)
 target_link_libraries(avgen_atmos_presets PRIVATE avgen_core)
+
+# ADR-3385: what the automatic project clean-up would do to a project. It only reads.
+add_executable(avgen_cleanup_plan cleanup_plan.cpp "${CMAKE_SOURCE_DIR}/src/app/project_cleanup.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/project_cleanup_scan.cpp" "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
+    "${CMAKE_SOURCE_DIR}/src/assets/blend_links.cpp" "${CMAKE_SOURCE_DIR}/src/assets/small_copies.cpp" "${CMAKE_SOURCE_DIR}/src/core/hash.cpp")
+target_include_directories(avgen_cleanup_plan PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(avgen_cleanup_plan PRIVATE fmt::fmt nlohmann_json::nlohmann_json tinyexr)
 
 # TEMPORARY (docs/investigations/ui-responsiveness.md). Delete with the file.
 add_executable(avgen_bench_flatten bench_flatten.cpp)

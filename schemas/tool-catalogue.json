@@ -12381,6 +12381,10 @@
             ],
             "description": "What the render looks through (default shot). A pose or a name is held for every frame of the range; a `move` (an orbit around a point, or a keyed path) moves through the range and belongs to this render alone"
           },
+          "deliverFrames": {
+            "description": "The person asked for the frames themselves: Studio's agents may then render more than 120, and the clean-up leaves them alone. For a check of motion render a video and use footage.look",
+            "type": "boolean"
+          },
           "fps": {
             "description": "Frames per second (default: the project's render fps)",
             "minimum": 0.001,
@@ -13215,7 +13219,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, <file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
+      "description": "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, <file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read. Studio's clean-up removes older results: a file that is gone (`present` false) may have `smallCopies`, small JPEGs kept in its place.",
       "domain": "output",
       "inputSchema": {
         "additionalProperties": false,
@@ -13260,7 +13264,7 @@
                 "files": {
                   "description": "Its files",
                   "items": {
-                    "description": "{path, frame?, bytes, sha256, present, matches?}"
+                    "description": "{path, frame?, bytes, sha256, present, matches?, smallCopies?}"
                   },
                   "type": "array"
                 },

@@ -113,7 +113,7 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
             const ImVec2 i0(t0.x + (boxW - w) * 0.5f, t0.y + (boxH - h) * 0.5f);
             dl->AddImage(static_cast<ImTextureID>(img.texture), i0, ImVec2(i0.x + w, i0.y + h), ImVec2(img.u0, img.v0),
                          ImVec2(img.u1, img.v1));
-            env.notes->drawMarks(dl, CanvasRect{i0.x, i0.y, w, h, false}, card.job);
+            env.notes->drawMarks(dl, CanvasRect{i0.x, i0.y, w, h, false}, card);
             drawn = true;
         } else {
             why = img.error;
@@ -177,6 +177,8 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
             tip += "\nThe file is no longer on disk.";
         } else if (!why.empty()) {
             tip += "\n" + why;
+        } else if (card.small) {
+            tip = card.title + "\nA small copy. The original was removed by the clean-up.";
         }
         if (card.reference && !card.sourceUrl.empty()) {
             tip += "\nFrom " + card.sourceUrl;

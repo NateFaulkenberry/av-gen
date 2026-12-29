@@ -10,6 +10,8 @@
 //
 // ImGui-free: tests/unit/test_create_results_logic.cpp.
 
+#include "app/workspace_journal.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <chrono>
@@ -25,6 +27,8 @@
 namespace avgen::ui::workspace {
 
 class IterationLog;
+struct ResultGroup;
+using Note = app::JournalNote;
 
 enum class ResultKind : std::uint8_t { Still, Clip };
 
@@ -50,6 +54,11 @@ struct ResultCard {
     bool current = false;  // made from the scene as it is now
     bool currentKnown = true; // false: `output.list` could not say (the scene was edited during a running show)
     bool present = true;   // its file is still on disk
+    bool small = false;    // ADR-3385: `image` is the small copy the clean-up kept; the original is gone
+    // ... of one marked moment of a clip, in milliseconds. A clip with more than one has a card for each: the first keeps
+    // the job's id, the others carry it in `clipJob`.
+    std::optional<std::int64_t> keptAt;
+    std::string clipJob;
     std::size_t frames = 0;
     std::string iteration; // the iteration it belongs to ("" for Other results)
     int n = 0;
@@ -79,6 +88,11 @@ struct ResultAttachment {
 // no job or no files is skipped.
 [[nodiscard]] std::vector<ResultCard> parseOutputs(const nlohmann::json& result);
 
+// Whether a note belongs on a card's picture: one made on this result, and on a kept moment of a clip only those made at it.
+[[nodiscard]] bool noteOnCard(const Note& note, const ResultCard& card);
+// The card that shows the picture a result note was made on: the note's own job, or the kept picture of its moment.
+[[nodiscard]] std::string cardForNote(const Note& note, const std::vector<ResultGroup>& groups);
+
 // ADR-2420: who a result says made it, from `provenance.actor.role`: "Orchestrator" (avgen, assistant), "Engine agent",
 // "Art agent"; "" for the person or a role this build does not name (the job feed's source says more).
 [[nodiscard]] std::string actorAuthor(std::string_view role);
@@ -107,8 +121,8 @@ struct IterationWindow {
 [[nodiscard]] std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolder,
                                                      const std::vector<IterationWindow>& windows);
 
-// When Create asks for the project's outputs again. A project opened, an iteration that started or ended and a job that
-// finished ask in every workspace; the 15 s look for files made elsewhere only while Create is on screen. During a show
+// When Create asks for the project's outputs again. A project opened, an iteration that started or ended, a job that
+// finished and a clean-up that removed files ask in every workspace; the 15 s look for files made elsewhere only while Create is on screen. During a show
 // nothing is asked: the audience's frames come first, and what came due meanwhile is asked once when the show ends.
 class ResultsPoll {
 public:
@@ -117,6 +131,7 @@ public:
         std::size_t iterations = 0;
         std::size_t outcomes = 0;
         std::size_t unfinishedJobs = 0;
+        std::uint64_t cleanups = 0;   // clean-ups that removed files (ADR-3385)
         bool known = false;   // an answer for this project is in
         bool visible = false; // the Create workspace is the one on screen
         bool show = false;    // a show is running, or Perform is on

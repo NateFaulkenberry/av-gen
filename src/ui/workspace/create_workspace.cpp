@@ -259,7 +259,9 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
             seekTo(t);
         }
     };
-    h.seekClip = [this](const std::string& job, std::uint64_t frame) { viewer_.seekClip(job, frame); };
+    h.seekClip = [this](const Note& n) {
+        viewer_.seekClip(cardForNote(n, resultGroups(ResultFilter::Everything)), static_cast<std::uint64_t>(std::max<std::int64_t>(0, n.outputFrame.value_or(0))));
+    };
     // The clip slider's ticks: the frames the live notes on a clip are on (ADR-2730).
     viewer_.noteFrames = [this](const ResultCard& card) {
         std::vector<std::uint64_t> frames;
@@ -1046,6 +1048,7 @@ void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) 
     }
     facts.iterations = model_.log().iterations().size();
     facts.unfinishedJobs = store->jobs.unfinished;
+    facts.cleanups = cleanups;
     facts.known = outputsKnown_;
     facts.visible = store->workspace.current == shell::WorkspaceId::Create;
     facts.show = store->show.active || store->show.performanceMode;

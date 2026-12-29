@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/cleanup_host.hpp"
 #include "app/profile_pause.hpp"
 #include "gpu/pipeline_compile.hpp"
 
@@ -1270,8 +1271,13 @@ private:
     // ADR-3351: saving by itself. Only in a window a person is using; a scripted, measured or headless run never writes
     // unless a test sets `autosaveInScripted_`.
     void serviceAutosave();
+    // ADR-3385: the automatic clean-up of the project's old files. Only in a window a person is using, or while
+    // a test sets `cleanupQuietForTest_`.
+    void serviceCleanup();
     void restoreVersion(const std::string& name);
     std::unique_ptr<Autosaver> autosaver_;
+    std::unique_ptr<cleanup::CleanupHost> cleanup_;
+    std::optional<double> cleanupQuietForTest_;
     std::vector<std::filesystem::path> autosaveAppContent_; // projects under these are examples: copies only
     bool autosaveInScripted_ = false;
     double autosaveSecondsForTest_ = 0.0; // 0: the settings' minutes

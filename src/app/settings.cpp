@@ -83,7 +83,9 @@ json AppSettings::toJson() const {
     };
     doc["studio"] = json{{"manualOnly", studio.manualOnly},
                          {"autosave", studio.autosave},
-                         {"autosaveMinutes", studio.autosaveMinutes}};
+                         {"autosaveMinutes", studio.autosaveMinutes},
+                         {"cleanup", studio.cleanup},
+                         {"cleanupKeep", cleanup::levelName(studio.cleanupKeep)}};
     doc["live"] = json{{"audioInput", live.audioInput}, {"midiInput", live.midiInput}, {"smoothing", live.smoothing}};
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
@@ -223,6 +225,13 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         }
         if (const auto minutes = st->find("autosaveMinutes"); minutes != st->end() && minutes->is_number_integer()) {
             out.studio.autosaveMinutes = std::clamp(minutes->get<int>(), 1, 60);
+        }
+        if (const auto on = st->find("cleanup"); on != st->end() && on->is_boolean()) {
+            out.studio.cleanup = on->get<bool>();
+        }
+        if (const auto keep = st->find("cleanupKeep"); keep != st->end() && keep->is_string()) {
+            // A word this build does not know keeps the most, not the default: nothing goes that was asked to stay.
+            out.studio.cleanupKeep = cleanup::levelFromName(keep->get<std::string>()).value_or(cleanup::Level::More);
         }
     }
     if (const auto lv = doc.find("live"); lv != doc.end() && lv->is_object()) {

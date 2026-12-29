@@ -160,7 +160,8 @@ const std::vector<DomainCapability> kDomains = {
      "Playing made-up notes into a private copy of a live project and saying what each one did.", true, {}},
     {"vision", "Looking at the picture",
      "render.capture writes one frame to a PNG in the project folder and gives its path: read that file to see it. "
-     "Several frames close together, or a render.start sequence, show how something moves.",
+     "For motion render a clip (render.start, output video) and look at its frames with footage.look. A clip loses about a "
+     "tenth of the finest shimmer: judge flicker smaller than a pixel on a few PNG frames.",
      true,
      "Nothing here plays a video or watches the piece run, so judge motion from frames in order and say that is how it was "
      "judged. The person's screen cannot be seen: only pictures they share, and frames rendered here. A client outside "

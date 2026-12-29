@@ -10,6 +10,7 @@
 #include "directing/plan.hpp"
 #include "analysis/analysis_runner.hpp"
 #include "core/hash.hpp"
+#include "core/project_use.hpp"
 #include "app/camera_director.hpp"
 #include "app/control_hub.hpp"
 #include "control/live_beat.hpp"
@@ -2237,8 +2238,8 @@ private:
     assets::AssetRegistry registry_;
     std::unique_ptr<scene::SceneController> controller_;
     std::filesystem::path environmentPath_;
-    std::filesystem::path compositionPath_;
-    std::filesystem::path projectPath_;
+    project_use::OpenPath compositionPath_;
+    project_use::OpenPath projectPath_;
     // ADR-440. `projectBaseline_` is the document a save would have written at the moment this
     // project last agreed with the disk; `projectBaselineValid_` is false only before the first
     // load or save, when there is nothing to compare against and nothing to lose.
