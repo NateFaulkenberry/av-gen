@@ -69,8 +69,9 @@ What makes a body look alive:
 
 - **A hand never goes alone.** Leaving something it leaned on, the weight goes to the other side first, then the shoulder and elbow lead and
   the hand peels off last. Reaching, the eyes go first and the chest leans after. Arriving, the hand lands softly, the fingers settle and the body comes to
-  rest after them. Studio adds a restrained version of this to every pose that moves a hand and says nothing of the body, so leave `spine`,
-  `hips`, `weight` and `head` out of such a pose unless you want something particular: to repeat the old numbers is to ask for stillness. When the beat is about the
+  rest after them. Studio adds this by itself to every pose that moves a hand and says nothing new of the body, more for a long reach than for a
+  short one, and turns the head to a thing the hand goes to. Leave `spine`, `hips`, `weight`, `head` and `look` out of such a pose unless you want something
+  particular: a changed number, however small, takes that part over. When the beat is about the
   move itself, write the body's part in poses of your own. For a robot, or a body frozen on purpose, say `"body": 0`.
 
 A reference helps: name in `reference` what you are working from (a clip the person supplied, frames of it as pictures, a painting, a

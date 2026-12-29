@@ -3,6 +3,8 @@
 // and with its limb bones hung straight off the root. Through the lane and its sandbox, from the model to the published file.
 
 #include "ai/art_lane.hpp"
+#include "assets/gltf_loader.hpp"
+#include "scene/skeleton.hpp"
 #include "seq/sequence.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -614,6 +616,8 @@ struct Stage {
     struct Take {
         json check;
         std::map<std::string, std::vector<glm::vec3>> joints;
+        std::map<std::string, std::vector<float>> yaws; // how far each has turned to its left since the start, in degrees
+        [[nodiscard]] float yaw(const char* joint, double second) const { return yaws.at(joint).at(static_cast<std::size_t>(std::lround(second * 30.0))); }
         [[nodiscard]] const glm::vec3& at(const char* joint, double second) const { return joints.at(joint).at(static_cast<std::size_t>(std::lround(second * 30.0))); }
         [[nodiscard]] float went(const char* joint, double a, double b) const { return glm::length(at(joint, b) - at(joint, a)); }
         [[nodiscard]] float most(const char* joint, double a, double b) const { // from where it is at `a`
@@ -624,14 +628,43 @@ struct Stage {
             return out;
         }
     };
-    Take build(const json& performance) {
+    Take build(const json& performance, const json& set = json::object()) {
         const std::string name = fmt::format("act{}", ++built);
         Take out;
-        out.check = call("performance.build", {{"character", "plain"}, {"name", name}, {"performance", performance}}).at("check");
+        json args{{"name", name}};
+        if (set.empty()) {
+            args.update({{"character", "plain"}, {"performance", performance}});
+        } else {
+            args.update(set);
+            args.update({{"cast", {{"plain", performance}}}, {"place", {{"plain", {{"at", {0, 0}}}}}}});
+        }
+        const json built_ = call("performance.build", args);
+        out.check = built_.contains("check") ? built_.at("check") : built_.at("takes").at(0).at("check");
         const json made = json::parse(std::ifstream(project / "art/performances/plain" / name / "take-001/made.json"));
         for (const auto& [joint, places] : made.at("joints").items()) {
             for (const json& v : places) {
                 out.joints[joint].emplace_back(v[0].get<float>(), v[1].get<float>(), v[2].get<float>());
+            }
+        }
+        scene::Scene file;
+        REQUIRE(assets::loadGltf(project / "art/performances/plain" / name / "take-001/take.glb", file, {}).has_value());
+        const scene::SkinnedRig& rig = file.rigs.front();
+        const auto clip = std::ranges::find(rig.clips, name, &scene::AnimationClip::name);
+        REQUIRE(clip != rig.clips.end());
+        scene::Pose pose = scene::restPose(rig.skeleton);
+        std::vector<glm::mat4> model;
+        std::vector<glm::mat3> first;
+        for (std::size_t f = 0; f < out.joints.at("Head").size(); ++f) {
+            scene::setRestPose(rig.skeleton, pose);
+            scene::sampleClip(*clip, clip->start + static_cast<float>(f) / 30.0f, pose);
+            scene::poseToModel(rig.skeleton, pose, model);
+            for (std::size_t j = 0; j < model.size(); ++j) {
+                const glm::mat3 now(model[j]);
+                if (f == 0) {
+                    first.push_back(glm::inverse(now));
+                }
+                const glm::vec3 ahead = now * first[j] * glm::vec3(0.0f, 0.0f, 1.0f);
+                out.yaws[rig.skeleton.joints[j].name].push_back(glm::degrees(std::atan2(ahead.x, ahead.z)));
             }
         }
         return out;
@@ -707,11 +740,14 @@ TEST_CASE("Real headless Blender: the body has a part in what a hand does unless
     const auto notes = [](const Stage::Take& t) { return t.check.dump().find("nothing else did") != std::string::npos; };
 
     const Stage::Take joins = reach(far, json::object());
-    CHECK(joins.most("Head", 0.4, 2.9) > 0.02f);
-    CHECK(joins.most("Head", 0.4, 2.9) < 0.12f); // seen, not theatrical
-    CHECK(joins.most("Hips", 0.4, 2.9) > 0.004f);
-    CHECK(joins.most("Hips", 0.4, 0.95) > 0.001f); // the weight goes before the hand does
-    CHECK(joins.most("RightHand", 0.4, 0.87) < 0.03f);
+    CHECK(joins.most("Head", 0.4, 2.9) > 0.07f); // plain to see ...
+    CHECK(joins.most("Head", 0.4, 2.9) < 0.22f); // ... and not theatrical
+    CHECK(joins.most("Hips", 0.4, 2.9) > 0.01f);
+    CHECK(joins.most("Hips", 0.4, 0.95) > 0.004f); // the weight goes before the hand does
+    CHECK(joins.most("RightHand", 0.4, 0.8) < 0.04f);
+    for (const char* foot : {"LeftFoot", "RightFoot"}) {
+        CHECK(joins.most(foot, 0.4, 2.9) < 0.003f);
+    }
     CHECK_FALSE(notes(joins));
     INFO(joins.check.at("findings").dump());
     CHECK(joins.check.at("findings").empty());
@@ -724,14 +760,38 @@ TEST_CASE("Real headless Blender: the body has a part in what a hand does unless
         CHECK_FALSE(notes(still)); // it was asked for
         CHECK(glm::length(still.at("RightHand", 2.5) - joins.at("RightHand", 2.5)) < 0.03f); // the hand gets there with it and without
     }
-    // What a pose says is what it is, a part that hardly changes too.
-    const Stage::Take said = reach(far, {{"spine", {0, 0, 0}}, {"head", {0, 0, 0}}});
+    // The numbers of the pose before, written again, say nothing.
+    const Stage::Take again = reach(far, {{"spine", {0, 0, 0}}, {"head", {0, 0, 0}}, {"weight", 0}});
+    CHECK(glm::length(again.at("Head", 2.0) - joins.at("Head", 2.0)) < 0.001f);
+    // Other numbers do, and then the part is as the pose has it.
+    const json said{{"spine", {6, 0, 0}}, {"head", {0, 8, 0}}};
+    const Stage::Take stated = reach(far, said);
+    json saidStill = said;
+    saidStill["body"] = 0;
+    const Stage::Take still = reach(far, saidStill);
     for (const char* joint : body) {
         INFO(joint);
-        CHECK(said.most(joint, 0.4, 2.9) < 0.002f);
+        CHECK(stated.most(joint, 0.4, 2.9) < still.most(joint, 0.4, 2.9) + 0.002f);
+        CHECK(glm::length(stated.at(joint, 2.5) - still.at(joint, 2.5)) < 0.002f);
     }
-    CHECK(notes(said));
     // The hands hang about 0.9 of an arm under the shoulder: a little way from there asks for next to nothing.
     const Stage::Take small = reach({0.3, 0.2, -0.87}, json::object());
     CHECK(small.most("Head", 0.4, 2.9) < 0.006f);
+
+    // A hand that goes to a thing: the head is on the thing before the hand sets off, stays until it is there, and comes back.
+    const auto touches = [&](const json& more) {
+        json p{{"seconds", 4.0}, {"why", "It wants to know what this is."},
+               {"poses", {{{"at", 0}, {"hands", {{"L", {{"on", "side"}}}, {"R", {{"on", "side"}}}}}}, {{"at", 1.7}, {"takes", 0.8}, {"hands", {{"R", {{"meet", "on"}}}}}}, {{"at", 3.9}, {"hands", {{"R", {{"meet", "on"}}}}}}}}};
+        p["poses"][1].update(more);
+        return stage.build(p, {{"things", {{"block", {{"at", {-0.55, 0.45}}, {"size", {0.3, 1.1, 0.3}}}}}},
+                               {"meets", {{"on", {{"from", 1.7}, {"to", 3.9}, {"hands", {"plain.R", "block"}}, {"point", {-0.48, 1.1, 0.36}}, {"normal", {0, -1, 0}}, {"fingers", {0, 0, 1}}}}}}});
+    };
+    const Stage::Take looks = touches(json::object());
+    CHECK(looks.yaw("Head", 0.85) < -15.0f); // to its right
+    CHECK(looks.most("RightHand", 0.2, 0.85) < 0.04f);
+    CHECK(looks.yaw("Head", 1.7) < -30.0f);
+    CHECK(looks.yaw("Head", 3.5) > looks.yaw("Head", 1.7) + 12.0f);
+    CHECK(looks.yaw("Chest", 1.7) < -8.0f); // the chest turns too
+    const Stage::Take ahead = touches({{"look", "ahead"}});
+    CHECK(std::abs(ahead.yaw("Head", 1.7)) < std::abs(looks.yaw("Head", 1.7)) - 15.0f);
 }

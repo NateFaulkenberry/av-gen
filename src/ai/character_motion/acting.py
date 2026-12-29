@@ -615,6 +615,7 @@ def poses(char, spec, name, P=None):
     char.moves, holds = [], {}  # what each hand is told to do, for the body's part in it; and what it does now
     for p in spec.get("poses", []):
         t = p["at"]
+        says = {k for k in keep if k in p and (p[k] != keep[k] or k == "look")}  # the numbers of the pose before, written again, say nothing
         for k in keep:
             if k in p:
                 keep[k] = p[k]
@@ -633,14 +634,21 @@ def poses(char, spec, name, P=None):
             char.pose(leaves(t, p, before), **{k: part(old_body[k], new[k]) for k in new})
         char.pose(t, lead=p.get("lead", 0.0), **new)
         old_body = new
-        char.moves.append((p, []))
+        char.moves.append(({**p, "_says": says}, []))
         for s, _ in SIDES:
             if s in p.get("hands", {}):
                 if ("hand", s) in was:
                     d, o = 0.0 if "meet" in p["hands"][s] else char.HAND_LAG, "R" if s == "L" else "L"
                     d0 = was[("hand", s)][1][1]
-                    char.moves[-1][1].append({"side": s, "from": leaves(t, p, was[("hand", s)][0]) + d0, "to": t + d, "bore": takepart.bears(holds.get(s), getattr(char, "meets", {})),
-                                              "stays": 0.0 if o in p["hands"] and p["hands"][o] != holds.get(o) else takepart.bears(holds.get(o), getattr(char, "meets", {})), "looks": keep["look"] != "ahead"})
+                    h, meets = p["hands"][s], getattr(char, "meets", {})
+                    m = meets.get(h.get("meet"))
+                    thing = m if m and not m["hands"][1][1] else None  # not another's hand, nor one of its own
+                    char.moves[-1][1].append({
+                        "side": s, "from": leaves(t, p, was[("hand", s)][0]) + d0, "to": t + d, "bore": takepart.bears(holds.get(s), meets),
+                        "stays": 0.0 if o in p["hands"] and p["hands"][o] != holds.get(o) else takepart.bears(holds.get(o), meets), "looks": keep["look"] != "ahead",
+                        "home": "meet" not in h and (h.get("on") in SPOTS or h.get("on") == "side" or h.get("anchor") in ("knee", "thigh")), "stage": thing is not None,
+                        "thing": gone(char, int(round(t * char.fps))).inverted() @ char.stage.inverted() @ (on_stage(m["point"]) + given(char.things.get(m["hands"][1][0]), t))
+                        if thing and not h.get("back") and holds.get(s) != h else None})
                 h = hand(s, p["hands"][s], t)
                 late = 0.0 if "meet" in p["hands"][s] else char.HAND_LAG  # two hands that meet are both there on the second
                 # one that lies on a thing is still there when it sets off, though the body may have gone on since

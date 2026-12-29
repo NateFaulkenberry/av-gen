@@ -25,13 +25,19 @@ placed.
 
 - **The check points it out.** A hand that goes a real way while head, chest and hips stand still is a note, not a
   finding: a robot may be meant.
-- **The body joins in by itself.** For a pose that moves a hand, the tool adds what a body does with it: the weight
-  goes off the hand before it lets go, the shoulder and elbow lead, chest and head go a little toward the place, the arm
-  that stays gives a little, the fingers close last and the chest settles. How much grows with how far the hand goes and
-  with what it bore. A short way gets next to nothing.
-- **What the pose says wins, to the letter.** A pose that names any of `hips`, `hips_turn`, `spine` or `weight` gets
-  nothing added to the trunk; `head` or `look`, nothing to the head; `shoulders` and `curl` likewise. That holds also
-  when the value named hardly changes: guessing which numbers were meant would make a performance hard to foresee.
+- **The body joins in by itself.** For a pose that moves a hand, the tool adds what a body does with it, and how much
+  is a matter of the move, not one amount. A hand that bore weight has the weight taken off it first: over to the other
+  side, as in the take a person approved. A long reach turns the chest and the shoulders after it and shifts the hips;
+  one above the shoulder raises that shoulder, drops the other and has the ribs give way to the far side. What belongs
+  to a hand that is out there lasts as long as it is; the rest swells and is gone. A short way gets next to nothing.
+- **Nothing starts or stops together.** Eyes, then weight, chest and shoulder, then elbow and hand; the chest comes to
+  rest after the hand. Moves that carry one way on (up in front of a shelf, over it, down on it) are one reach: the
+  weight shifts once, not at every place on the way.
+- **The head turns to a thing the hand goes to**, before the hand leaves, and comes back when the hand is there. In
+  the air, or on the own body, it only glances.
+- **What the pose says wins, part by part.** Other numbers for `hips`, `hips_turn`, `spine` or `weight` leave the trunk
+  to the pose; for `head`, or any `look`, the head; `shoulders` and `curl` likewise. The same numbers as in the pose
+  before say nothing: whoever writes poses often copies them, and a copy asks for no stillness.
 - **`body`**, 0 to 1, in a pose or in `style`: how much of it. 0 is stillness that is meant, and silences the note.
 - **The two faults are mended**: where the neighbouring move is made anew too, the speed at a key comes from the keys;
   and a hand on a leg goes along when that leg is lifted.
@@ -43,10 +49,12 @@ placed.
 ## Consequences
 
 Published takes built again come out the same to the last joint. New performances look less like machines without
-anybody asking for it, and move by a few centimetres where the hands alone were written.
+anybody asking for it. The first amounts, a few centimetres at the head, could not be told from the old take by eye;
+these are of the size a person approved.
 
 A hand that hangs from the shoulder or the chest goes along when the chest leans, so its place in the scene shifts by
 some centimetres; one on a thing or on `root` does not. A body that sits close to a wall may lean into it: the measuring
 says so (`through`), and the pose can then speak for the trunk.
 
-A performance that repeats the same `spine` and `head` in every pose gets no help. The note still tells its writer.
+A pose that changes the spine by a single degree has spoken for the trunk and gets no help with it. The note tells its
+writer. Who wants the body dead says `"body": 0`.
