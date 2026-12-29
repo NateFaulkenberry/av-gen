@@ -232,3 +232,23 @@ TEST_CASE("the package carries the Beat This! model with its licence, or nothing
     CHECK(installed == (expected ? whole : std::set<std::string>{}));
     fs::remove_all(root);
 }
+
+// CI's test jobs run avgen_tests on another machine with only the programs tools/ci/test-support.sh packed, and it packs
+// the list avgen_test_helper writes. A program path baked in any other way would be missing there and nowhere else.
+TEST_CASE("every program avgen_tests spawns is declared through avgen_test_helper, so CI packs it", "[api][package]") {
+    std::ifstream in(fs::path(AVGEN_SOURCE_DIR) / "tests" / "CMakeLists.txt");
+    REQUIRE(in.good());
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    const std::string text = buffer.str();
+    static const std::regex definitions(R"re(target_compile_definitions\(\s*avgen_tests\b[^)]*\))re");
+    std::vector<std::string> baked;
+    for (auto it = std::sregex_iterator(text.begin(), text.end(), definitions); it != std::sregex_iterator(); ++it) {
+        if (it->str().find("TARGET_FILE") != std::string::npos) {
+            baked.push_back(it->str());
+        }
+    }
+    // The one inside avgen_test_helper itself.
+    REQUIRE(baked.size() == 1);
+    CHECK(baked.front().find("${definition}") != std::string::npos);
+}

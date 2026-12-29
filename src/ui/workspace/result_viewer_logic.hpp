@@ -106,14 +106,14 @@ void setMode(ViewerState& state, ViewMode mode);
 void toggleFlip(ViewerState& state);
 // Opens the newest iteration against the previous at `moment` (the revision flow's entry point, and the notes').
 void showMoment(ViewerState& state, const std::vector<ResultGroup>& groups, std::string_view moment);
-// Space on the viewer: held with a left press it marks a note (a plain left press pans); a tap (press and release with no
-// left press between) keeps its old job (flip, or play and pause).
+// A key held over the viewer: D (the pencil), and Space, whose tap (press and release with no left press between) flips,
+// or plays and pauses.
 struct SpaceGesture {
-    bool held = false;    // Space is down over the viewer
-    bool pressed = false; // the left button went down while it was held: this is a mark, not a tap
+    bool held = false;    // the key is down over the viewer
+    bool pressed = false; // the left button went down while it was held: the key was held for that press, not tapped
 };
-// One frame. `spaceDown`: the Space key is down (no modifier). `inScope`: the pointer or keyboard is on the viewer and
-// nobody is typing. `leftDown`: the left button is down. True on the frame a tap completes (Space released without a
+// One frame. `spaceDown`: the key is down (no modifier). `inScope`: the pointer or keyboard is on the viewer and
+// nobody is typing. `leftDown`: the left button is down. True on the frame a tap completes (the key released without a
 // left press in between). Leaving the viewer or typing drops the gesture without a tap.
 [[nodiscard]] bool spaceStep(SpaceGesture& g, bool spaceDown, bool inScope, bool leftDown);
 [[nodiscard]] bool spaceHeld(const SpaceGesture& g);

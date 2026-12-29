@@ -3,6 +3,7 @@
 #include "control/midi_backend.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <unordered_map>
 #include <utility>
@@ -416,6 +417,20 @@ bool midiFilterMatches(const std::string& filter, const std::string& name) {
     return n.find(f) != std::string::npos;
 }
 
+namespace {
+std::atomic<MidiOpenGuard> gOpenGuard{nullptr};
+
+// The guard's refusal, or nothing. Without a backend there is no device to protect.
+std::string openRefusal(const std::string& what) {
+    const MidiOpenGuard guard = gOpenGuard.load();
+    return guard != nullptr && hasMidiBackend() ? guard(what) : std::string();
+}
+} // namespace
+
+void setMidiOpenGuard(MidiOpenGuard guard) {
+    gOpenGuard.store(guard);
+}
+
 } // namespace detail
 
 // ---- MidiInput -----------------------------------------------------------------------------
@@ -443,6 +458,9 @@ MidiInput::~MidiInput() {
 
 Result<void> MidiInput::open(const std::string& filter) {
     close();
+    if (const std::string why = detail::openRefusal("input, filter '" + filter + "'"); !why.empty()) {
+        return fail("{}", why);
+    }
     return impl_->backend->open(filter);
 }
 
@@ -518,6 +536,9 @@ MidiVirtualSource::~MidiVirtualSource() {
 }
 
 Result<void> MidiVirtualSource::open(const std::string& name) {
+    if (const std::string why = detail::openRefusal("virtual source '" + name + "'"); !why.empty()) {
+        return fail("{}", why);
+    }
     close();
     return impl_->backend->open(name);
 }

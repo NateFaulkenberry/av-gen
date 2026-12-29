@@ -131,10 +131,12 @@ public:
     // Inside the lit pass (frame and IBL groups already set): draws the Mesh-mode objects with
     // the entity PBR pipeline; sets its own group 1 and the material group via `materialBindGroup`.
     // `depthOnlyPipeline` (optional) replaces the lit pipelines, for the depth prepass and the
-    // shadow passes: a meshed SDF casts exactly the shadow its surface would receive.
+    // shadow passes: a meshed SDF casts exactly the shadow its surface would receive. `depthCullPipeline` (ADR-3365)
+    // is the prepass's for an object whose back faces the lit pass culls; a shadow view gives none.
     void drawMeshes(wgpu::RenderPassEncoder& pass, const scene::Scene& scene,
                     const std::function<wgpu::BindGroup(const scene::Material&)>& materialBindGroup,
-                    const wgpu::RenderPipeline* depthOnlyPipeline = nullptr);
+                    const wgpu::RenderPipeline* depthOnlyPipeline = nullptr,
+                    const wgpu::RenderPipeline* depthCullPipeline = nullptr);
     // True when this frame's update() found Raymarch objects to draw (the caller splits the lit
     // pass around encodeRaymarchPass only then, keeping the no-SDF frame unchanged).
     [[nodiscard]] bool hasRaymarchWork() const;

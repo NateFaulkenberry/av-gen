@@ -218,7 +218,7 @@ TEST_CASE("The Blender prelude carries the rigged-model helpers: import every cl
 
 TEST_CASE("The art role and its skills: a copy of a supplied model may be changed to fit the brief", "[ai][art][rig][skills]") {
     const auto roles = ai::agentRoles(ai::ArtApps::blenderOnly(true), {}, true);
-    REQUIRE(roles.size() == 2);
+    REQUIRE(roles.size() == 3);
     const ai::AgentRole& art = roles[1];
     CHECK(has(art.prompt, "copy"));
     CHECK(has(art.prompt, "rigged-models"));

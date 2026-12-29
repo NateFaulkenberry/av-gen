@@ -28,6 +28,7 @@
 // moves (the thread, the results, the composer, the waiting messages and the control plane's finished history).
 
 #include "ui/shell/commands.hpp"
+#include "ui/workspace/disk_watch.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
@@ -154,6 +155,13 @@ public:
     bool captureOpen(const std::string& what);
 
     [[nodiscard]] const CreateModel& model() const { return model_; }
+    // For a test or a benchmark: an `output.list` answer to show instead of asking the session.
+    void showOutputs(nlohmann::json outputs) {
+        outputs_ = std::move(outputs);
+        ++outputsRevision_;
+        outputsKnown_ = true;
+        outputsFed_ = true;
+    }
     // C1: the result viewer. The notes draw over its images through `viewer().overlay` (result_viewer.hpp).
     [[nodiscard]] ResultViewer& viewer() { return viewer_; }
     [[nodiscard]] CreateModel& model() { return model_; }
@@ -174,6 +182,19 @@ public:
     [[nodiscard]] bool detailsOpen() const { return detailsOpen_; }
     // How many delegation cards in the thread are unfolded now (the Studio E2E reads it).
     [[nodiscard]] std::size_t openDelegationCount() const { return expanded_.size(); }
+    // What has been made again since the start (ADR-3374): none of these moves over frames in which nothing changed.
+    struct FrameWork {
+        std::uint64_t threads = 0;  // the thread's rows
+        std::uint64_t headers = 0;  // the header's state
+        std::uint64_t results = 0;  // the result groups
+        std::uint64_t agents = 0;   // the store's agent lines
+        std::uint64_t looks = 0;    // looks at the disk from the frame
+    };
+    [[nodiscard]] FrameWork frameWork() const {
+        return {threadCache_.builds(), headerBuilds_, groupBuilds_, model_.agentProjections(), watch_.looksHere()};
+    }
+    // For a test: looks at the watched files now, as the watch's own thread does about once a second.
+    void lookAtDiskNow() { watch_.lookNow(); }
     // The thread's rows as drawn (for the E2E suite), and whether a row (a delegation or a tool's failure) is open.
     [[nodiscard]] std::vector<ThreadRow> threadRows() const;
     [[nodiscard]] bool rowOpen(const std::string& key) const { return expanded_.contains(key); }
@@ -247,10 +268,37 @@ private:
     [[nodiscard]] const std::vector<ResultGroup>& resultGroups(ResultFilter filter) const;
     mutable std::array<ResultGroupCache, 4> groupCaches_;
     std::uint64_t outputsRevision_ = 0; // bumps whenever outputs_ is replaced or cleared
-    // The reference pictures read from the project folder, kept for a second between reads (resultGroups runs every frame).
-    mutable std::filesystem::path referenceFolder_;
-    mutable std::chrono::steady_clock::time_point referencesRead_{};
-    mutable std::vector<ResultCard> referenceCache_;
+    bool outputsFed_ = false;            // `showOutputs`: nothing is asked of the session
+    struct Height {
+        float width = 0.0f;
+        float height = 0.0f;
+        bool measured = false;
+    };
+    // What the groups are made from, as counters: while they stand still the groups are the last ones (ADR-3374).
+    struct ResultsStamp {
+        std::uint64_t log = 0, tasks = 0, outputs = 0, journal = 0, disk = 0, jobs = 0;
+        std::int64_t minute = 0; // "today" moves on by itself
+        friend bool operator==(const ResultsStamp&, const ResultsStamp&) = default;
+    };
+    mutable std::array<ResultsStamp, 4> groupStamps_;
+    mutable std::array<const std::vector<ResultGroup>*, 4> groupsNow_{};
+    mutable std::uint64_t groupBuilds_ = 0;
+    mutable DiskWatch watch_; // the preview files and reference pictures, looked at off the frame
+    std::uint64_t viewingFor_ = 0; // `groupBuilds_` when `viewing_` and the undo steps were last worked out
+    bool viewing_ = false;
+    ThreadStamp threadStamp() const;
+    mutable ThreadCache threadCache_;
+    std::vector<Height*> rowHeights_; // the thread's rows' entries in `heights_`, for the rows of `rowHeightsFor_`
+    std::uint64_t rowHeightsFor_ = 0;
+    struct HeaderKey {
+        ThreadStamp stamp;
+        bool plane = false, configured = false, projectOpen = false, paused = false;
+        std::string reason, account;
+        friend bool operator==(const HeaderKey&, const HeaderKey&) = default;
+    };
+    HeaderKey headerKey_;
+    HeaderState header_;
+    std::uint64_t headerBuilds_ = 0;
     void drawDetails(ImGuiID dockspace);
     void drawNotConfigured(bool compact);
     void drawSteps(const Iteration& it);
@@ -312,11 +360,6 @@ private:
     bool scriptNoteInline_ = false; // a capture: a mark on A with its field open and words half typed (ADR-2650)
 
     // The thread's row heights, by row key, at the width they were measured (or estimated) at.
-    struct Height {
-        float width = 0.0f;
-        float height = 0.0f;
-        bool measured = false;
-    };
     std::map<std::string, Height> heights_;
     std::size_t rowsSeen_ = 0;
     bool followThread_ = false;     // the person just sent: the thread goes to the bottom whatever it was doing

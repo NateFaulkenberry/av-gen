@@ -74,6 +74,8 @@ public:
     void reset(std::vector<Note> notes);
 
     [[nodiscard]] const std::vector<Note>& all() const { return notes_; }
+    // Moves when a note is added or changed.
+    [[nodiscard]] std::uint64_t revision() const { return revision_; }
     [[nodiscard]] const Note* find(std::string_view id) const;
     // Not deleted, in the order made.
     [[nodiscard]] std::vector<const Note*> live() const;
@@ -118,6 +120,7 @@ private:
                                                           std::string sentMessage = {});
     std::vector<Note> notes_;
     std::size_t minted_ = 0;
+    std::uint64_t revision_ = 1;
 };
 
 // ---- how a note reads ---------------------------------------------------------------------------------------------

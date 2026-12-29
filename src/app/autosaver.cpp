@@ -62,6 +62,7 @@ void Autosaver::follow(double now) {
         project_ = engine_.projectPath();
         generation_ = engine_.projectGeneration();
         written_ = engine_.revisions().project;
+        writtenEdits_ = engine_.transactionEdits();
         toldChanged_ = false;
         requestSaveDue_ = requestSaved_ = false;
     } else if (!engine_.revisions().dirty()) {
@@ -79,6 +80,7 @@ void Autosaver::follow(double now) {
     replaced_ = false;
     discardTo_.reset();
     lastWrite_ = now;
+    saidHeld_.clear();
     stamp();
 }
 
@@ -94,7 +96,13 @@ void Autosaver::take() {
     }
     if (!o.error.empty()) {
         log::warn("autosave: {}", o.error);
+        owe();
         notice_ = "Autosave could not write: " + o.error;
+        return;
+    }
+    if (o.dropped) {
+        log::info("autosave: a write was dropped, as the project was saved or replaced while it was being made");
+        owe();
         return;
     }
     if (!o.recovery.empty()) {
@@ -166,7 +174,7 @@ void Autosaver::writeRecovery(const Conditions& c) {
     auto snapshot = engine_.recoveryDocument(to);
     auto guard = engine_.fileGuard();
     job_ = std::make_shared<Job>();
-    start([to, guard, job = job_, at = guard->writes.load(),
+    start([hold = whileWritingForTest, to, guard, job = job_, at = guard->writes.load(),
                                          snapshot = std::move(snapshot)]() mutable {
         Outcome o;
         if (snapshot.live.present) {
@@ -185,10 +193,14 @@ void Autosaver::writeRecovery(const Conditions& c) {
         std::error_code ec;
         fs::create_directories(to.parent_path(), ec);
         const auto staged = autosave::stage(writes, [&] { return job->abandoned.load(); });
+        if (hold) {
+            hold();
+        }
         const std::lock_guard files(guard->mutex);
         const std::lock_guard lock(job->commit);
         if (job->abandoned || guard->writes.load() != at) {
             autosave::discardStaged({to}); // saved or replaced meanwhile: an older copy must not appear after it
+            o.dropped = true;
             return o;
         }
         if (!staged) {
@@ -207,9 +219,22 @@ void Autosaver::writeRecovery(const Conditions& c) {
     });
 }
 
+void Autosaver::sayHeld(const Conditions& c, const char* why) {
+    if (why == nullptr || !following_ || !c.enabled || !engine_.revisions().dirty() || saidHeld_ == why ||
+        c.now - lastWrite_ < c.intervalSeconds + kSayHeldSeconds) {
+        return;
+    }
+    saidHeld_ = why;
+    log::info("autosave: unsaved changes, and nothing written for {:.0f} minutes: {} (request {}, revision {}, written {}, "
+              "edits in the open transaction {}, written {})",
+              (c.now - lastWrite_) / 60.0, why, c.request ? "running" : "none", engine_.revisions().project, written_,
+              engine_.transactionEdits(), writtenEdits_);
+}
+
 void Autosaver::service(const Conditions& c) {
     take();
     if (inFlight_.valid() || engine_.savePending()) {
+        sayHeld(c, inFlight_.valid() ? "the last write has not finished" : "a save has not finished");
         return;
     }
     follow(c.now);
@@ -242,6 +267,7 @@ void Autosaver::service(const Conditions& c) {
     f.intervalSeconds = c.intervalSeconds;
     f.revision = engine_.revisions().project;
     f.written = written_;
+    f.edited = engine_.transactionEdits() != writtenEdits_;
     f.dirty = dirty;
     f.hasFile = !project_.empty();
     f.writable = c.writable;
@@ -253,6 +279,7 @@ void Autosaver::service(const Conditions& c) {
     f.busy = c.busy;
     autosave::Action action = autosave::decide(f);
     if (action == autosave::Action::Nothing) {
+        sayHeld(c, autosave::whyNothing(f));
         return;
     }
     // Looked at only when something is due: two stats.
@@ -266,11 +293,13 @@ void Autosaver::service(const Conditions& c) {
         }
     }
     lastWrite_ = c.now;
+    saidHeld_.clear();
     // A copy written only because of a hand or an open edit still owes the files their save.
     autosave::Facts free = f;
     free.held = free.editing = false;
     if (action != autosave::Action::Recovery || autosave::decide(free) != autosave::Action::Save) {
         written_ = f.revision;
+        writtenEdits_ = engine_.transactionEdits();
     }
     if (action == autosave::Action::Recovery) {
         writeRecovery(c);
@@ -339,6 +368,7 @@ void Autosaver::service(const Conditions& c) {
         const std::lock_guard lock(job->commit);
         if (job->abandoned || guard->writes.load() != at) {
             autosave::discardStaged(targets);
+            o.dropped = true;
             return o;
         }
         if (!staged) {
@@ -404,6 +434,7 @@ Result<void> Autosaver::discard() {
     }
     replaced_ = false;
     written_ = engine_.revisions().project;
+    writtenEdits_ = engine_.transactionEdits();
     autosave::prune(folder);
     stamp();
     return {};

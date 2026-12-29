@@ -35,7 +35,7 @@ in this way: for an FBX, OBJ or .blend, ask the person to attach the file in Cre
   this with its default `+Y Up`. A 2 m tall figure is 2 units tall.
 - **One root node per GLB.** The asset is placed as one scene node (`position`, `rotationDegrees`, uniform `scale`), so
   parent every part under a single root and apply object transforms. Several unrelated models are several GLBs.
-- Triangles only, with normals pointing out and one UV set. A single-sided mesh wound inside out draws nothing: recalculate
+- Triangles only, with normals pointing out and one UV set. A single-sided mesh wound inside out shows only its inside: recalculate
   normals outside, or make the material double sided. No Draco, no GPU instancing, no unlit extension (a file that requires
   one does not load). PNG or JPEG textures only.
 - Skinned characters: one skin, at most 256 joints, at most four weights per vertex, animation on the armature. Shape keys

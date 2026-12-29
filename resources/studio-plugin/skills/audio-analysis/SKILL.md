@@ -7,8 +7,9 @@ description: How to investigate a piece of music with AV Gen's audio tools befor
 
 Marker: AVGEN-SKILL audio-analysis
 
-You cannot hear the song. You read what the engine measured on the finished audio. This sheet is about finding out what
-the music does; it does not choose what the scene should do about it.
+You cannot hear the song. You read what the engine measured on the finished audio. If the project has no audio of its
+own, there is nothing to read: say so and ask for the song, and never import one to try the tools or a link on. This
+sheet is about finding out what the music does; it does not choose what the scene should do about it.
 
 **Not detected, by any tool here: chords, chord changes, melody, notes, and time signatures such as 5/4 or 7/8.** Do not
 state one, and do not infer one from a key, a band or a tempo. If the request turns on it, say so and ask the person.

@@ -31,7 +31,8 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [output](#output) (1)
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
-- [project](#project) (21)
+- [picture](#picture) (1)
+- [project](#project) (23)
 - [reference](#reference) (4)
 - [rehearsal](#rehearsal) (1)
 - [render](#render) (5)
@@ -62,7 +63,7 @@ List the assets visible to this session. A project asset's id is asset://project
 | `query` | string |  |  | Optional name, ID or type search |
 | `source` | string, one of `project`, `builtin`, `external` |  |  | Only assets from here: project, builtin or external |
 
-Output schema: `{"additionalProperties":true,"properties":{"assets":{"description":"Matches","items":{"additionalProperties":true,"properties":{"id":{"description":"asset://project/... or a path","type":"string"},"name":{"description":"File stem","type":"string"},"path":{"description":"Absolute path","type":"string"},"source":{"description":"project, builtin or external","type":"string"},"tags":{"description":"Tags","items":{"description":"tag","type":"string"},"type":"array"},"type":{"description":"model, environment, texture, audio, scene","type":"string"}},"required":["id","name","type","source","path"],"type":"object"},"type":"array"},"matches":{"description":"Every asset the query (and source) matches","type":"integer"},"nextOffset":{"description":"Pass as `offset` for the next page; null when this is the last"},"offset":{"description":"Where this page starts among the matches","type":"integer"},"totalVisible":{"description":"asset.list: every asset visible","type":"integer"}},"required":["assets","matches","offset"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"assets":{"description":"Matches","items":{"additionalProperties":true,"properties":{"id":{"description":"asset://project/... or a path","type":"string"},"name":{"description":"File stem","type":"string"},"path":{"description":"Absolute path","type":"string"},"source":{"description":"project, builtin or external","type":"string"},"tags":{"description":"Tags","items":{"description":"tag","type":"string"},"type":"array"},"type":{"description":"model, environment, texture, audio, scene","type":"string"}},"required":["id","name","type","source","path"],"type":"object"},"type":"array"},"cut":{"description":"True when there are more files than a listing holds: some outside the project are not in it","type":"boolean"},"matches":{"description":"Every asset the query (and source) matches","type":"integer"},"nextOffset":{"description":"Pass as `offset` for the next page; null when this is the last"},"offset":{"description":"Where this page starts among the matches","type":"integer"},"totalVisible":{"description":"asset.list: every asset visible","type":"integer"}},"required":["assets","matches","offset"],"type":"object"}`
 
 ### `asset.search`: Search available assets
 
@@ -76,7 +77,7 @@ Search the assets visible to this session by id, name or type (ids as asset.list
 | `offset` | integer |  | >= 0.0 | Skip this many matches (a previous page's nextOffset) |
 | `query` | string |  |  | Name, ID or type search |
 
-Output schema: `{"additionalProperties":true,"properties":{"assets":{"description":"Matches","items":{"additionalProperties":true,"properties":{"id":{"description":"asset://project/... or a path","type":"string"},"name":{"description":"File stem","type":"string"},"path":{"description":"Absolute path","type":"string"},"source":{"description":"project, builtin or external","type":"string"},"tags":{"description":"Tags","items":{"description":"tag","type":"string"},"type":"array"},"type":{"description":"model, environment, texture, audio, scene","type":"string"}},"required":["id","name","type","source","path"],"type":"object"},"type":"array"},"matches":{"description":"Every asset the query (and source) matches","type":"integer"},"nextOffset":{"description":"Pass as `offset` for the next page; null when this is the last"},"offset":{"description":"Where this page starts among the matches","type":"integer"},"totalVisible":{"description":"asset.list: every asset visible","type":"integer"}},"required":["assets","matches","offset"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"assets":{"description":"Matches","items":{"additionalProperties":true,"properties":{"id":{"description":"asset://project/... or a path","type":"string"},"name":{"description":"File stem","type":"string"},"path":{"description":"Absolute path","type":"string"},"source":{"description":"project, builtin or external","type":"string"},"tags":{"description":"Tags","items":{"description":"tag","type":"string"},"type":"array"},"type":{"description":"model, environment, texture, audio, scene","type":"string"}},"required":["id","name","type","source","path"],"type":"object"},"type":"array"},"cut":{"description":"True when there are more files than a listing holds: some outside the project are not in it","type":"boolean"},"matches":{"description":"Every asset the query (and source) matches","type":"integer"},"nextOffset":{"description":"Pass as `offset` for the next page; null when this is the last"},"offset":{"description":"Where this page starts among the matches","type":"integer"},"totalVisible":{"description":"asset.list: every asset visible","type":"integer"}},"required":["assets","matches","offset"],"type":"object"}`
 
 ### `asset.get`: Get asset metadata
 
@@ -137,13 +138,13 @@ Output schema: `{"additionalProperties":true,"properties":{"files":{"description
 
 MCP name `asset_import_audio`. Class `rebind`. Permissions: `read`, `write`. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
 
-Copy an audio file into the open project and make it the session's track, then analyze it. Copied rather than referenced on purpose: a project that points at a file on somebody's desktop stops working the day that file moves, and the project format stores a relative path and a hash precisely so it does not have to. Reports the duration, rate and channel count read back from the decoder, because an import that silently decoded nothing is the failure worth catching. One undoable edit (assets.audio): an undo or a rollback puts the previous track back, so a copy never overwrites a file -- the same bytes already in the project's audio folder are the track, and different bytes under the same name go beside it as <name>-2.<ext>.
+Copy an audio file into the open project and make it the session's track, then analyze it. Copied rather than referenced on purpose: a project that points at a file on somebody's desktop stops working the day that file moves, and the project format stores a relative path and a hash precisely so it does not have to. Reports the duration, rate and channel count read back from the decoder, because an import that silently decoded nothing is the failure worth catching. One undoable edit (assets.audio): an undo or a rollback puts the previous track back, so a copy never overwrites a file -- the same bytes already in the project's audio folder are the track, and different bytes under the same name go beside it as <name>-2.<ext>. Use it only when the person asked for this sound in this project, never to test a music link, a meter or anything else: if the project has no audio of its own, say there is nothing to test against.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `file` | string |  |  | Path to the audio file, as reported by asset.list_importable |
 
-Output schema: `{"additionalProperties":true,"properties":{"analyzed":{"description":"The analysis track was built","type":"boolean"},"beatCount":{"description":"Beats detected","type":"integer"},"channels":{"description":"Channels","type":"integer"},"duplicate":{"description":"These bytes were already in the project's audio folder; nothing was copied","type":"boolean"},"durationSeconds":{"description":"Length","type":"number"},"file":{"description":"The copy in the project","type":"string"},"frames":{"description":"Sample frames","type":"integer"},"sampleRate":{"description":"Hz","type":"integer"},"source":{"description":"The file it came from","type":"string"}},"required":["file","source","durationSeconds","analyzed"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"analyzed":{"description":"The analysis track was built","type":"boolean"},"beatCount":{"description":"Beats detected","type":"integer"},"channels":{"description":"Channels","type":"integer"},"duplicate":{"description":"These bytes were already in the project's audio folder; nothing was copied","type":"boolean"},"durationSeconds":{"description":"Length","type":"number"},"file":{"description":"The copy in the project","type":"string"},"frames":{"description":"Sample frames","type":"integer"},"sampleRate":{"description":"Hz","type":"integer"},"songNotInUse":{"description":"{file, why}: set aside because a live input is on"},"source":{"description":"The file it came from","type":"string"}},"required":["file","source","durationSeconds","analyzed"],"type":"object"}`
 
 ### `asset.inspect`: Inspect an asset
 
@@ -199,7 +200,7 @@ Output schema: `{"additionalProperties":false,"properties":{"beatAnchor":{"descr
 
 MCP name `audio_import_stem`. Class `rebind`. Permissions: `read`, `write`. Requires: nothing. Since API 2. Flags: mutatesProject, idempotent, undoable.
 
-Copy a stem (one part of the song: drums, bass, ...) into the open project's audio/ folder, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it.
+Copy a stem (one part of the song: drums, bass, ...) into the open project's audio/ folder, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it. Use it only when the person asked for this sound in this project, never to test a music link, a meter or anything else: if the project has no audio of its own, say there is nothing to test against.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -1074,13 +1075,15 @@ Output: not yet described (listed in `schemas/tools-without-output-schema.json`)
 
 MCP name `footage_look`. Class `job`. Permissions: `write`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
 
-Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its length, size and rate. A job: job.wait gives {video, picture, relativePath, times, reader}; `reader` says whether filmed takes can be read here and how long that takes.
+Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its length, size and rate. To check how something moves, give `consecutive`: every frame in turn from `from`, so that a flash, a flicker or a pop shows between one picture and the next; give `part` to cut one part out of the full-size picture. Either makes fewer and larger pictures (at most 12). A job: job.wait gives {video, picture, relativePath, times, reader}, and `frames` with consecutive; `reader` says whether filmed takes can be read here and how long that takes.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
-| `count` | integer |  | >= 1.0, <= 60.0 | How many pictures (default 24) |
+| `consecutive` | boolean |  |  | Every frame in turn, starting at `from` (`to` is not used) |
+| `count` | integer |  | >= 1.0, <= 60.0 | How many pictures (default 24, at most 60; with consecutive or part: 9, at most 12) |
 | `file` | string | yes |  | The video, relative to the project ("references/takes.mov") |
 | `from` | number |  | >= 0.0 | Start, in seconds (default: the beginning) |
+| `part` | object |  |  |  |
 | `to` | number |  | >= 0.0 | End, in seconds (default: the end) |
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"footage","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
@@ -1590,7 +1593,7 @@ Output schema: `{"additionalProperties":true,"properties":{"expansions":{"descri
 
 MCP name `output_list`. Class `read`. Permissions: `read`. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
 
-Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, <file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/ and dot folders. `current` says whether the output shows the scene as it is now (its provenance's scene hash equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.
+Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, <file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -1782,6 +1785,25 @@ Change the project's live block. Only the fields given change; null clears one. 
 
 Output: not yet described (listed in `schemas/tools-without-output-schema.json`).
 
+## picture
+
+### `picture.crop`: Enlarge a part of a picture
+
+MCP name `picture_crop`. Class `job`. Permissions: `write`. Requires: nothing. Since API 4. Flags: mutatesSession, supportsCancellation, supportsProgress, deterministic.
+
+Cut a part out of a picture in the project (a still, a clip's frame, a reference) and save it enlarged, to look closely at it with Read. The part is given as 0 to 1 from the picture's top-left corner. Saved as a new PNG under renders/visual-review/crops/, which Studio's results leave out; the picture itself is not changed and nothing is overwritten. PNG and JPEG. A CPU job: returns {job} at once; job.wait gives {path, relativePath, width, height, scale, pixels}. To show the person a view, render it with render.capture instead.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `file` | string | yes |  | The picture, relative to the project folder |
+| `scale` | number |  | >= 1.0, <= 4.0 | How much larger (default 2; the longest side stays under 2048 pixels) |
+| `x0` | number | yes |  | Left edge of the part, 0 to 1 |
+| `x1` | number | yes |  | Right edge, 0 to 1 |
+| `y0` | number | yes |  | Top edge, 0 to 1 |
+| `y1` | number | yes |  | Bottom edge, 0 to 1 |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result","type":"string"},"kind":{"description":"crop","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
 ## project
 
 ### `project.get_state`: Project state
@@ -1792,7 +1814,7 @@ High-level state of the open project: file, scene, audio, transport, and how muc
 
 Input: none.
 
-Output schema: `{"additionalProperties":true,"properties":{"assetRoot":{"description":"<projectFolder>/assets (absolute), or null"},"assetRootState":{"description":"none, ok, missing or unwritable","enum":["none","ok","missing","unwritable"],"type":"string"},"degraded":{"description":"unresolvedCount > 0 or assetRootState is not ok","type":"boolean"},"external":{"description":"The first 50","items":{"description":"{pointer, path (absolute), kind, bytes}"},"type":"array"},"externalCount":{"description":"Working references outside the project folder (never degrading)","type":"integer"},"fixes":{"description":"The repairs on offer, as project.list_fixes lists them"},"hasAudio":{"description":"The project has audio","type":"boolean"},"modulationRoutes":{"description":"Routes","type":"integer"},"parameterCount":{"description":"Parameters","type":"integer"},"projectFile":{"description":"The project file's name, or null when never saved"},"projectFolder":{"description":"The project folder (absolute), or null"},"revisions":{"description":"{project, scene, savedAt, dirty}"},"sceneKind":{"description":"composition, gltf or orb","type":"string"},"timePolicy":{"description":"The world clock's policy","type":"string"},"timelineTracks":{"description":"Tracks","type":"integer"},"unmanaged":{"description":"The first 50","items":{"description":"{pointer, path (relative to the folder), kind, bytes}"},"type":"array"},"unmanagedCount":{"description":"Working references in the folder but outside assets/","type":"integer"},"unresolved":{"description":"The first 50 broken references","items":{"description":"{pointer, path, kind, reason: missing | undecodable | refused, message}"},"type":"array"},"unresolvedCount":{"description":"Broken references, in all","type":"integer"}},"required":["sceneKind","parameterCount","modulationRoutes","hasAudio","revisions"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"assetRoot":{"description":"<projectFolder>/assets (absolute), or null"},"assetRootState":{"description":"none, ok, missing or unwritable","enum":["none","ok","missing","unwritable"],"type":"string"},"degraded":{"description":"unresolvedCount > 0 or assetRootState is not ok","type":"boolean"},"external":{"description":"The first 50","items":{"description":"{pointer, path (absolute), kind, bytes}"},"type":"array"},"externalCount":{"description":"Working references outside the project folder (never degrading)","type":"integer"},"fixes":{"description":"The repairs on offer, as project.list_fixes lists them"},"hasAudio":{"description":"A song is loaded and in use","type":"boolean"},"modulationRoutes":{"description":"Routes","type":"integer"},"parameterCount":{"description":"Parameters","type":"integer"},"projectFile":{"description":"The project file's name, or null when never saved"},"projectFolder":{"description":"The project folder (absolute), or null"},"revisions":{"description":"{project, scene, savedAt, dirty}"},"sceneKind":{"description":"composition, gltf or orb","type":"string"},"songNotInUse":{"description":"{file, why}: the project's song, set aside while a live input is on"},"timePolicy":{"description":"The world clock's policy","type":"string"},"timelineTracks":{"description":"Tracks","type":"integer"},"unmanaged":{"description":"The first 50","items":{"description":"{pointer, path (relative to the folder), kind, bytes}"},"type":"array"},"unmanagedCount":{"description":"Working references in the folder but outside assets/","type":"integer"},"unresolved":{"description":"The first 50 broken references","items":{"description":"{pointer, path, kind, reason: missing | undecodable | refused, message}"},"type":"array"},"unresolvedCount":{"description":"Broken references, in all","type":"integer"}},"required":["sceneKind","parameterCount","modulationRoutes","hasAudio","revisions"],"type":"object"}`
 
 ### `project.create_snapshot`: Create rollback point
 
@@ -1964,6 +1986,32 @@ The person's own writing of the creative direction: text they typed into a field
 | `text` | string |  |  | What the person typed (at most 1000 characters); empty clears the field |
 
 Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"whether anything changed","type":"boolean"},"direction":{"description":"Every field: {status, text}","type":"object"}},"required":["changed","direction"],"type":"object"}`
+
+### `project.approve`: Record what the person approved
+
+MCP name `project_approve`. Class `session`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesSession, idempotent.
+
+Record one thing in the picture that the person has said is right, in their own words. Only when they have said so: never on your own judgement, and never because a review passed it. It keeps a reviewer or an agent from reopening the thing on its own; it locks nothing, and the person's newest request always wins. The same thing again renews its entry. Undoing a request does not take an approval back; project.withdraw_approval does. The list is in project.get_state (`approved`) and in Studio's Overview, where the person can remove an entry.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `picture` | string |  |  | The picture they said it about: a file in the project |
+| `thing` | string | yes |  | What is approved, named so that anyone finds it in the picture: "the glass dome beside the water" (at most 200 characters) |
+| `words` | string | yes |  | What the person said, in their own words (at most 1000 characters) |
+
+Output schema: `{"additionalProperties":true,"properties":{"approved":{"description":"The entry: {id, thing, words, picture?, at}","type":"object"},"count":{"description":"How many things are approved now","type":"integer"}},"required":["approved","count"],"type":"object"}`
+
+### `project.withdraw_approval`: Take an approval away
+
+MCP name `project_withdraw_approval`. Class `session`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesSession, idempotent.
+
+Remove one entry from what the person has approved: when they ask for that thing to be changed (their request replaces the approval), or say they no longer like it. The thing is then judged like any other.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `id` | string | yes |  | The entry's id, from project.get_state's `approved` |
+
+Output schema: `{"additionalProperties":true,"properties":{"approved":{"description":"What is still approved","items":{"type":"object"},"type":"array"},"withdrawn":{"description":"The id","type":"string"}},"required":["withdrawn","approved"],"type":"object"}`
 
 ### `project.refresh_assets`: Refresh the asset report
 

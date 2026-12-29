@@ -158,7 +158,7 @@ private:
     bool drawLatched_ = false; // a stroke began on a left press and the button is still down
     bool drawing_ = false;
     bool arrow_ = false;       // the stroke is an arrow (Shift at its press)
-    SpaceGesture space_; // Space held over the viewer: a mark with a press, or a tap (flip, play) on release
+    SpaceGesture space_; // Space held over the viewer: a tap (flip, play) on release, unless the button went down
     std::string menuJob_;                // the result the right-click menu is on, its file, and where it was opened
     std::filesystem::path menuFile_;
     ImVec2 menuAt_{};

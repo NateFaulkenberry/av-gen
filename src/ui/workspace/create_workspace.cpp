@@ -7,6 +7,7 @@
 #include "ui/studio/project_assets.hpp"
 #include "ui/workspace/result_card.hpp"
 
+#include "ai/agent_roles.hpp"
 #include "ai/control_plane.hpp"
 #include "app/edit_system.hpp"
 #include "core/log.hpp"
@@ -101,6 +102,9 @@ ImU32 agentColour(std::string_view role) {
     }
     if (role == "engine") {
         return p.processing;
+    }
+    if (role == ai::kReviewerRole) {
+        return p.success; // ADR-3371
     }
     return p.agent;
 }
@@ -925,6 +929,8 @@ void CreateWorkspace::update() {
         stepsFilter_.clear();
         notices_.clear();
         heights_.clear();
+        rowHeights_.clear(); // they pointed into it
+        rowHeightsFor_ = 0;
         rowsSeen_ = 0;
         outputs_ = nlohmann::json();
         ++outputsRevision_;
@@ -1029,7 +1035,7 @@ const Iteration* CreateWorkspace::selected() const {
 }
 
 void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) {
-    if (client == nullptr || store == nullptr || !store->session.projectOpen() || outputsPending_) {
+    if (client == nullptr || store == nullptr || !store->session.projectOpen() || outputsPending_ || outputsFed_) {
         return;
     }
     ResultsPoll::Facts facts;
@@ -1142,7 +1148,14 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
     hf.newest = model_.log().newest();
     hf.pause = currentPause();
     hf.accountLabel = [this](const std::string& id) { return accountLabel(id); };
-    const HeaderState h = headerFor(hf);
+    HeaderKey key{threadStamp(), hf.hasPlane, hf.configured, hf.projectOpen, hf.pause.has_value(), hf.unconfiguredReason,
+                  hf.pause ? accountLabel(hf.pause->account) : std::string{}};
+    if (headerBuilds_ == 0 || !(key == headerKey_)) {
+        headerKey_ = std::move(key);
+        header_ = headerFor(hf);
+        ++headerBuilds_;
+    }
+    const HeaderState& h = header_;
 
     const ImU32 role = colourFor(h.role);
     ImGui::AlignTextToFramePadding();
@@ -1364,6 +1377,18 @@ void CreateWorkspace::drawThreadRegion() {
     ImGui::End();
 }
 
+ThreadStamp CreateWorkspace::threadStamp() const {
+    ThreadStamp stamp;
+    stamp.log = model_.log().revision();
+    stamp.tasks = ai::AgentTask::changes();
+    stamp.notes = model_.notes().revision();
+    for (const auto& [id, lines] : notices_) {
+        stamp.notices += lines.size();
+    }
+    stamp.second = liveSecond(model_.log());
+    return stamp;
+}
+
 std::vector<ThreadRow> CreateWorkspace::threadRows() const {
     ThreadInputs in;
     in.log = &model_.log();
@@ -1381,7 +1406,15 @@ void CreateWorkspace::drawThread(float height) {
     in.notices = &notices_;
     in.notes = &model_.notes().all();
     in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
-    const std::vector<ThreadRow> rows = buildThread(in);
+    const std::vector<ThreadRow>& rows = threadCache_.get(in, threadStamp());
+    if (rowHeightsFor_ != threadCache_.builds()) {
+        rowHeightsFor_ = threadCache_.builds();
+        rowHeights_.clear();
+        rowHeights_.reserve(rows.size());
+        for (const ThreadRow& r : rows) {
+            rowHeights_.push_back(&heights_[r.key]); // a map's entries stay where they are
+        }
+    }
 
     if (!ImGui::BeginChild("thread", ImVec2(0.0f, height), ImGuiChildFlags_None)) {
         ImGui::EndChild();
@@ -1393,7 +1426,7 @@ void CreateWorkspace::drawThread(float height) {
     std::vector<float> h(rows.size());
     const float line = ImGui::GetTextLineHeightWithSpacing();
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        Height& e = heights_[rows[i].key];
+        Height& e = *rowHeights_[i];
         if (e.height <= 0.0f || (!e.measured && e.width != width)) { // a measured row keeps its height across a width change (rowLayoutHeight)
             const float textW = std::max(40.0f, width - kAvatar - 40.0f);
             const float text = ImGui::CalcTextSize(rows[i].text.c_str(), nullptr, false, textW).y;
@@ -1432,7 +1465,7 @@ void CreateWorkspace::drawThread(float height) {
         drawRow(rows[i], width);
         ImGui::PopID();
         const float measured = std::max(1.0f, ImGui::GetCursorPosY() - rowY - ImGui::GetStyle().ItemSpacing.y);
-        heights_[rows[i].key] = Height{width, measured, true};
+        *rowHeights_[i] = Height{width, measured, true};
         y += span[i]; // this frame's layout keeps the heights it started with
     }
     ImGui::SetCursorPosY(base + win.total);
@@ -1440,7 +1473,9 @@ void CreateWorkspace::drawThread(float height) {
     // Pinned every frame, not only when a row appears: a reply grows in place, and a row measured taller than its
     // estimate moves the bottom a frame after it was first laid out.
     if (follow || rowsSeen_ == 0) {
-        ImGui::SetScrollHereY(1.0f);
+        // To the end of whatever this frame laid out (the value is cut to it at the next frame): a row drawn taller than
+        // it was estimated ends below the Dummy above, so scrolling to the Dummy stopped short of the end.
+        ImGui::SetScrollY(1.0e9f);
     }
     followThread_ = false;
     rowsSeen_ = rows.size();
@@ -1822,7 +1857,7 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
             {
                 kit::StrongScope strong;
                 ImGui::PushStyleColor(ImGuiCol_Text, accent);
-                ImGui::TextUnformatted(fmt::format("{} agent", agentLabel(d.agent)).c_str());
+                ImGui::TextUnformatted(agentAuthor(d.agent).c_str());
                 ImGui::PopStyleColor();
             }
             selectableText(row.key + "/c", d.closing, textW, p.text);
@@ -2201,22 +2236,26 @@ void CreateWorkspace::drawResults() {
     const bool project = store != nullptr && store->session.projectOpen();
     static const std::vector<ResultGroup> noGroups;
     const std::vector<ResultGroup>& everything =
-        project && client != nullptr && outputsKnown_ && !(!outputsError_.empty() && outputs_.is_null())
+        project && (client != nullptr || outputsFed_) && outputsKnown_ && !(!outputsError_.empty() && outputs_.is_null())
             ? resultGroups(ResultFilter::Everything)
             : noGroups;
-    const bool viewing = !pickable(everything).empty();
-    if (project && outputsKnown_ && !everything.empty()) {
-        // ADR-3271: undo steps for drawings on a result that is gone are no undo steps.
-        std::set<std::string> jobs;
-        for (const ResultGroup& g : everything) {
-            for (const ResultCard& c : g.cards) {
-                if (c.present) {
-                    jobs.insert(c.job);
+    if (viewingFor_ != groupBuilds_ || everything.empty()) {
+        viewingFor_ = everything.empty() ? ~std::uint64_t{0} : groupBuilds_;
+        viewing_ = !pickable(everything).empty();
+        if (project && outputsKnown_ && !everything.empty()) {
+            // ADR-3271: undo steps for drawings on a result that is gone are no undo steps.
+            std::set<std::string> jobs;
+            for (const ResultGroup& g : everything) {
+                for (const ResultCard& c : g.cards) {
+                    if (c.present) {
+                        jobs.insert(c.job);
+                    }
                 }
             }
+            pruneDrawingUndo(&jobs);
         }
-        pruneDrawingUndo(&jobs);
     }
+    const bool viewing = viewing_;
     std::string why;
     if (const Iteration* newest = project ? model_.log().newestWork() : nullptr) {
         why = model_.review().whyNoReview(newest->id, ReviewDriver::factsOf(*store), model_.log());
@@ -2244,7 +2283,7 @@ void CreateWorkspace::drawResults() {
         ImGui::End();
         return;
     }
-    if (client == nullptr) {
+    if (client == nullptr && !outputsFed_) {
         kit::emptyState(kit::icon::kRender, "Results are not in this session", "This session has no engine to ask.");
         ImGui::End();
         return;
@@ -2329,6 +2368,22 @@ void CreateWorkspace::drawResults() {
 }
 
 const std::vector<ResultGroup>& CreateWorkspace::resultGroups(ResultFilter filter) const {
+    const auto at = static_cast<std::size_t>(filter);
+    watch_.poll(std::chrono::steady_clock::now());
+    ResultsStamp stamp;
+    stamp.log = model_.log().revision();
+    stamp.tasks = ai::AgentTask::changes();
+    stamp.outputs = outputsRevision_;
+    stamp.journal = model_.journalWrites();
+    stamp.disk = watch_.revision();
+    for (const session::JobEntry& j : store->jobs.jobs) {
+        stamp.jobs = stamp.jobs * 1099511628211ULL +
+                     (std::hash<std::string>{}(j.job.id) ^ (std::hash<std::string>{}(j.source) << 1U));
+    }
+    stamp.minute = std::chrono::duration_cast<std::chrono::minutes>(std::chrono::system_clock::now().time_since_epoch()).count();
+    if (groupsNow_[at] != nullptr && stamp == groupStamps_[at]) {
+        return *groupsNow_[at];
+    }
     std::map<std::string, std::string> sources;
     for (const session::JobEntry& j : store->jobs.jobs) {
         sources[j.job.id] = j.source;
@@ -2338,20 +2393,13 @@ const std::vector<ResultGroup>& CreateWorkspace::resultGroups(ResultFilter filte
     for (int up = 0; up < 3 && !folder.empty(); ++up) {
         folder = folder.parent_path();
     }
-    std::error_code ec;
     const std::vector<IterationWindow> windows = iterationWindows(model_.log());
-    std::vector<ResultCard> agentCards = agentPreviewCards(model_.log(), folder, [&ec](const std::filesystem::path& f) {
-        return std::filesystem::is_regular_file(f, ec);
-    });
-    // The project's reference pictures (fetched images, boards) are cards too. The folders are read at most once a
-    // second: this runs every frame.
-    const auto now = std::chrono::steady_clock::now();
-    if (referenceFolder_ != folder || now - referencesRead_ > std::chrono::seconds(1)) {
-        referenceFolder_ = folder;
-        referencesRead_ = now;
-        referenceCache_ = referenceCards(folder, windows);
-    }
-    agentCards.insert(agentCards.end(), referenceCache_.begin(), referenceCache_.end());
+    // The project's reference pictures (fetched images, boards) are cards too. Asked for first: for another project than
+    // the last, this is where the watch lets go of the files it had.
+    const std::vector<ResultCard> references = watch_.references(folder, windows);
+    std::vector<ResultCard> agentCards = agentPreviewCards(
+        model_.log(), folder, [this](const std::filesystem::path& f) { return watch_.exists(f); });
+    agentCards.insert(agentCards.end(), references.begin(), references.end());
     const std::map<std::string, ResultAttachment> attached = model_.review().attachments();
     ResultGroupCache::Inputs in;
     in.outputsRevision = outputsRevision_;
@@ -2361,7 +2409,10 @@ const std::vector<ResultGroup>& CreateWorkspace::resultGroups(ResultFilter filte
     in.attached = &attached;
     in.agentCards = &agentCards;
     in.now = std::chrono::system_clock::now();
-    return groupCaches_[static_cast<std::size_t>(filter)].get(in, [this] { return parseOutputs(outputs_); });
+    groupsNow_[at] = &groupCaches_[at].get(in, [this] { return parseOutputs(outputs_); });
+    groupStamps_[at] = stamp;
+    ++groupBuilds_;
+    return *groupsNow_[at];
 }
 
 void CreateWorkspace::drawCard(const ResultCard& card, float width) {

@@ -821,6 +821,7 @@ Result<void> PainterLane::ensureScratchLocked() {
 }
 
 bool PainterLane::cancelRunning() {
+    stops_.stop(); // before the kill, so whoever sees the process die sees why
     RunProcesses run;
     {
         const std::lock_guard lock(handleMutex_);
@@ -850,7 +851,8 @@ void PainterLane::stop() {
 }
 
 api::CallResult PainterLane::call(const std::string& tool, const json& arguments, const fs::path& project,
-                                  const std::function<bool()>& cancelled) {
+                                  const std::function<bool()>& asked) {
+    const std::function<bool()> cancelled = stops_.during(asked);
     if (!isPainterTool(tool)) {
         return refused(ToolErrorCode::NotFound, fmt::format("'{}' is not a Painter tool", tool));
     }
@@ -1055,6 +1057,9 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
         }
         int status = 0;
         if (::waitpid(*pid, &status, WNOHANG) == *pid) {
+            if (cut()) {
+                return abandon(ToolErrorCode::Cancelled, "painter.texture was cut off: AV Gen stopped Painter", "do not retry it now");
+            }
             return abandon(ToolErrorCode::Internal, "Painter quit while starting",
                            "open Painter yourself once to see what it needs, then try again");
         }
@@ -1103,7 +1108,8 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
             }
             int status = 0;
             if (::waitpid(*pid, &status, WNOHANG) == *pid) {
-                return abandon(ToolErrorCode::Internal, fmt::format("Painter quit during its {} step", painterStepName(step)), "");
+                return cut() ? abandon(ToolErrorCode::Cancelled, "painter.texture was cut off: AV Gen stopped Painter", "do not retry it now")
+                             : abandon(ToolErrorCode::Internal, fmt::format("Painter quit during its {} step", painterStepName(step)), "");
             }
             if (std::chrono::steady_clock::now() > by) {
                 return abandon(ToolErrorCode::Busy, fmt::format("Painter's {} step ran too long", painterStepName(step)),

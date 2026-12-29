@@ -60,6 +60,7 @@ std::vector<Command> studioCommands() {
     add({"file.auto_director_settings", "Auto-Director Settings...", "File", 3, {}, false, ""});
     add({cmd::kSettings, "Settings...", "File", 3, {"Cmd+,"}, false,
          "appearance, rendering and Claude accounts"});
+    add({cmd::kExit, "Exit", "File", 4, {}, false, "close AV Gen; asks first when there are unsaved changes"});
 
     // ---- Edit (labels come from the edit system: "Undo Move 3 objects") ----
     add({cmd::kUndo, "Undo", "Edit", 0, {"Cmd+Z"}, false, "take back the last edit, whoever made it"});

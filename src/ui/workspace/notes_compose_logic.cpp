@@ -134,7 +134,7 @@ ScreenPoint composerAnchor(const ViewRect& bounds, ScreenPoint at, float w, floa
     return {x, y};
 }
 
-ViewerPress viewerPress(PointerButton button, bool wipe, float px, float dividerX, bool onNote, bool space, float grab, bool pencil) {
+ViewerPress viewerPress(PointerButton button, bool wipe, float px, float dividerX, bool onNote, bool mark, float grab, bool pencil) {
     if (button == PointerButton::Right) {
         return ViewerPress::Menu;
     }
@@ -147,7 +147,7 @@ ViewerPress viewerPress(PointerButton button, bool wipe, float px, float divider
     if (onNote) {
         return ViewerPress::None;
     }
-    if (space) {
+    if (mark) {
         return ViewerPress::Mark;
     }
     return pencil ? ViewerPress::Draw : ViewerPress::Pan;

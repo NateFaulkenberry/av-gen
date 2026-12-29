@@ -223,7 +223,7 @@ void SkinningRenderer::describePipeline(const wgpu::ShaderModule& module, const 
     desc.vertex.buffers = vertex.layouts.data();
     desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
     desc.primitive.frontFace = wgpu::FrontFace::CCW;
-    desc.primitive.cullMode = (!depthOnly && !isBlend && !doubleSided) ? wgpu::CullMode::Back : wgpu::CullMode::None;
+    desc.primitive.cullMode = (!isBlend && !doubleSided) ? wgpu::CullMode::Back : wgpu::CullMode::None;
     desc.depthStencil = &depth;
     // Apple TBDR: every pass in this renderer is single-sampled.
     desc.multisample.count = 1;
@@ -261,11 +261,18 @@ Result<void> SkinningRenderer::createPipelines(const wgpu::ShaderModule& module)
     if (!b) return std::unexpected(b.error());
     auto c = make("pbr-skinned-blend", true, false, false);
     if (!c) return std::unexpected(c.error());
-    auto d = make("pbr-skinned-depth", false, false, true);
+    auto d = make("pbr-skinned-depth", false, true, true);
     if (!d) return std::unexpected(d.error());
-    auto e = make("pbr-skinned-depth-normal", false, false, true, true); // ADR-1813
+    auto e = make("pbr-skinned-depth-normal", false, true, true, true); // ADR-1813
     if (!e) return std::unexpected(e.error());
+    // ADR-3365: the prepass of a single-sided rig
+    auto f = make("pbr-skinned-depth-cull", false, false, true);
+    if (!f) return std::unexpected(f.error());
+    auto g = make("pbr-skinned-depth-normal-cull", false, false, true, true);
+    if (!g) return std::unexpected(g.error());
     depthNormal_ = *e;
+    depthCull_ = *f;
+    depthNormalCull_ = *g;
     opaqueCull_ = *a;
     opaqueNoCull_ = *b;
     blend_ = *c;

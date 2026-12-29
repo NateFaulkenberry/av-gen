@@ -103,11 +103,11 @@ enum class ViewerPress : std::uint8_t {
     Draw,    // the pencil: a stroke starts (D held; ADR-3271)
 };
 // What a press on the viewer's stage does. The left button pans the picture, except on the wipe's divider (within
-// `grab` points of it: it moves that) and on an existing note (its own click); with Space held (`space`) it marks
+// `grab` points of it: it moves that) and on an existing note (its own click); with Cmd held (`mark`) it marks
 // instead. The right button opens the context menu; the middle button does nothing.
-// With D held (`pencil`) the left press draws instead (Space, when both are held, keeps its notes).
+// With D held (`pencil`) the left press draws instead (Cmd, when both are held, keeps its notes).
 [[nodiscard]] ViewerPress viewerPress(PointerButton button, bool wipe, float px, float dividerX, bool onNote,
-                                      bool space = false, float grab = 8.0f, bool pencil = false);
+                                      bool mark = false, float grab = 8.0f, bool pencil = false);
 
 enum class NoteKey : std::uint8_t { F, One, Delete, Backspace, Escape };
 enum class KeyAction : std::uint8_t {

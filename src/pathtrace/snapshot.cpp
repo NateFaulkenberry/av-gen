@@ -375,6 +375,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         const glm::mat3 nm = normalMatrix(m);
 
         out.objectToWorld = m;
+        out.mirrored = glm::determinant(glm::mat3(m)) < 0.0f;
         out.deforming = palette != nullptr;
         out.positions.reserve(src.vertices.size());
         out.objectPositions.reserve(src.vertices.size());
@@ -795,6 +796,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
             const glm::mat4 m = sdf.transform.matrix();
             const glm::mat3 nm = normalMatrix(m);
             out.objectToWorld = m;
+            out.mirrored = glm::determinant(glm::mat3(m)) < 0.0f;
             for (const scene::Vertex& v : src.vertices) {
                 out.objectPositions.push_back(v.position);
                 out.localPositions.push_back(v.position);

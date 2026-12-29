@@ -93,6 +93,8 @@ inline constexpr ToolId signal_set_source{.name = "signal.set_source", .domain =
 inline constexpr ToolId signal_remove_source{.name = "signal.remove_source", .domain = "signal", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId project_set_creative_direction{.name = "project.set_creative_direction", .domain = "project", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId project_write_creative_direction{.name = "project.write_creative_direction", .domain = "project", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId project_approve{.name = "project.approve", .domain = "project", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the project the show is playing from"};
+inline constexpr ToolId project_withdraw_approval{.name = "project.withdraw_approval", .domain = "project", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the project the show is playing from"};
 inline constexpr ToolId performance_get_stats{.name = "performance.get_stats", .domain = "performance", .execClass = ExecClass::Read, .readOnly = true, .since = 1};
 inline constexpr ToolId performance_profile_scene{.name = "performance.profile_scene", .domain = "performance", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId performance_optimize_scene{.name = "performance.optimize_scene", .domain = "performance", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
@@ -148,6 +150,7 @@ inline constexpr ToolId reference_fetch_image{.name = "reference.fetch_image", .
 inline constexpr ToolId reference_fetch_file{.name = "reference.fetch_file", .domain = "reference", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "fetching from the web competes with the live frame for the machine"};
 inline constexpr ToolId reference_fetch_texture_set{.name = "reference.fetch_texture_set", .domain = "reference", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "fetching from the web competes with the live frame for the machine"};
 inline constexpr ToolId reference_board{.name = "reference.board", .domain = "reference", .execClass = ExecClass::Job, .mutatesSession = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "making the picture competes with the live frame for the machine"};
+inline constexpr ToolId picture_crop{.name = "picture.crop", .domain = "picture", .execClass = ExecClass::Job, .mutatesSession = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "making the picture competes with the live frame for the machine"};
 inline constexpr ToolId footage_look{.name = "footage.look", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
 inline constexpr ToolId footage_split{.name = "footage.split", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
 inline constexpr ToolId footage_read{.name = "footage.read", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
@@ -215,7 +218,7 @@ inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 201> kAll{
+inline constexpr std::array<ToolId, 204> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -297,6 +300,8 @@ inline constexpr std::array<ToolId, 201> kAll{
     signal_remove_source,
     project_set_creative_direction,
     project_write_creative_direction,
+    project_approve,
+    project_withdraw_approval,
     performance_get_stats,
     performance_profile_scene,
     performance_optimize_scene,
@@ -352,6 +357,7 @@ inline constexpr std::array<ToolId, 201> kAll{
     reference_fetch_file,
     reference_fetch_texture_set,
     reference_board,
+    picture_crop,
     footage_look,
     footage_split,
     footage_read,

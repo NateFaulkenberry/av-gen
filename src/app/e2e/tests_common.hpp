@@ -81,6 +81,7 @@ void addInputTests(std::vector<TestDef>& out);
 void addLayoutTests(std::vector<TestDef>& out);
 void addProjectTests(std::vector<TestDef>& out);
 void addDirectionTests(std::vector<TestDef>& out); // ADR-3203
+void addApprovedTests(std::vector<TestDef>& out); // ADR-3371
 void addSceneTests(std::vector<TestDef>& out);
 void addAssetTests(std::vector<TestDef>& out);
 void addRenderTests(std::vector<TestDef>& out);

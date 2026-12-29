@@ -33,4 +33,6 @@ Live means a live audio input, or a live project with no song loaded. While live
 The sustain pedal (CC 64), by device and channel, now holds momentary key mappings, as it already held `notes.*`.
 Toggles, triggers and app actions ignore it.
 
+The beat belongs to the show, not to a scene: opening another project while live keeps its place.
+
 Levels, bands and hits still follow the sound. A loaded file and the offline analysis are as before.

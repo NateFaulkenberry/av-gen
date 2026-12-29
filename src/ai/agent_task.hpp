@@ -255,17 +255,26 @@ class AgentTask {
 public:
     explicit AgentTask(std::string prompt);
 
+    // Moves whenever any task changes (its state, steps, messages, replies, hold, pause, decisions, outcome): what a view
+    // keeps of tasks is good while this stands still (ADR-3374). Read it before reading a task.
+    [[nodiscard]] static std::uint64_t changes();
     [[nodiscard]] const std::string& id() const { return id_; }
     [[nodiscard]] const std::string& prompt() const { return prompt_; }
     // ADR-770: what the model is told besides the person's words -- for a Modify, the proposal being
     // revised; for a Regenerate, that it is a fresh attempt. Never shown as the request, never the
     // undo's label (that stays the person's own words).
     [[nodiscard]] const std::string& briefing() const { return briefing_; }
-    void setBriefing(std::string briefing) { briefing_ = std::move(briefing); }
+    void setBriefing(std::string briefing) {
+        briefing_ = std::move(briefing);
+        changed();
+    }
     // The request a chain of Modifies started from: what Regenerate asks again. This task's own
     // prompt unless it was a modification of another.
     [[nodiscard]] const std::string& originalRequest() const { return original_.empty() ? prompt_ : original_; }
-    void setOriginalRequest(std::string original) { original_ = std::move(original); }
+    void setOriginalRequest(std::string original) {
+        original_ = std::move(original);
+        changed();
+    }
     // **Acquire**, to pair with the release stores in `finish` and `setState`. A terminal state is
     // a promise that the outcome, the activities and everything the provider recorded are already
     // written -- `finish`'s own comment says a UI "is entitled to assume the outcome is already
@@ -288,7 +297,10 @@ public:
     // Live, so the panel can say "4 steps" while the task is still working rather than only
     // afterwards. Atomic because the worker writes it and the UI reads it every frame.
     [[nodiscard]] int toolCallsSoFar() const { return toolCalls_.load(std::memory_order_relaxed); }
-    void countToolCall() { toolCalls_.fetch_add(1, std::memory_order_relaxed); }
+    void countToolCall() {
+        toolCalls_.fetch_add(1, std::memory_order_relaxed);
+        changed();
+    }
 
     // The plan this task proposed, waiting for approval; empty when it proposed none.
     [[nodiscard]] std::optional<ToolContext::Proposal> proposal() const;
@@ -304,7 +316,10 @@ public:
     // U-20 (OQ6): the conversation's transcript could not be used, so this task's Claude session was started afresh and
     // briefed from AV Gen's journal: the earlier context reached the model as a summary, not verbatim.
     [[nodiscard]] bool contextSummarised() const { return summarised_.load(std::memory_order_acquire); }
-    void setContextSummarised() { summarised_.store(true, std::memory_order_release); }
+    void setContextSummarised() {
+        summarised_.store(true, std::memory_order_release);
+        changed();
+    }
     // U-20: why the task is Paused; empty unless it is (or was, until resumed).
     [[nodiscard]] std::optional<TaskPause> pause() const;
     void setPause(std::optional<TaskPause> pause);
@@ -323,12 +338,20 @@ public:
     void addReply(std::string text);
     // Whether the orchestrator itself is at work, not only its agents.
     [[nodiscard]] bool turnRunning() const { return turnRunning_.load(std::memory_order_relaxed); }
-    void setTurnRunning(bool running) { turnRunning_.store(running, std::memory_order_relaxed); }
+    void setTurnRunning(bool running) {
+        if (turnRunning_.exchange(running, std::memory_order_relaxed) != running) {
+            changed();
+        }
+    }
     // U-4: Stop from a hold may keep what was done (commit) instead of undoing it. Read by the iteration's cancel path.
     [[nodiscard]] bool keepOnStop() const { return keepOnStop_.load(std::memory_order_acquire); }
-    void setKeepOnStop(bool keep) { keepOnStop_.store(keep, std::memory_order_release); }
+    void setKeepOnStop(bool keep) {
+        keepOnStop_.store(keep, std::memory_order_release);
+        changed();
+    }
 
 private:
+    static void changed(); // called after every change, so a reader that sees the new count sees the change
     std::string id_;
     std::string prompt_;
     std::atomic<TaskState> state_{TaskState::Idle};

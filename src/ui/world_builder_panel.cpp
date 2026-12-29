@@ -5,6 +5,7 @@
 #include "app/engine.hpp"
 #include "core/log.hpp"
 
+#include <SDL3/SDL_filesystem.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -50,6 +51,17 @@ void WorldBuilderPanel::draw(app::Engine& engine, app::JobSystem& jobs, app::Wor
             if (std::filesystem::exists(candidate)) {
                 libraryPath_ = std::filesystem::absolute(candidate).lexically_normal();
                 break;
+            }
+        }
+        // A downloaded app has its library beside it, whatever folder it was started from.
+        // SDL's base path is the program's folder, or an app bundle's Resources.
+        if (const char* base = SDL_GetBasePath(); libraryPath_.empty() && base != nullptr) {
+            for (const char* candidate : {"assets/manifest.json", "../assets/manifest.json"}) {
+                const auto beside = (std::filesystem::path(base) / candidate).lexically_normal();
+                if (std::filesystem::exists(beside)) {
+                    libraryPath_ = beside;
+                    break;
+                }
             }
         }
         if (auto lib = resolveLibrary()) {

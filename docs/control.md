@@ -56,6 +56,8 @@ automatically). Bindings match `kind` (`cc`, `note`, `noteEvent`, `pitchBend`, `
 note flip 0/1. Values are normalised to 0..1, then mapped to the target's `min..max` when the
 target is a parameter. The Control tab shows the last message received and can bind it to a
 channel or parameter ("learn").
+About once a second the open inputs are also compared with the system's sources, so a device whose arrival was
+missed, or whose first connection failed, is still connected (ADR-3370).
 
 **Soft takeover (pickup, ADR-1606).** `"pickup": true` on a binding (or on `control.midi` for every
 continuous binding: `cc`, `pitchBend`, `pressure`) keeps a knob from jumping a parameter something

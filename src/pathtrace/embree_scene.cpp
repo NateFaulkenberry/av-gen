@@ -714,6 +714,10 @@ SurfaceHit EmbreeScene::intersect(const Snapshot& snapshot, const glm::vec3& ori
         const glm::mat3& nm = snapshot.instanced[ref.objectIndex].normalMatrices[ref.instanceIndex];
         ng = nm * ng;
         ns = nm * ns;
+    } else if (mesh.mirrored) {
+        // ADR-3365: the positions are already in world space, where a mirror has turned the winding over; the outside is
+        // still the outside. (The branch above needs nothing: an inverse transpose keeps an outward normal outward.)
+        ng = -ng;
     }
     const float ngLen = glm::length(ng);
     ng = ngLen > 1e-20f ? ng / ngLen : glm::vec3(0.0f, 1.0f, 0.0f);

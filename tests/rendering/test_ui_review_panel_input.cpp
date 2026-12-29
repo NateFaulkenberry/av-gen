@@ -8,7 +8,7 @@
 // `ImGui::IsWindowHovered()`, which answers false while an item is active. So the press was never seen (ADR-2670).
 //
 // Covered: a click pins, a drag boxes, the field takes typing and Enter adds; a click on a pin selects it and a
-// double-click edits it; Time note (the list's button) opens its field and Enter adds; the viewport's Space gesture.
+// double-click edits it; Time note (the list's button) opens its field and Enter adds; the viewport's Cmd gesture.
 //
 // In this binary because it needs the interface fonts (avgen_platform). A headless ImGui context, no window, no GPU:
 // the image cache writes to a sink that only hands back a texture id.
@@ -147,7 +147,11 @@ public:
         press();
         release();
     }
-    // Notes are made with Space held (a plain left press or drag on the picture pans it).
+    // Notes are made with Cmd held (a plain left press or drag on the picture pans it). The event is what the SDL backend
+    // sends for Cmd: ImGui swaps it with Ctrl itself on macOS.
+    static ImGuiKey cmdMod() { return ImGui::GetIO().ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl; }
+    void cmdDown() { keyDown(cmdMod()); }
+    void cmdUp() { keyUp(cmdMod()); }
     void spaceDown() {
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Space, true);
         frame();
@@ -166,10 +170,10 @@ public:
     }
     void noteClick(ImVec2 p) {
         move(p);
-        spaceDown();
+        cmdDown();
         press();
         release();
-        spaceUp();
+        cmdUp();
     }
     // Where the item `label` of window `window` is: the pointer is moved over [lo, hi] until ImGui says that item is
     // hovered (and left there). {-1, -1} when it is not found.
@@ -299,14 +303,14 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
 
     SECTION("press, drag, release: a box") {
         h.move(at(picture, 0.20f, 0.20f));
-        h.spaceDown();
+        h.cmdDown();
         h.press();
         for (int i = 1; i <= 6; ++i) {
             const float k = static_cast<float>(i) / 6.0f;
             h.move(at(picture, 0.20f + 0.40f * k, 0.20f + 0.40f * k));
         }
         h.release();
-        h.spaceUp();
+        h.cmdUp();
         REQUIRE(notes.composing());
         h.frames(2);
         h.type("move the tree left");
@@ -317,6 +321,25 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
         CHECK(n->text == "move the tree left");
         CHECK(std::abs(n->x - 0.20) < 0.02);
         CHECK(std::abs(n->x2 - 0.60) < 0.02);
+    }
+
+    SECTION("Space + click makes no note; Shift + Cmd + drag pans and makes none") {
+        h.move(at(picture, 0.30f, 0.60f));
+        h.spaceDown();
+        h.press();
+        h.release();
+        h.spaceUp();
+        CHECK_FALSE(notes.composing());
+        CHECK(liveCount() == 0);
+        h.keyDown(ImGuiMod_Shift);
+        h.cmdDown();
+        h.press();
+        h.move(at(picture, 0.40f, 0.60f));
+        h.release();
+        h.cmdUp();
+        h.keyUp(ImGuiMod_Shift);
+        CHECK_FALSE(notes.composing());
+        CHECK(liveCount() == 0);
     }
 
     SECTION("a right-drag never marks") {
@@ -353,7 +376,7 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
     std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("Viewport notes: Space + click pins and Space + drag boxes; a plain click or drag does not",
+TEST_CASE("Viewport notes: Cmd + click pins and Cmd + drag boxes; a plain or a Space click or drag does not",
           "[ui][notes][review-panel][real-input]") {
     Harness h;
     REQUIRE(h.fontsOk);
@@ -371,7 +394,7 @@ TEST_CASE("Viewport notes: Space + click pins and Space + drag boxes; a plain cl
     h.frames(2);
     const ViewRect r{image.x, image.y, image.width, image.height};
 
-    SECTION("a plain click or drag (no Space) makes no note") {
+    SECTION("a plain click or drag (no Cmd) makes no note") {
         h.click(at(r, 0.5f, 0.5f));
         h.move(at(r, 0.1f, 0.1f));
         h.press();
@@ -381,7 +404,16 @@ TEST_CASE("Viewport notes: Space + click pins and Space + drag boxes; a plain cl
         CHECK_FALSE(notes.composing());
         CHECK(model.notes().live().empty());
     }
-    SECTION("Space + click pins") {
+    SECTION("Space + click makes no note") {
+        h.move(at(r, 0.5f, 0.5f));
+        h.spaceDown();
+        h.press();
+        h.release();
+        h.spaceUp();
+        CHECK_FALSE(notes.composing());
+        CHECK(model.notes().live().empty());
+    }
+    SECTION("Cmd + click pins") {
         h.noteClick(at(r, 0.5f, 0.5f));
         REQUIRE(notes.composing());
         h.frames(2);
@@ -390,14 +422,14 @@ TEST_CASE("Viewport notes: Space + click pins and Space + drag boxes; a plain cl
         REQUIRE(model.notes().live().size() == 1);
         CHECK(model.notes().live().front()->kind == "pin");
     }
-    SECTION("Space + drag boxes") {
+    SECTION("Cmd + drag boxes") {
         h.move(at(r, 0.1f, 0.1f));
-        h.spaceDown();
+        h.cmdDown();
         h.press();
         h.move(at(r, 0.3f, 0.3f));
         h.move(at(r, 0.4f, 0.4f));
         h.release();
-        h.spaceUp();
+        h.cmdUp();
         REQUIRE(notes.composing());
         h.frames(2);
         h.type("box");
@@ -416,7 +448,7 @@ TEST_CASE("Viewport notes: Space + click pins and Space + drag boxes; a plain cl
     }
 }
 
-TEST_CASE("Viewport notes: Space held while a text field has the keyboard makes no note",
+TEST_CASE("Viewport notes: Cmd held while a text field has the keyboard makes no note",
           "[ui][notes][review-panel][real-input]") {
     Harness h;
     REQUIRE(h.fontsOk);
@@ -441,10 +473,10 @@ TEST_CASE("Viewport notes: Space held while a text field has the keyboard makes 
     REQUIRE(ImGui::GetIO().WantTextInput);
     const ViewRect r{image.x, image.y, image.width, image.height};
     h.move(at(r, 0.5f, 0.5f));
-    h.spaceDown();
+    h.cmdDown();
     h.press();
     h.release();
-    h.spaceUp();
+    h.cmdUp();
     CHECK_FALSE(notes.composing());
     CHECK(model.notes().live().empty());
 }
@@ -517,14 +549,14 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
     const ImVec2 corner1 = at(picture, 0.60f, 0.60f);
 
     h.move(corner0);
-    h.spaceDown();
+    h.cmdDown();
     h.press();
     for (int i = 1; i <= 6; ++i) {
         const float k = static_cast<float>(i) / 6.0f;
         h.move(at(picture, 0.20f + 0.40f * k, 0.20f + 0.40f * k));
     }
     h.release();
-    h.spaceUp();
+    h.cmdUp();
     REQUIRE(notes.composing());
     // The box is on the picture on every frame the field is open, not only while the pointer is down.
     for (int i = 0; i < 5; ++i) {
@@ -540,14 +572,14 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
 
     // A second box, cancelled with Escape: gone.
     h.move(at(picture, 0.70f, 0.70f));
-    h.spaceDown();
+    h.cmdDown();
     h.press();
     for (int i = 1; i <= 6; ++i) {
         const float k = static_cast<float>(i) / 6.0f;
         h.move(at(picture, 0.70f + 0.20f * k, 0.70f + 0.20f * k));
     }
     h.release();
-    h.spaceUp();
+    h.cmdUp();
     REQUIRE(notes.composing());
     h.frame();
     CHECK(accentVertexNear(at(picture, 0.70f, 0.70f)));
@@ -892,14 +924,14 @@ TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while
     const ImVec2 c0 = at(picture, 0.20f, 0.20f);
     const ImVec2 c1 = at(picture, 0.60f, 0.60f);
     r.h.move(c0);
-    r.h.spaceDown();
+    r.h.cmdDown();
     r.h.press();
     for (int i = 1; i <= 6; ++i) {
         const float k = static_cast<float>(i) / 6.0f;
         r.h.move(at(picture, 0.20f + 0.40f * k, 0.20f + 0.40f * k));
     }
     r.h.release();
-    r.h.spaceUp();
+    r.h.cmdUp();
     REQUIRE(r.notes.composing());
     for (int i = 0; i < 5; ++i) {
         r.h.frame();

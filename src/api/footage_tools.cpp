@@ -1,10 +1,12 @@
 #include "api/footage_tools.hpp"
 
+#include "ai/agent_roles.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "api/cpu_jobs.hpp"
 #include "api/open_for_write.hpp"
 #include "api/path_policy.hpp"
+#include "api/picture_tools.hpp"
 #include "api/session.hpp"
 #include "api/version.hpp"
 #include "core/hash.hpp"
@@ -57,6 +59,11 @@ constexpr std::uint32_t kLookSide = 640;
 constexpr std::uint32_t kCell = 240;
 constexpr std::size_t kRowsPerSheet = 8;
 constexpr int kPerRow = 6;
+// A close look (consecutive pictures, or a part cut out): pictures large enough to judge, and so only a few to a sheet.
+constexpr int kMostClose = 12;
+constexpr std::uint32_t kCloseWide = 640;   // a picture's width on the sheet when it is wider than it is tall
+constexpr std::uint32_t kCloseTall = 480;   // and when it is not
+constexpr std::uint32_t kWholeSide = 16384; // read as large as the video is
 
 ai::ToolError no(ToolErrorCode code, std::string message, std::string recovery = {}) {
     return ai::ToolError{code, std::move(message), std::move(recovery), nullptr};
@@ -141,7 +148,21 @@ std::string relativeTo(const fs::path& file, const fs::path& project) {
     return fs::weakly_canonical(file, ec).lexically_relative(fs::weakly_canonical(project, ec)).generic_string();
 }
 
-// A sheet of pictures at `rows` of times, written through no link. The picture is made in a file of its own beside it.
+// Written through no link: the picture is made in a file of its own beside the target.
+Result<void> putSheet(const fs::path& target, const std::vector<footage::SheetCell>& cells, std::uint32_t columns, std::uint32_t cellWidth) {
+    std::error_code ec;
+    fs::create_directories(target.parent_path(), ec);
+    const fs::path part = target.parent_path() / (target.stem().string() + ".part.png");
+    fs::remove(part, ec);
+    if (auto w = footage::writeSheet(part, cells, columns, cellWidth); !w) {
+        fs::remove(part, ec);
+        return w;
+    }
+    fs::rename(part, target, ec);
+    return ec ? Result<void>(fail("cannot write the sheet: {}", ec.message())) : Result<void>{};
+}
+
+// A sheet of pictures at `rows` of times.
 Result<void> sheet(const fs::path& target, const fs::path& video, const std::vector<std::vector<double>>& rows, const std::vector<std::string>& heads,
                    std::uint32_t columns, const std::function<bool()>& cancelled) {
     std::vector<double> times;
@@ -167,16 +188,7 @@ Result<void> sheet(const fs::path& target, const fs::path& video, const std::vec
             }
         }
     }
-    std::error_code ec;
-    fs::create_directories(target.parent_path(), ec);
-    const fs::path part = target.parent_path() / (target.stem().string() + ".part.png");
-    fs::remove(part, ec);
-    if (auto w = footage::writeSheet(part, cells, columns, kCell); !w) {
-        fs::remove(part, ec);
-        return w;
-    }
-    fs::rename(part, target, ec);
-    return ec ? Result<void>(fail("cannot write the sheet: {}", ec.message())) : Result<void>{};
+    return putSheet(target, cells, columns, kCell);
 }
 
 json outputOf(const fs::path& file) {
@@ -194,6 +206,49 @@ json readerJson() {
 
 // ---- footage.look ----
 
+// The part of a picture to look at, 0 to 1 from its top-left corner.
+struct Region {
+    double x0 = 0.0, y0 = 0.0, x1 = 1.0, y1 = 1.0;
+};
+
+footage::Picture cut(const footage::Picture& in, const Region& r) {
+    const auto pixel = [](double v, std::uint32_t side) { return static_cast<std::uint32_t>(std::clamp<long>(std::lround(v * side), 0, side)); };
+    const std::uint32_t left = std::min(pixel(r.x0, in.width), in.width - 1);
+    const std::uint32_t top = std::min(pixel(r.y0, in.height), in.height - 1);
+    footage::Picture out;
+    out.seconds = in.seconds;
+    out.width = std::max(left + 1, pixel(r.x1, in.width)) - left;
+    out.height = std::max(top + 1, pixel(r.y1, in.height)) - top;
+    out.rgba.resize(std::size_t{out.width} * out.height * 4);
+    for (std::uint32_t y = 0; y < out.height; ++y) {
+        std::copy_n(in.rgba.begin() + static_cast<std::ptrdiff_t>((std::size_t{top + y} * in.width + left) * 4), std::size_t{out.width} * 4,
+                    out.rgba.begin() + static_cast<std::ptrdiff_t>(std::size_t{y} * out.width * 4));
+    }
+    return out;
+}
+
+// The sheet of a close look: `pictures` in order, each with its label.
+Result<void> closeSheet(const fs::path& target, const std::vector<footage::Picture>& pictures, const std::vector<std::string>& labels) {
+    const bool wide = pictures.front().width > pictures.front().height;
+    const auto columns = static_cast<std::uint32_t>(std::min<std::size_t>(pictures.size(), wide ? 3 : 4));
+    std::vector<footage::SheetCell> cells;
+    for (std::size_t k = 0; k < pictures.size(); ++k) {
+        cells.push_back({&pictures[k], labels[k]});
+    }
+    cells.resize((cells.size() + columns - 1) / columns * columns);
+    return putSheet(target, cells, columns, wide ? kCloseWide : kCloseTall);
+}
+
+// `name`.png in `folder`, with a number added until it is a file that is not there.
+fs::path unused(const fs::path& folder, const std::string& name) {
+    std::error_code ec;
+    fs::path target = folder / (name + ".png");
+    for (int n = 2; fs::exists(fs::symlink_status(target, ec)); ++n) {
+        target = folder / fmt::format("{}-{}.png", name, n);
+    }
+    return target;
+}
+
 ToolResult startLook(const json& args, ai::ToolContext& ctx) {
     auto place = placeOf("footage.look", args, ctx);
     if (!place) {
@@ -201,8 +256,34 @@ ToolResult startLook(const json& args, ai::ToolContext& ctx) {
     }
     const double from = args.value("from", 0.0);
     const double to = args.value("to", 0.0);
-    const int count = std::clamp(args.value("count", 24), 1, 60);
-    return startCpuJob(*place->session, "footage.look", "footage", args, [p = *place, from, to, count](CpuJobContext& job) {
+    const bool consecutive = args.value("consecutive", false);
+    std::optional<Region> part;
+    if (const auto it = args.find("part"); it != args.end()) {
+        const Region r{it->at("x0").get<double>(), it->at("y0").get<double>(), it->at("x1").get<double>(), it->at("y1").get<double>()};
+        if (!(r.x0 >= 0.0 && r.y0 >= 0.0 && r.x1 <= 1.0 && r.y1 <= 1.0 && r.x1 > r.x0 && r.y1 > r.y0)) {
+            return ToolResult::failure(ToolErrorCode::InvalidArguments, "the part of the picture is empty or outside it",
+                                       "give x0 < x1 and y0 < y1, from 0 to 1 counted from the top left", json{{"field", "part"}});
+        }
+        part = r;
+    }
+    const bool close = consecutive || part.has_value();
+    const int count = std::clamp(args.value("count", close ? 9 : 24), 1, close ? kMostClose : 60);
+    // A reviewer writes only new pictures, in its own folder.
+    const json& actor = ctx.actor();
+    const bool reviewer = actor.is_object() && actor.value("role", std::string{}) == ai::kReviewerRole;
+    fs::path looks = place->folder / "looks";
+    if (reviewer) {
+        const auto asked = ctx.paths().forWrite((place->project / fs::path(kReviewPictures) / "looks" / "look.png").string());
+        if (!asked) {
+            return ToolResult::failure(asked.error());
+        }
+        looks = asked->parent_path();
+        if (auto refused = reviewerPictureRefusal(ctx, unused(looks, "look"))) {
+            return ToolResult::failure(*refused);
+        }
+    }
+    return startCpuJob(*place->session, "footage.look", "footage", args,
+                       [p = *place, from, to, count, consecutive, part, close, looks, reviewer](CpuJobContext& job) {
         CpuJobOutcome out;
         job.progress(0.05, "opening the video");
         const auto info = footage::inspect(p.video);
@@ -215,9 +296,61 @@ ToolResult startLook(const json& args, ai::ToolContext& ctx) {
             out.error = no(ToolErrorCode::InvalidArguments, fmt::format("the video is {} long", footageTime(info->seconds)), "give from and to inside it");
             return out;
         }
+        std::string name = fmt::format("{}-{:.0f}-{:.0f}", asName(p.video.stem().string()), from * 10.0, end * 10.0);
         std::vector<double> times;
-        for (int k = 0; k < count; ++k) {
-            times.push_back(from + (end - from) * (k + 0.5) / count);
+        std::vector<long> frames; // consecutive: which frame of the video each picture is, the first being 0
+        if (consecutive) {
+            const long total = std::max(1L, std::lround(info->seconds * info->fps));
+            const long first = std::clamp(static_cast<long>(std::floor(from * info->fps + 1e-6)), 0L, total - 1);
+            for (long f = first; f < std::min(total, first + count); ++f) {
+                frames.push_back(f);
+                times.push_back((static_cast<double>(f) + 0.5) / info->fps); // the middle of the frame's time on screen
+            }
+            name = fmt::format("{}-frames-{}-{}", asName(p.video.stem().string()), frames.front(), frames.back());
+        } else {
+            for (int k = 0; k < count; ++k) {
+                times.push_back(from + (end - from) * (k + 0.5) / count);
+            }
+        }
+        if (part) {
+            name += fmt::format("-part-{:.0f}-{:.0f}-{:.0f}-{:.0f}", part->x0 * 100.0, part->y0 * 100.0, part->x1 * 100.0, part->y1 * 100.0);
+        }
+        const fs::path target = reviewer ? unused(looks, name) : looks / (name + ".png");
+        const auto report = [&] {
+            const std::string rel = relativeTo(target, p.project);
+            std::string what = fmt::format("{} pictures from {} to {}", times.size(), footageTime(from), footageTime(end));
+            out.result = json{{"video", infoJson(*info)}, {"picture", target.string()}, {"relativePath", rel}, {"times", times}, {"reader", readerJson()}};
+            if (!frames.empty()) {
+                out.result["frames"] = frames;
+                what = fmt::format("frames {} to {}, every one in turn, from {}", frames.front(), frames.back(), footageTime(times.front()));
+            }
+            if (part) {
+                what += ", one part of the picture cut out";
+            }
+            out.result["summary"] = fmt::format("{}: {}. {} in {}", p.told, footageText(*info), what, rel);
+            out.outputs.push_back(outputOf(target));
+        };
+        if (close) {
+            job.progress(0.2, "taking the pictures");
+            std::vector<footage::Picture> pictures;
+            std::vector<std::string> labels;
+            const std::uint32_t side = part ? kWholeSide : kCloseWide * 2;
+            const auto took = footage::readAt(p.video, times, side, [&](std::size_t k, const footage::Picture& shot) {
+                pictures.push_back(part ? cut(shot, *part) : shot);
+                labels.push_back(frames.empty() ? footageTime(times[k])
+                                                : fmt::format("frame {}   {:.3f} s", frames[k], static_cast<double>(frames[k]) / info->fps));
+                return !job.cancelled();
+            });
+            if (job.cancelled()) {
+                out.error = no(ToolErrorCode::Cancelled, "the look was stopped");
+            } else if (!took || pictures.empty()) {
+                out.error = no(ToolErrorCode::Unsupported, took ? std::string("there is no picture there") : took.error().message);
+            } else if (auto made = closeSheet(target, pictures, labels); !made) {
+                out.error = no(ToolErrorCode::Unsupported, made.error().message);
+            } else {
+                report();
+            }
+            return out;
         }
         const auto columns = static_cast<std::uint32_t>(std::min(count, info->width > info->height ? 5 : 8));
         std::vector<std::vector<double>> rows;
@@ -226,15 +359,11 @@ ToolResult startLook(const json& args, ai::ToolContext& ctx) {
                               times.begin() + static_cast<std::ptrdiff_t>(std::min(times.size(), k + columns)));
         }
         job.progress(0.2, "taking the pictures");
-        const fs::path target = p.folder / "looks" / fmt::format("{}-{:.0f}-{:.0f}.png", asName(p.video.stem().string()), from * 10.0, end * 10.0);
         if (auto made = sheet(target, p.video, rows, std::vector<std::string>(rows.size()), columns, [&] { return job.cancelled(); }); !made) {
             out.error = job.cancelled() ? no(ToolErrorCode::Cancelled, "the look was stopped") : no(ToolErrorCode::Unsupported, made.error().message);
             return out;
         }
-        const std::string rel = relativeTo(target, p.project);
-        out.result = json{{"video", infoJson(*info)}, {"picture", target.string()}, {"relativePath", rel}, {"times", times}, {"reader", readerJson()},
-                          {"summary", fmt::format("{}: {}. {} pictures from {} to {} in {}", p.told, footageText(*info), count, footageTime(from), footageTime(end), rel)}};
-        out.outputs.push_back(outputOf(target));
+        report();
         return out;
     });
 }
@@ -680,11 +809,19 @@ void registerFootageTools(ai::ToolRegistry& registry) {
     };
     add("footage.look", "Look at filmed footage",
         "Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its "
-        "length, size and rate. A job: job.wait gives {video, picture, relativePath, times, reader}; `reader` says whether filmed takes can be read here and how long that takes.",
+        "length, size and rate. To check how something moves, give `consecutive`: every frame in turn from `from`, so that a flash, a flicker or a pop shows between one "
+        "picture and the next; give `part` to cut one part out of the full-size picture. Either makes fewer and larger pictures (at most 12). A job: job.wait gives {video, "
+        "picture, relativePath, times, reader}, and `frames` with consecutive; `reader` says whether filmed takes can be read here and how long that takes.",
         schema::object({{"file", file},
                         {"from", schema::number("Start, in seconds (default: the beginning)", 0.0)},
                         {"to", schema::number("End, in seconds (default: the end)", 0.0)},
-                        {"count", schema::integer("How many pictures (default 24)", 1, 60)}},
+                        {"count", schema::integer("How many pictures (default 24, at most 60; with consecutive or part: 9, at most 12)", 1, 60)},
+                        {"consecutive", schema::boolean("Every frame in turn, starting at `from` (`to` is not used)")},
+                        {"part", schema::object({{"x0", schema::number("Left edge, 0 to 1", 0.0, 1.0)},
+                                                 {"y0", schema::number("Top edge, 0 to 1", 0.0, 1.0)},
+                                                 {"x1", schema::number("Right edge, 0 to 1", 0.0, 1.0)},
+                                                 {"y1", schema::number("Bottom edge, 0 to 1", 0.0, 1.0)}},
+                                                {"x0", "y0", "x1", "y1"})}},
                        {"file"}),
         startLook);
     add("footage.split", "Find the actions in filmed footage",

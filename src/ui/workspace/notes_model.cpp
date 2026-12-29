@@ -58,6 +58,7 @@ NotePoint snapPoint(const Note& n) {
 void NotesModel::reset(std::vector<Note> notes) {
     notes_ = std::move(notes);
     minted_ = 0;
+    ++revision_;
 }
 
 const Note* NotesModel::find(std::string_view id) const {
@@ -70,6 +71,7 @@ const Note* NotesModel::find(std::string_view id) const {
 }
 
 Note* NotesModel::mutableFind(std::string_view id) {
+    ++revision_; // only a change asks for a note to write to
     for (Note& n : notes_) {
         if (n.id == id) {
             return &n;
@@ -188,6 +190,7 @@ std::optional<nlohmann::json> NotesModel::add(const NoteDraft& d, std::string_vi
     nlohmann::json record = app::noteRecord(n);
     n.raw = record;
     notes_.push_back(std::move(n));
+    ++revision_;
     return record;
 }
 

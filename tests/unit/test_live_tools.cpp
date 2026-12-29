@@ -786,9 +786,9 @@ std::vector<float> playTaps(Rig& rig) {
     up(rig, 60);
     up(rig, 62);
     frame();
-    frame();           // 8: the gates have closed; the latch and the pedal stay
+    frame();           // 8: the keys are up and the pedal holds their gates; the latch and the pedal stay
     send(rig, 0xB0, 64, 0);
-    down(rig, 62);     // 9: the latch off again
+    down(rig, 62);     // 9: the pedal up; the latch off again
     up(rig, 62);
     frame();
     down(rig, 60);     // 10: tapped on the frame before another tap
@@ -819,10 +819,12 @@ TEST_CASE("a tap inside one frame still shows on a held mapping", "[live-tools][
     CHECK(at(7, pads) == Approx(1.0f));
     CHECK(at(7, latch) == Approx(1.0f));
     CHECK(at(7, pedal) == Approx(1.0f));
-    CHECK(at(8, knob) == 0.0f);
-    CHECK(at(8, pads) == 0.0f);
+    CHECK(at(8, knob) == Approx(1.0f)); // ADR-3359: the sustain pedal (CC 64, down here) holds momentary key mappings
+    CHECK(at(8, pads) == Approx(1.0f));
     CHECK(at(8, latch) == Approx(1.0f));
-    CHECK(at(8, pedal) == Approx(1.0f)); // the pedal holds only what is mapped to it
+    CHECK(at(8, pedal) == Approx(1.0f));
+    CHECK(at(9, knob) == 0.0f); // the pedal came up: what it held is let go
+    CHECK(at(9, pads) == 0.0f);
     CHECK(at(9, latch) == 0.0f);
     CHECK(at(10, knob) == Approx(1.0f));
     CHECK(at(11, knob) == Approx(1.0f));
@@ -1211,20 +1213,39 @@ TEST_CASE("the person's own edit during agent work stays", "[live-tools][adr3342
     CHECK(rig.base("macros/drive") == Approx(0.5f));
 }
 
-TEST_CASE("Studio's task holding the writer keeps playing apart, and the status line says so",
+TEST_CASE("Studio's task holding the writer keeps playing apart, and the status line says so once something is played",
           "[live-tools][adr3342]") {
     Apart rig;
     rig.engine.setAgentWriter(true);
     rig.engine.setAgentQuietSeconds(0.0);
+    const auto line = [&rig] {
+        ui::studio::PlayingFacts f;
+        f.apart = rig.engine.playingApart();
+        f.played = rig.engine.performance().played();
+        f.heldBack = rig.engine.heldBack();
+        return ui::studio::playingLine(f);
+    };
+    const std::string says = "Keys and knobs don't change the project while the assistant works";
+    rig.frames();
+    REQUIRE(rig.engine.playingApart());
+    CHECK(line().empty()); // nothing has been played
+    rig.cc(99, 64);        // a control nothing is mapped to
+    CHECK(line().empty());
     rig.cc(1, 127);
     CHECK(rig.base("macros/drive") == Approx(0.25f));
-    ui::studio::PlayingFacts facts;
-    facts.apart = rig.engine.playingApart();
-    CHECK(ui::studio::playingLine(facts) == "Your playing is not being saved while the assistant works");
+    CHECK(line() == says);
     rig.engine.setAgentWriter(false);
     rig.frames();
     CHECK(rig.base("macros/drive") == Approx(1.0f));
-    facts = {};
+    CHECK(line().empty());
+    rig.engine.setAgentWriter(true); // the next work starts with nothing played
+    rig.frames();
+    CHECK(line().empty());
+    rig.osc("transport/play"); // held back
+    CHECK(line() == says + " (1 scene or transport press ignored)");
+    rig.engine.setAgentWriter(false);
+    rig.frames();
+    ui::studio::PlayingFacts facts;
     facts.kept = 2;
     facts.theirs = {"Drive"};
     CHECK(ui::studio::playingLine(facts) == "Kept 2 knob positions; the assistant's value stayed for Drive");
