@@ -365,6 +365,7 @@ def take(helpers, a):
         char = chars[c["character"]]
         acting.place(char, c["at"], c["heading"], c["scale"])
         char.things = a.get("things") or {}
+        char.way = c.get("way", 2)
         char.meets, char.others = meets, {n: o for n, o in chars.items() if o is not char}
     done = {}
 

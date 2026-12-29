@@ -447,10 +447,15 @@ class Character:
         self.cleared = {}
         n = int(round(seconds * self.fps)) + 1
         out = {r: [] for r in self.roles + ["root"] + [x + s for s in "LR" for x in ("pole_elbow.", "pole_knee.", "ik_foot.", "ik_hand.")]}
+        on_leg = {(s, a): self.ctl.pose.bones["ik_hand." + s].constraints["anchors"].targets[i]
+                  for s, _ in SIDES for i, a in enumerate(self.anchors) if a[:-2] in ("thigh", "shin")}
+        self.on_leg = {k: np.zeros(n) for k in on_leg}  # how much of each hand goes with a leg
         for i in range(n):
             sc.frame_set(1 + i)
             for r in out:
                 out[r].append(np.array(self.ctl.matrix_world @ self.ctl.pose.bones[r].matrix))
+            for k, t in on_leg.items():
+                self.on_leg[k][i] = t.weight
         self.S = {r: np.array(v) for r, v in out.items()}
         self._legs()
         self._toes()
@@ -463,6 +468,7 @@ class Character:
             self._carry()
         return n
 
+    way = 2  # 1: as performances were made before ADR-3387, for one that was approved then and is built again
     cleared = {}  # {side: how far its hand was moved on each frame}
     rough = False  # a pass that only looks where everybody is: `clear` waits for the last
     clear = ()  # [(first second, last)]: a clip's hands and forearms are kept out of the body there
@@ -511,6 +517,7 @@ class Character:
             k = np.exp(-0.5 * (np.arange(-4, 5) / 2.0) ** 2)
             need = np.convolve(np.pad(wide, 4, mode="edge"), k / k.sum(), "valid")
         self.drop = need
+        was = {a: S[a].copy() for a in {a for _, a in self.on_leg}}
         legs = tuple(r + "." + s for s, _ in SIDES for r in ("shin", "foot", "toe", "ik_foot"))
         for r in S:
             if r != "root" and r not in legs:
@@ -540,6 +547,26 @@ class Character:
                 F[f, :3, 3] = an2
             if "toe." + s in S:
                 S["toe." + s][:, :3, 3] += F[:, :3, 3] - before
+        if self.way > 1:
+            self._ride(was)
+
+    def _ride(self, was):
+        """A leg that was solved again has gone from under the hand that lies on it, or into it: the hand goes along. `was`: the legs before."""
+        S, n = self.S, len(self.S["hips"])
+        for s, _ in SIDES:
+            hand = [r for r in ["ik_hand." + s, "hand." + s] + [x for x, _, _, side in self.finger_bones if side == s]]
+            for a, m in was.items():
+                w = np.clip(self.on_leg[(s, a)], 0, 1)
+                m = m.copy()
+                m[:, 2, 3] -= self.drop  # so far the hand has come already
+                for f in np.flatnonzero(w > 1e-4):
+                    M = S[a][f] @ np.linalg.inv(m[f])
+                    p = S["ik_hand." + s][f, :3, 3].copy()
+                    to = p + w[f] * ((M @ np.append(p, 1.0))[:3] - p)
+                    R = np.array(Quaternion().slerp(Matrix(M[:3, :3]).to_quaternion(), float(w[f])).to_matrix())
+                    for r in hand:
+                        S[r][f, :3, 3] = to + R @ (S[r][f, :3, 3] - p)
+                        S[r][f, :3, :3] = R @ S[r][f, :3, :3]
 
     def _lay(self, s, most=0.045):
         """A foot that stands on its heel with the ball a little off the floor is laid down: a camera reads the tilt of a foot badly, and one that seems
@@ -989,7 +1016,7 @@ class Character:
         """The way of a hand that leaves one thing for another: off a seat onto its own knee. The rig goes from key to key by two things at once, where
         the hand is and what it goes with, and the two together make a hook of it on a body that sits or leans: along, a corner, and back. Here it goes
         from the one, wherever that has got to, to the other, wherever that is: in one bow away from the body, slow off, soonest fast, softly down. A
-        way that was no hook is left as it is."""
+        way that was no hook, and had no dart in it, is left as it is."""
         at, moves, _ = self._moves(s, len(wr))
         keys = [v for _, v in sorted((f, v) for f, v in self.told.get(s, {}).items() if f <= len(wr) - 1)]
         out, flown = wr.copy(), {}
@@ -1000,33 +1027,56 @@ class Character:
             m = np.array((mw @ self.rest[key[0]]).inverted() @ mw @ self.rest[b] @ Matrix.Translation(key[1]))
             return (self.S[key[0]] @ m)[:, :3, 3]
 
-        def speed(i, track):  # a hand that does not stop at a key keeps its speed there, over that of what it is on
+        over = {i for i in moves if keys[i][0] != keys[i + 1][0] and all(k[0] in self.S for k in keys[i:i + 2])}
+
+        def speed(i, track, other):
+            """A hand that does not stop at a key keeps its speed there, over that of what it is on: as the move on the key's `other` side has it, and as
+            far as that one is made anew too, what the keys alone say."""
             v = wr - track
             f = at[i]
             back, on_ = v[f] - v[max(f - 1, 0)], v[min(f + 1, len(v) - 1)] - v[f]
-            return on_ if i not in moves else back if i - 1 not in moves else (back + on_) / 2
-        for i in moves:
-            if keys[i][0] == keys[i + 1][0] or not all(k[0] in self.S for k in keys[i:i + 2]):
-                continue
+            if self.way < 2:
+                return on_ if i not in moves else back if i - 1 not in moves else (back + on_) / 2
+            has = back if other < i else on_
+            if other not in over:
+                return has
+            h0, h1 = f - at[i - 1], at[i + 1] - f
+            a, b = (v[f] - v[at[i - 1]]) / h0, (v[at[i + 1]] - v[f]) / h1
+            la, lb = np.linalg.norm(a), np.linalg.norm(b)
+            says = (a * h1 + b * h0) / (h0 + h1)
+            most = 1.5 * min(la, lb) * min(max(2 * float(a @ b) / max(la * lb, 1e-12), 0.0), 1.0)  # none where it turns back
+            says = says * min(1.0, most / max(np.linalg.norm(says), 1e-12))
+            return has + anew[other] * (says - has)
+        anew = dict.fromkeys(over, 1.0)  # how much of each such move is made anew
+        for i in (sorted(over) if self.way > 1 else []) + sorted(over):  # twice: what one move does at a key depends on whether the next one is
             f0, f1 = at[i], at[i + 1]
             f = np.arange(f0, f1 + 1)
             u = ((f - f0) / (f1 - f0))[:, None]
             A, B = on(keys[i]), on(keys[i + 1])
-            v0, v1 = speed(i, A), speed(i + 1, B)
+            v0, v1 = speed(i, A, i - 1), speed(i + 1, B, i + 1)
             A, B = A[f] + wr[f0] - A[f0], B[f] + wr[f1] - B[f1]
-            w = 1 - (1 - u) ** 1.2
-            e = w ** 3 * (10 - 15 * w + 6 * w * w)
             way = B - A
             far = np.linalg.norm(way, axis=1, keepdims=True)
+            # soft at both ends costs a high top speed: a hand with little time for its way takes the evener one
+            quick = min(max((float(far[-1, 0]) * self.fps / (f1 - f0) - 0.6) / 0.4, 0.0), 1.0) if self.way > 1 else 0.0
+            w = 1 - (1 - u) ** (1.2 - 0.2 * quick)
+            e = (1 - quick) * w ** 3 * (10 - 15 * w + 6 * w * w) + quick * w * w * (3 - 2 * w)
+            keep0 = (1 - quick) * (u - 6 * u ** 3 + 8 * u ** 4 - 3 * u ** 5) + quick * u * (1 - u) ** 2  # of the speed at the first key, and at the last
+            keep1 = (1 - quick) * (-4 * u ** 3 + 7 * u ** 4 - 3 * u ** 5) + quick * u * u * (u - 1)
             k = 1.0 if s == "L" else -1.0
             bow = np.einsum("fij,j->fi", chest[f], np.array((0.45 * k, -0.25, 0.0))) + np.array((0.0, 0.0, 1.0))
             ahead = way / np.maximum(far, 1e-6)
             bow -= ahead * np.einsum("ij,ij->i", bow, ahead)[:, None]
             high = 0.16 * np.minimum(far, 0.8 * self.arm_len)
             n = f1 - f0
-            new = A + way * e + bow * high * 4 * e * (1 - e) + n * (v0 * (u - 6 * u ** 3 + 8 * u ** 4 - 3 * u ** 5) + v1 * (-4 * u ** 3 + 7 * u ** 4 - 3 * u ** 5))
+            new = A + way * e + bow * high * 4 * e * (1 - e) + n * (v0 * keep0 + v1 * keep1)
             long = lambda p: float(np.linalg.norm(np.diff(p, axis=0), axis=1).sum())
-            much = min(max((long(wr[f]) / max(long(new), 1e-6) - 1.2) / 0.2, 0.0), 1.0)
+            fast = lambda p: float(np.linalg.norm(np.diff(p, axis=0), axis=1).max())
+            dart = (fast(wr[f]) / max(fast(new), 1e-6) - 1.15) / 0.2 if self.way > 1 else 0.0
+            much = min(max((long(wr[f]) / max(long(new), 1e-6) - 1.2) / 0.2, dart, 0.0), 1.0)
+            anew[i] = much
+            out[f] = wr[f]
+            flown.pop(i, None)
             if much > 0:
                 out[f] += much * (new - wr[f])
                 flown[i] = f0, f1, much

@@ -659,3 +659,30 @@ TEST_CASE("a run that failed says what went wrong, not where in a script", "[ai]
     CHECK(r.error->recovery.find("script") == std::string::npos);
     d.tidy();
 }
+
+TEST_CASE("a published performance is built again the way it was made, and a new one the way the tool makes them now", "[ai][character][adr3387]") {
+    Desk d("ways");
+    OK(d.inspect());
+    std::vector<int> ways;
+    const auto run = d.run;
+    d.run = [&](const std::string& job, const json& args, int seconds) {
+        if (job == "take") {
+            ways.push_back(args.at("cast").at(0).value("way", 0));
+        }
+        return run(job, args, seconds);
+    };
+    OK(d.build());
+    const fs::path record = d.project / "art/performances/body/wait/take-001/performance.json";
+    CHECK(readJson(record).value("way", 0) == 2);
+    json old = readJson(record); // as Studio left it before it knew of ways
+    old.erase("way");
+    put(record, old.dump());
+    OK(d.build()); // nobody has approved it yet
+    OK(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}, {"take", 1}}));
+    const auto again = d.build();
+    OK(again);
+    CHECK(again.result.contains("madeAsBefore"));
+    CHECK(readJson(d.project / "art/performances/body/wait/take-003/performance.json").value("way", 0) == 1);
+    OK(d.call("performance.build", {{"character", "body"}, {"name", "wait_anew"}, {"performance", Desk::performance()}}));
+    CHECK(ways == std::vector<int>{2, 2, 1, 2});
+}

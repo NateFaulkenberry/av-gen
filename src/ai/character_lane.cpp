@@ -898,6 +898,49 @@ Measured measureTake(const Project& project, const Take& take, const std::string
     return out;
 }
 
+struct Published {
+    std::string asset;
+    std::map<std::string, int> takes; // by performance
+};
+
+Published published(const Project& project, const std::string& who) {
+    Published p;
+    const fs::path below = fs::path("performances") / who;
+    if (!there(project, below / "published.json")) {
+        return p;
+    }
+    const json j = record(folderAt(project, below), "published.json", kRecordCap, "what is published");
+    try {
+        p.asset = j.at("asset").get<std::string>();
+        if (!plainAssetName(p.asset) || j.at("takes").size() > kMostPublished) {
+            throw std::runtime_error("a name is not a plain name");
+        }
+        for (const auto& [n, t] : j.at("takes").items()) {
+            if (!plainAssetName(n)) {
+                throw std::runtime_error("a name is not a plain name");
+            }
+            p.takes[n] = static_cast<int>(numberIn(t, 1, kMostTakes));
+        }
+    } catch (const std::exception& e) {
+        refuse(ToolErrorCode::FailedPrecondition, fmt::format("what is published for '{}' cannot be read: {}", who, e.what()));
+    }
+    return p;
+}
+
+// Which way a performance is made (ADR-3387). The tool gets better, and a published take was looked at and approved as it was: built again, it is made the
+// way it was then. A take says in its record which way it was made; one that does not is of the first.
+constexpr int kWay = 2;
+int wayOf(const Project& project, const std::string& who, const std::string& name) {
+    const Published p = published(project, who);
+    const auto it = p.takes.find(name);
+    if (it == p.takes.end()) {
+        return kWay;
+    }
+    const std::string folder = fmt::format("take-{:03d}", it->second);
+    const json was = record(folderAt(project, fs::path("performances") / who / name / folder), "performance.json", kRecordCap, "what the take is");
+    return was.contains("way") ? static_cast<int>(numberIn(was.at("way"), 1, kWay)) : 1;
+}
+
 // One character, or several on one clock and one stage. Each of them gets its own take, all with the same number.
 api::CallResult build(const json& args, const Project& project, const CharacterRun& run) {
     onlyKeys(args, {"character", "name", "performance", "cast", "place", "meets", "things"});
@@ -979,6 +1022,7 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
     }
     std::vector<std::unique_ptr<RunFolder>> folders;
     std::vector<json> credits;
+    std::vector<int> ways;
     json jobs = json::array();
     for (std::size_t i = 0; i < cast.size(); ++i) {
         const Character& who = cast[i].first;
@@ -988,9 +1032,10 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
             motions[c] = c.starts_with("own:") ? json{{"own", true}, {"clip", c.substr(4)}} : motionJob(project, c, credit);
         }
         credits.push_back(std::move(credit));
+        ways.push_back(wayOf(project, who.name, name));
         folders.push_back(std::make_unique<RunFolder>(project, fs::path("performances") / who.name / name));
         json one{{"character", who.name}, {"model", who.model.string()}, {"roles", who.roles}, {"skin", who.skin}, {"performance", checked[i].value},
-                 {"motions", motions}, {"name", name}, {"folder", folders.back()->path().string()}};
+                 {"motions", motions}, {"name", name}, {"folder", folders.back()->path().string()}, {"way", ways[i]}};
         one.update(stage.place.at(who.name));
         jobs.push_back(std::move(one));
     }
@@ -1008,7 +1053,7 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
             refuse(ToolErrorCode::Internal, "the run made another clip than it was asked for");
         }
         (void)measure(folder.file("take.glb"), *made, checked[i].value); // the engine can read it, before anything is kept
-        json keep{{"version", 1}, {"character", who.name}, {"name", name}, {"modelSha256", who.sha}, {"performance", checked[i].value}, {"credit", credits[i]}};
+        json keep{{"version", 1}, {"character", who.name}, {"name", name}, {"modelSha256", who.sha}, {"performance", checked[i].value}, {"credit", credits[i]}, {"way", ways[i]}};
         if (together) {
             keep["stage"] = json{{"place", stage.place}, {"meets", stage.meets}, {"things", stage.things}};
         }
@@ -1025,6 +1070,10 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
         open += m.report.findings.size();
         json one{{"character", who.name}, {"name", name}, {"take", number}, {"folder", "art/" + (fs::path("performances") / who.name / name / take).generic_string()},
                  {"check", reportJson(m.report)}};
+        if (ways[takes.size()] < kWay) {
+            one["madeAsBefore"] = "the published take was made before the tool changed how hands move: this one is built as that was, so it keeps its look. Under another name it "
+                                  "is built the new way";
+        }
         if (const json about = got.value("cast", json::object()).value(who.name, json::object()); about.is_object()) {
             for (const char* k : {"seconds", "lowered", "travels"}) {
                 if (about.contains(k) && about.at(k).is_number()) {
@@ -1162,35 +1211,6 @@ api::CallResult check(const json& args, const Project& project) {
     json out = reportJson(report);
     out["take"] = take.number;
     return answer(std::move(out), report.findings.empty() ? "nothing measured is broken" : fmt::format("{} to mend", report.findings.size()));
-}
-
-struct Published {
-    std::string asset;
-    std::map<std::string, int> takes; // by performance
-};
-
-Published published(const Project& project, const std::string& who) {
-    Published p;
-    const fs::path below = fs::path("performances") / who;
-    if (!there(project, below / "published.json")) {
-        return p;
-    }
-    const json j = record(folderAt(project, below), "published.json", kRecordCap, "what is published");
-    try {
-        p.asset = j.at("asset").get<std::string>();
-        if (!plainAssetName(p.asset) || j.at("takes").size() > kMostPublished) {
-            throw std::runtime_error("a name is not a plain name");
-        }
-        for (const auto& [n, t] : j.at("takes").items()) {
-            if (!plainAssetName(n)) {
-                throw std::runtime_error("a name is not a plain name");
-            }
-            p.takes[n] = static_cast<int>(numberIn(t, 1, kMostTakes));
-        }
-    } catch (const std::exception& e) {
-        refuse(ToolErrorCode::FailedPrecondition, fmt::format("what is published for '{}' cannot be read: {}", who, e.what()));
-    }
-    return p;
 }
 
 api::CallResult publish(const json& args, const Project& project, const CharacterRun& run) {

@@ -16,6 +16,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <string>
+#include <vector>
 
 #include <unistd.h>
 
@@ -571,4 +574,116 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
     if (std::getenv("AVGEN_TEST_KEEP") == nullptr) {
         fs::remove_all(root);
     }
+}
+
+namespace {
+
+// The lane with the real Blender on the plain body, in a project of its own.
+struct Stage {
+    fs::path root;
+    fs::path project;
+    ai::ArtLane lane;
+    int built = 0;
+    Stage(const char* blender, const char* mcp) : root(fs::weakly_canonical(fs::temp_directory_path()) / fmt::format("avgen_character_hands_{}", ::getpid())), project(root / "proj") {
+        fs::create_directories(project / "references");
+        ai::ArtLaneConfig c;
+        c.home = fs::weakly_canonical(std::getenv("HOME"));
+        c.blender = ai::locateBlender(blender, "");
+        c.blenderMcp = ai::locateBlenderMcp(mcp, "", c.home);
+        c.tempParent = root;
+        lane.configure(c);
+        lane.setProject(project);
+        INFO(lane.status().reason);
+        REQUIRE(lane.status().available);
+        call("blender.run", {{"code", kBody}});
+        fs::rename(project / "art/out/plain.glb", project / "references/plain.glb");
+        call("character.inspect", {{"model", "references/plain.glb"}, {"name", "plain"}, {"skin", {"Skin"}}});
+    }
+    ~Stage() {
+        lane.stop();
+        if (std::getenv("AVGEN_TEST_KEEP") == nullptr) {
+            fs::remove_all(root);
+        }
+    }
+    json call(const std::string& tool, const json& args) {
+        const api::CallResult r = lane.call(tool, args, [] { return false; });
+        INFO(tool << " " << args.dump().substr(0, 300) << "\n" << r.toWire().dump(1).substr(0, 5000));
+        REQUIRE(r.success);
+        return r.result;
+    }
+    struct Take {
+        json check;
+        std::map<std::string, std::vector<glm::vec3>> joints;
+        [[nodiscard]] const glm::vec3& at(const char* joint, double second) const { return joints.at(joint).at(static_cast<std::size_t>(std::lround(second * 30.0))); }
+        [[nodiscard]] float went(const char* joint, double a, double b) const { return glm::length(at(joint, b) - at(joint, a)); }
+        [[nodiscard]] float most(const char* joint, double a, double b) const { // from where it is at `a`
+            float out = 0.0f;
+            for (double t = a; t <= b + 1e-6; t += 1.0 / 30.0) {
+                out = std::max(out, went(joint, a, t));
+            }
+            return out;
+        }
+    };
+    Take build(const json& performance) {
+        const std::string name = fmt::format("act{}", ++built);
+        Take out;
+        out.check = call("performance.build", {{"character", "plain"}, {"name", name}, {"performance", performance}}).at("check");
+        const json made = json::parse(std::ifstream(project / "art/performances/plain" / name / "take-001/made.json"));
+        for (const auto& [joint, places] : made.at("joints").items()) {
+            for (const json& v : places) {
+                out.joints[joint].emplace_back(v[0].get<float>(), v[1].get<float>(), v[2].get<float>());
+            }
+        }
+        return out;
+    }
+};
+
+// It sits. The right hand goes from beside it up to over the lap and, a moment later, down on the thigh: three keys, and the last goes with another thing.
+json letDown() {
+    return json::parse(R"({"seconds": 2.2, "why": "It has sat down.", "poses": [
+        {"at": 0, "hips": [0, -0.44, -0.427], "spine": [26, 0, 0], "hands": {"L": {"on": "thigh"}, "R": {"anchor": "root", "at": "root", "place": [0.72, -0.55, 1.0]}}},
+        {"at": 0.4, "takes": 0.1, "hands": {"R": {"anchor": "root", "at": "root", "place": [0.72, -0.55, 1.0]}}},
+        {"at": 1.0, "takes": 0.6, "hands": {"R": {"anchor": "root", "at": "root", "place": [0.574, -0.3, 1.45]}}},
+        {"at": 1.23, "takes": 0.23, "hands": {"R": {"anchor": "thigh", "at": "knee", "place": [-0.1, 0.3, 0.13]}}}]})");
+}
+// It sits with a hand on its thigh and puts that foot further out, hardly lifting it: the rig lifts it more, since a foot does not slide.
+json footOut() {
+    return json::parse(R"({"seconds": 2, "why": "It makes itself comfortable.", "poses": [
+        {"at": 0, "hips": [0, -0.44, -0.427], "spine": [26, 0, 0], "hands": {"L": {"on": "side"}, "R": {"on": "thigh"}}},
+        {"at": 0.6, "feet": {"R": {}}}, {"at": 0.9, "takes": 0.3, "feet": {"R": {"forward": 0.1, "up": 0.012}}}, {"at": 1.2, "takes": 0.3, "feet": {"R": {"forward": 0.2}}}]})");
+}
+
+} // namespace
+
+TEST_CASE("Real headless Blender: a hand does not dart to another thing, and stays on a leg that is lifted", "[.blender][ai][art][character][adr3387]") {
+    const char* blender = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcp = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (blender == nullptr || mcp == nullptr) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    Stage stage(blender, mcp);
+    const Stage::Take down = stage.build(letDown());
+    float fastest = 0.0f;
+    float before = 0.0f; // on the way up
+    std::string steps;
+    for (int f = 14; f <= 42; ++f) {
+        const float v = 30.0f * glm::length(down.joints.at("RightHand")[static_cast<std::size_t>(f)] - down.joints.at("RightHand")[static_cast<std::size_t>(f - 1)]);
+        (f <= 31 ? before : fastest) = std::max(f <= 31 ? before : fastest, v);
+        steps += fmt::format("{:.2f} ", v);
+    }
+    const float way = down.went("RightHand", 1.0333, 1.3);
+    INFO("metres a second: " << steps << "; " << way << " m in 0.23 s, before it at most " << before);
+    CHECK(fastest < 1.7f * way / 0.2333f); // an even start and a soft end are 1.5 times the mean
+
+    const Stage::Take step = stage.build(footOut());
+    float most = 0.0f; // the wrist from the knee and from the hip: a hand that lies on a thigh keeps both
+    for (const char* end : {"RightLeg", "RightUpLeg"}) {
+        const auto far = [&](std::size_t f) { return glm::length(step.joints.at("RightHand")[f] - step.joints.at(end)[f]); };
+        for (std::size_t f = 15; f < 60; ++f) {
+            most = std::max(most, std::abs(far(f) - far(10)));
+        }
+    }
+    INFO("the knee went " << step.most("RightLeg", 0.5, 1.9) << " m, the hand on the thigh " << most << " m");
+    CHECK(step.most("RightLeg", 0.5, 1.9) > 0.03f);
+    CHECK(most < 0.003f);
 }
