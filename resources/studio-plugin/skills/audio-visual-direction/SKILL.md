@@ -129,8 +129,66 @@ A raw signal on a parameter nearly always looks nervous. In `modulation.create`'
   steadily, that jump shows on every beat: use an event with an `envelope`, or shape the phase so that it ends where it began.
 - Prefer `multiply` or a small `add` over `replace`, so the authored value is still in charge.
 - Camera and large geometry: slow and small, or on a cut. Shaking the frame on every kick tires people in seconds.
-  Brightness of the whole frame on every beat does too, and fast full-frame flashes can harm some viewers: keep them
-  rare, and never repeat them several times a second.
+
+### How often light may repeat
+
+Music hits two to eight times a second. Large light cannot follow it: past about twice a second a viewer stops seeing hits
+and sees lights flickering, however soft each rise is.
+
+- **Large light** (a tenth of the picture or more): a second at least from one rise to the next; once a bar or a phrase is
+  better. **Small light** (one lamp, one flower): up to twice a second. Three flashes a second over a quarter of the
+  picture can harm some viewers: never.
+- **For what is faster, use something else**: movement (a thing sways, turns, swells), texture (grain or shimmer in a
+  surface), or many small things that answer in turn, one a hit. For how busy a passage is, use a level smoothed over
+  seconds.
+- **Count per object, not per route.** Bass on a thing's glow, loudness on its lamp and onsets on its edges are three calm
+  routes and one flickering object. Give an object one response in light.
+- Choose the hits: a `threshold` that only the strong ones pass, a bar or phrase event in place of the beat, or a wait
+  (below).
+
+### Making light travel
+
+A wave is one light that moves, so only one may be on its way at a time. Places on one signal with growing delays are
+not a wave when the hits come faster than the wave travels: with hits 0.25 s apart and places 0.25 s apart, every place
+lights on every hit, all of them together.
+
+1. **The gap** between hits: `audio.get_timeline` on the part, or 60 / tempo.
+2. **The travel**: the step between neighbours times the number of steps. The eye follows a step of 0.15 to 0.5 s.
+3. **The wait**: at least the travel plus one place's fade, and then a rest. Hits that come during it are ignored.
+4. **The trigger**: a strong hit, or the event of each bar (`signal.list {query: "bar"}`). If the bar is longer than the wait, it needs no wait at all.
+
+An example. Hits every 0.25 s; six places, 0.3 s apart: the travel is 1.5 s. A place fades in about a second, so the wait is
+at least 2.5 s; 4 s leaves a rest. One route for each place, the same but for `delayMs`: 0, 300, 600, 900, 1200, 1500. The
+third is `modulation.create {source: "response.low", chain: {delayMs: 600, threshold: "binary", thresholdLevel: 0.5, envelope: "peakhold", envelopeHoldMs: 200, envelopeFallPerSecond: 2, envelopeRefractoryMs: 4000, springHz: 2}}`.
+
+- `envelopeRefractoryMs` is the wait. Give every place the same wait and threshold, or they pick different hits.
+- Leave `attackMs` at 0 with it: a slow attack starts the envelope at the first faint moment of the hit, and it stays that
+  faint. `springHz` makes the rise soft instead.
+- For a level that stays high (not an event), set `envelopeRearm` too, to 0.1 after a binary threshold: the envelope then
+  waits until the signal has fallen below the threshold and rises again.
+- `modulation.list` shows both back in the route's `chain`. A delay is at most 4000 ms.
+- Leave dark between the places that are lit. A wave shows by what it has not reached yet.
+
+### Through the whole piece
+
+A response belongs to a place, and a camera that travels leaves it behind. For each section, name what answers and check
+that it is in view then (`render.probe` with a `time` and the `node`). Give each place the camera visits its own
+answer, or use something that comes along: the air, the water, what grows near the path. One rich half minute and a minute
+in which nothing answers is a plan that stopped.
+
+### What the scene's own touches can do
+
+The scene can also answer what happens in it: a step, a hand on a thing, a landing, a body going through plants. Use it
+when the direction says the world is alive, enchanted or watchful, or when something should notice a character.
+
+- Let the direction choose the answer. Quiet: a faint glow underfoot, a few slow spores. Bold: a warm trail that stays,
+  petals. A dry or realistic scene may want only dust and prints.
+- `contact.set_rule` says what answers; the scene-authoring sheet has its settings. For something larger than the spot that
+  was touched, give the rule a signal and connect that with `modulation.create`, as you would a beat.
+- Nothing flashes on every touch. A walker takes two steps a second, so light on each step flickers. Let light rise and
+  fall over a second or more, answer a rare touch rather than each step, and let movement and small things carry the rest.
+- It counts as a response in the plan. Do not answer the same moment with the music and with a touch.
+- `contact.responses` lists what answered and when, and why something did not.
 
 ## 6. Write the plan first
 
@@ -189,7 +247,19 @@ there is one.
   from one frame to the next, on a scale of 255 (`median`, `p99`, `max`, how many are over 4, and the five largest with
   their times in the song). Render the same clip of the scene as it was and compare the two. A cut or a planned flash
   is a large step too: check each listed time against your own plan, and look at the frames of any you did not plan.
-  A low number says the light is calm, not that the picture is good: an empty frame scores 0.
+  Aim for a `p99` under 1; above 2 the light is restless, unless the steps are your own cuts. A low number says that no
+  single step is large, not that the picture is good: an empty frame scores 0, and light that swells and fades four times
+  a second scores low too.
+- **Measure how often the light repeats.** `lightRepeats` in the same result: the share of the picture that brightens and
+  dims twice a second or more. Aim for 10% or less. Above 20% it reads as flashing: the result's summary says FLASHING, it is
+  in the warnings, and `over` gives the times. Do not show such a clip as finished. Go back to "How often light may repeat".
+  The only good reasons to leave it are a camera that flies fast past bright things, and a storm the person asked for.
+- **For anything meant to travel**, call `footage.look {file, from, to, light, areas}` on the clip, over a stretch where the
+  camera is nearly still: `areas` are the places in the order in which they should light. The verdict must be "in turn".
+  "together" means that they flash as one: the wait is too short, or the steps are too small. Read the picture it makes
+  too, with the seconds from left to right: a wave is a slanted line, flashing is upright stripes.
+- **Check the whole piece**, not its best stretch: render it small from start to end, and look at the light over time in
+  one `footage.look {file, light}`. Long stretches without any change are sections that nobody answers.
 - `pictureChange` in the same result also lists the largest changes in one frame, as a share of the picture. Look at the
   frames of any that is not a cut you planned: over about 15% at once reads as a jump.
 - Stills hide jitter. If you can render a short clip, do it for the busiest moment and look at its frames one after
