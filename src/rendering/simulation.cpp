@@ -649,7 +649,7 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
         }
         const std::uint32_t offset = slot * kUniformStride;
         std::memcpy(im.uniformStaging.data() + offset, &u, sizeof(u));
-        work.push_back(Work{i, offset, steps});
+        work.push_back(Work{.index = i, .offset = offset, .steps = steps});
         ++slot;
         ++stats_.grids;
     }

@@ -1526,6 +1526,8 @@ private:
     wgpu::RenderPipeline entitySsrNoCull_;  // ADR-1820
     bool entitySsrFailed_ = false;
     std::uint32_t entitySsrFeatures_ = 0x3FFu;
+    std::array<std::shared_ptr<gpu::BackgroundPipeline>, 2> entitySsrBuilding_;
+    std::uint32_t entitySsrBuildingFeatures_ = 0;
     bool glossySsrLogged_ = false;
     bool waterLogged_ = false; // ADR-2020: the first frame's "water: K surface(s), C cinematic"
     bool glossySsrDrawn_ = false;

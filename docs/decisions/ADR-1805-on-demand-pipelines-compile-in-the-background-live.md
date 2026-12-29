@@ -45,3 +45,18 @@ two depth passes) were still created on the calling thread, in Studio's renderer
 a rehearsal or a render on a machine that had not built them stopped the window for seconds. They now follow the same
 rule. Glass draws opaque until they land; when the lit feature mask grows, the older pipelines draw the glass while the
 new ones are built. A render job's own renderer still waits for what it draws with.
+
+## Addendum: glossy reflections
+
+The entities' glossy reflection pipelines follow the same rule: no reflections until they land, and the older pipelines
+go on while ones for a grown feature mask are built.
+
+Known leftovers, still on the calling thread on first need, after start-up:
+
+- In a render job stepped by the window, when the lit features seen grow partway through a picture: the wait for the
+  compiled material programs' new variants, and then the entities' glass and reflection pipelines. On a heavy project
+  with a cold cache this is the longest window frame of a rehearsal (about 2 s).
+- The textured lit pipelines (a material program that samples a texture), the portal pipeline, the traced-mode
+  resources, a tone-map, debug, composition, output or shader layer pipeline for a new target format or blend mode, the
+  temporal effects' own, a new latent particle shape's, the unlit and refractive surfaces' in a render job if its
+  first frame did not have them, and a shader reload.

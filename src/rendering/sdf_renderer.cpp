@@ -1313,7 +1313,12 @@ void SdfRenderer::update(const scene::Scene& scene, const FrameTime& time, const
             im.nodeStaging.insert(im.nodeStaging.end(), im.packScratch.begin(), im.packScratch.end());
             std::memcpy(im.sdfStaging.data() + offset, &u, sizeof(u));
             std::memcpy(im.objectStaging.data() + offset, &obj, sizeof(obj));
-            im.raymarchItems.push_back(Impl::RaymarchItem{i, offset, variant, onCamera, densityView, coarseView});
+            im.raymarchItems.push_back(Impl::RaymarchItem{.objectIndex = i,
+                                                          .offset = offset,
+                                                          .compiled = variant,
+                                                          .onCamera = onCamera,
+                                                          .densityView = densityView,
+                                                          .coarseView = coarseView});
             drawnOnCamera = onCamera;
             if (onCamera) {
                 ++stats_.raymarchObjects;
@@ -1359,7 +1364,7 @@ void SdfRenderer::update(const scene::Scene& scene, const FrameTime& time, const
                 ++stats_.meshUploads;
             }
             std::memcpy(im.objectStaging.data() + offset, &obj, sizeof(obj));
-            im.meshItems.push_back(Impl::MeshItem{i, &state, offset});
+            im.meshItems.push_back(Impl::MeshItem{.objectIndex = i, .mesh = &state, .offset = offset});
             ++stats_.meshObjects;
             stats_.meshTriangles += state.indexCount / 3;
         }

@@ -231,7 +231,10 @@ void MeshWireRenderer::draw(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup
             ++stats_.culled;
             continue;
         }
-        items.push_back({e.mesh, model, g.indexCount / 3u, e.corruptTarget && e.corruptEcho == 0});
+        items.push_back({.mesh = e.mesh,
+                         .model = model,
+                         .triangles = g.indexCount / 3u,
+                         .corrupt = e.corruptTarget && e.corruptEcho == 0});
     }
     if (items.empty()) {
         return;

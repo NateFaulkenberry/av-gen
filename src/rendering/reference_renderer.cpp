@@ -238,8 +238,10 @@ Result<gpu::Image8> ReferenceRenderer::renderToImage(const scene::Scene& scene, 
 
         impl_->scratch.push_back(vertices);
         impl_->scratch.push_back(indices);
-        draws.push_back({slot * kStride, vertices, indices,
-                         static_cast<std::uint32_t>(mesh.indices.size())});
+        draws.push_back({.offset = slot * kStride,
+                         .vertices = vertices,
+                         .indices = indices,
+                         .indexCount = static_cast<std::uint32_t>(mesh.indices.size())});
         ++counts_.drawn;
     }
     if (!draws.empty()) {

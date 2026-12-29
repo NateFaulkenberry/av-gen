@@ -496,7 +496,7 @@ PostProcessor::PyramidResult PostProcessor::buildPyramid(wgpu::CommandEncoder& e
     // nothing of its own added -- blur, and nothing else. So the chain stops there and the
     // consumers magnify that level bilinearly, as they magnify level 0.
     const std::size_t first = std::min<std::size_t>(firstWeightedLevel(plan), down.size() - 1);
-    PyramidResult acc{down.back().view, down.back().width};
+    PyramidResult acc{.view = down.back().view, .width = down.back().width};
     for (int level = static_cast<int>(down.size()) - 2; level >= static_cast<int>(first); --level) {
         const auto& fine = down[static_cast<std::size_t>(level)];
         const auto& coarse = down[static_cast<std::size_t>(level) + 1];
@@ -510,7 +510,7 @@ PostProcessor::PyramidResult PostProcessor::buildPyramid(wgpu::CommandEncoder& e
         // already said which one this is.
         runPass(encoder, upsample_, target, acc.view, fine.view, nullptr, u);
         captureStage(std::string(tier) + "/up" + std::to_string(level), target);
-        acc = {target.view, target.width};
+        acc = {.view = target.view, .width = target.width};
     }
     return acc;
 }

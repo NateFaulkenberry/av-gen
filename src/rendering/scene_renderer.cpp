@@ -109,13 +109,15 @@ MaterialCheck checkMaterial(const scene::Material& m) {
     const auto bad3 = [](const glm::vec3& v, const char* name) -> std::optional<MaterialCheck> {
         for (int i = 0; i < 3; ++i) {
             if (!std::isfinite(v[i])) {
-                return MaterialCheck{false, name, v[i]};
+                return MaterialCheck{.ok = false, .field = name, .value = v[i]};
             }
         }
         return std::nullopt;
     };
     const auto bad1 = [](float v, const char* name) -> std::optional<MaterialCheck> {
-        return std::isfinite(v) ? std::nullopt : std::optional<MaterialCheck>{MaterialCheck{false, name, v}};
+        return std::isfinite(v)
+                   ? std::nullopt
+                   : std::optional<MaterialCheck>{MaterialCheck{.ok = false, .field = name, .value = v}};
     };
     if (auto c = bad3(m.baseColor, "baseColor")) return *c;
     if (auto c = bad1(m.opacity, "opacity")) return *c;
@@ -1383,6 +1385,9 @@ std::size_t SceneRenderer::onDemandPipelinesPending() const {
     for (const auto& slot : entityRefractBuilding_) {
         pending += slot && !slot->done ? 1 : 0;
     }
+    for (const auto& slot : entitySsrBuilding_) {
+        pending += slot && !slot->done ? 1 : 0;
+    }
     return pending;
 }
 
@@ -1395,8 +1400,13 @@ void SceneRenderer::retainOnDemandPipelines() {
             gpu::retainPipeline(context_.device(), slot->pipeline);
         }
     }
-    for (const wgpu::RenderPipeline* made :
-         {&entityRefractCull_, &entityRefractNoCull_, &entityRefractDepth_, &entityRefractDepthCull_}) {
+    for (const auto& slot : entitySsrBuilding_) {
+        if (slot && slot->done && !slot->failed) {
+            gpu::retainPipeline(context_.device(), slot->pipeline);
+        }
+    }
+    for (const wgpu::RenderPipeline* made : {&entityRefractCull_, &entityRefractNoCull_, &entityRefractDepth_,
+                                             &entityRefractDepthCull_, &entitySsrCull_, &entitySsrNoCull_}) {
         if (*made) {
             gpu::retainPipeline(context_.device(), *made);
         }
@@ -1631,20 +1641,58 @@ Result<wgpu::RenderPipeline> SceneRenderer::createLitPipeline(const wgpu::Shader
 
 bool SceneRenderer::ensureEntitySsrPipelines(std::uint32_t litFeatures) {
     // ADR-1820: specialised to the scene's lit features (ADR-1815) as the opaque entities they draw over are.
-    if (entitySsrCull_ && entitySsrNoCull_ && entitySsrFeatures_ == litFeatures) {
+    // Pipelines for a smaller feature mask still draw the reflections while the ones for a grown mask are
+    // built.
+    const bool have = entitySsrCull_ && entitySsrNoCull_;
+    if (have && entitySsrFeatures_ == litFeatures) {
         return true;
     }
     if (entitySsrFailed_ || !pbrModule_ || !glossySsr_) {
         return false;
     }
+    const auto failed = [this](const std::string& why) {
+        entitySsrFailed_ = true;
+        log::warn("the glossy SSR pipelines failed ({}); no screen-space reflections (ADR-1820)", why);
+        return false;
+    };
+    if (entitySsrBuilding_[0]) {
+        for (const auto& slot : entitySsrBuilding_) {
+            if (!slot->done) {
+                return have;
+            }
+        }
+        for (const auto& slot : entitySsrBuilding_) {
+            if (slot->failed) {
+                const std::string why = slot->error;
+                entitySsrBuilding_ = {};
+                return failed(why);
+            }
+        }
+        entitySsrCull_ = entitySsrBuilding_[0]->pipeline;
+        entitySsrNoCull_ = entitySsrBuilding_[1]->pipeline;
+        entitySsrFeatures_ = entitySsrBuildingFeatures_;
+        entitySsrBuilding_ = {};
+        return true;
+    }
+    if (deferOnDemand_) { // ADR-1805: no reflections until they land
+        for (std::size_t i = 0; i < entitySsrBuilding_.size(); ++i) {
+            entitySsrBuilding_[i] = std::make_shared<gpu::BackgroundPipeline>();
+            const CompiledMaterialVariants::Start start =
+                [this, slot = entitySsrBuilding_[i]](const wgpu::RenderPipelineDescriptor& d) {
+                    gpu::startBackgroundRenderPipeline(context_.device(), &d, slot);
+                };
+            static_cast<void>(createLitPipeline(pbrModule_,
+                                                i == 0 ? LitVariant::OpaqueCull : LitVariant::OpaqueNoCull,
+                                                nullptr, false, &start, litFeatures, false, true));
+        }
+        entitySsrBuildingFeatures_ = litFeatures;
+        return have;
+    }
     entitySsrFeatures_ = litFeatures;
     auto a = createLitPipeline(pbrModule_, LitVariant::OpaqueCull, nullptr, false, nullptr, litFeatures, false, true);
     auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, false, nullptr, litFeatures, false, true);
     if (!a || !b) {
-        entitySsrFailed_ = true;
-        log::warn("the glossy SSR pipelines failed ({}); no screen-space reflections (ADR-1820)",
-                  (!a ? a : b).error().message);
-        return false;
+        return failed((!a ? a : b).error().message);
     }
     entitySsrCull_ = *a;
     entitySsrNoCull_ = *b;
@@ -2783,8 +2831,11 @@ std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& sce
     const auto row = [&](const DraftDeclaration& d, std::string detail) {
         const DraftTreatment t = resolveDraftTreatment(d, draft_);
         if (t != DraftTreatment::Full) {
-            out.push_back({std::string(d.feature), std::string(d.label), t,
-                           t == DraftTreatment::StandIn ? std::string(d.standIn) : std::string(), std::move(detail)});
+            out.push_back({.feature = std::string(d.feature),
+                           .label = std::string(d.label),
+                           .treatment = t,
+                           .standIn = t == DraftTreatment::StandIn ? std::string(d.standIn) : std::string(),
+                           .detail = std::move(detail)});
         }
     };
     for (const EnvironmentRenderer* env : environments_) {
@@ -2978,6 +3029,7 @@ Result<void> SceneRenderer::reloadEngineShaders() {
             entityRefractDepthCull_ = nullptr;
             entityRefractFailed_ = false;
             entityRefractBuilding_ = {};
+            entitySsrBuilding_ = {};
             entitySsrCull_ = nullptr; // ADR-1820
             entitySsrNoCull_ = nullptr;
             entitySsrFailed_ = false;
@@ -3252,7 +3304,8 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
         out.maxScreenError = chain.maxScreenError;
         // Rung 0 is the source, so the selector's level index and this array agree without an
         // off-by-one anywhere: `levels[n - 1]` is what rung n draws.
-        out.rungs.push_back(LodRung{chain.sourceSurfaceArea, chain.sourceTriangles, 0.0f});
+        out.rungs.push_back(LodRung{
+            .surfaceArea = chain.sourceSurfaceArea, .triangles = chain.sourceTriangles, .error = 0.0f});
         for (std::size_t l = 0; l < chain.levels.size(); ++l) {
             const scene::MeshLodLevel& level = chain.levels[l];
             if (!level.mesh.valid() || level.mesh.indices.empty()) {
@@ -3274,7 +3327,8 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
             gpu::writeBuffer(context_.queue(), rung.indices, 0, level.mesh.indices.data(), idesc.size);
             rung.indexCount = static_cast<std::uint32_t>(level.mesh.indices.size());
             out.levels.push_back(std::move(rung));
-            out.rungs.push_back(LodRung{level.surfaceArea, level.triangles, level.error});
+            out.rungs.push_back(LodRung{
+                .surfaceArea = level.surfaceArea, .triangles = level.triangles, .error = level.error});
         }
         if (out.levels.empty()) {
             out.rungs.clear();
@@ -5300,7 +5354,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             diagnostic.cullReason = "submitted";
         }
         ++objectIndex;
-        DrawItem out{offset, &entity, depth, skin};
+        DrawItem out{.offset = offset, .entity = &entity, .viewDepth = depth, .skin = skin};
         out.fxTwoSided = fxTwoSided;
         out.blendGlassRefracts = blendGlassRefracts;
         // A skinned mesh never has a chain (the builder declines them: every level re-orders the
@@ -7394,7 +7448,10 @@ Result<wgpu::Texture> SceneRenderer::renderSubmitted(const scene::Scene& scene, 
     if (!texture) {
         return texture;
     }
-    gpu::TargetView target{texture->CreateView(), wgpu::TextureFormat::RGBA8Unorm, width, height};
+    gpu::TargetView target{.view = texture->CreateView(),
+                           .format = wgpu::TextureFormat::RGBA8Unorm,
+                           .width = width,
+                           .height = height};
     if (auto r = resize(width, height); !r) {
         return std::unexpected(r.error());
     }
@@ -7703,7 +7760,10 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
         td.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
         portalTarget_ = context_.device().CreateTexture(&td);
     }
-    const gpu::TargetView target{portalTarget_.CreateView(), wgpu::TextureFormat::RGBA8Unorm, width, height};
+    const gpu::TargetView target{.view = portalTarget_.CreateView(),
+                                 .format = wgpu::TextureFormat::RGBA8Unorm,
+                                 .width = width,
+                                 .height = height};
     const bool wasPlain = owner->plain_;
     owner->plain_ = owner != portalRenderer_.get();
     auto r = owner->render(encoder, *scene.portal.world, time, target);

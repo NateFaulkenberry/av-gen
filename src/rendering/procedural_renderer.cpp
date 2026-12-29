@@ -3571,7 +3571,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             eff.worldToObjectRotation = glm::mat4(glm::transpose(rotationOf(model)));
             eff.info = glm::uvec4(instanceCount, effectorCount, 0u, 0u);
             gpu::writeBuffer(queue, state.effectorUniforms, 0, &eff, sizeof(eff));
-            im.computeItems.push_back(Impl::ComputeItem{&state, instanceCount});
+            im.computeItems.push_back(Impl::ComputeItem{.state = &state, .count = instanceCount});
             ++stats_.effectorObjects;
             stats_.effectorInstances += instanceCount;
             stats_.effectors += effectorCount;
@@ -3584,7 +3584,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             strandUniforms.shape = glm::vec4(object.source.fiberLength / static_cast<float>(strandSegments), 0.0f,
                                              0.0f, 0.0f);
             gpu::writeBuffer(queue, state.strandUniforms, 0, &strandUniforms, sizeof(strandUniforms));
-            im.strandItems.push_back(Impl::StrandItem{&state, instanceCount});
+            im.strandItems.push_back(Impl::StrandItem{.state = &state, .count = instanceCount});
             ++stats_.fiberStrandObjects;
             stats_.fiberStrands += instanceCount;
         }
@@ -3603,10 +3603,13 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
                     static_cast<float>(time.renderTime)); // ADR-1953
                 gpu::writeBuffer(queue, state.generatorTileUniforms, 0, &tu, sizeof(tu));
             }
-            im.generatorItems.push_back(Impl::GeneratorItem{&state, static_cast<std::uint32_t>(genWindow.countX),
-                                                            static_cast<std::uint32_t>(genWindow.countZ), tiles,
-                                                            tiles && object.distribution.generator.contours &&
-                                                                scene.environment.tileDynamics.contourInterval > 0.0f});
+            im.generatorItems.push_back(
+                Impl::GeneratorItem{.state = &state,
+                                    .countX = static_cast<std::uint32_t>(genWindow.countX),
+                                    .countZ = static_cast<std::uint32_t>(genWindow.countZ),
+                                    .tiles = tiles,
+                                    .contours = tiles && object.distribution.generator.contours &&
+                                                scene.environment.tileDynamics.contourInterval > 0.0f});
             state.generatorWindow = genWindow;
             state.generatorFrame = im.frame;
             ++stats_.generatorObjects;
@@ -3874,7 +3877,12 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             cullItemOf[i] = im.cullItems.size();
             im.cullUniformStaging.push_back(cull);
             const std::uint32_t levelAxis = shadowFullyCulled ? lodCount : lodCount * 2;
-            im.cullItems.push_back(Impl::CullItem{&state, instanceCount, lodCount, levelAxis, blocks, usesLive});
+            im.cullItems.push_back(Impl::CullItem{.state = &state,
+                                                  .count = instanceCount,
+                                                  .lodCount = lodCount,
+                                                  .levels = levelAxis,
+                                                  .blocks = blocks,
+                                                  .usesLive = usesLive});
             state.lastCullFrame = im.frame;
             ++stats_.cullObjects;
             if (!shadowFullyCulled) {
@@ -3957,9 +3965,18 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         const std::uint32_t offset = slot * kObjectStride;
         std::memcpy(im.staging.data() + offset, &obj, sizeof(obj));
 
-        im.items.push_back(Impl::DrawItem{i, lodMeshes, &state, offset, instanceCount, lodCount, cullActive,
-                                          fullyCulled, shadowFullyCulled, levels, fxTwoSided});
-        im.items.back().unlitFast = unlitFast; // by name: a member added above it took this value's place once
+        im.items.push_back(Impl::DrawItem{.objectIndex = i,
+                                          .meshes = lodMeshes,
+                                          .state = &state,
+                                          .offset = offset,
+                                          .instanceCount = instanceCount,
+                                          .lodCount = lodCount,
+                                          .indirect = cullActive,
+                                          .fullyCulled = fullyCulled,
+                                          .shadowFullyCulled = shadowFullyCulled,
+                                          .levels = levels,
+                                          .fxTwoSided = fxTwoSided,
+                                          .unlitFast = unlitFast});
         if (object.material.wire.enabled() && !isPoint) {
             im.items.back().wire = im.ensureWireMesh(object); // ADR-1073
         }
@@ -4522,8 +4539,13 @@ void ProceduralRenderer::drawBatch(wgpu::RenderPassEncoder& pass, const scene::S
         }
         const std::uint32_t pipeline =
             depthOnly ? (shadowPass || d.twoSided ? 4u : 5u) : ((d.unlitFast && unlitReady ? 2u : 0u) + (d.twoSided ? 1u : 0u));
-        list.push_back(Entry{pipeline, nullptr, d.procVariant, d.range, d.recordBase, &d,
-                             static_cast<std::uint32_t>(list.size())});
+        list.push_back(Entry{.pipeline = pipeline,
+                             .material = nullptr,
+                             .variant = d.procVariant,
+                             .range = d.range,
+                             .recordBase = d.recordBase,
+                             .draw = &d,
+                             .group = static_cast<std::uint32_t>(list.size())});
     }
     if (list.empty()) {
         return;
