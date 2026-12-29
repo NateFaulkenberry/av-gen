@@ -22,6 +22,8 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
 - **Files are deleted, not moved to a holding folder.** So the rules lean one way: a file goes only when a record says
   Studio or one of its agents made it, it still has the recorded size and SHA-256, and nothing uses it. No sure origin: it
   stays. A person's files are never touched.
+- **Recordings are the person's.** `takes/` is never touched, a render of a take stays whoever asked for it, and so does every
+  sound file, wherever it is.
 - **A round is a request that made something.** Create gives a question the number of the round to come; counted as a round, it
   would make the one on show an old one. So a request that ended with no change, render or agent work belongs to the round
   before it.

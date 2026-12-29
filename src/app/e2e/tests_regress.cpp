@@ -176,14 +176,35 @@ std::pair<float, float> modelComboAt(Driver& d, int row, const char* column = "M
     return {found[static_cast<std::size_t>(row)]->centre().x, found[static_cast<std::size_t>(row)]->centre().y};
 }
 
+// Wheels Settings > Claude down, one notch at a time, until the Agents table's header and its rows 0..`lastRow` are in view:
+// how far that is depends on what the page shows above the table.
+StepResult scrollToAgents(Driver& d, int lastRow) {
+    const ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+    if (w == nullptr) {
+        return StepResult::fail("Settings has no window");
+    }
+    if (d.phase() == 0) {
+        if (modelComboAt(d, lastRow).first >= 0.0f) {
+            d.setNum("_notches", 0.0);
+            return StepResult::done();
+        }
+        d.setNum("_notches", d.num("_notches") + 1.0);
+        if (d.num("_notches") > 40.0) {
+            return StepResult::fail("the Agents table did not come into view");
+        }
+    }
+    const StepResult r = d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -1.0f, 1);
+    if (r.state != StepState::Done) {
+        return r;
+    }
+    d.setPhase(0);
+    return StepResult::running("scrolling to the Agents table");
+}
+
 std::string fakeClaudeLog(Driver& d) {
     std::ifstream in(d.outDir() / "fake-claude.jsonl");
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
-} // namespace
-
-namespace {
-
 } // namespace
 
 
@@ -321,13 +342,7 @@ T& chooseOrchestrator(T& t, const std::string& model, const std::string& effort)
         .click("Claude", exactly(kSettings, "Claude"))
         .frames("the page", 6)
         .step("scroll to the Agents table",
-              [](Driver& d) {
-                  ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-                  if (w == nullptr) {
-                      return StepResult::fail("Settings has no window");
-                  }
-                  return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -8.0f, 6);
-              },
+              [](Driver& d) { return scrollToAgents(d, 0); },
               15.0)
         .frames("settled", 4);
     for (const auto& [column, choice] : {std::pair<const char*, std::string>{"Model", model}, {"Effort", effort}}) {
@@ -1850,13 +1865,7 @@ void addRegressTests(std::vector<TestDef>& out) {
             .click("Claude", exactly(kSettings, "Claude"))
             .frames("the page", 6)
             .step("scroll to the Agents table",
-                  [](Driver& d) {
-                      ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-                      if (w == nullptr) {
-                          return StepResult::fail("Settings has no window");
-                      }
-                      return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -8.0f, 6);
-                  },
+                  [](Driver& d) { return scrollToAgents(d, 2); },
                   15.0)
             .frames("settled", 4);
         for (int row = 0; row < 3; ++row) {

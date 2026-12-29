@@ -135,6 +135,24 @@ The engine and Beat This! gave the same answer in every repeat tried. **Apple's 
 | Two runs agree on 90 % of songs | 92 % | met |
 | Notes 0.60 (Basic Pitch) | 0.16 | dropped |
 
+## How long it takes
+
+Measured on 2026-12-29 with `tools/music_lab/score/bench.py` on an M2 Max with 64 GB, through `avgen serve` as an agent runs it. Each run was a new process with an empty cache. The figures are medians of five runs (three for the 38-stem song), after one warm-up run that is not counted.
+
+| | 4:25 song, 12 stems | The same, engine only | 5:17 song, 38 stems |
+|---|---|---|---|
+| Opening the project for the first time | 2.9 s | 2.9 s | 15.3 s |
+| Analysing the song | 11.4 s | 3.9 s | 16.0 s |
+| Opening it again | 0.9 s | 0.9 s | 9.9 s |
+| Most memory used | 1.4 GB | 1.4 GB | 3.0 GB |
+| Cache on disk | 348 MB | 348 MB | 887 MB |
+| Added to the project folder | 21 KB | 18 KB | 31 KB |
+
+- **Questions after that are quick.** An agent's reads took 0.5 to 16 ms on the first song and at most 37 ms on the second.
+- **The answer was the same in every run.**
+- **Apple's helper is a separate process:** 4.6 s and 5.3 s of the analysis, with up to 650 MB of its own.
+- **The Mac was not idle.** Another program was rendering, and 60 to 83 % of the processor was free, below the script's bar of 85 %. Runs of the same step still differed by at most about 5 % when opening for the first time and analysing, so read these as slightly high.
+
 ## What this does not show
 
 - **Metal is not covered, and this is closed.** No metal song with aligned stems and a free licence was found. The industrial rock song is the nearest. Dense double-kick drums may well be told at half or double speed; the tempo's `alternatives` name the other.

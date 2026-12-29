@@ -5,9 +5,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <cstdlib>
-#include <iterator>
 #include <fstream>
 #include <system_error>
 
@@ -89,37 +87,6 @@ ExampleStatus exampleStatus(const ExampleInfo& example) {
     return status;
 }
 
-std::string exampleLabel(const ExampleInfo& example, const ExampleStatus& status) {
-    switch (status.readiness) {
-    case ExampleReadiness::Ready: return example.name;
-    case ExampleReadiness::NoAudio: return example.name + "  (no audio)";
-    case ExampleReadiness::Unavailable:
-        return example.name + "  (not installed)";
-    }
-    return example.name;
-}
-
-std::string exampleTooltip(const ExampleInfo& example, const ExampleStatus& status) {
-    std::string text = example.description;
-    if (status.missing.empty()) {
-        return text;
-    }
-    if (!text.empty()) {
-        text += "\n\n";
-    }
-    text += status.readiness == ExampleReadiness::NoAudio ? "Opens without its audio; not on this machine:"
-                                                          : "Cannot open: not on this machine:";
-    for (const auto& file : status.missing) {
-        text += "\n  " + file.string();
-    }
-    // An example that cannot open says so in one line. The command that makes its files stays in the index and the
-    // docs (`ExampleInfo::generate`); it is not offered to the person here.
-    if (status.readiness == ExampleReadiness::Unavailable) {
-        text += "\n\nNot installed: this example's files aren't in this copy of AV Gen.";
-    }
-    return text;
-}
-
 Result<std::vector<ExampleInfo>> loadExampleIndex(const std::filesystem::path& indexFile) {
     std::ifstream in(indexFile);
     if (!in) {
@@ -173,23 +140,6 @@ Result<std::vector<ExampleInfo>> loadExampleIndex(const std::filesystem::path& i
         out.push_back(std::move(info));
     }
     return out;
-}
-
-std::vector<ExampleSection> exampleSections(const std::vector<ExampleInfo>& examples, bool live) {
-    std::vector<ExampleSection> sections;
-    for (std::size_t i = 0; i < examples.size(); ++i) {
-        if (examples[i].live != live || examples[i].hidden) {
-            continue;
-        }
-        auto it = std::find_if(sections.begin(), sections.end(),
-                               [&](const ExampleSection& s) { return s.category == examples[i].category; });
-        if (it == sections.end()) {
-            sections.push_back(ExampleSection{examples[i].category, {}});
-            it = std::prev(sections.end());
-        }
-        it->entries.push_back(i);
-    }
-    return sections;
 }
 
 Result<std::vector<ExampleInfo>> loadExamples(const std::vector<std::filesystem::path>& searchDirs) {

@@ -226,11 +226,6 @@ TEST_CASE("New project: the sheet's details are checked before anything is calle
     r.location.clear();
     s = makeNewProjectFlow(r, {}, nothingExists())->start();
     REQUIRE(s.kind == StepKind::Failed);
-
-    r.location = kLocation;
-    r.start = StartingPoint::FromExample; // with no example chosen
-    s = makeNewProjectFlow(r, {}, nothingExists())->start();
-    REQUIRE(s.kind == StepKind::Failed);
 }
 
 TEST_CASE("New project: an existing project is offered, never overwritten", "[studio][flows]") {
@@ -331,35 +326,6 @@ TEST_CASE("New project: unsaved work is offered a save first", "[studio][flows]"
         const FlowStep s = flow->onCall(CallOutcome::failure("UNAVAILABLE", "disk full"));
         REQUIRE(s.kind == StepKind::Failed);
         CHECK(s.failure.kind == FailureKind::SaveFailed);
-    }
-}
-
-TEST_CASE("New project from an example: open it, then save it as the new project", "[studio][flows]") {
-    NewProjectRequest r;
-    r.name = "My Lab";
-    r.location = kLocation;
-    r.start = StartingPoint::FromExample;
-    r.example = "/repo/examples/audio-response-lab/audio-response-lab.json";
-    const fs::path file = kLocation / "My Lab" / "My Lab.json";
-    auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
-    FlowStep s = flow->start();
-    REQUIRE(s.call.tool.name == "project.open");
-    CHECK(s.call.arguments == json{{"path", r.example.string()}, {"ifDirty", "refuse"}});
-    s = flow->onCall(CallOutcome::success(json{{"file", r.example.string()}}));
-    REQUIRE(s.call.tool.name == "project.save_as");
-    CHECK(s.call.arguments == json{{"path", file.string()}, {"ifExists", "refuse"}});
-
-    SECTION("saved") {
-        s = flow->onCall(CallOutcome::success(json{{"file", file.string()}}));
-        REQUIRE(s.kind == StepKind::Done);
-        CHECK(s.done.file == file);
-        CHECK(s.done.created);
-        CHECK_FALSE(s.done.example);
-    }
-    SECTION("the copy fails: the person is left in the example, told so") {
-        s = flow->onCall(CallOutcome::failure("PERMISSION_DENIED", "outside the write roots"));
-        REQUIRE(s.kind == StepKind::Failed);
-        CHECK_THAT(s.failure.title, ContainsSubstring("you are in the example itself"));
     }
 }
 

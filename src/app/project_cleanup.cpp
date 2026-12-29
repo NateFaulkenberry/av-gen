@@ -49,6 +49,9 @@ bool oneOf(std::string_view x, std::initializer_list<std::string_view> list) {
 }
 bool isPicture(std::string_view p) { return oneOf(lowered(extensionOf(p)), {".png", ".jpg", ".jpeg", ".webp", ".exr", ".tif", ".tiff"}); }
 bool isFilm(std::string_view p) { return oneOf(lowered(extensionOf(p)), {".mp4", ".mov"}); }
+bool isSound(std::string_view p) {
+    return oneOf(lowered(extensionOf(p)), {".wav", ".aif", ".aiff", ".caf", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".w64", ".rf64"});
+}
 bool isModel(std::string_view p) { return oneOf(lowered(extensionOf(p)), {".glb", ".gltf", ".fbx", ".obj", ".usdz"}); }
 bool isBlend(std::string_view p) { return oneOf(lowered(extensionOf(p)), {".blend", ".blend1"}); }
 bool isText(std::string_view p) {
@@ -841,6 +844,9 @@ Plan planCleanup(const Facts& facts, Level level) {
         if (!ascii(p)) {
             return keep(f, "a name Studio does not write");
         }
+        if (isSound(p)) {
+            return keep(f, "a sound");
+        }
         if (approved.contains(p)) {
             return keep(f, "approved");
         }
@@ -890,7 +896,7 @@ Plan planCleanup(const Facts& facts, Level level) {
             return keep(f, "changed since it was made");
         }
         if (!certain) {
-            return keep(f, "made by a person");
+            return keep(f, "made by a person, or a render of a take");
         }
         const Made& made = *origin->second.made;
         if (made.round <= 0) {

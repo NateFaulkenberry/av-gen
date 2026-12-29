@@ -1058,6 +1058,13 @@ void addProjectTests(std::vector<TestDef>& out) {
                   },
                   30.0)
             .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            // A person's autosave follows the project from the moment it opens; one that first looks after the edit takes
+            // it as already written.
+            .step("autosave on before the edit", [](Driver& d) {
+                d.autosaveEvery(3600.0);
+                return StepResult::done();
+            })
+            .frames("autosave follows the project", 5)
             .step("an edit (field of view 41.25, through the engine)",
                   [](Driver& d) {
                       std::string err;

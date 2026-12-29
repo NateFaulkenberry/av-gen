@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <numbers>
 
@@ -27,6 +28,24 @@ namespace fs = std::filesystem;
 using json = nlohmann::json;
 
 namespace {
+
+// The folder the app is told to use, forgotten for one test and put back after it.
+struct NoModelDirEnv {
+    std::string before;
+    NoModelDirEnv() {
+        if (const char* v = std::getenv("AVGEN_BEAT_THIS_DIR")) {
+            before = v;
+        }
+        ::unsetenv("AVGEN_BEAT_THIS_DIR");
+    }
+    ~NoModelDirEnv() {
+        if (!before.empty()) {
+            ::setenv("AVGEN_BEAT_THIS_DIR", before.c_str(), 1);
+        }
+    }
+    NoModelDirEnv(const NoModelDirEnv&) = delete;
+    NoModelDirEnv& operator=(const NoModelDirEnv&) = delete;
+};
 
 json loadFixtures() {
 #ifdef AVGEN_SOURCE_DIR
@@ -561,6 +580,7 @@ TEST_CASE("Beat This: a good model folder is read, and every fault is not availa
         CHECK_FALSE(readModelFolder(dir).has_value());
     }
     SECTION("the app finds the model inside its own bundle, the engine package beside its programs") {
+        const NoModelDirEnv unset;
         for (const char* place : {"AV Gen.app/Contents/Resources/models/beat_this", "share/avgen/models/beat_this"}) {
             const fs::path root = scratch("beat-this-bundle");
             fs::remove_all(root);

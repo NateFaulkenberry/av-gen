@@ -8,6 +8,9 @@ namespace avgen::contact {
 namespace {
 
 constexpr double kArrives = 0.12;  // seconds a print takes to be there: a foot is on it meanwhile
+constexpr float kLiesDown = 1.1f;  // seconds the grass about a step takes to go down: over two steps of a walk, or it would go down by steps.
+                                  // Where the walker is, their own push has it down already (press.cpp), and this is what keeps it there
+constexpr float kLiesUnder = 0.3f; // and under a thing that was put or fell there, which pushes nothing else
 constexpr double kWears = 2.5;     // and worn ground to be a step deeper
 constexpr double kTakesPlace = 1.0; // a newer mark takes its place over this long, so the oldest never goes at once
 
@@ -29,6 +32,7 @@ Mark markOf(const Answer& a) {
     Mark m;
     m.at = c.at;
     m.point = c.point;
+    m.drift = c.drift;
     m.normal = c.normal;
     m.direction = c.direction;
     m.shape = static_cast<MarkShape>(static_cast<int>(r.number("shape")));
@@ -50,6 +54,7 @@ Mark markOf(const Answer& a) {
     m.stain = r.number("stain");
     m.glow = r.number("glow") * hard;
     m.flatten = r.number("flatten");
+    m.lies = thing ? kLiesUnder : kLiesDown;
     m.color = r.color("color");
     m.lasts = r.seconds();
     m.dries = r.number("dries");
@@ -203,10 +208,11 @@ void Marks::at(double now, const RuleSet& rules, std::vector<MarkNow>& out) cons
             }
             const Mark& m = list[i];
             const double age = now - m.at;
-            const float is = has * left(age, m.lasts) * ramp(age, kArrives);
+            const float stays = has * left(age, m.lasts);
+            const float is = stays * ramp(age, kArrives);
             if (is > 0.0f) {
                 out.push_back({&m, m.depth * is, m.rim * is, m.wet * is * falling(age, m.dries), m.stain * is, m.glow * is * falling(age, m.dims),
-                               m.flatten * is});
+                               m.flatten * stays * ramp(age, m.lies)});
             }
         }
     };

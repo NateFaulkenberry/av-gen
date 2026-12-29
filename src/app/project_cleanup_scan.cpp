@@ -229,6 +229,8 @@ Result<Facts> scanProject(const fs::path& project, const std::vector<std::string
             const bool agent = str(at(at(provenance, "session"), "client"), "kind") == "studio-agent" &&
                                studioRole(str(at(provenance, "actor"), "role"));
             const json& request = at(j, "request");
+            // A render of a recorded take is a picture of the person's own performance, whoever asked for it.
+            const bool ofTake = !at(provenance, "take").is_null() || !at(request, "take").is_null();
             for (const json& o : at(j, "outputs")) {
                 Made m;
                 m.path = outputPath(dir, str(o, "path"));
@@ -240,7 +242,7 @@ Result<Facts> scanProject(const fs::path& project, const std::vector<std::string
                 m.round = roundAt(facts.rounds, *t);
                 const std::string e = fs::path(m.path).extension().string();
                 m.kind = e == ".mp4" || e == ".mov" ? MadeKind::Clip : str(j, "kind") == "capture" ? MadeKind::Still : MadeKind::Frame;
-                m.byStudio = (agent && !at(request, "deliverFrames").is_boolean()) || reviewJobs.contains(str(j, "id"));
+                m.byStudio = !ofTake && ((agent && !at(request, "deliverFrames").is_boolean()) || reviewJobs.contains(str(j, "id")));
                 m.at = str(j, "finished").empty() ? str(j, "created") : str(j, "finished");
                 if (m.kind == MadeKind::Clip) {
                     // The frames that were drawn: a render that was stopped is shorter than what was asked for.

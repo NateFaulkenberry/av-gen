@@ -173,13 +173,12 @@ struct SessionFacts {
 
 // ---- New project ------------------------------------------------------------------------------------------------
 
-enum class StartingPoint : std::uint8_t { Empty, FromExample, Describe };
+enum class StartingPoint : std::uint8_t { Empty, Describe };
 
 struct NewProjectRequest {
     std::string name;                 // "Tide Garden"
     std::filesystem::path location;   // the folder that will hold <Name>/, chosen by the person (no default)
     StartingPoint start = StartingPoint::Empty;
-    std::filesystem::path example;    // FromExample: the example's project file
     std::string description;          // Describe: what the person typed
     std::filesystem::path music;      // optional: imported after the project exists, as the project's track
     std::vector<std::filesystem::path> stems; // optional: imported after the music, each as an analysis stem

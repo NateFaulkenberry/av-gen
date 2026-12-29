@@ -4,7 +4,7 @@ title: Projects and Files
 category: Getting Started
 summary: What a project holds, what it does not, and every file type AV Gen can open.
 order: 14
-tags: project, save, load, files, assets, bundle, examples
+tags: project, save, load, files, assets, bundle, live
 keywords: how do i save my work; what is in a project file; where did my file go; can i move a project to another machine; what files can i open
 related: audio/song-analysis, start/interface, rendering/offline-render, troubleshooting/projects-and-assets
 features: command.file.save-project, command.file.export-bundle
@@ -98,24 +98,13 @@ The file dialogs filter as follows. Audio: `wav`, `flac`, `mp3`, `ogg`, `aif`, `
 > browser as an environment but will be refused by the loader with *"is not an HDR (Radiance .hdr)
 > image"*.
 
-## Examples
+## Live scenes
 
-**File ▸ Examples** lists the projects that ship with AV Gen in two submenus, **Live** and **Offline**.
-**Offline** holds the projects made to be rendered, grouped by category — Showcase, Look development,
-Performance, Lab, Weather and Benchmark. Hovering an entry shows its description. Nothing is hidden: an
-entry whose files are not on this machine is greyed, and its tooltip names the missing files and, for a
-generated scene such as THE RIFT, the command that makes them. An entry marked "(no audio)" opens without
-its song (the owner's songs are not in the repository). The four
-**Glowmere Density** entries under Performance are a deliberate ladder from a light scene to a
-heavy one, with their measured frame times in the descriptions; they are the quickest way to see
-what your machine does with a known workload.
-
-**File ▸ Examples ▸ Live** lists the projects made to be played rather than rendered: Astral Forge Live, Digital
-Mosh Live, the Sonic Abstract and Sonic VFX scenes, and Sonic Live. Opening one turns live input on; pick the
-audio input and MIDI device in Show setup (the Perform workspace's **Set up the show**, or **View ▸ Show setup**). Each entry's description says what to play into it and which MIDI
-controls it maps. Perform's set list lists the scenes you play; its Previous and Next buttons, PageUp and
-PageDown step through the same list, and a MIDI program change n opens scene n. Show setup's **Target** holds the live picture to
-30, 60, 90 or 120 fps.
+A live scene is a project made to be played with live audio and MIDI rather than rendered. Opening one turns live
+input on; pick the audio input and MIDI device in Show setup (the Perform workspace's **Set up the show**, or
+**View ▸ Show setup**). Perform's set list lists the scenes you play; its Previous and Next buttons, PageUp and
+PageDown step through the same list, and a MIDI program change n opens scene n. Show setup's **Target** holds the
+live picture to 30, 60, 90 or 120 fps.
 
 A live scene's audio and MIDI reactions run whether or not the transport plays, but its camera (and in some scenes
 the travel through the world) follows the timeline, which moves only while the transport plays. **Start projection**

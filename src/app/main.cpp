@@ -8,6 +8,7 @@
 #include "api/engine_host.hpp"
 #include "api/jsonrpc_server.hpp"
 #include "api/version.hpp"
+#include "app/world_director.hpp"
 #include "app/application.hpp"
 #include "app/offline_render.hpp"
 #include "app/song_providers.hpp"
@@ -66,7 +67,7 @@ std::filesystem::path runningExecutable(const char* argv0) {
     return std::filesystem::path(argv0);
 }
 
-// Looks for the shaders, Help, the assistant's plugin and the asset library exactly where the app does, prints what it
+// Looks for the shaders, Help, the assistant's plugin, the asset library and the looks exactly where the app does, prints what it
 // found as JSON, and fails when one is missing. No window, GPU or settings file.
 int runCheckInstall(const std::filesystem::path& executable) {
     namespace fs = std::filesystem;
@@ -90,6 +91,13 @@ int runCheckInstall(const std::filesystem::path& executable) {
             break;
         }
     }
+    fs::path looks;
+    for (const fs::path& dir : avgen::app::lookSearchDirs(executable)) {
+        if (!avgen::app::scanLooks({dir}).empty()) {
+            looks = dir.lexically_normal();
+            break;
+        }
+    }
     namespace beats = avgen::music::providers::beat_this;
     const auto model = beats::locateModel(beats::defaultModelRoots(executable.parent_path(), {}));
     const std::string beatModel =
@@ -101,11 +109,12 @@ int runCheckInstall(const std::filesystem::path& executable) {
                                   {"helpTopics", report.documents},
                                   {"studioPlugin", plugin.string()},
                                   {"assetLibrary", library.string()},
+                                  {"looks", looks.string()},
                                   // Optional: song analysis works without either, so they never fail the check.
                                   {"beatModel", beatModel},
                                   {"appleMusicHelper", appleHelper}};
     std::printf("%s\n", found.dump(2).c_str());
-    return !shaders.empty() && report.documents > 0 && !plugin.empty() && !library.empty() ? 0 : 1;
+    return !shaders.empty() && report.documents > 0 && !plugin.empty() && !library.empty() && !looks.empty() ? 0 : 1;
 }
 
 // Finder starts an app with PATH=/usr/bin:/bin:/usr/sbin:/sbin and in "/". The tools a person installed (claude, its

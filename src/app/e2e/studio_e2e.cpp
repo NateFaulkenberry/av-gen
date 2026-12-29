@@ -1677,6 +1677,13 @@ void Driver::step() {
             settle_ = kSettleFrames;
             return;
         }
+        // Settings is a window, not a popup, so Escape leaves it: over the workspace it would fail every test after this one.
+        if (closeSettings_) {
+            closeSettings_ = false;
+            app_.shell_.closeSettings();
+            settle_ = kSettleFrames;
+            return;
+        }
         --settle_;
         return;
     }
@@ -1793,6 +1800,7 @@ void Driver::finishTest(Verdict v, const std::string& detail) {
         r.failedStep = step_ < t.steps.size() ? t.steps[step_].name : std::string("(after the last step)");
         // Evidence: the state at the failure, photographed on the next frame.
         capture("FAIL-" + t.id);
+        closeSettings_ = true;
     }
     if (!t.knownDefect.empty()) {
         if (v == Verdict::Fail) {

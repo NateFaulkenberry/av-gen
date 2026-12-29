@@ -78,8 +78,8 @@ struct Stage {
     std::unique_ptr<scene::Composition> comp;
     long long frame = 0;
 
-    Stage() {
-        auto loaded = scene::Composition::fromJson(clearing(), *registry);
+    explicit Stage(const json& doc = clearing()) {
+        auto loaded = scene::Composition::fromJson(doc, *registry);
         INFO((loaded ? std::string{} : loaded.error().message));
         REQUIRE(loaded.has_value());
         comp = std::move(*loaded);
@@ -215,4 +215,55 @@ TEST_CASE("plants lean where people pass, the same after a play and a seek", "[g
         pg.pressGive = 0.0f;
     }
     CHECK(differingPixels(draw(*ctx, renderer, scene, time).picture, upright.picture) == 0);
+}
+
+// ADR-3259. One blade 0.3 m wide, square to the camera, with a body pressing on its very root: it may lean, not widen.
+TEST_CASE("a blade under the middle of a body keeps its width", "[gpu][contact][adr3235][adr3259]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    json doc = clearing();
+    doc["camera"]["position"] = {40.0, 0.8, 43.0};
+    doc["camera"]["target"] = {40.0, 0.2, 40.0};
+    const json blade = {{"source", {{"kind", "box"}, {"size", {0.3, 0.4, 0.01}}, {"subdivisions", 4}}},
+                        {"distribution", {{"kind", "single"}}},
+                        {"material", {{"baseColor", {0.1, 0.9, 0.2}}}}};
+    doc["nodes"].push_back({{"name", "grass blade"}, {"kind", "procedural"}, {"position", {40.0, 0.2, 40.0}}, {"procedural", blade}});
+    Stage stage(doc);
+    const FrameTime time = stage.tick();
+    scene::Scene& scene = stage.comp->scene();
+    auto it = std::find_if(scene.procedurals.begin(), scene.procedurals.end(), [](const auto& p) { return p.source.kind == scene::PrimitiveKind::Box; });
+    REQUIRE(it != scene.procedurals.end());
+    // How wide it is drawn, in pixels: what differs from the picture without it.
+    const auto width = [&](float at, const char* name) {
+        scene.presses.now = {contact::Press{{40.0f + at, 40.0f}, {0.0f, 0.0f}, 0.5f, 1.0f}};
+        scene.presses.before = scene.presses.now;
+        it->visible = true;
+        it->pressGive = 1.0f;
+        const gpu::Image8 with = draw(*ctx, renderer, scene, time).picture;
+        dump(name, with);
+        it->visible = false;
+        const gpu::Image8 without = draw(*ctx, renderer, scene, time).picture;
+        std::uint32_t lo = kW;
+        std::uint32_t hi = 0;
+        for (std::uint32_t y = 0; y < kH; ++y) {
+            for (std::uint32_t x = 0; x < kW; ++x) {
+                const std::size_t i = 4 * (static_cast<std::size_t>(y) * kW + x);
+                if (std::abs(int(with.rgba[i + 1]) - int(without.rgba[i + 1])) > 24) {
+                    lo = std::min(lo, x);
+                    hi = std::max(hi, x);
+                }
+            }
+        }
+        REQUIRE(hi > lo);
+        return static_cast<int>(hi - lo);
+    };
+    const int upright = width(3.0f, "blade-upright");
+    const int under = width(0.0f, "blade-under");
+    const int beside = width(-0.2f, "blade-beside");
+    INFO("upright " << upright << ", under the body " << under << ", beside it " << beside << " pixels");
+    CHECK(upright > 30);
+    CHECK(under <= upright + upright / 5);
+    CHECK(beside > upright + upright / 3); // it leans over, so it covers more than it did
 }

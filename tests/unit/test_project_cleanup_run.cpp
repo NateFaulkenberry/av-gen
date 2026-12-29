@@ -171,6 +171,48 @@ TEST_CASE("the clean-up empties a project of its old pictures and leaves the res
     CHECK(again.skipped.empty());
 }
 
+TEST_CASE("the clean-up keeps a recording, its sound and every render of it", "[cleanup]") {
+    const Project p;
+    const std::string take = "takes/Take 2026-01-01 08.00.00/";
+    p.write(take + "take.json", R"({"format":"avgen-take","audio":{"file":"audio.wav"}})", 1);
+    p.write(take + "events.log", "events", 1);
+    p.write(take + "audio.wav", "the performance", 1);
+    p.write("assets/audio/performance.wav", "the performance", 1);
+    p.write("assets/manifest.json", json{{"format", "avgen-project-assets"}, {"version", 2}, {"assets", {{{"id", "asset://project/audio/performance.wav"}, {"type", "audio"},
+        {"path", "assets/audio/performance.wav"}, {"sha256", sha256Hex("the performance")}, {"importedBy", {{"role", "art"}}}}}}}.dump(), 1);
+    p.write("art/work/performance.wav", "the performance", 1);
+    p.record("art/work/performance.wav.avgen-render.json", "sequence", {"art/work/performance.wav"}, 1);
+    // An agent rendered the take twice, as a film and as frames, and the same things of the project itself.
+    const auto render = [&](const std::string& at, const std::vector<std::string>& files, const char* where) {
+        for (const std::string& f : files) {
+            p.write(f, "drawn " + f, 1);
+        }
+        p.record(at, "sequence", files, 1);
+        if (where != nullptr) {
+            json j = json::parse(p.read(at));
+            j[where]["take"] = std::string_view(where) == "request" ? json("Take 2026-01-01 08.00.00") : json{{"name", "Take 2026-01-01 08.00.00"}};
+            p.write(at, j.dump(), 1);
+        }
+    };
+    const std::vector<std::string> kept{"renders/take.mp4", "renders/take/frame_000000.png", "renders/take/frame_000001.png"};
+    render("renders/take.mp4.avgen-render.json", {kept[0]}, "provenance");
+    render("renders/take/avgen-render.json", {kept[1], kept[2]}, "request");
+    render("renders/check/avgen-render.json", {"renders/check/frame_000000.png"}, nullptr);
+    const auto before = p.contents();
+    for (const Level level : {Level::Least, Level::Balanced, Level::More}) {
+        (void)p.run(p.plan(level));
+    }
+    CHECK_FALSE(p.has("renders/check/frame_000000.png")); // the clean-up did run
+    const auto after = p.contents();
+    for (const auto& [file, text] : before) {
+        if (file.find("renders/check") == std::string::npos && file.find("/.avgen/") == std::string::npos) {
+            INFO(file);
+            CHECK(after.contains(file));
+            CHECK((after.contains(file) && after.at(file) == text));
+        }
+    }
+}
+
 TEST_CASE("the clean-up never follows a link or touches what it leads to", "[cleanup]") {
     const Project p;
     fs::create_directories(p.base / "outside");

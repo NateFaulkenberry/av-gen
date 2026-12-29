@@ -2087,6 +2087,7 @@ private:
     void rebuildSdfs();
     [[nodiscard]] Transform nodeTransform(const CompositionNode& node) const; // params or authored values (local), or where a hand has it
     [[nodiscard]] Transform nodeUncarriedTransform(const CompositionNode& node) const;
+    [[nodiscard]] Transform nodeFloatedTransform(const CompositionNode& node, const glm::vec3& bob) const;
     // ADR-703: `nodeWorldTransform` with the play's transform automation re-applied at `seconds`.
     [[nodiscard]] Transform automatedWorldTransform(const CompositionNode& node,
                                                     const world::HistoryAutomation& automation,
@@ -2840,6 +2841,18 @@ private:
                                         const CompositionNode* within = nullptr) const;
     // `automation` as `recordHistory` takes it: null when the finals already carry the timeline.
     void recordContacts(double now, const world::HistoryAutomation* automation);
+    // ADR-3260. What stays, but floats, is set up where it rests. How far each such thing is from there: `floatContacts` for
+    // the second being drawn or replayed, `driftAt` for any (`drift` counts from 1, as `contact::Floating` does).
+    struct DriftTerm {
+        std::string bob;
+        glm::mat3 by{1.0f}; // from the space the formation's offset is in, to the world
+    };
+    std::vector<std::vector<DriftTerm>> contactDrifts_;
+    std::map<std::string, std::uint32_t, std::less<>> driftByName_; // by what a contact calls it
+    std::vector<glm::vec3> driftsNow_;                              // scratch
+    void floatContacts();
+    [[nodiscard]] glm::vec3 driftAt(std::uint32_t drift, double seconds) const;
+    [[nodiscard]] std::uint32_t driftNamed(std::string_view other) const;
     // `under` becomes the first surface of a model that stays, below `from`, when that is the higher of the two.
     // How high the knee of a body is, from its shape in the contact world; 0 when that has no such body.
     [[nodiscard]] float kneeOf(const entity::Entity& body) const;
@@ -3157,6 +3170,14 @@ private:
     std::unordered_map<std::string, std::pair<glm::vec3, double>> wakePrev_;
     void updateCloudWakes();
     [[nodiscard]] glm::vec3 cloudBobFor(const std::string& name) const; // ADR-2112
+    // ADR-3260: the same at any second, with the lift the timeline gives it there. What a route adds to a lift is not in it.
+    [[nodiscard]] glm::vec3 cloudBobAt(const std::string& name, double seconds, const world::HistoryAutomation* automation) const;
+    struct Replayed {
+        double second = 0.0;
+        const world::HistoryAutomation* automation = nullptr;
+    };
+    std::optional<Replayed> replayed_; // the second a seek is working out; `cloudBobFor` answers for that one
+    bool bobsRest_ = false;            // while the contacts are set up: things are where they float about
     AttractorWorldBlock attractorWorld_;     // ADR-1850: the authored block (rest values) and the generated world
     std::optional<AttractorWorldParameters> attractorParams_; // its live knobs, while attached
     MeshWire meshWire_;                      // ADR-1862: the authored block (rest values)

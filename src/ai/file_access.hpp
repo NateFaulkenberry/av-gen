@@ -2,7 +2,7 @@
 
 // What Studio's Claude roles may read beyond the project (ADR-3085, ADR-3086).
 //
-// The person lists folders the assistant may READ (Settings > Claude > Readable folders; `~/Desktop` and `~/Documents/AV Gen` by default). Each is
+// The person lists folders the assistant may READ (Settings > Claude > Readable folders; `~/Documents/AV Gen` by default). Each is
 // passed to Claude Code as `--add-dir <folder>` and allowed as `Read(//<folder>/**)`; Claude Code applies a Read rule to
 // Glob and Grep as well, and a folder's rule covers everything under it, so a subfolder made later needs no new grant.
 // Nothing here grants a write: no role has Edit, Write or Bash.
@@ -39,8 +39,9 @@
 
 namespace avgen::ai {
 
-// The setting's default (ADR-3085, amended 2026-12-19): the person's Desktop and their AV Gen projects folder.
-inline constexpr std::array<const char*, 2> kDefaultReadableFolders{"~/Desktop", "~/Documents/AV Gen"};
+// The setting's default (ADR-3085, amended 2026-12-28): the person's AV Gen projects folder. The Desktop is read only when
+// the person adds it.
+inline constexpr std::array<const char*, 1> kDefaultReadableFolders{"~/Documents/AV Gen"};
 
 struct FileAccessEnv {
     std::filesystem::path home;        // the HOME the child gets (absolute; empty: none)

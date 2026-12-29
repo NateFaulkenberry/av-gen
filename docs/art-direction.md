@@ -50,7 +50,7 @@ A look is a parameter snapshot restricted to visual prefixes: exposure, lens, po
 environment, light rig and macros. It deliberately cannot carry geometry, so the same world can be
 rendered under a different visual identity without becoming a different world.
 
-Eight ship under `examples/looks/`: Monumental, Sacred, Alien, Industrial, Bioluminescent, Cosmic,
+Eight ship under `resources/looks/`: Monumental, Sacred, Alien, Industrial, Bioluminescent, Cosmic,
 Dreamlike and Hyperreal. Applying one reports how many values landed and how many the world does
 not have, so a look that half-fits says so rather than failing silently. Capture the current state
 as a new look from the same tab.

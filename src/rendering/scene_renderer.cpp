@@ -5240,6 +5240,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         if (entity.press.give > 0.0f) { // ADR-3235
             obj.press = glm::vec4(entity.press.give * entity.sway.motion.givesWay, obj.model[3].y + entity.press.rootAbove, entity.press.height, 0.0f);
+            obj.pressRoot = glm::vec4(obj.model[3].x + entity.press.rootAside.x, obj.model[3].z + entity.press.rootAside.y, entity.press.halfWidth, 0.0f);
         }
         obj.press.w = entity.unmarked ? 1.0f : 0.0f; // ADR-3247
         // A model swaying as one tree: the species response, once per draw, and the model's shared frame.

@@ -4,20 +4,10 @@
 
 #include <ctime>
 #include <map>
-#include <utility>
 
 namespace avgen::ui::studio {
 
 namespace fs = std::filesystem;
-
-const char* exampleFilterName(ExampleFilter filter) {
-    switch (filter) {
-    case ExampleFilter::All: return "all";
-    case ExampleFilter::Live: return "live";
-    case ExampleFilter::Offline: return "offline";
-    }
-    return "all";
-}
 
 std::string lastOpenedText(std::optional<std::int64_t> when, std::int64_t now) {
     if (!when || *when > now) {
@@ -64,40 +54,7 @@ std::string displayLocation(const fs::path& folder, const fs::path& home) {
     return folder.generic_string();
 }
 
-namespace {
-
-ExampleCard cardFor(const app::ExampleInfo& ex, std::size_t index) {
-    const app::ExampleStatus status = app::exampleStatus(ex);
-    ExampleCard c;
-    c.index = index;
-    c.name = ex.name;
-    c.description = ex.description;
-    c.category = ex.category;
-    c.live = ex.live;
-    c.readiness = status.readiness;
-    c.tooltip = app::exampleTooltip(ex, status);
-    switch (status.readiness) {
-    case app::ExampleReadiness::Ready:
-        c.canStart = c.canOpen = true;
-        break;
-    case app::ExampleReadiness::NoAudio:
-        c.status = "No audio";
-        c.canStart = c.canOpen = true; // it opens, silent
-        break;
-    case app::ExampleReadiness::Unavailable:
-        // The same words whether or not the index names a command that makes the files: the command stays in the
-        // index and the docs, and is not offered to the person here.
-        c.status = "Not installed";
-        c.unavailableReason = "Not installed: this example's files aren't in this copy of AV Gen.";
-        break;
-    }
-    return c;
-}
-
-} // namespace
-
-HomeModel buildHome(const std::vector<app::RecentEntry>& recent, const std::vector<app::ExampleInfo>& examples,
-                    const HomeOptions& options) {
+HomeModel buildHome(const std::vector<app::RecentEntry>& recent, const HomeOptions& options) {
     HomeModel m;
     const auto presence = options.presence ? options.presence
                                            : std::function<app::RecentPresence(const app::RecentEntry&)>(
@@ -137,35 +94,11 @@ HomeModel buildHome(const std::vector<app::RecentEntry>& recent, const std::vect
                          "You choose where each one lives when you create it.";
     }
 
-    // Examples: hidden ones stay hidden; categories in the order they first appear in the index.
-    std::vector<std::string> order;
-    std::map<std::string, std::vector<ExampleCard>> byCategory;
-    for (std::size_t i = 0; i < examples.size(); ++i) {
-        const app::ExampleInfo& ex = examples[i];
-        if (ex.hidden) {
-            continue;
-        }
-        if ((options.filter == ExampleFilter::Live && !ex.live) ||
-            (options.filter == ExampleFilter::Offline && ex.live)) {
-            continue;
-        }
-        if (!byCategory.contains(ex.category)) {
-            order.push_back(ex.category);
-        }
-        byCategory[ex.category].push_back(cardFor(ex, i));
-        ++m.exampleCount;
-    }
-    for (const std::string& category : order) {
-        m.examples.push_back(ExampleGroup{category, std::move(byCategory[category])});
-    }
-
     // Start here.
     if (!options.manualOnly) {
         m.startHere.push_back({"describe", "Describe a world",
                                "Start a new project and say what you want; the assistant builds it with you."});
     }
-    m.startHere.push_back(
-        {"example", "Start from an example", "Pick one below and make it your own project."});
     m.startHere.push_back({"basics", "Learn the basics", "What a project is, the workspaces, and how to perform."});
     return m;
 }

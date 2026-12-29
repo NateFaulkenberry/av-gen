@@ -93,7 +93,7 @@ std::size_t Recorder::Snapshot::bytes() const {
     for (const BodyMemory& b : bodies) {
         n += b.feet.size() * sizeof(FootMemory) + (b.plants.size() + b.bodies.size()) * sizeof(Touching);
     }
-    return n;
+    return n + drifts.size() * sizeof(glm::vec3);
 }
 
 // `ago` before `now`, inside the step that ends there: the instant it begins at was the step before's to note, and what
@@ -129,6 +129,7 @@ void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshe
     bodies_ = std::move(bodies);
     plans_ = std::move(plans);
     solids_ = std::move(solids);
+    driftsBefore_.clear(); // they may be numbered otherwise
     feet_.clear();
     sizes_.clear();
     shape_.clear();
@@ -228,6 +229,10 @@ void Recorder::carryOn(const Fingerprints& before, const Fingerprints& plannedBe
         if (p.open && !still(p.record)) {
             p = {};
         }
+        if (p.open && p.plant >= 0) { // the plants are numbered afresh
+            const Record& r = log_.records()[p.record];
+            p.plant = plantAt(log_.name(r.other), r.instance, r.point);
+        }
     }
 }
 
@@ -240,6 +245,16 @@ void Recorder::reset() {
         memory_[i].feet.resize(bodies_[i].feet.size());
     }
     last_ = -1.0;
+    driftsBefore_.clear();
+}
+
+void Recorder::floatTo(const std::vector<glm::vec3>& drifts) {
+    drifts_ = drifts;
+    solids_.floatTo(drifts_);
+}
+
+glm::vec3 Recorder::wentBy(std::uint32_t drift) const {
+    return driftsBefore_.size() == drifts_.size() ? driftOf(drifts_, drift) - driftOf(driftsBefore_, drift) : glm::vec3(0.0f);
 }
 
 void Recorder::restore(const Snapshot& s) {
@@ -248,6 +263,7 @@ void Recorder::restore(const Snapshot& s) {
     memory_ = s.bodies;
     planned_ = s.plans;
     last_ = s.last;
+    driftsBefore_ = s.drifts;
 }
 
 Recorder::Shape Recorder::shapeOf(std::size_t i, const glm::mat4& world) const {
@@ -316,6 +332,7 @@ void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn
         memory_[i].world = bodies[i].world;
     }
     last_ = now;
+    driftsBefore_ = drifts_;
 }
 
 void Recorder::leave(std::size_t i, double now) {
@@ -395,7 +412,12 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
         const glm::vec3 sole = glm::mix(was, here, part);
         // From the knee: a kerb or a step above the sole is ground, the underside of a table is not reached.
         const float knee = 0.3f * shape.height;
-        const Ground g = ground(sole + glm::vec3(0.0f, knee, 0.0f), knee + 0.5f * shape.height);
+        // Ground that floats is told as it is at the end of the step; the foot came down within it.
+        const auto then = [&](Ground under) {
+            under.point -= (1.0f - part) * wentBy(under.drift);
+            return under;
+        };
+        const Ground g = then(ground(sole + glm::vec3(0.0f, knee, 0.0f), knee + 0.5f * shape.height));
         Record r;
         r.begin = at;
         r.entity = log_.intern(bodies_[i].name);
@@ -423,7 +445,7 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
         const glm::vec3 middle(in.world * glm::vec4(in_->middle(0.0f), 1.0f));
         const glm::vec3 middleWas = m.seen ? glm::vec3(m.world * glm::vec4(in_->middle(0.0f), 1.0f)) : middle;
         const glm::vec3 spot = glm::mix(middleWas, middle, part);
-        if (const Ground s = ground(spot + glm::vec3(0.0f, knee, 0.0f), knee + 0.5f * shape.height);
+        if (const Ground s = then(ground(spot + glm::vec3(0.0f, knee, 0.0f), knee + 0.5f * shape.height));
             s.found && std::abs(s.point.y - g.point.y) < 0.1f * shape.height) {
             r.point = s.point;
             r.normal = s.normal;
@@ -484,7 +506,7 @@ void Recorder::layPrint(std::size_t i, double now, const BodyStep& in, FootMemor
     p.normal = r.normal;
     const float knee = 0.3f * shape.height;
     if (const Ground g = ground(p.point + glm::vec3(0.0f, knee, 0.0f), 2.0f * knee); g.found && !g.water && std::abs(g.point.y - p.point.y) < 0.1f * shape.height) {
-        p.point = g.point;
+        p.point = g.point - (1.0f - part) * wentBy(g.drift);
         p.normal = g.normal;
     }
     p.record = foot.record;
@@ -531,22 +553,27 @@ void Recorder::stepPlants(std::size_t i, double now, const Shape& from, const Sh
     if (plants_.empty()) {
         return;
     }
-    if (m.seen && jumped_[i] == 0 && from.base == to.base) {
+    if (m.seen && jumped_[i] == 0 && from.base == to.base && !plants_.floats()) {
         return; // it has not moved, and neither have they
     }
-    const glm::vec2 a = xz(from.base);
-    const glm::vec2 b = xz(to.base);
     const double dt = m.seen ? now - last_ : 0.0;
-    const float speed = dt > 0.0 ? glm::length(to.base - from.base) / static_cast<float>(dt) : 0.0f;
     touching_.clear();
     const glm::vec2 pad(to.radius);
-    plants_.near(glm::min(a, b) - pad, glm::max(a, b) + pad, [&](std::uint32_t p) {
+    plants_.near(glm::min(xz(from.base), xz(to.base)) - pad, glm::max(xz(from.base), xz(to.base)) + pad, [&](std::uint32_t p) {
         const Plant& plant = plants_[p];
+        // Beside a plant that floats the body goes the way it goes from where that is.
+        const std::uint32_t floats = plants_.kind(plant).floats.drift;
+        const glm::vec3 drift = driftOf(drifts_, floats);
+        const glm::vec3 came = from.base - (drift - wentBy(floats));
+        const glm::vec3 is = to.base - drift;
+        const glm::vec2 a = xz(came);
+        const glm::vec2 b = xz(is);
+        const float speed = dt > 0.0 ? glm::length(is - came) / static_cast<float>(dt) : 0.0f;
         const float reach = to.radius + plant.radius;
         const glm::vec2 c = xz(plant.root);
-        const float bottom = std::min(from.base.y, to.base.y);
+        const float bottom = std::min(came.y, is.y);
         if (distanceToSegment(a, b, c) > reach || bottom > plant.root.y + plant.height ||
-            std::max(from.base.y, to.base.y) + to.height < plant.root.y) {
+            std::max(came.y, is.y) + to.height < plant.root.y) {
             return;
         }
         const auto known = std::lower_bound(m.plants.begin(), m.plants.end(), p,
@@ -568,10 +595,11 @@ void Recorder::stepPlants(std::size_t i, double now, const Shape& from, const Sh
         r.instance = plant.instance;
         const glm::vec2 at = glm::mix(a, b, part);
         const glm::vec2 away = glm::length(at - c) > 1e-5f ? glm::normalize(at - c) : glm::vec2(0.0f, 1.0f);
-        r.point = glm::vec3(c.x + away.x * plant.radius, std::clamp(to.base.y + 0.5f * to.height, plant.root.y, plant.root.y + plant.height),
-                            c.y + away.y * plant.radius);
+        r.point = glm::vec3(c.x + away.x * plant.radius, std::clamp(is.y + 0.5f * to.height, plant.root.y, plant.root.y + plant.height),
+                            c.y + away.y * plant.radius) +
+                  drift - (1.0f - part) * wentBy(floats);
         r.normal = glm::vec3(away.x, 0.0f, away.y);
-        r.direction = speed > 1e-3f ? level(to.base - from.base) : to.facing;
+        r.direction = speed > 1e-3f ? level(is - came) : to.facing;
         r.kind = Kind::Body;
         r.with = With::Plant;
         r.speed = speed;
@@ -652,7 +680,7 @@ void Recorder::stepBodies(double now, std::span<const BodyStep> bodies) {
 
 void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground) {
     BodyMemory& m = memory_[i];
-    if (m.seen && !m.anew && jumped_[i] == 0 && m.world == in.world) {
+    if (m.seen && !m.anew && jumped_[i] == 0 && m.world == in.world && !solids_.floats()) {
         return;
     }
     m.anew = false;
@@ -693,14 +721,15 @@ void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Sh
         r.other = log_.intern(best.node);
         r.surface = log_.intern(best.surface);
         r.instance = best.instance;
-        r.point = best.point;
+        const glm::vec3 went = wentBy(best.drift);
+        r.point = best.point - (1.0f - part) * went;
         r.normal = best.normal;
         r.direction = shape.facing;
         r.size = 2.0f * shape.radius;
         r.kind = fell ? Kind::Landing : Kind::Object;
         r.with = best.water ? With::Water : With::Ground;
         r.gap = gap;
-        r.speed = fell ? std::max(0.0f, before_[i].base.y - shape.base.y) / static_cast<float>(dt) : 0.0f;
+        r.speed = fell ? std::max(0.0f, before_[i].base.y - shape.base.y + went.y) / static_cast<float>(dt) : 0.0f;
         r.intensity = impactIntensity(r.speed, shape.height);
         m.restingRecord = log_.begin(r);
         m.resting = true;
@@ -805,6 +834,7 @@ void Recorder::samplePath(std::size_t i, double now, const Shape& shape, const G
     if (g.found) {
         s.normal = g.normal;
         s.surface = g.water ? kNoName : log_.intern(g.surface);
+        s.on = log_.intern(g.node);
     }
     m.above = s.above;
     m.went = s.went;
