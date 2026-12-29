@@ -223,7 +223,7 @@
           "type": "number"
         },
         "shadowCascades": {
-          "description": "0 = the quality tier; more than 4 is read as 4.",
+          "description": "The least number of shadow zones for the sun or moon, 1 to 4. The view is split by distance into zones, each with its own shadow map, finest near the camera. Leave it unset (0): the quality level picks the number, and a lower number here changes nothing. Ask for more only for a large view; each zone costs about half a millisecond. With too few, small shadows are missing far away and fade in as the camera comes closer. More than 4 is read as 4.",
           "minimum": 0.0,
           "type": "integer"
         },
@@ -231,6 +231,7 @@
           "type": "number"
         },
         "shadowRange": {
+          "description": "How far from the camera the sun's or moon's shadows reach, in metres. Leave it unset (0): the engine picks a reach that keeps far shadows sharp enough. Set it only when the whole subject is farther away than the shadows reach. A longer reach makes every shadow coarser.",
           "type": "number"
         },
         "shadowResolution": {
@@ -247,6 +248,7 @@
           "description": "0 = the quality tier, or 256..8192 texels (ADR-1867)."
         },
         "shadowSplitLambda": {
+          "description": "How the shadow zones share the distance: 1 gives the near ones the most detail, 0 makes them equally long. Leave it unset: the engine's own split suits most views. Lower it a little when the shadows of small things in the middle distance are missing or fade in as the camera comes closer; near shadows get softer.",
           "type": "number"
         },
         "sky": {

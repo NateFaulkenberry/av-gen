@@ -14215,10 +14215,7 @@ nlohmann::json Composition::toJson(const std::string* onlyNode) const {
         // and this scene has no volume, so the save dropped the range and the reload cast no
         // shadow again -- ADR-207/230's silent deletion, one field along. Written only when the
         // scene has an opinion, so a file that never set it is byte-identical after a round trip.
-        //
-        // Note for whoever comes to `shadowCascades` next: it is still inside that guard, and a
-        // scene that sets cascades without a volume loses them on save for exactly this reason.
-        // Left alone here because fixing it changes files this branch does not own.
+        // (`shadowCascades` is still in that block, which since ADR-2151 is written when any of its values is set.)
         if (volumeSetting_.shadowResolution > 0) { // ADR-1867: outside the volume guard (see above), only when set
             environment["shadowResolution"] = volumeSetting_.shadowResolution;
         }

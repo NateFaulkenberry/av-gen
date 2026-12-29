@@ -55,7 +55,7 @@ steps together. The default is `realtime`.
 
 | | shadow map | cascades | soft shadows | shadow mask |
 |---|---|---|---|---|
-| preview | 1024 | 2 | off | half resolution |
+| preview | 1024 | 3 | off | half resolution |
 | realtime | 2048 | 3 | on | half resolution |
 | high | 2048 | 4 | on | full resolution |
 | offline | 4096 | 4 | on | full resolution |

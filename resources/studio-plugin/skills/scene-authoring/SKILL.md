@@ -183,6 +183,9 @@ The keys a model often gets wrong:
   the scene has none). It casts shadows with `castsShadow: true`; `name` is required.
 - Clouds are the top-level `/clouds`, not under `environment` or `sky`, and need `lobes`: an array of
   `{"c": [x, y, z], "r": radius}` (centre and radius in metres), or a `sea` layer.
+- Leave the sun's shadow zones (`/environment/shadowCascades`, `shadowRange`, `shadowSplitLambda`) unset: the quality
+  level picks them. Do not lower them to save time, a zone costs only about half a millisecond. Ask for more zones only for
+  a large view where shadows are missing far away.
 - Volumetric light is `/environment/volumetricLight` (`{"enabled": true}`), lighting the environment's air: raise
   `environment.volumeDensity` from 0 (about 0.004) or there is nothing to light. Each light's `volumetric` (a number)
   scales how much it scatters. There is no top-level `volumetric` key.
@@ -345,6 +348,8 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
 folder. It returns a job: `job.wait` for it, then read the image. Give a `width` of 1280 for a look (the height follows the project's aspect; go smaller
 only with a reason); `view: draft` is a fast look, and a Draft frame is never a deliverable. A pass that looks black or empty is a finding, not a pass: report it.
 
+- **Approach.** Where the camera moves, look at frames in a row from the moving shot, not one still: no shadow, texture or
+  detail should appear, sharpen or fade in as the camera comes closer.
 - **Belonging.** Judge each thing you add in the full frame: the same light direction, haze and palette as what is round it,
   a shadow, and contact with the ground. If it looks pasted on, redo it.
 - **Real things are models.** A flower, a creature or a lantern is a model, placed as often as needed and moved by routes,

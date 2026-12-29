@@ -102,7 +102,7 @@ struct QualityPolicy {
                representation.spread == 0.0f && materialTier.forceTopTier &&
                !materialTier.enabled && !settings.materialTiers &&
                settings.forcedMaterialTier == MaterialTier::Full && settings.renderScale == 1.0f &&
-               settings.shadowMaskScale == 1.0f && settings.aoResolutionScale == 1.0f &&
+               settings.shadowMaskScale == 1.0f && settings.closeCasterShadows && settings.aoResolutionScale == 1.0f &&
                settings.antialiasFloor == 0.0f && // ADR-1024: a render is exactly as authored
                settings.motionBlur && settings.depthOfField && // ADR-1083: the live gates are open
                // ADR-1094..1098: every Stage 2 lever neutral

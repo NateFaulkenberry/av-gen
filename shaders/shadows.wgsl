@@ -293,6 +293,30 @@ fn cascadeNear(index: u32) -> f32 {
     return select(0.0, shadowBlock.splits[previous], index > 0u);
 }
 
+// ADR-3376: how far, in texels, a cascade lookup is pushed off the surface.
+//
+// The depth bias already clears `2 * (1 + slope)` texels of depth along the light. A filter that
+// reaches `reach` texels to the side of a plane meets it `reach * steepness` texels nearer the light,
+// so the push has only the difference to make good, and `nDotL` turns that depth into a distance
+// along the normal. Adding a full push to a full bias, as this did, lifts the point past whatever
+// casts the shadow: at a far cascade's 8 cm texel that was half a metre, and the shadows of small
+// things were gone until the camera came near.
+//
+// The floor of one texel is for what a plane does not describe: a vertex normal that is not the
+// facet's, and a facet that is not its neighbour's. `most` is the old push; this never exceeds it.
+//
+// Only where the including file sets `kCloseCasters`, which the mask passes do. It is a constant and not a value of the frame
+// because code that is only skipped still costs the lit pass: 0.7 ms at 1080p for this and the second look below.
+const CASCADE_PUSH_FLOOR: f32 = 1.0;
+
+fn cascadePush(nDotL: f32, filterRadius: f32) -> f32 {
+    let steepness = tan(acos(clamp(nDotL, 0.02, 1.0)));
+    let most = (1.0 + 2.0 * (1.0 - nDotL)) * 1.4;
+    let reach = filterRadius + 0.7; // the disc, and the comparison sampler's own footprint
+    let missing = (reach * steepness - 2.0 * (1.0 + min(steepness, 4.0))) * nDotL;
+    return clamp(missing, CASCADE_PUSH_FLOOR, most);
+}
+
 // The visibility one shadow view reports for a point. Split out of `shadowFactor` so that a
 // cascade transition can be crossfaded by evaluating two of them.
 fn shadowVisibility(view: u32, light: GpuLight, worldPos: vec3<f32>, normal: vec3<f32>,
@@ -320,7 +344,10 @@ fn shadowVisibility(view: u32, light: GpuLight, worldPos: vec3<f32>, normal: vec
     }
     // Normal offset: push the sample point off the surface by a texel, more at grazing angles,
     // plus whatever the light asked for in world units (`PunctualLight::shadowBias`).
-    let offset = normal * (texelWorld * (1.0 + 2.0 * (1.0 - nDotL)) * 1.4 + light.extra.w);
+    var offset = normal * (texelWorld * (1.0 + 2.0 * (1.0 - nDotL)) * 1.4 + light.extra.w);
+    if (kCloseCasters && cascaded) {
+        offset = normal * (texelWorld * cascadePush(nDotL, max(light.sizeSoft.w, 0.2) * 1.5) + light.extra.w);
+    }
     let lookup = shadowLookup(view, worldPos + offset);
     if (!lookup.valid) {
         return 1.0;
@@ -392,6 +419,72 @@ fn shadowFactor(light: GpuLight, worldPos: vec3<f32>, normal: vec3<f32>, toLight
         visibility = shadowVisibility(base + face, light, worldPos, normal, toLight, false, rotation, taps);
     } else {
         visibility = shadowVisibility(base, light, worldPos, normal, toLight, false, rotation, taps);
+    }
+    return mix(1.0, visibility, clamp(light.up.w, 0.0, 1.0));
+}
+
+// ---- ADR-3376: the second look ---------------------------------------------------------------------
+//
+// For what the bias above steps over. However it is divided, a bias that keeps a surface from shading itself also loses every
+// caster nearer than itself, and it is measured in texels: a far cascade loses casters that the next one in still sees, so
+// their shadows appeared as the camera came closer. This look uses about half that bias. A lit surface then does shade
+// itself, but never by more than half: the texels it meets lie on both sides of it. A caster covers the whole of the filter.
+// So only cover past one half counts, and it is scaled so that it is never more than the cover itself: a penumbra is left
+// as it was.
+//
+// In functions of its own, which only the mask passes call (shadow_mask.wgsl).
+const CLOSE_CASTER_TAPS: u32 = 6u;
+
+fn closeCasters(view: u32, light: GpuLight, worldPos: vec3<f32>, normal: vec3<f32>, toLight: vec3<f32>,
+                rotation: f32) -> f32 {
+    if (view >= 8u) {
+        return 1.0;
+    }
+    let texelWorld = shadowBlock.views[view].params.x;
+    let lookup = shadowLookup(view, worldPos + normal * (texelWorld * 0.5 + light.extra.w));
+    if (!lookup.valid) {
+        return 1.0;
+    }
+    // `params.y` is `2 * texel + 5 mm` in normalised depth (`reportView`); the bias here is `(1 + slope) * texel + 5 mm`.
+    let slope = min(tan(acos(clamp(dot(normal, toLight), 0.02, 1.0))), 4.0);
+    let depth = lookup.depth - shadowBlock.views[view].params.y * (texelWorld * (1.0 + slope) + 0.005) /
+                                   (texelWorld * 2.0 + 0.005);
+    // The middle of the filter first. It is clear of the surface itself under this bias too, so on open lit ground, which
+    // is most of a picture, the look ends here.
+    let size = shadowBlock.info.x;
+    let middle = textureLoad(shadowAtlas, vec2<i32>(clamp(lookup.uv, vec2<f32>(0.0), vec2<f32>(0.9999)) * size), i32(view), 0);
+    if (middle >= depth) {
+        return 1.0;
+    }
+    let cover = 1.0 - pcf(view, lookup.uv, depth, max(light.sizeSoft.w, 0.2) * 1.5, CLOSE_CASTER_TAPS, rotation);
+    return 1.0 - clamp(cover * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// The second look of one light at a fragment, over the cascades `shadowFactor` reads and blended as they are there. 1 for a
+// light without cascades. The nearest cascade takes it as well: without it there, the shadow of a thing that stands close to a
+// surface was dark in the second cascade and faded as the camera came near enough for the first.
+fn closeCasterFactor(light: GpuLight, worldPos: vec3<f32>, normal: vec3<f32>, toLight: vec3<f32>, viewDepth: f32,
+                     rotation: f32) -> f32 {
+    let flags = u32(light.cone.w + 0.5);
+    if ((flags & FLAG_CASTS_SHADOW) == 0u || (flags & FLAG_CASCADED) == 0u) {
+        return 1.0;
+    }
+    let base = u32(max(light.cone.z, 0.0));
+    let count = u32(max(shadowBlock.info.y, 1.0));
+    let index = cascadeFor(viewDepth, count);
+    let far = shadowBlock.splits[index];
+    let band = (far - cascadeNear(index)) * CASCADE_BLEND;
+    let blends = index + 1u < count && band > 1e-4 && viewDepth > far - band;
+    var visibility = closeCasters(base + index, light, worldPos, normal, toLight, rotation);
+    if (blends) {
+        let next = closeCasters(base + index + 1u, light, worldPos, normal, toLight, rotation);
+        visibility = mix(visibility, next, clamp((viewDepth - (far - band)) / band, 0.0, 1.0));
+    }
+    let lastSplit = shadowBlock.splits[count - 1u];
+    let fadeBand = lastSplit * SHADOW_RANGE_FADE;
+    if (fadeBand > 1e-4 && viewDepth > lastSplit - fadeBand) {
+        let t = clamp((viewDepth - (lastSplit - fadeBand)) / fadeBand, 0.0, 1.0);
+        visibility = mix(visibility, 1.0, t * t);
     }
     return mix(1.0, visibility, clamp(light.up.w, 0.0, 1.0));
 }

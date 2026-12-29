@@ -52,7 +52,7 @@ gpu::ShaderLibrary makeShaders(gpu::Context& ctx) {
 }
 
 std::unique_ptr<rendering::SceneRenderer> makeRenderer(gpu::Context& ctx, gpu::ShaderLibrary& shaders,
-                                                      float texelTarget) {
+                                                      float texelTarget, bool closeLook = true) {
     auto renderer = std::make_unique<rendering::SceneRenderer>(ctx, shaders);
     REQUIRE(renderer->init().has_value());
     // The map term is the subject; the contact march and the occlusion term are not, and both would
@@ -62,6 +62,10 @@ std::unique_ptr<rendering::SceneRenderer> makeRenderer(gpu::Context& ctx, gpu::S
     quality.contactShadows = false;
     quality.ambientOcclusion = false;
     quality.shadowTexelTarget = texelTarget;
+    if (!closeLook) { // the lookup in the lit pass alone, as on High: only the range rule differs between two arms
+        quality.shadowMaskScale = 1.0f;
+        quality.closeCasterShadows = false;
+    }
     renderer->setQualitySettings(quality);
     return renderer;
 }
@@ -227,17 +231,17 @@ struct Bands {
 };
 
 Bands measure(gpu::Context& ctx, gpu::ShaderLibrary& shaders, const WideSceneDesc& desc,
-                       std::uint64_t frame, float texelTarget = 0.08f) {
+                       std::uint64_t frame, float texelTarget = 0.08f, bool closeLook = false) {
     WideSceneDesc off = desc;
     off.castsShadow = false;
     const scene::Scene lit = wideScene(off);
     const scene::Scene shadowed = wideScene(desc);
     // Two renderers, because SceneRenderer caches meshes and textures against the address of the
     // scene it uploaded them from and these two scenes are alive at once anyway.
-    auto a = makeRenderer(ctx, shaders, texelTarget);
+    auto a = makeRenderer(ctx, shaders, texelTarget, closeLook);
     auto unshadowed = a->renderToImage(lit, frameAt(frame), kSize, kSize);
     REQUIRE(unshadowed.has_value());
-    auto b = makeRenderer(ctx, shaders, texelTarget);
+    auto b = makeRenderer(ctx, shaders, texelTarget, closeLook);
     auto dark = b->renderToImage(shadowed, frameAt(frame), kSize, kSize);
     REQUIRE(dark.has_value());
     Bands out;
@@ -298,11 +302,13 @@ TEST_CASE("the shadow fit no longer depends on how wide the world is",
 
     std::vector<float> before;
     std::vector<float> after;
+    std::vector<float> shown; // as a tier with the second look of ADR-3376 shows it
     for (const float extent : {120.0f, 400.0f, 1200.0f}) {
         WideSceneDesc d;
         d.worldHalfExtent = extent;
         before.push_back(measure(*ctx, shaders, d, 31, 0.0f).near.darkenedFraction);
         after.push_back(measure(*ctx, shaders, d, 31, 0.08f).near.darkenedFraction);
+        shown.push_back(measure(*ctx, shaders, d, 31, 0.08f, true).near.darkenedFraction);
     }
     auto spread = [](const std::vector<float>& v) {
         const auto [lo, hi] = std::minmax_element(v.begin(), v.end());
@@ -311,9 +317,12 @@ TEST_CASE("the shadow fit no longer depends on how wide the world is",
     INFO("near-ground coverage over 120/400/1200 m worlds: before "
          << before[0] * 100.0f << "/" << before[1] * 100.0f << "/" << before[2] * 100.0f
          << "%, after " << after[0] * 100.0f << "/" << after[1] * 100.0f << "/" << after[2] * 100.0f
+         << "%, with the second look " << shown[0] * 100.0f << "/" << shown[1] * 100.0f << "/" << shown[2] * 100.0f
          << "%");
     CHECK(spread(before) > 2.0f);  // it did depend on the world's width: 5.27 / 4.53 / 1.81
     CHECK(spread(after) < 1.05f);  // and now it does not: 5.30 / 5.30 / 5.30
+    CHECK(spread(shown) < 1.05f);
+    CHECK(shown[2] >= after[2] * 0.98f); // and the second look loses none of it
 }
 
 TEST_CASE("a small scene is left exactly as it was", "[gpu][shadows][cascades][wide]") {

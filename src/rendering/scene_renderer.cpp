@@ -223,6 +223,7 @@ SceneRenderer::SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders)
       skinning_(std::make_unique<SkinningRenderer>(context, shaders)),
       ao_(std::make_unique<AoRenderer>(context, shaders)),
       shadowMask_(std::make_unique<ShadowMaskRenderer>(context, shaders)),
+      closeCasters_(std::make_unique<ShadowMaskRenderer>(context, shaders, ShadowMaskRenderer::Use::Over)),
       water_(std::make_unique<WaterRenderer>()),
       ecosystem_(std::make_unique<EcosystemRenderer>()),
       astral_(std::make_unique<AstralRenderer>()),
@@ -595,6 +596,9 @@ Result<void> SceneRenderer::initPart0() {
     if (auto r = shadows_->init(sizeof(FrameUniforms)); !r) {
         return r;
     }
+    if (auto r = closeCasters_->init(frameLayout_); !r) {
+        return r;
+    }
     if (auto r = shadowMask_->init(frameLayout_); !r) {
         return r;
     }
@@ -755,6 +759,7 @@ Result<void> SceneRenderer::initTail() {
     simulation_->setTimeline(timeline_.get());
     ao_->setTimeline(timeline_.get());
     shadowMask_->setTimeline(timeline_.get());
+    closeCasters_->setTimeline(timeline_.get());
     postProcessor_->setTimeline(timeline_.get());
     distortion_->setTimeline(timeline_.get());
     temporal_->setTimeline(timeline_.get()); // ADR-1066: the temporal passes were charged to post/meter
@@ -1260,12 +1265,14 @@ void SceneRenderer::rebuildFrameBindGroups() {
         return device.CreateBindGroup(&desc);
     };
     const wgpu::TextureView sceneDepth = linearDepth_.valid() ? linearDepth_.view : linearDepthDefault_.view;
+    // ADR-3376: at most one of the two is active, and `shadowMaskParams.x` says which.
+    const wgpu::TextureView& mask = closeCasters_->active() ? closeCasters_->output() : shadowMask_->output();
     frameBindGroup_ = make(frameUniforms_, shadows_->atlasView(), ao_->output(), sceneDepth,
-                           shadowMask_->output(), fogSkyMap_.view, "frame-bind-group");
+                           mask, fogSkyMap_.view, "frame-bind-group");
     // ADR-1603: the same group with the refraction copy, for the draws after it was taken.
     frameBindGroupRefract_ =
         refractionCopyView_ ? make(frameUniforms_, shadows_->atlasView(), ao_->output(), sceneDepth,
-                                   shadowMask_->output(), fogSkyMap_.view, "frame-bind-group-refract",
+                                   mask, fogSkyMap_.view, "frame-bind-group-refract",
                                    &refractionCopyView_)
                             : frameBindGroup_;
     // The prepass, the shadow passes, the linear-depth pass and the AO passes all write something
@@ -2546,6 +2553,7 @@ QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shad
     q.cityDraft = q.cityDraft || city == DraftTreatment::Reduced; // ADR-2421
     if (shadows == DraftTreatment::Reduced) {
         q.cascadeCount = std::min(q.cascadeCount, 1u);
+        q.cascadeCeiling = 1; // a scene that asks for more does not get them in Draft (ADR-3376)
         q.shadowResolution = std::min(q.shadowResolution, 1024u);
         q.softShadows = false;
         q.shadowPcfTaps = std::min(q.shadowPcfTaps, 6u);
@@ -2967,6 +2975,9 @@ Result<void> SceneRenderer::reloadEngineShaders() {
     }
     if (auto r = postProcessor_->reload(); !r) {
         keep("post.wgsl", r);
+    }
+    if (auto r = closeCasters_->reload(); !r) {
+        keep("shadow_mask.wgsl", r);
     }
     if (auto r = shadowMask_->reload(); !r) {
         keep("shadow_mask.wgsl", r);
@@ -3735,13 +3746,11 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
     sceneRadius = std::clamp(sceneRadius, 1.0f, std::max(scene.camera.farPlane, 2.0f));
 
     const double shadowMs = stats_.shadows.shadowMs;
-    // A scene may say how many cascades its scale needs; the tier says how many the machine can
-    // afford. The scene wins when it has an opinion, because a cascade's worth depends on how much
-    // world it has to cover.
+    // A scene may ask for more cascades than its tier, for a large view; never for fewer (ADR-3376). It used to replace
+    // the tier's count, so a scene that said 2 to save time in the editor had 2 in its final render as well.
     QualitySettings shadowQuality = qualitySettings_;
-    if (scene.environment.shadowCascades > 0) {
-        shadowQuality.cascadeCount = std::clamp(scene.environment.shadowCascades, 1u, 4u);
-    }
+    shadowQuality.cascadeCount =
+        cascadesFor(qualitySettings_.cascadeCount, scene.environment.shadowCascades, qualitySettings_.cascadeCeiling);
     // ADR-1867: a scene may ask for a finer shadow map than its tier; never a coarser one.
     if (scene.environment.shadowResolution > 0) {
         shadowQuality.shadowResolution = std::max(shadowQuality.shadowResolution,
@@ -4720,10 +4729,17 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                             scene.camera.farPlane);
         stats_.shadowMask = shadowMask_->stats();
         const bool on = shadowMask_->active();
-        frame.shadowMaskParams = glm::vec4(on ? 1.0f : 0.0f,
-                                           on ? static_cast<float>(stats_.shadowMask.lights) : 0.0f,
-                                           static_cast<float>(std::max(stats_.shadowMask.width, 1u)),
-                                           static_cast<float>(std::max(stats_.shadowMask.height, 1u)));
+        // ADR-3376: with no mask to take the second look at the cascades, a pass of its own does.
+        closeCasters_->update(hdr_.width(), hdr_.height(), qualitySettings_,
+                              !on && directionalCasts && shadows_->stats().cascades > 1,
+                              static_cast<std::uint32_t>(frame.lightCounts.x + 0.5f), scene.camera.effectiveFovY(), aspect,
+                              scene.camera.nearPlane, scene.camera.farPlane);
+        const bool close = closeCasters_->active();
+        const ShadowMaskStats& read = close ? closeCasters_->stats() : stats_.shadowMask;
+        frame.shadowMaskParams = glm::vec4(close ? 2.0f : on ? 1.0f : 0.0f,
+                                           on || close ? static_cast<float>(read.lights) : 0.0f,
+                                           static_cast<float>(std::max(read.width, 1u)),
+                                           static_cast<float>(std::max(read.height, 1u)));
     }
     // ADR-207/702: the surface waves (RenderStage::Material), already resolved and packed by whoever owns the scene. The
     // renderer copies them and never resolves them -- a source is a hero name or the camera's
@@ -5584,7 +5600,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     const bool needsDepthPrepass = traced || refractionWanted || glossySsrActive || ao_->active() ||
                                    (qualitySettings_.contactShadows && scene.environment.contactShadows) ||
                                    scene.environment.depthPrepass || // ADR-1406
-                                   shadowMask_->encoded() || !scene.waters.empty() || shardsWantDepth ||
+                                   shadowMask_->encoded() || closeCasters_->encoded() || !scene.waters.empty() || shardsWantDepth ||
                                    std::any_of(environments_.begin(), environments_.end(), // ADR-1200: the seam
                                                [&](const EnvironmentRenderer* e) { return e->wants(scene); });
     // ---- water surfaces (ADR-099) ----
@@ -6053,6 +6069,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // Last of the prepass group: it wants the shadow atlas (drawn above) and the linear depth
         // (resolved just now), and the lit pass that follows wants it.
         shadowMask_->encode(encoder, frameBindGroupMask_);
+        closeCasters_->encode(encoder, frameBindGroupMask_);
     }
     stage(cpu.depthEncodeMs);
 
@@ -7333,6 +7350,7 @@ void SceneRenderer::collectFrameTimings() {
     simulation_->collectTimings();
     ao_->collectTimings();
     shadowMask_->collectTimings();
+    closeCasters_->collectTimings();
     distortion_->collectTimings();
 
     stats_.gpuFrameMs = timeline_->frameMs();

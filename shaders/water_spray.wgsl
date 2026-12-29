@@ -5,6 +5,7 @@
 //
 // Group 0 is the frame's; group 1 is this pass's: the feet of the falls (water.wgsl reads the same buffer) .
 #include "common.wgsl"
+const kCloseCasters: bool = false;
 #include "shadows.wgsl"
 
 struct WaterPlunges {

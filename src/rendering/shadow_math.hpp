@@ -20,6 +20,10 @@ namespace avgen::rendering {
 constexpr std::uint32_t kMaxShadowViews = 8;
 constexpr std::uint32_t kMaxCascades = 4;
 
+// How many cascades a frame gets: the more of what the quality level gives and what the scene asks for (0 = nothing
+// asked), under the ceiling the live ladder or Draft set (ADR-3376).
+[[nodiscard]] std::uint32_t cascadesFor(std::uint32_t level, std::uint32_t scene, std::uint32_t ceiling);
+
 // One shadow view: a light-space matrix, the world size of one of its texels (the normal-offset
 // bias scale) and which light it belongs to.
 struct ShadowView {
@@ -265,7 +269,7 @@ struct ShadowViewReport {
     float worldBias = 0.0f;
     float depthBias = 0.0f;
     // The normal offset the shader pushes the sample point along, at normal incidence. The shader's
-    // full expression is `texel * (1 + 2 * (1 - NdotL)) * 1.4 + light.shadowBias`; this is its
+    // full expression grows as the light grazes the surface (`shadowVisibility` in shaders/shadows.wgsl); this is its
     // value at NdotL = 1, which is the floor.
     float normalOffset = 0.0f;
     std::uint32_t entityDraws = 0;    // entity draws this view recorded

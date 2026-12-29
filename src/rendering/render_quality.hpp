@@ -82,6 +82,10 @@ inline constexpr float kLiveAntialiasFloor = 0.75f;
 struct QualitySettings {
     std::uint32_t shadowResolution = 2048; // one cascade / spot map, square
     std::uint32_t cascadeCount = 3;
+    // ADR-3376: the most cascades a frame may have, whatever the scene asks for. A scene's `shadowCascades` can raise
+    // `cascadeCount` and never lower it, so what has to be able to lower it -- the live quality ladder, Draft -- says so
+    // here. 4 (neutral) at every tier.
+    std::uint32_t cascadeCeiling = 4;
 
     // ADR-112: the largest world size one shadow-map texel of the *coarsest* cascade may cover, in
     // metres, at the reference resolution `kShadowRangeReference` (2048). The shadowed range is
@@ -154,6 +158,11 @@ struct QualitySettings {
     // pass. 1.0 means "no mask pass": the lit pass computes the term per pixel, exactly as it did
     // before the mask existed, which is what keeps offline renders unchanged.
     float shadowMaskScale = 0.5f;
+
+    // ADR-3376: whether a far shadow cascade keeps the shadows of what stands close to a surface: a smaller bias and a second
+    // look. The mask pass takes both; where there is none (`shadowMaskScale` 1), a full-size pass of its own does, and the lit
+    // pass takes the darker of that and its own term. Off at High, for its cost.
+    bool closeCasterShadows = true;
 
     // ADR-255, DIAGNOSTIC ONLY: build the mask at full resolution *and let the lit pass read it*,
     // whatever `shadowMaskScale` says. No tier sets this and nothing ships with it. It exists so
@@ -478,7 +487,7 @@ struct QualitySettings {
         switch (tier) {
         case QualityTier::Preview:
             q.shadowResolution = 1024;
-            q.cascadeCount = 2;
+            q.cascadeCount = 3; // ADR-3376: two left small shadows to sharpen in as the camera came nearer
             q.shadowPcfTaps = 6;
             q.pcssBlockerTaps = 6;
             q.softShadows = false;
@@ -528,6 +537,7 @@ struct QualitySettings {
             break;
         case QualityTier::High:
             q.shadowMaskScale = 1.0f; // the reference live picture: the term at full resolution
+            q.closeCasterShadows = false; // ADR-3376
             q.shadowResolution = 2048;
             q.cascadeCount = 4;
             q.shadowPcfTaps = 20;

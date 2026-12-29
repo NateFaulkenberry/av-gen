@@ -294,10 +294,10 @@ TEST_CASE("the same visual bias is a different number in every cascade", "[shado
     CHECK(worldSpread > 5.0f);
     CHECK(normalisedSpread < 2.0f);
 
-    // The normal offset is the shader's floor at normal incidence: one texel times 1.4.
+    // The normal offset is the shader's floor at normal incidence: one texel for a cascade (ADR-3376).
     for (std::size_t i = 0; i < views.size(); ++i) {
         CHECK_THAT(report[i].normalOffset,
-                   Catch::Matchers::WithinRel(views[i].texelWorldSize * 1.4f, 1e-5f));
+                   Catch::Matchers::WithinRel(views[i].texelWorldSize, 1e-5f));
     }
 }
 
