@@ -65,13 +65,20 @@ struct VolumeRenderer::Impl {
     // ADR-3383: the march without the self-shadow march and the kinds that are not a fog, built the first time a frame
     // can take it. While it compiles in the background (`deferPipelines`, the live editor) the general one draws.
     wgpu::ShaderModule module;
-    wgpu::RenderPipeline plainMarchPipeline;
-    std::shared_ptr<gpu::BackgroundPipeline> plainBackground;
+    // A march with some of its overrides off (rendering/volume_features.hpp).
+    struct SpecialMarch {
+        const char* label;
+        std::array<const char*, 2> off;
+        wgpu::RenderPipeline pipeline;
+        std::shared_ptr<gpu::BackgroundPipeline> background;
+        bool failed = false;
+    };
+    SpecialMarch plain{"volume-march-plain", {"VOL_SELF_SHADOW", "VOL_KINDS"}, {}, {}, false};
+    SpecialMarch smoke{"volume-march-smoke", {"VOL_AIR_SHADOW", "VOL_STORMS"}, {}, {}, false}; // ADR-3384
     bool deferPipelines = false;
-    bool plainFailed = false;
-    bool plainThisFrame = false;
-    bool ensurePlainMarch();
-    void keepPlainMarch() const;
+    VolumeMarch marchKind = VolumeMarch::General; // what draws this frame
+    bool ensureMarch(SpecialMarch& march);
+    void keepMarch(const SpecialMarch& march) const;
     wgpu::RenderPipeline compositePipeline;
     wgpu::Buffer uniforms;
     wgpu::Buffer fieldBlock;
@@ -318,27 +325,27 @@ Result<wgpu::RenderPipeline> VolumeRenderer::Impl::finish(const wgpu::RenderPipe
     return pipeline;
 }
 
-void VolumeRenderer::Impl::keepPlainMarch() const {
+void VolumeRenderer::Impl::keepMarch(const SpecialMarch& march) const {
     // The next renderer's identical pipeline is then Dawn's at once (see gpu::retainPipeline).
-    if (plainMarchPipeline && std::getenv("AVGEN_NO_PIPELINE_RETAIN") == nullptr) {
-        gpu::retainPipeline(context.device(), plainMarchPipeline);
+    if (march.pipeline && std::getenv("AVGEN_NO_PIPELINE_RETAIN") == nullptr) {
+        gpu::retainPipeline(context.device(), march.pipeline);
     }
 }
 
-bool VolumeRenderer::Impl::ensurePlainMarch() {
-    if (plainMarchPipeline) {
+bool VolumeRenderer::Impl::ensureMarch(SpecialMarch& march) {
+    if (march.pipeline) {
         return true;
     }
-    if (plainFailed || !module) {
+    if (march.failed || !module) {
         return false;
     }
-    if (!plainBackground) {
+    if (!march.background) {
         wgpu::ColorTargetState target{};
         target.format = colorFormat;
         target.writeMask = wgpu::ColorWriteMask::All;
         std::array<wgpu::ConstantEntry, 2> off{}; // rendering/volume_features.hpp
-        off[0].key = "VOL_SELF_SHADOW";
-        off[1].key = "VOL_KINDS";
+        off[0].key = march.off[0];
+        off[1].key = march.off[1];
         wgpu::FragmentState fragment{};
         fragment.module = module;
         fragment.entryPoint = "fs_volume";
@@ -347,7 +354,7 @@ bool VolumeRenderer::Impl::ensurePlainMarch() {
         fragment.constantCount = off.size();
         fragment.constants = off.data();
         wgpu::RenderPipelineDescriptor desc{};
-        desc.label = "volume-march-plain";
+        desc.label = march.label;
         desc.layout = pipelineLayout;
         desc.vertex.module = module;
         desc.vertex.entryPoint = "vs_volume";
@@ -357,31 +364,31 @@ bool VolumeRenderer::Impl::ensurePlainMarch() {
         desc.multisample.mask = 0xFFFFFFFFu;
         desc.fragment = &fragment;
         if (deferPipelines) {
-            plainBackground = std::make_shared<gpu::BackgroundPipeline>();
-            gpu::startBackgroundRenderPipeline(context.device(), &desc, plainBackground);
+            march.background = std::make_shared<gpu::BackgroundPipeline>();
+            gpu::startBackgroundRenderPipeline(context.device(), &desc, march.background);
             return false;
         }
-        auto made = finish(desc, "volume-march-plain");
+        auto made = finish(desc, march.label);
         if (!made) {
-            log::warn("volume: the march without the unused features failed ({}); the general one draws",
+            log::warn("volume: the pipeline '{}' failed ({}); the general one draws", march.label,
                       made.error().message);
-            plainFailed = true;
+            march.failed = true;
             return false;
         }
-        plainMarchPipeline = *made;
-        keepPlainMarch();
+        march.pipeline = *made;
+        keepMarch(march);
         return true;
     }
-    if (!plainBackground->done) {
+    if (!march.background->done) {
         return false;
     }
-    if (plainBackground->failed) {
-        log::warn("volume: the march without the unused features failed in the background ({}); the general one draws",
-                  plainBackground->error);
-        plainFailed = true;
+    if (march.background->failed) {
+        log::warn("volume: the pipeline '{}' failed in the background ({}); the general one draws", march.label,
+                  march.background->error);
+        march.failed = true;
         return false;
     }
-    plainMarchPipeline = plainBackground->pipeline;
+    march.pipeline = march.background->pipeline;
     return true;
 }
 
@@ -443,9 +450,11 @@ Result<void> VolumeRenderer::Impl::createPipelines(const wgpu::ShaderModule& sou
     }
     compositePipeline = *composite;
     module = source;
-    plainMarchPipeline = nullptr; // a reload's is made from the new source when a frame next asks
-    plainBackground.reset();
-    plainFailed = false;
+    for (SpecialMarch* special : {&plain, &smoke}) { // a reload's are made from the new source when a frame next asks
+        special->pipeline = nullptr;
+        special->background.reset();
+        special->failed = false;
+    }
     return {};
 }
 
@@ -710,11 +719,16 @@ void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, st
 
     im.activeThisFrame = true;
     im.marchThisFrame = march;
-    im.plainThisFrame = march && quality.volumeSpecialised &&
-                        volumeFeatures(scene.atmospherics, static_cast<int>(u.selfShadow.x), u.selfShadow.y,
-                                       u.mediaInfo.y) == 0 &&
-                        im.ensurePlainMarch(); // ADR-3383
-    stats_.plainMarch = im.plainThisFrame;
+    im.marchKind = VolumeMarch::General;
+    if (march && quality.volumeSpecialised) { // ADR-3383, ADR-3384
+        const VolumeMarch wanted = volumeMarchFor(scene.atmospherics, static_cast<int>(u.selfShadow.x),
+                                                  u.selfShadow.y, u.mediaInfo.y);
+        if (wanted != VolumeMarch::General && im.ensureMarch(wanted == VolumeMarch::Plain ? im.plain : im.smoke)) {
+            im.marchKind = wanted;
+        }
+    }
+    stats_.plainMarch = im.marchKind == VolumeMarch::Plain;
+    stats_.smokeMarch = im.marchKind == VolumeMarch::Smoke;
     stats_.steps = march ? static_cast<std::uint32_t>(steps) : 0u;
     stats_.glowSystems = glowSystems;
     // ADR-578 (§39): the two numbers that decide this pass's cost and were not in any record.
@@ -754,7 +768,9 @@ void VolumeRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::TextureVi
             im.timeline != nullptr ? im.timeline->mark("volume.march", gpu::FrameTimeline::PassKind::Render)
                                    : nullptr;
         gpu::encodePass(im.timeline, encoder, desc, im.half.width(), im.half.height(), [&](wgpu::RenderPassEncoder& pass, bool) {
-            pass.SetPipeline(im.plainThisFrame ? im.plainMarchPipeline : im.marchPipeline);
+            pass.SetPipeline(im.marchKind == VolumeMarch::Plain   ? im.plain.pipeline
+                             : im.marchKind == VolumeMarch::Smoke ? im.smoke.pipeline
+                                                                  : im.marchPipeline);
             pass.SetBindGroup(0, frameBindGroup);
             pass.SetBindGroup(1, im.marchGroup);
             pass.Draw(3);
@@ -788,14 +804,20 @@ void VolumeRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::TextureVi
 void VolumeRenderer::setDeferredPipelines(bool on) { impl_->deferPipelines = on; }
 
 std::size_t VolumeRenderer::pendingPipelines() const {
-    return impl_->plainBackground && !impl_->plainBackground->done ? 1 : 0;
+    std::size_t pending = 0;
+    for (const Impl::SpecialMarch* special : {&impl_->plain, &impl_->smoke}) {
+        pending += special->background && !special->background->done ? 1u : 0u;
+    }
+    return pending;
 }
 
 void VolumeRenderer::retainOnDemandPipelines() {
-    if (impl_->plainBackground && impl_->plainBackground->done) {
-        static_cast<void>(impl_->ensurePlainMarch());
+    for (Impl::SpecialMarch* special : {&impl_->plain, &impl_->smoke}) {
+        if (special->background && special->background->done) {
+            static_cast<void>(impl_->ensureMarch(*special));
+        }
+        impl_->keepMarch(*special);
     }
-    impl_->keepPlainMarch();
 }
 
 void VolumeRenderer::setTimeline(gpu::FrameTimeline* timeline) { impl_->timeline = timeline; }

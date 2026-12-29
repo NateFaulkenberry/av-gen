@@ -64,6 +64,7 @@ struct VolumeStats {
     std::uint32_t placedShadowSteps = 0; // ADR-3191: the shadow march's steps for placed volumes this frame (0 = none)
     std::uint32_t placedShaded = 0;      // ...and how many placed volumes were shaded
     bool plainMarch = false;             // ADR-3383: drawn by the pipeline without the features the frame does not use
+    bool smokeMarch = false;             // ADR-3384: drawn by the one for fogs and placed volumes that shade themselves
     bool halfResolution = true;         // true when the march runs below the scene's resolution
     // ADR-139: what the tier actually asked for and what it produced, so a reader of a record
     // can tell a scale that was applied from one that was clamped away by a small viewport.

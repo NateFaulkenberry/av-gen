@@ -10,7 +10,9 @@
 using namespace avgen;
 using rendering::QualitySettings;
 using rendering::QualityTier;
+using rendering::VolumeMarch;
 using rendering::volumeFeatures;
+using rendering::volumeMarchFor;
 
 namespace {
 
@@ -47,6 +49,28 @@ TEST_CASE("a medium that shades the light needs the self-shadow march", "[volume
     CHECK(volumeFeatures(air, 4, 1.0f, 0.0f) == rendering::kVolumeSelfShadow);
     CHECK(volumeFeatures(air, 4, 0.0f, 0.0f) == 0); // the shader's own test: no strength, no march
     CHECK(volumeFeatures(air, 0, 0.0f, 2.0f) == rendering::kVolumeSelfShadow); // a placed volume's own steps
+}
+
+TEST_CASE("smoke, with or without fogs beside it, has its own march", "[volume][adr3384]") {
+    using enum world::EffectKind;
+    CHECK(volumeMarchFor(airOf({Volume}), 0, 1.0f, 4.0f) == VolumeMarch::Smoke);
+    CHECK(volumeMarchFor(airOf({Volume, Volume, Volume, Volume}), 0, 1.0f, 4.0f) == VolumeMarch::Smoke); // every slot
+    CHECK(volumeMarchFor(airOf({Volume, VolumetricFog}), 0, 1.0f, 4.0f) == VolumeMarch::Smoke);
+    CHECK(volumeMarchFor(airOf({VolumetricFog, VolumetricFog, VolumetricFog, Volume}), 0, 1.0f, 4.0f) ==
+          VolumeMarch::Smoke);
+    CHECK(volumeMarchFor(airOf({Volume}), 0, 1.0f, 0.0f) == VolumeMarch::Smoke); // smoke that does not shade itself
+    CHECK(volumeMarchFor(airOf({Volume}), 4, 0.0f, 4.0f) == VolumeMarch::Smoke); // steps with no strength shade nothing
+}
+
+TEST_CASE("smoke beside anything else, or in air that shades itself, takes the general march", "[volume][adr3384]") {
+    using enum world::EffectKind;
+    CHECK(volumeMarchFor(airOf({Volume, Tornado}), 0, 1.0f, 4.0f) == VolumeMarch::General);
+    CHECK(volumeMarchFor(airOf({Volume, VolumetricFog, Volume, Vortex}), 0, 1.0f, 4.0f) == VolumeMarch::General);
+    CHECK(volumeMarchFor(airOf({Volume, VolumetricFog}), 4, 1.0f, 4.0f) == VolumeMarch::General);
+    CHECK(volumeMarchFor(airOf({VolumetricFog}), 4, 1.0f, 0.0f) == VolumeMarch::General);
+    // and fogs alone, or nothing, keep the smaller one
+    CHECK(volumeMarchFor(airOf({VolumetricFog}), 0, 1.0f, 0.0f) == VolumeMarch::Plain);
+    CHECK(volumeMarchFor(airOf({}), 0, 1.0f, 0.0f) == VolumeMarch::Plain);
 }
 
 TEST_CASE("every live tier may drop what a march does not use, and Offline never does", "[volume][adr3383]") {

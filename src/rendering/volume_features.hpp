@@ -6,6 +6,8 @@
 // loop. Each is a WGSL `override` bool in volume.wgsl, `true` by default, so the general pipeline is the shader as it
 // is written. A frame that provably needs neither is drawn with a pipeline
 // that has them compiled out, on the tiers that allow it (`QualitySettings::volumeSpecialised`).
+// ADR-3384: and a frame of smoke -- placed volumes, with or without fogs beside them -- with one that shades through the
+// volumes' grids alone and has no tornado or vortex in it.
 
 #include "world/atmospherics.hpp"
 
@@ -37,6 +39,32 @@ inline constexpr std::uint32_t kAllVolumeFeatures = kVolumeSelfShadow | kVolumeK
         }
     }
     return mask;
+}
+
+// The pipelines the march can be drawn with.
+enum class VolumeMarch : std::uint8_t {
+    General, // the shader as it is written
+    Plain,   // ADR-3383: fogs alone, or no medium, and nothing shades the light
+    Smoke,   // ADR-3384: fogs and placed volumes in any number, where only placed volumes shade the light
+};
+
+// The pipeline a frame can be drawn with, from the same numbers `volumeFeatures` reads.
+[[nodiscard]] inline VolumeMarch volumeMarchFor(const world::AtmosphericFrame& air, int shadowSteps,
+                                                float shadowStrength, float placedShadowSteps) {
+    if (volumeFeatures(air, shadowSteps, shadowStrength, placedShadowSteps) == 0) {
+        return VolumeMarch::Plain;
+    }
+    if (shadowSteps > 0 && shadowStrength > 0.0f) {
+        return VolumeMarch::General;
+    }
+    const std::size_t count = std::min<std::size_t>(air.mediumCount, world::kMaxMedia);
+    for (std::size_t slot = 0; slot < count; ++slot) {
+        const auto kind = static_cast<world::EffectKind>(static_cast<std::uint32_t>(air.media[slot].lane[15].x + 0.5f));
+        if (kind != world::EffectKind::VolumetricFog && kind != world::EffectKind::Volume) {
+            return VolumeMarch::General;
+        }
+    }
+    return VolumeMarch::Smoke;
 }
 
 } // namespace avgen::rendering
