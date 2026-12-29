@@ -111,6 +111,7 @@ bool WorkSlicer::cutAndWait(wgpu::CommandEncoder& encoder, std::string_view labe
     encoder = context_.device().CreateCommandEncoder();
     openMs_ = 0.0;
     lastPieceMs_ = run.ms;
+    ++stats_.waits;
     if (run.ms > stats_.longestMs) {
         stats_.longestMs = run.ms;
         stats_.longestLabel = label;

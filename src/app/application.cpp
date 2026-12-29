@@ -10114,7 +10114,7 @@ int Application::runLive() {
             const gpu::WorkSlicer::Stats& s = renderer_->slicer().stats();
             log::warn("slow frame at frame {}, {:.2f} s: {}; scene recording:{} {} submitted early, {} waited for (longest {:.1f} ms{}{}){}{}; "
                       "all threads waited {:.1f} ms for a processor; {} pictures handed over and not yet shown",
-                      framesRendered, time.renderTime, laps_.describe(), scene, s.cuts, s.bands, s.longestMs,
+                      framesRendered, time.renderTime, laps_.describe(), scene, s.cuts, s.waits, s.longestMs,
                       s.longestLabel.empty() ? "" : ", ", s.longestLabel, s.why.empty() ? "" : ": ", s.why, processorWaitMs() - slowFrameProcessorWait_,
                       pictures_.handover.given - pictures_.handover.reported);
         }

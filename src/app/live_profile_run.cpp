@@ -506,7 +506,8 @@ int Application::runLiveProfileHeadless() {
     // A frame that was cut into pieces waited for the GPU, which a live show pays for (ADR-3274): say which pass asked.
     const auto noteCut = [&](int frame) {
         if (const auto& cut = renderer_->slicer().stats(); !cut.why.empty()) {
-            log::info("live profile: frame {} was cut, {} pass(es) in pieces, {} submitted early: {}", frame, cut.slicedPasses, cut.cuts, cut.why);
+            log::info("live profile: frame {} was cut, {} pass(es) in pieces, {} waited for, {} submitted early: {}", frame, cut.slicedPasses, cut.waits,
+                      cut.cuts, cut.why);
         }
     };
     while (true) {

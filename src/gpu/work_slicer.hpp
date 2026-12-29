@@ -74,6 +74,7 @@ public:
         std::uint32_t slicedPasses = 0; // this frame
         std::uint32_t bands = 0;
         std::uint32_t cuts = 0;         // submissions without a wait
+        std::uint32_t waits = 0;        // submissions waited for
         double longestMs = 0.0;         // the longest waited piece
         std::string longestLabel;
         std::string why;                // the first pass that was cut or submitted ahead of, and the cost it was expected to have
