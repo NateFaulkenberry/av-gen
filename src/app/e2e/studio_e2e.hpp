@@ -448,6 +448,7 @@ private:
     int warmup_ = 0;
     int settle_ = 0;
     int settleEscapes_ = 0;
+    bool closeSettings_ = false; // a failed test left Settings open: closed once its picture is taken
     bool testStarted_ = false; // startTest() ran for tests_[test_]
     bool cleaningUp_ = false;  // the verdict is in; tests_[test_].cleanup is running
     std::size_t cleanupStep_ = 0;
