@@ -837,6 +837,11 @@ std::string eventTypeList() {
     return out;
 }
 
+constexpr const char* kNoBuildFound =
+    "No build was found here. That does not mean there is none: builds are often missed in finished masters, which hardly get "
+    "louder. Look for a stem named for one (build, riser, sweep, fill), and at onsets, brightness and bass in the bars before a "
+    "big entrance.";
+
 ToolResult findEventsTool(const json& args, ToolContext& ctx) {
     app::Engine& engine = ctx.engine();
     const SongRead read = readSong(engine);
@@ -872,6 +877,7 @@ ToolResult findEventsTool(const json& args, ToolContext& ctx) {
 
     const music::EventsResult found = music::findEvents(read.input);
     json events = json::array();
+    bool buildFound = false; // among all that match, shown or not
     std::size_t total = 0;
     for (const music::MusicEvent& e : found.events) {
         if (!types.empty() && !types.contains(music::eventTypeName(e.type))) {
@@ -885,6 +891,7 @@ ToolResult findEventsTool(const json& args, ToolContext& ctx) {
             continue;
         }
         ++total;
+        buildFound = buildFound || e.type == music::EventType::Build;
         if (events.size() < limit) {
             events.push_back(eventJson(e));
         }
@@ -903,7 +910,12 @@ ToolResult findEventsTool(const json& args, ToolContext& ctx) {
     out["barSeconds"] = round3(found.barSeconds);
     out["barsFromBeatGrid"] = found.barsFromBeatGrid;
     out["unavailable"] = unavailableJson(found.unavailable);
-    return ToolResult::ok(std::move(out), fmt::format("{} event(s)", total));
+    // The rules look for a level that climbs, which a loud, finished master hardly does (docs/music-intelligence/05-evaluation.md).
+    // An answer without a build must not read as a song without one.
+    if ((types.empty() || types.contains("build")) && !buildFound) {
+        out["buildsNote"] = kNoBuildFound;
+    }
+    return ToolResult::ok(std::move(out), fmt::format("{} event(s){}", total, out.contains("buildsNote") ? "; no build found, which does not mean there is none" : ""));
 }
 
 // ---- audio.compare_sections -----------------------------------------------------------------------------------------
@@ -1679,7 +1691,7 @@ void registerMusicTools(ToolRegistry& registry) {
         "Entrances and exits of stems, silences, builds, drops and breaks, found by rules over the finished analysis (no model, "
         "nothing named by an instrument). Each event has its type, when (start and end, or `at` for an instant), the stems "
         "it is about, a confidence, kind and the plain-words `basis` it was found from. Builds and drops are the least "
-        "certain: read the basis, and check a surprising one with audio.get_timeline. No chord changes, melody or notes are found. Filters: types, start and end, stem. "
+        "certain: read the basis, and check a surprising one with audio.get_timeline. Most builds in finished songs are missed: none listed does not mean none there. No chord changes, melody or notes are found. Filters: types, start and end, stem. "
         "Time order; `limit` (default 40, most 200) cuts the list and `total`, `leftOut` and `note` say so. Starts nothing. "
         "Refused in a live show: it takes tens of milliseconds on a long song.",
         schema::object({{"types", schema::array(schema::string("An event type", {"entrance", "exit", "silence", "build", "drop", "break"}),
@@ -1693,6 +1705,7 @@ void registerMusicTools(ToolRegistry& registry) {
                         {"total", schema::integer("Events that match")},
                         {"shown", schema::integer("Events returned")},
                         {"leftOut", schema::integer("Events not returned")},
+                        {"buildsNote", schema::string("Present when no build was found: builds are often missed, so it is not proof there is none")},
                         {"limit", schema::integer("The limit used")},
                         {"barSeconds", schema::number("What a bar was taken to be")},
                         {"barsFromBeatGrid", schema::boolean("True when bars came from the beat grid, else two seconds")},
