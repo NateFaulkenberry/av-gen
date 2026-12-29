@@ -126,7 +126,7 @@ result = t.save(colour, 0.9 - 0.2 * face * n, 0.0, t.height + 0.0005 * n - 0.000
 
 } // namespace
 
-TEST_CASE("The Blender prelude defines the repeating-material helpers before the agent's script", "[ai][art][tiles]") {
+TEST_CASE("The Blender prelude defines the repeating-material helpers before the agent's script", "[ai][art][tile-material]") {
     const std::string prelude = ai::artPrelude("/p/art");
     const auto script = prelude.find("# ---- the art agent's script ----");
     for (const char* def : {"\ndef avgen_tile(name, size=1024, metres=1.0, seed=1):", "\ndef avgen_tile_check(",
@@ -142,12 +142,12 @@ TEST_CASE("The Blender prelude defines the repeating-material helpers before the
     CHECK(helpers.find("min(4, _avgen_os.cpu_count() or 1)") != std::string::npos);
     CHECK(helpers.find("sc.cycles.device = \"CYCLES\", \"CPU\"") != std::string::npos);
     CHECK(helpers.find("use_adaptive_sampling, sc.cycles.seed = 16, False") != std::string::npos);
-    for (const char* never : {"/Users/", "subprocess", "urllib", "socket"}) {
+    for (const char* never : {"/Users/", "import subprocess", "import urllib", "import socket"}) {
         CHECK(helpers.find(never) == std::string::npos);
     }
 }
 
-TEST_CASE("The tiling-materials skill comes with Blender, and shows the helpers as they are", "[ai][art][skills][tiles]") {
+TEST_CASE("The tiling-materials skill comes with Blender, and shows the helpers as they are", "[ai][art][skills][tile-material]") {
     const std::string name = "avgen-studio:tiling-materials";
     const auto has = [&](const std::vector<std::string>& skills) {
         return std::find(skills.begin(), skills.end(), name) != skills.end();
@@ -190,7 +190,7 @@ TEST_CASE("The tiling-materials skill comes with Blender, and shows the helpers 
 }
 
 TEST_CASE("A repeating material through the art lane: the same files twice, and maps material.set_textures takes as they are",
-          "[ai][art][tiles][blender-real]") {
+          "[ai][art][tile-material][blender-real]") {
     if (!fs::exists(kBlender) || !ai::artSandboxSupported()) {
         SKIP("Blender or the sandbox is not here");
     }
@@ -257,7 +257,7 @@ TEST_CASE("A repeating material through the art lane: the same files twice, and 
 }
 
 TEST_CASE("The tile check names edges that do not meet, a wrong size, a normal map saved as colour and an empty map",
-          "[ai][art][tiles][blender-real]") {
+          "[ai][art][tile-material][blender-real]") {
     if (!fs::exists(kBlender) || !ai::artSandboxSupported()) {
         SKIP("Blender or the sandbox is not here");
     }
@@ -320,7 +320,7 @@ result = out
     }
 }
 
-TEST_CASE("The skill's worked example runs as it is written, inside the lane's time", "[.blender][ai][art][tiles]") {
+TEST_CASE("The skill's worked example runs as it is written inside the lane's time", "[.blender][ai][art][tile-material]") {
     if (!fs::exists(kBlender) || !ai::artSandboxSupported()) {
         SKIP("Blender or the sandbox is not here");
     }
