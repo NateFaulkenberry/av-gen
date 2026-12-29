@@ -4,6 +4,7 @@
 
 #include "app/e2e/studio_e2e.hpp"
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -97,6 +98,15 @@ void addTakeTests(std::vector<TestDef>& out);    // ADR-3335..3340
 // Perform's ways in and out, as the perform tests use them.
 StepResult goLiveFromAnywhere(Driver& d); // Cmd+Shift+L and the sheet; done when already in Perform
 StepResult stopTransport(Driver& d);
+// A take recorded and played with the shortcuts and buttons a person uses (tests_takes.cpp).
+void recordTake(T& t, double seconds); // Perform is left; its folder is in vars["takeDir"]
+void playTake(T& t);                   // through Show setup, until it plays
+void stopTake(T& t);
+void takeCleanUp(T& t);                // nothing playing, no input, the take removed
+void projectBackHome(T& t);            // cleanup steps: the project closed without saving, Home shown
+StepResult closeSettingsWithButton(Driver& d); // done when it is closed already
+// A model of one quad with three big pictures, made here; an error text, empty when written.
+std::string writeTexturedGlb(const std::filesystem::path& path);
 void addTimelineTests(std::vector<TestDef>& out); // ADR-2900
 void addModulationTests(std::vector<TestDef>& out); // ADR-2980
 void addFileAccessTests(std::vector<TestDef>& out); // ADR-3085..3089
@@ -112,5 +122,6 @@ void addUiBatchGotoTests(std::vector<TestDef>& out);
 void addUiBatchSentTests(std::vector<TestDef>& out);
 void addUiBatchPencilTests(std::vector<TestDef>& out); // ADR-3271
 void addUiBatchStopTests(std::vector<TestDef>& out);
+void addCleanupTests(std::vector<TestDef>& out); // ADR-3385
 
 } // namespace avgen::app::e2e

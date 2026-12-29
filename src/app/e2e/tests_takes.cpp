@@ -160,6 +160,17 @@ void waitStopped(T& t, const std::string& what) {
 
 } // namespace
 
+void recordTake(T& t, double seconds) { makeTake(t, seconds); }
+void playTake(T& t) {
+    openShowSetup(t);
+    play(t);
+}
+void stopTake(T& t) {
+    t.click("Stop", byPartOfId(kPlaying, "###take.stop"));
+    waitStopped(t, "stopped");
+}
+void takeCleanUp(T& t) { cleanUp(t); }
+
 void addTakeTests(std::vector<TestDef>& out) {
     {
         T t("takes.record-button", "takes", "A plain press of Record starts a take and a plain press of Stop keeps it");

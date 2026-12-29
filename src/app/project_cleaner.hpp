@@ -3,7 +3,7 @@
 // When the automatic clean-up runs (ADR-3385). It becomes due when a round of the assistant's has ended, waits until the
 // project is saved and nothing goes on, and then works on a thread of its own: read the folder, plan, carry the plan out.
 // Anything that starts -- a request, a render, playback, an edit, a key press -- stops it between two files, and it starts
-// over from the beginning when things are quiet again. Switching it off stops it and forgets it was due.
+// over from the beginning when things are quiet again. So does another copy of AV Gen that opens the same project. Switching it off stops it and forgets it was due.
 //
 // It also moves the prepared textures an older Studio kept in the project into the shared folder, and keeps that folder
 // within its size.
@@ -39,6 +39,7 @@ public:
         bool enabled = false;
         Level level = Level::Balanced;
         double now = 0.0;              // seconds, steady
+        double quietSeconds = kQuietSeconds; // how long nothing must have gone on
         std::filesystem::path project; // the open project's folder; empty: none
         bool writable = false;         // ... which this session may write, and which is no example
         bool quiet = false;            // no request, render, show, recording, playback, edit or input
@@ -48,7 +49,9 @@ public:
     struct Hooks {
         // None: the project holds something whose files cannot be told. The clean-up waits.
         std::function<std::optional<OpenState>()> openState;
-        std::function<bool()> otherCopy; // another running copy of Studio; asked on the cleaner's thread
+        // For one run on a project's folder: whether another copy of AV Gen uses it now. Made and asked on the cleaner's
+        // thread, before each file.
+        std::function<std::function<bool()>(const std::filesystem::path& project)> usedElsewhere;
         RunHooks files;                  // the picture writers; its `stop` is replaced
         std::filesystem::path textures;  // the shared texture folder; empty: left alone
     };

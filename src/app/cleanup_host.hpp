@@ -21,17 +21,19 @@ namespace avgen::app::cleanup {
 
 class CleanupHost {
 public:
+    using UsedElsewhere = decltype(ProjectCleaner::Hooks::usedElsewhere);
     struct Frame {
         bool enabled = false;
         Level level = Level::Balanced;
         double now = 0.0;                    // seconds, steady
+        double quietSeconds = ProjectCleaner::kQuietSeconds;
         bool away = false;                   // a take is being watched: the engine holds the take's project, not the person's
         bool writable = false;               // this session may write the open project, and it is no example
         bool busy = false;                   // a render, a show, a recording, a take being watched, an edit held, or input
         std::shared_ptr<ai::AgentTask> task; // the assistant's last request; may be null
     };
-    // `textures`: the shared texture folder. `otherCopy`: whether another copy of Studio runs.
-    CleanupHost(Engine& engine, EditSystem& edits, std::filesystem::path textures, std::function<bool()> otherCopy);
+    // `textures`: the shared texture folder. `usedElsewhere`: ProjectCleaner::Hooks.
+    CleanupHost(Engine& engine, EditSystem& edits, std::filesystem::path textures, UsedElsewhere usedElsewhere);
     void frame(const Frame& f);
     [[nodiscard]] ProjectCleaner& cleaner() { return cleaner_; }
 
@@ -41,6 +43,7 @@ private:
     ProjectCleaner cleaner_;
     std::shared_ptr<ai::AgentTask> seen_; // the last request whose end was heard of
     bool following_ = false;
+    std::filesystem::path project_; // the person's
 };
 
 } // namespace avgen::app::cleanup

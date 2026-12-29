@@ -11,8 +11,14 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
 ## Decision
 
 - **It runs by itself**, after a round, once the project is saved and nothing has gone on for ten seconds: no request,
-  render, show, recording, playback, edit or input, and no other copy of AV Gen running. Anything that starts stops it
-  between two files, and it plans again from the beginning later. It runs on a thread of its own (`ProjectCleaner`).
+  render, show, recording, playback, edit or input, and no other copy of AV Gen on the same project. Anything that starts
+  stops it between two files, and it plans again from the beginning later. It runs on a thread of its own (`ProjectCleaner`).
+- **Another copy of AV Gen holds it off only when it uses the same project** (`ProjectUsers`). Each copy writes which folders
+  it has open in a small record in the system's temporary folder for the person, before it reads them
+  (`core/project_use.hpp`). It uses the project when one of those folders is in it, holds a link into it, or has a document
+  that names something in it, or when its command line does. An older copy says nothing: a render or report is judged by its
+  command line, and any other (a window, a render queue) holds the clean-up off, as it cannot be told. The records are looked
+  at before every file, the list of processes at most every quarter of a second.
 - **Files are deleted, not moved to a holding folder.** So the rules lean one way: a file goes only when a record says
   Studio or one of its agents made it, it still has the recorded size and SHA-256, and nothing uses it. No sure origin: it
   stays. A person's files are never touched.
@@ -38,8 +44,8 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
   (`smallCopies`) show them in place of the original. A marked clip leaves a picture of each marked moment, each
   with a card and its own notes. The clip itself stays when a moment cannot be told or a note on it is not sent yet.
 - **Prepared textures** (ADR-3124) move from `<project>/.avgen/gpu-textures` to one folder in the person's caches, shared by
-  content, at most 10 GB, the least recently used going first. The old folder goes when no other copy of AV Gen runs, since an
-  older one may read it.
+  content, at most 10 GB, the least recently used going first. The old folder goes when no other copy of AV Gen uses
+  the project, since an older one may read it.
 - **Fewer frames in the first place:** an agent's PNG or EXR sequence of more than 120 frames is refused with the way to do
   it as a clip. At Studio's default bit rate, on three real shots, a clip kept 87 to 93% of the fine detail and of the shimmer
   between frames, so flicker smaller than a pixel is judged on a few PNG frames. A person's renders are not limited, and

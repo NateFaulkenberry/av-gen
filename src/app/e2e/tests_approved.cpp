@@ -19,18 +19,6 @@ namespace avgen::app::e2e {
 
 namespace {
 
-// Closes Settings with its title bar's close button: Cmd+, after a click in the page brings it forward and leaves it open,
-// over every test after this one.
-StepResult closeSettings(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (!d.windowOpen(kSettings) || w == nullptr) {
-        return StepResult::done();
-    }
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize();
-    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
-}
-
 constexpr const char* kOverview = "###studio-overview";
 
 Query removeQuery(const std::string& id) { return byId(kOverview, "Remove##approved-" + id); }
@@ -97,6 +85,18 @@ bool savedCleanup(bool on) {
 }
 
 } // namespace
+
+// Closes Settings with its title bar's close button: Cmd+, after a click in the page brings it forward and leaves it open,
+// over every test after this one.
+StepResult closeSettingsWithButton(Driver& d) {
+    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+    if (!d.windowOpen(kSettings) || w == nullptr) {
+        return StepResult::done();
+    }
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float size = ImGui::GetFontSize();
+    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
+}
 
 void addApprovedTests(std::vector<TestDef>& out) {
     out.push_back(
@@ -220,13 +220,15 @@ void addApprovedTests(std::vector<TestDef>& out) {
                          return r.is_object() && r.value("enabled", false);
                      },
                      "settings.json to have it on", 10.0)
-            .step("close Settings", closeSettings)
+            .step("close Settings", closeSettingsWithButton)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .check("no error logged", noErrorsLogged)
             .take());
 
     out.push_back(
         T("settings.cleanup", "settings", "Settings: the clean-up switch and slider are written to the settings file; the slider is dead while it is off")
+            .home()
+            .tag("cleanup")
             .screen("Settings")
             .component("Clean-up")
             .expect("Least and More are written as chosen; off is written, the slider then changes nothing; on is written")
@@ -248,7 +250,7 @@ void addApprovedTests(std::vector<TestDef>& out) {
                    [](Driver&) { return savedKeep("more") ? std::nullopt : std::optional<std::string>("it moved while off"); })
             .step("back to Balanced", [](Driver& d) { return pressKeep(d, 0.5f); })
             .waitFor("written as balanced", [](Driver&) { return savedKeep("balanced"); }, "settings.json to have balanced", 10.0)
-            .step("close Settings", closeSettings)
+            .step("close Settings", closeSettingsWithButton)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .check("no error logged", noErrorsLogged)
             .take());

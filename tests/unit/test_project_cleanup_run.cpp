@@ -2,6 +2,7 @@
 #include "app/project_cleaner.hpp"
 #include "app/project_cleanup_run.hpp"
 #include "app/project_cleanup_scan.hpp"
+#include "app/project_users.hpp"
 
 #include "assets/asset_catalog.hpp"
 #include "assets/image.hpp"
@@ -9,13 +10,18 @@
 #include "assets/studio_files.hpp"
 #include "assets/video_writer.hpp"
 #include "core/hash.hpp"
+#include "core/project_use.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <fcntl.h>
+#include <spawn.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -25,6 +31,9 @@
 #include <map>
 #include <set>
 #include <thread>
+#include <utility>
+
+extern char** environ;
 
 using namespace avgen;
 using namespace avgen::app::cleanup;
@@ -459,14 +468,14 @@ struct Cleaner {
     const Project& p;
     ProjectCleaner::Conditions c;
     std::atomic<int> asked{0};
-    std::atomic<bool> other{false};
     ProjectCleaner cleaner;
-    explicit Cleaner(const Project& project, RunHooks files = Project::hooks(), bool whole = true)
+    explicit Cleaner(const Project& project, RunHooks files = Project::hooks(), bool whole = true,
+                     decltype(ProjectCleaner::Hooks::usedElsewhere) used = {})
         : p(project), cleaner({.openState = [this, whole]() -> std::optional<OpenState> {
                                    ++asked;
                                    return whole ? std::optional(OpenState{[] { return std::vector<std::string>{}; }}) : std::nullopt;
                                },
-                               .otherCopy = [this] { return other.load(); },
+                               .usedElsewhere = std::move(used),
                                .files = std::move(files),
                                .textures = {}}) {
         c.enabled = c.writable = c.quiet = c.saved = true;
@@ -619,32 +628,210 @@ TEST_CASE("a clean-up that is interrupted goes on when it is quiet again, from a
     }
 }
 
-TEST_CASE("the clean-up waits while another copy runs, or an undo step cannot be read", "[cleanup]") {
+TEST_CASE("the clean-up waits while an undo step cannot be read", "[cleanup]") {
     const Project p;
     oldPictures(p);
     const auto before = p.contents();
-    SECTION("another copy") {
-        Cleaner w(p);
-        w.other = true;
-        w.cleaner.roundEnded();
-        w.after(60.0);
-        w.settle();
-        CHECK(p.contents() == before);
-        CHECK_FALSE(w.cleaner.takeReport());
-        w.other = false;
-        w.after(10.0);
-        CHECK_FALSE(w.cleaner.running()); // asked again after a minute
-        w.after(60.0);
-        w.settle();
-        CHECK_FALSE(w.cleaner.takeReport()->removed.empty());
+    Cleaner w(p, Project::hooks(), false);
+    w.cleaner.roundEnded();
+    w.after(60.0);
+    CHECK_FALSE(w.cleaner.running());
+    CHECK(p.contents() == before);
+}
+
+// Stands for another copy of AV Gen: a process that waits, with a copy's command line, and the record a copy would write.
+class OtherCopy {
+public:
+    explicit OtherCopy(std::vector<std::string> arguments, const fs::path& program = "/bin/bash") {
+        int ends[2];
+        REQUIRE(::pipe(ends) == 0);
+        ::fcntl(ends[1], F_SETFD, FD_CLOEXEC);
+        std::vector<std::string> words{program.string(), "-c", "read x", "avgen"};
+        words.insert(words.end(), arguments.begin(), arguments.end());
+        std::vector<char*> argv;
+        for (std::string& word : words) {
+            argv.push_back(word.data());
+        }
+        argv.push_back(nullptr);
+        posix_spawn_file_actions_t files;
+        ::posix_spawn_file_actions_init(&files);
+        ::posix_spawn_file_actions_adddup2(&files, ends[0], 0);
+        REQUIRE(::posix_spawn(&pid_, program.c_str(), &files, nullptr, argv.data(), environ) == 0);
+        ::posix_spawn_file_actions_destroy(&files);
+        ::close(ends[0]);
+        end_ = ends[1];
     }
-    SECTION("an undo step") {
-        Cleaner w(p, Project::hooks(), false);
-        w.cleaner.roundEnded();
-        w.after(60.0);
-        CHECK_FALSE(w.cleaner.running());
-        CHECK(p.contents() == before);
+    ~OtherCopy() { close(); }
+    OtherCopy(const OtherCopy&) = delete;
+    OtherCopy& operator=(const OtherCopy&) = delete;
+    void close() { // its input ends, and so does it
+        if (end_ >= 0) {
+            ::close(std::exchange(end_, -1));
+            ::waitpid(pid_, nullptr, 0);
+        }
     }
+    void says(const fs::path& records, const std::vector<fs::path>& open) const {
+        fs::create_directories(records);
+        std::ofstream out(records / "part");
+        out << project_use::processStart(pid_) << "\n";
+        for (const fs::path& f : open) {
+            out << f.string() << "\n";
+        }
+        out.close();
+        fs::rename(records / "part", records / std::to_string(pid_));
+    }
+    [[nodiscard]] int pid() const { return pid_; }
+
+private:
+    pid_t pid_ = 0;
+    int end_ = -1;
+};
+
+TEST_CASE("the clean-up waits only for a copy that uses the same project", "[cleanup]") {
+    const Project p, unrelated, linking, naming;
+    oldPictures(p);
+    fs::create_directory_symlink(p.dir / "renders", linking.dir / "renders");
+    naming.write("cave.json", R"({"scene":"cave.scene.json","song":"../../)" + p.base.filename().string() + R"(/cave/song.wav"})", 3);
+    const fs::path records = p.base / "records";
+    const auto before = p.contents();
+
+    // Runs one clean-up with this copy running, then says whether it was held.
+    const auto held = [&](const OtherCopy& copy) {
+        Cleaner w(p, Project::hooks(), true, [&](const fs::path& project) {
+            return [users = std::make_shared<ProjectUsers>(project, true, records, [&] { return std::vector{copy.pid()}; })] { return users->any(); };
+        });
+        w.cleaner.roundEnded();
+        w.after(120.0);
+        w.settle();
+        w.after(120.0); // the first look was held too, or this is the clean-up after it
+        w.settle();
+        const bool whole = w.cleaner.takeReport().has_value();
+        CHECK(whole == (p.contents() != before));
+        return !whole;
+    };
+    const auto project = [](const Project& q) { return (q.dir / "cave.json").string(); };
+
+    SECTION("a copy on another project does not hold it") {
+        const OtherCopy copy({"--project", project(unrelated)});
+        copy.says(records, {unrelated.dir});
+        CHECK_FALSE(held(copy));
+    }
+    SECTION("a copy with nothing open does not hold it") {
+        const OtherCopy copy({});
+        copy.says(records, {});
+        CHECK_FALSE(held(copy));
+    }
+    SECTION("an older copy that renders another project does not hold it") {
+        CHECK_FALSE(held(OtherCopy({"--render", "--project", project(unrelated)})));
+    }
+    SECTION("a relay to a running Studio does not hold it") { CHECK_FALSE(held(OtherCopy({"mcp", "--attach", "/tmp/socket"}))); }
+    SECTION("a copy on the same project holds it, until it ends") {
+        OtherCopy copy({});
+        copy.says(records, {p.dir});
+        CHECK(held(copy));
+        copy.close();
+        CHECK_FALSE(held(copy));
+    }
+    SECTION("a copy on a scene inside the project holds it") {
+        const OtherCopy copy({});
+        copy.says(records, {p.dir / "scenes"});
+        CHECK(held(copy));
+    }
+    SECTION("a copy whose project links into it holds it") {
+        const OtherCopy copy({});
+        copy.says(records, {linking.dir});
+        CHECK(held(copy));
+    }
+    SECTION("a copy whose project names a file in it holds it") {
+        const OtherCopy copy({});
+        copy.says(records, {naming.dir});
+        CHECK(held(copy));
+    }
+    SECTION("a command that is given a file of it holds it") {
+        const OtherCopy copy({"call", "asset.inspect", (p.dir / "assets/rock.glb").string()});
+        copy.says(records, {});
+        CHECK(held(copy));
+    }
+    SECTION("an older copy that renders it, or a project linking into it, holds it") {
+        CHECK(held(OtherCopy({"--render", "--project", project(p)})));
+        CHECK(held(OtherCopy({"--render", "--project", project(linking)})));
+    }
+    SECTION("an older window, which does not say what it has open, holds it") {
+        CHECK(held(OtherCopy({"--project", project(unrelated)})));
+        CHECK(held(OtherCopy({})));
+    }
+    SECTION("a record left by a process that ended says nothing about the one that has its number now") {
+        const OtherCopy copy({"--render", "--project", project(unrelated)});
+        fs::create_directories(records);
+        std::ofstream(records / std::to_string(copy.pid())) << "12345\n" << p.dir.string() << "\n";
+        CHECK_FALSE(held(copy));
+    }
+}
+
+TEST_CASE("a copy that opens the project partway stops the clean-up before the next file", "[cleanup]") {
+    const Project p, unrelated;
+    oldPictures(p);
+    const fs::path records = p.base / "records";
+    const OtherCopy copy({});
+    copy.says(records, {unrelated.dir});
+    std::atomic<int> looked{0};
+    RunHooks h = Project::hooks();
+    h.beforeRemoveForTest = [&](const std::string&) {
+        if (++looked == 3) {
+            copy.says(records, {unrelated.dir, p.dir});
+        }
+    };
+    Cleaner w(p, h, true, [&](const fs::path& project) {
+        return [users = std::make_shared<ProjectUsers>(project, true, records, [&] { return std::vector{copy.pid()}; })] { return users->any(); };
+    });
+    w.cleaner.roundEnded();
+    w.after(60.0);
+    w.settle();
+    const auto report = w.cleaner.takeReport();
+    REQUIRE(report);
+    CHECK(report->stopped);
+    CHECK(report->removed.size() == 2); // the third was looked at and stays
+    copy.says(records, {unrelated.dir});
+    w.after(10.0);
+    CHECK_FALSE(w.cleaner.running()); // asked again after a minute
+    w.after(60.0);
+    w.settle();
+    const auto rest = w.cleaner.takeReport();
+    REQUIRE(rest);
+    CHECK_FALSE(rest->stopped);
+    CHECK(rest->removed.size() > 2);
+}
+
+TEST_CASE("a copy says which folders it has open, and only programs named avgen are copies", "[cleanup]") {
+    const Project p, q;
+    const fs::path records = p.base / "records";
+    fs::create_directories(records);
+    std::ofstream(records / "99999999") << "1\n";
+    project_use::announce(records);
+    CHECK_FALSE(fs::exists(records / "99999999")); // of a process that has ended
+    const auto open = [&] { return project_use::recordOf(::getpid(), records).value(); };
+    const auto held = open().size(); // by whatever else this program has open
+    {
+        const project_use::Hold one(p.dir);
+        project_use::Hold two(p.dir / "../cave");
+        CHECK(open().size() == held + 1);
+        two = project_use::Hold(q.dir);
+        CHECK(std::ranges::count(open(), p.dir) == 1);
+        CHECK(std::ranges::count(open(), q.dir) == 1);
+        project_use::OpenPath file;
+        file = q.dir / "cave.json";
+        two = {};
+        CHECK(std::ranges::count(open(), q.dir) == 1);
+        file.clear();
+        CHECK(std::ranges::count(open(), q.dir) == 0);
+    }
+    CHECK(open().size() == held);
+
+    fs::copy_file("/bin/bash", p.base / "avgen");
+    const OtherCopy copy({}, p.base / "avgen"), other({});
+    const auto copies = runningCopies();
+    CHECK(std::ranges::count(copies, copy.pid()) == 1);
+    CHECK(std::ranges::count(copies, other.pid()) == 0);
 }
 
 TEST_CASE("a project whose history cannot be read says that its clean-up is paused", "[cleanup]") {

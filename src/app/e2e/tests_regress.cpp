@@ -35,65 +35,6 @@
 
 namespace avgen::app::e2e {
 
-namespace {
-constexpr const char* kThreadWindow = "###create.thread"; // Create's conversation, and the composer under it
-
-// A one-triangle GLB, generated: the smallest model asset.import will load.
-std::string tinyGlb() {
-    std::string json =
-        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
-        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
-        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],)"
-        R"("bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]})";
-    while (json.size() % 4 != 0) {
-        json += ' ';
-    }
-    const float tri[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
-    const auto u32 = [](std::uint32_t v) { return std::string(reinterpret_cast<const char*>(&v), 4); };
-    std::string out = "glTF" + u32(2) + u32(static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + sizeof tri));
-    out += u32(static_cast<std::uint32_t>(json.size())) + "JSON" + json;
-    out += u32(sizeof tri) + std::string("BIN\0", 4) + std::string(reinterpret_cast<const char*>(tri), sizeof tri);
-    return out;
-}
-
-void writeFile(const std::filesystem::path& file, const std::string& bytes) {
-    std::filesystem::create_directories(file.parent_path());
-    std::ofstream(file, std::ios::binary) << bytes;
-}
-
-// Settings' combos carry no label of their own: the Model column's are the unlabelled controls under the "Model" header,
-// top to bottom (Orchestrator, Engine agent, Art agent).
-std::pair<float, float> modelComboAt(Driver& d, int row, const char* column = "Model") {
-    float headerX = 0.0f;
-    float headerY = 0.0f;
-    for (const Item& it : d.items().items()) {
-        if (it.window.find("settings-content") != std::string::npos && it.shown() == column) {
-            headerX = it.rect.x0;
-            headerY = it.rect.y1;
-        }
-    }
-    std::vector<const Item*> found;
-    for (const Item& it : d.items().items()) {
-        if (it.window.find("settings-content") != std::string::npos && !it.labelled && it.reachable() &&
-            std::abs(it.rect.x0 - headerX) < 6.0f && it.rect.y0 > headerY) {
-            found.push_back(&it);
-        }
-    }
-    std::sort(found.begin(), found.end(), [](const Item* a, const Item* b) { return a->rect.y0 < b->rect.y0; });
-    if (headerX == 0.0f || static_cast<int>(found.size()) <= row) {
-        return {-1.0f, -1.0f};
-    }
-    return {found[static_cast<std::size_t>(row)]->centre().x, found[static_cast<std::size_t>(row)]->centre().y};
-}
-
-std::string fakeClaudeLog(Driver& d) {
-    std::ifstream in(d.outDir() / "fake-claude.jsonl");
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-} // namespace
-
-namespace {
-
 // A GLB with one quad and three 2048 px embedded textures (a stand-in for a big model: a few seconds to decode and
 // upload), generated here so no asset is needed. Returns an error text, empty when written.
 std::string writeTexturedGlb(const std::filesystem::path& path) {
@@ -183,6 +124,65 @@ std::string writeTexturedGlb(const std::filesystem::path& path) {
     out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
     return out ? std::string{} : std::string("could not write " + path.string());
 }
+
+namespace {
+constexpr const char* kThreadWindow = "###create.thread"; // Create's conversation, and the composer under it
+
+// A one-triangle GLB, generated: the smallest model asset.import will load.
+std::string tinyGlb() {
+    std::string json =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],)"
+        R"("bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]})";
+    while (json.size() % 4 != 0) {
+        json += ' ';
+    }
+    const float tri[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const auto u32 = [](std::uint32_t v) { return std::string(reinterpret_cast<const char*>(&v), 4); };
+    std::string out = "glTF" + u32(2) + u32(static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + sizeof tri));
+    out += u32(static_cast<std::uint32_t>(json.size())) + "JSON" + json;
+    out += u32(sizeof tri) + std::string("BIN\0", 4) + std::string(reinterpret_cast<const char*>(tri), sizeof tri);
+    return out;
+}
+
+void writeFile(const std::filesystem::path& file, const std::string& bytes) {
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << bytes;
+}
+
+// Settings' combos carry no label of their own: the Model column's are the unlabelled controls under the "Model" header,
+// top to bottom (Orchestrator, Engine agent, Art agent).
+std::pair<float, float> modelComboAt(Driver& d, int row, const char* column = "Model") {
+    float headerX = 0.0f;
+    float headerY = 0.0f;
+    for (const Item& it : d.items().items()) {
+        if (it.window.find("settings-content") != std::string::npos && it.shown() == column) {
+            headerX = it.rect.x0;
+            headerY = it.rect.y1;
+        }
+    }
+    std::vector<const Item*> found;
+    for (const Item& it : d.items().items()) {
+        if (it.window.find("settings-content") != std::string::npos && !it.labelled && it.reachable() &&
+            std::abs(it.rect.x0 - headerX) < 6.0f && it.rect.y0 > headerY) {
+            found.push_back(&it);
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const Item* a, const Item* b) { return a->rect.y0 < b->rect.y0; });
+    if (headerX == 0.0f || static_cast<int>(found.size()) <= row) {
+        return {-1.0f, -1.0f};
+    }
+    return {found[static_cast<std::size_t>(row)]->centre().x, found[static_cast<std::size_t>(row)]->centre().y};
+}
+
+std::string fakeClaudeLog(Driver& d) {
+    std::ifstream in(d.outDir() / "fake-claude.jsonl");
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+} // namespace
+
+namespace {
 
 } // namespace
 

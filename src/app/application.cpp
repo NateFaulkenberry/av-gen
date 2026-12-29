@@ -45,6 +45,7 @@
 #include "app/world_director.hpp"
 #include "app/examples.hpp"
 #include "app/open_history.hpp"
+#include "app/project_users.hpp"
 #include "assets/video_writer.hpp"
 
 #include <spawn.h>
@@ -70,7 +71,6 @@
 #include "gpu/surface.hpp"
 #include "gpu/shader_library.hpp"
 #include "assets/texture_cache_store.hpp"
-#include "platform/other_copies.hpp"
 #include "platform/window.hpp"
 #include "rendering/environment.hpp"
 #include "rendering/particle_renderer.hpp" // ADR-360: kMaxWarmUpFrames, the --particle-warmup cap
@@ -4088,17 +4088,22 @@ void Application::serviceAutosave() {
 void Application::serviceCleanup() {
     const bool scripted = options_.frames >= 0 || !options_.uiScript.empty() || options_.captureUi || !options_.uiAb.empty() ||
                           options_.liveProfile.enabled || options_.headless;
-    if (engine_ == nullptr || window_ == nullptr || store_ == nullptr || settingsPath_.empty() || (scripted && !autosaveInScripted_)) {
+    if (engine_ == nullptr || window_ == nullptr || store_ == nullptr || settingsPath_.empty() || (scripted && !cleanupQuietForTest_)) {
         return;
     }
     if (cleanup_ == nullptr) {
-        cleanup_ = std::make_unique<cleanup::CleanupHost>(*engine_, edits_, assets::sharedTextureCacheDir(platform::cacheDirectory()),
-                                                          [] { return platform::otherCopyRunning(); });
+        // The click tests work on a project of their own: a copy that does not say what it has open is not on it.
+        const bool countUnknown = options_.e2eFilter.empty();
+        cleanup_ = std::make_unique<cleanup::CleanupHost>(
+            *engine_, edits_, assets::sharedTextureCacheDir(platform::cacheDirectory()), [countUnknown](const std::filesystem::path& project) {
+                return [users = std::make_shared<cleanup::ProjectUsers>(project, countUnknown)] { return users->any(); };
+            });
     }
     cleanup::CleanupHost::Frame f;
     f.enabled = settings_.studio.cleanup;
     f.level = settings_.studio.cleanupKeep;
     f.now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    f.quietSeconds = cleanupQuietForTest_.value_or(f.quietSeconds);
     f.task = ai_ != nullptr ? ai_->currentTask() : nullptr;
     const std::filesystem::path file = engine_->projectPath();
     if (!file.empty()) {

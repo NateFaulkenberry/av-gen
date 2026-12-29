@@ -2522,6 +2522,7 @@ thread_local std::uint64_t tlsProjectLoads = 0;
 std::uint64_t Engine::projectLoadsOnThisThread() { return tlsProjectLoads; }
 
 Result<void> Engine::loadProject(const std::filesystem::path& path) try {
+    const project_use::Hold reading(std::filesystem::absolute(path).parent_path()); // before the first file is read
     ++tlsProjectLoads;
     finishSave();
     // ADR-3351: a save that was cut off is put back before anything is read, and a write in flight is over.

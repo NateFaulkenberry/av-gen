@@ -25,10 +25,11 @@ std::optional<OpenState> openStateOf(Engine& engine, EditSystem& edits) {
     }};
 }
 
-ProjectCleaner::Hooks hooksFor(Engine& engine, EditSystem& edits, std::filesystem::path textures, std::function<bool()> otherCopy) {
+ProjectCleaner::Hooks hooksFor(Engine& engine, EditSystem& edits, std::filesystem::path textures,
+                               CleanupHost::UsedElsewhere usedElsewhere) {
     ProjectCleaner::Hooks hooks;
     hooks.openState = [&engine, &edits] { return openStateOf(engine, edits); };
-    hooks.otherCopy = std::move(otherCopy);
+    hooks.usedElsewhere = std::move(usedElsewhere);
     hooks.files.smallCopy = writeSmallCopy;
     hooks.files.clipFrame = writeClipFrame;
     hooks.textures = std::move(textures);
@@ -37,8 +38,8 @@ ProjectCleaner::Hooks hooksFor(Engine& engine, EditSystem& edits, std::filesyste
 
 } // namespace
 
-CleanupHost::CleanupHost(Engine& engine, EditSystem& edits, std::filesystem::path textures, std::function<bool()> otherCopy)
-    : engine_(engine), edits_(edits), cleaner_(hooksFor(engine, edits, std::move(textures), std::move(otherCopy))) {}
+CleanupHost::CleanupHost(Engine& engine, EditSystem& edits, std::filesystem::path textures, UsedElsewhere usedElsewhere)
+    : engine_(engine), edits_(edits), cleaner_(hooksFor(engine, edits, std::move(textures), std::move(usedElsewhere))) {}
 
 void CleanupHost::frame(const Frame& f) {
     const bool request = f.task != nullptr && !f.task->finished();
@@ -52,9 +53,13 @@ void CleanupHost::frame(const Frame& f) {
     c.enabled = f.enabled;
     c.level = f.level;
     c.now = f.now;
-    c.project = f.away || engine_.projectPath().empty() ? std::filesystem::path{} : engine_.projectPath().parent_path();
+    c.quietSeconds = f.quietSeconds;
+    if (!f.away) { // else still the person's: a clean-up that is due stays due while a take is watched
+        project_ = engine_.projectPath().empty() ? std::filesystem::path{} : engine_.projectPath().parent_path();
+    }
+    c.project = project_;
     c.writable = f.writable;
-    c.quiet = !request && !f.busy && !engine_.isPlaying();
+    c.quiet = !request && !f.busy && !f.away && !engine_.isPlaying();
     c.saved = !engine_.revisions().dirty() && !engine_.savePending();
     // Anything that could make the project name another file moves one of these.
     c.state = {engine_.projectGeneration(), engine_.revisions().project, engine_.transactionEdits(), engine_.unrecordedEpoch(),

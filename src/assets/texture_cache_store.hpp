@@ -25,7 +25,7 @@ void noteTextureUsed(const std::filesystem::path& file);
 [[nodiscard]] std::uint64_t trimTextureCache(const std::filesystem::path& dir, std::uint64_t most, const std::function<bool()>& stop = {});
 
 // Moves what `<project>/.avgen/gpu-textures` holds into the shared folder and removes the project's folder. The caller
-// makes sure no other copy of Studio runs: an older one still reads the project's folder. Anything in it that this cache
+// makes sure no other copy of Studio uses the project: an older one still reads the project's folder. Anything in it that this cache
 // did not write stays, and the folder with it. Errors: the shared folder cannot be written.
 [[nodiscard]] Result<void> retireProjectTextureCache(const std::filesystem::path& project, const std::filesystem::path& shared,
                                                      const std::function<bool()>& stop = {});

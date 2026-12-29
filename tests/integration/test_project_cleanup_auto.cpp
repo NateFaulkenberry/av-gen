@@ -71,6 +71,7 @@ struct Studio {
     std::unique_ptr<cleanup::CleanupHost> cleaner;
     std::shared_ptr<ai::AgentTask> task;
     bool enabled = true;
+    bool away = false; // a take is being watched
     double skipped = 0.0; // seconds the test's clock is ahead of the real one
 
     Studio() {
@@ -101,7 +102,7 @@ struct Studio {
         plane->session().pump();
         REQUIRE(engine.saveProject(project / "cave.json").has_value());
         edits.attach(&engine);
-        cleaner = std::make_unique<cleanup::CleanupHost>(engine, edits, textures, [] { return false; });
+        cleaner = std::make_unique<cleanup::CleanupHost>(engine, edits, textures, nullptr);
     }
     ~Studio() {
         cleaner.reset();
@@ -148,6 +149,7 @@ struct Studio {
         f.now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() + skipped;
         f.writable = true;
         f.busy = host->hasJobs();
+        f.away = away;
         f.task = plane->currentTask();
         cleaner->frame(f);
     }
@@ -279,4 +281,21 @@ TEST_CASE("A render or the switch stops a clean-up under way", "[integration][ai
         CHECK_FALSE(s.running()); // not before another round
         CHECK(s.left() == left);
     }
+}
+
+TEST_CASE("A clean-up that is due waits while a take is watched, and starts after it", "[integration][ai][cleanup]") {
+    Studio s;
+    s.open();
+    s.playRound();
+    s.save();
+    s.away = true;
+    s.frame();
+    s.skipped += 600.0;
+    s.frame();
+    CHECK_FALSE(s.running());
+    CHECK(s.left() == kPictures);
+    s.away = false;
+    s.frame();
+    s.skipped += 60.0;
+    REQUIRE(s.until([&] { return s.left() == 0 && !s.running(); }));
 }

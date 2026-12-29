@@ -134,7 +134,7 @@ void ProjectCleaner::service(const Conditions& c) {
         }
         return;
     }
-    if (c.project.empty() || !c.writable || !c.quiet || c.now - quietSince_ < kQuietSeconds || c.now < notBefore_) {
+    if (c.project.empty() || !c.writable || !c.quiet || c.now - quietSince_ < c.quietSeconds || c.now < notBefore_) {
         return;
     }
     if (assetsDue_) {
@@ -165,16 +165,24 @@ void ProjectCleaner::start(const Conditions& c, std::optional<OpenState> state) 
     work_->textures = !state.has_value();
     work_->links = std::move(links_);
     work_->thread = std::jthread([w = work_.get(), project = c.project, level = c.level, state = std::move(state), hooks = hooks_] {
-        const auto stop = [w] { return w->stop.load(); };
+        // Another copy may be reading or writing the same project, or an older one its texture folder.
+        std::function<bool()> used = hooks.usedElsewhere ? hooks.usedElsewhere(project) : std::function<bool()>{};
+        const auto stop = [&] {
+            if (!w->stop && used && used()) {
+                w->problem = "another copy of AV Gen uses this project";
+                used = {};
+                w->stop = true;
+            }
+            return w->stop.load();
+        };
         try {
-            // Another copy may be reading or writing the same project, or an older one its texture folder.
-            if (hooks.otherCopy && hooks.otherCopy()) {
-                w->problem = "another copy of AV Gen is running";
+            if (stop()) {
+                // Later.
             } else if (!state) {
                 if (const auto facts = scanProject(project, {}, stop)) {
                     w->paused = pausedWords(*facts);
                 }
-                if (const auto r = assets::retireProjectTextureCache(project, hooks.textures, stop); !r) {
+                if (const auto r = assets::retireProjectTextureCache(project, hooks.textures, stop); !r && !w->stop) {
                     w->problem = r.error().message;
                 }
                 (void)assets::trimTextureCache(hooks.textures, assets::kTextureCacheMost, stop);
@@ -203,7 +211,7 @@ void ProjectCleaner::start(const Conditions& c, std::optional<OpenState> state) 
                 if (auto r = run()) {
                     w->finished = !r->stopped;
                     w->report = std::move(*r);
-                } else {
+                } else if (!w->stop) {
                     w->problem = r.error().message;
                 }
             }
@@ -240,10 +248,10 @@ void ProjectCleaner::collect(const Conditions& c) {
         }
         due_ = due_ && !w->finished;
     }
-    if (!w->problem.empty() && !w->stop) {
+    if (!w->problem.empty()) {
         log::info("clean-up: {}", w->problem);
     }
-    notBefore_ = w->finished ? 0.0 : c.now + (w->problem.empty() || w->stop ? 0.0 : kRetrySeconds);
+    notBefore_ = w->finished || w->problem.empty() ? 0.0 : c.now + kRetrySeconds;
 }
 
 } // namespace avgen::app::cleanup

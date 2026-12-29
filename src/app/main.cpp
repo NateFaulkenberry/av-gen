@@ -24,6 +24,7 @@
 #include "control/midi.hpp"
 #include "core/env_overrides.hpp"
 #include "core/log.hpp"
+#include "core/project_use.hpp"
 #include "labs/lab.hpp"
 #include "music/providers/apple_music.hpp"
 #include "music/providers/beat_this_model.hpp"
@@ -161,6 +162,8 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == avgen::ai::kReadGuardCommand) {
         return avgen::ai::runAgentReadGuard(argc, argv);
     }
+    // Before anything is read: another copy of Studio that is cleaning a project up sees which ones this one opens (ADR-3385).
+    avgen::project_use::announce();
     if (argc > 1 && (std::string(argv[1]) == "serve" || std::string(argv[1]) == "call" || std::string(argv[1]) == "mcp")) {
         avgen::log::init(avgen::log::Level::Info); // stderr; stdout is the protocol
         // ADR-2160: the shaders are found beside the executable (<exe>/shaders), so name the file that is running,
