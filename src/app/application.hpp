@@ -47,6 +47,7 @@
 #include "ai/control_plane.hpp"
 #include "rendering/composition_renderer.hpp"
 #include "app/ui_script.hpp"
+#include "core/frame_laps.hpp"
 #include "core/phase_profiler.hpp"
 #include "rendering/debug_visualizer.hpp"
 #include "rendering/output_mapper.hpp"
@@ -694,6 +695,8 @@ private:
     std::unique_ptr<platform::VsyncClock> vsyncClock_;
     int vsyncDisplayIndex_ = -2;
     LiveLeadEstimate liveLead_;
+    core::FrameLaps laps_; // AVGEN_SLOW_FRAME_MS: where a slow frame went
+    double slowFrameProcessorWait_ = 0.0;
     // ADR-3378: how early the compositor needs a picture, learned per window, display and full-screen state.
     PresentLimit presentLimit_;
     std::uint64_t liveFrame_ = 0; // the frame being drawn, numbered for its GPU time

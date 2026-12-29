@@ -16,6 +16,19 @@ A fixed 11 ms is not the answer. The limit belongs to the compositor and is not 
 and another display. In a model with the same GPU times and a limit of 2 ms, 11 ms more room is no better than none:
 the quick frames then make the refresh before their own.
 
+## Measured on screen
+
+Event Horizon at 30 fps on a 60 Hz display (M2 Max), no screen recorder, 10 s each, share of pictures up for exactly their
+two refreshes:
+
+| | the pace before (`0`) | learned | fixed 11 ms |
+|---|---|---|---|
+| in a window | 87.6% | 98.7% (13.5 ms) | 95.9% of only 146 pictures: covered for part of it |
+| full screen | 92.6%, of 202 pictures: the Mac was in use | 98.7% (13.4 ms) | not measured: covered |
+
+Full screen needs as much room as a window here, so the limit is not the window compositing's alone. The learned value is in
+the terms of the lead, so it holds whatever the lead leaves out (the interface's pass, the projection's copy).
+
 ## Decision
 
 - Both ends are measured: when the GPU finished a frame, and when the display showed its picture (ADR-3364). A picture

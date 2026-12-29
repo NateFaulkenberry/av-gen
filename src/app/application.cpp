@@ -1,4 +1,5 @@
 #include "app/song_providers.hpp"
+#include "gpu/work_slicer.hpp"
 #include "app/live_audio_policy.hpp"
 #include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
@@ -93,6 +94,10 @@ extern char** environ; // NOLINT(readability-redundant-declaration): ADR-2298, t
 // Generated at every build (src/CMakeLists.txt): the engine revision a benchmark record carries.
 #include "avgen_build_info.hpp"
 
+#ifdef __APPLE__
+#include <libproc.h>
+#include <mach/mach_time.h>
+#endif
 #include <unistd.h> // getpid, for the per-process benchmark session id
 
 #include <algorithm>
@@ -2372,6 +2377,24 @@ void Application::servicePower() {
     facts.seconds = static_cast<double>(SDL_GetTicksNS()) / 1.0e9;
     power_->update(facts);
 }
+
+namespace {
+// How long this process's threads, together, have been ready to run and had no processor (AVGEN_SLOW_FRAME_MS).
+double processorWaitMs() {
+#ifdef __APPLE__
+    rusage_info_v4 info{};
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&info)) == 0) {
+        static const double toMs = [] {
+            mach_timebase_info_data_t base{};
+            mach_timebase_info(&base);
+            return static_cast<double>(base.numer) / static_cast<double>(base.denom) / 1.0e6;
+        }();
+        return static_cast<double>(info.ri_runnable_time) * toMs;
+    }
+#endif
+    return 0.0;
+}
+} // namespace
 
 void Application::notePictures(double turnMs, double refreshHz) {
     // Both are asked every frame, so the one not measured does not hand over a stale list when it becomes the one.
@@ -8664,6 +8687,14 @@ int Application::runLive() {
     for (;;) {
         const auto frameStart = std::chrono::steady_clock::now();
         prof.beginFrame();
+        static const double slowFrameMs = [] {
+            const char* env = std::getenv("AVGEN_SLOW_FRAME_MS");
+            return env != nullptr ? std::atof(env) : 0.0;
+        }();
+        laps_.begin(slowFrameMs > 0.0);
+        if (slowFrameMs > 0.0) {
+            slowFrameProcessorWait_ = processorWaitMs();
+        }
         servicePower();
         // ---- the frame cap (ADR-1107) ----------------------------------------------------------------
         //
@@ -8725,6 +8756,7 @@ int Application::runLive() {
         }
         const auto frameWake = std::chrono::steady_clock::now(); // ADR-1609: the lead is measured from here
         renderer_->timeline().setFrame(++liveFrame_);
+        laps_.lap("frame cap");
         if (abRunning) {
             const int perBlock = std::max(1, options_.uiAbFrames);
             const auto arms = static_cast<int>(abGroups.size());
@@ -8796,11 +8828,13 @@ int Application::runLive() {
         }
         serviceOpenSequence(framesRendered);
         serviceProjectSwitch();
+        laps_.lap("opening");
         const auto eventsStart = std::chrono::steady_clock::now();
         newestInputNs_ = 0;
         auto events = window_->pollEvents([this](const SDL_Event& e) { handleInputEvent(e); });
         prof.add(kPhEvents, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                         eventsStart).count());
+        laps_.lap("window events");
         // ADR-440: quit is a close like any other. The `break` is deferred until the modal has
         // been answered, which needs frames to draw -- so the event raises the prompt and
         // `quitting_` carries the answer back here. A project with nothing to lose still leaves on
@@ -9117,9 +9151,11 @@ int Application::runLive() {
         // surface image is asked for at all, and this pass takes the input. Nothing is dropped:
         // both passes go through the same handler and the same ImGui backend, and the second pass's
         // window events are merged into the first's.
+        laps_.lap("canvas");
         const auto workBeforeAcquire = std::chrono::steady_clock::now();
         auto view = context_->acquireSurfaceView();
         const auto workAfterAcquire = std::chrono::steady_clock::now();
+        laps_.lap("picture wait");
         // A WAIT, not work, and not GPU time either: this is how long the CPU stood still because
         // no swapchain image was free. Under Fifo it is the vsync pace when the frame is cheap and
         // the GPU's backlog when it is not. Naming it as a wait is the whole point -- a number that
@@ -9278,6 +9314,7 @@ int Application::runLive() {
                 .framesValid = t.framesValid, .framesNeeded = t.framesNeeded, .stalled = t.stalled,
                 .bytes = t.historyBytes, .width = t.historyWidth, .height = t.historyHeight});
         }
+        laps_.lap("interface");
         engine_->setViewport(renderWidth_, renderHeight_);
         // ADR-391, and *before* the update: the composition decides the frame's camera inside
         // `update`, so a mode pushed after it would be one frame late -- which is exactly long
@@ -9306,6 +9343,7 @@ int Application::runLive() {
             }
         }
 
+        laps_.lap("engine update");
         stats.width = renderWidth_;
         stats.height = renderHeight_;
         stats.sceneWidth = renderer_->stats().width;
@@ -9333,6 +9371,7 @@ int Application::runLive() {
             // No touch is recorded here: every assistant call is a Session call, which bumps the
             // project revisions itself (ADR-2154), and ADR-101 routes its edits into `edits_`.
         }
+        laps_.lap("assistant");
         // ADR-2268: the operator session's frame, after the host queue it shares with the assistant has been pumped.
         serviceOperatorSession();
         if (engine_->saveWritten()) {
@@ -9344,6 +9383,7 @@ int Application::runLive() {
         }
         serviceAutosave();
 
+        laps_.lap("project and autosave");
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:
         // loading a project rebuilds the composition, and a policy applied once at the click would
         // be lost by the next scene the editor opened -- which is the same shape of defect as the
@@ -9391,6 +9431,7 @@ int Application::runLive() {
         // ADR-2167: the show's GPU lock, on its edges only (tryAcquire, never a wait; a contended show retries
         // once a second). Then the GPU jobs, which do not start or step while a show runs.
         host_->updateShow();
+        laps_.lap("show lock");
         enforceViewForShow(); // ADR-2204: an audience sees the final picture
         // Background render (ADR-2165: Studio's host): a slice per UI frame.
         if (host_->hasJobs()) {
@@ -9574,6 +9615,7 @@ int Application::runLive() {
         // unconditionally a few lines below, and the field exists so that invariant is written down
         // rather than being true by accident. What this skips is the world -- the scene pass, the
         // post chain and the debug geometry -- into the same device the render is using.
+        laps_.lap("jobs");
         if (!viewportPolicy.drawWorld && viewportSuspended_) {
             ++viewportFramesSuspended_;
         }
@@ -9630,6 +9672,7 @@ int Application::runLive() {
         if (viewportPolicy.drawWorld && !holdScene) {
             transformHistory_.record(renderer_->diagnosticFrame());
         }
+        laps_.lap("scene recording");
         // Clearing the window is the whole of the main window's present now: the editor draws the
         // frame into its canvas, and the world no longer covers the surface for the panels to be
         // painted over. The clear still has to happen, because ImGui's pass loads rather than
@@ -9650,6 +9693,7 @@ int Application::runLive() {
             core::PhaseProfiler::AllocScope scope(prof, kPhImgui, kPhAllocImgui);
             imgui_->render(encoder, target);
         }
+        laps_.lap("interface recording");
         {
             core::PhaseProfiler::Scope scope(prof, kPhSubmit);
             // ADR-3061: the frame's last buffer proves itself and every split buffer before it (read back frames later).
@@ -9662,6 +9706,7 @@ int Application::runLive() {
                 liveFrameCheck_->submitted();
             }
         }
+        laps_.lap("submit");
         serviceLiveFrameCheck();
         // ADR-1609: this frame's start -> submit, with the newest landed GPU span (the readback lags a frame or two).
         liveLead_.add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameWake).count(),
@@ -9764,6 +9809,7 @@ int Application::runLive() {
                 frameSelectionNow(false);
             }
         }
+        laps_.lap("after submit");
         const auto workEnd = std::chrono::steady_clock::now();
         const auto presentStart = workEnd;
         context_->present();
@@ -9798,15 +9844,18 @@ int Application::runLive() {
         }
         prof.add(kPhPresent, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                        presentStart).count());
+        laps_.lap("present");
         const auto outputsStart = std::chrono::steady_clock::now();
         serviceProjection();
         serviceLiveScenes();
         serviceTakes();
+        laps_.lap("projection and takes");
         if (outputs_.openCount() > 0) {
             if (auto r = outputs_.presentAll(*context_, finalTexture_, renderWidth_, renderHeight_); !r) {
                 log::warn("outputs: {}", r.error().message);
             }
         }
+        laps_.lap("projection present");
         if (share_.isOpen()) {
             if (auto r = share_.publish(finalTexture_, renderWidth_, renderHeight_); !r) {
                 log::warn("share: {}", r.error().message);
@@ -9821,12 +9870,14 @@ int Application::runLive() {
         }
         outputs_.pumpEvents(/*pumpQueue*/ false); // the primary window already pumped this frame
         notePictures(pacePeriodMs, paceRefreshHz);
+        laps_.lap("share and picture times");
         prof.add(kPhOutputs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                        outputsStart).count());
         {
             core::PhaseProfiler::Scope scope(prof, kPhEvProc);
             context_->processEvents();
         }
+        laps_.lap("gpu events");
 
         const auto frameEnd = std::chrono::steady_clock::now();
         // CPU work excludes the swapchain wait inside acquire and the present call.
@@ -10043,23 +10094,29 @@ int Application::runLive() {
                 liveProfileDone = !noteLiveProfileFrame(f);
             }
         }
-        // AVGEN_SLOW_FRAME_MS=<ms>: a frame whose interval passes this logs every phase it spent over 1 ms on -- the
-        // per-frame breakdown a median cannot give, for finding what a single dropped frame was doing.
-        {
-            static const double slowFrame = [] {
-                const char* env = std::getenv("AVGEN_SLOW_FRAME_MS");
-                return env != nullptr ? std::atof(env) : 0.0;
-            }();
-            if (slowFrame > 0.0 && stats.frameIntervalMs > slowFrame) {
-                std::string phases;
-                for (std::size_t i = 0; i < prof.names().size(); ++i) {
-                    const double ms = prof.current(static_cast<int>(i));
-                    if (ms >= 1.0 && prof.names()[i].find("alloc") == std::string::npos) {
-                        phases += fmt::format("{}={:.1f} ", prof.names()[i], ms);
-                    }
+        // AVGEN_SLOW_FRAME_MS=<ms>: a frame whose interval passes this logs where all of it went -- the per-frame breakdown
+        // a median cannot give, for finding what a single dropped frame was doing.
+        if (slowFrameMs > 0.0 && stats.frameIntervalMs > slowFrameMs) {
+            laps_.lap("bookkeeping");
+            // What the scene's recording did, stage by stage, and what it waited for the GPU to finish (ADR-3274's bands).
+            const rendering::CpuFrameBreakdown& r = renderer_->stats().cpu;
+            std::string scene;
+            for (const auto& [name, ms] : std::initializer_list<std::pair<const char*, double>>{
+                     {"uploads", r.uploadsMs}, {"lights", r.lightsMs}, {"objects", r.objectsMs}, {"fields", r.fieldsMs},
+                     {"simulation", r.simulationMs}, {"particles", r.particlesMs}, {"procedural", r.proceduralMs},
+                     {"sdf", r.sdfMs}, {"shadows", r.shadowEncodeMs}, {"background", r.backgroundEncodeMs},
+                     {"depth", r.depthEncodeMs}, {"scene pass", r.sceneEncodeMs}, {"volumes", r.volumeEncodeMs},
+                     {"post", r.postEncodeMs}, {"tonemap", r.tonemapEncodeMs}, {"other", r.unattributedMs()}}) {
+                if (ms >= 1.0) {
+                    scene += fmt::format(" {} {:.1f},", name, ms);
                 }
-                log::warn("slow frame {:.1f} ms at frame {}: {}", stats.frameIntervalMs, framesRendered, phases);
             }
+            const gpu::WorkSlicer::Stats& s = renderer_->slicer().stats();
+            log::warn("slow frame at frame {}, {:.2f} s: {}; scene recording:{} {} submitted early, {} waited for (longest {:.1f} ms{}{}); "
+                      "all threads waited {:.1f} ms for a processor; {} pictures handed over and not yet shown",
+                      framesRendered, time.renderTime, laps_.describe(), scene, s.cuts, s.bands, s.longestMs,
+                      s.longestLabel.empty() ? "" : ", ", s.longestLabel, processorWaitMs() - slowFrameProcessorWait_,
+                      pictures_.handover.given - pictures_.handover.reported);
         }
         prof.endFrame(stats.frameIntervalMs);
         ++fpsFrames;
