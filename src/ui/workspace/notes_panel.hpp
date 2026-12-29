@@ -207,6 +207,7 @@ private:
     };
     std::map<std::string, Parked> parked_; // by the result's job
     void park();
+    void closeForNewField();
     void keep(InlineComposer& composer, Field& field);
     void unpark(const ResultViewer& viewer);
     // A node answer for a note already added (the field closed before the answer came).

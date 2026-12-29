@@ -1052,7 +1052,7 @@ TEST_CASE("Pencil: D and a drag draw a stroke that stays; a tap of D, or typing,
         CHECK_FALSE(r.edits->history().canUndo());
     }
 
-    SECTION("a plain drag still pans, and Space still notes") {
+    SECTION("a plain drag still pans, and Cmd still notes") {
         r.h.move(at(picture, 0.5f, 0.5f));
         r.h.press();
         r.h.move(at(picture, 0.6f, 0.5f));
@@ -1524,14 +1524,14 @@ struct ArrivalRig {
     ViewRect picture_() const { return viewer.panes().front().image; }
     void box(float u0, float v0, float u1, float v1) {
         h.move(at(picture_(), u0, v0));
-        h.spaceDown();
+        h.cmdDown();
         h.press();
         for (int i = 1; i <= 4; ++i) {
             const float k = static_cast<float>(i) / 4.0f;
             h.move(at(picture_(), u0 + (u1 - u0) * k, v0 + (v1 - v0) * k));
         }
         h.release();
-        h.spaceUp();
+        h.cmdUp();
         h.frames(3);
     }
     std::vector<std::string> words() const {
@@ -1709,16 +1709,16 @@ TEST_CASE("Sending a message takes every note still being written", "[ui][notes]
         setMode(r.viewer.state(), ViewMode::SideBySide);
         r.h.frames(4);
         REQUIRE(r.viewer.panes().size() == 2);
-        // Leave the words' box first: while it is typed in, Space is a space, not a mark.
+        // Leave the words' box first: while it is typed in, Cmd makes no mark.
         r.h.click(ImVec2(1270.0f, 790.0f));
         r.h.frames(2);
         const ViewRect other = r.viewer.panes()[1].image;
         r.h.move(at(other, 0.2f, 0.2f));
-        r.h.spaceDown();
+        r.h.cmdDown();
         r.h.press();
         r.h.move(at(other, 0.5f, 0.5f));
         r.h.release();
-        r.h.spaceUp();
+        r.h.cmdUp();
         r.h.frames(3);
         REQUIRE(r.words() == std::vector<std::string>{"job-second: beta words"}); // the new mark kept it first
         r.h.type("gamma words");
