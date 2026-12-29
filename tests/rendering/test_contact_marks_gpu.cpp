@@ -52,6 +52,16 @@ std::size_t differing(const gpu::Image8& a, const gpu::Image8& b) {
     return n;
 }
 
+// The largest change of any channel of any pixel, in the 255 steps of the picture.
+int largestChange(const gpu::Image8& a, const gpu::Image8& b) {
+    REQUIRE(a.rgba.size() == b.rgba.size());
+    int most = 0;
+    for (std::size_t i = 0; i < a.rgba.size(); ++i) {
+        most = std::max(most, i % 4 == 3 ? 0 : std::abs(static_cast<int>(a.rgba[i]) - static_cast<int>(b.rgba[i])));
+    }
+    return most;
+}
+
 void dump(const char* name, const gpu::Image8& image) {
     if (const char* dir = std::getenv("AVGEN_EFFECT_DUMP"); dir != nullptr && *dir != '\0') {
         std::error_code ec;
@@ -217,24 +227,27 @@ TEST_CASE("prints and trails are in the picture the same after a play and a seek
     sought.tick(kAt, true);
     CHECK(differing(sought.draw(), played) == 0);
 
-    // Marks all over, at each height a body or a plant has.
-    const auto changed = [&](float height) {
+    // Marks all over, at each height a body or a plant has; `away` metres to the side of all that is there.
+    const auto marked = [&](float height, float away) {
         std::vector<scene::ContactMark> over;
         for (int i = 0; i < 3000; ++i) {
             const auto part = [&](float by) { return glm::fract(static_cast<float>(i) * by) - 0.5f; };
-            scene::ContactMark m = print({part(0.754877f) * 14.0f, height, part(0.569840f) * 14.0f});
+            scene::ContactMark m = print({part(0.754877f) * 14.0f + away, height, part(0.569840f) * 14.0f});
             m.stain = 1.0f;
             m.color = {1.0f, 0.0f, 0.0f};
             over.push_back(m);
         }
-        scene.answers.marks.clear();
-        const gpu::Image8 none = play.draw();
         scene.answers.marks = std::move(over);
-        const gpu::Image8 marked = play.draw();
-        dump(height > 0.0f ? "over" : "under", marked);
-        return differing(marked, none);
+        gpu::Image8 image = play.draw();
+        CHECK(play.renderer.stats().contactMarks == 3000);
+        dump(away > 0.0f ? "away" : height > 0.0f ? "over" : "under", image);
+        return image;
     };
-    CHECK(changed(0.0f) > 1000);
+    const auto unmarked = [&] {
+        scene.answers.marks.clear();
+        return play.draw();
+    };
+    CHECK(differing(marked(0.0f, 0.0f), unmarked()) > 1000);
     std::size_t ground = 0;
     for (scene::Entity& e : scene.entities) { // without the ground, characters and plants are left
         const bool takes = !e.unmarked;
@@ -244,9 +257,15 @@ TEST_CASE("prints and trails are in the picture the same after a play and a seek
     }
     CHECK(ground > 0);
     CHECK(ground < scene.entities.size());
+    // Once anything is marked anywhere, a surface with a normal map has its normal made one long once more, and the last digit of that can
+    // turn a value to the next of the 255. So the marks here are held against marks that are nowhere near, and there nothing at all may
+    // differ; and those against none, where no value may move by more than that one step.
+    const gpu::Image8 away = marked(0.0f, 60.0f);
+    CHECK(largestChange(away, unmarked()) <= 1);
     for (const float height : {0.0f, 0.4f, 0.8f, 1.2f, 1.6f}) {
-        INFO(height << " m up");
-        CHECK(changed(height) == 0);
+        const gpu::Image8 here = marked(height, 0.0f);
+        INFO(height << " m up, the largest change " << largestChange(here, away) << " of 255");
+        CHECK(differing(here, away) == 0);
     }
 }
 
