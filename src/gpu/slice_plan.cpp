@@ -5,21 +5,49 @@
 
 namespace avgen::gpu {
 
-const SliceBook::Cost* SliceBook::find(std::string_view label) const {
+namespace {
+
+std::size_t sizeClass(double pixels) {
+    return static_cast<std::size_t>(std::clamp(std::log2(std::max(pixels, 1.0)), 0.0, static_cast<double>(SliceBook::kSizes - 1)));
+}
+
+double scaled(const SliceBook::Cost& c, double pixels) { return c.ms * pixels / c.pixels; }
+
+} // namespace
+
+const SliceBook::Cost* SliceBook::find(std::string_view label, double pixels) const {
     const auto it = costs_.find(label);
-    return it == costs_.end() ? nullptr : &it->second;
+    if (it == costs_.end()) {
+        return nullptr;
+    }
+    const Sizes& sizes = it->second;
+    const std::size_t own = sizeClass(pixels);
+    if (sizes[own].pixels > 0.0) {
+        return &sizes[own];
+    }
+    // Never drawn near this size: the next size measured on either side, whichever makes it dearer.
+    const Cost* found = nullptr;
+    for (std::size_t i = own; i-- > 0;) {
+        if (sizes[i].pixels > 0.0) {
+            found = &sizes[i];
+            break;
+        }
+    }
+    for (std::size_t i = own + 1; i < sizes.size(); ++i) {
+        if (sizes[i].pixels > 0.0) {
+            return found == nullptr || scaled(sizes[i], pixels) > scaled(*found, pixels) ? &sizes[i] : found;
+        }
+    }
+    return found;
 }
 
 std::optional<double> SliceBook::predict(std::string_view label, double pixels) const {
-    const Cost* c = find(label);
-    if (c == nullptr || c->pixels <= 0.0) {
-        return std::nullopt;
-    }
-    return c->ms * pixels / c->pixels;
+    const Cost* c = find(label, pixels);
+    return c == nullptr ? std::nullopt : std::optional<double>(scaled(*c, pixels));
 }
 
-double SliceBook::peakRowMs(std::string_view label, double width) const {
-    const Cost* c = find(label);
+double SliceBook::peakRowMs(std::string_view label, std::uint32_t width, std::uint32_t height) const {
+    const Cost* c = find(label, static_cast<double>(width) * height);
     return c == nullptr || c->peakWidth <= 0.0 ? 0.0 : c->peakRowMs * width / c->peakWidth;
 }
 
@@ -42,16 +70,10 @@ void SliceBook::learnWhole(std::string_view label, double pixels, double ms) {
     }
     auto it = costs_.find(label);
     if (it == costs_.end()) {
-        costs_.emplace(std::string(label), Cost{ms, pixels, 0.0, 0.0});
-        return;
+        it = costs_.emplace(std::string(label), Sizes{}).first;
     }
-    Cost& c = it->second;
-    // One label may name passes of several sizes (a blur's levels). The largest speaks for them; a smaller one only
-    // when it costs more than the prediction for its size.
-    const double predicted = c.pixels > 0.0 ? c.ms * pixels / c.pixels : 0.0;
-    if (pixels < 0.9 * c.pixels && ms <= predicted) {
-        return;
-    }
+    Cost& c = it->second[sizeClass(pixels)];
+    const double predicted = c.pixels > 0.0 ? scaled(c, pixels) : 0.0;
     c.ms = ms >= predicted ? ms : 0.7 * predicted + 0.3 * ms;
     c.pixels = pixels;
 }
@@ -60,7 +82,7 @@ void SliceBook::learnBands(std::string_view label, double pixels, double ms, dou
     if (pixels <= 0.0) {
         return;
     }
-    Cost& c = costs_[std::string(label)];
+    Cost& c = costs_[std::string(label)][sizeClass(pixels)];
     c.ms = ms;
     c.pixels = pixels;
     c.peakRowMs = peakRowMs;

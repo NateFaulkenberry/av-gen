@@ -28,13 +28,18 @@ Two failures on one day in Studio, on a project with no clouds.
    is counted apart (`ErrorTally::windowAborts`): it stays in the run's total and its exit code, and no render beside it
    fails for it. A test reads the sources and holds the rule; the exit codes of whole-process runs are the exceptions.
 2. **Passes are cut by time** (`gpu::WorkSlicer`, `gpu/slice_plan.hpp`). Each render pass whose cost grows with the
-   picture goes through `gpu::encodePass`. The cost of every pass is learned under its label. A pass predicted under
+   picture goes through `gpu::encodePass`. The cost of every pass is learned under its label and size. A pass predicted under
    150 ms is drawn as it always was, one pass in the frame's encoder: ordinary films are not cut. A pass predicted over
    150 ms is drawn in bands of rows under a scissor, 100 ms each, every band submitted, waited for and proved by a stamp.
    The first band keeps the pass's load operations and the others load what is there. A pass that was never measured, and
    is over 65,536 pixels, starts with a thin band whose time decides the rest, and no band of it takes more than a
    sixteenth of the picture. No pass reads its own target, so a band cannot see its neighbour. Cheap work gathered in one
    encoder is submitted, without a wait, when its predicted sum passes the limit.
+
+   **A size answers for itself**, within a factor of two of the pixels. One label names every level of a glow, and until
+   29 December 2026 one cost, scaled by the pixels, spoke for them all. The clock charges a pass with whatever overlapped it,
+   so a level of a few pixels can read a tenth of a millisecond: scaled up to the first level, that is seconds. A size never drawn
+   takes the dearer of what the nearest sizes on either side say.
 
    **Bands begin and end on multiples of 32 rows.** With band edges anywhere else, shaders that take a screen derivative
    (`fwidth`) drew a few pixels differently: the energy shield, the trail and the portal, out of the 49 effect kinds.

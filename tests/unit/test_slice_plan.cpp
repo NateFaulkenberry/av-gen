@@ -117,7 +117,37 @@ TEST_CASE("A pass's cost rises at once and falls slowly", "[gpu][slices][adr3274
     // bands were measured on an idle queue: taken as they are
     book.learnBands("p", px, 20.0, 0.02, 1920.0);
     CHECK(*book.predict("p", px) == Catch::Approx(20.0));
-    CHECK(book.peakRowMs("p", 3840.0) == Catch::Approx(0.04));
+    CHECK(book.peakRowMs("p", 3840, 540) == Catch::Approx(0.04));
+}
+
+TEST_CASE("A small pass does not make a large one of the same name look dear", "[gpu][slices][adr3274]") {
+    // The levels of a glow share one name. The clock charges a pass with whatever overlapped it, so the smallest level can
+    // read a tenth of a millisecond for a few pixels. Scaled up to the first level that was seconds, and the live window
+    // waited 10 ms for the GPU to cut a pass of 0.05 ms.
+    const SliceTuning live = SliceTuning::live();
+    SliceBook book;
+    book.learnWhole("glow", 272.0 * 153.0, 0.05);
+    book.learnWhole("glow", 136.0 * 76.0, 0.03);
+    book.learnWhole("glow", 4.0 * 2.0, 0.1);
+    CHECK(book.decide("glow", 272, 153, live) == SliceBook::How::Whole);
+    CHECK(*book.predict("glow", 272.0 * 153.0) == Catch::Approx(0.05));
+    // the order the frame draws them in says nothing: the way back up ends on the large ones
+    book.learnWhole("glow", 136.0 * 76.0, 0.03);
+    book.learnWhole("glow", 272.0 * 153.0, 0.06);
+    CHECK(*book.predict("glow", 272.0 * 153.0) == Catch::Approx(0.06));
+}
+
+TEST_CASE("A pass that is dear at its own size stays dear whatever its other sizes cost", "[gpu][slices][adr3274]") {
+    const SliceTuning t = SliceTuning::render();
+    SliceBook book;
+    book.learnWhole("p", 1920.0 * 1080.0, 1.0);
+    book.learnWhole("p", 480.0 * 270.0, 200.0);
+    CHECK(book.decide("p", 480, 270, t) == SliceBook::How::Bands);
+    // a size nobody has drawn: the dearer of what its neighbours say
+    CHECK(book.decide("p", 960, 540, t) == SliceBook::How::Bands);
+    CHECK(book.decide("p", 3840, 2160, t) == SliceBook::How::Whole);
+    book.learnWhole("p", 1920.0 * 1080.0, 60.0);
+    CHECK(book.decide("p", 3840, 2160, t) == SliceBook::How::Bands);
 }
 
 TEST_CASE("Work that is the same in every band is not paid many times over", "[gpu][slices][adr3274]") {

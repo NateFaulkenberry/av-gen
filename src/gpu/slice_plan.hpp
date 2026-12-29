@@ -8,6 +8,7 @@
 // pass predicted dear is cut into bands whose predicted time is the target. A pass nobody has measured is started with
 // one thin band, and its time says how the rest is drawn.
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -53,20 +54,22 @@ struct SliceTuning {
     }
 };
 
-// What each pass costs, by label.
+// What each pass costs, by label and size. One label may name passes of many sizes (a glow's levels), and a small one
+// says little about a large one: part of its time is there whatever its size, and the clock charges it with whatever
+// overlapped it. So a size answers for itself, within a factor of two, and lends its cost only to a size never drawn.
 class SliceBook {
 public:
+    static constexpr std::size_t kSizes = 28; // a factor of two each: up to 16384 x 16384 and past it
     struct Cost {
         double ms = 0.0;       // the whole pass
         double pixels = 0.0;   // ... at this many pixels
         double peakRowMs = 0.0; // the dearest row its bands measured (0: never cut)
         double peakWidth = 0.0; // ... at this width
     };
-    // The predicted time of the whole pass at this size, or nothing when it was never measured. Grows with the pixels;
-    // never shrinks below what a pass of its own size cost by more than the ratio.
+    // The predicted time of the whole pass at this size, or nothing when it was never measured at any.
     [[nodiscard]] std::optional<double> predict(std::string_view label, double pixels) const;
-    // The dearest row, scaled to `width`; 0 when unknown.
-    [[nodiscard]] double peakRowMs(std::string_view label, double width) const;
+    // The dearest row of the pass at this size; 0 when unknown.
+    [[nodiscard]] double peakRowMs(std::string_view label, std::uint32_t width, std::uint32_t height) const;
 
     enum class How : std::uint8_t { Whole, Bands, Probe };
     [[nodiscard]] How decide(std::string_view label, std::uint32_t width, std::uint32_t height, const SliceTuning& t) const;
@@ -76,14 +79,16 @@ public:
     // A pass drawn in bands: its bands' own times, summed. Taken as it is: it was measured on an idle queue.
     void learnBands(std::string_view label, double pixels, double ms, double peakRowMs, double width);
     void clear() { costs_.clear(); }
-    [[nodiscard]] const Cost* find(std::string_view label) const;
+    // The cost that answers for this size.
+    [[nodiscard]] const Cost* find(std::string_view label, double pixels) const;
 
 private:
     struct Hash {
         using is_transparent = void;
         std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
     };
-    std::unordered_map<std::string, Cost, Hash, std::equal_to<>> costs_;
+    using Sizes = std::array<Cost, kSizes>;
+    std::unordered_map<std::string, Sizes, Hash, std::equal_to<>> costs_;
 };
 
 // The bands of one pass, one at a time: each is sized from how long the ones before it took.

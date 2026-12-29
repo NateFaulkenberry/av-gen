@@ -75,12 +75,14 @@ public:
         std::uint32_t cuts = 0;         // submissions without a wait
         double longestMs = 0.0;         // the longest waited piece
         std::string longestLabel;
+        std::string why;                // the first pass that was cut or submitted ahead of, and the cost it was expected to have
     };
     [[nodiscard]] const Stats& stats() const { return stats_; }
 
 private:
     void bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
                std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe);
+    void noteWhy(std::string_view label, std::uint32_t width, std::uint32_t height);
     void fail(std::string why) { failure_ = std::move(why); }
 
     Context& context_;

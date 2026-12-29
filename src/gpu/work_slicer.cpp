@@ -121,6 +121,18 @@ bool WorkSlicer::cutAndWait(wgpu::CommandEncoder& encoder, std::string_view labe
     return run.ran;
 }
 
+void WorkSlicer::noteWhy(std::string_view label, std::uint32_t width, std::uint32_t height) {
+    if (!stats_.why.empty()) {
+        return;
+    }
+    const double pixels = static_cast<double>(width) * height;
+    const std::optional<double> ms = book_.predict(label, pixels);
+    const SliceBook::Cost* c = book_.find(label, pixels);
+    stats_.why = ms && c != nullptr ? fmt::format("{} at {}x{} expected {:.1f} ms, from {:.2f} ms at {:.0f} pixels", label, width,
+                                                  height, *ms, c->ms, c->pixels)
+                                    : fmt::format("{} at {}x{} never measured", label, width, height);
+}
+
 void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
                       std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw) {
     if (failed()) {
@@ -133,11 +145,13 @@ void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescr
         how = SliceBook::How::Bands;
     }
     if (how != SliceBook::How::Whole) {
+        noteWhy(label, width, height);
         bands(encoder, desc, label, width, height, draw, how == SliceBook::How::Probe);
         return;
     }
     const double ms = book_.predict(label, pixels).value_or(1.0);
     if (!slicingOff() && openMs_ > 0.0 && openMs_ + ms > t.sliceAboveMs) {
+        noteWhy(label, width, height);
         cut(encoder, fmt::format("before {}", label));
     }
     openMs_ += ms;
@@ -156,7 +170,7 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
     if (!cutAndWait(encoder, fmt::format("before {}", label))) {
         return;
     }
-    BandWalk walk(height, probe ? 0.0 : book_.peakRowMs(label, width), t);
+    BandWalk walk(height, probe ? 0.0 : book_.peakRowMs(label, width, height), t);
     BandPass pass(desc);
     ++stats_.slicedPasses;
     const auto drawBand = [&](BandWalk::Band b, bool first) {
