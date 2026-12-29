@@ -274,10 +274,18 @@ void environmentEntries(std::vector<TypingEntry>& e) {
                             "fogGroundFollow", "fogPooling", "horizonDensity", "volumeShadowStrength",
                             "volumeScattering", "volumeAbsorption", "volumeAnisotropy", "volumeLocalLights",
                             "volumeNoise", "volumeNoiseScale", "volumeNoiseSpeed", "volumeEmission",
-                            "volumeMaxDistance", "shadowRange", "shadowCasterReach", "aoFadeStart", "aoFadeEnd",
-                            "aoRadius", "horizonFill", "shadowSplitLambda"}) {
+                            "volumeMaxDistance", "shadowCasterReach", "aoFadeStart", "aoFadeEnd",
+                            "aoRadius", "horizonFill"}) {
         env(key, number());
     }
+    env("shadowRange",
+        number("How far from the camera the sun's or moon's shadows reach, in metres. Leave it unset (0): the engine picks a "
+               "reach that keeps far shadows sharp enough. Set it only when the whole subject is farther away than the "
+               "shadows reach. A longer reach makes every shadow coarser."));
+    env("shadowSplitLambda",
+        number("How the shadow zones share the distance: 1 gives the near ones the most detail, 0 makes them equally long. "
+               "Leave it unset: the engine's own split suits most views. Lower it a little when the shadows of small things "
+               "in the middle distance are missing or fade in as the camera comes closer; near shadows get softer."));
     env("tileDynamics", untyped("ADR-1953."));
     env("volumetricLight",
         described(object({{"enabled", boolean()},
@@ -300,7 +308,13 @@ void environmentEntries(std::vector<TypingEntry>& e) {
     env("bands", untyped("Reflection bands (ADR-1151)."));
     env("vortex", untyped("The pre-ADR-387 vortex, read and converted into an effect."), false,
         "migrated to an effect instance in `effects` (ADR-441); not written back here");
-    env("shadowCascades", atLeast(integer("0 = the quality tier; more than 4 is read as 4."), 0));
+    env("shadowCascades",
+        atLeast(integer("The least number of shadow zones for the sun or moon, 1 to 4. The view is split by distance into "
+                        "zones, each with its own shadow map, finest near the camera. Leave it unset (0): the quality level "
+                        "picks the number, and a lower number here changes nothing. Ask for more only for a large view; each "
+                        "zone costs about half a millisecond. With too few, small shadows are missing far away and fade in "
+                        "as the camera comes closer. More than 4 is read as 4."),
+                0));
     env("shadowResolution",
         anyOf({constant(0), range(integer(), 256, 8192)}, "0 = the quality tier, or 256..8192 texels (ADR-1867)."));
     env("volumeSteps", integer("Clamped to 4..256."));

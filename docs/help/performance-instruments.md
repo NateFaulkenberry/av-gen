@@ -25,7 +25,7 @@ Pass labels, as they appear in the breakdown:
 
 ```
 ao  auxdebug  background  clusters  composition  cull  debug  depth
-effectors  particles  scene  sdf  shaderlayer  shadow  shadowmask
+effectors  particles  scene  sdf  shaderlayer  shadow  shadowclose  shadowmask
 sim  tonemap  volume
 ```
 

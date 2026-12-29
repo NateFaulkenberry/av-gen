@@ -23,6 +23,7 @@
 // point binds exactly what it reads. Group 1 is this pass's own; binding 0 stays free because
 // common.wgsl declares `object` there.
 #include "common.wgsl"
+const kCloseCasters: bool = false;
 #include "shadows.wgsl"
 #include "noise.wgsl"
 

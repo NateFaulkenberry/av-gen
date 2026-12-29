@@ -182,6 +182,8 @@ TEST_CASE("a rung is a set of ceilings on the live tier, and Ultra is the tier e
     CHECK_FALSE(low.motionBlur);
     CHECK_FALSE(low.depthOfField);
     CHECK(low.cascadeCount == 2u);
+    CHECK(ultra.cascadeCeiling == 4u);
+    CHECK(low.cascadeCeiling == 2u); // a scene that asks for more is held to the rung as well (ADR-3376)
     CHECK(low.antialiasFloor == rendering::kLiveAntialiasFloor);
 
     const auto emergency = app::applyLiveRung(low, base, balanced[4], app::kLiveScaleFloorMin);
@@ -191,6 +193,7 @@ TEST_CASE("a rung is a set of ceilings on the live tier, and Ultra is the tier e
     const auto back = app::applyLiveRung(emergency, base, balanced[0], app::kLiveScaleFloorMin);
     CHECK(back.shadowResolution == base.shadowResolution);
     CHECK(back.softShadows == base.softShadows);
+    CHECK(back.cascadeCeiling == 4u);
     CHECK(back.shadowPcfTaps == base.shadowPcfTaps);
     CHECK(back.volumeStepScale == base.volumeStepScale);
     CHECK(back.motionBlur);

@@ -990,6 +990,7 @@ public:
     [[nodiscard]] SkinningRenderer& skinning() { return *skinning_; } // ADR-086
     [[nodiscard]] AoRenderer& ambientOcclusion() { return *ao_; }     // ADR-034
     [[nodiscard]] ShadowMaskRenderer& shadowMask() { return *shadowMask_; } // ADR-087
+    [[nodiscard]] ShadowMaskRenderer& closeCasters() { return *closeCasters_; } // ADR-3376
     // Displays one auxiliary target full-screen instead of the shaded frame (ADR-035).
     void setAuxDebugView(AuxDebugView view) { auxDebugView_ = view; }
     // ADR-1492: the live editor's renderer computes the velocity target only when something reads it this frame --
@@ -1375,6 +1376,7 @@ private:
     std::uint32_t foreseenLit_ = 0; // setForeseenLitFeatures
     std::unique_ptr<AoRenderer> ao_;          // ADR-034
     std::unique_ptr<ShadowMaskRenderer> shadowMask_; // ADR-087
+    std::unique_ptr<ShadowMaskRenderer> closeCasters_; // ADR-3376
     std::unique_ptr<WaterRenderer> water_;           // ADR-099
     std::unique_ptr<EcosystemRenderer> ecosystem_;   // ADR-1200: the first Environment, after pass 1
     std::unique_ptr<AstralRenderer> astral_;         // ADR-1221: the Astral Forge, the second Environment

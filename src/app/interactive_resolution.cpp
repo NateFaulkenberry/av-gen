@@ -327,6 +327,7 @@ rendering::QualitySettings applyLiveRung(const rendering::QualitySettings& curre
     q.motionBlur = base.motionBlur && rung.motionBlur;
     q.depthOfField = base.depthOfField && rung.depthOfField;
     q.cascadeCount = std::min(base.cascadeCount, rung.cascadeCount);
+    q.cascadeCeiling = std::min(base.cascadeCeiling, rung.cascadeCount); // over the scene's own number too (ADR-3376)
     q.shadowResolution = std::min(base.shadowResolution, rung.shadowResolution);
     if (rung.reducedShadowFiltering) {
         // The Preview tier's filtering (render_quality.hpp), never more than the base asked for.
@@ -390,6 +391,7 @@ rendering::QualitySettings applyCeiling(const rendering::QualitySettings& q, con
     out.motionBlur = q.motionBlur && c.motionBlur;
     out.depthOfField = q.depthOfField && c.depthOfField;
     out.cascadeCount = std::min(q.cascadeCount, c.cascadeCount);
+    out.cascadeCeiling = std::min(q.cascadeCeiling, c.cascadeCount);
     out.shadowResolution = std::min(q.shadowResolution, c.shadowResolution);
     if (c.reducedShadowFiltering) {
         out.softShadows = false;

@@ -351,3 +351,13 @@ TEST_CASE("the split scheme and the shadow resolution are scene knobs, absent by
     CHECK((*set)->toJson()["environment"]["shadowResolution"].get<int>() == 8192);
     CHECK_FALSE(load({{"shadowResolution", 100}}).has_value());
 }
+
+TEST_CASE("the number of cascades: the level's or the scene's, whichever is more, under the ceiling (ADR-3376)",
+          "[shadows][cascades][adr3376]") {
+    CHECK(cascadesFor(4, 2, 4) == 4u); // a scene that saved time in the editor does not lower the final render
+    CHECK(cascadesFor(2, 4, 4) == 4u);
+    CHECK(cascadesFor(3, 0, 4) == 3u);
+    CHECK(cascadesFor(2, 4, 2) == 2u); // the live ladder's rung holds over the scene's number
+    CHECK(cascadesFor(4, 9, 4) == 4u);
+    CHECK(cascadesFor(0, 0, 4) == 1u);
+}

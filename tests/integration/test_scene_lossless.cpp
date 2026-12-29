@@ -391,6 +391,23 @@ TEST_CASE("A parameter edit, toJson and setCompositionJson: what each step keeps
     CHECK(saved.at("parameters").contains("nodes/column/position"));
 }
 
+TEST_CASE("A scene's shadow zones survive a save when it has no fog", "[scene][lossless][adr3376]") {
+    // `shadowCascades` is written with the volume's values, and nothing else in the block is set here.
+    Fixture f;
+    json doc = readJson(f.scene);
+    doc["environment"] = json{{"shadowCascades", 3}};
+    writeJson(f.scene, doc);
+    app::Engine engine{app::EngineMode::Offline};
+    open(engine, f.scene);
+    const fs::path out = f.dir / "zones.scene.json";
+    REQUIRE(engine.saveComposition(out).has_value());
+    CHECK(readJson(out).at("environment").value("shadowCascades", 0) == 3);
+    app::Engine again{app::EngineMode::Offline};
+    open(again, out);
+    again.update(FrameTime{0.0, 0.0, 0}); // the scene takes its settings with its first frame
+    CHECK(again.composition()->scene().environment.shadowCascades == 3u);
+}
+
 TEST_CASE("The nested losses the audit found are written back", "[scene][lossless][adr2151]") {
     // Each of these was read, used, and dropped by a save at 414d47790 (ADR-2151's audit table):
     //  - a node whose asset is missing (singularity-figures.scene.json without its gitignored souls lost all ten)
