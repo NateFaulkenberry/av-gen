@@ -1,7 +1,11 @@
 // ADR-3385: the clean-up's reading and removing halves, on made-up projects in temporary folders.
+#include "app/project_cleaner.hpp"
 #include "app/project_cleanup_run.hpp"
 #include "app/project_cleanup_scan.hpp"
 
+#include "assets/asset_catalog.hpp"
+#include "assets/image.hpp"
+#include "assets/studio_files.hpp"
 #include "core/hash.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,12 +14,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <set>
+#include <thread>
 
 using namespace avgen;
 using namespace avgen::app::cleanup;
@@ -331,5 +338,268 @@ TEST_CASE("a copy whose twin went after the plan stays", "[cleanup]") {
         p.write("assets/models/rock.glb", "other", 1);
         p.run(plan);
         CHECK(p.has("art/out/rock.glb"));
+    }
+}
+
+TEST_CASE("an unused model's entry leaves the asset list with its file, also after a crash between the two", "[cleanup]") {
+    const Project p;
+    const std::string rock = sha256Hex("rock"), tree = sha256Hex("tree");
+    p.write("assets/models/rock.glb", "rock", 1);
+    p.write("assets/models/tree.glb", "tree", 1);
+    p.write("assets/manifest.json", json{{"format", "avgen-project-assets"}, {"version", 2}, {"note", "kept"},
+        {"assets", {{{"id", "asset://project/models/rock.glb"}, {"type", "models"}, {"path", "assets/models/rock.glb"}, {"size", 4}, {"sha256", rock}},
+                    {{"id", "asset://project/models/tree.glb"}, {"type", "models"}, {"path", "assets/models/tree.glb"}, {"size", 4}, {"sha256", tree}}}}}.dump(), 1);
+    Plan plan;
+    for (const char* n : {"rock", "tree"}) {
+        Item i;
+        i.path = std::string("assets/models/") + n + ".glb";
+        i.bytes = 4;
+        i.action = Action::Go;
+        i.sha256 = sha256Hex(n);
+        plan.items.push_back(i);
+    }
+    REQUIRE(noteLeavingAssets(p.dir, plan));
+    fs::remove(p.dir / "assets/models/rock.glb"); // ... and Studio ended here, with the tree still to go
+    REQUIRE(settleAssetList(p.dir));
+    const auto list = assets::readManifest(p.dir);
+    REQUIRE(list);
+    REQUIRE(list->assets.size() == 1);
+    CHECK(list->assets[0].path == "assets/models/tree.glb");
+    CHECK(json::parse(p.read("assets/manifest.json"))["note"] == "kept");
+    CHECK_FALSE(p.has(".avgen/studio/leaving-assets.json"));
+
+    // A file the person deleted keeps its entry: nothing noted it.
+    fs::remove(p.dir / "assets/models/tree.glb");
+    REQUIRE(settleAssetList(p.dir));
+    CHECK(assets::readManifest(p.dir)->assets.size() == 1);
+}
+
+TEST_CASE("a cut-out the reviewer makes is on the list the clean-up reads", "[cleanup]") {
+    const Project p;
+    p.write("renders/visual-review/crops/look-1.png", "cut", 3);
+    REQUIRE(assets::noteStudioFile(p.dir, p.dir / "renders/visual-review/crops/look-1.png"));
+    REQUIRE(assets::noteStudioFile(p.dir, p.dir / "cave.json"));
+    CHECK_FALSE(assets::noteStudioFile(p.dir, p.base / "elsewhere.png"));
+    const auto facts = scanProject(p.dir, {});
+    REQUIRE(facts);
+    CHECK(facts->problems.empty());
+    REQUIRE(facts->made.size() == 2);
+    CHECK(facts->made[0].path == "renders/visual-review/crops/look-1.png");
+    CHECK(facts->made[0].kind == MadeKind::Crop);
+    CHECK(facts->made[0].byStudio);
+    CHECK(facts->made[0].sha256 == sha256Hex("cut"));
+}
+
+TEST_CASE("a small copy is a JPEG no larger than 1280 pixels, in the picture's own shape and colours", "[cleanup]") {
+    const Project p;
+    constexpr std::uint32_t w = 2560, h = 720;
+    std::vector<std::uint8_t> px(std::size_t{w} * h * 4, 255);
+    for (std::size_t i = 0; i < px.size(); i += 4) {
+        const bool left = (i / 4) % w < w / 2;
+        px[i] = left ? 220 : 20;
+        px[i + 1] = 60;
+        px[i + 2] = left ? 20 : 220;
+    }
+    REQUIRE(assets::writePng(p.dir / "a.png", w, h, px));
+    REQUIRE(writeSmallCopy(p.dir / "a.png", p.dir / "a.jpg"));
+    const auto small = assets::loadImage(p.dir / "a.jpg", true);
+    REQUIRE(small);
+    CHECK(small->width == 1280);
+    CHECK(small->height == 360);
+    const auto at = [&](std::uint32_t x, std::uint32_t y, std::size_t c) { return static_cast<int>(small->data[(std::size_t{y} * 1280 + x) * 4 + c]); };
+    CHECK(std::abs(at(200, 100, 0) - 220) < 8);
+    CHECK(std::abs(at(200, 100, 2) - 20) < 8);
+    CHECK(std::abs(at(1100, 100, 0) - 20) < 8);
+    CHECK(std::abs(at(1100, 100, 2) - 220) < 8);
+    CHECK_FALSE(writeSmallCopy(p.dir / "cave.json", p.dir / "b.jpg"));
+}
+
+namespace {
+// The cleaner driven by a made-up clock.
+struct Cleaner {
+    const Project& p;
+    ProjectCleaner::Conditions c;
+    std::atomic<int> asked{0};
+    std::atomic<bool> other{false};
+    ProjectCleaner cleaner;
+    explicit Cleaner(const Project& project, RunHooks files = Project::hooks(), bool whole = true)
+        : p(project), cleaner({.openState = [this, whole]() -> std::optional<OpenState> {
+                                   ++asked;
+                                   return whole ? std::optional(OpenState{[] { return std::vector<std::string>{}; }}) : std::nullopt;
+                               },
+                               .otherCopy = [this] { return other.load(); },
+                               .files = std::move(files),
+                               .textures = {}}) {
+        c.enabled = c.writable = c.quiet = c.saved = true;
+        c.project = p.dir;
+        cleaner.service(c);
+    }
+    void after(double seconds) {
+        c.now += seconds;
+        cleaner.service(c);
+    }
+    // Until the work at hand has been collected.
+    void settle() {
+        for (int i = 0; i < 2000 && cleaner.running(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            cleaner.service(c);
+        }
+        REQUIRE_FALSE(cleaner.running());
+    }
+};
+void oldPictures(const Project& p) {
+    for (int n = 1; n <= 3; ++n) {
+        for (int i = 0; i < 12; ++i) {
+            p.still("renders/checks/r" + std::to_string(n) + "_" + std::to_string(i) + ".png", n);
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("the clean-up runs once after a round, when nothing goes on", "[cleanup]") {
+    const Project p;
+    oldPictures(p);
+    Cleaner w(p);
+    w.after(60.0);
+    CHECK_FALSE(w.cleaner.running()); // no round has ended
+
+    w.c.quiet = false;
+    w.cleaner.roundEnded();
+    w.after(60.0);
+    CHECK_FALSE(w.cleaner.running()); // a render runs
+    w.c.quiet = true;
+    w.after(1.0);
+    w.after(ProjectCleaner::kQuietSeconds - 1.0);
+    CHECK_FALSE(w.cleaner.running()); // quiet for too short a time
+    w.c.saved = false;
+    w.after(5.0);
+    CHECK_FALSE(w.cleaner.running()); // unsaved changes
+    CHECK(w.asked == 0);
+    w.c.saved = true;
+    w.after(0.1);
+    REQUIRE(w.cleaner.running());
+    w.settle();
+    const auto report = w.cleaner.takeReport();
+    REQUIRE(report);
+    CHECK_FALSE(report->removed.empty());
+    CHECK(p.has("renders/checks/r3_0.png"));
+    w.after(600.0);
+    CHECK_FALSE(w.cleaner.running()); // until the next round
+}
+
+TEST_CASE("switched off, the clean-up removes nothing, and stops between two files", "[cleanup]") {
+    const Project p;
+    oldPictures(p);
+    SECTION("off from the start") {
+        Cleaner w(p);
+        w.c.enabled = false;
+        const auto before = p.contents();
+        w.cleaner.roundEnded();
+        w.after(60.0);
+        CHECK_FALSE(w.cleaner.running());
+        w.c.enabled = true; // counts from the next round
+        w.after(60.0);
+        CHECK_FALSE(w.cleaner.running());
+        CHECK(p.contents() == before);
+    }
+    SECTION("off while it works") {
+        std::atomic<int> looked{0};
+        std::atomic<bool> go{false};
+        RunHooks h = Project::hooks();
+        h.beforeRemoveForTest = [&](const std::string&) {
+            if (++looked == 3) {
+                while (!go) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            }
+        };
+        Cleaner w(p, h);
+        w.cleaner.roundEnded();
+        w.after(60.0);
+        while (looked < 3) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        w.c.enabled = false;
+        w.cleaner.service(w.c);
+        go = true;
+        w.settle();
+        const auto report = w.cleaner.takeReport();
+        REQUIRE(report);
+        CHECK(report->stopped);
+        CHECK(report->removed.size() == 2); // the third was looked at and stays
+        w.c.enabled = true;
+        w.after(60.0);
+        CHECK_FALSE(w.cleaner.running());
+    }
+}
+
+TEST_CASE("a clean-up that is interrupted goes on when it is quiet again, from a new look at the project", "[cleanup]") {
+    const Project p;
+    oldPictures(p);
+    std::atomic<int> looked{0};
+    std::atomic<bool> go{false};
+    RunHooks h = Project::hooks();
+    h.beforeRemoveForTest = [&](const std::string&) {
+        if (++looked == 1) {
+            while (!go) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+    };
+    Cleaner w(p, h);
+    w.cleaner.roundEnded();
+    w.after(60.0);
+    while (looked < 1) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    SECTION("the person edits the scene") {
+        ++w.c.state[1];
+        w.cleaner.service(w.c);
+        go = true;
+        w.settle();
+        CHECK(w.cleaner.takeReport()->removed.empty());
+        w.after(0.1);
+        w.settle();
+        CHECK_FALSE(w.cleaner.takeReport()->removed.empty());
+        CHECK(w.asked == 2);
+    }
+    SECTION("another project is opened") {
+        const Project q;
+        w.c.project = q.dir;
+        w.cleaner.service(w.c);
+        go = true;
+        w.settle();
+        CHECK_FALSE(w.cleaner.takeReport());
+        CHECK(p.has("renders/checks/r1_0.png"));
+        w.after(60.0);
+        CHECK_FALSE(w.cleaner.running());
+    }
+}
+
+TEST_CASE("the clean-up waits while another copy runs, or an undo step cannot be read", "[cleanup]") {
+    const Project p;
+    oldPictures(p);
+    const auto before = p.contents();
+    SECTION("another copy") {
+        Cleaner w(p);
+        w.other = true;
+        w.cleaner.roundEnded();
+        w.after(60.0);
+        w.settle();
+        CHECK(p.contents() == before);
+        CHECK_FALSE(w.cleaner.takeReport());
+        w.other = false;
+        w.after(10.0);
+        CHECK_FALSE(w.cleaner.running()); // asked again after a minute
+        w.after(60.0);
+        w.settle();
+        CHECK_FALSE(w.cleaner.takeReport()->removed.empty());
+    }
+    SECTION("an undo step") {
+        Cleaner w(p, Project::hooks(), false);
+        w.cleaner.roundEnded();
+        w.after(60.0);
+        CHECK_FALSE(w.cleaner.running());
+        CHECK(p.contents() == before);
     }
 }

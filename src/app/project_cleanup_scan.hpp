@@ -14,9 +14,6 @@
 
 namespace avgen::app::cleanup {
 
-// What Studio appends for files it makes without a render record (the reviewer's cut-outs): one JSON object a line.
-[[nodiscard]] std::filesystem::path madeListPath(const std::filesystem::path& project); // .avgen/studio/made.jsonl
-
 // The names in Blender files already read, by path, size and time, so the next clean-up does not read them again.
 struct LinkCache {
     struct Entry {

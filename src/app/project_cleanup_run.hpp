@@ -43,4 +43,10 @@ struct RunReport {
 // An error, with nothing removed: the plan is refused or not whole, or the project's folder cannot be opened.
 [[nodiscard]] Result<RunReport> runCleanup(const std::filesystem::path& project, const Plan& plan, const RunHooks& hooks);
 
+// An imported model or texture has an entry in the project's asset list, and it goes with its file. The files a plan takes
+// from assets/ are noted before the first is removed; `settleAssetList` then drops the entries of the noted files that are
+// gone, and the note. A run that was cut off in between is settled the next time. Nothing noted: does nothing.
+[[nodiscard]] Result<void> noteLeavingAssets(const std::filesystem::path& project, const Plan& plan);
+[[nodiscard]] Result<void> settleAssetList(const std::filesystem::path& project);
+
 } // namespace avgen::app::cleanup

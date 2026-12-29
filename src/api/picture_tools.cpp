@@ -9,6 +9,8 @@
 #include "api/session.hpp"
 #include "api/version.hpp"
 #include "assets/image.hpp"
+#include "assets/studio_files.hpp"
+#include "core/log.hpp"
 
 #include <fmt/format.h>
 
@@ -138,6 +140,10 @@ CpuJobOutcome runCrop(const CropRequest& q, CpuJobContext& job) {
         out.error = failureOf(ToolErrorCode::Unavailable, fmt::format("the crop could not be saved: {}", written.error().message),
                               "check that the project folder can be written");
         return out;
+    }
+    // ADR-3385: the automatic clean-up removes only what is recorded as Studio's own. Without the record the crop just stays.
+    if (const auto noted = assets::noteStudioFile(q.project, *made); !noted) {
+        log::warn("picture.crop: {}", noted.error().message);
     }
     out.result = json{{"path", made->string()},
                       {"relativePath", made->lexically_relative(q.project).generic_string()},

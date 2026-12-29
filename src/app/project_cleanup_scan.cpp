@@ -76,8 +76,6 @@ bool studioRole(const std::string& role) { return !role.empty() && role != "pers
 
 } // namespace
 
-fs::path madeListPath(const fs::path& project) { return project / ".avgen" / "studio" / "made.jsonl"; }
-
 Result<Facts> scanProject(const fs::path& project, const std::vector<std::string>& openState, const StopFn& stop) {
     Facts facts;
     std::error_code ec;

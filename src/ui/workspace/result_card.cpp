@@ -177,6 +177,8 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
             tip += "\nThe file is no longer on disk.";
         } else if (!why.empty()) {
             tip += "\n" + why;
+        } else if (card.small) {
+            tip = card.title + "\nA small copy. The original was removed by the clean-up.";
         }
         if (card.reference && !card.sourceUrl.empty()) {
             tip += "\nFrom " + card.sourceUrl;

@@ -1,6 +1,10 @@
 #include "app/project_cleanup_run.hpp"
 
+#include "api/open_for_write.hpp"
+#include "assets/asset_catalog.hpp"
 #include "core/hash.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -9,6 +13,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <fstream>
 #include <optional>
 #include <set>
 #include <span>
@@ -322,6 +327,61 @@ Result<RunReport> runCleanup(const fs::path& project, const Plan& plan, const Ru
         return fail("the project's folder could not be opened");
     }
     return Runner(project, root.get(), st.st_dev, plan, hooks).run();
+}
+
+namespace {
+fs::path leavingFile(const fs::path& project) { return project / ".avgen" / "studio" / "leaving-assets.json"; }
+} // namespace
+
+Result<void> noteLeavingAssets(const fs::path& project, const Plan& plan) {
+    nlohmann::json files = nlohmann::json::array();
+    for (const Item& i : plan.items) {
+        if (i.action == Action::Go && i.path.starts_with("assets/")) {
+            files.push_back({{"path", i.path}, {"sha256", i.sha256}});
+        }
+    }
+    if (files.empty()) {
+        return {};
+    }
+    return api::writeFileAtomic(leavingFile(project), nlohmann::json{{"files", files}}.dump(1) + "\n");
+}
+
+Result<void> settleAssetList(const fs::path& project) {
+    const fs::path note = leavingFile(project);
+    std::error_code ec;
+    if (!fs::is_regular_file(fs::symlink_status(note, ec))) {
+        return {};
+    }
+    nlohmann::json left;
+    {
+        std::ifstream in(note);
+        left = nlohmann::json::parse(in, nullptr, false);
+    }
+    auto manifest = assets::readManifest(project);
+    if (!manifest) {
+        return std::unexpected(manifest.error());
+    }
+    const std::size_t before = manifest->assets.size();
+    if (left.is_object() && left.contains("files") && left["files"].is_array()) {
+        for (const nlohmann::json& f : left["files"]) {
+            if (!f.is_object()) {
+                continue;
+            }
+            const std::string path = f.value("path", std::string{}), sha = f.value("sha256", std::string{});
+            const fs::file_status st = fs::symlink_status(project / path, ec);
+            if (path.empty() || sha.empty() || st.type() != fs::file_type::not_found) {
+                continue; // still there, or it cannot be told
+            }
+            std::erase_if(manifest->assets, [&](const assets::ManifestEntry& e) { return e.path == path && e.sha256 == sha; });
+        }
+    }
+    if (manifest->assets.size() != before) {
+        if (auto r = api::writeFileAtomic(assets::manifestPath(project), manifest->toJson().dump(2) + "\n"); !r) {
+            return r;
+        }
+    }
+    fs::remove(note, ec);
+    return {};
 }
 
 } // namespace avgen::app::cleanup

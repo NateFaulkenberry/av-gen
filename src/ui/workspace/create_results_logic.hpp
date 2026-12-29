@@ -50,6 +50,7 @@ struct ResultCard {
     bool current = false;  // made from the scene as it is now
     bool currentKnown = true; // false: `output.list` could not say (the scene was edited during a running show)
     bool present = true;   // its file is still on disk
+    bool small = false;    // ADR-3385: `image` is the small copy the clean-up kept; the original is gone
     std::size_t frames = 0;
     std::string iteration; // the iteration it belongs to ("" for Other results)
     int n = 0;

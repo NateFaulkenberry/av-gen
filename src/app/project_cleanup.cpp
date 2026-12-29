@@ -290,11 +290,6 @@ const char* actionName(Action action) {
     return action == Action::Keep ? "keep" : action == Action::Small ? "small" : "go";
 }
 
-std::string smallCopyName(std::string_view path) { return "pic-" + sha256Hex(path).substr(0, 32) + ".jpg"; }
-std::string markedCopyName(std::string_view clip, double seconds) {
-    return fmt::format("mark-{}-{}.jpg", sha256Hex(clip).substr(0, 32), static_cast<long long>(std::llround(seconds * 1000.0)));
-}
-
 std::uint64_t Plan::bytesBefore() const {
     std::uint64_t n = 0;
     for (const Item& i : items) {

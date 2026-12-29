@@ -69,7 +69,10 @@
 #include "gpu/readback.hpp"
 #include "gpu/surface.hpp"
 #include "gpu/shader_library.hpp"
+#include "assets/texture_cache_store.hpp"
+#include "platform/other_copies.hpp"
 #include "platform/window.hpp"
+#include "ui/undo_files.hpp"
 #include "rendering/environment.hpp"
 #include "rendering/particle_renderer.hpp" // ADR-360: kMaxWarmUpFrames, the --particle-warmup cap
 #include "rendering/scene_renderer.hpp"
@@ -1541,6 +1544,7 @@ Application::~Application() {
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
     saveMidiRig(true); // ADR-1705: an edit made in the last second
+    cleaner_.reset(); // ADR-3385: stops between two files
     if (autosaver_ != nullptr) {
         autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
         autosaver_.reset();   // before the engine it watches
@@ -4050,6 +4054,69 @@ void Application::serviceAutosave() {
             store_->notify({.severity = ui::studio::Severity::Warning, .title = *notice, .source = "Project"}, std::chrono::steady_clock::now());
         }
     }
+}
+
+void Application::serviceCleanup() {
+    const bool scripted = options_.frames >= 0 || !options_.uiScript.empty() || options_.captureUi || !options_.uiAb.empty() ||
+                          options_.liveProfile.enabled || options_.headless;
+    if (engine_ == nullptr || window_ == nullptr || store_ == nullptr || settingsPath_.empty() || (scripted && !autosaveInScripted_)) {
+        return;
+    }
+    if (cleaner_ == nullptr) {
+        cleanup::ProjectCleaner::Hooks hooks;
+        hooks.openState = [this]() -> std::optional<cleanup::OpenState> {
+            ui::UndoFiles undo = ui::undoFiles(edits_.history());
+            if (!undo.whole) {
+                return std::nullopt;
+            }
+            auto snapshot = std::make_shared<Engine::AutosaveSnapshot>(engine_->recoveryDocument(engine_->projectPath()));
+            return cleanup::OpenState{[snapshot, texts = std::move(undo.texts)] {
+                std::vector<std::string> all = texts;
+                all.push_back(Engine::snapshotText(std::move(*snapshot)));
+                return all;
+            }};
+        };
+        hooks.otherCopy = [] { return platform::otherCopyRunning(); };
+        hooks.files.smallCopy = cleanup::writeSmallCopy;
+        hooks.files.clipFrame = cleanup::writeClipFrame;
+        hooks.textures = assets::sharedTextureCacheDir(platform::cacheDirectory());
+        cleaner_ = std::make_unique<cleanup::ProjectCleaner>(std::move(hooks));
+    }
+    const std::shared_ptr<ai::AgentTask> task = ai_ != nullptr ? ai_->currentTask() : nullptr;
+    const bool request = task != nullptr && !task->finished();
+    if (!std::exchange(cleanupFollowing_, true)) {
+        cleanupSeen_ = task; // one that ended before this was first asked
+    } else if (!request && task != nullptr && task != cleanupSeen_) {
+        cleanupSeen_ = task;
+        cleaner_->roundEnded();
+    }
+    cleanup::ProjectCleaner::Conditions c;
+    c.enabled = settings_.studio.cleanup;
+    c.level = settings_.studio.cleanupKeep;
+    c.now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const std::filesystem::path file = engine_->projectPath();
+    if (!file.empty() && watching_ == nullptr) {
+        c.project = file.parent_path();
+        c.writable = store_->session.project.open() && store_->session.project.writable && ::access(c.project.c_str(), W_OK) == 0;
+        const std::filesystem::path normal = file.lexically_normal();
+        for (const std::filesystem::path& folder : autosaveAppContent_) {
+            const std::filesystem::path under = normal.lexically_relative(folder);
+            c.writable = c.writable && (under.empty() || *under.begin() == "..");
+        }
+    }
+    const bool show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active || store_->show.performanceMode;
+    const bool working = std::ranges::any_of(store_->jobs.jobs, [](const ui::session::JobEntry& j) { return !api::jobFinished(j.job.state); });
+    const ui::studio::Hands hands = ui::studio::handsNow();
+    if (hands.input) {
+        lastInputSeconds_ = c.now;
+    }
+    c.quiet = !request && !show && !working && watching_ == nullptr && (takes_ == nullptr || !takes_->recording()) && !engine_->isPlaying() &&
+              !hands.held && !store_->session.transaction.has_value() && c.now - lastInputSeconds_ >= 2.0;
+    c.saved = !engine_->revisions().dirty() && !engine_->savePending();
+    // Anything that could make the project name another file moves one of these.
+    c.state = {engine_->projectGeneration(), engine_->revisions().project, engine_->transactionEdits(), engine_->unrecordedEpoch(),
+                           edits_.history().revision()};
+    cleaner_->service(c);
 }
 
 void Application::serviceIterationAutosave() {
@@ -8910,8 +8977,8 @@ int Application::runLive() {
             }
         }
         // ADR-3124: compressed material textures, in Studio's interactive viewport only (offline renders keep RGBA8 so a
-        // sequence never changes mid-render). The cache lives in the open project's hidden folder when the session may
-        // write the project (never an example's folder); otherwise results stay in memory. A show pauses encoding.
+        // sequence never changes mid-render). The cache is one folder for every project, in the person's caches
+        // (ADR-3385). A show pauses encoding.
         if (store_ != nullptr) {
             static const bool disabledByEnv = [] {
                 const char* v = std::getenv("AVGEN_TEXTURE_COMPRESSION");
@@ -8919,10 +8986,8 @@ int Application::runLive() {
             }();
             rendering::TextureCompressionSettings tc = renderer_->textureCompression();
             tc.enabled = !disabledByEnv;
-            const ui::session::ProjectView& project = store_->session.project;
-            tc.cacheDir = project.open() && project.writable && !project.folder.empty()
-                              ? assets::projectTextureCacheDir(std::filesystem::path(project.folder))
-                              : std::filesystem::path{};
+            static const std::filesystem::path textures = assets::sharedTextureCacheDir(platform::cacheDirectory());
+            tc.cacheDir = textures;
             tc.encodingAllowed = !(host_ != nullptr ? host_->local().showState() : currentShowState()).active;
             footage::holdReading(!tc.encodingAllowed); // ADR-3296: a filmed take waits for the show to end
             panel_->settings.poll();
@@ -9299,6 +9364,7 @@ int Application::runLive() {
             serviceIterationAutosave();
         }
         serviceAutosave();
+        serviceCleanup();
 
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:
         // loading a project rebuilds the composition, and a policy applied once at the click would

@@ -34,6 +34,7 @@
 #include "api/view_host.hpp"
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
+#include "assets/small_copies.hpp"
 #include "take/take_audio.hpp"
 #include "core/hash.hpp"
 #include "core/time.hpp"
@@ -876,7 +877,7 @@ json openSceneHash(Host* host, const ai::CancelToken& cancel) {
     return hash;
 }
 
-ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool verify, std::size_t limit,
+ToolResult outputsUnder(const fs::path& under, const fs::path& project, const std::string& onlyJob, bool verify, std::size_t limit,
                         const std::function<json()>& sceneHash);
 
 // ADR-3362: the host thread only says which folder and which scene; the walk and the parsing are the caller's.
@@ -895,22 +896,23 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
                                        "pass under: a folder to search, or open a project", json{{"field", "under"}});
         }
     }
+    const fs::path project = ctx.paths().projectFolder();
     const std::string onlyJob = args.value("job", std::string{});
     const bool verify = args.value("verify", false);
     const std::size_t limit = static_cast<std::size_t>(std::max<std::int64_t>(1, args.value("limit", std::int64_t{200})));
     if (ctx.session() == nullptr) {
         app::Engine& engine = ctx.engine();
-        return outputsUnder(under, onlyJob, verify, limit, [&] {
+        return outputsUnder(under, project, onlyJob, verify, limit, [&] {
             return engine.composition() != nullptr ? json(documentHash(engine.composition()->toJson())) : json(nullptr);
         });
     }
-    auto rest = [under, onlyJob, verify, limit, host = &ctx.session()->host(), cancel = ctx.cancel()] {
-        return outputsUnder(under, onlyJob, verify, limit, [host, &cancel] { return openSceneHash(host, cancel); });
+    auto rest = [under, project, onlyJob, verify, limit, host = &ctx.session()->host(), cancel = ctx.cancel()] {
+        return outputsUnder(under, project, onlyJob, verify, limit, [host, &cancel] { return openSceneHash(host, cancel); });
     };
     return ctx.finishElsewhere(rest) ? ToolResult::ok(json::object(), "") : rest();
 }
 
-ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool verify, std::size_t limit,
+ToolResult outputsUnder(const fs::path& under, const fs::path& project, const std::string& onlyJob, bool verify, std::size_t limit,
                         const std::function<json()>& sceneHash) {
     std::vector<fs::path> manifests;
     std::error_code ec;
@@ -943,6 +945,12 @@ ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool 
                    {"present", fs::is_regular_file(file, ec)}};
             if (o.contains("frame")) {
                 f["frame"] = o["frame"];
+            }
+            if (!f["present"].get<bool>()) {
+                // ADR-3385: an older picture may be kept small, and a clip's marked moments as pictures.
+                if (const auto small = assets::smallCopiesOf(project, file); !small.empty()) {
+                    f["smallCopies"] = small;
+                }
             }
             if (verify) {
                 bool matches = false;
@@ -1439,7 +1447,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "<file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and "
         "hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, "
         "dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash "
-        "equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
+        "equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read. Studio's clean-up "
+        "removes older results: a file that is gone (`present` false) may have `smallCopies`, small JPEGs kept in its place.",
         schema::object({{"under", schema::string("A folder (or one manifest) to search; default the project folder")},
                         {"job", schema::string("Only this job id")},
                         {"verify", schema::boolean("Re-hash every file against its manifest (reads every output)")},
@@ -1457,7 +1466,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                        {"current", anything("true or false: made from the scene as it is now. null: not known "
                                                                              "(no scene is open, or it was edited during the show that is running)")},
                                                        {"files", schema::array(anything("{path, frame?, bytes, sha256, "
-                                                                                        "present, matches?}"),
+                                                                                        "present, matches?, smallCopies?}"),
                                                                                "Its files")},
                                                        {"lightSteps", anything("As the job's result; absent when it has none")},
                                                        {"pictureChange", anything("As the job's result; absent when it has none")}},

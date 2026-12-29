@@ -15,6 +15,8 @@
 //
 // Paths are relative to the project folder, with '/' between their parts.
 
+#include "assets/small_copies.hpp"
+
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -122,10 +124,9 @@ struct Plan {
     [[nodiscard]] const Item* find(std::string_view path) const;
 };
 inline constexpr std::uint64_t kSmallCopyBytes = 200'000;
-// Small copies live here, named by smallCopyName; the results panel looks for them when an old picture is gone.
-inline constexpr std::string_view kSmallCopies = ".avgen/studio/kept";
-[[nodiscard]] std::string smallCopyName(std::string_view path);                 // of a picture
-[[nodiscard]] std::string markedCopyName(std::string_view clip, double seconds); // of a marked moment of a clip
+using assets::kSmallCopies;
+using assets::markedCopyName;
+using assets::smallCopyName;
 
 [[nodiscard]] Plan planCleanup(const Facts& facts, Level level);
 
