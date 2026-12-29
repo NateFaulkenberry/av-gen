@@ -2764,13 +2764,13 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     // playing before: opening a project with no `assets.audio` used to leave the previous piece
     // loaded, under a scene it was never written for, with a transport whose duration came from it.
     //
-    // A live *input* is a device choice rather than project state and is left alone -- it already
-    // holds no file, so there is nothing here for this to clear.
+    // A live *input* is a device choice rather than project state and is left running; a song it had
+    // set aside goes with the project that owned it.
     {
         const auto assets = doc.find("assets");
         const bool statesAudio = assets != doc.end() && assets->is_object() &&
                                  (assets->contains("audioClips") || assets->contains("audio"));
-        if (!statesAudio && input_ == nullptr && (hasAudio() || !audioClips_.empty())) {
+        if (!statesAudio && (hasAudio() || !audioClips_.empty())) {
             if (auto r = setAudioClips({}); !r) {
                 warn("audio: " + r.error().message);
             }
@@ -3709,9 +3709,7 @@ void Engine::newProject() {
     // were saved with it.
     setStems({});
     setFeeds(audio::Feeds{});
-    if (input_ == nullptr) {
-        static_cast<void>(installAudio(nullptr));
-    }
+    static_cast<void>(installAudio(nullptr)); // with a live input open, this drops a song set aside
     projectPath_.clear();
     projectWarnings_.clear();
     projectSceneError_.clear();

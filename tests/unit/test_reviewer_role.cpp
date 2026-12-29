@@ -11,6 +11,7 @@
 #include "app/claude_accounts.hpp"
 #include "app/engine.hpp"
 #include "assets/image.hpp"
+#include "assets/video_writer.hpp"
 #include "params/approved_list.hpp"
 #include "ui/studio/overview_model.hpp"
 #include "ui/workspace/create_logic.hpp"
@@ -135,7 +136,7 @@ TEST_CASE("the reviewer may call its own short list of tools and nothing else", 
     const std::set<std::string> expected{
         "project.get_state", "scene.get_summary", "scene.find_nodes", "scene.get_node", "camera.get", "environment.get",
         "lighting.list", "material.list", "sequence.get_state", "sequencer.get_state", "render.probe", "asset.list", "asset.get",
-        "document.read", "output.list", "job.status", "job.wait", "render.capture", "picture.crop"};
+        "document.read", "output.list", "job.status", "job.wait", "render.capture", "picture.crop", "footage.look"};
     std::set<std::string> allowed;
     for (const ai::Tool* tool : tools.all()) {
         if (ai::roleMayCall("reviewer", tool->definition.name, tools)) {
@@ -170,11 +171,21 @@ TEST_CASE("the reviewer is told how to look, and in whose words nothing is expla
     REQUIRE(r != nullptr);
     const std::string& p = r->prompt;
     for (const char* says : {"whole picture first", "picture.crop", "every distinct thing", "stranger", "every view", "pass through",
-                             "consecutive frames", "Motion not checked", "At most 20", "At most 5", "approved", "Approved earlier",
+                             "consecutive frames", "Motion not checked", "At most 5", "approved", "Approved earlier",
                              "PASS", "NOT YET", "references", "flows, scrolls or loops", "evenly spaced frames",
-                             "at least 5 to 6 seconds", "travels or comes back", "Flow not checked"}) {
+                             "at least 5 to 6 seconds", "travels or comes back", "Flow not checked",
+                             // the motion check
+                             "footage.look", "contact sheet of frames far apart is not a motion check", "every frame in turn",
+                             "camera passes close", "fade in, sharpen or pop", "parts the fixes touched", "a moving shot whose clip you did not check is NOT YET",
+                             // what is listed and what decides
+                             "Must fix", "at most 5", "say how many", "Small things", "empty is PASS",
+                             "Outside the request", "A SECOND LOOK", "Do not hunt for new faults"}) {
         INFO(says);
         CHECK(p.find(says) != std::string::npos);
+    }
+    for (const char* gone : {"At most 20", "When you are not sure", "What is wrong, worst first"}) {
+        INFO(gone);
+        CHECK(p.find(gone) == std::string::npos);
     }
     // No developer wording for a person or an agent to meet, in this text or the orchestrator's.
     const std::string orchestrator = ai::delegationRoleText(roles, 2);
@@ -185,7 +196,10 @@ TEST_CASE("the reviewer is told how to look, and in whose words nothing is expla
 
 TEST_CASE("the orchestrator is told when to have a review, what to leave out, and when to stop", "[ai][reviewer][adr3371][text]") {
     const std::string on = ai::delegationRoleText(ai::agentRoles(ai::ArtApps{}), 2);
-    for (const char* says : {"REVIEW", "Do not tell it what was changed", "until a review", "second review", "stop working on that item",
+    for (const char* says : {"REVIEW", "Do not tell it what was changed", "no longer lists it", "second review", "Must fix",
+                             "Small things", "second look", "word for word", "Two rounds, then the person", "No third review",
+                             "ask before anyone fixes", "give the clip", "record with project.approve", "nothing more about that",
+                             "since that review was not independently checked",
                              "whole camera path", "project.approve", "No review is needed", "flows, scrolls or loops",
                              "at least 6 seconds", "evenly spaced frames"}) {
         INFO(says);
@@ -258,6 +272,43 @@ TEST_CASE("the reviewer's settings keep, and an older settings file has it on", 
     const auto old = cl::ClaudeSettings::fromJson(json{{"agents", {{"engine", {{"enabled", false}}}}}});
     REQUIRE(old.has_value());
     CHECK(old->agents.reviewer == cl::AgentChoice{true, "opus", "high"});
+}
+
+TEST_CASE("the reviewer's look at a clip is a new picture in its own folder, and replaces nothing", "[ai][reviewer][adr3371][security]") {
+    Rig rig("looks");
+    fs::create_directories(rig.folder / "renders");
+    {
+        assets::VideoSettings s;
+        s.width = 64;
+        s.height = 64;
+        s.fps = 30.0;
+        s.backend = "native";
+        auto w = assets::openVideoWriter(rig.folder / "renders" / "move.mp4", s);
+        REQUIRE(w.has_value());
+        const std::vector<std::uint8_t> grey(64 * 64 * 4, 128);
+        for (int k = 0; k < 30; ++k) {
+            REQUIRE((*w)->writeFrame(grey).has_value());
+        }
+        REQUIRE((*w)->finish().has_value());
+    }
+    const auto look = [&] {
+        const auto started = rig.call("footage.look", json{{"file", "renders/move.mp4"}, {"consecutive", true}, {"count", 3}}, Rig::as("reviewer"));
+        INFO(code(started));
+        REQUIRE(started.success);
+        const auto done = rig.call("job.wait", json{{"id", *started.job}, {"timeoutMs", 120000}});
+        REQUIRE(done.success);
+        INFO(done.result.dump(2));
+        REQUIRE(done.result.at("state") == "succeeded");
+        return done.result.at("result").at("relativePath").get<std::string>();
+    };
+    const std::string first = look();
+    const std::string second = look();
+    CHECK(first.starts_with("renders/visual-review/looks/"));
+    CHECK(second.starts_with("renders/visual-review/looks/"));
+    CHECK(first != second);
+    CHECK(fs::is_regular_file(rig.folder / first));
+    CHECK(fs::is_regular_file(rig.folder / second));
+    CHECK_FALSE(fs::exists(rig.folder / "art" / "footage" / "looks"));
 }
 
 // ---- what the person has approved ------------------------------------------------------------------------------------

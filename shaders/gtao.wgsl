@@ -1,6 +1,6 @@
 // Ground-truth ambient occlusion (ADR-034), after Jimenez et al. 2016. Two half-resolution passes:
 //
-//   fs_gtao     horizon search over the linear depth target in `slices` directions, giving the
+//   fs_gtao     occluder search over the linear depth target in `slices` directions, giving the
 //               ground-truth visibility integral and a bent normal;
 //   fs_temporal reprojects the previous result with the camera motion, clamps it to the
 //               neighbourhood of the new one and blends -- or, stateless (ADR-2218, the Offline
@@ -51,15 +51,33 @@ fn aoNoise(pixel: vec2<f32>, offset: f32) -> f32 {
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-fn depthAt(uv: vec2<f32>) -> f32 {
-    let texel = clamp(uv * ao.fullSize.xy, vec2<f32>(0.0), ao.fullSize.xy - vec2<f32>(1.0));
-    return textureLoad(linearDepth, vec2<i32>(texel), 0).r;
-}
-
 // View-space position of a screen point at view depth `d` (the camera looks down -Z).
 fn viewPosition(uv: vec2<f32>, d: f32) -> vec3<f32> {
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     return vec3<f32>(ndc.x * ao.projection.x * d, ndc.y * ao.projection.y * d, -d);
+}
+
+// ADR-3369: every position in the occlusion pass is a full-resolution depth TEXEL and the ray through that texel's own
+// centre, never a screen uv. A depth is only true on the ray it was drawn at; put it on another ray and the point
+// leaves its surface.
+//
+// The texel an AO pixel stands on. At half resolution the pixel's centre is exactly on the corner between four texels,
+// so `floor(uv * size)` was decided by the last bit of an interpolated uv: some rows and columns of the screen took the
+// texel before the corner, others the one after, and a pixel and its own neighbour could land on one texel or two
+// apart. Integers have no last bit: (2i + 1) * full / (2 * ao), at any size.
+fn aoDepthTexel(clip: vec2<f32>) -> vec2<i32> {
+    let full = vec2<u32>(ao.fullSize.xy);
+    let texel = (vec2<u32>(clip) * 2u + vec2<u32>(1u)) * full / (vec2<u32>(ao.sizes.xy) * 2u);
+    return vec2<i32>(min(texel, full - vec2<u32>(1u)));
+}
+
+fn texelUv(texel: vec2<i32>) -> vec2<f32> {
+    return (vec2<f32>(texel) + vec2<f32>(0.5)) * ao.fullSize.zw;
+}
+
+// The view-space point drawn at one full-resolution texel (which the caller keeps inside the target).
+fn texelPosition(texel: vec2<i32>) -> vec3<f32> {
+    return viewPosition(texelUv(texel), textureLoad(linearDepth, texel, 0).r);
 }
 
 fn viewToWorldDirection(v: vec3<f32>) -> vec3<f32> {
@@ -81,14 +99,18 @@ fn viewToWorldPoint(v: vec3<f32>) -> vec3<f32> {
 // two of 255, because the horizon integral weights each slice by how much of the normal lies in it
 // and a flipped grazing normal barely lies in any -- but the identical code in the shadow mask put
 // bands of acne across the whole frame, so it is not left standing in either place.
-fn depthNormal(uv: vec2<f32>, p: vec3<f32>) -> vec3<f32> {
-    let step = ao.fullSize.zw;
-    let left = viewPosition(uv - vec2<f32>(step.x, 0.0), depthAt(uv - vec2<f32>(step.x, 0.0)));
-    let right = viewPosition(uv + vec2<f32>(step.x, 0.0), depthAt(uv + vec2<f32>(step.x, 0.0)));
-    let down = viewPosition(uv - vec2<f32>(0.0, step.y), depthAt(uv - vec2<f32>(0.0, step.y)));
-    let up = viewPosition(uv + vec2<f32>(0.0, step.y), depthAt(uv + vec2<f32>(0.0, step.y)));
-    let dx = select(right - p, p - left, abs(left.z - p.z) < abs(right.z - p.z));
-    let dy = select(up - p, p - down, abs(down.z - p.z) < abs(up.z - p.z));
+fn depthNormal(texel: vec2<i32>, p: vec3<f32>) -> vec3<f32> {
+    // At the frame's edge one neighbour does not exist, and a clamped read of it is `p` itself: a difference of nothing,
+    // which would always win as "the closer one". The other side is taken there (ADR-3369).
+    let last = vec2<i32>(ao.fullSize.xy) - vec2<i32>(1);
+    let left = texelPosition(vec2<i32>(max(texel.x - 1, 0), texel.y));
+    let right = texelPosition(vec2<i32>(min(texel.x + 1, last.x), texel.y));
+    let down = texelPosition(vec2<i32>(texel.x, max(texel.y - 1, 0)));
+    let up = texelPosition(vec2<i32>(texel.x, min(texel.y + 1, last.y)));
+    let useLeft = texel.x > 0 && (texel.x == last.x || abs(left.z - p.z) < abs(right.z - p.z));
+    let useDown = texel.y > 0 && (texel.y == last.y || abs(down.z - p.z) < abs(up.z - p.z));
+    let dx = select(right - p, p - left, useLeft);
+    let dy = select(up - p, p - down, useDown);
     let n = cross(dy, dx);
     if (dot(n, n) < 1e-12) {
         return vec3<f32>(0.0, 0.0, 1.0);
@@ -102,13 +124,12 @@ fn depthNormal(uv: vec2<f32>, p: vec3<f32>) -> vec3<f32> {
 // Why: the depth reconstruction is what drew dark fins along long, thin triangles (a landscape's RTIN walls). Across
 // one pixel the depth differences mix two facets, the normal flips between them, and the horizon search reads the
 // facet edge as an occluder. The interpolated vertex normal the lit pass shades with has no such edge.
-fn prepassViewNormal(uv: vec2<f32>, p: vec3<f32>, depth: f32) -> vec4<f32> {
+fn prepassViewNormal(texel: vec2<i32>, p: vec3<f32>, depth: f32) -> vec4<f32> {
     let size = textureDimensions(prepassNormal, 0);
     if (size.x <= 1u) {
         return vec4<f32>(0.0);
     }
-    let texel = clamp(vec2<i32>(uv * ao.fullSize.xy), vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1));
-    let s = textureLoad(prepassNormal, texel, 0);
+    let s = textureLoad(prepassNormal, min(texel, vec2<i32>(size) - vec2<i32>(1)), 0);
     // a = 1 where an entity wrote it, and only if that entity is still the nearest surface here (a procedural or a
     // raymarched SDF drawn after it may cover it). The tolerance is f16's precision on the stored depth.
     if (s.a < 0.5 || abs(s.b - depth) > max(depth * 2.0e-3, 1.0e-3)) {
@@ -123,22 +144,41 @@ fn prepassViewNormal(uv: vec2<f32>, p: vec3<f32>, depth: f32) -> vec4<f32> {
     return vec4<f32>(normalize(viewN), 1.0);
 }
 
+// acos to within 0.4 degrees (Eberly), exact at -1, 0 and 1.
+fn acosFast(x: f32) -> f32 {
+    let a = abs(x);
+    let r = (PI * 0.5 - 0.156583 * a) * sqrt(max(1.0 - a, 0.0));
+    return select(PI - r, r, x >= 0.0);
+}
+
+// How much of one side of a slice lies between the view vector and a direction whose cosine to it is `c`, 0..1 in the
+// slice's own weight (the arc integral of Jimenez et al., over the side's whole).
+fn sideFraction(c: f32, cosN: f32, sinN: f32, limit: f32, full: f32) -> f32 {
+    let x = clamp(c, -1.0, 1.0);
+    let angle = acosFast(x);
+    if (angle >= limit) {
+        return 1.0;
+    }
+    let arc = cosN - (2.0 * x * x - 1.0) * cosN - 2.0 * x * sqrt(1.0 - x * x) * sinN + 2.0 * angle * sinN;
+    return clamp(0.25 * arc / max(full, 1e-5), 0.0, 1.0);
+}
+
 @fragment
 fn fs_gtao(in: FsIn) -> @location(0) vec4<f32> {
-    let uv = in.uv;
-    let depth = depthAt(uv);
+    let texel = aoDepthTexel(in.clip.xy);
+    let depth = textureLoad(linearDepth, texel, 0).r;
     let far = ao.projection.w;
     if (depth <= 0.0 || depth >= far * 0.999) {
         return vec4<f32>(octEncode(vec3<f32>(0.0, 1.0, 0.0)), 1.0, depth);
     }
-    let p = viewPosition(uv, depth);
+    let p = viewPosition(texelUv(texel), depth);
     // ADR-1813: the prepass's vertex normal where there is one. The depth buffer still holds the facets, so a sample on
     // this pixel's own facet stands above the smooth normal's tangent plane by its distance times the sine of the angle
     // between the two; that much is the surface itself, not an occluder, and the threshold below rises by it. Where
     // the two normals agree (a flat or smoothly tessellated surface) nothing changes; with no prepass normal, `facetTilt`
     // is 0 and this is exactly the previous code.
-    let facetN = depthNormal(uv, p);
-    let prepassN = prepassViewNormal(uv, p, depth);
+    let facetN = depthNormal(texel, p);
+    let prepassN = prepassViewNormal(texel, p, depth);
     let usePrepass = prepassN.w > 0.5;
     let n = select(facetN, prepassN.xyz, usePrepass);
     let facetTilt = select(0.0, clamp(length(cross(prepassN.xyz, facetN)), 0.0, 1.0), usePrepass);
@@ -160,6 +200,11 @@ fn fs_gtao(in: FsIn) -> @location(0) vec4<f32> {
     // two, so it scales with distance instead of being a constant tuned for one scene's scale.
     let pixelWorld = depth * 2.0 * ao.projection.y / max(ao.fullSize.y, 1.0);
     let occluderBias = max(pixelWorld * 1.5, radius * 0.02);
+    // How deep an occluder is taken to be, along the view: the depth buffer holds only its front. Never as deep as it is
+    // far (`depthOfDistance`), or the arc behind a thin bar would pass this point and shut out the whole sky. Both values
+    // came nearest to the occlusion of six scenes' own triangles (ADR-3369).
+    let maxThickness = radius * 0.6;
+    let depthOfDistance = 0.8;
     let slices = max(u32(ao.params.z), 1u);
     let steps = max(u32(ao.params.w), 1u);
     let pixel = in.clip.xy;
@@ -167,65 +212,72 @@ fn fs_gtao(in: FsIn) -> @location(0) vec4<f32> {
     let offset = aoNoise(pixel + vec2<f32>(37.0, 17.0), ao.temporal.x);
 
     var visibility = 0.0;
+    var open = 0.0; // what the same slices give with nothing in the way
     var bent = vec3<f32>(0.0);
     for (var s = 0u; s < slices; s = s + 1u) {
         let phi = PI * (f32(s) + rotation) / f32(slices);
         let sliceDir = vec2<f32>(cos(phi), sin(phi));
-        let planeNormal = normalize(cross(vec3<f32>(sliceDir, 0.0), v));
+        // `sliceDir` steps over texels, whose y runs down; the plane it lies in is in view space, whose y runs up. Without
+        // the flip an occluder below a point counted as one above it (ADR-3369).
+        let planeNormal = normalize(cross(vec3<f32>(sliceDir.x, -sliceDir.y, 0.0), v));
         let tangent = cross(v, planeNormal);
         let projected = n - planeNormal * dot(n, planeNormal);
         let projLength = length(projected);
         if (projLength < 1e-4) {
             continue;
         }
-        let projNormal = projected / projLength;
-        let cosN = clamp(dot(projNormal, v), -1.0, 1.0);
-        let signN = select(1.0, -1.0, dot(projNormal, tangent) > 0.0);
-        let nAngle = signN * acos(cosN);
-
-        var horizons = vec2<f32>(-1.0, -1.0);
+        // Angles in the slice are measured from the view vector toward each side in turn; `cosN` and `sinN` are the normal's
+        // on that side. Side 0 is `tangent`'s.
+        let cosN = clamp(dot(projected, v) / projLength, -1.0, 1.0);
+        let tangentN = dot(projected, tangent) / projLength;
+        var bentAngle = 0.0;
         for (var side = 0u; side < 2u; side = side + 1u) {
-            let dir = select(sliceDir, -sliceDir, side == 1u);
-            var best = -1.0;
+            let way = select(1.0, -1.0, side == 1u);
+            let dir = sliceDir * way;
+            let sinN = tangentN * way;
+            let nAngle = select(-1.0, 1.0, sinN > 0.0) * acosFast(cosN);
+            let limit = PI * 0.5 + nAngle; // where this side meets the surface's own plane
+            let full = 0.25 * (2.0 * cosN + (2.0 * nAngle + PI) * sinN);
+            // The part of this side that is covered, in 32 sectors of equal weight. An occluder covers from its front to
+            // its back, not everything beyond its front, or a railing would darken all the ground seen past it.
+            var covered = 0u;
             for (var t = 1u; t <= steps; t = t + 1u) {
                 let stepPixels = (f32(t) - offset) / f32(steps) * radiusPixels;
-                let sampleUv = uv + dir * stepPixels * ao.fullSize.zw;
-                if (any(sampleUv < vec2<f32>(0.0)) || any(sampleUv > vec2<f32>(1.0))) {
+                let sampleTexel = texel + vec2<i32>(floor(dir * stepPixels + vec2<f32>(0.5)));
+                if (any(sampleTexel < vec2<i32>(0)) || any(sampleTexel >= vec2<i32>(ao.fullSize.xy))) {
                     break;
                 }
-                let sampleDepth = depthAt(sampleUv);
-                if (sampleDepth <= 0.0) {
+                let sp = texelPosition(sampleTexel);
+                if (sp.z >= 0.0) {
                     continue;
                 }
-                let sp = viewPosition(sampleUv, sampleDepth);
                 let delta = sp - p;
                 let dist = length(delta);
                 if (dist < 1e-5 || dot(delta, n) <= occluderBias + dist * facetTilt) {
                     continue;
                 }
-                let cosH = dot(delta / dist, v);
-                // Range check: an occluder further away than the radius fades out instead of
+                // Range check: past the radius an occluder counts less and less often, over the dither, instead of
                 // stopping abruptly, which is what stops the halo around distant silhouettes.
-                let falloff = clamp(1.0 - (dist - radius) / max(radius, 1e-4), 0.0, 1.0);
-                best = max(best, mix(-1.0, cosH, falloff));
+                let falloff = 1.0 - (dist - radius) / max(radius, 1e-4);
+                if (falloff <= fract(offset + f32(t) * 0.618034)) {
+                    continue;
+                }
+                let front = sideFraction(dot(delta / dist, v), cosN, sinN, limit, full);
+                let back = sideFraction(dot(normalize(delta - v * min(maxThickness, dist * depthOfDistance)), v), cosN, sinN, limit, full);
+                let first = u32(front * 32.0 + 0.5);
+                covered = insertBits(covered, 0xFFFFFFFFu, first, max(u32(back * 32.0 + 0.5), first) - first);
             }
-            if (side == 0u) {
-                horizons.x = best;
-            } else {
-                horizons.y = best;
-            }
+            let clear = 1.0 - f32(countOneBits(covered)) / 32.0;
+            visibility = visibility + projLength * full * clear;
+            open = open + projLength * full;
+            bentAngle = bentAngle + 0.5 * way * limit * clear;
         }
-        let h0 = nAngle + max(-acos(clamp(horizons.x, -1.0, 1.0)) - nAngle, -PI * 0.5);
-        let h1 = nAngle + min(acos(clamp(horizons.y, -1.0, 1.0)) - nAngle, PI * 0.5);
-        let sinN = sin(nAngle);
-        let cosNa = cos(nAngle);
-        let arc0 = -cos(2.0 * h0 - nAngle) + cosNa + 2.0 * h0 * sinN;
-        let arc1 = -cos(2.0 * h1 - nAngle) + cosNa + 2.0 * h1 * sinN;
-        visibility = visibility + projLength * 0.25 * (arc0 + arc1);
-        let bentAngle = (h0 + h1) * 0.5;
         bent = bent + (v * cos(bentAngle) + tangent * sin(bentAngle)) * projLength;
     }
-    visibility = clamp(visibility / f32(slices), 0.0, 1.0);
+    // ADR-3369: over the slices' own unoccluded sum, not their number. `open / slices` is 1 only on average over every
+    // rotation; a pixel has a few slices at one rotation, and for two on a surface seen edge-on it runs from 0.79 to 1.11.
+    // Clamped to 1, that left the rotation noise on flat ground as occlusion.
+    visibility = select(1.0, clamp(visibility / max(open, 1e-4), 0.0, 1.0), open > 1e-4);
     // The distance fade (rendering/ao_renderer.hpp aoDistanceFade): toward no occlusion with view depth, so a far field
     // of small steps does not read as creases everywhere. Off (end <= start) leaves `visibility` untouched.
     if (ao.fade.y > ao.fade.x) {
@@ -308,7 +360,10 @@ fn fs_temporal(in: FsIn) -> @location(0) vec4<f32> {
     }
     // Where this point was last frame, from the camera motion (the AO pass runs before the
     // velocity target exists, so the reprojection uses the previous view-projection).
-    let world = viewToWorldPoint(viewPosition(uv, depth));
+    // ADR-3369: the depth belongs to the texel the occlusion pass read, so that texel's point is what moves; the move is
+    // then added to this pixel's own place.
+    let seenUv = texelUv(aoDepthTexel(in.clip.xy));
+    let world = viewToWorldPoint(viewPosition(seenUv, depth));
     let prevClip = frame.prevViewProj * vec4<f32>(world, 1.0);
     if (prevClip.w <= 0.0) {
         return current;
@@ -317,7 +372,7 @@ fn fs_temporal(in: FsIn) -> @location(0) vec4<f32> {
     if (any(abs(prevNdc) > vec2<f32>(1.0))) {
         return current;
     }
-    let prevUv = vec2<f32>(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
+    let prevUv = uv + vec2<f32>(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5) - seenUv;
     let prevTexel = vec2<i32>(clamp(prevUv * ao.sizes.xy, vec2<f32>(0.0), ao.sizes.xy - vec2<f32>(1.0)));
     var history = textureLoad(aoHistory, prevTexel, 0);
     // A history sample from a different surface is worthless: reject it by depth.

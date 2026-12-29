@@ -1,5 +1,6 @@
 #include "ai/engine_tools.hpp"
 #include "ai/approval_tools.hpp"
+#include "ai/context.hpp"
 #include "ai/creative_direction_tools.hpp"
 #include "ai/profile_answer.hpp"
 #include "ai/signal_source_tools.hpp"
@@ -976,6 +977,8 @@ json outputSchemaFor(std::string_view name) {
                                              "Matches")},
                     {"totalVisible", schema::integer("asset.list: every asset visible")},
                     {"matches", schema::integer("Every asset the query (and source) matches")},
+                    {"cut", schema::boolean("True when there are more files than a listing holds: some outside the "
+                                            "project are not in it")},
                     {"offset", schema::integer("Where this page starts among the matches")},
                     {"nextOffset", any("Pass as `offset` for the next page; null when this is the last")}},
                    {"assets", "matches", "offset"});
@@ -995,7 +998,8 @@ json outputSchemaFor(std::string_view name) {
                     {"frames", schema::integer("Sample frames")},
                     {"analyzed", schema::boolean("The analysis track was built")},
                     {"duplicate", schema::boolean("These bytes were already in the project's audio folder; nothing was copied")},
-                    {"beatCount", schema::integer("Beats detected")}},
+                    {"beatCount", schema::integer("Beats detected")},
+                    {"songNotInUse", any("{file, why}: set aside because a live input is on")}},
                    {"file", "source", "durationSeconds", "analyzed"});
     }
     if (name == "capability.list_tools") {
@@ -1028,7 +1032,8 @@ json outputSchemaFor(std::string_view name) {
                     {"parameterCount", schema::integer("Parameters")},
                     {"modulationRoutes", schema::integer("Routes")},
                     {"timelineTracks", schema::integer("Tracks")},
-                    {"hasAudio", schema::boolean("The project has audio")},
+                    {"hasAudio", schema::boolean("A song is loaded and in use")},
+                    {"songNotInUse", any("{file, why}: the project's song, set aside while a live input is on")},
                     {"revisions", any("{project, scene, savedAt, dirty}")},
                     {"fixes", any("The repairs on offer, as project.list_fixes lists them")},
                     {"timePolicy", schema::string("The world clock's policy")},
@@ -1808,6 +1813,9 @@ void registerProjectTools(ToolRegistry& registry) {
             if (engine.hasAudio()) {
                 j["audioFile"] = engine.audioPath().filename().generic_string();
                 j["durationSeconds"] = engine.durationSeconds();
+            }
+            if (engine.songSetAside()) {
+                j["songNotInUse"] = songNotInUse(engine);
             }
             // ADR-2154: "changed since the last save" from the revision counters (never a serialisation), and the
             // world clock's policy.
@@ -2657,13 +2665,13 @@ void registerParameterTools(ToolRegistry& registry) {
     // an arbitrary-file-read primitive handed to a language model.
     // ADR-2156: the catalogue walks the read roots and, when the session may read it, the open project's
     // folder -- write roots are readable, and a project in one has assets an agent must be able to list.
-    const auto catalogFor = [](const ToolContext& ctx) {
+    const auto catalogFor = [](const ToolContext& ctx, bool* cut) {
         std::vector<std::filesystem::path> roots = ctx.paths().readRoots();
         const std::filesystem::path folder = ctx.paths().projectFolder();
         if (!folder.empty() && ctx.paths().forRead(folder.string())) {
             roots.push_back(folder);
         }
-        auto found = assets::catalogAssets(roots, folder);
+        auto found = assets::catalogAssets(roots, folder, 2000, cut);
         if (found && ctx.paths().hasReadableFolders()) {
             std::erase_if(*found, [&](const assets::AssetRecord& a) {
                 return a.source != assets::AssetSource::Project && ctx.paths().closed(a.path);
@@ -2690,7 +2698,8 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"offset", schema::integer("Skip this many matches (a previous page's nextOffset)", 0)}}),
         needs(readOnly(), {"read"}),
         [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
-            auto catalog = catalogFor(ctx);
+            bool cut = false;
+            auto catalog = catalogFor(ctx, &cut);
             if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
             // ADR-2667: filter by source BEFORE the limit, so a project's own files are never cut off by the
             // thousands of other assets listed ahead of them.
@@ -2717,10 +2726,12 @@ void registerParameterTools(ToolRegistry& registry) {
                                        {"totalVisible", catalog->size()},
                                        {"matches", found.size()},
                                        {"offset", offset},
+                                       {"cut", cut},
                                        {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
-                                  page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
-                                                          found.size(), offset, *page.next)
-                                            : fmt::format("{} asset(s) visible", sent));
+                                  (page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
+                                                           found.size(), offset, *page.next)
+                                             : fmt::format("{} asset(s) visible", sent)) +
+                                      (cut ? "; the listing was cut: there are more files than it holds" : ""));
         });
 
     add(registry, "asset.search", "Search available assets",
@@ -2733,7 +2744,8 @@ void registerParameterTools(ToolRegistry& registry) {
         [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string query = args.value("query", std::string{});
             if (query.empty()) return ToolResult::failure(ToolErrorCode::InvalidArguments, "query must not be empty");
-            const auto catalog = catalogFor(ctx);
+            bool cut = false;
+            const auto catalog = catalogFor(ctx, &cut);
             if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
             const auto found = assets::searchAssets(*catalog, query, std::numeric_limits<std::size_t>::max());
             std::vector<json> records;
@@ -2747,10 +2759,12 @@ void registerParameterTools(ToolRegistry& registry) {
             return ToolResult::ok(json{{"assets", std::move(page.items)},
                                        {"matches", found.size()},
                                        {"offset", offset},
+                                       {"cut", cut},
                                        {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
-                                  page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
-                                                          found.size(), offset, *page.next)
-                                            : fmt::format("{} matching asset(s)", sent));
+                                  (page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
+                                                           found.size(), offset, *page.next)
+                                             : fmt::format("{} matching asset(s)", sent)) +
+                                      (cut ? "; the listing was cut: there are more files than it holds" : ""));
         });
 
     addContract(registry, "asset.get", "Get asset metadata",
@@ -3447,7 +3461,10 @@ void registerParameterTools(ToolRegistry& registry) {
                 out["channels"] = file->channels();
                 out["frames"] = file->frameCount();
             }
-            out["analyzed"] = engine.track() != nullptr;
+            out["analyzed"] = engine.track() != nullptr || engine.songSetAside();
+            if (engine.songSetAside()) {
+                out["songNotInUse"] = songNotInUse(engine);
+            }
             if (engine.track() != nullptr) {
                 out["beatCount"] = engine.track()->beats().beatTimes.size();
             }
@@ -6013,6 +6030,9 @@ void registerAudioTools(ToolRegistry& registry) {
             if (engine.hasAudio()) {
                 audio["file"] = engine.audioPath().filename().generic_string();
                 audio["durationSeconds"] = engine.durationSeconds();
+            }
+            if (engine.songSetAside()) {
+                audio["songNotInUse"] = songNotInUse(engine);
             }
             if (const analysis::AnalysisTrack* track = engine.track(); track != nullptr) {
                 const std::vector<double>& beats = engine.beatGrid().beats.beatTimes; // ADR-1581: the clock's grid

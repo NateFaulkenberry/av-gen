@@ -4,6 +4,8 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "app/engine.hpp"
+#include "audio/audio_file.hpp"
 #include "scene/composition.hpp"
 #include "ui/studio/store.hpp"
 
@@ -332,6 +334,50 @@ void addInspectTests(std::vector<TestDef>& out) {
                           return std::nullopt;
                       })
                       .take());
+
+    out.push_back(
+        T("inspect.main-track", "inspect", "The Stems tab removes the main track, and undo puts it back")
+            .screen("Inspect > Stems")
+            .component("Remove main track")
+            .expect("with a main track in the project the button removes it as one undo step, and undo restores it")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("a main track",
+                  [](Driver& d) {
+                      const std::filesystem::path wav = d.projectFile().parent_path() / "audio" / "e2e-main-track.wav";
+                      std::error_code ec;
+                      std::filesystem::create_directories(wav.parent_path(), ec);
+                      std::vector<float> mono(48000, 0.0f);
+                      for (std::size_t i = 0; i < mono.size(); i += 24000) {
+                          mono[i] = 0.5f;
+                      }
+                      if (!audio::AudioFile::fromInterleaved(std::move(mono), 1, 48000).writeWav(wav)) {
+                          return StepResult::fail("the song could not be written");
+                      }
+                      return d.engine()->loadAudio(wav) ? StepResult::done() : StepResult::fail("the song did not load");
+                  })
+            .step("the Stems tab", [](Driver& d) { return clickDockTab(d, "Stems", kStemsPanel); })
+            .click("Remove main track", exactly(kStemsPanel, "Remove main track"))
+            .frames("settle", 10)
+            .check("the song is gone",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.engine()->audioClips().empty() ? std::nullopt : std::optional<std::string>("still there");
+                   })
+            .step("undo", [](Driver& d) { return d.key("Cmd+Z"); })
+            .frames("settle after undo", 10)
+            .check("the song is back",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.engine()->audioClips().size() == 1 ? std::nullopt
+                                                                   : std::optional<std::string>("undo did not restore it");
+                   })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("no main track",
+                     [](Driver& d) {
+                         (void)d.engine()->setAudioClips({});
+                         return StepResult::done();
+                     })
+            .take());
 
     out.push_back(
         T("inspect.contact-sounds", "inspect", "The Stems tab turns contact sounds off and down, and says while they are being made")

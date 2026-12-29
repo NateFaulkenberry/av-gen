@@ -63,15 +63,15 @@ std::optional<std::chrono::system_clock::time_point> parseIsoTime(std::string_vi
         (void)digits(s, m, 2, om);
         offset = (s[at] == '-' ? -1 : 1) * ((oh * 3600L) + (om * 60L));
     }
-    std::tm t{};
-    t.tm_year = y - 1900;
-    t.tm_mon = mo - 1;
-    t.tm_mday = d;
-    t.tm_hour = h;
-    t.tm_min = mi;
-    t.tm_sec = se;
-    const std::time_t secs = ::timegm(&t) - offset;
-    return std::chrono::system_clock::from_time_t(secs);
+    // Counted, not asked of `timegm`: the C library looks the time zone up on every call, and this runs for every time on
+    // screen.
+    namespace chr = std::chrono;
+    if (mo < 1 || mo > 12) {
+        return std::nullopt;
+    }
+    const chr::sys_days day{chr::year{y} / chr::month{static_cast<unsigned>(mo)} / chr::day{static_cast<unsigned>(d)}};
+    const std::int64_t secs = day.time_since_epoch().count() * std::int64_t{86400} + h * 3600L + mi * 60L + se - offset;
+    return chr::system_clock::from_time_t(static_cast<std::time_t>(secs));
 }
 
 std::string relativeTime(std::string_view iso, std::chrono::system_clock::time_point now) {
@@ -890,6 +890,29 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
         }
     }
     return rows;
+}
+
+const std::vector<ThreadRow>& ThreadCache::get(const ThreadInputs& in, const ThreadStamp& stamp) {
+    static const std::vector<std::string> none;
+    const std::vector<std::string>& waiting = in.waiting != nullptr ? *in.waiting : none;
+    const bool labelled = std::all_of(labels_.begin(), labels_.end(), [&](const auto& l) {
+        return in.accountLabel && in.accountLabel(l.first) == l.second;
+    });
+    if (builds_ > 0 && stamp == stamp_ && waiting == waiting_ && labelled) {
+        return rows_;
+    }
+    labels_.clear();
+    ThreadInputs asked = in;
+    if (in.accountLabel) {
+        asked.accountLabel = [this, &in](const std::string& id) {
+            return labels_[id] = in.accountLabel(id);
+        };
+    }
+    rows_ = buildThread(asked);
+    stamp_ = stamp;
+    waiting_ = waiting;
+    ++builds_;
+    return rows_;
 }
 
 // ---- text --------------------------------------------------------------------------------------------------------

@@ -35,6 +35,7 @@
 // Nothing here reads a credential, Claude Code's folder, the Keychain or Adobe's settings. The tools' environment is built from
 // nothing: no variable of Studio's own environment reaches them.
 
+#include "ai/lane_stops.hpp"
 #include "ai/art_apps.hpp"
 #include "ai/designer_graph.hpp"
 #include "ai/tool_api.hpp"
@@ -324,6 +325,7 @@ private:
     };
     std::map<std::string, CachedInfo> info_; // by resolved path
     // What a cancel reaches, under its own mutex so a cancel never waits behind a run.
+    LaneStops stops_; // ADR-3382
     mutable std::mutex handleMutex_;
     pid_t running_ = -1; // the run's process group
     std::string runningMark_; // and its mark (ai/run_processes)

@@ -207,6 +207,14 @@ rejects is recoverable -- read the error's "recovery" field and try again.)";
 
 std::string claudeRoleText() { return kProductKnowledge; }
 
+nlohmann::json songNotInUse(const app::Engine& engine) {
+    if (!engine.songSetAside()) {
+        return nullptr;
+    }
+    return {{"file", engine.setAsideSongName()},
+            {"why", "The project contains this song. It is not used while the live input is on."}};
+}
+
 nlohmann::json ambientContext(const app::Engine& engine) {
     // O(1) in the size of the project, by construction. Nothing here walks a node list or a
     // parameter list; the counts come from sizes. That is the line addendum §13 draws.
@@ -224,6 +232,9 @@ nlohmann::json ambientContext(const app::Engine& engine) {
     if (engine.hasAudio()) {
         j["audioDurationSeconds"] = engine.durationSeconds();
         j["tempoBpm"] = engine.latestFrame().tempoBpm;
+    }
+    if (engine.songSetAside()) {
+        j["songNotInUse"] = songNotInUse(engine);
     }
     j["playing"] = engine.isPlaying();
     j["positionSeconds"] = engine.positionSeconds();

@@ -78,6 +78,9 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
         }
         ImGui::EndPopup();
     }
+    if (!ImGui::IsItemVisible()) {
+        return; // scrolled out of the rail: its room is taken, nothing is read or formatted for it (ADR-3374)
+    }
     dl->AddRectFilled(at, ImVec2(at.x + width, at.y + cardH), p.raised, 4.0f);
     dl->AddRect(at, ImVec2(at.x + width, at.y + cardH),
                 isA ? p.accent : isB ? p.agent : hovered ? p.borderStrong : p.border, 4.0f, 0,

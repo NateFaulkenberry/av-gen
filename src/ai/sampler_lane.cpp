@@ -362,6 +362,7 @@ Result<void> SamplerLane::ensureScratchLocked() {
 }
 
 bool SamplerLane::cancelRunning() {
+    stops_.stop(); // before the kill, so whoever sees the process die sees why
     RunProcesses run;
     {
         const std::lock_guard lock(handleMutex_);
@@ -391,7 +392,8 @@ void SamplerLane::stop() {
 }
 
 api::CallResult SamplerLane::call(const std::string& tool, const json& arguments, const fs::path& project,
-                                  const std::function<bool()>& cancelled) {
+                                  const std::function<bool()>& asked) {
+    const std::function<bool()> cancelled = stops_.during(asked);
     if (!isSamplerTool(tool)) {
         return refused(ToolErrorCode::NotFound, fmt::format("'{}' is not a Sampler tool", tool));
     }

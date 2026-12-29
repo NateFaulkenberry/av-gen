@@ -52,7 +52,7 @@ struct AssetRecord {
 // current project's assets directory; it never expands the readable roots or write permissions.
 [[nodiscard]] Result<std::vector<AssetRecord>> catalogAssets(
     const std::vector<std::filesystem::path>& contentRoots,
-    const std::filesystem::path& projectRoot = {}, std::size_t limit = 2000);
+    const std::filesystem::path& projectRoot = {}, std::size_t limit = 2000, bool* cut = nullptr);
 
 // ADR-2173: one file, classified exactly as `catalogAssets` classifies it, without walking anything: what
 // `asset.get` answers from. `file` must already be resolved and permitted by the caller. nullopt: not a regular file,

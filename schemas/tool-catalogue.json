@@ -165,7 +165,7 @@
             "description": "The repairs on offer, as project.list_fixes lists them"
           },
           "hasAudio": {
-            "description": "The project has audio",
+            "description": "A song is loaded and in use",
             "type": "boolean"
           },
           "modulationRoutes": {
@@ -188,6 +188,9 @@
           "sceneKind": {
             "description": "composition, gltf or orb",
             "type": "string"
+          },
+          "songNotInUse": {
+            "description": "{file, why}: the project's song, set aside while a live input is on"
           },
           "timePolicy": {
             "description": "The world clock's policy",
@@ -1258,6 +1261,10 @@
             },
             "type": "array"
           },
+          "cut": {
+            "description": "True when there are more files than a listing holds: some outside the project are not in it",
+            "type": "boolean"
+          },
           "matches": {
             "description": "Every asset the query (and source) matches",
             "type": "integer"
@@ -1379,6 +1386,10 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "cut": {
+            "description": "True when there are more files than a listing holds: some outside the project are not in it",
+            "type": "boolean"
           },
           "matches": {
             "description": "Every asset the query (and source) matches",
@@ -1902,6 +1913,9 @@
           "sampleRate": {
             "description": "Hz",
             "type": "integer"
+          },
+          "songNotInUse": {
+            "description": "{file, why}: set aside because a live input is on"
           },
           "source": {
             "description": "The file it came from",
@@ -14246,13 +14260,17 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its length, size and rate. A job: job.wait gives {video, picture, relativePath, times, reader}; `reader` says whether filmed takes can be read here and how long that takes.",
+      "description": "Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its length, size and rate. To check how something moves, give `consecutive`: every frame in turn from `from`, so that a flash, a flicker or a pop shows between one picture and the next; give `part` to cut one part out of the full-size picture. Either makes fewer and larger pictures (at most 12). A job: job.wait gives {video, picture, relativePath, times, reader}, and `frames` with consecutive; `reader` says whether filmed takes can be read here and how long that takes.",
       "domain": "footage",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "consecutive": {
+            "description": "Every frame in turn, starting at `from` (`to` is not used)",
+            "type": "boolean"
+          },
           "count": {
-            "description": "How many pictures (default 24)",
+            "description": "How many pictures (default 24, at most 60; with consecutive or part: 9, at most 12)",
             "maximum": 60.0,
             "minimum": 1.0,
             "type": "integer"
@@ -14265,6 +14283,42 @@
             "description": "Start, in seconds (default: the beginning)",
             "minimum": 0.0,
             "type": "number"
+          },
+          "part": {
+            "additionalProperties": false,
+            "properties": {
+              "x0": {
+                "description": "Left edge, 0 to 1",
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "x1": {
+                "description": "Right edge, 0 to 1",
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "y0": {
+                "description": "Top edge, 0 to 1",
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "y1": {
+                "description": "Bottom edge, 0 to 1",
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "x0",
+              "y0",
+              "x1",
+              "y1"
+            ],
+            "type": "object"
           },
           "to": {
             "description": "End, in seconds (default: the end)",

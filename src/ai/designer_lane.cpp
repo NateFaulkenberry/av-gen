@@ -1876,6 +1876,7 @@ fs::path DesignerLane::scratch() const {
 }
 
 bool DesignerLane::cancelRunning() {
+    stops_.stop(); // before the kill, so whoever sees the process die sees why
     std::string mark;
     {
         const std::lock_guard lock(handleMutex_);
@@ -2188,7 +2189,8 @@ Result<fs::path> DesignerLane::resolveMaterial(const std::string& ref, const fs:
 }
 
 api::CallResult DesignerLane::call(const std::string& tool, const json& arguments, const fs::path& project,
-                                   const std::function<bool()>& cancelled) {
+                                   const std::function<bool()>& asked) {
+    const std::function<bool()> cancelled = stops_.during(asked);
     if (!isDesignerTool(tool)) {
         return refused(ToolErrorCode::NotFound, fmt::format("'{}' is not a Designer tool", tool));
     }

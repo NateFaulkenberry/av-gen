@@ -9,6 +9,8 @@
 namespace avgen::ai {
 namespace {
 
+std::atomic<std::uint64_t> gTaskChanges{1};
+
 std::string nextTaskId() {
     static std::atomic<std::uint64_t> counter{1};
     return fmt::format("task-{}", counter.fetch_add(1, std::memory_order_relaxed));
@@ -69,6 +71,9 @@ const char* activityKindName(ActivityKind kind) {
 
 AgentTask::AgentTask(std::string prompt) : id_(nextTaskId()), prompt_(std::move(prompt)) {}
 
+std::uint64_t AgentTask::changes() { return gTaskChanges.load(std::memory_order_acquire); }
+void AgentTask::changed() { gTaskChanges.fetch_add(1, std::memory_order_release); }
+
 std::vector<Activity> AgentTask::activities() const {
     const std::lock_guard lock(mutex_);
     return activities_;
@@ -101,8 +106,11 @@ void AgentTask::setState(TaskState state) {
 
 void AgentTask::append(Activity activity) {
     activity.timestamp = elapsedSeconds();
-    const std::lock_guard lock(mutex_);
-    activities_.push_back(std::move(activity));
+    {
+        const std::lock_guard lock(mutex_);
+        activities_.push_back(std::move(activity));
+    }
+    changed();
 }
 
 const char* taskMessageStateName(TaskMessage::State state) {
@@ -132,23 +140,32 @@ void AgentTask::addMessage(std::string id, std::string text) {
     activity.detail = text;
     activity.data = nlohmann::json{{"message", id}};
     activity.timestamp = elapsedSeconds();
-    const std::lock_guard lock(mutex_);
-    messages_.push_back(TaskMessage{std::move(id), std::move(text), TaskMessage::State::Sending});
-    activities_.push_back(std::move(activity));
+    {
+        const std::lock_guard lock(mutex_);
+        messages_.push_back(TaskMessage{std::move(id), std::move(text), TaskMessage::State::Sending});
+        activities_.push_back(std::move(activity));
+    }
+    changed();
 }
 
 void AgentTask::setMessageState(const std::string& id, TaskMessage::State state) {
-    const std::lock_guard lock(mutex_);
-    for (TaskMessage& m : messages_) {
-        if (m.id == id && m.state < state && m.state != TaskMessage::State::Read) {
-            m.state = state;
+    {
+        const std::lock_guard lock(mutex_);
+        for (TaskMessage& m : messages_) {
+            if (m.id == id && m.state < state && m.state != TaskMessage::State::Read) {
+                m.state = state;
+            }
         }
     }
+    changed();
 }
 
 void AgentTask::addReply(std::string text) {
-    const std::lock_guard lock(mutex_);
-    replies_.push_back(TaskReply{std::move(text), messages_.size()});
+    {
+        const std::lock_guard lock(mutex_);
+        replies_.push_back(TaskReply{std::move(text), messages_.size()});
+    }
+    changed();
 }
 
 std::optional<ToolContext::Proposal> AgentTask::proposal() const {
@@ -162,18 +179,27 @@ nlohmann::json AgentTask::observation() const {
 }
 
 void AgentTask::setObservation(nlohmann::json observation) {
-    const std::lock_guard lock(mutex_);
-    observation_ = std::move(observation);
+    {
+        const std::lock_guard lock(mutex_);
+        observation_ = std::move(observation);
+    }
+    changed();
 }
 
 void AgentTask::setProposal(ToolContext::Proposal proposal) {
-    const std::lock_guard lock(mutex_);
-    proposal_ = std::move(proposal);
+    {
+        const std::lock_guard lock(mutex_);
+        proposal_ = std::move(proposal);
+    }
+    changed();
 }
 
 void AgentTask::holdOutcome(TaskOutcome outcome) {
-    const std::lock_guard lock(mutex_);
-    outcome_ = std::move(outcome);
+    {
+        const std::lock_guard lock(mutex_);
+        outcome_ = std::move(outcome);
+    }
+    changed();
 }
 
 void AgentTask::finish(TaskOutcome outcome) {
@@ -189,6 +215,7 @@ void AgentTask::finish(TaskOutcome outcome) {
                  : outcome_.success   ? TaskState::Completed
                                       : TaskState::Failed,
                  std::memory_order_release);
+    changed();
 }
 
 std::optional<TaskPause> AgentTask::pause() const {
@@ -197,8 +224,11 @@ std::optional<TaskPause> AgentTask::pause() const {
 }
 
 void AgentTask::setPause(std::optional<TaskPause> pause) {
-    const std::lock_guard lock(mutex_);
-    pause_ = std::move(pause);
+    {
+        const std::lock_guard lock(mutex_);
+        pause_ = std::move(pause);
+    }
+    changed();
 }
 
 const char* taskPauseReasonName(TaskPause::Reason reason) {
@@ -216,8 +246,11 @@ std::optional<TaskHold> AgentTask::hold() const {
 }
 
 void AgentTask::setHold(std::optional<TaskHold> hold) {
-    const std::lock_guard lock(mutex_);
-    hold_ = std::move(hold);
+    {
+        const std::lock_guard lock(mutex_);
+        hold_ = std::move(hold);
+    }
+    changed();
 }
 
 std::vector<DecisionRecord> AgentTask::decisions() const {
@@ -226,8 +259,11 @@ std::vector<DecisionRecord> AgentTask::decisions() const {
 }
 
 void AgentTask::recordDecision(DecisionRecord record) {
-    const std::lock_guard lock(mutex_);
-    decisions_.push_back(std::move(record));
+    {
+        const std::lock_guard lock(mutex_);
+        decisions_.push_back(std::move(record));
+    }
+    changed();
 }
 
 const char* decisionKindName(DecisionKind kind) {

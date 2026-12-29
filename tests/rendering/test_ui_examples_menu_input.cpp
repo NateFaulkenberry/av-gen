@@ -192,3 +192,39 @@ TEST_CASE("Hovering every row of File > Examples (Live, Offline) and Test Scenes
     CHECK(rig.sweep(scenes).size() > 3);
     CHECK(rig.conflicts == 0);
 }
+
+TEST_CASE("File > Exit is the last row of the File menu, and a click on it asks to quit once", "[ui][menu][exitmenu]") {
+    MenuRig rig;
+    int exits = 0;
+    for (const char* id : {"studio.settings", "file.exit"}) {
+        if (rig.commands.find(id) != nullptr) {
+            rig.commands.rebind(id, [&exits, last = std::string(id) == "file.exit"] { exits += last ? 1 : 100; });
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        rig.frame();
+    }
+    ImGuiWindow* bar = ImGui::FindWindowByName("##MainMenuBar");
+    REQUIRE(bar != nullptr);
+    bool onFile = false;
+    float x = 2.0f;
+    for (; x < 300.0f && !onFile; x += 4.0f) {
+        rig.move(ImVec2(x, bar->Size.y * 0.5f));
+        onFile = ImGui::GetCurrentContext()->HoveredId != 0;
+    }
+    REQUIRE(onFile);
+    rig.click(ImVec2(x, bar->Size.y * 0.5f));
+    for (int i = 0; i < 3; ++i) {
+        rig.frame();
+    }
+    ImGuiWindow* menu = rig.topPopup();
+    REQUIRE(menu != nullptr);
+    // The bottom row, whatever it is: Settings... would count 100.
+    rig.click(ImVec2(menu->Pos.x + 24.0f,
+                     menu->Pos.y + menu->Size.y - menu->WindowPadding.y - ImGui::GetTextLineHeight() * 0.5f));
+    CHECK(exits == 1);
+    for (int i = 0; i < 3; ++i) {
+        rig.frame();
+    }
+    CHECK(exits == 1);
+}

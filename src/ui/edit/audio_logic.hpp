@@ -91,6 +91,7 @@ struct MainTrack {
     int beatCount = 0;
     double tempoBpm = 0.0;
     std::string tempoSource;
+    std::string setAside; // the project's song while a live input has set it aside (its file name)
 };
 [[nodiscard]] MainTrack parseMainTrack(const nlohmann::json& sequenceStateResult);
 
