@@ -106,9 +106,10 @@ struct Shot {
 };
 
 Shot playRange(gpu::Context& ctx, gpu::ShaderLibrary& shaders, scene::Scene s, int first, int last,
-               shaders::ShaderLayerSet* layers = nullptr) {
+               shaders::ShaderLayerSet* layers = nullptr, bool deliverable = false) {
     rendering::SceneRenderer renderer(ctx, shaders);
     REQUIRE(renderer.init().has_value());
+    renderer.setOfflineDeliverable(deliverable);
     FixedStepClock clock(60.0);
     clock.restartAt(static_cast<double>(first) / 60.0);
     Shot out;
@@ -182,10 +183,14 @@ TEST_CASE("a gated trail is FIR: a renderer that starts a span early lands on th
     gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
     const int last = 90;
     const scene::Scene s = gated(stage(1), 40.0f, 0.5f);
-    const Shot played = playRange(*ctx, shaders, s, 0, last);
-    const Shot late = playRange(*ctx, shaders, s, last - 48, last);
+    // Drawn as a render job draws (ADR-2218): ambient occlusion then reads no earlier frame. The live view blends it
+    // over earlier frames, so there a late start is a last digit out in places with or without the trail, and a start
+    // ten frames back differs from that alone: neither check below would be about the trail.
+    const auto render = [&](int first) { return playRange(*ctx, shaders, s, first, last, nullptr, true); };
+    const Shot played = render(0);
+    const Shot late = render(last - 48);
     CHECK_IDENTICAL(played.image, late.image);
-    const Shot short_ = playRange(*ctx, shaders, s, last - 10, last);
+    const Shot short_ = render(last - 10);
     CHECK_DIFFERS(played.image, short_.image);
     CHECK(ctx->errorCount() == 0);
 }
