@@ -879,6 +879,7 @@ private:
     [[nodiscard]] bool holdSceneFrame(double renderTime);
     // ADR-2398 (E-11): the Render workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::workspace::RenderWorkspace> render_;
+    [[nodiscard]] std::string allowPersonsFolder(const std::filesystem::path& folder);
     void initRenderWorkspace();
     // ADR-2416 (F-3): the Perform workspace: the controller is the only caller of setPerformanceMode, the port the
     // performer's controls write through (quiet during a show). Reset before the client the workspace calls through.

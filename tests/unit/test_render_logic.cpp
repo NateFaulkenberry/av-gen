@@ -11,10 +11,16 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <unistd.h>
+
+#include <cstdlib>
+#include <filesystem>
+
 using namespace avgen;
 using namespace avgen::ui::workspace;
 using nlohmann::json;
 namespace us = avgen::ui::session;
+namespace fs = std::filesystem;
 
 TEST_CASE("The form builds render.start's arguments and sends only what was set", "[ui][render]") {
     RenderForm form;
@@ -269,6 +275,49 @@ TEST_CASE("Choose...: a path inside the project folder is kept relative to it", 
     CHECK(pathForForm("/p/film", "/p/film") == "/p/film"); // the folder itself is not a relative path
     CHECK(pathForForm("/a/b", "").empty() == false);
     CHECK(pathForForm("", "/p/film").empty());
+}
+
+TEST_CASE("Only a path the person named outside the project opens a folder", "[ui][render][render-folder]") {
+    std::string name = (fs::temp_directory_path() / "avgen-output-place-XXXXXX").string();
+    const fs::path home = fs::weakly_canonical(::mkdtemp(name.data()));
+    const fs::path film = home / "film";
+    const fs::path desktop = home / "Desktop";
+    fs::create_directories(film);
+    fs::create_directories(desktop / "frames");
+    const auto place = [&](const std::string& path, RenderOutputKind kind, bool persons = true) {
+        RenderForm form;
+        form.output = kind;
+        form.path = path;
+        form.personPath = persons ? path : "";
+        return outputPlace(form, film, home);
+    };
+    const auto video = RenderOutputKind::Video;
+    const auto frames = RenderOutputKind::Png;
+
+    const std::string mov = (desktop / "a.mov").string();
+    CHECK(place(mov, video).folder == desktop);
+    CHECK(place(mov, video).path == mov);
+    CHECK(place((desktop / "frames").string(), frames).folder == desktop / "frames");
+    CHECK(place((desktop / "frames").string() + "/", frames).folder == desktop / "frames");
+    CHECK(place((desktop / "new").string(), frames).folder == desktop / "new");
+    CHECK_FALSE(fs::exists(desktop / "new")); // asking makes nothing
+    CHECK(place("~/Desktop/a.mov", video).path == mov);
+    CHECK(place("~/Desktop/a.mov", video).folder == desktop);
+    CHECK(place("../Desktop/a.mov", video).path == mov);
+    CHECK(place("../Desktop/a.mov", video).folder == desktop);
+
+    // Inside the project, no path, or a path that is not the person's: as it was, and nothing opens.
+    for (const auto& p : {place("renders/a.mov", video), place((film / "a.mov").string(), video), place("", video),
+                          place("..frames", frames), place(mov, video, false)}) {
+        CHECK_FALSE(p.folder);
+        CHECK(p.problem.empty());
+    }
+    CHECK(place(mov, video, false).path == mov);
+
+    CHECK(place((desktop / "no" / "a.mov").string(), video).problem == "There is no folder " + (desktop / "no").string() + ".");
+    CHECK_FALSE(place((desktop / "no" / "a.mov").string(), video).folder);
+    std::error_code ec;
+    fs::remove_all(home, ec);
 }
 
 TEST_CASE("A take is rendered by name, whole, through the film's camera", "[ui][render][take]") {

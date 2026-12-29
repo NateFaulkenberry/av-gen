@@ -2469,6 +2469,19 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
 
 // ---- the Render workspace (ADR-2398; plan E-11) ----------------------------------------------------------------------
 
+// ADR-2662: a folder the person named becomes writable for the person's session, and only theirs. Empty, or why not.
+std::string Application::allowPersonsFolder(const std::filesystem::path& folder) {
+    if (operator_ == nullptr) {
+        return "Studio has no session to write with";
+    }
+    std::error_code ec;
+    const std::filesystem::path absolute = std::filesystem::absolute(folder, ec).lexically_normal();
+    if (auto r = operator_->session().grantWriteRoot(absolute); !r) {
+        return r.error().message;
+    }
+    return {};
+}
+
 void Application::initRenderWorkspace() {
     if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr) {
         return;
@@ -2513,6 +2526,7 @@ void Application::initRenderWorkspace() {
         return ui::availableCodecs(assets::nativeCodecs(), !assets::findFfmpeg().empty(), engine_->renderSettings().backend);
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    h.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
     // Choose...: a video is a file and a sequence is a folder full of them, so two different dialogs.
     h.chooseOutput = [this](bool video, std::function<void(std::string)> done) {
         if (window_ == nullptr) {
@@ -3789,17 +3803,7 @@ void Application::initProjectExperience() {
     };
     // ADR-2662: the folder the person chose in New Project's (or Save As's) native chooser becomes writable for the
     // person's session, and only theirs.
-    hooks.allowFolder = [this](const std::filesystem::path& folder) -> std::string {
-        if (operator_ == nullptr) {
-            return "Studio has no session to write with";
-        }
-        std::error_code ec;
-        const std::filesystem::path absolute = std::filesystem::absolute(folder, ec).lexically_normal();
-        if (auto r = operator_->session().grantWriteRoot(absolute); !r) {
-            return r.error().message;
-        }
-        return {};
-    };
+    hooks.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
     hooks.currentOpenRecord = [this] {
         ui::studio::OpenRecord rec;
         rec.warnings = engine_->projectWarnings();

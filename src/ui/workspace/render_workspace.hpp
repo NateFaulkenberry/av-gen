@@ -140,7 +140,6 @@ private:
     std::string problem_;       // the form's own: what to change
     std::string callError_;     // the engine's answer to the last submit
     std::string callRecovery_;
-    std::string callCode_;
     bool callInFlight_ = false;
     // The job a submit returned, until the jobs list shows it (the feed re-lists a table 4 times a second): the queue
     // must not submit again in that gap.
@@ -149,7 +148,7 @@ private:
     std::uint64_t generation_ = 0;
     std::uint64_t stampSerial_ = 0;
     std::string lastStamp_;
-    char pathBuffer_[256] = {};
+    char pathBuffer_[1024] = {};
 
     // output.list
     nlohmann::json outputsJson_;
