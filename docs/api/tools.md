@@ -1059,13 +1059,15 @@ Output: not yet described (listed in `schemas/tools-without-output-schema.json`)
 
 MCP name `footage_look`. Class `job`. Permissions: `write`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
 
-Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its length, size and rate. A job: job.wait gives {video, picture, relativePath, times, reader}; `reader` says whether filmed takes can be read here and how long that takes.
+Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its length, size and rate. To check how something moves, give `consecutive`: every frame in turn from `from`, so that a flash, a flicker or a pop shows between one picture and the next; give `part` to cut one part out of the full-size picture. Either makes fewer and larger pictures (at most 12). A job: job.wait gives {video, picture, relativePath, times, reader}, and `frames` with consecutive; `reader` says whether filmed takes can be read here and how long that takes.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
-| `count` | integer |  | >= 1.0, <= 60.0 | How many pictures (default 24) |
+| `consecutive` | boolean |  |  | Every frame in turn, starting at `from` (`to` is not used) |
+| `count` | integer |  | >= 1.0, <= 60.0 | How many pictures (default 24, at most 60; with consecutive or part: 9, at most 12) |
 | `file` | string | yes |  | The video, relative to the project ("references/takes.mov") |
 | `from` | number |  | >= 0.0 | Start, in seconds (default: the beginning) |
+| `part` | object |  |  |  |
 | `to` | number |  | >= 0.0 | End, in seconds (default: the end) |
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"footage","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`

@@ -1033,7 +1033,9 @@ TEST_CASE("a close look shows every frame in turn, so a one-frame flash is in it
     }
 
     // At most 12 to a close look, and a part that is empty is refused.
-    CHECK(rig.call("footage.look", json{{"file", "references/move.mp4"}, {"consecutive", true}, {"count", 60}}).at("state") == "refused");
+    const json many = rig.call("footage.look", json{{"file", "references/move.mp4"}, {"consecutive", true}, {"count", 60}});
+    REQUIRE(many.at("state") == "succeeded");
+    CHECK(many.at("result").at("frames").size() == 12);
     CHECK(rig.call("footage.look", json{{"file", "references/move.mp4"}, {"part", {{"x0", 0.6}, {"y0", 0.0}, {"x1", 0.4}, {"y1", 1.0}}}})
               .at("state") == "refused");
 }

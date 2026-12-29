@@ -176,7 +176,7 @@ TEST_CASE("the reviewer is told how to look, and in whose words nothing is expla
                              "at least 5 to 6 seconds", "travels or comes back", "Flow not checked",
                              // the motion check
                              "footage.look", "contact sheet of frames far apart is not a motion check", "every frame in turn",
-                             "camera passes close", "a moving shot whose clip you did not check is NOT YET",
+                             "camera passes close", "fade in, sharpen or pop", "parts the fixes touched", "a moving shot whose clip you did not check is NOT YET",
                              // what is listed and what decides
                              "Must fix", "at most 5", "say how many", "Small things", "empty is PASS",
                              "Outside the request", "A SECOND LOOK", "Do not hunt for new faults"}) {
@@ -196,9 +196,10 @@ TEST_CASE("the reviewer is told how to look, and in whose words nothing is expla
 
 TEST_CASE("the orchestrator is told when to have a review, what to leave out, and when to stop", "[ai][reviewer][adr3371][text]") {
     const std::string on = ai::delegationRoleText(ai::agentRoles(ai::ArtApps{}), 2);
-    for (const char* says : {"REVIEW", "Do not tell it what was changed", "until a review", "second review", "Must fix",
+    for (const char* says : {"REVIEW", "Do not tell it what was changed", "no longer lists it", "second review", "Must fix",
                              "Small things", "second look", "word for word", "Two rounds, then the person", "No third review",
-                             "ask before anyone fixes", "give the clip", "record with project.approve",
+                             "ask before anyone fixes", "give the clip", "record with project.approve", "nothing more about that",
+                             "since that review was not independently checked",
                              "whole camera path", "project.approve", "No review is needed", "flows, scrolls or loops",
                              "at least 6 seconds", "evenly spaced frames"}) {
         INFO(says);
