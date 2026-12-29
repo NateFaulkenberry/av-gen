@@ -560,6 +560,19 @@ TEST_CASE("Beat This: a good model folder is read, and every fault is not availa
         fs::remove_all(dir / "BeatThis.mlmodelc");
         CHECK_FALSE(readModelFolder(dir).has_value());
     }
+    SECTION("the app finds the model inside its own bundle, the engine package beside its programs") {
+        for (const char* place : {"AV Gen.app/Contents/Resources/models/beat_this", "share/avgen/models/beat_this"}) {
+            const fs::path root = scratch("beat-this-bundle");
+            fs::remove_all(root);
+            const fs::path programs = std::string(place).starts_with("AV Gen") ? root / "AV Gen.app/Contents/MacOS" : root / "bin";
+            fs::create_directories(programs);
+            CHECK_FALSE(locateModel(defaultModelRoots(programs, {})).has_value());
+            fs::create_directories((root / place).parent_path());
+            fs::copy(fakeModelFolder("beat-this-bundled"), root / place, fs::copy_options::recursive);
+            INFO(place);
+            CHECK(locateModel(defaultModelRoots(programs, {})).has_value());
+        }
+    }
     SECTION("the first root with a manifest decides, even when it is damaged") {
         const fs::path damaged = fakeModelFolder("beat-this-first");
         write(damaged / "BeatThis.mlmodelc" / "model.mil", "changed");
