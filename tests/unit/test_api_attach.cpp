@@ -391,6 +391,14 @@ TEST_CASE("The attach endpoint refuses a relative parent and bad role names, and
     CHECK_FALSE(ep->registerChild(::getpid(), *api::processStartTime(::getpid())).has_value()); // once
 }
 
+TEST_CASE("A temporary folder too long for the attach socket falls back to /tmp", "[api][attach][adr2321]") {
+    CHECK(api::attachParentDir("/tmp") == "/tmp");
+    // sun_path holds 103 bytes; the run folder and socket add 22 to the parent.
+    const fs::path fits("/" + std::string(80, 'a'));
+    CHECK(api::attachParentDir(fits) == fits);
+    CHECK(api::attachParentDir(fs::path("/" + std::string(81, 'a'))) == "/tmp");
+}
+
 TEST_CASE("The attach endpoint stops by itself when the registered child exits", "[api][attach][adr2321]") {
     Rig rig;
     auto ep = rig.endpoint();
