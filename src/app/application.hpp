@@ -16,6 +16,7 @@
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/picture_evenness.hpp"
+#include "app/present_limit.hpp"
 #include "platform/present_times.hpp"
 #include "app/live_drop_reason.hpp"
 #include "app/viewport_camera.hpp"
@@ -225,10 +226,11 @@ struct AppOptions {
     int liveTargetFps = 0;
     // --live-frame-cap <on|off> (ADR-1107): pace the live loop at the target. Unset = the setting.
     std::optional<bool> liveFrameCap;
-    // --live-vsync-align <on|off|ms> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on. A
-    // number is on with that much more room, for measuring how early a composited window's picture has to be done.
+    // --live-vsync-align <on|off|ms> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on, with
+    // the room the display needs learned from its pictures (ADR-3378). A number is that much fixed room instead, for
+    // measuring how early a picture has to be done.
     std::optional<bool> liveVsyncAlign;
-    double liveVsyncRoomMs = 0.0;
+    std::optional<double> liveVsyncRoomMs;
     // --live-late-latch <on|off> (ADR-1610): with live input, the UI is built before the engine update. Default on.
     std::optional<bool> liveLateLatch;
     // --adaptive-floor <scale>: the lowest scale the ladder may reach (ADR-1024). 0 = use the
@@ -692,6 +694,19 @@ private:
     std::unique_ptr<platform::VsyncClock> vsyncClock_;
     int vsyncDisplayIndex_ = -2;
     LiveLeadEstimate liveLead_;
+    // ADR-3378: how early the compositor needs a picture, learned per window, display and full-screen state.
+    PresentLimit presentLimit_;
+    std::uint64_t liveFrame_ = 0; // the frame being drawn, numbered for its GPU end
+    struct LimitFor {
+        const platform::PresentTimes* times = nullptr;
+        double refreshHz = 0.0;
+        int display = -2;
+        bool fullscreen = false;
+        std::uint64_t given = 0; // pictures handed over by the end of the last frame
+        double saidMs = 0.0;     // the limit the log last gave
+    } limitFor_;
+    void learnPresentLimit(const platform::Window* seen, const std::vector<platform::PresentTimes::Shown>& shown,
+                           double refreshHz);
     double lastVsyncShiftMs_ = 0.0;
     bool lastLateLatch_ = false; // ADR-1610: this frame built its UI before the update
     std::unique_ptr<std::ofstream> liveCaptureIndex_;

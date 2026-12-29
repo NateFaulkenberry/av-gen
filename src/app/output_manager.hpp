@@ -10,6 +10,7 @@
 // frame into a TextureBinding texture -> presentAll.
 
 #include "core/error.hpp"
+#include "platform/present_times.hpp"
 #include "rendering/output_mapping.hpp"
 
 #include <nlohmann/json_fwd.hpp>
@@ -169,7 +170,7 @@ struct Output {
     [[nodiscard]] std::uint32_t pixelHeight() const;
     // When this output's pictures went up on the display since the last call (platform::PresentTimes::take); nullopt
     // while closed or where the system does not say.
-    [[nodiscard]] std::optional<std::vector<double>> takeShownTimes() const;
+    [[nodiscard]] std::optional<std::vector<platform::PresentTimes::Shown>> takeShownTimes() const;
     [[nodiscard]] platform::Window* window() const; // null while closed
 };
 

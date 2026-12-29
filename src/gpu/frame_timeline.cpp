@@ -137,6 +137,7 @@ void FrameTimeline::resolve(wgpu::CommandEncoder& encoder) {
     encoder.ResolveQuerySet(querySet_, 0, count_, slot.resolve, 0);
     encoder.CopyBufferToBuffer(slot.resolve, 0, slot.read, 0, bytes);
     slot.count = count_;
+    slot.frame = frame_;
     for (std::uint32_t i = 0; i < count_; ++i) {
         slot.labels[i] = labels_[i];
         slot.tags[i] = tags_[i];
@@ -201,6 +202,12 @@ void FrameTimeline::collect() {
                     }
                 }
                 ++completed_;
+                if (slot.frame != 0) {
+                    if (finished_.size() >= 2 * kSlots) {
+                        finished_.erase(finished_.begin());
+                    }
+                    finished_.push_back({slot.frame, *std::max_element(timestamps_.begin(), timestamps_.end())});
+                }
                 if (rawDump_) {
                     std::string line;
                     for (std::uint32_t i = 0; i < slot.count; ++i) {

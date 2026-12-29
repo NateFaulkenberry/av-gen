@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace avgen::gpu {
@@ -122,6 +123,16 @@ public:
     // many frames uses this to avoid counting one frame's numbers five times.
     [[nodiscard]] std::uint64_t completedFrames() const { return completed_; }
 
+    // ADR-3378: when the GPU finished each frame, by the number the caller gave it before encoding (0 = not asked). The
+    // end is the last timestamp the driver wrote, nanoseconds; on Apple GPUs that is the host's clock.
+    void setFrame(std::uint64_t number) { frame_ = number; }
+    struct Finished {
+        std::uint64_t frame = 0;
+        std::uint64_t endNs = 0;
+    };
+    // Those read back since the last call, at most the last few when nobody asks.
+    [[nodiscard]] std::vector<Finished> takeFinished() { return std::exchange(finished_, {}); }
+
     // Pass kinds marked so far in the frame being *encoded* -- not the completed frame the
     // interval numbers describe. Encode-side counters, like the draw counts they sit beside.
     [[nodiscard]] std::uint32_t renderPasses() const { return renderPasses_; }
@@ -142,6 +153,7 @@ private:
         wgpu::Future mapFuture{};
         std::vector<std::string> labels; // labels[i] names the pass that ends at timestamp i
         std::uint32_t count = 0;
+        std::uint64_t frame = 0;
         bool inFlight = false;
         bool ready = false;
         bool failed = false;
@@ -171,6 +183,8 @@ private:
     std::vector<std::string> unwrittenLabels_;
     std::vector<std::uint64_t> timestamps_;
     std::uint64_t completed_ = 0;
+    std::uint64_t frame_ = 0;
+    std::vector<Finished> finished_;
     std::uint32_t unwritten_ = 0;
     double frameMs_ = -1.0;
 };

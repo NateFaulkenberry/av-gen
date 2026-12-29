@@ -18,7 +18,7 @@ struct OutputRuntime {
 
 std::uint32_t Output::pixelWidth() const { return runtime ? runtime->surface->width() : 0; }
 
-std::optional<std::vector<double>> Output::takeShownTimes() const {
+std::optional<std::vector<platform::PresentTimes::Shown>> Output::takeShownTimes() const {
     platform::PresentTimes* times = runtime ? runtime->window->presentTimes() : nullptr;
     return times != nullptr ? std::optional(times->take()) : std::nullopt;
 }

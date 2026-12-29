@@ -379,7 +379,8 @@ std::string usageText() {
            "  --live-frame-cap <on|off>  pace the live editor's frames at the target (a whole number of\n"
            "                      vsyncs) (default: the setting, on)\n"
            "  --live-vsync-align <on|off|ms>  with the cap, slew its phase so a frame's GPU ends just before a\n"
-           "                      vsync (default on)\n"
+           "                      vsync, as early as the display turns out to need; a number is a fixed\n"
+           "                      extra room instead (default on)\n"
            "  --live-late-latch <on|off>  with live input, build the editor UI before the engine update so the\n"
            "                      audio is read as late as possible in the frame (default on)\n"
            "  --adaptive-floor <s>  the lowest scale the ladder may reach, 0.38-1\n"
@@ -1291,10 +1292,11 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             if (!v) return std::unexpected(v.error());
             if (*v != "on" && *v != "off") {
                 char* end = nullptr;
-                options.liveVsyncRoomMs = std::strtod(v->c_str(), &end);
-                if (end == v->c_str() || *end != '\0' || !(options.liveVsyncRoomMs >= 0.0 && options.liveVsyncRoomMs <= 16.0)) {
-                    return fail("--live-vsync-align expects on, off, or 0 to 16 more milliseconds of room, got '{}'", *v);
+                const double room = std::strtod(v->c_str(), &end);
+                if (end == v->c_str() || *end != '\0' || !(room >= 0.0 && room <= 16.0)) {
+                    return fail("--live-vsync-align expects on, off, or 0 to 16 milliseconds of fixed room, got '{}'", *v);
                 }
+                options.liveVsyncRoomMs = room;
             }
             options.liveVsyncAlign = *v != "off";
             ++i;
@@ -2402,7 +2404,14 @@ void Application::notePictures(double turnMs, double refreshHz) {
         h.reported = now.reported - pictureCountsFrom_.reported;
         h.neverShown = now.neverShown - pictureCountsFrom_.neverShown;
     }
-    shownTimes_ = times ? std::move(*times) : std::vector<double>{};
+    learnPresentLimit(projecting ? projection->window() : window_.get(),
+                      times ? *times : std::vector<platform::PresentTimes::Shown>{}, refreshHz);
+    shownTimes_.clear();
+    if (times) {
+        for (const auto& shown : *times) {
+            shownTimes_.push_back(shown.seconds);
+        }
+    }
     pictureTurnMs_ = turnMs;
     pictureRefreshMs_ = refreshHz > 0.0 ? 1000.0 / refreshHz : 0.0;
     if (shownTimes_.empty()) {
@@ -2414,6 +2423,42 @@ void Application::notePictures(double turnMs, double refreshHz) {
     pictures_.turnMs = pictureEvenness_.turnMs();
     pictures_.neverShownInARow = pictureEvenness_.neverShownInARow();
     pictures_.measured = pictures_.total.pictures > 0;
+}
+
+void Application::learnPresentLimit(const platform::Window* seen,
+                                    const std::vector<platform::PresentTimes::Shown>& shown, double refreshHz) {
+    const auto finished = renderer_->timeline().takeFinished();
+    const platform::PresentTimes* times = seen != nullptr ? seen->presentTimes() : nullptr;
+    const std::uint64_t given = times != nullptr ? times->counts().given : 0;
+    const bool fullscreen = seen != nullptr && seen->fullscreen();
+    if (times != limitFor_.times || refreshHz != limitFor_.refreshHz || vsyncDisplayIndex_ != limitFor_.display ||
+        fullscreen != limitFor_.fullscreen || given < limitFor_.given) {
+        presentLimit_.reset();
+        limitFor_ = {.times = times,
+                     .refreshHz = refreshHz,
+                     .display = vsyncDisplayIndex_,
+                     .fullscreen = fullscreen,
+                     .given = given};
+        return; // this frame's picture may still have been the old window's
+    }
+    if (times == nullptr || !(refreshHz > 0.0)) {
+        return;
+    }
+    if (given > limitFor_.given) {
+        presentLimit_.drew(liveFrame_, given);
+        limitFor_.given = given;
+    }
+    for (const auto& f : finished) {
+        presentLimit_.finished(f.frame, static_cast<double>(f.endNs) / 1.0e6);
+    }
+    for (const auto& s : shown) {
+        presentLimit_.shown(s.number, s.seconds * 1.0e3, 1000.0 / refreshHz);
+    }
+    if (std::abs(presentLimit_.limitMs() - limitFor_.saidMs) >= 1.0) {
+        limitFor_.saidMs = presentLimit_.limitMs();
+        log::info("frame pacing: this display shows a picture at a refresh when it is finished {:.1f} ms before it",
+                  limitFor_.saidMs);
+    }
 }
 
 ui::studio::MonitorInputs Application::performMonitorInputs() {
@@ -8667,7 +8712,7 @@ int Application::runLive() {
                                                                       : (paceRefreshHz > 0.0 ? 1000.0 / paceRefreshHz : 0.0);
                 const double vsyncMs =
                     nowMs - static_cast<double>(static_cast<std::int64_t>(sonic::hostNowNs() - vsyncClock_->lastVsyncNs())) / 1e6;
-                lastVsyncShiftMs_ = liveVsyncShiftMs(paceDeadlineMs, liveLead_.leadMs() + options_.liveVsyncRoomMs, vsyncMs, refreshMs, 0.5);
+                lastVsyncShiftMs_ = liveVsyncShiftMs(paceDeadlineMs, liveLead_.leadMs() + options_.liveVsyncRoomMs.value_or(presentLimit_.roomMs()), vsyncMs, refreshMs, 0.5);
                 paceDeadlineMs += lastVsyncShiftMs_;
             }
             if (step.waitMs > 0.0) {
@@ -8679,6 +8724,7 @@ int Application::runLive() {
             }
         }
         const auto frameWake = std::chrono::steady_clock::now(); // ADR-1609: the lead is measured from here
+        renderer_->timeline().setFrame(++liveFrame_);
         if (abRunning) {
             const int perBlock = std::max(1, options_.uiAbFrames);
             const auto arms = static_cast<int>(abGroups.size());
@@ -12060,7 +12106,7 @@ void Application::writeLiveSonicLog(std::uint64_t presentNs, double gpuMs) {
             }
         }
         *liveLog_ << "frame,liveSeconds,frameNs,presentNs,gpuMs,midiMessages,notesReceived,held,audioFrames,"
-                     "audioDropped,snapshotToFrameMs,gpuEndRaw,gpuCompleted,vsyncNs,vsyncPeriodNs,leadMs,vsyncShiftMs";
+                     "audioDropped,snapshotToFrameMs,gpuEndRaw,gpuCompleted,vsyncNs,vsyncPeriodNs,leadMs,vsyncShiftMs,roomMs,limitMs";
         for (const auto& [name, id] : liveLogColumns_) {
             *liveLog_ << ',' << name;
         }
@@ -12086,7 +12132,9 @@ void Application::writeLiveSonicLog(std::uint64_t presentNs, double gpuMs) {
         // pacer's lead and the shift it applied.
         *liveLog_ << ',' << (vsyncClock_ ? vsyncClock_->lastVsyncNs() : 0) << ','
                   << (vsyncClock_ ? vsyncClock_->periodNs() : 0) << ',' << fmt::format("{:.3f}", liveLead_.leadMs())
-                  << ',' << fmt::format("{:.3f}", lastVsyncShiftMs_);
+                  << ',' << fmt::format("{:.3f}", lastVsyncShiftMs_) << ','
+                  << fmt::format("{:.3f}", options_.liveVsyncRoomMs.value_or(presentLimit_.roomMs())) << ','
+                  << fmt::format("{:.3f}", presentLimit_.limitMs());
     }
     const std::vector<float>& fired = engine_->frameEvents();
     for (const auto& [name, id] : liveLogColumns_) {

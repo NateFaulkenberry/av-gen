@@ -800,8 +800,10 @@ bool Application::noteLiveProfileFrame(const LiveProfileFrame& frame) {
                 s.record.notes.push_back("the projection window did not open; the editor canvas was measured");
             }
             // A window under others is not shown and is slowed down by the system: what is measured has to be seen.
-            if (platform::Window* w = out != nullptr ? out->window() : nullptr; w != nullptr && !w->fullscreen()) {
-                w->setAlwaysOnTop(true);
+            if (platform::Window* w = out != nullptr ? out->window() : nullptr; w != nullptr) {
+                if (!w->fullscreen()) {
+                    w->setAlwaysOnTop(true);
+                }
                 w->bringToFront();
             }
             s.phase = P::Warmup;
