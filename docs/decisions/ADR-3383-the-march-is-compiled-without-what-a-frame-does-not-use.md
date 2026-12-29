@@ -40,6 +40,26 @@ leaving the detail out, moved the pass by 0.1 ms.
   there, draws until it lands. Turning a shadow or a tornado on goes to the general one in the same frame. Elsewhere the
   first frame that can take it waits for it, so which one drew a frame never depends on a clock.
 
+## Measured
+
+`volume.march`, 1080p, along the same scene's camera journey. The last column is a shader with the same two parts taken
+out by hand, one run each but at 20 s and at Realtime; the built program took 10.6 ms at 20 s.
+
+| | before ADR-3366 | before this | now |
+|---|---|---|---|
+| High, 5 s | 26.5 ms | 29.3 | 10.1 |
+| High, 20 s | 27.0 | 30.0 | 10.3 |
+| High, 35 s | 28.3 | 31.7 | 10.8 |
+| High, 50 s | 28.3 | 31.6 | 10.8 |
+| Realtime, 20 s | 7.2 | 8.0 | 2.8 |
+
+- **The picture did not move.** 240 frames at High, with the camera moving 2 m above the ground, have the same hash from
+  either pipeline, and so have 90 at Realtime and 90 at Preview. So has one offline frame from each of two views, before and after the change.
+- **Compile, on a cold cache:** 1.5 s in the background, beside 2.0 s for the general one at the start.
+
+What is left at High, from the same trial of taking one thing out: the light in the air about 3.5 ms, the fog itself
+about 2.6 ms.
+
 ## Rejected
 
 - **Fewer reads of the fog on the live tiers.** See above: nothing to gain, and it risks the grain ADR-3366 removed.
