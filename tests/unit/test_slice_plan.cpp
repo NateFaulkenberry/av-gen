@@ -223,6 +223,25 @@ TEST_CASE("One slow band does not refuse a pass; the next one says whether it wa
     CHECK(d.peakRow < 1.0); // the slow one is not what its rows cost
 }
 
+TEST_CASE("After a slow band that is not believed the walk goes on at its smallest, and waits", "[gpu][slices][adr3274]") {
+    const SliceTuning tuning = SliceTuning::render();
+    // 112 rows of a pass known at 3 ms a row: 32 rows a band.
+    BandWalk walk(112, 3.0, tuning);
+    walk.done(1.0);
+    REQUIRE(walk.next().begin == 32);
+    walk.done(14000.0);
+    CHECK(walk.forgave());
+    CHECK_FALSE(walk.stuck());
+    CHECK_FALSE(walk.restIsCheap()); // the 48 rows left would have gone out in one piece, unwaited
+    CHECK(walk.next().begin == 64);
+    CHECK(walk.next().end == 96);    // ... or as one band
+    walk.done(1.0);
+    CHECK_FALSE(walk.restIsCheap());
+    CHECK(walk.next().end == 112);
+    walk.done(14000.0);              // a second, with a good one between: the pass
+    CHECK(walk.stuck());
+}
+
 TEST_CASE("The live window cuts only what would hold the display up", "[gpu][slices][adr3274]") {
     const SliceTuning live = SliceTuning::live();
     SliceBook book;

@@ -152,8 +152,8 @@ double BandWalk::knownRowMs() const {
 }
 
 BandWalk::Band BandWalk::next() const {
-    std::uint32_t end = std::min(height_, next_ + rows_);
-    if (height_ - end < tuning_.minRows) {
+    std::uint32_t end = std::min(height_, next_ + (afterSlow_ ? tuning_.minRows : rows_));
+    if (!afterSlow_ && height_ - end < tuning_.minRows) {
         end = height_; // no sliver at the bottom
     }
     return {next_, end};
@@ -164,13 +164,14 @@ void BandWalk::done(double ms) {
     const std::uint32_t rows = b.end - b.begin;
     next_ = b.end;
     // One small band past the limit is not believed: a shader still being compiled at its first draw, or another
-    // program on the GPU, takes that long once. Nothing is learnt from it; a second in a row is the pass.
+    // program on the GPU, takes that long once. Nothing is learnt from it; a second is the pass. No band is under
+    // `minRows`, so the one after it is that, without the rows a last band would take in.
     const bool slow = rows < 2 * tuning_.minRows && ms > tuning_.refuseAboveMs;
-    if (slow && !slowBefore_) {
-        slowBefore_ = true;
+    afterSlow_ = slow && !forgave_;
+    if (afterSlow_) {
+        forgave_ = true;
         return;
     }
-    slowBefore_ = false;
     ++bands_;
     totalMs_ += ms;
     longestMs_ = std::max(longestMs_, ms);
@@ -211,7 +212,7 @@ void BandWalk::done(double ms) {
 }
 
 bool BandWalk::restIsCheap() const {
-    if (bands_ == 0 || finished()) {
+    if (bands_ == 0 || finished() || forgave_) {
         return false;
     }
     const auto left = static_cast<double>(height_ - next_);

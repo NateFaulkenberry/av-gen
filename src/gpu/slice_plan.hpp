@@ -26,7 +26,7 @@ struct SliceTuning {
     // The evidence for both is in ADR-3274: buffers of 400 ms and more were stopped while something else used the GPU.
     double targetMs = 100.0;     // what a band aims for: few and large, as each costs 2 to 3 ms of GPU time
     double sliceAboveMs = 150.0; // a pass predicted under this is drawn whole
-    double refuseAboveMs = 1000.0; // two smallest bands in a row longer than this: the pass cannot be cut, the frame stops
+    double refuseAboveMs = 1000.0; // a second smallest band longer than this: the pass cannot be cut, the frame stops
     double fixedCapMs = 150.0;  // where bands are mostly a fixed cost (the vertex work, a wait), how far the target may rise
     std::uint32_t minRows = kBandRowStep; // a band's rows are a multiple of this
     double waitMs = 1.0;        // what waiting for a submission costs however little it holds
@@ -157,8 +157,11 @@ public:
     [[nodiscard]] bool finished() const { return next_ >= height_; }
     [[nodiscard]] Band next() const; // the band to draw now
     void done(double ms);            // it was drawn, in this long
-    // Two bands in a row, as small as a band gets, ran past `refuseAboveMs`: cutting cannot help.
+    // Two bands as small as a band gets ran past `refuseAboveMs`: cutting cannot help.
     [[nodiscard]] bool stuck() const { return stuck_; }
+    // One such band is not believed, once a walk: the band after it is `minRows`, and nothing goes out without a wait.
+    // What the walk measured is then missing that band, and is not to be learnt.
+    [[nodiscard]] bool forgave() const { return forgave_; }
     // The rows left would fit one piece even if they cost four times what the last ones did, and as much as the dearest row
     // known (ADR-3367): draw them without a wait. An unmeasured pass of uneven rows sends a sixteenth of itself at most.
     [[nodiscard]] bool restIsCheap() const;
@@ -190,7 +193,8 @@ private:
     double peakRowMs_ = 0.0;
     std::uint32_t bands_ = 0;
     bool stuck_ = false;
-    bool slowBefore_ = false; // the last band was past the limit, and was not believed
+    bool forgave_ = false;     // a band past the limit was not believed
+    bool afterSlow_ = false;   // ... and it was the last one drawn
     double knownRowMs_ = 0.0; // the constructor's `rowMs`
     bool unmeasured_ = false; // nothing was known when the walk began
     RowCost cost_ = RowCost::Uneven;
