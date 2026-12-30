@@ -19,6 +19,7 @@ OUT="${2:?usage: sign-pkg.sh <handoff-dir> <signed-dir>}"
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 NAME=AV-Gen-Installer.pkg
 die() { echo "sign-pkg: FAIL: $*" >&2; exit 1; }
+source "$HERE/signing-keychain.sh"
 [ -s "$HANDOFF/meta.json" ] && [ -s "$OUT/preview.json" ] || die "no meta.json in $HANDOFF or no preview.json in $OUT (sign-app.sh runs first)"
 field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$OUT/preview.json" "$1"; }
 
@@ -50,17 +51,7 @@ else
     xcrun stapler validate "$APP" || die "the app in the archive has no stapled ticket"
     "$HERE/build-pkg.sh" "$APP" "$HANDOFF/meta.json" "$WORK/unsigned.pkg"
 
-    PASSWORD="$(openssl rand -base64 24)"
-    security create-keychain -p "$PASSWORD" "$KEYCHAIN"
-    security set-keychain-settings -lut 3600 "$KEYCHAIN"
-    security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
-    printf '%s' "$MACOS_INSTALLER_P12" | base64 --decode > "$WORK/installer.p12"
-    security import "$WORK/installer.p12" -k "$KEYCHAIN" -P "$MACOS_INSTALLER_P12_PASSWORD" -T /usr/bin/productsign >/dev/null
-    rm -f "${WORK:?}/installer.p12"
-    security set-key-partition-list -S apple-tool:,apple: -s -k "$PASSWORD" "$KEYCHAIN" >/dev/null
-    security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-    security find-identity -v "$KEYCHAIN" | grep -F -- "$MACOS_INSTALLER_IDENTITY" | grep -F 'Developer ID Installer: ' >/dev/null \
-        || die "the certificate in MACOS_INSTALLER_P12 gives no valid Developer ID Installer identity named as MACOS_INSTALLER_IDENTITY says"
+    open_signing_keychain installer
     productsign --sign "$MACOS_INSTALLER_IDENTITY" --keychain "$KEYCHAIN" --timestamp "$WORK/unsigned.pkg" "$WORK/$NAME"
 
     NOTARY=(--apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID")
