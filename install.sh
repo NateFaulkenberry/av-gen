@@ -1,7 +1,8 @@
 #!/bin/bash
 # AV Gen pre-release installer for testers and developers (Apple silicon, macOS 26 or newer).
 #
-#   bash install.sh              the guided installation
+#   bash install.sh              the guided installation: AV Gen only, or AV Gen and everything that goes with it
+#   bash install.sh setup [only|everything]   the same, with that choice already made (also: avgen setup)
 #   bash install.sh --rehearse   walk through every screen as if nothing were installed; changes nothing
 #   bash install.sh check        check an installation
 #   bash install.sh update       fetch the newest version if there is one
@@ -17,6 +18,7 @@ export LC_CTYPE=en_US.UTF-8
 
 REPO_URL="https://github.com/NateFaulkenberry/av-gen.git"
 ISSUES_URL="https://github.com/NateFaulkenberry/av-gen/issues"
+RELEASES_PAGE="https://github.com/NateFaulkenberry/av-gen/releases/tag/preview"
 RELEASE_URL="${AVGEN_RELEASE_URL:-https://github.com/NateFaulkenberry/av-gen/releases/download/preview}" # ci.yml puts each passing build here
 BLENDER_MCP_REPO="https://projects.blender.org/lab/blender_mcp"
 BLENDER_MCP_COMMIT="ff54e4d8f6b09502f2f466189cca0e52b4a91643"
@@ -25,15 +27,19 @@ BLACKHOLE="/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver"
 MIN_MACOS=26
 MIN_CLT=26
 TEAM_ID="QS3SZF6HDB" # the Developer ID team that signs the ready-built app
+BLACKHOLE_TEAM_ID="Q5C99V536K" # Existential Audio Inc., who make and sign BlackHole
 MIN_CLAUDE="2.1.318" # src/app/claude_accounts.hpp, kMinimumVersion
 NEED_FREE_GB=25
+NEED_FREE_ONLY_GB=5
 ADOBE_PAGE=https://www.adobe.com/products/substance3d/free-trial-download.html
-STEPS=11 # 13 when AV Gen is built here
+STEPS=0 # counted once we know what is wanted (choice_step, way_step)
 
 ST="$HOME/.avgen-install"
 DIR="${AVGEN_DIR:-$HOME/Developer/av-gen}"
 APP="${AVGEN_APP:-/Applications/AV Gen.app}"
 if [ -z "${AVGEN_APP:-}" ] && [ ! -e "$APP" ] && { [ -d "$HOME/Applications/AV Gen.app" ] || [ ! -w /Applications ]; }; then APP="$HOME/Applications/AV Gen.app"; fi
+SETUP="" # only: AV Gen, with BlackHole if wanted | everything: Claude, Blender and the rest too
+AGREED=0 # 1: the person agreed to the pre-release terms in AV Gen Installer (the .pkg)
 WAY=app # app: the ready-built download | build: the code, built on this Mac
 PROJECTS="$HOME/Documents/AV Gen"
 LAUNCHER="$HOME/.local/bin/avgen"
@@ -67,9 +73,13 @@ bad() { out "  ${BAD}✗$R $1"; }
 gap() { [ "$MODE" = agent ] || printf '\n'; }
 
 step() {
+    if [ "$MODE" = agent ]; then BUF=""; fi
+    if [ $STEPS = 0 ]; then
+        if [ "$MODE" = agent ]; then printf '@@STEP %s\n' "$1"; else printf '\n%s%s%s\n\n' "$B" "$1" "$R"; fi
+        return
+    fi
     STEP=$((STEP + 1))
     if [ "$MODE" = agent ]; then
-        BUF=""
         printf '@@STEP %s/%s %s\n' "$STEP" "$STEPS" "$1"
         return
     fi
@@ -178,6 +188,30 @@ yes_no() {
             n | no) save "$key" no; return 1 ;;
             *) say "Please type yes or no." ;;
         esac
+    done
+}
+
+# choose KEY "Question" default first second -> REPLY, one of the two words. The text above it names them 1 and 2.
+choose() {
+    local n=1
+    if [ "$MODE" = agent ]; then
+        REPLY=$(saved "$1")
+        case "$REPLY" in "$4" | "$5") return 0 ;; esac
+        flush
+        printf '@@ASK %s (choice)\nquestion: %s\nanswers: %s | %s\nsuggested: %s\nthen run: %s --set %s=%s   (or =%s)\n' "$1" "$2" "$4" "$5" "$3" "$AGAIN" "$1" "$4" "$5"
+        exit 10
+    fi
+    [ "$3" = "$5" ] && n=2
+    while :; do
+        printf '  %s?%s %s 1 or 2 %s[%s]%s ' "$C1" "$R" "$2" "$D" $n "$R"
+        read_line
+        case "${REPLY:-$n}" in
+            1) REPLY=$4 ;;
+            2) REPLY=$5 ;;
+            *) say "Please type 1 or 2."; continue ;;
+        esac
+        save "$1" "$REPLY"
+        return 0
     done
 }
 
@@ -290,6 +324,19 @@ find_way() { # what is installed here
     paths
 }
 
+find_setup() { # what was chosen last time; an installation from before the choice had everything
+    [ $REHEARSE = 0 ] || return 0
+    SETUP=$(cat "$ST/setup" 2>/dev/null)
+    case "$SETUP" in only | everything) ;; *) SETUP=""; [ -f "$ST/way" ] && SETUP=everything ;; esac
+}
+keep_setup() { [ $REHEARSE = 1 ] || printf '%s\n' "$SETUP" > "$ST/setup"; }
+app_has() { # is the app in place made from this commit? It says so itself, however it got there.
+    local c
+    c=$(plutil -extract revision raw -o - "$APP/Contents/Resources/VERSION.json" 2>/dev/null)
+    if [ ${#c} -ge 9 ]; then case "$1" in "$c"*) return 0 ;; *) return 1 ;; esac; fi
+    [ "$(cat "$ST/commit" 2>/dev/null)" = "$1" ]
+}
+
 brew_env() { [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"; return 0; }
 brew_get() { # KIND(formula|cask) TOKEN "Label"
     local flag=""
@@ -332,7 +379,7 @@ at_least() { # version >= wanted, by numbers
     [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$2" ]
 }
 
-# ---- 1: what this is ------------------------------------------------------------------------------------------------
+# ---- what this is ------------------------------------------------------------------------------------------------
 
 terms() {
     step "Before we start"
@@ -350,10 +397,11 @@ terms() {
     say "Mac password; macOS asks for that, and nothing shows while you type. You can stop with"
     say "Control-C and run it again later: it carries on from what is already there."
     gap
+    if [ $AGREED = 1 ]; then good "You agreed to this in AV Gen Installer."; return 0; fi
     yes_no accept_prerelease "Do you understand this and want to continue?" no accept || { rm -f "$ST/answers/accept_prerelease"; stop "Nothing was installed."; }
 }
 
-# ---- 2: the Mac -----------------------------------------------------------------------------------------------------
+# ---- the Mac -----------------------------------------------------------------------------------------------------
 
 row() { # ok(0 good, 1 below minimum, 2 below recommended) "name" "value" "note"
     local pad
@@ -398,10 +446,12 @@ machine() {
     elif [ "$gpu" -lt 10 ]; then row 1 "GPU cores" "$gpu" "needs 10"; elif [ "$gpu" -lt 16 ]; then row 2 "GPU cores" "$gpu" "works; 16 or more recommended"; else row 0 "GPU cores" "$gpu"; fi
     if [ "$cpu" -lt 8 ]; then row 1 "CPU cores" "$cpu" "needs 8"; elif [ "$cpu" -lt 10 ]; then row 2 "CPU cores" "$cpu" "works; 10 or more recommended"; else row 0 "CPU cores" "$cpu"; fi
     if [ "$size" -lt 480 ]; then row 1 Disk "$size GB" "needs 512 GB"; elif [ "$size" -lt 950 ]; then row 2 Disk "$size GB" "works; 1 TB recommended"; else row 0 Disk "$size GB"; fi
-    if [ "$free" -lt $NEED_FREE_GB ]; then row 1 "Free space" "$free GB" "needs about $NEED_FREE_GB GB for AV Gen and the free 3D apps"; else row 0 "Free space" "$free GB"; fi
+    FREE=$free
+    if [ "$free" -lt $NEED_FREE_ONLY_GB ]; then row 1 "Free space" "$free GB" "needs about $NEED_FREE_ONLY_GB GB"
+    elif [ "$free" -lt $NEED_FREE_GB ]; then row 2 "Free space" "$free GB" "enough for AV Gen only; the free 3D apps need about $NEED_FREE_GB GB"
+    else row 0 "Free space" "$free GB"; fi
     if [ -z "$px" ]; then row 2 Display "unknown" "could not be read; 1080p or more needed"
     elif [ "$px" -lt 1080 ]; then row 1 Display "${px} lines" "needs 1080p"; elif [ "$px" -lt 1440 ]; then row 2 Display "${px} lines" "works; 1440p recommended"; else row 0 Display "${px} lines"; fi
-    if pmset -g batt 2>/dev/null | /usr/bin/grep -q "'Battery Power'"; then warn "You are on battery. Plug in before the build."; fi
     if ! id -Gn | tr ' ' '\n' | /usr/bin/grep -qx admin; then
         warn "This account is not an administrator. Some steps need one; ask whoever manages this Mac."
     fi
@@ -418,7 +468,38 @@ machine() {
     fi
 }
 
-# ---- 3: ready-built or from the code ------------------------------------------------------------------------------------
+# ---- AV Gen only, or everything ------------------------------------------------------------------------------------------
+
+choice_step() {
+    step "What to install"
+    say "${B}1  AV Gen only${R}"
+    say "   The app, and nothing else. BlackHole, which lets AV Gen hear other apps, is an optional extra."
+    say "   The assistant inside AV Gen needs Claude Code, which this choice does not set up."
+    gap
+    say "${B}2  AV Gen and everything else${R}"
+    say "   Also Claude Code for the assistant, and the free 3D apps it works with. Each one is"
+    say "   explained first, and you can say no to any of them."
+    gap
+    say "You can start with the first and add the rest later: run this installer again."
+    gap
+    if [ $CHOSEN = 0 ]; then choose setup "Which one?" "${SETUP:-only}" only everything; SETUP=$REPLY; fi
+    keep_setup
+    if [ $SETUP = only ]; then
+        good "AV Gen only"
+        STEPS=5 WAY=app
+        [ $REHEARSE = 1 ] || echo $WAY > "$ST/way"
+        paths
+        return 0
+    fi
+    good "AV Gen and everything else"
+    STEPS=10
+    if [ -z "$BELOW" ] && [ "$FREE" -lt $NEED_FREE_GB ]; then
+        say "This Mac has $FREE GB free, and everything together needs about $NEED_FREE_GB GB."
+        yes_no below_minimum "Go on anyway, at your own risk?" no accept || { rm -f "$ST/answers/below_minimum"; stop "Nothing was installed."; }
+    fi
+}
+
+# ---- ready-built or from the code ---------------------------------------------------------------------------------------
 
 way_step() {
     step "How to install AV Gen"
@@ -430,12 +511,13 @@ way_step() {
     local d=no
     find_way
     [ $WAY = build ] && [ $REHEARSE = 0 ] && d=yes
-    if yes_no build_self "Do you want to build AV Gen from its code?" $d; then WAY=build STEPS=13; else WAY=app; fi
+    if yes_no build_self "Do you want to build AV Gen from its code?" $d; then WAY=build STEPS=12; else WAY=app; fi
+    if [ $WAY = build ] && pmset -g batt 2>/dev/null | /usr/bin/grep -q "'Battery Power'"; then warn "You are on battery. Plug in before the build."; fi
     [ $REHEARSE = 1 ] || echo $WAY > "$ST/way"
     paths
 }
 
-# ---- 3: the tools a build needs ---------------------------------------------------------------------------------------
+# ---- the tools a build needs ---------------------------------------------------------------------------------------
 
 clt_version() { pkgutil --pkg-info=com.apple.pkg.CLTools_Executables 2>/dev/null | awk '/^version:/{print $2}'; }
 clt_ok() {
@@ -523,7 +605,7 @@ tools() {
     fi
 }
 
-# ---- 4: GitHub --------------------------------------------------------------------------------------------------------
+# ---- GitHub --------------------------------------------------------------------------------------------------------
 
 github() {
     step "GitHub"
@@ -554,7 +636,7 @@ github() {
     elif yes_no app_vscode "Install Visual Studio Code? Optional, for developers: a code editor." no; then brew_get cask visual-studio-code "Visual Studio Code"; fi
 }
 
-# ---- 5: Claude --------------------------------------------------------------------------------------------------------
+# ---- Claude --------------------------------------------------------------------------------------------------------
 
 claude_bin() {
     [ $REHEARSE = 1 ] && return 1
@@ -606,7 +688,7 @@ claude_step() {
     say "  the app: Settings > Claude > Accounts."
 }
 
-# ---- 6: Blender -------------------------------------------------------------------------------------------------------
+# ---- Blender -------------------------------------------------------------------------------------------------------
 
 blender_step() {
     step "Blender (optional, recommended, free)"
@@ -644,7 +726,7 @@ cd \"\$t/c\"; \"\$u\" \$g checkout $BLENDER_MCP_COMMIT
     dim "Blender > Settings > Get Extensions > Repositories, add https://lab.blender.org/, install MCP."
 }
 
-# ---- 7: Houdini -------------------------------------------------------------------------------------------------------
+# ---- Houdini -------------------------------------------------------------------------------------------------------
 
 houdini_step() {
     step "Houdini Apprentice (optional, free)"
@@ -670,30 +752,49 @@ houdini_step() {
     fi
 }
 
-# ---- 8: extras --------------------------------------------------------------------------------------------------------
+# ---- extras --------------------------------------------------------------------------------------------------------
 
 blackhole_waits() { # installed, but macOS has not loaded it yet
     [ $REHEARSE = 0 ] && [ -d "$BLACKHOLE" ] &&
         ! system_profiler SPAudioDataType 2>/dev/null | /usr/bin/grep -q BlackHole
 }
 
-extras() {
-    step "Optional extras"
+# Its maker's own package, on this Mac under a name only this person can write to. What is checked is the file that is opened.
+get_blackhole() {
+    local p="$ST/BlackHole2ch.pkg"
+    [ $REHEARSE = 1 ] || chmod 700 "$ST"
+    job get-blackhole "BlackHole's installer" "$(fetch_cask blackhole-2ch)
+rm -f \"$p\"; mv \"\$t/f\" \"$p\"
+no() { rm -f \"$p\"; echo \"\$1\"; exit 1; }
+[ \"\$(shasum -a 256 < \"$p\" | cut -d' ' -f1)\" = \"\$s\" ] || no 'The download is damaged: its checksum is wrong.'
+pkgutil --check-signature \"$p\" > \"\$t/sig\" || no 'BlackHole is not signed.'
+grep -q 'Status: signed by a developer certificate issued by Apple for distribution' \"\$t/sig\" && grep -q '1. Developer ID Installer: .*($BLACKHOLE_TEAM_ID)' \"\$t/sig\" || no 'BlackHole is not signed by its maker.'"
+}
+
+blackhole_ask() { # default(yes|no)
     say "${B}BlackHole${R} (free) lets AV Gen hear what other apps on this Mac play: Logic, Spotify, a browser."
     say "Without it AV Gen can use a microphone, an audio interface, or an audio file. It asks for your"
     say "Mac password and may need a restart."
     if [ $REHEARSE = 0 ] && [ -d "$BLACKHOLE" ]; then good "BlackHole 2ch"
-    elif yes_no blackhole "Install BlackHole 2ch?" yes; then
+    elif yes_no blackhole "Install BlackHole 2ch?" $1; then
         record blackhole
-        if has_brew; then by_hand blackhole "Install BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew install --cask blackhole-2ch"
-        elif job get-blackhole "BlackHole's installer" "$(fetch_cask blackhole-2ch)
-mv \"\$t/f\" \"$ST/BlackHole2ch.pkg\"
-pkgutil --check-signature \"$ST/BlackHole2ch.pkg\""; then
+        if [ $SETUP = everything ] && has_brew; then by_hand blackhole "Install BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew install --cask blackhole-2ch"
+        elif get_blackhole; then
             by_hand blackhole "Install BlackHole (it asks for the Mac password)." "sudo installer -pkg \"$ST/BlackHole2ch.pkg\" -target /"
         fi
-        [ $REHEARSE = 1 ] || [ -d "$BLACKHOLE" ] || warn "BlackHole is not there yet. Run this again to retry."
+        [ $REHEARSE = 1 ] || [ -d "$BLACKHOLE" ] || { warn "BlackHole is not there yet. Run this again to retry."; [ "$MODE" = agent ] && flush; }
     fi
     if blackhole_waits; then warn "BlackHole works after you restart your Mac. Finish the installer first."; fi
+}
+
+only_extras() {
+    step "Sound from other apps (optional)"
+    blackhole_ask no
+}
+
+extras() {
+    step "Optional extras"
+    blackhole_ask yes
     [ $WAY = build ] && build_extras
     gap
     say "${B}Movement from video${R} (NVIDIA's GEM-X, about 9 GB) turns a video of a person into movement for a"
@@ -719,7 +820,7 @@ build_extras() {
     else dim "Skipped: only Apple's Command Line Tools are here, and this needs Xcode."; fi
 }
 
-# ---- 10: the app ------------------------------------------------------------------------------------------------------
+# ---- the app ------------------------------------------------------------------------------------------------------
 
 jobs_wanted() { # about 2 GB of memory for each compiler
     local n m
@@ -768,7 +869,7 @@ build_step() {
     fi
 }
 
-# ---- 11: set up -------------------------------------------------------------------------------------------------------
+# ---- set up -------------------------------------------------------------------------------------------------------
 
 # The ready-built app. preview.json names the newest archive, its size and its checksum.
 newest() { # reads it into N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
@@ -782,6 +883,7 @@ newest() { # reads it into N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
     case "$N_FILE$N_SHA$N_COMMIT$N_SIZE" in *[!A-Za-z0-9._-]*) return 1 ;; esac
 }
 put_app() { # the new app takes the old one's place; the old one waits in $ST/previous
+    if [ -d "$APP" ] && [ ! -w "$APP" ]; then stop "This account may not replace $APP. Ask an administrator of this Mac to open the newest AV Gen Installer: $RELEASES_PAGE"; fi
     if pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run this again."; fi
     local notarized="spctl --assess --type execute \"\$n\"
 [ \"\$(codesign -dvv \"\$n\" 2>&1 | sed -n 's/^TeamIdentifier=//p')\" = $TEAM_ID ] || { echo 'This app was not signed by AV Gen.'; exit 1; }"
@@ -808,42 +910,48 @@ download_step() {
     if [ -e "$APP" ] && [ ! -x "$BIN" ]; then stop "$APP exists but is not AV Gen. Move it away and run this again."; fi
     if ! newest; then
         [ -x "$BIN" ] && { warn "The newest version could not be looked up. The one you have stays."; return; }
+        [ $SETUP = everything ] || stop "AV Gen cannot be downloaded right now. Check the internet connection and run this again. Still stuck: $ISSUES_URL"
         stop "The ready-built app cannot be downloaded right now. Check the internet connection and try again, or run this again and choose to build it. Still stuck: $ISSUES_URL"
     fi
-    if [ -x "$BIN" ] && [ "$(cat "$ST/commit" 2>/dev/null)" = "$N_COMMIT" ]; then good "AV Gen is here and up to date"; return; fi
+    if [ -x "$BIN" ] && app_has "$N_COMMIT"; then good "AV Gen is here and up to date"; return; fi
     at_least "$(sw_vers -productVersion)" "$N_OS" || stop "This version needs macOS $N_OS or newer."
     put_app || stop "The download did not finish. Run the installer again. If it keeps failing: $ISSUES_URL"
     good "In $APP"
 }
 
-setup_step() {
+make_command() { # the avgen command
     local start=""
+    mkdir -p "$(dirname "$LAUNCHER")"
+    if [ -e "$LAUNCHER" ] && ! /usr/bin/grep -qs 'AV Gen launcher' "$LAUNCHER"; then
+        warn "$LAUNCHER already exists and is not ours. It was left alone."
+    else
+        [ $WAY = app ] && start="[ \$# = 0 ] && exec open \"$APP\""
+        cat > "$LAUNCHER" <<EOF
+#!/bin/bash
+# AV Gen launcher, written by install.sh
+export PATH="\$HOME/.local/bin:/opt/homebrew/bin:\$PATH"
+case "\${1:-}" in setup | update | check | guide | uninstall) exec bash "$SELF" "\$@" ;; esac
+$start
+exec "$BIN" "\$@"
+EOF
+        chmod +x "$LAUNCHER"
+        good "The command: avgen"
+    fi
+    case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *)
+        /usr/bin/grep -qs '.local/bin' "$HOME/.zprofile" || printf '\nexport PATH="$HOME/.local/bin:$PATH" # AV Gen installer\n' >> "$HOME/.zprofile"
+        dim "New Terminal windows will know the command." ;;
+    esac
+}
+
+setup_step() {
     step "Setting things up"
     if [ $REHEARSE = 1 ]; then
         pretend "make $PROJECTS for your projects"
         pretend "write $LAUNCHER"
     else
-        mkdir -p "$PROJECTS" "$(dirname "$LAUNCHER")"
+        mkdir -p "$PROJECTS"
         good "Your projects go in Documents/AV Gen"
-        if [ -e "$LAUNCHER" ] && ! /usr/bin/grep -qs 'AV Gen launcher' "$LAUNCHER"; then
-            warn "$LAUNCHER already exists and is not ours. It was left alone."
-        else
-            [ $WAY = app ] && start="[ \$# = 0 ] && exec open \"$APP\""
-            cat > "$LAUNCHER" <<EOF
-#!/bin/bash
-# AV Gen launcher, written by install.sh
-export PATH="\$HOME/.local/bin:/opt/homebrew/bin:\$PATH"
-if [ "\${1:-}" = update ] || [ "\${1:-}" = check ] || [ "\${1:-}" = guide ] || [ "\${1:-}" = uninstall ]; then exec bash "$SELF" "\$@"; fi
-$start
-exec "$BIN" "\$@"
-EOF
-            chmod +x "$LAUNCHER"
-            good "The command: avgen"
-        fi
-        case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *)
-            /usr/bin/grep -qs '.local/bin' "$HOME/.zprofile" || printf '\nexport PATH="$HOME/.local/bin:$PATH" # AV Gen installer\n' >> "$HOME/.zprofile"
-            dim "New Terminal windows will know the command." ;;
-        esac
+        make_command
     fi
     [ $WAY = app ] && return 0 # it is in Applications like any other app
     [ $REHEARSE = 1 ] || { printf '#!/bin/bash\nexec "%s"\n' "$LAUNCHER" > "$ST/start.command"; chmod +x "$ST/start.command"; }
@@ -859,7 +967,7 @@ EOF
     fi
 }
 
-# ---- 12: check --------------------------------------------------------------------------------------------------------
+# ---- check --------------------------------------------------------------------------------------------------------
 
 PROBLEMS=0
 probe() { # required(1|0) "name" "fix" command...
@@ -888,6 +996,7 @@ check_all() {
     fi
     probe 1 "The avgen command" "run bash install.sh again" test -x "$LAUNCHER"
     [ $WAY = build ] || probe 1 "Everything the app needs is inside it" "run bash install.sh again" "$BIN" --check-install
+    [ "$SETUP" != only ] || return 0
     if [ "$(saved accept_claude)" = yes ] || [ $REHEARSE = 1 ]; then
         probe 0 "Claude Code is new enough" "run: claude update" claude_new_enough
     fi
@@ -928,7 +1037,38 @@ adobe_step() {
 # ---- after ------------------------------------------------------------------------------------------------------------
 
 where() { case "$APP" in /Applications/*) echo "your Applications folder" ;; *) echo "$(dirname "$APP")" ;; esac; }
+only_first_run() {
+    gap
+    say "${B}Start AV Gen${R}   open ${B}AV Gen${R} in $(where), or type ${B}avgen${R} in a new Terminal window."
+    say "${B}Update it${R}      avgen update        ${B}Check it${R}  avgen check        ${B}Help${R}  avgen guide"
+    dim "Remove it: avgen uninstall"
+    gap
+    say "${B}The first time you open it${R}"
+    say "1. ${B}Microphone:${R} macOS asks when AV Gen first listens. Choose Allow, even for BlackHole or an"
+    say "   interface. Missed it? System Settings > Privacy & Security > Microphone, turn AV Gen on, restart it."
+    say "2. ${B}The first minutes are slow.${R} Each new scene stutters while its graphics code is prepared."
+    if [ -d "$BLACKHOLE" ] || { [ $REHEARSE = 1 ] && [ "$(saved blackhole)" = yes ]; }; then
+        gap
+        say "${B}Hearing other apps through BlackHole${R}"
+        blackhole_routing
+    fi
+    gap
+    say "${B}Adding the rest later${R}"
+    say "The assistant in AV Gen needs Claude Code, which is not set up. To add it, and the free 3D apps it"
+    say "works with, type ${B}avgen setup${R} in a new Terminal window and choose 2. AV Gen itself stays as it is."
+}
+
+blackhole_routing() {
+    say "• ${B}Any app on this Mac:${R} open Audio MIDI Setup, press +, choose Create Multi-Output Device, and"
+    say "  tick your speakers first, then BlackHole 2ch. Turn on Drift Correction for BlackHole. Set the"
+    say "  Mac's sound output to the Multi-Output Device, and pick BlackHole 2ch in AV Gen."
+    say "  The volume keys do not work on a Multi-Output Device: use the app's volume or your speakers'."
+    say "• ${B}Logic Pro:${R} in Logic Pro > Settings > Audio > Devices, set Output Device to the Multi-Output"
+    say "  Device, and pick BlackHole 2ch in AV Gen."
+}
+
 first_run() {
+    if [ "$SETUP" = only ]; then only_first_run; return 0; fi
     gap
     if [ $WAY = app ]; then say "${B}Start AV Gen${R}   open ${B}AV Gen${R} in $(where), or type ${B}avgen${R} in a new Terminal window."
     else say "${B}Start AV Gen${R}   double-click ${B}AV Gen${R} on the Desktop, or type ${B}avgen${R} in a new Terminal window."; fi
@@ -953,11 +1093,16 @@ first_run() {
 guide() {
     out ""
     out "  ${B}${C1}Your first scene${R}"
+    if [ "$SETUP" = only ]; then
+        say "File > New Project > An empty world. Then open View > World Builder, choose a recipe and press"
+        say "${B}Generate World${R}. The Help menu explains how to connect parts of it to sound."
+    else
     say "File > New Project > An empty world, open ${B}Create${R} (Cmd+2) and paste this:"
     out ""
     cat_prompt
     if [ "$MODE" = person ] && [ $CMD = install ] && [ $REHEARSE = 0 ]; then
         prompt_text | pbcopy 2>/dev/null && { out ""; good "Copied, ready to paste. (avgen guide shows it again.)"; }
+    fi
     fi
     page
     out ""
@@ -965,12 +1110,8 @@ guide() {
     say "Press the arrow beside ${B}Perform${R} (top of the window) and choose ${B}Show setup${R}. Under Live Sonic"
     say "Input tick ${B}Enabled${R}, pick the Audio input, and watch its meter move."
     say "• ${B}Microphone or audio interface:${R} pick it by name. Any Core Audio input works."
-    say "• ${B}Any app on this Mac:${R} open Audio MIDI Setup, press +, choose Create Multi-Output Device, and"
-    say "  tick your speakers first, then BlackHole 2ch. Turn on Drift Correction for BlackHole. Set the"
-    say "  Mac's sound output to the Multi-Output Device, and pick BlackHole 2ch in AV Gen."
-    say "  The volume keys do not work on a Multi-Output Device: use the app's volume or your speakers'."
-    say "• ${B}Logic Pro:${R} in Logic Pro > Settings > Audio > Devices, set Output Device to the Multi-Output"
-    say "  Device, and pick BlackHole 2ch in AV Gen."
+    if [ "$SETUP" != only ] || [ -d "$BLACKHOLE" ]; then blackhole_routing
+    else say "• ${B}Sound from other apps${R} needs BlackHole (free): type ${B}avgen setup${R} and say yes to it."; fi
     page
     out ""
     out "  ${B}${C1}MIDI into AV Gen${R}"
@@ -984,7 +1125,7 @@ guide() {
     page
     out ""
     out "  ${B}${C1}Playing live${R}"
-    say "1. Save the project (Cmd+S). Let any Claude work finish first."
+    if [ "$SETUP" = only ]; then say "1. Save the project (Cmd+S)."; else say "1. Save the project (Cmd+S). Let any Claude work finish first."; fi
     say "2. In ${B}Show setup${R}: check that sound and MIDI arrive, and under Projection choose the Display your"
     say "   projector or second screen is on. Tick Fullscreen for the whole screen."
     say "3. Press ${B}Perform${R} (Cmd+Shift+L) and confirm ${B}Go live${R}. You get your set list, controls and levels."
@@ -996,13 +1137,16 @@ guide() {
     page
     out ""
     out "  ${B}${C1}Tips${R}"
-    say "• Say what you want to feel and see, then what each sound or key should move. Ask for one thing"
-    say "  at a time, look at the result, and mark on the picture what should change."
+    if [ "$SETUP" != only ]; then
+        say "• Say what you want to feel and see, then what each sound or key should move. Ask for one thing"
+        say "  at a time, look at the result, and mark on the picture what should change."
+    fi
     say "• Stuttering? Show setup > Live quality: Auto, or a lower one. Close other heavy apps."
     say "• Nothing moves? Check the meter in Show setup, then the microphone permission."
     say "• Before a show: plug in power, close other apps, and turn on a Focus so no notifications appear."
     say "• Found a problem? https://github.com/NateFaulkenberry/av-gen/issues. Say what you did, what"
     say "  happened, your Mac, and what \`avgen --version\` prints."
+    [ "$SETUP" != only ] || return 0
     out ""
     out "  ${B}${C1}Letting Claude keep AV Gen up to date${R}"
     say "In Terminal, type ${B}claude${R} and tell it what you want:"
@@ -1048,12 +1192,18 @@ EOF
 
 finish() {
     first_run
-    page
-    guide
+    if [ $SETUP = only ]; then
+        gap
+        say "MIDI, playing live and more tips: ${B}avgen guide${R}"
+    else
+        page
+        guide
+    fi
     gap
     if [ "$MODE" = agent ]; then
         flush
         echo "@@DONE Show the person the text above. Ask whether to start AV Gen; they start it themselves, the way the text says."
+        [ $SETUP = everything ] || echo "To add the rest later, when the person asks for it: $AGAIN --set setup=everything"
         return
     fi
     if yes_no run_now "Open AV Gen now?" yes; then
@@ -1079,8 +1229,8 @@ update_app() {
     [ -x "$BIN" ] || stop "AV Gen is not at $APP. Run the installer first."
     newest || stop "The update could not be looked up. Check the internet connection."
     local old
-    old=$(cat "$ST/commit" 2>/dev/null)
-    if [ "$old" = "$N_COMMIT" ]; then good "AV Gen is up to date."; flush; return; fi
+    old=$(plutil -extract revision raw -o - "$APP/Contents/Resources/VERSION.json" 2>/dev/null || cat "$ST/commit" 2>/dev/null)
+    if app_has "$N_COMMIT"; then good "AV Gen is up to date."; flush; return; fi
     say "There is a new version, from $N_DATE ($((N_SIZE / 1000000)) MB)."
     [ -z "$old" ] || say "What changed: https://github.com/NateFaulkenberry/av-gen/compare/${old:0:9}...${N_COMMIT:0:9}"
     at_least "$(sw_vers -productVersion)" "$N_OS" || stop "It needs macOS $N_OS or newer. The version you have stays."
@@ -1146,7 +1296,9 @@ IDS=() NAMES=() NOTES=() TICKS=()
 item() { # id ticked(1|0) "Name" "note"
     IDS+=("$1"); TICKS+=("$2"); NAMES+=("$3"); NOTES+=("$4")
 }
+not_ours() { [ "$SETUP" = only ] && ! ours "$1"; } # after "AV Gen only", tools we never added are not looked for
 tool_item() { # id "Name" kind token [path when it was installed without Homebrew]
+    not_ours "$1" && return 0
     brewed "--$3" "$4" || { [ -n "${5:-}" ] && [ -e "$5" ]; } || return 0
     if ours "$1"; then item "$1" 1 "$2" ""; else item "$1" 0 "$2" "was here before AV Gen"; fi
 }
@@ -1171,15 +1323,15 @@ find_items() {
     [ -d "$caches" ] || [ -d "$HOME/Library/Caches/avgen" ] || [ -d "$HOME/Library/Caches/avgen-models" ] && item caches 1 "AV Gen's caches" "made again when needed"
     f=$(take_reader)
     [ -n "$f" ] && [ -f "$f/INSTALLED" ] && item takes 1 "Movement from video (GEM-X)" "$(du -sh "$f" 2>/dev/null | cut -f1 | tr -d ' ')"
-    if [ -e "$HOME/.local/bin/blender-mcp" ]; then
+    if [ -e "$HOME/.local/bin/blender-mcp" ] && ! not_ours blender-mcp; then
         if ours blender-mcp; then item blender-mcp 1 "The Blender connector" ""; else item blender-mcp 0 "The Blender connector" "was here before AV Gen"; fi
     fi
     tool_item blackhole "BlackHole (asks for your password)" cask blackhole-2ch "$BLACKHOLE"
     tool_item blender "Blender" cask blender /Applications/Blender.app
-    [ -d /Applications/Houdini ] && item houdini 0 "Houdini" "its own Launcher removes it; I show you how"
+    [ "$SETUP" != only ] && [ -d /Applications/Houdini ] && item houdini 0 "Houdini" "its own Launcher removes it; I show you how"
     tool_item github "GitHub Desktop" cask github
     tool_item visual-studio-code "Visual Studio Code" cask visual-studio-code
-    if [ -L "$HOME/.local/bin/claude" ]; then
+    if [ -L "$HOME/.local/bin/claude" ] && ! not_ours claude; then
         if ours claude; then item claude 1 "Claude Code" "your chats in ~/.claude stay"; else item claude 0 "Claude Code" "was here before AV Gen"; fi
     fi
     tool_item ffmpeg "ffmpeg" formula ffmpeg
@@ -1187,11 +1339,11 @@ find_items() {
     tool_item cmake "CMake" formula cmake
     tool_item ninja "Ninja" formula ninja
     tool_item uv "uv" formula uv "$HOME/.local/bin/uv"
-    if [ -x /opt/homebrew/bin/brew ]; then
+    if [ -x /opt/homebrew/bin/brew ] && ! not_ours homebrew; then
         if ours homebrew; then note="removes EVERYTHING installed with it"; else note="was here before AV Gen"; fi
         item homebrew 0 "Homebrew" "$note"
     fi
-    [ -d /Library/Developer/CommandLineTools ] && item apple 0 "Apple's Command Line Tools" "other developer tools need them"
+    [ "$SETUP" != only ] && [ -d /Library/Developer/CommandLineTools ] && item apple 0 "Apple's Command Line Tools" "other developer tools need them"
     [ -d "$PROJECTS" ] && item projects 0 "YOUR PROJECTS in Documents/AV Gen" "your own work"
 }
 
@@ -1266,7 +1418,7 @@ uninstall() {
     say "Folders go to the Trash, so you can still put them back. Nothing happens before your final yes."
     gap
     if [ $REHEARSE = 0 ] && pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run this again."; fi
-    [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
+    [ "$SETUP" = only ] || brew_env
     find_items
     [ ${#IDS[@]} -gt 0 ] || { good "Nothing of AV Gen's was found."; flush; return 0; }
     choose_items
@@ -1328,7 +1480,7 @@ EOF
         [ $REHEARSE = 1 ] || brewed --formula uv || to_trash "$HOME/.local/bin/uvx"
         brew_remove uv uv formula uv "$HOME/.local/bin/uv"
     fi
-    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/commit"; }
+    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/commit" "$ST/setup" "$ST/answers/setup"; }
     chosen app && drop "AV Gen's code" "$DIR"
     chosen projects && drop "your projects" "$PROJECTS"
     if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && [ ! -e "$LAUNCHER" ]; then
@@ -1374,10 +1526,43 @@ find_left() { # when nothing we installed is left, our notes go too
     return 0
 }
 
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+# ---- from AV Gen Installer (the .pkg) ---------------------------------------------------------------------------------
+
+# Its scripts run this as the logged-in person, never as root, once the app is in Applications. Nobody sees what it prints.
+tell() { # a window with one button
+    osascript -e 'on run a' -e 'display dialog (item 1 of a) with title "AV Gen" buttons {"OK"} default button 1' -e 'end run' "$1" >/dev/null 2>&1
+}
+from_package() { # app | everything | blackhole
+    local f="$ST/AV Gen setup.command" said=""
+    [ "$(id -u)" != 0 ] || stop "Not as root."
+    APP="${AVGEN_APP:-/Applications/AV Gen.app}" WAY=app
+    paths
+    [ -x "$BIN" ] || stop "AV Gen is not at $APP."
+    case $1 in
+        app) # an earlier choice of everything stays
+            [ -n "$SETUP" ] || { SETUP=only; keep_setup; }
+            echo app > "$ST/way"
+            make_command ;;
+        everything)
+            SETUP=everything
+            keep_setup
+            save setup everything
+            [ $AGREED = 1 ] && said=" agreed"
+            printf '#!/bin/bash\nclear\nexec bash "%s" setup everything%s\n' "$SELF" "$said" > "$f"
+            chmod 700 "$f"
+            open -a Terminal "$f" || tell "AV Gen is installed. The rest could not be started by itself: open Terminal, type avgen setup and press Return." ;;
+        blackhole)
+            [ -d "$BLACKHOLE" ] && return 0
+            if get_blackhole && open "$ST/BlackHole2ch.pkg"; then record blackhole
+            else tell "AV Gen is installed. BlackHole could not be downloaded and checked. When you are online, open Terminal, type avgen setup, press Return and say yes to BlackHole. Or get it from existential.audio/blackhole."; fi ;;
+    esac
+}
+
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
 
 main() {
-    local a k
+    local a k part=""
+    CHOSEN=0
     AGAIN="bash \"$0\" --agent"
     for a in "$@"; do
         # A rehearsal keeps its answers apart from a real installation's.
@@ -1390,6 +1575,11 @@ main() {
         shift
         case "$a" in
             install | check | update | guide | uninstall) CMD=$a ;;
+            setup) case "${1:-}" in only | everything) CHOSEN=1 SETUP=$1; save setup "$1"; shift ;; esac ;;
+            agreed) AGREED=1 ;;
+            from-package)
+                CMD=$a part=${1:-}
+                case "$part" in app | everything | blackhole) shift ;; *) stop "from-package needs app, everything or blackhole" ;; esac ;;
             --agent) MODE=agent ;;
             --rehearse) REHEARSE=1 ;;
             --no-motion) MOTION=0 ;;
@@ -1412,15 +1602,26 @@ main() {
         trap 'printf "\033[?25h\033[0m\n"; exit 130' INT TERM
     fi
     mkdir -p "$ST/log"
+    [ $CHOSEN = 1 ] || find_setup
     case $CMD in
-        check) find_way; brew_env; check_all; flush; [ $PROBLEMS = 0 ]; exit $? ;;
+        from-package) from_package "$part"; exit 0 ;;
+        check) find_way; [ "$SETUP" = only ] || brew_env; check_all; flush; [ $PROBLEMS = 0 ]; exit $? ;;
         update) update; exit 0 ;;
         guide) find_way; first_run; guide; flush; exit 0 ;;
         uninstall) uninstall; exit 0 ;;
     esac
     logo
-    terms
     machine
+    choice_step
+    terms
+    if [ $SETUP = only ]; then
+        only_extras
+        download_step
+        setup_step
+        check_step
+        finish
+        exit 0
+    fi
     way_step
     [ $WAY = build ] && { tools; github; }
     brew_env
