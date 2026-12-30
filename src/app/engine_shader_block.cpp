@@ -90,6 +90,9 @@ json Engine::shadersBlockJson(const fs::path& dir) const {
         if (layer->opacityParam != nullptr && layer->opacityParam->baseComponent(0) != 1.0f) { // ADR-3390
             entry["opacity"] = layer->opacityParam->baseComponent(0);
         }
+        if (layer->stage == shaders::LayerStage::Over) { // ADR-3394
+            entry["source"] = layer->source;
+        }
         if (layer->stage == shaders::LayerStage::Surface) { // ADR-3345
             entry["node"] = layer->node;
             entry["material"] = layer->material;
@@ -116,6 +119,8 @@ Result<void> Engine::checkShadersBlock(const json& value, const fs::path& dir) c
             return fail("shaders[{}]: {}", i, stage.error().message);
         } else if (*stage == shaders::LayerStage::Surface && (!e.contains("node") || !e["node"].is_string())) {
             return fail("shaders[{}]: a surface shader names the node whose model it draws", i); // ADR-3345
+        } else if (*stage == shaders::LayerStage::Over && (!e.contains("source") || !e["source"].is_number_unsigned())) {
+            return fail("shaders[{}]: a layer of the stage over names the id of the composition layer it reads", i); // ADR-3394
         }
         const fs::path file = resolveIn(dir, e["path"].get<std::string>());
         const std::string name = e.contains("name") && e["name"].is_string() ? e["name"].get<std::string>()
@@ -153,6 +158,7 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
         bool enabled = true;
         std::string node; // ADR-3345
         std::string material;
+        std::uint32_t source = 0; // ADR-3394
         float opacity = 1.0f; // ADR-3390
         json values;
     };
@@ -173,6 +179,9 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
             if (e.contains("opacity") && e["opacity"].is_number()) {
                 w.opacity = e["opacity"].get<float>();
             }
+            if (w.stage == shaders::LayerStage::Over) {
+                w.source = e.value("source", 0u);
+            }
             if (w.stage == shaders::LayerStage::Surface) {
                 w.node = e.value("node", std::string{});
                 w.material = e.value("material", std::string{});
@@ -183,10 +192,13 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
     // Removed first, so a name that moves to a new file is free.
     std::vector<std::uint32_t> gone;
     for (const auto& layer : shaderLayers_.layers()) {
-        // ADR-3345: a surface shader and a picture layer are different things under one name; one gives way to the other.
-        const bool surface = layer->stage == shaders::LayerStage::Surface;
+        // ADR-3345, ADR-3394: a surface shader, an effect on a composition layer and a picture layer are different things
+        // under one name; one gives way to the other.
+        const auto thing = [](shaders::LayerStage s) {
+            return s == shaders::LayerStage::Surface ? 1 : s == shaders::LayerStage::Over ? 2 : 0;
+        };
         const bool kept = std::any_of(wanted.begin(), wanted.end(), [&](const Wanted& w) {
-            return w.name == layer->name && (w.stage == shaders::LayerStage::Surface) == surface;
+            return w.name == layer->name && thing(w.stage) == thing(layer->stage);
         });
         if (!kept) {
             gone.push_back(layer->id);
@@ -213,6 +225,7 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
         layer->enabled = w.enabled;
         layer->node = w.node;
         layer->material = w.material;
+        layer->source = w.source;
         if (layer->opacityParam != nullptr) {
             layer->opacityParam->setBaseComponent(0, w.opacity);
         }

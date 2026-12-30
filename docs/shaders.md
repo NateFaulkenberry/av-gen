@@ -109,6 +109,11 @@ particles, ribbons, clouds and fog write no depth. A background layer runs befor
 (the tools refuse one; opening a file warns). A layer without the key gets none of this and costs nothing more
 (ADR-3330).
 
+**A composition layer.** One input of TYPE `image` makes the layer an effect on one text or shape layer (stage `over`, project
+entry `"source": <layer id>`). `<NAME>` is a texture with that layer alone at the output's size, in display colours multiplied
+by their alpha; `mainImage` returns the same, drawn in the layer's place with its blend mode. `opacity` mixes from the plain
+layer (0) to the effect (1); several on one layer chain in list order (ADR-3394).
+
 **A model's surface.** A shader of the stage `surface` defines `fn surface(p: SurfacePoint, base: Surface) -> Surface`
 instead of `mainImage`, and its project entry names a `node` (a model file's) and, if it draws one of its materials only,
 a `material`. `base` is the model's material with its textures applied; the engine lights what the function returns.

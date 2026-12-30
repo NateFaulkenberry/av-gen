@@ -91,6 +91,7 @@ Frame drawOnce(gpu::Context& context, ShaderLayerGpu& gpuLayer, const shaders::S
     ctx.width = w;
     ctx.height = h;
     ctx.inputImage = layer.stage == shaders::LayerStage::Background ? wgpu::TextureView{} : input;
+    ctx.layerImage = input; // ADR-3394: read by a layer of the stage over only
     ctx.sceneDepth = sceneDepth;
     ctx.frameIndex = frameIndex;
 

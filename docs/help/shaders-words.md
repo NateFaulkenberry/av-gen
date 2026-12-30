@@ -24,6 +24,12 @@ times between which the words show. Rectangles, ellipses and lines make frames, 
 Every value is a parameter under `layers/` in the parameter list. Map one to a signal, a MIDI knob or
 a timeline key as you would any other, or let a look picker fade the words in and out.
 
+## Effects on the words
+
+The assistant can write an effect for one layer of words or shapes: slices that jump on the beat, a wave, an echo, a
+glow that breathes. It changes only that layer, and stays sharp at every size. Its opacity is how much of the effect
+shows: at 0 the words are plain. With several effects on the same words, a look picker can move from one to the next.
+
 ## Yours and the assistant's
 
 Layers you make yourself stay as they are unless you ask the assistant to change them. Words that

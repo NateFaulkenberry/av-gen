@@ -227,7 +227,7 @@ void LayerStack::rebuildGeometry() {
     ++vertexVersion_;
 }
 
-const CompositionFrame& LayerStack::build(const Frame& frame, double seconds) {
+const CompositionFrame& LayerStack::build(const Frame& frame, double seconds, const std::function<bool(std::uint32_t)>& apart) {
     if (geometryStale()) {
         rebuildGeometry();
     }
@@ -248,6 +248,7 @@ const CompositionFrame& LayerStack::build(const Frame& frame, double seconds) {
             continue;
         }
         bool drew = false;
+        const std::uint32_t own = apart && apart(layer.id) ? layer.id : 0;
         for (std::uint32_t r = 0; r < slot.runCount; ++r) {
             const LayerRun& run = runs_[slot.firstRun + r];
             const LayerItem& item = frame_.items[run.item];
@@ -259,13 +260,13 @@ const CompositionFrame& LayerStack::build(const Frame& frame, double seconds) {
             }
             if (!frame_.draws.empty()) {
                 CompositionDraw& last = frame_.draws.back();
-                if (last.blend == layer.blend && last.firstVertex + last.vertexCount == run.firstVertex) {
+                if (last.blend == layer.blend && last.apart == own && last.firstVertex + last.vertexCount == run.firstVertex) {
                     last.vertexCount += run.vertexCount;
                     drew = true;
                     continue;
                 }
             }
-            frame_.draws.push_back({run.firstVertex, run.vertexCount, layer.blend});
+            frame_.draws.push_back({run.firstVertex, run.vertexCount, layer.blend, own});
             drew = true;
         }
         if (drew) {

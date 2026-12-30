@@ -536,6 +536,17 @@ Result<ShaderDescription> parseHeader(const std::string& headerText, const std::
             return fail("shader '{}': INPUTS must be an array", name);
         }
         for (const json& entry : *it) {
+            if (entry.is_object() && entry.contains("TYPE") && entry["TYPE"] == "image") { // ADR-3394
+                const std::string image = entry.contains("NAME") && entry["NAME"].is_string() ? entry["NAME"].get<std::string>() : std::string{};
+                if (auto ok = validateIdentifier(image, "input", name); !ok) {
+                    return std::unexpected(ok.error());
+                }
+                if (!description.image.empty()) {
+                    return fail("shader '{}': a layer reads one image, and '{}' is already it", name, description.image);
+                }
+                description.image = image;
+                continue;
+            }
             auto input = parseInput(entry, name);
             if (!input) {
                 return std::unexpected(input.error());
@@ -547,6 +558,14 @@ Result<ShaderDescription> parseHeader(const std::string& headerText, const std::
             }
             description.inputs.push_back(std::move(*input));
         }
+    }
+
+    if (!description.image.empty() && std::any_of(description.inputs.begin(), description.inputs.end(),
+                                                  [&](const InputDesc& d) { return d.name == description.image; })) {
+        return fail("shader '{}': duplicate input name '{}'", name, description.image);
+    }
+    if (!description.image.empty() && description.depth) {
+        return fail("shader '{}': a layer that reads an image draws on it alone, and has no DEPTH", name);
     }
 
     if (const auto it = header.find("PASSES"); it != header.end() && !it->is_null()) {
@@ -561,6 +580,9 @@ Result<ShaderDescription> parseHeader(const std::string& headerText, const std::
             if (!pass->target.empty()) {
                 if (description.depth && isSceneDepthName(pass->target)) {
                     return fail("shader '{}': pass target name '{}' is one the DEPTH header declares", name, pass->target);
+                }
+                if (pass->target == description.image) {
+                    return fail("shader '{}': pass target '{}' has the name of its image", name, pass->target);
                 }
                 const bool duplicate =
                     std::any_of(description.passes.begin(), description.passes.end(),
@@ -759,9 +781,9 @@ Result<ParsedShader> parseShaderSource(const std::string& source, const std::str
     const bool image = bodyDefinesMainImage(parsed.body);
     parsed.description.surface = !image && bodyDefinesSurface(parsed.body);
     if (parsed.description.surface) { // ADR-3345
-        if (parsed.description.depth || parsed.description.passes.size() > 1) {
+        if (parsed.description.depth || parsed.description.passes.size() > 1 || !parsed.description.image.empty()) {
             return fail("shader '{}': a surface shader has no {}; it draws one point of a model at a time", name,
-                        parsed.description.depth ? "DEPTH" : "PASSES");
+                        parsed.description.depth ? "DEPTH" : parsed.description.image.empty() ? "PASSES" : "image");
         }
     } else if (!image) {
         return fail("shader '{}': body does not define 'fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) "
@@ -906,6 +928,9 @@ std::string generateModuleSource(const ShaderDescription& description, const std
         }
         line(fmt::format("@group(0) @binding({}) var {}: texture_2d<f32>;", binding, pass.target));
         ++binding;
+    }
+    if (!description.image.empty()) { // ADR-3394 (never with DEPTH)
+        line(fmt::format("@group(0) @binding({}) var {}: texture_2d<f32>;", binding, description.image));
     }
     if (description.depth) { // ADR-3330: after the pass targets, so nothing before it moves
         line("struct SceneCamera {");

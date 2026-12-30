@@ -6,6 +6,7 @@
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
 #include "gpu/shader_library.hpp"
+#include "gpu/transient_pool.hpp"
 
 #include <chrono>
 
@@ -51,6 +52,19 @@ wgpu::BlendState blendStateFor(comp::BlendMode mode) {
     }
     return state;
 }
+
+constexpr wgpu::TextureFormat kApartFormat = wgpu::TextureFormat::RGBA16Float;
+constexpr const char* kPictureModule = R"(
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);
+}
+@fragment fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = textureLoad(picture, vec2<i32>(at.xy), 0);
+    let a = clamp(c.a, 0.0, 1.0);
+    return vec4<f32>(clamp(c.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), a);
+}
+)";
 
 std::uint64_t pipelineKey(wgpu::TextureFormat format, comp::BlendMode blend) {
     return (static_cast<std::uint64_t>(format) << 8) | static_cast<std::uint64_t>(blend);
@@ -200,6 +214,40 @@ Result<wgpu::RenderPipeline> CompositionRenderer::pipelineFor(wgpu::TextureForma
     return pipeline;
 }
 
+Result<wgpu::RenderPipeline> CompositionRenderer::picturePipelineFor(wgpu::TextureFormat format, comp::BlendMode blend) {
+    const std::uint64_t key = pipelineKey(format, blend);
+    if (const auto it = picturePipelines_.find(key); it != picturePipelines_.end()) {
+        return it->second;
+    }
+    if (pictureModule_ == nullptr) {
+        auto module = shaders_.compile(kPictureModule, "composite-picture");
+        if (!module) {
+            return std::unexpected(module.error());
+        }
+        pictureModule_ = *module;
+    }
+    const wgpu::BlendState blendState = blendStateFor(blend);
+    wgpu::ColorTargetState target{};
+    target.format = format;
+    target.blend = &blendState;
+    wgpu::FragmentState fragment{};
+    fragment.module = pictureModule_;
+    fragment.entryPoint = "fs_main";
+    fragment.targetCount = 1;
+    fragment.targets = &target;
+    wgpu::RenderPipelineDescriptor desc{};
+    desc.label = "composite-picture-pipeline";
+    desc.vertex.module = pictureModule_;
+    desc.vertex.entryPoint = "vs_main";
+    desc.fragment = &fragment;
+    wgpu::RenderPipeline pipeline = gpu::createRenderPipeline(context_.device(), &desc);
+    if (pipeline == nullptr) {
+        return fail("cannot create the composition's picture pipeline");
+    }
+    picturePipelines_[key] = pipeline;
+    return pipeline;
+}
+
 void CompositionRenderer::ensureVertices() {
     const std::uint64_t needed =
         stack_ == nullptr ? kMinVertices : std::max<std::uint64_t>(kMinVertices, stack_->vertices().size());
@@ -284,7 +332,7 @@ void CompositionRenderer::ensureAtlas() {
     uploadedAtlasVersion_ = atlas.version();
 }
 
-void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu::TargetView& target) {
+void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu::TargetView& target, OverlayEffects* effects) {
     stats_.layers = 0;
     stats_.draws = 0;
     stats_.items = 0;
@@ -301,7 +349,8 @@ void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu
     const auto cpuStart = std::chrono::steady_clock::now();
     const comp::Frame frame{target.width, target.height};
     const std::uint64_t versionBefore = stack_->vertexVersion();
-    const comp::CompositionFrame& built = stack_->build(frame, seconds_);
+    const comp::CompositionFrame& built = stack_->build(
+        frame, seconds_, effects == nullptr ? std::function<bool(std::uint32_t)>{} : [effects](std::uint32_t id) { return effects->affects(id); });
     if (stack_->vertexVersion() != versionBefore) {
         ++stats_.geometryRebuilds;
     }
@@ -332,6 +381,43 @@ void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu
                             {static_cast<float>(comp::GlyphAtlas::kSize), static_cast<float>(comp::GlyphAtlas::kSize)}};
     gpu::writeBuffer(context_.queue(), uniforms_, 0, &uniforms, sizeof(uniforms));
 
+    // ADR-3394: the layers something redraws, each alone in a texture of the target's size, before the pass that uses them.
+    std::vector<std::pair<std::uint32_t, gpu::TransientTexture>> apart;
+    for (std::size_t i = 0; i < built.draws.size(); ++i) {
+        const std::uint32_t id = built.draws[i].apart;
+        if (id == 0 || (!apart.empty() && apart.back().first == id)) {
+            continue;
+        }
+        auto pipeline = pipelineFor(kApartFormat, comp::BlendMode::Normal);
+        if (!pipeline) {
+            log::error("composition: {}", pipeline.error().message);
+            break;
+        }
+        gpu::TransientTexture alone = effects->pool().acquire(target.width, target.height, kApartFormat);
+        wgpu::RenderPassColorAttachment empty{};
+        empty.view = alone.view;
+        empty.loadOp = wgpu::LoadOp::Clear;
+        empty.storeOp = wgpu::StoreOp::Store;
+        empty.clearValue = {0.0, 0.0, 0.0, 0.0};
+        wgpu::RenderPassDescriptor desc{};
+        desc.label = "composition-layer-pass";
+        desc.colorAttachmentCount = 1;
+        desc.colorAttachments = &empty;
+        if (timeline_ != nullptr) {
+            desc.timestampWrites = timeline_->mark("composition", gpu::FrameTimeline::PassKind::Render);
+        }
+        wgpu::RenderPassEncoder one = encoder.BeginRenderPass(&desc);
+        one.SetPipeline(*pipeline);
+        one.SetBindGroup(0, bindGroup_);
+        one.SetVertexBuffer(0, vertices_);
+        for (std::size_t d = i; d < built.draws.size() && built.draws[d].apart == id; ++d) {
+            one.Draw(built.draws[d].vertexCount, 1, built.draws[d].firstVertex, 0);
+            ++stats_.draws;
+        }
+        one.End();
+        apart.emplace_back(id, effects->run(encoder, id, alone));
+    }
+
     wgpu::RenderPassColorAttachment colour{};
     colour.view = target.view;
     // Load, never clear: the tone map has already written the picture this draws over.
@@ -349,7 +435,34 @@ void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu
     rp.SetVertexBuffer(0, vertices_);
     comp::BlendMode current = comp::BlendMode::Normal;
     bool havePipeline = false;
+    std::size_t nextApart = 0;
     for (const comp::CompositionDraw& draw : built.draws) {
+        if (draw.apart != 0) { // ADR-3394: all of the layer's draws are in its texture
+            if (nextApart >= apart.size() || apart[nextApart].first != draw.apart) {
+                continue;
+            }
+            const gpu::TransientTexture& picture = apart[nextApart++].second;
+            auto pipeline = picturePipelineFor(target.format, draw.blend);
+            if (!pipeline) {
+                log::error("composition: {}", pipeline.error().message);
+                break;
+            }
+            wgpu::BindGroupEntry entry{};
+            entry.binding = 0;
+            entry.textureView = picture.view;
+            wgpu::BindGroupDescriptor group{};
+            group.label = "composite-picture";
+            group.layout = pipeline->GetBindGroupLayout(0);
+            group.entryCount = 1;
+            group.entries = &entry;
+            rp.SetPipeline(*pipeline);
+            rp.SetBindGroup(0, context_.device().CreateBindGroup(&group));
+            rp.Draw(3);
+            rp.SetBindGroup(0, bindGroup_);
+            havePipeline = false;
+            ++stats_.draws;
+            continue;
+        }
         if (!havePipeline || draw.blend != current) {
             auto pipeline = pipelineFor(target.format, draw.blend);
             if (!pipeline) {
@@ -364,6 +477,9 @@ void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu
         ++stats_.draws;
     }
     rp.End();
+    for (const auto& [id, picture] : apart) {
+        effects->pool().release(picture);
+    }
 }
 
 void CompositionRenderer::collectTimings() {

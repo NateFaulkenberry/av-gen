@@ -240,3 +240,19 @@ TEST_CASE("the words survive a save and a reopen, and a picker fades them", "[te
     CHECK(again.projectBlock("composition") == rig.engine.projectBlock("composition"));
     CHECK(again.lookPickers().spec("main") != nullptr);
 }
+
+TEST_CASE("a layer asked for by itself is not joined with the ones beside it", "[composition][adr3394]") {
+    comp::LayerStack stack;
+    std::vector<std::uint32_t> ids;
+    for (int i = 0; i < 4; ++i) {
+        ids.push_back(stack.addShape(comp::ShapeKind::Rectangle).id);
+    }
+    CHECK(stack.build({1920, 1080}, 0.0).draws.size() == 1);
+    const auto& apart = stack.build({1920, 1080}, 0.0, [&](std::uint32_t id) { return id == ids[1] || id == ids[2]; });
+    REQUIRE(apart.draws.size() == 4);
+    CHECK(apart.draws[0].apart == 0);
+    CHECK(apart.draws[1].apart == ids[1]);
+    CHECK(apart.draws[2].apart == ids[2]);
+    CHECK(apart.draws[3].apart == 0);
+    CHECK(apart.drawnLayers == 4);
+}

@@ -173,6 +173,24 @@ TEST_CASE("parseShaderSource reads NAME, CREDIT and CATEGORIES", "[shaders]") {
     CHECK(parsed->description.passes[0].target.empty());
 }
 
+TEST_CASE("an image input is a texture of its own, and no value", "[shaders][adr3394]") {
+    const auto parse = [](const std::string& header) {
+        return parseShaderSource("/*{" + header + "}*/\nfn mainImage(uv: vec2<f32>, p: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }\n", "effect");
+    };
+    const auto parsed = parse(R"("INPUTS": [{"NAME": "words", "TYPE": "image"}, {"NAME": "amount", "TYPE": "float"}], "PASSES": [{"TARGET": "trail"}, {}])");
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->description.image == "words");
+    REQUIRE(parsed->description.inputs.size() == 1);
+    CHECK(parsed->description.inputs[0].name == "amount");
+    CHECK(generateModuleSource(parsed->description, parsed->body).find("@group(0) @binding(6) var words: texture_2d<f32>;") != std::string::npos);
+    for (const char* bad : {R"("INPUTS": [{"NAME": "a", "TYPE": "image"}, {"NAME": "b", "TYPE": "image"}])", R"("INPUTS": [{"NAME": "a", "TYPE": "image"}], "DEPTH": true)",
+                            R"("INPUTS": [{"NAME": "a", "TYPE": "image"}, {"NAME": "a", "TYPE": "float"}])", R"("INPUTS": [{"NAME": "a", "TYPE": "image"}], "PASSES": [{"TARGET": "a"}, {}])",
+                            R"("INPUTS": [{"TYPE": "image"}])", R"("INPUTS": [{"NAME": "inputImage", "TYPE": "image"}])"}) {
+        INFO(bad);
+        CHECK_FALSE(parse(bad).has_value());
+    }
+}
+
 TEST_CASE("a long names its values with VALUES and LABELS", "[shaders][choices]") {
     const auto parse = [](const std::string& extra) {
         return parseShaderSource("/*{\"INPUTS\": [{\"NAME\": \"shape\", \"TYPE\": \"long\"" + extra +
@@ -302,7 +320,7 @@ TEST_CASE("parseShaderSource validates input and target identifiers", "[shaders]
         CHECK_FALSE(parseShaderSource(headerWithInputs(R"({"TYPE": "float"})"), "x").has_value());
         CHECK_FALSE(parseShaderSource(headerWithInputs(R"({"NAME": "a"})"), "x").has_value());
         CHECK_FALSE(
-            parseShaderSource(headerWithInputs(R"({"NAME": "a", "TYPE": "image"})"), "x").has_value());
+            parseShaderSource(headerWithInputs(R"({"NAME": "a", "TYPE": "texture"})"), "x").has_value());
         CHECK_FALSE(
             parseShaderSource(headerWithInputs(R"({"NAME": "a", "TYPE": "Float"})"), "x").has_value());
     }

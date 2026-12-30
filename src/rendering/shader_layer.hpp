@@ -33,6 +33,7 @@ struct ShaderFrameContext {
     std::uint32_t width = 0;  // layer output size (the HDR target)
     std::uint32_t height = 0;
     wgpu::TextureView inputImage;    // post stage: the current HDR scene; else null (1x1 black used)
+    wgpu::TextureView layerImage;    // ADR-3394, stage over: the composition layer it reads; else null (1x1 black)
     wgpu::TextureView audioSpectrum; // binCount x 1 RGBA16F; null = 1x1 black
     wgpu::TextureView audioWaveform; // ADR-3395: 2048 x 1 RGBA16F; null = 1x1 black, which is silence
     // ADR-3330: what a layer with "DEPTH" reads: the scene's depth buffer (whole and no longer written: post and late
@@ -55,6 +56,8 @@ public:
     [[nodiscard]] std::uint64_t version() const { return version_; }
     [[nodiscard]] const std::string& error() const { return error_; }
     [[nodiscard]] bool usable() const { return module_ != nullptr; }
+    // It never compiled, and draws the error pattern.
+    [[nodiscard]] bool drawsError() const { return drawsError_; }
 
     // Runs every non-output pass into its target (own render passes on the encoder).
     void renderPasses(wgpu::CommandEncoder& encoder, const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx);
@@ -110,6 +113,7 @@ private:
     wgpu::PipelineLayout pipelineLayout_;
     std::map<std::uint32_t, wgpu::RenderPipeline> pipelines_; // key: format | PipelineFlags
     std::map<std::uint32_t, std::shared_ptr<gpu::BackgroundPipeline>> preparing_; // the same keys, on their way
+    bool drawsError_ = false;
     bool fadedOut_ = false;
     float firstFrame_ = 0.0f; // the sys.frameIndex it last started over at
     std::vector<wgpu::Buffer> stdBuffers_;                    // one per pass

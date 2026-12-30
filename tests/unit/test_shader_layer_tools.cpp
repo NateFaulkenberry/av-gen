@@ -759,3 +759,82 @@ TEST_CASE("an agent reads the names of a choice, and the value stays a number", 
     REQUIRE(rig.call("parameter.set", json{{"path", "shader/named/shape"}, {"value", 3}}).success);
     CHECK(rig.engine.params().find("shader/named/shape")->baseComponent(0) == 3.0f);
 }
+
+TEST_CASE("a layer that reads an image redraws one layer over the picture", "[shader-layer-tool][adr3394]") {
+    constexpr const char* kShift = R"(/*{ "INPUTS": [{"NAME": "words", "TYPE": "image"}, {"NAME": "by", "TYPE": "float", "DEFAULT": 0.1}] }*/
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(words, linearSampler, uv - vec2<f32>(inputs.by, 0.0), 0.0);
+}
+)";
+    Rig rig("over");
+    const auto title = rig.call("text.set", json{{"name", "title"}, {"text", "NIGHT"}});
+    REQUIRE(title.success);
+    const auto id = title.result.at("id").get<std::uint32_t>();
+    const std::string checked = rig.passedCheck("shift", kShift, "over");
+    rig.s->jobs().update(checked, [&](api::JobRecord& r) { r.request["shader"]["layer"] = id; });
+    REQUIRE(rig.call("shader.add", json{{"check", checked}}).success);
+    const auto listed = [&] { return rig.call("shader.list", json::object()).result.at("layers").at(0); };
+    CHECK(listed().at("stage") == "over");
+    CHECK(listed().at("images").at("words") == json{{"id", id}, {"name", "title"}});
+    CHECK(listed().at("inputs").size() == 1);
+
+    // Another name is the same layer; a layer that goes is missed, and undoing that is enough.
+    rig.engine.layers().find(id)->name = "artist";
+    CHECK(listed().at("images").at("words").at("name") == "artist");
+    REQUIRE(rig.engine.saveProject(rig.project).has_value());
+    app::Engine again(app::EngineMode::Offline);
+    REQUIRE(again.loadProject(rig.project).has_value());
+    REQUIRE(again.shaderLayers().findByName("shift") != nullptr);
+    CHECK(again.shaderLayers().findByName("shift")->source == id);
+    const json before = rig.engine.projectBlock("composition");
+    REQUIRE(rig.call("text.remove", json{{"id", id}}).success);
+    CHECK(listed().contains("error"));
+    REQUIRE(rig.engine.applyProjectBlocks({{"composition", before}}).has_value());
+    CHECK_FALSE(listed().contains("error"));
+
+    // Another layer; and it has no other stage.
+    const auto plate = rig.call("text.shape", json{{"name", "plate"}, {"shape", "rectangle"}});
+    REQUIRE(plate.success);
+    REQUIRE(rig.call("shader.set", json{{"name", "shift"}, {"images", {{"words", "plate"}}}}).success);
+    CHECK(listed().at("images").at("words").at("id") == plate.result.at("id"));
+    CHECK_FALSE(rig.call("shader.set", json{{"name", "shift"}, {"stage", "post"}}).success);
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("tint", kTint)}}).success);
+    CHECK_FALSE(rig.call("shader.set", json{{"name", "tint"}, {"stage", "over"}}).success);
+    CHECK_FALSE(rig.call("shader.set", json{{"name", "tint"}, {"images", {{"words", "plate"}}}}).success);
+}
+
+TEST_CASE("a look picker crosses between effects on the same words", "[looks][adr3394]") {
+    Rig rig("pickover");
+    const auto title = rig.call("text.set", json{{"name", "title"}, {"text", "NIGHT"}});
+    REQUIRE(title.success);
+    json layers = json::array();
+    for (const char* name : {"one", "two"}) {
+        const fs::path file = rig.folder / (std::string(name) + ".wgsl");
+        std::ofstream(file) << "/*{ \"INPUTS\": [{\"NAME\": \"words\", \"TYPE\": \"image\"}] }*/\n"
+                               "fn mainImage(uv: vec2<f32>, p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(words, linearSampler, uv, 0.0); }\n";
+        layers.push_back({{"name", name}, {"path", file.string()}, {"stage", "over"}, {"source", title.result.at("id")}});
+    }
+    REQUIRE(rig.engine.applyProjectBlocks({{"shaders", layers}}).has_value());
+    const auto made = rig.call("look_picker.set", json{{"name", "effect"}, {"transition", 1.0}, {"slots", {{{"name", "effect"}, {"kind", "layers"}, {"options", {{{"layer", "one"}}, {{"layer", "two"}}}}}}}});
+    INFO(made.toWire().dump());
+    REQUIRE(made.success);
+    double t = 0.0;
+    const auto run = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            t += 1.0 / 60.0;
+            rig.engine.update(FrameTime{t, 1.0 / 60.0, static_cast<std::uint64_t>(t * 60.0)});
+        }
+    };
+    const auto shares = [&] { return std::pair{rig.engine.shaderLayers().findByName("one")->opacity, rig.engine.shaderLayers().findByName("two")->opacity}; };
+    run(2);
+    const auto first = shares();
+    CHECK(first.first + first.second == 1.0f);
+    REQUIRE(rig.engine.lookPickers().next("effect"));
+    run(30);
+    const auto between = shares();
+    CHECK(between.first > 0.1f);
+    CHECK(between.second > 0.1f);
+    CHECK(std::abs(between.first + between.second - 1.0f) < 0.01f);
+    run(60);
+    CHECK(shares() == std::pair{first.second, first.first});
+}

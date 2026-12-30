@@ -21,6 +21,7 @@
 #include "comp/shape_layer.hpp"
 #include "comp/text_layer.hpp"
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -33,6 +34,7 @@ struct CompositionDraw {
     std::uint32_t firstVertex = 0;
     std::uint32_t vertexCount = 0;
     BlendMode blend = BlendMode::Normal;
+    std::uint32_t apart = 0; // ADR-3394: the id of the layer it is, when `build` was asked for that layer by itself
 };
 
 struct CompositionFrame {
@@ -94,7 +96,8 @@ public:
     // ---- per frame ----
     // Builds this frame's item buffer and draw list. Pure: the same stack, frame and time produce
     // the same bytes whether they were reached by playing forward or by seeking.
-    const CompositionFrame& build(const Frame& frame, double seconds);
+    // `apart` (ADR-3394) says of a layer's id that its draws are not to be joined with other layers'.
+    const CompositionFrame& build(const Frame& frame, double seconds, const std::function<bool(std::uint32_t)>& apart = {});
     [[nodiscard]] const CompositionFrame& lastFrame() const { return frame_; }
     [[nodiscard]] const std::vector<LayerVertex>& vertices() const { return vertices_; }
     // Bumped whenever `vertices()` changes, so the GPU side re-uploads only then.
