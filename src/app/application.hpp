@@ -898,6 +898,8 @@ private:
     double othersLookedAt_ = 0.0;
     bool othersOpen_ = false;
     bool updatesHeldForShow_ = false;
+    bool startCounts_ = false; // this start is still one that could turn out to have failed (going_back.hpp)
+    double startedAt_ = 0.0;   // seconds it has run
     void initUpdates();
     void serviceUpdates();
     void restartToUpdate();

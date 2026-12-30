@@ -1,11 +1,16 @@
 // ADR-3417: when an update may be prepared, and when a prepared one has to go. Nothing here asks a server or touches an app.
 
+#include "app/updates/going_back.hpp"
 #include "app/updates/updates.hpp"
 #include "ui/shell/command_table.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <nlohmann/json.hpp>
+
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -387,4 +392,116 @@ TEST_CASE("Where a copy runs decides whether it can update itself", "[updates]")
     CHECK(appFolderOf("/usr/bin/true").empty());
     CHECK_FALSE(otherCopiesRun(app.string())); // nothing runs from there
     fs::remove_all(dir);
+}
+
+// ---- going back (ADR-3418) ---------------------------------------------------------------------------------------------
+
+namespace {
+
+namespace fs = std::filesystem;
+
+struct Folder {
+    fs::path root = fs::canonical(fs::temp_directory_path()) / ("avgen-going-back-" + std::to_string(::getpid()));
+    Folder() { fs::remove_all(root); }
+    ~Folder() { fs::remove_all(root); }
+    [[nodiscard]] fs::path kept() const { return root / "home"; }
+    [[nodiscard]] fs::path app() const { return root / "Applications/AV Gen.app"; }
+    static void write(const fs::path& file, const std::string& text) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << text;
+    }
+    // An app with an ad-hoc signature, so that a change in it can be seen.
+    void makeApp(const std::string& version) const {
+        fs::remove_all(app());
+        write(app() / "Contents/Info.plist",
+              "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>test.avgen</string>"
+              "<key>CFBundleExecutable</key><string>avgen</string></dict></plist>");
+        fs::create_directories(app() / "Contents/MacOS");
+        fs::copy_file("/usr/bin/true", app() / "Contents/MacOS/avgen");
+        write(app() / "Contents/Resources/VERSION.json", "{\"engine\": \"" + version + "\"}");
+        const std::string sign = "/usr/bin/codesign --force --sign - '" + app().string() + "' 2>/dev/null";
+        REQUIRE(std::system(sign.c_str()) == 0); // NOLINT
+    }
+};
+
+} // namespace
+
+TEST_CASE("The version before is kept, and comes back whole", "[updates][going-back]") {
+    Folder f;
+    f.makeApp("0.3.9");
+    REQUIRE(keepApp(f.app().string(), f.kept()).has_value());
+    CHECK(versionOfApp(f.kept() / "previous/AV Gen.app") == "0.3.9");
+    f.makeApp("0.3.10");
+
+    SECTION("going back") {
+        REQUIRE(goBack(f.app().string(), f.kept(), "0.3.10").has_value());
+        CHECK(versionOfApp(f.app()) == "0.3.9");
+        CHECK(heldBack(f.kept()) == "0.3.10");
+    }
+    SECTION("a damaged one is refused, and nothing changes") {
+        Folder::write(f.kept() / "previous/AV Gen.app/Contents/Resources/VERSION.json", "{\"engine\": \"0.3.8\"}");
+        CHECK_FALSE(goBack(f.app().string(), f.kept(), "0.3.10").has_value());
+        CHECK(versionOfApp(f.app()) == "0.3.10");
+        CHECK(heldBack(f.kept()).empty());
+    }
+    SECTION("none is kept") {
+        fs::remove_all(f.kept());
+        CHECK_FALSE(goBack(f.app().string(), f.kept(), "0.3.10").has_value());
+        CHECK(versionOfApp(f.app()) == "0.3.10");
+    }
+    SECTION("the next one takes its place") {
+        REQUIRE(keepApp(f.app().string(), f.kept()).has_value());
+        CHECK(versionOfApp(f.kept() / "previous/AV Gen.app") == "0.3.10");
+    }
+}
+
+TEST_CASE("Starts that do not come through are counted for one version", "[updates][going-back]") {
+    Folder f;
+    CHECK(noteStart(f.kept(), "0.3.10") == 0);
+    CHECK(noteStart(f.kept(), "0.3.10") == 1);
+    CHECK(noteStart(f.kept(), "0.3.10") == kFailedStarts);
+    CHECK(noteStart(f.kept(), "0.3.1") == 0); // another version, although its number begins the same
+    CHECK(noteStart(f.kept(), "0.3.10") == 0);
+    startedWell(f.kept());
+    CHECK(noteStart(f.kept(), "0.3.10") == 0);
+}
+
+TEST_CASE("The version that was gone back from is not installed again; the next one is", "[updates][going-back]") {
+    Rig r;
+    r.world.heldBack = "0.3.10";
+    r.updates->tick();
+    r.pass(Updates::kFirstCheckAfter);
+    CHECK_FALSE(r.fake->events.found(Rig::next("0.3.10")));
+    CHECK(r.said.empty());
+    r.updates->checkNow();
+    CHECK_FALSE(r.fake->events.found(Rig::next("0.3.10")));
+    REQUIRE(r.said.size() == 1);
+    CHECK(r.said[0].title == "0.3.10 is the newest");
+    r.updates->checkNow();
+    CHECK(r.fake->events.found(Rig::next("0.3.11")));
+}
+
+TEST_CASE("The app that runs is kept once per prepared update, and the project to open is for that version only", "[updates][going-back]") {
+    Rig r;
+    int kept = 0;
+    r.updates->beforeReplacing = [&] { ++kept; };
+    r.prepare();
+    CHECK(kept == 1);
+    r.updates->checkNow(); // says it again
+    CHECK(kept == 1);
+    REQUIRE(r.updates->restart("/p/a.json"));
+    CHECK(r.memory.reopenFor == "0.3.10");
+}
+
+TEST_CASE("A project says when a newer version saved it", "[updates][going-back]") {
+    const auto by = [](const char* v) { return nlohmann::json{{"app", {{"name", "avgen"}, {"version", v}}}}; };
+    CHECK(savedByNewer(by("0.3.10"), "0.3.9") == "0.3.10");
+    CHECK(savedByNewer(by("0.3.10+local"), "0.3.9") == "0.3.10+local");
+    CHECK(savedByNewer(by("0.3.9"), "0.3.9").empty());
+    CHECK(savedByNewer(by("0.3.8"), "0.3.9").empty());
+    CHECK(savedByNewer(by("0.1.0-dev"), "0.3.9").empty());
+    CHECK(savedByNewer(by("0.3.10"), "0.3.0+nogit").empty()); // a build that cannot count its own number
+    CHECK(savedByNewer(nlohmann::json::object(), "0.3.9").empty());
+    CHECK(savedByNewer(nlohmann::json{{"app", "avgen"}}, "0.3.9").empty());
+    CHECK(savedByNewer(nlohmann::json::array(), "0.3.9").empty());
 }

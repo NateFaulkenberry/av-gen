@@ -85,6 +85,8 @@ struct ProjectHooks {
     // ADR-3351: the recovery copy to offer when `file` is opened ("" when there is none), making the opened copy the
     // session's project, and keeping a copy the person passed over. Optional.
     std::function<std::filesystem::path(const std::filesystem::path&)> recoveryFor;
+    // ADR-3418: the version that saved `file`, when it is newer than this one; else "". Optional.
+    std::function<std::string(const std::filesystem::path&)> newerVersionOf;
     std::function<void(const std::filesystem::path&)> adoptRecovered;
     std::function<void(const std::filesystem::path& project, const std::filesystem::path& copy)> setAside;
 };

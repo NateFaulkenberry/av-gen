@@ -12,6 +12,7 @@
 #include "api/version.hpp"
 #include "app/world_director.hpp"
 #include "app/application.hpp"
+#include "app/updates/going_back.hpp"
 #include "app/offline_render.hpp"
 #include "app/song_providers.hpp"
 #include "app/pathtrace_cli.hpp"
@@ -342,6 +343,12 @@ int main(int argc, char** argv) {
     // ADR-1803: an exported A/B arm changes the program; say so where every run's log starts.
     if (const std::string env = avgen::core::avgenEnvironmentLine(); !env.empty()) {
         avgen::log::warn("environment overrides: {}", env);
+    }
+
+    // ADR-3418: a version that failed to start twice offers the one before it, before anything of the person's is read.
+    if (!options->headless && options->frames < 0 && options->uiScript.empty() && !options->captureUi && options->uiAb.empty() &&
+        !options->liveProfile.enabled && avgen::app::updates::offerToGoBack(runningExecutable(argv[0]))) {
+        return 0;
     }
 
     // ADR-1392: the application is on the heap so the time its teardown takes can be measured and logged. "Quitting

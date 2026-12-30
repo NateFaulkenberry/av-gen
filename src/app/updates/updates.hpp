@@ -65,12 +65,14 @@ struct Memory {
     bool automatic = true;
     std::int64_t lastCheck = 0; // seconds since 1970; 0 = never
     std::string noticed;        // the version last announced
-    std::string reopen;         // the project to open after Restart now
+    std::string reopen;         // the project to open after Restart to Update
+    std::string reopenFor;      // ... by this version only: one that was gone back to opens nothing by itself
 };
 
 // The world, each time it is asked.
 struct World {
     double now = 0.0; // seconds since 1970
+    std::string heldBack;   // the version this person went back from (going_back.hpp), or empty
     bool live = false;      // a show
     bool rendering = false;
     bool othersOpen = false; // another program from this app's folder is running
@@ -87,6 +89,9 @@ public:
     static constexpr double kRestartPatience = 20.0;
     static constexpr double kDisarmAfter = 1.0;
     static constexpr std::uint64_t kRoom = 1'000'000'000;
+
+    // An update is ready: the app that runs now is about to be replaced (going_back.hpp keeps it).
+    std::function<void()> beforeReplacing;
 
     // `installer` may be null (then `place` is not Ready). `memory` outlives this; `remember` writes it.
     Updates(std::string version, Place place, std::unique_ptr<Installer> installer, Memory& memory, std::function<World()> world,

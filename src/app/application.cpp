@@ -86,6 +86,7 @@
 #include "rendering/debug_visualizer.hpp"
 #include "app/world_builder.hpp"
 #include "app/director_stills.hpp"
+#include "app/updates/going_back.hpp"
 #include "ui/control_panel.hpp"
 
 #include <imgui.h>
@@ -1578,6 +1579,9 @@ Application::~Application() {
         othersLookedAt_ = 0.0;
         (void)updates_->quitting();
         updates_.reset();
+        if (std::exchange(startCounts_, false)) {
+            updates::startedWell(updates::keptFolder()); // it came as far as an ordinary quit
+        }
     }
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     cleanup_.reset(); // ADR-3385: stops between two files
@@ -4063,6 +4067,10 @@ void Application::initProjectExperience() {
     };
     hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
     hooks.followProject = [this] { return followProject(); };
+    hooks.newerVersionOf = [](const std::filesystem::path& file) {
+        const auto doc = readJsonFile(file); // ADR-3068: kept for the open that follows
+        return doc != nullptr ? updates::savedByNewer(*doc, api::version().engine) : std::string();
+    };
     hooks.adoptRecovered = [this](const std::filesystem::path& project) { engine_->adoptRecovered(project); };
     hooks.setAside = [](const std::filesystem::path& project, const std::filesystem::path& copy) {
         // Kept with the earlier versions, so passing it over loses nothing.

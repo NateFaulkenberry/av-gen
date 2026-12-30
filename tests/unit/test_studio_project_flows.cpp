@@ -348,6 +348,30 @@ TEST_CASE("Open: the close gate, then project.open; warnings carried for the deg
     CHECK(s.done.unresolved.size() == 1);
 }
 
+TEST_CASE("Open: a project from a newer version warns before anything is opened", "[studio][flows][going-back]") {
+    OpenRequest request{"/p/tide/tide.json", false, {}, "0.3.150"};
+    auto flow = makeOpenFlow(request, openProject(false));
+    FlowStep s = flow->start();
+    REQUIRE(s.kind == StepKind::Ask);
+    CHECK(s.ask.kind == AskKind::NewerVersion);
+    CHECK(s.ask.choices.front() == Choice::Cancel); // Return changes nothing
+    CHECK_THAT(s.ask.body, ContainsSubstring("0.3.150"));
+    CHECK(flow->onAnswer(Answer{Choice::Cancel, {}}).kind == StepKind::Cancelled);
+
+    // After the question about unsaved work, and before the one about recovered work.
+    request.recovery = "/p/tide/recovery.json";
+    auto all = makeOpenFlow(request, openProject(true));
+    s = all->start();
+    CHECK(s.ask.kind == AskKind::UnsavedChanges);
+    s = all->onAnswer(Answer{Choice::DontSave, {}});
+    CHECK(s.ask.kind == AskKind::NewerVersion);
+    s = all->onAnswer(Answer{Choice::OpenAnyway, {}});
+    CHECK(s.ask.kind == AskKind::RecoveredCopy);
+    s = all->onAnswer(Answer{Choice::OpenSaved, {}});
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "project.open");
+}
+
 TEST_CASE("Open: a failure is the Open-failed sheet, with what to do", "[studio][flows]") {
     const fs::path file = "/p/broken/broken.json";
     auto flow = makeOpenFlow(OpenRequest{file, false}, openProject(false));

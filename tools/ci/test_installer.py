@@ -482,6 +482,37 @@ class Later(Bench):
         self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
         self.assert_no_other_tools()
 
+    def test_going_back_and_forward(self):
+        self.agent(self.ONLY)
+        _, rc, text = self.agent({}, "previous")
+        self.assertEqual(rc, 1)
+        self.assertIn("No version from before", text)
+        self.release = B
+        self.agent({"update_now": "yes"}, "update")
+        version = "Applications/AV Gen.app/Contents/Resources/VERSION.json"
+        asked, rc, text = self.agent({"go_back": "no"}, "previous")
+        self.assertEqual((asked, rc), (["go_back"], 0), text)
+        self.assertIn(B[:12], self.get(version))
+        asked, rc, text = self.agent({"go_back": "yes"}, "previous")
+        self.assertEqual((asked, rc), (["go_back"], 0), text)
+        self.assertIn(A[:12], self.get(version))
+        self.assertEqual(self.get("home/.avgen-install/held-back").strip(), "0.0.10")
+        # Asked for by hand, the update says which one it is, and still does it.
+        asked, rc, text = self.agent({"update_now": "yes"}, "update")
+        self.assertEqual((asked, rc), (["update_now"], 0), text)
+        self.assertIn("went back from", text)
+        self.assertIn(B[:12], self.get(version))
+
+    def test_a_damaged_kept_version_is_not_put_back(self):
+        self.agent(self.ONLY)
+        self.release = B
+        self.agent({"update_now": "yes"}, "update")
+        with open(self.p("home/.avgen-install/previous/AV Gen.app/Contents/MacOS/avgen"), "a") as f:
+            f.write("x")
+        _, rc, text = self.agent({"go_back": "yes"}, "previous")
+        self.assertEqual(rc, 1, text)
+        self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
+
     def test_a_lower_version_is_never_put_over_a_higher_one(self):
         self.release = B
         self.agent(self.ONLY)

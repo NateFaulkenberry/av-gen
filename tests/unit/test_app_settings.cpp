@@ -418,11 +418,12 @@ TEST_CASE("the version that last started is kept", "[app][settings][whats-new]")
 TEST_CASE("what updates remember is kept", "[app][settings][updates]") {
     app::AppSettings settings;
     CHECK(settings.studio.updates.automatic);
-    settings.studio.updates = {.automatic = false, .lastCheck = 1'800'000'000, .noticed = "0.3.10", .reopen = "/tmp/a.json"};
+    settings.studio.updates = {.automatic = false, .lastCheck = 1'800'000'000, .noticed = "0.3.10", .reopen = "/tmp/a.json", .reopenFor = "0.3.10"};
     const auto loaded = app::AppSettings::fromJson(settings.toJson());
     REQUIRE(loaded.has_value());
     CHECK_FALSE(loaded->studio.updates.automatic);
     CHECK(loaded->studio.updates.lastCheck == 1'800'000'000);
     CHECK(loaded->studio.updates.noticed == "0.3.10");
     CHECK(loaded->studio.updates.reopen == "/tmp/a.json");
+    CHECK(loaded->studio.updates.reopenFor == "0.3.10");
 }

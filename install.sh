@@ -8,6 +8,7 @@
 #   bash install.sh --rehearse   walk through every screen as if nothing were installed; changes nothing
 #   bash install.sh check        check an installation
 #   bash install.sh update       fetch the newest version if there is one
+#   bash install.sh previous     go back to the version before the last update
 #   bash install.sh guide        first scene, audio and MIDI, playing live, tips
 #   bash install.sh uninstall    choose what to remove; folders go to the Trash
 #   bash install.sh --agent      for Claude Code: asks one question at a time (docs/install.md)
@@ -1128,7 +1129,7 @@ make_command() { # the avgen command
 #!/bin/bash
 # AV Gen launcher, written by install.sh
 export PATH="\$HOME/.local/bin:/opt/homebrew/bin:\$PATH"
-case "\${1:-}" in setup | assistant | update | check | guide | uninstall) exec bash "$SELF" "\$@" ;; esac
+case "\${1:-}" in setup | assistant | update | previous | check | guide | uninstall) exec bash "$SELF" "\$@" ;; esac
 $start
 exec "$BIN" "\$@"
 EOF
@@ -1448,6 +1449,7 @@ update_app() {
     local old
     old=$(plutil -extract revision raw -o - "$APP/Contents/Resources/VERSION.json" 2>/dev/null || cat "$ST/commit" 2>/dev/null)
     if ! newer_out; then good "AV Gen is up to date."; flush; return; fi
+    [ "$(cat "$ST/held-back" 2>/dev/null)" != "$N_VERSION" ] || warn "$N_VERSION is the version you went back from."
     say "There is a new version, $N_VERSION, from $N_DATE ($((N_SIZE / 1000000)) MB)."
     say "What changed: https://github.com/NateFaulkenberry/av-gen/releases/tag/v$N_VERSION"
     at_least "$(sw_vers -productVersion)" "$N_OS" || stop "It needs macOS $N_OS or newer. The version you have stays."
@@ -1461,6 +1463,38 @@ update_app() {
         stop "The new version did not work on this Mac, so the one you had is back. Please tell us: $ISSUES_URL"
     fi
     good "AV Gen is updated."
+    flush
+}
+
+version_of() { plutil -extract engine raw -o - "$1/Contents/Resources/VERSION.json" 2>/dev/null; }
+
+go_back() { # the version before, for when the new one does not start. AV Gen offers the same by itself (src/app/updates/going_back.cpp)
+    find_way
+    [ $WAY = app ] || stop "You built this copy, so its versions are in $DIR: git log shows them."
+    local kept="$ST/previous/AV Gen.app" now before
+    before=$(version_of "$kept")
+    [ -n "$before" ] || stop "No version from before is kept on this Mac."
+    now=$(version_of "$APP")
+    say "You have AV Gen ${now:-(unknown)}. The version kept from before is $before."
+    dim "Your projects are not changed. One that you saved with the newer version may hold things the older one does not know: save it as a copy."
+    rm -f "$ST/answers/go_back"
+    [ -z "${SET_BACK:-}" ] || save go_back "$SET_BACK"
+    yes_no go_back "Go back to $before?" yes || return 0
+    if pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run this again."; fi
+    codesign --verify --deep --strict "$kept" 2>/dev/null || stop "The kept version is damaged. Download AV Gen again: $RELEASES_PAGE"
+    [ ! -e "$APP" ] || [ -w "$APP" ] || stop "This account may not replace $APP. Ask an administrator of this Mac."
+    rm -rf "$ST/newer"
+    [ ! -e "$APP" ] || mv "$APP" "$ST/newer" || stop "macOS did not let Terminal replace the app. System Settings > Privacy & Security > App Management: turn Terminal on, then try again."
+    if ! mv "$kept" "$APP"; then
+        [ ! -e "$ST/newer" ] || mv "$ST/newer" "$APP"
+        stop "The version before could not be put back. Nothing was changed."
+    fi
+    [ ! -e "$ST/newer" ] || mv "$ST/newer" "$kept"
+    # That version is not offered again; the next one is.
+    if [ -n "$now" ] && ! at_least "$before" "${now%%+*}"; then printf '%s\n' "$now" > "$ST/held-back"; else rm -f "$ST/held-back"; fi
+    rm -f "$ST/starting"
+    plutil -extract revision raw -o - "$APP/Contents/Resources/VERSION.json" > "$ST/commit" 2>/dev/null
+    good "AV Gen $before is back."
     flush
 }
 
@@ -1704,7 +1738,7 @@ EOF
         [ $REHEARSE = 1 ] || brewed --formula uv || to_trash "$HOME/.local/bin/uvx"
         brew_remove uv uv formula uv "$HOME/.local/bin/uv"
     fi
-    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/commit" "$ST/way" "$ST/setup" "$ST/going" "$ST/answers/setup" "$ST/assistant" "$ST/answers/assistant"; }
+    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/held-back" "$ST/starting" "$ST/commit" "$ST/way" "$ST/setup" "$ST/going" "$ST/answers/setup" "$ST/assistant" "$ST/answers/assistant"; }
     chosen app && drop "AV Gen's code" "$DIR"
     chosen projects && drop "your projects" "$PROJECTS"
     if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && [ ! -e "$LAUNCHER" ]; then
@@ -1905,7 +1939,7 @@ from_package() { # app | everything | add | claude | gemini | both | blackhole
     esac
 }
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 main() {
     local a k part=""
@@ -1921,7 +1955,7 @@ main() {
         a=$1
         shift
         case "$a" in
-            install | check | update | guide | uninstall) CMD=$a ;;
+            install | check | update | previous | guide | uninstall) CMD=$a ;;
             setup) case "${1:-}" in only | everything) CHOSEN=1 SETUP=$1; save setup "$1"; shift ;; add) ADD=1; shift ;; esac ;;
             agreed) AGREED=1 ;;
             from-package)
@@ -1939,6 +1973,7 @@ main() {
                 k=${1%%=*}
                 case "$k" in *[!a-z_]* | "") stop "--set needs name=value" ;; esac
                 [ "$k" = update_now ] && SET_UPDATE=${1#*=}
+                [ "$k" = go_back ] && SET_BACK=${1#*=}
                 save "$k" "${1#*=}"
                 # An assistant picked again after an earlier no: its risks are asked again.
                 case "$k" in assistant | add) for part in claude gemini; do [ "$(saved accept_$part)" != no ] || rm -f "$ST/answers/accept_$part"; done; part="" ;; esac
@@ -1963,6 +1998,7 @@ main() {
         from-package) from_package "$part"; exit 0 ;;
         check) find_way; [ "$SETUP" = only ] || brew_env; check_all; flush; [ $PROBLEMS = 0 ]; exit $? ;;
         update) update; exit 0 ;;
+        previous) go_back; exit 0 ;;
         guide) find_way; first_run; guide; flush; exit 0 ;;
         uninstall) uninstall; exit 0 ;;
         assistant) find_way; logo; change_assistant; exit 0 ;;

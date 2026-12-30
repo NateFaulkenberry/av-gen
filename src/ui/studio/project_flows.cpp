@@ -22,6 +22,7 @@ const char* askKindName(AskKind kind) {
     case AskKind::ReadOnlySave: return "readOnlySave";
     case AskKind::ReplaceMusic: return "replaceMusic";
     case AskKind::RecoveredCopy: return "recoveredCopy";
+    case AskKind::NewerVersion: return "newerVersion";
     }
     return "unsavedChanges";
 }
@@ -39,6 +40,7 @@ const char* choiceName(Choice choice) {
     case Choice::AsStem: return "asStem";
     case Choice::OpenRecovered: return "openRecovered";
     case Choice::OpenSaved: return "openSaved";
+    case Choice::OpenAnyway: return "openAnyway";
     }
     return "cancel";
 }
@@ -202,9 +204,13 @@ public:
         if (gate_.begin(session_, CloseIntent::OpenProject, step) == CloseGate::Result::Step) {
             return step;
         }
-        return offer();
+        return warn();
     }
     FlowStep onAnswer(const Answer& a) override {
+        if (warning_) {
+            warning_ = false;
+            return a.choice == Choice::OpenAnyway ? offer() : cancelledStep();
+        }
         if (offering_) {
             offering_ = false;
             if (a.choice == Choice::OpenRecovered) {
@@ -224,7 +230,7 @@ public:
         if (gate_.answer(a, step) == CloseGate::Result::Step) {
             return step;
         }
-        return offer();
+        return warn();
     }
     FlowStep onCall(const CallOutcome& o) override {
         if (gate_.saving()) {
@@ -232,7 +238,7 @@ public:
             if (gate_.saved(o, step) == CloseGate::Result::Step) {
                 return step;
             }
-            return open();
+            return warn();
         }
         if (!opening_) {
             return outOfTurn("a call result");
@@ -271,6 +277,22 @@ public:
 private:
     [[nodiscard]] bool neverSaved() const { return request_.recovery == request_.file; }
 
+    // ADR-3418: before anything is opened, since an older version drops what it does not know when it saves.
+    FlowStep warn() {
+        if (request_.savedBy.empty()) {
+            return offer();
+        }
+        warning_ = true;
+        Ask ask;
+        ask.kind = AskKind::NewerVersion;
+        ask.title = "Saved by a newer AV Gen";
+        ask.body = displayName(request_.file) + " was saved by AV Gen " + request_.savedBy +
+                   ", which is newer than this one. You can open it. Saving it here can lose what this version does not know, so save a copy.";
+        ask.choices = {Choice::Cancel, Choice::OpenAnyway};
+        ask.path = request_.file;
+        return askStep(std::move(ask));
+    }
+
     FlowStep offer() {
         if (request_.recovery.empty()) {
             return open();
@@ -301,6 +323,7 @@ private:
     SessionFacts session_;
     CloseGate gate_;
     bool opening_ = false;
+    bool warning_ = false;
     bool offering_ = false;
     bool recovered_ = false;
     bool passedOver_ = false;
@@ -592,7 +615,7 @@ public:
         switch (stage_) {
         case Stage::AskingExists:
             if (a.choice == Choice::OpenExisting) {
-                open_ = std::make_unique<OpenFlow>(OpenRequest{file_, false}, session_);
+                open_ = std::make_unique<OpenFlow>(OpenRequest{file_, false, {}, {}}, session_);
                 return open_->start();
             }
             return cancelledStep(a.choice == Choice::ChooseAnotherName ? "chooseAnotherName" : "");

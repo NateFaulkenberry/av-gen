@@ -69,7 +69,8 @@ for them. Do not get around a failed minimum requirement without their yes.
 | | |
 |---|---|
 | Start | open **AV Gen** in Applications, or `avgen` in Terminal (built it yourself: the icon on the Desktop) |
-| Update | `avgen update` |
+| Update | by itself (below), or `avgen update` |
+| Go back to the version before | `avgen previous` |
 | Add Blender, Houdini, BlackHole or an assistant | `avgen setup`, or run the installer again |
 | Change the assistant | `avgen assistant` |
 | Check | `avgen check` |
@@ -88,6 +89,14 @@ render, and a crash on stage brings back the same version.
 - **Switch it off:** Settings > General > Updates. Help > Check for Updates still works, and asks before it downloads.
 - **Where it works:** in Applications, for an account that may replace the app. It never asks for a password. If it can't update itself,
   Settings says why.
+
+### Going back
+
+The version you had is kept when a new one takes its place. If a new version stops twice while starting, AV Gen offers to go back. If it
+can't even do that, type `avgen previous` in Terminal. The version you went back from is not installed again by itself; the next one is.
+
+Going back changes no project. A project saved by a newer version says so before it opens: an older AV Gen can lose what it does
+not know when it saves, so save a copy.
 
 ### Adding something later
 

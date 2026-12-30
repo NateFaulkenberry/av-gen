@@ -91,7 +91,8 @@ json AppSettings::toJson() const {
     doc["updates"] = json{{"automatic", studio.updates.automatic},
                           {"lastCheck", studio.updates.lastCheck},
                           {"noticed", studio.updates.noticed},
-                          {"reopen", studio.updates.reopen}};
+                          {"reopen", studio.updates.reopen},
+                          {"reopenFor", studio.updates.reopenFor}};
     doc["live"] = json{{"audioInput", live.audioInput}, {"midiInput", live.midiInput}, {"smoothing", live.smoothing}};
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
@@ -266,6 +267,9 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         }
         if (const auto open = up->find("reopen"); open != up->end() && open->is_string()) {
             m.reopen = open->get<std::string>();
+        }
+        if (const auto by = up->find("reopenFor"); by != up->end() && by->is_string()) {
+            m.reopenFor = by->get<std::string>();
         }
     }
     if (const auto lv = doc.find("live"); lv != doc.end() && lv->is_object()) {

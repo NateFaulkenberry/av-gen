@@ -261,7 +261,8 @@ bool ProjectController::open(const fs::path& given, bool example) {
     if (!copy.empty() && !runner_.busy() && !allowOpen(copy)) {
         return false;
     }
-    return start(makeOpenFlow(OpenRequest{file, isEx, copy}, sessionFacts()), "open");
+    const std::string savedBy = !isEx && !runner_.busy() && hooks_.newerVersionOf ? hooks_.newerVersionOf(file) : std::string();
+    return start(makeOpenFlow(OpenRequest{file, isEx, copy, savedBy}, sessionFacts()), "open");
 }
 
 // The project file of what the person chose, a package or a folder. None: the Open-failed sheet says why.
@@ -285,7 +286,7 @@ bool ProjectController::offerNeverSaved(const fs::path& copy) {
     if (runner_.busy() || !allowOpen(copy)) {
         return false;
     }
-    return start(makeOpenFlow(OpenRequest{copy, false, copy}, sessionFacts()), "open");
+    return start(makeOpenFlow(OpenRequest{copy, false, copy, {}}, sessionFacts()), "open");
 }
 
 bool ProjectController::allowOpen(const fs::path& file) {

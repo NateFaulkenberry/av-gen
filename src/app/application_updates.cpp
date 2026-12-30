@@ -3,6 +3,7 @@
 #include "app/application.hpp"
 
 #include "api/version.hpp"
+#include "app/updates/going_back.hpp"
 #include "core/log.hpp"
 #include "ui/control_panel.hpp"
 #include "ui/shell/command_table.hpp"
@@ -38,15 +39,22 @@ void Application::initUpdates() {
     updates::Memory& memory = settings_.studio.updates;
     if (!scripted) {
         reopen_ = std::exchange(memory.reopen, {});
+        const bool ours = std::exchange(memory.reopenFor, {}) == api::version().engine;
+        if (!reopen_.empty()) {
+            saveSettings(); // before it is opened: a project that crashes AV Gen is not opened a second time
+        }
+        if (!ours) {
+            reopen_.clear();
+        }
+        startCounts_ = !appFolder_.empty();
     }
-    if (!reopen_.empty()) {
-        saveSettings(); // before it is opened: a project that crashes AV Gen is not opened a second time
-    }
+    const std::string heldBack = updates::heldBack(updates::keptFolder());
     updates_ = std::make_unique<updates::Updates>(
         api::version().engine, place, std::move(installer), memory,
-        [this] {
+        [this, heldBack] {
             updates::World w;
             w.now = secondsNow();
+            w.heldBack = heldBack;
             w.live = (host_ != nullptr ? host_->local().showState() : currentShowState()).active ||
                      (store_ != nullptr && store_->show.performanceMode);
             w.rendering = host_ != nullptr && host_->hasJobs();
@@ -65,6 +73,11 @@ void Application::initUpdates() {
                            std::chrono::steady_clock::now());
         },
         [this] { saveSettings(); }, [this] { quitting_ = true; });
+    updates_->beforeReplacing = [this] {
+        if (auto r = updates::keepApp(appFolder_, updates::keptFolder()); !r) {
+            log::warn("updates: this version could not be kept for going back: {}", r.error().message);
+        }
+    };
 
     const auto shownWhen = [](std::function<bool()> yes) {
         return [yes = std::move(yes)] {
@@ -108,6 +121,10 @@ void Application::serviceUpdates() {
     updatesHeldForShow_ = live;
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (now >= nextUpdateTick_) {
+        if (startCounts_ && nextUpdateTick_ > 0.0 && (startedAt_ += 1.0) >= updates::kStartedAfter) {
+            startCounts_ = false;
+            updates::startedWell(updates::keptFolder());
+        }
         nextUpdateTick_ = now + 1.0;
         updates_->tick();
     }

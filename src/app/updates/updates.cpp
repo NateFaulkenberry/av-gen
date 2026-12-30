@@ -186,6 +186,13 @@ bool Updates::found(const Found& f) {
         installer_->events.none(); // never backwards, whatever the feed says
         return false;
     }
+    if (!w.heldBack.empty() && ui::shell::compareVersions(w.heldBack, f.version) != -1) {
+        if (asked_) {
+            say({.title = f.version + " is the newest", .body = "You went back from it, so it is not installed. The next version will be.",
+                 .command = {}, .secondCommand = {}, .asked = true});
+        }
+        return leave();
+    }
     if (place_ == Place::NotAllowed) {
         if (asked_ || memory_.noticed != f.version) {
             memory_.noticed = f.version;
@@ -220,7 +227,8 @@ void Updates::prepared(const Found& f) {
         return;
     }
     const World w = world_();
-    if (state_ == State::Checking) {
+    const bool fresh = state_ == State::Checking;
+    if (fresh) {
         memory_.lastCheck = static_cast<std::int64_t>(w.now);
         log::info("updates: {} is ready", f.version);
     }
@@ -232,6 +240,9 @@ void Updates::prepared(const Found& f) {
     if (w.live || w.othersOpen) {
         drop();
         return;
+    }
+    if (fresh && beforeReplacing) {
+        beforeReplacing();
     }
     if (std::exchange(asked_, false) || memory_.noticed != ready_.version) {
         memory_.noticed = ready_.version;
@@ -283,6 +294,7 @@ bool Updates::restart(const std::string& project) {
         return false;
     }
     memory_.reopen = project;
+    memory_.reopenFor = ready_.version;
     remember_();
     state_ = State::Restarting;
     restartAt_ = w.now;
