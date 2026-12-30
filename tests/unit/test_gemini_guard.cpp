@@ -5,6 +5,8 @@
 #include "ai/gemini_guard.hpp"
 #include "ai/gemini_sandbox.hpp"
 
+#include <cstdlib>
+
 using namespace avgen;
 using gemini::json;
 using gemini::Rig;
@@ -110,4 +112,24 @@ TEST_CASE("Gemini's sandbox is not written for places that would open too much",
     CHECK(bad([&](auto& b) { b.closed = {"relative"}; }));
     CHECK(ai::systemTempFolder().is_absolute());
     CHECK(ai::systemCacheFolder().is_absolute());
+}
+
+// The whole profile as a file, for whoever changes a rule and whoever reviews it. AVGEN_UPDATE_GEMINI_SANDBOX=1 writes it.
+TEST_CASE("Gemini's sandbox profile is the reviewed one", "[ai][gemini][security][adr3400]") {
+#ifndef __APPLE__
+    SKIP("the profile is macOS's");
+#endif
+    const fs::path home = "/Users/a-person";
+    const fs::path temp = "/private/var/folders/aa/a-person/T";
+    const fs::path project = home / "Documents" / "AV Gen" / "My Song";
+    const ai::FileAccessEnv access{home, home, home / "Library" / "Application Support" / "avgen", temp};
+    const auto profile = ai::geminiSandboxProfile({home, temp / "avgen-gemini" / "p-1" / "avgen", home / ".local" / "bin" / "agy",
+                                                   "/Applications/AV Gen.app/Contents/MacOS/avgen", {project, home / "Documents" / "AV Gen"},
+                                                   ai::deniedReadPaths(access), temp, "/private/var/folders/aa/a-person/C", "a-mark"});
+    REQUIRE(profile.has_value());
+    const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "agy" / "sandbox.sb";
+    if (const char* update = std::getenv("AVGEN_UPDATE_GEMINI_SANDBOX"); update != nullptr && std::string(update) == "1") {
+        gemini::put(file, *profile);
+    }
+    CHECK(*profile == gemini::textOf(file));
 }

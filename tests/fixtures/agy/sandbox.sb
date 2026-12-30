@@ -1,0 +1,30 @@
+(version 1)
+;; AV Gen, for one run of agy (ADR-3400). Written by Studio; never edited by hand. The last rule that fits wins.
+(allow default)
+;; Reads.
+(deny file-read-data (subpath "/Users/a-person") (subpath "/private/var/folders/aa/a-person/T") (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp"))
+(allow file-read* file-read-data (literal "/Users/a-person") (subpath "/Users/a-person/.gemini") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen") (literal "/Users/a-person/.local/bin/agy") (subpath "/Applications/AV Gen.app/Contents") (subpath "/Users/a-person/Documents/AV Gen/My Song") (subpath "/Users/a-person/Documents/AV Gen"))
+;; Writes.
+(deny file-write*)
+(allow file-write* (subpath "/Users/a-person/.gemini") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/work") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/tmp") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/log") (subpath "/private/var/folders/aa/a-person/C") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/tty"))
+;; What Studio wrote for this run stays as it wrote it, and stays where it is.
+(deny file-write* (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/work") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/work/.agents") (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/tmp") (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/log"))
+;; The person's own agy customisations are not for this run, and it does not change them.
+(deny file-read-data file-write* (subpath "/Users/a-person/.gemini/config/rules") (subpath "/Users/a-person/.gemini/antigravity-cli/rules") (subpath "/Users/a-person/.gemini/config/plugins") (subpath "/Users/a-person/.gemini/antigravity-cli/plugins") (subpath "/Users/a-person/.gemini/config/skills") (subpath "/Users/a-person/.gemini/antigravity-cli/skills") (subpath "/Users/a-person/.gemini/config/agents") (subpath "/Users/a-person/.gemini/antigravity-cli/agents") (subpath "/Users/a-person/.gemini/config/workflows") (subpath "/Users/a-person/.gemini/antigravity-cli/workflows") (subpath "/Users/a-person/.agents") (regex #"^/Users/a-person/[.]gemini/(config/|antigravity-cli/)?(mcp_config|hooks|rules|plugins|skills|agents)[.]json$") (regex #"^/Users/a-person/[.]gemini/(config/|antigravity-cli/)?(GEMINI|AGENTS)[.]md$"))
+(deny file-write* (literal "/Users/a-person/.gemini") (literal "/Users/a-person/.gemini/antigravity-cli/settings.json") (literal "/Users/a-person/.gemini/settings.json"))
+;; Programs, and nothing that would run outside this sandbox.
+(deny process-exec*)
+(allow process-exec* (literal "/Users/a-person/.local/bin/agy") (literal "/Applications/AV Gen.app/Contents/MacOS/avgen") (literal "/bin/sh") (literal "/bin/bash") (literal "/usr/bin/security"))
+(deny lsopen)
+(deny job-creation)
+(deny appleevent-send)
+(deny signal)
+(allow signal (target self) (target same-sandbox))
+;; Closed places, whatever is allowed above.
+(deny file-read-data file-write* (subpath "/Library/Keychains") (subpath "/Users/a-person/Library/Keychains") (subpath "/Users/a-person/.claude") (subpath "/Users/a-person/Library/Keychains") (subpath "/Users/a-person/.ssh") (subpath "/Users/a-person/.aws") (subpath "/Users/a-person/.config/gh") (subpath "/Users/a-person/Library/Application Support/avgen") (subpath "/Library/Keychains") (prefix "/private/var/folders/aa/a-person/T/avgen-art-"))
+;; agy's Google sign-in is in the login keychain: this one file, for reading.
+(allow file-read* file-read-data (literal "/Users/a-person/Library/Keychains/login.keychain-db"))
+;; A recording's audio, wherever it is; nor another name for it, nor a copy of its folder.
+(deny file-read-data file-link file-write* (regex #"/[Tt][Aa][Kk][Ee][Ss]/[^/]+/[Aa][Uu][Dd][Ii][Oo][.][Ww][Aa][Vv]$"))
+(deny file-clone (regex #"/[Tt][Aa][Kk][Ee][Ss](/[^/]+)?$") (literal "/Users/a-person/Documents/AV Gen/My Song") (literal "/Users/a-person/Documents/AV Gen"))
+(deny mach-lookup (global-name "a-mark"))
