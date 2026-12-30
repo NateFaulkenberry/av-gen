@@ -118,10 +118,14 @@ set(_avgen_assets_sentence "No third-party assets (textures, audio, motion data)
 if(AVGEN_PACKAGE_APP)
     set(_avgen_assets_sentence "The only third-party assets are the meshes and textures under assets/: Kenney's Nature Kit (kenney.nl) and three models of Quaternius' Stylized Nature MegaKit (quaternius.com; assets/quaternius/License_Standard.txt), both CC0 1.0.")
 endif()
+set(_avgen_except "")
+if(AVGEN_PACKAGE_APP)
+    set(_avgen_except ", except Sparkle, which is a framework beside it")
+endif()
 string(CONCAT _avgen_tp "# Third-party notices for this AV Gen package\n\n"
     "This file has three parts: AV Gen's credits (CREDITS.md, verbatim), the licence of each library linked "
     "into `${_avgen_program}`, and the notices for the components whose fetched sources carry no licence file.\n\n"
-    "`${_avgen_program}` links every library below statically. It links no other third-party code: NDI and ffmpeg are "
+    "`${_avgen_program}` links every library below statically${_avgen_except}. It links no other third-party code: NDI and ffmpeg are "
     "loaded or started only if the user has installed them, and their licences stay the user's. "
     "${_avgen_oidn_sentence} ${_avgen_models_sentence}"
     "${_avgen_assets_sentence} The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `${_avgen_program}`; their "
@@ -174,6 +178,10 @@ endif()
 if(AVGEN_HAVE_BEAT_THIS)
     _avgen_licence("Beat This! (model weights and the code they were converted with)" "MIT" "1.1.0 (final0)"
                    "${AVGEN_BEAT_THIS_DIR}" LICENSE-beat_this.txt)
+endif()
+if(AVGEN_PACKAGE_APP)
+    # One file for Sparkle and what is inside it: bspatch, sais-lite, ed25519, SUSignatureVerifier.
+    _avgen_licence("Sparkle (Contents/Frameworks/Sparkle.framework, dynamically linked)" "MIT" "${AVGEN_SPARKLE_VERSION}" "${AVGEN_SPARKLE_DIR}" LICENSE)
 endif()
 if(APPLE)
     _avgen_licence("Syphon-Framework" "BSD-2-Clause" "71351d4" "${syphon_SOURCE_DIR}" License.txt)

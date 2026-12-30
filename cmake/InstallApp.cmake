@@ -4,6 +4,7 @@
 #
 #   AV Gen.app/Contents/Info.plist           cmake/avgen-Info.plist
 #   AV Gen.app/Contents/MacOS/               programs only (codesign refuses anything else there)
+#   AV Gen.app/Contents/Frameworks/          Sparkle, which installs updates (cmake/Sparkle.cmake)
 #   AV Gen.app/Contents/Resources/
 #       shaders/ schemas/ docs/api/          Install.cmake
 #       help/                                Help (<exe>/../Resources/help)
@@ -62,3 +63,7 @@ if(_instructions)
 endif()
 install(FILES "${AVGEN_BUILD_INFO_DIR_FOR_INSTALL}/avgen-Info.plist" DESTINATION "AV Gen.app/Contents"
         RENAME Info.plist)
+# Without what only a compiler or a sandboxed app needs. Its own seal is left out too: signing the app makes a new one.
+install(DIRECTORY "${AVGEN_SPARKLE_DIR}/Sparkle.framework" DESTINATION "AV Gen.app/Contents/Frameworks" USE_SOURCE_PERMISSIONS
+        PATTERN "Headers" EXCLUDE PATTERN "PrivateHeaders" EXCLUDE PATTERN "Modules" EXCLUDE PATTERN "XPCServices" EXCLUDE
+        REGEX "/Versions/B/_CodeSignature$" EXCLUDE)

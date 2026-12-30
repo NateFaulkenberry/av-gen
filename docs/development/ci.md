@@ -167,6 +167,10 @@ they are skipped, and the Jobs table says so.
   (`tools/ci/check-pkg.sh`). The app's `CFBundleVersion` is its version, which rises with every commit of main (ADR-3415), so
   a package never replaces a newer app with an older one; publishing refuses a build whose number does not rise.
   Gemini is offered by the script and the package when `OFFER_GEMINI=1` at the top of `install.sh`.
+- **Update feed** (a step of `sign`): `tools/ci/sign-feed.sh` writes `appcast.xml`, the file AV Gen reads to find a newer version, and
+  signs it and the app's archive with the update key (the secret `SPARKLE_ED_KEY` in the `release` environment). It then checks both with the public key
+  in `resources/update-public-key.txt`, which is also in the app. Without the key there is no feed, and nothing can be published.
+  [Making the update key](#making-the-update-key) is done once, by the owner.
 - **Is there a new app?** (`changed`): compares the commit with the highest version published. When only paths in
   `tools/ci/not-in-app.txt` differ (tests, CI, most documents), signing and publishing are skipped and the work goes out with the
   next version. Anything not on the list counts as the app.
@@ -185,6 +189,22 @@ they are skipped, and the Jobs table says so.
   the latest release", Update. From then on nobody is offered the bad one. Leave its release and tag where they are. 3. Repair or revert it on
   main and set the switch to `true`: the repaired build has a higher number, so it also reaches those who have the bad one.
 - **Report:** a Linux job that merges each job's `result.json` into the run summary.
+
+### Making the update key
+
+Once, on the owner's Mac, in Terminal, in a checkout of the repository. Nobody else runs these, and the private key is never
+pasted into a chat, an issue or a file in the repository.
+
+1. Make the key. The private half goes into a file only you can read, the public half into the repository:
+   `swift tools/ci/ed25519.swift new ~/avgen-update-key > resources/update-public-key.txt`
+2. Give the private half to GitHub, for the signing job only:
+   `gh secret set SPARKLE_ED_KEY --env release < ~/avgen-update-key`
+3. Keep a backup: `pbcopy < ~/avgen-update-key`, paste it into your password manager as "AV Gen update key", then copy something else.
+4. When the backup is saved, delete the file: `rm ~/avgen-update-key`
+5. Commit and push `resources/update-public-key.txt`. The public half is not secret.
+
+**If the key is lost,** installed copies can never update by themselves again: everyone downloads the installer once, made with a new key.
+**If it leaks,** do the same steps again and tell people to do that. The thief alone could not make an update: AV Gen also asks for Apple's signature by our team.
 
 A same-repository pull request doesn't run CI a second time: its branch push already did, and
 GitHub shows those checks on the PR. Only a PR from a fork gets its own `pull_request` run, with

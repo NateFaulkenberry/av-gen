@@ -16,7 +16,7 @@
 #      -DAVGEN_BUILD_TESTS=OFF -DAVGEN_BUNDLE_ID=com.avgen.avgen, without Open Image Denoise;
 #   2. `cmake --install` (cmake/Install.cmake and InstallApp.cmake are the layout);
 #   3. the allow-list: every file is one the build made, a byte-for-byte copy of a file git tracks, or the beat model
-#      with the weights the app accepts. A developer's
+#      with the weights the app accepts, or a file of the pinned Sparkle release. A developer's
 #      assets/ holds purchased packs, and this is the check that they cannot ride along;
 #   4. no source root, CPM cache or home directory in the programs, and only system libraries;
 #   5. macOS 26.0, and a copy in a folder of its own, with a scrubbed environment, finds all its files.
@@ -92,8 +92,15 @@ python3 "$ROOT/tools/ci/whats_new.py" > "$RES/whats-new.json" # Help > What's Ne
 step "3. allow-list"
 bad=0
 [ "$(ls -A "$STAGE")" = "AV Gen.app" ] || die "something was installed beside AV Gen.app: $(ls -A "$STAGE")"
-links="$(find "$APP" -type l)"
-[ -z "$links" ] || die "symlinks in the app: $links"
+SPARKLE="$(sed -n 's/^AVGEN_SPARKLE_DIR:INTERNAL=//p' "$BUILD/CMakeCache.txt")"
+[ -d "$SPARKLE/Sparkle.framework" ] || die "no Sparkle in $BUILD"
+links="$(cd "$APP/Contents" && find . -type l -exec sh -c 'echo "$1 -> $(readlink "$1")"' _ {} \; | LC_ALL=C sort)"
+F=./Frameworks/Sparkle.framework
+[ "$links" = "$F/Autoupdate -> Versions/Current/Autoupdate
+$F/Resources -> Versions/Current/Resources
+$F/Sparkle -> Versions/Current/Sparkle
+$F/Updater.app -> Versions/Current/Updater.app
+$F/Versions/Current -> B" ] || die "links in the app other than Sparkle's own: $links"
 while IFS= read -r -d '' f; do
     rel="${f#"$APP"/Contents/}"
     src=""
@@ -119,6 +126,9 @@ while IFS= read -r -d '' f; do
             cmp -s "$ROOT/${rel#Resources/}" "$f" || { echo "  differs from the fetched model: $rel"; bad=1; }
             continue ;;
         Resources/install.sh) src="install.sh" ;;
+        Frameworks/Sparkle.framework/Versions/B/*) # pinned by checksum (cmake/Sparkle.cmake), not tracked
+            cmp -s "$SPARKLE/${rel#Frameworks/}" "$f" || { echo "  differs from the pinned Sparkle: $rel"; bad=1; }
+            continue ;;
         Resources/whats-new.json)
             python3 "$ROOT/tools/ci/whats_new.py" | cmp -s - "$f" || { echo "  not the list of this commit: $rel"; bad=1; }
             continue ;;
@@ -129,6 +139,7 @@ while IFS= read -r -d '' f; do
 done < <(find "$APP" -type f -print0)
 [ "$bad" = 0 ] || die "the app has files outside the layout (cmake/InstallApp.cmake)"
 for need in Info.plist MacOS/avgen Resources/VERSION.json Resources/whats-new.json Resources/THIRD-PARTY.md Resources/LICENSE \
+            Frameworks/Sparkle.framework/Versions/B/{Sparkle,Autoupdate,Updater.app/Contents/MacOS/Updater,Resources/Info.plist} \
             Resources/Assets.car Resources/AVGen.icns \
             Resources/docs/api/README.md Resources/schemas/tool-catalogue.json \
             Resources/studio-plugin/.claude-plugin/plugin.json Resources/assets/manifest.json; do

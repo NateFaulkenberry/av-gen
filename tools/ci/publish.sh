@@ -2,7 +2,7 @@
 # Publishes a built app (tools/package_app.sh, tools/ci/sign-app.sh) as a GitHub release of its own, v0.3.142, and marks it Latest
 # (ADR-3416). Everything that installs or updates AV Gen asks releases/latest/download/latest.json.
 #
-#   tools/ci/publish.sh [--dry-run] <package-dir>      <package-dir> holds latest.json and the archive
+#   tools/ci/publish.sh [--dry-run] <package-dir>      <package-dir> holds latest.json, the archive and appcast.xml
 #
 # Needs GH_TOKEN and GITHUB_REPOSITORY. --dry-run does every check and reads the releases, and changes nothing.
 # Says published=true in GITHUB_OUTPUT when a release went out.
@@ -54,6 +54,13 @@ if [[ -n "$pkg" ]]; then
 else
     echo "::warning title=No double-click installer::this build has no $PKG (its certificate is not set up); the app is published without it"
 fi
+
+# The feed AV Gen itself reads (tools/ci/sign-feed.sh), signed with the key whose public half the repository, and so the app, has.
+here="$(cd "$(dirname "$0")" && pwd -P)"
+feed="$dir/appcast.xml"
+if [[ ! -s "$feed" ]]; then refuse "there is no signed update feed (appcast.xml)"
+else "$here/check-feed.sh" "$feed" "$manifest" "$dir/$file" "${AVGEN_UPDATE_PUBLIC_KEY:-$here/../../resources/update-public-key.txt}" \
+    || refuse "the update feed did not pass its check"; fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
@@ -142,7 +149,7 @@ refused_tag() {
 }
 
 drop_drafts
-files=("$dir/$file" "$manifest")
+files=("$dir/$file" "$manifest" "$feed")
 [[ -z "$pkg" ]] || files+=("$dir/$pkg")
 change gh release create "$TAG" --repo "$repo" --draft --target "$commit" --title "AV Gen ${TAG#v} (early version)" \
     --notes-file "$work/notes.md" "${files[@]}" || refused_tag

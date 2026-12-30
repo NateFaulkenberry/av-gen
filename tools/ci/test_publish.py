@@ -52,6 +52,12 @@ PKGUTIL = r'''#!/bin/bash
 [ -f "$FAKE/unsigned" ] && { echo '   Status: no signature'; exit 1; }
 printf 'Package "x":\n   Status: signed by a developer certificate issued by Apple for distribution\n   Certificate Chain:\n    1. Developer ID Installer: Somebody (TEAM123456)\n'
 '''
+# check-feed.sh has checks of its own (test_feed.py); here only whether publishing waits for them.
+SWIFT = '#!/bin/bash\n[ ! -f "$FAKE/bad-feed" ]\n'
+FEED = """<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><sparkle:bundleIdentifier>com.avgen.avgen</sparkle:bundleIdentifier>
+<item><sparkle:version>{build}</sparkle:version><sparkle:shortVersionString>{version}</sparkle:shortVersionString><sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements><description>{{"entries": []}}</description>
+<enclosure url="https://github.com/o/r/releases/download/v{version}/{file}" length="{size}" sparkle:edSignature="x"/></item></channel></rss>"""
 XCRUN = '#!/bin/bash\n[ ! -f "$FAKE/no-ticket" ]\n'
 SPCTL = '#!/bin/bash\necho "x: accepted\nsource=Notarized Developer ID" >&2\n'
 
@@ -63,11 +69,12 @@ class Publish(unittest.TestCase):
         self.dir, self.fake, tools = (os.path.join(self.tmp.name, n) for n in ("package", "fake", "bin"))
         for d in (self.dir, self.fake, tools):
             os.mkdir(d)
-        for name, body in (("gh", GH), ("pkgutil", PKGUTIL), ("xcrun", XCRUN), ("spctl", SPCTL)):
+        for name, body in (("gh", GH), ("pkgutil", PKGUTIL), ("xcrun", XCRUN), ("spctl", SPCTL), ("swift", SWIFT)):
             with open(os.path.join(tools, name), "w") as f:
                 f.write(body)
             os.chmod(os.path.join(tools, name), 0o755)
-        self.env = dict(os.environ, PATH=tools + ":" + os.environ["PATH"], FAKE=self.fake, GITHUB_REPOSITORY="o/r")
+        self.env = dict(os.environ, PATH=tools + ":" + os.environ["PATH"], FAKE=self.fake, GITHUB_REPOSITORY="o/r", AVGEN_UPDATE_PUBLIC_KEY=os.path.join(self.fake, "key"))
+        self.mark("key", "public")
 
     def package(self, pkg=True, **changes):
         name = "AV-Gen-20260101-bbbbbbbbb-arm64.zip"
@@ -86,6 +93,8 @@ class Publish(unittest.TestCase):
         self.manifest.update(changes)
         with open(os.path.join(self.dir, "latest.json"), "w") as f:
             json.dump(self.manifest, f)
+        with open(os.path.join(self.dir, "appcast.xml"), "w") as f:
+            f.write(FEED.format(**dict(self.manifest, version=self.manifest["version"].split("+")[0])))
 
     @staticmethod
     def sha(path):
@@ -139,7 +148,7 @@ class Publish(unittest.TestCase):
         self.assertIn("--draft=false --prerelease=false --latest", changes[1])
         old, new = self.now()
         self.assertEqual((new["tag"], new["draft"], new["latest"], old["latest"]), ("v0.3.142", False, True, False))
-        self.assertEqual(sorted(new["files"]), sorted([self.manifest["file"], "AV-Gen-Installer.pkg", "latest.json"]))
+        self.assertEqual(sorted(new["files"]), sorted([self.manifest["file"], "AV-Gen-Installer.pkg", "appcast.xml", "latest.json"]))
         self.assertTrue(new["notes"].startswith("- Grass bends.\n\n"), new["notes"])  # not what 0.3.130 had already
         self.assertIn("download AV-Gen-Installer.pkg, double-click it", new["notes"])
         self.assertIn(self.manifest["pkgSha256"], new["notes"])
@@ -161,7 +170,7 @@ class Publish(unittest.TestCase):
         rc, text, _ = self.run_it()
         self.assertEqual(rc, 0, text)
         self.assertIn("No double-click installer", text)
-        self.assertEqual(len(self.now()[0]["files"]), 2)
+        self.assertEqual(len(self.now()[0]["files"]), 3)
 
     def test_what_is_not_a_publishable_package(self):
         self.package(pkgTeamId="")
@@ -176,6 +185,17 @@ class Publish(unittest.TestCase):
         self.refused("does not match the manifest's sha256")
         self.package(build="0.3.141")
         self.refused("build number")
+
+    def test_no_feed_no_release(self):
+        self.package()
+        self.mark("bad-feed")
+        self.refused("the update feed did not pass its check")
+        os.remove(os.path.join(self.fake, "bad-feed"))
+        self.mark("key")
+        self.refused("no public key")
+        self.mark("key", "public")
+        os.remove(os.path.join(self.dir, "appcast.xml"))
+        self.refused("there is no signed update feed")
 
     def test_an_unsigned_package_whose_manifest_says_it_is_signed(self):
         self.package()

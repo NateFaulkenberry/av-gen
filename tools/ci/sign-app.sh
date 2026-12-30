@@ -53,13 +53,27 @@ ditto -x -k "$HANDOFF/unsigned.zip" "$WORK/app"
 APP="$WORK/app/AV Gen.app"
 [ -x "$APP/Contents/MacOS/avgen" ] || die "unsigned.zip holds no AV Gen.app"
 
-# Inside out, never --deep: the other programs first, then the bundle, which signs avgen and seals everything else.
+# An ad-hoc signature has no team, and a hardened app loads libraries of its own team only. So the rehearsal, and only it, may load
+# any. A real signing that carried this would let anyone's library into the app.
+LOOSE=com.apple.security.cs.disable-library-validation
+if [ "$ADHOC" = 1 ]; then
+    cp "$ENTITLEMENTS" "$WORK/adhoc.entitlements"
+    /usr/libexec/PlistBuddy -c "Add :$LOOSE bool true" "$WORK/adhoc.entitlements"
+    ENTITLEMENTS="$WORK/adhoc.entitlements"
+fi
+
+# Inside out, never --deep: Sparkle's two programs and the framework, the other programs, then the bundle, which signs avgen and seals everything else.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+for part in Versions/B/Autoupdate Versions/B/Updater.app ""; do
+    codesign "${SIGN_ARGS[@]}" "$SPARKLE${part:+/$part}"
+done
 for program in "$APP/Contents/MacOS/"*; do
     [ "$(basename "$program")" = avgen ] && continue
     codesign "${SIGN_ARGS[@]}" --identifier "$BUNDLE_ID.$(basename "$program")" "$program"
 done
 codesign "${SIGN_ARGS[@]}" --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
+if [ "$ADHOC" = 0 ] && codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -F "$LOOSE" >/dev/null; then die "the app would load anyone's library"; fi
 
 TEAM=""
 if [ "$ADHOC" = 0 ]; then
