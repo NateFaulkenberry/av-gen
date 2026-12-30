@@ -347,7 +347,9 @@ if(UNIX)
     # The relay's own file and nothing else: it needs no engine, and linking one would prove less.
     add_executable(avgen_attach_helper "${CMAKE_CURRENT_SOURCE_DIR}/tools/attach_helper.cpp"
                                        "${CMAKE_SOURCE_DIR}/src/api/attach_relay.cpp"
-                                       "${CMAKE_SOURCE_DIR}/src/ai/read_guard.cpp")
+                                       "${CMAKE_SOURCE_DIR}/src/ai/read_guard.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/ai/gemini_guard.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/ai/file_access.cpp")
     target_include_directories(avgen_attach_helper PRIVATE "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(avgen_attach_helper PRIVATE nlohmann_json::nlohmann_json fmt::fmt)
     avgen_test_helper(AVGEN_ATTACH_HELPER avgen_attach_helper)
@@ -360,6 +362,10 @@ if(UNIX)
     add_executable(avgen_claude_recorder "${CMAKE_CURRENT_SOURCE_DIR}/tools/claude_recorder.cpp")
     target_link_libraries(avgen_claude_recorder PRIVATE nlohmann_json::nlohmann_json)
     avgen_test_helper(AVGEN_CLAUDE_RECORDER avgen_claude_recorder)
+    # ADR-3400: the stand-in for Antigravity CLI. It links nothing of AV Gen's.
+    add_executable(avgen_fake_agy "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_agy.cpp")
+    target_link_libraries(avgen_fake_agy PRIVATE nlohmann_json::nlohmann_json)
+    avgen_test_helper(AVGEN_FAKE_AGY avgen_fake_agy)
     # ADR-2419: the stand-in for `blender-mcp` (and for Blender's one-off empty file), run under the art lane's real
     # sandbox profile. It links nothing of AV Gen's.
     add_executable(avgen_fake_blender_mcp "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_blender_mcp.cpp")

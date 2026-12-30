@@ -1,3 +1,4 @@
+#include "ai/gemini_guard.hpp"
 #include "ai/read_guard.hpp"
 #include "app/e2e/studio_e2e.hpp"
 #include "api/attach_endpoint.hpp"
@@ -169,6 +170,10 @@ int main(int argc, char** argv) {
     // engine, no settings, no files written.
     if (argc > 1 && std::string(argv[1]) == avgen::ai::kReadGuardCommand) {
         return avgen::ai::runAgentReadGuard(argc, argv);
+    }
+    // ADR-3400: Gemini's hook. The same: one JSON object on stdin, one on stdout.
+    if (argc > 1 && std::string(argv[1]) == avgen::ai::kGeminiGuardCommand) {
+        return avgen::ai::runGeminiGuard(argc, argv);
     }
     if (argc > 1 && (std::string(argv[1]) == "serve" || std::string(argv[1]) == "call" || std::string(argv[1]) == "mcp")) {
         avgen::log::init(avgen::log::Level::Info); // stderr; stdout is the protocol

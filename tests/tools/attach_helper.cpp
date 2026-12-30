@@ -5,8 +5,10 @@
 //   attach_helper parent <exe> [args...]        starts <exe args...> with this process's stdio, waits, exits with
 //                                               its status: a registered "claude" whose child is the relay
 //   attach_helper agent-read-guard <root>       the art agent's read guard (ai/read_guard.hpp)
+//   attach_helper agent-gemini-guard <policy>   Gemini's hook (ai/gemini_guard.hpp)
 //   attach_helper sleep                         waits for end of stdin, then exits 0: a child that is not a relay
 
+#include "ai/gemini_guard.hpp"
 #include "ai/read_guard.hpp"
 #include "api/attach_endpoint.hpp"
 
@@ -28,6 +30,9 @@ int main(int argc, char** argv) {
     }
     if (mode == avgen::ai::kReadGuardCommand) { // ADR-3087: the art agent's read guard, as `avgen agent-read-guard`
         return avgen::ai::runAgentReadGuard(argc, argv);
+    }
+    if (mode == avgen::ai::kGeminiGuardCommand) { // ADR-3400
+        return avgen::ai::runGeminiGuard(argc, argv);
     }
     if (mode == "parent" && argc >= 3) {
         pid_t pid = 0;
