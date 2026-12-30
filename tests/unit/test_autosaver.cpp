@@ -4,7 +4,9 @@
 #include "api/session.hpp"
 #include "app/autosaver.hpp"
 #include "app/engine.hpp"
+#include "assets/image.hpp"
 #include "audio/audio_file.hpp"
+#include "comp/picture_layer.hpp"
 #include "scene/composition.hpp"
 #include "support/log_capture.hpp"
 
@@ -777,4 +779,22 @@ TEST_CASE("what a followed project names outside itself is still found", "[autos
     REQUIRE(reopened.loadProject(now / "show.json").has_value());
     CHECK(reopened.hasAudio());
     CHECK(fs::equivalent(reopened.audioPath(), clip));
+}
+
+TEST_CASE("the picture of a layer goes with a followed project", "[autosave][engine][moved][follow][picture]") {
+    Rig rig("picture", "show.avgen");
+    const fs::path logo = rig.project().parent_path() / "assets" / "textures" / "logo.png";
+    fs::create_directories(logo.parent_path());
+    REQUIRE(assets::writePng(logo, 4, 4, std::vector<std::uint8_t>(64, 200)).has_value());
+    const auto layer = rig.engine.addPictureLayer(logo);
+    REQUIRE(layer.has_value());
+    const fs::path now = rig.root / "renamed.avgen";
+    fs::rename(rig.project().parent_path(), now);
+    REQUIRE(rig.engine.followRename().has_value());
+    CHECK((*layer)->file() == now / "assets" / "textures" / "logo.png");
+    rig.ok("project.save", json::object());
+    app::Engine reopened(app::EngineMode::Offline);
+    REQUIRE(reopened.loadProject(now / "show.json").has_value());
+    CHECK(reopened.unresolvedReferences().empty());
+    CHECK(read(now / "show.json").find("..") == std::string::npos);
 }

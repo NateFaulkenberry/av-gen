@@ -19,6 +19,7 @@
 #include "api/open_for_write.hpp"
 #include "assets/asset_notes.hpp"
 #include "assets/asset_probe.hpp"
+#include "comp/picture_layer.hpp"
 #include "core/log.hpp"
 #include "graph/graph.hpp"
 #include "params/serialization.hpp"
@@ -558,6 +559,16 @@ private:
 
 // ---- 5. the session, to go back to ----------------------------------------------------------------------------------
 
+namespace {
+std::vector<comp::PictureLayer*> pictureLayers(const comp::LayerStack& layers) {
+    std::vector<comp::PictureLayer*> out;
+    for (const auto& layer : layers.layers()) {
+        if (auto* picture = dynamic_cast<comp::PictureLayer*>(layer.get())) out.push_back(picture);
+    }
+    return out;
+}
+} // namespace
+
 struct Engine::SessionFiles {
     fs::path project;
     fs::path composition;
@@ -567,6 +578,7 @@ struct Engine::SessionFiles {
     std::vector<fs::path> clips;
     std::vector<fs::path> stems;
     std::vector<fs::path> shaders;
+    std::vector<fs::path> pictures; // of the picture layers, in the order of the layers
     fs::path notes;
     fs::path registryBase;
     struct NodeNames {
@@ -607,6 +619,7 @@ Engine::SessionFiles Engine::sessionFiles() {
     s.moved = movedScenes_;
     s.sceneEdit = sceneEdit_;
     s.basis = parameterBasis_;
+    for (const comp::PictureLayer* p : pictureLayers(layers_)) s.pictures.push_back(p->file());
     s.baseline = projectBaseline_;
     s.baselineValid = projectBaselineValid_;
     s.revisions = revisions_;
@@ -680,6 +693,9 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
     for (std::size_t i = 0; i < s.clips.size(); ++i) audioClips_[i].file = s.clips[i];
     for (std::size_t i = 0; i < s.stems.size(); ++i) stems_[i].source.file = s.stems[i];
     for (std::size_t i = 0; i < s.shaders.size(); ++i) shaderLayers_.layers()[i]->path = s.shaders[i];
+    if (const auto pictures = pictureLayers(layers_); pictures.size() == s.pictures.size()) {
+        for (std::size_t i = 0; i < pictures.size(); ++i) pictures[i]->moveFile(s.pictures[i]);
+    }
     if (sonic_) sonic_->notesPath = std::move(s.notes);
     kept_ = std::move(s.kept);
     movedScenes_ = std::move(s.moved);
@@ -749,7 +765,7 @@ std::function<void()> Engine::moveSessionTo(const fs::path& now, bool* namesChan
                         &s.kept.dir, &s.graphs, &s.graphOwn, &s.fileNames.folder}) {
         move(*p);
     }
-    for (std::vector<fs::path>* list : {&s.clips, &s.stems, &s.shaders}) {
+    for (std::vector<fs::path>* list : {&s.clips, &s.stems, &s.shaders, &s.pictures}) {
         std::ranges::for_each(*list, move);
     }
     for (SessionFiles::NodeNames& node : s.nodes) {

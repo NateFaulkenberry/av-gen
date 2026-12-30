@@ -199,6 +199,28 @@ TEST_CASE("An export has the project and the files it uses, and nothing else", "
     CHECK(rig.beside() == std::set<std::string>{"Tide", "Tide for You.avgen"});
 }
 
+TEST_CASE("A logo over the picture goes with an export, from the project and from elsewhere", "[export][picture]") {
+    Rig rig("logo");
+    picture(rig.project / "assets" / "textures" / "logo.png");
+    picture(rig.root / "elsewhere" / "badge.png");
+    REQUIRE(rig.engine.addPictureLayer(rig.project / "assets" / "textures" / "logo.png").has_value());
+    REQUIRE(rig.engine.addPictureLayer(rig.root / "elsewhere" / "badge.png").has_value());
+    const auto made = exportCopy(rig.engine, rig.target());
+    INFO((made ? std::string() : made.error().message));
+    REQUIRE(made.has_value());
+    CHECK(names(rig.target()).count("assets/textures/logo.png") == 1);
+    CHECK(names(rig.target()).count("assets/textures/badge.png") == 1);
+    CHECK(with(rig.target(), rig.root.string()).empty());
+    app::Engine opened(app::EngineMode::Offline);
+    REQUIRE(opened.loadProject(rig.target() / "Tide for You.json").has_value());
+    CHECK(opened.unresolvedReferences().empty());
+    std::size_t inside = 0;
+    for (const auto& file : opened.referencedFiles()) {
+        inside += file.parent_path() == rig.target() / "assets" / "textures" ? 1 : 0;
+    }
+    CHECK(inside == 2);
+}
+
 TEST_CASE("Nothing in an exported copy names a folder of this Mac", "[export]") {
     Rig rig("paths");
     const bool everything = GENERATE(false, true);
