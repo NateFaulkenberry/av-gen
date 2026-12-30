@@ -8,6 +8,7 @@
 #include "ui/session/session_client.hpp"
 #include "ui/studio/performer_controls.hpp"
 #include "ui/workspace/perform_workspace.hpp"
+#include "ui/world_panel.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,6 +17,7 @@
 #include <nlohmann/json.hpp>
 #include <implot.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -233,6 +235,11 @@ TEST_CASE("Perform's look controls work with a mouse", "[ui][perform][looks][adr
     page.frame();
     page.frame();
     CHECK(now().look.at(0).option == 1);
+    // The Inspector says what moves the value.
+    const std::vector<ui::Influence> why = ui::influencesOf(engine, "post/bloom/intensity");
+    CHECK(std::any_of(why.begin(), why.end(), [](const ui::Influence& i) {
+        return i.kind == ui::Influence::Kind::LookPicker && i.source == "main" && i.detail == "sun";
+    }));
 
     press(looks, "Save favourite");
     REQUIRE(engine.lookPickers().spec("main")->favourites.size() == 1);
