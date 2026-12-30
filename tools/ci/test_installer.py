@@ -77,7 +77,8 @@ esac''',
     "mktemp": 'exec /usr/bin/mktemp -d "$BENCH/tmp/XXXXXX"',
     "codesign": r'''
 case "$*" in
-  *antigravity|*/bin/agy) echo "codesign $*" >> "$BENCH/calls"; case "$1" in -dvv) echo "TeamIdentifier=$(cat "$BENCH/agy-team")" >&2 ;; esac ;;
+  *antigravity) echo "codesign $*" >> "$BENCH/calls"; case "$1" in -dvv) echo "TeamIdentifier=$(cat "$BENCH/agy-team")" >&2 ;; esac ;;
+  */bin/agy) case "$1" in -dvv) echo "TeamIdentifier=$(cat "$BENCH/agy-here-team")" >&2 ;; esac ;;
   *) exec /usr/bin/codesign "$@" ;;
 esac''',
     "pbcopy": "cat > /dev/null",
@@ -158,6 +159,7 @@ class Bench(unittest.TestCase):
         self.program("fake-claude", 'echo "claude $*" >> "$BENCH/calls"; [ "$1" = --version ] && echo "2.1.400 (Claude Code)"')
         self.google("1.6.5")
         self.put("agy-team", "EQHXZ8M8AV\n")
+        self.put("agy-here-team", "EQHXZ8M8AV\n")  # of one that is installed
         self.release = A
         with open(SCRIPT) as f:
             text = f.read()
@@ -702,13 +704,22 @@ class Gemini(Bench):
             self.no_secret(text)
             os.remove(self.p(how))
 
-    def test_an_agy_that_is_not_googles_is_not_set_up(self):
+    def test_an_agy_that_is_not_googles_is_never_started(self):
+        """Not for its version either, on every way that looks at it; and it is the person's to delete."""
         self.put("google-signed-in", "")
         self.fake_agy("home/.local/bin/agy", "1.6.5")
-        self.put("agy-team", "AAAAAAAAAA\n")
-        _, rc, text = self.agent(dict(self.ONLY, assistant="gemini", accept_gemini="yes"))
-        self.assertEqual(self.calls("agy").count(self.FIRST), 0)
-        self.assertIn("could not set itself up", text)
+        before = self.get("home/.local/bin/agy")
+        self.put("agy-here-team", "AAAAAAAAAA\n")
+        answers = dict(self.ONLY, assistant="gemini", accept_gemini="yes", gemini_login="yes")
+        ways = [("install", answers, (), "it is not used"), ("later", answers, ("assistant",), "it is not used"),
+                ("list", {}, (), "the one here is not signed by Google"), ("add", dict(answers, add="gemini"), (), "it is not used")]
+        for name, given, cmd, said in ways:
+            with self.subTest(name):
+                asked, rc, text = self.agent(given, *cmd)
+                self.assertIn(said, text)
+                self.assertNotIn("gemini_login", asked)
+                self.assertEqual(self.calls("agy"), [])
+                self.assertEqual(self.get("home/.local/bin/agy"), before)
 
     def test_gemini_only_never_mentions_claude(self):
         self.program("home/.local/bin/claude", 'echo "claude $*" >> "$BENCH/calls"')

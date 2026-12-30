@@ -769,11 +769,17 @@ agy_bin() {
     [ $REHEARSE = 1 ] && return 1
     if [ -x "$HOME/.local/bin/agy" ]; then echo "$HOME/.local/bin/agy"; else command -v agy 2>/dev/null; fi
 }
-agy_version() { "$(agy_bin)" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
-agy_signed_in() { "$(agy_bin)" login --status >/dev/null 2>&1; } # it prints the person's e-mail address: never show or keep it
+agy_version() { agy_is_googles && "$(agy_bin)" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
+agy_signed_in() { agy_is_googles && "$(agy_bin)" login --status >/dev/null 2>&1; } # it prints the person's e-mail address: never show or keep it
+# Nothing of an agy is started before this says yes. A yes is kept while the file stays as it is: it takes a second.
+AGY_GOOD=""
 agy_is_googles() {
-    codesign --verify --strict "$(agy_bin)" >/dev/null 2>&1 && codesign -dvv "$(agy_bin)" 2>&1 | grep -qx "TeamIdentifier=$AGY_TEAM_ID"
+    local now
+    now="$(agy_bin) $(/usr/bin/stat -Lf '%i %z %Fm %Fc' "$(agy_bin)" 2>/dev/null)"
+    [ "$now" != "$AGY_GOOD" ] || return 0
+    codesign --verify --strict "$(agy_bin)" >/dev/null 2>&1 && codesign -dvv "$(agy_bin)" 2>&1 | grep -qx "TeamIdentifier=$AGY_TEAM_ID" && AGY_GOOD=$now
 }
+agy_other() { [ $REHEARSE = 0 ] && [ -n "$(agy_bin)" ] && ! agy_is_googles; }
 # agy writes files of its own when it is first started, and AV Gen later runs it where it can't write them. So it is started once
 # here, signed in: /config reaches no model, the folder is empty, and what it answers is dropped. GeminiAccount does the same.
 agy_first_run() {
@@ -842,6 +848,12 @@ gemini_step() {
     if ! yes_no accept_gemini "Do you accept these risks and want to use Gemini in AV Gen?" no accept; then
         say "Fine. AV Gen works without it. If you change your mind: avgen assistant"
         without gemini
+        return
+    fi
+    if agy_other; then
+        warn "The Antigravity CLI on this Mac is not signed by Google, so it is not used: $(agy_bin)"
+        say "Delete it, then run: avgen assistant"
+        [ "$MODE" = agent ] && flush
         return
     fi
     if [ -z "$(agy_bin)" ]; then
@@ -1183,6 +1195,7 @@ check_assistant() {
     elif uses claude; then probe 0 "Claude Code is new enough" "run: claude update" claude_new_enough; fi
     if uses gemini; then
         if [ $REHEARSE = 0 ] && [ -z "$(agy_bin)" ]; then warn "Antigravity CLI is not here yet. Run: avgen assistant"; return 0; fi
+        if agy_other; then warn "Antigravity CLI is not signed by Google, so AV Gen does not use it. Delete it, then run: avgen assistant"; return 0; fi
         probe 0 "Antigravity CLI is new enough" "run: avgen assistant" agy_new_enough
         probe 0 "Signed in to Google" "run: agy login" agy_signed_in
     fi
@@ -1753,6 +1766,7 @@ find_missing() {
     if [ $OFFER_GEMINI = 1 ]; then
         v=$(agy_bin)
         if [ -z "$v" ]; then lacks gemini "Gemini, the assistant"
+        elif agy_other; then lacks gemini "Gemini, the assistant" "the one here is not signed by Google"
         elif ! agy_new_enough; then lacks gemini "Gemini, the assistant" "too old for AV Gen"
         elif ! agy_signed_in; then lacks gemini "Gemini, the assistant" "not signed in"
         else here "Antigravity CLI, for Gemini"; fi
