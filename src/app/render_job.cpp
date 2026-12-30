@@ -534,6 +534,7 @@ Result<void> RenderJob::startSetup() {
     if (auto r = mayStart(); !r) {
         return r;
     }
+    sliceBook_->changed(); // ADR-3386: another job's costs are of another moment, and a new renderer cannot see that
     if (!settings_.take.empty()) { // ADR-3340
         if (!settings_.camera.film() || settings_.resume || windowed()) {
             return avgen::fail("a take is rendered whole, through the film's own camera");

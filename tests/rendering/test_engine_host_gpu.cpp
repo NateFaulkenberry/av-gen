@@ -950,7 +950,8 @@ TEST_CASE("engine host: a feature a track or a route switches on partway through
 
 // A rehearsal draws the same project once for each take, with a new renderer each time. A pass nobody has measured is
 // drawn in bands with the window's thread waiting on each, so a take that forgets what the one before it measured
-// holds the window for that long again (hundreds of milliseconds, take after take).
+// holds the window for that long again (hundreds of milliseconds, take after take). This scene has no march and no pass
+// near 40 ms: those are measured once in each take (ADR-3386).
 TEST_CASE("engine host: a rehearsal measures a pass once, not once for each of its takes",
           "[gpu][api][jobs][adr1805]") {
     GpuRig rig("rehearsal-measures-once", true);

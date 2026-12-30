@@ -82,3 +82,6 @@ hashes of a rehearsal's takes are equal with and without it.
 
 Still on the calling thread: the first take's measuring (nothing is known yet), and 150 to 200 ms in the first frame of
 each later renderer (the sky's lighting maps, synchronous pipeline builds, uploads).
+
+A take may start in front of something dearer than the take before it ended on, so a march, and a pass expected above
+40 ms, is measured again once in each take (ADR-3386). The cheaper passes are not.

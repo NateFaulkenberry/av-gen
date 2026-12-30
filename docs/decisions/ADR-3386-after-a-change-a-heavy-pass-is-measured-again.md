@@ -24,6 +24,10 @@ the code, not something shown.** It was not reproduced, on purpose.
 4. **While a render of this Studio holds the GPU, the window's limits are halved**: bands of 30 ms above 45 ms. In a show
    renders pause, so nothing changes there. After macOS stopped a buffer the limits are halved already, and are not halved
    twice.
+5. **Costs handed from one render to the next are doubted as after a change.** A rehearsal's takes share one book of costs
+   (ADR-1805), and each take starts at its own moment, with a new renderer that has no earlier frame to see the cut
+   against. So the job counts the change when it starts. Its warm-up and its own renderer draw the same moment, so between
+   those two nothing is doubted.
 
 ## Cost
 
