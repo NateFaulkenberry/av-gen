@@ -61,7 +61,11 @@ For a kick on the beat rather than a continuous sweep, use `beat.pulse` with `en
 **Goal:** react to the drum and not to the hi-hat.
 
 `audio.onset` is computed over the whole spectrum, so a cymbal fires it as readily as a kick does.
-There is no per-band onset in AV Gen. Two honest approaches:
+Nothing in AV Gen tells a kick from another low note. Three honest approaches:
+
+**Use the low attacks.** In a project with a Sonic response, route `response.low`. It fires on an attack
+between 40 and 120 Hz, so a cymbal leaves it alone and a bass note does not. Fed from a drum stem or a
+drum input (see [Audio Input](help://audio/input)), it hears the drums alone.
 
 **Gate the onset against the bass.** Route `audio.onset` to your target with `envelope` set to
 `peak hold`, then in the project file set the route's `threshold` to a level and `thresholdMode` to

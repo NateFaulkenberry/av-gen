@@ -21500,7 +21500,7 @@
             "type": "number"
           },
           "font": {
-            "description": "An installed font: a family (\"Futura\") or an exact face (\"Futura-Bold\")",
+            "description": "An installed font: a family (\"Futura\") or an exact face (\"Futura-Bold\"); or \"System\", the Mac's own (San Francisco), in every weight",
             "type": "string"
           },
           "glow": {
@@ -21636,7 +21636,7 @@
             "type": "number"
           },
           "weight": {
-            "description": "-1 thin, 0 regular, 0.4 bold, 1 black",
+            "description": "-1 thin, 0 regular, 0.4 bold, 0.56 heavy, 0.62 to 1 black",
             "maximum": 1.0,
             "minimum": -1.0,
             "type": "number"

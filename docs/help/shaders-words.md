@@ -47,5 +47,6 @@ belong to the sequence are changed there.
 
 ## Fonts
 
-AV Gen uses the fonts installed on the Mac. If a project asks for one that this Mac does not have, the
+AV Gen uses the fonts installed on the Mac, and **System**, the font macOS itself is drawn with (San Francisco), in
+every weight from thin to black. If a project asks for one that this Mac does not have, the
 words are drawn with another and the assistant can tell you which.

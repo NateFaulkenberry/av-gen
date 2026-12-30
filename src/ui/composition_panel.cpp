@@ -391,7 +391,8 @@ void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& t
             ImGui::TextColored(kWarning, "'%s' is not installed; drawing with %s", text.font().family.c_str(),
                                resolved.postScriptName.c_str());
         } else {
-            ImGui::TextDisabled("%s", resolved.postScriptName.c_str());
+            const std::string& face = resolved.postScriptName; // the system font's starts with a dot
+            ImGui::TextDisabled("%s", face.c_str() + (face.starts_with('.') ? 1 : 0));
         }
     }
 

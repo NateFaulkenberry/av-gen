@@ -1754,7 +1754,7 @@ Put words over the finished picture (an artist's name, a title, a wordmark), or 
 | `dryRun` | boolean |  |  | Check only; change nothing |
 | `enabled` | boolean |  |  | False hides it |
 | `end` | number |  | >= 0.0 | Shown until this second (0: to the end) |
-| `font` | string |  |  | An installed font: a family ("Futura") or an exact face ("Futura-Bold") |
+| `font` | string |  |  | An installed font: a family ("Futura") or an exact face ("Futura-Bold"); or "System", the Mac's own (San Francisco), in every weight |
 | `glow` | number |  | >= 0.0, <= 0.09375 | How far it glows, in em; 0 for none |
 | `glowColor` | array of number |  |  | The glow's colour |
 | `id` | integer |  | >= 1.0 | Instead of the name: any layer of overlay.list, the person's too when they ask for it |
@@ -1774,7 +1774,7 @@ Put words over the finished picture (an artist's name, a title, a wordmark), or 
 | `start` | number |  | >= 0.0 | Shown from this second of the timeline |
 | `text` | string |  |  | The words; a line break starts a new line |
 | `tracking` | number |  | >= -0.3, <= 2.0 | Space added between letters, in em |
-| `weight` | number |  | >= -1.0, <= 1.0 | -1 thin, 0 regular, 0.4 bold, 1 black |
+| `weight` | number |  | >= -1.0, <= 1.0 | -1 thin, 0 regular, 0.4 bold, 0.56 heavy, 0.62 to 1 black |
 
 Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The project was changed","type":"boolean"},"created":{"description":"It was not there before","type":"boolean"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"id":{"description":"The layer's id: its parameters are layers/<id>/...","type":"integer"},"layer":{"description":"The layer as overlay.list gives it"},"name":{"description":"Its name","type":"string"},"warnings":{"description":"What may not do what you expect","items":{"description":"in words","type":"string"},"type":"array"}},"required":["id","name","created","changed","dryRun","warnings"],"type":"object"}`
 

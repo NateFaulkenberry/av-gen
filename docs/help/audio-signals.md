@@ -65,8 +65,9 @@ moves `audio.energy` and the band levels.
 The mix is never asked what made an attack. `audio.onset` (above) and the Sonic response's `response.onset` fire on
 any attack, `response.low` on an attack in the low register (40 – 120 Hz: a kick and a bass note alike), and
 `response.onsetLow`, `.onsetMid` and `.onsetHigh` say how the latest onset's attack divides between the low
-(30 – 250 Hz), mid (250 Hz – 4 kHz) and high (4 – 16 kHz) registers. Kicks, snares and hats come from an isolated drum
-source: a stem or an input whose role is **drums** (below).
+(30 – 250 Hz), mid (250 Hz – 4 kHz) and high (4 – 16 kHz) registers. An isolated drum source, a stem or an
+input whose role is **drums** (below), gives the onsets of the drums alone: `role.drums.onset`, with their shares in
+`role.drums.onsetLow`, `.onsetMid` and `.onsetHigh`. No source names an instrument.
 
 The centroid in Hz exists inside an analysis frame but is not published as a signal.
 

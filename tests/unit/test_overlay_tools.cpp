@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <set>
 #include <unistd.h>
 
 using namespace avgen;
@@ -123,6 +124,34 @@ TEST_CASE("overlay.list says where on the picture a layer is", "[overlay-tool][a
         rig.ok("overlay.text", {{"name", "t"}, {"text", "WWWW"}});
         CHECK(width() > narrow * 2.0f);
     }
+}
+
+TEST_CASE("words in the Mac's own font are drawn with it, in every weight", "[overlay-tool][api][font]") {
+    if (!comp::fontBackend().available()) {
+        SKIP("no type engine in this build");
+    }
+    Rig rig("system");
+    std::set<std::string> faces;
+    for (const float weight : {-0.8f, 0.0f, 0.4f, 0.62f}) {
+        const json face = rig.ok("overlay.text", {{"name", "t"}, {"text", "Night"}, {"font", "System"}, {"weight", weight}}).at("layer").at("font");
+        CHECK(face.at("asked") == "System");
+        CHECK(face.at("substituted") == false);
+        const auto drawn = face.at("drawn").get<std::string>();
+        CHECK(drawn.starts_with(".SF")); // macOS's name for San Francisco, which asking by name does not find
+        faces.insert(drawn);
+    }
+    CHECK(faces.size() == 4);
+    CHECK(rig.ok("overlay.text", {{"name", "t"}, {"font", "san francisco"}}).at("layer").at("font").at("asked") == "System");
+    CHECK(rig.ok("overlay.list", {{"fonts", "system"}}).at("fonts").at(0) == "System");
+    // The project keeps the word, and the font is the same when it opens again.
+    const json block = rig.engine.projectBlock("composition");
+    CHECK(block.at("layers").at(0).at("font").at("family") == "System");
+    REQUIRE(rig.engine.applyProjectBlocks({{"composition", block}}).has_value());
+    CHECK(rig.layers().at(0).at("font").at("drawn").get<std::string>().ends_with("Black"));
+    if (comp::FontDesc pro{.family = "SF Pro Display"}; comp::fontBackend().resolve(pro).substituted) { // a download of its own
+        CHECK(rig.refused("overlay.text", {{"name", "t"}, {"font", "SF Pro Display"}}).error->details.at("nearest").dump().find("\"System\"") != std::string::npos);
+    }
+    CHECK(rig.refused("overlay.text", {{"name", "t"}, {"font", "Systemm Sans"}}).error->code == ai::ToolErrorCode::NotFound);
 }
 
 TEST_CASE("a font that is not installed is refused with the nearest names", "[overlay-tool][api][adr3393]") {

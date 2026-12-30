@@ -147,9 +147,8 @@ void drawFeedsRow(app::Engine& engine) {
                     feeds.spectrumSource().empty() ? "main mix" : display(feeds.spectrumSource()).c_str(),
                     feeds.onsetsSource().empty() ? "main mix" : display(feeds.onsetsSource()).c_str());
         } else {
-            tooltip("What spectrum and onset fields hear (Resonator, the generative fields). A drums source's kicks, "
-                    "snares and hats are the low, mid and high onsets; any other source's onsets land on the row of "
-                    "their register. The beat stays the mix's.");
+            tooltip("What spectrum and onset fields hear (Resonator, the generative fields). Each onset "
+                    "lands on the row of its register: low, mid or high. The beat stays the mix's.");
         }
     }
     if (changed) {
