@@ -1,0 +1,17 @@
+#!/bin/bash
+# Runs as root once the app is in place. All it does is hand over to the person who is logged in: everything after this
+# runs as them. The app is installed by now, so nothing here may make the installation fail.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+cd / || exit 0
+WHAT=@WHAT@ # app | everything | add | claude | gemini | both | blackhole
+uid=$(stat -f %u /dev/console) || exit 0
+[ "$uid" -ge 500 ] || exit 0 # nobody is logged in
+user=$(id -un "$uid") || exit 0
+said=()
+[ -n "${COMMAND_LINE_INSTALL:-}" ] || said=(agreed) # Installer's windows ask for the agreement; the installer command does not
+hand_over() {
+    launchctl asuser "$uid" sudo -u "$user" -H /bin/bash "/Applications/AV Gen.app/Contents/Resources/install.sh" \
+        from-package "$WHAT" "${said[@]+"${said[@]}"}" < /dev/null > /dev/null 2>&1
+}
+if [ "$WHAT" = app ]; then hand_over; else hand_over & fi
+exit 0

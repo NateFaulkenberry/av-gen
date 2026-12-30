@@ -77,6 +77,10 @@ fi
 
 step "2. install into $STAGE"
 cmake --install "$BUILD" --prefix "$STAGE"
+# Which build this is, as macOS and the double-click installer read it: the commit's date and time in UTC, so a newer build
+# always has the higher number (the version alone stays the same for months).
+plutil -replace CFBundleVersion -string "$(TZ=UTC git -C "$ROOT" show -s --date=format-local:%Y%m%d.%H%M%S --format=%cd HEAD)" \
+    "$APP/Contents/Info.plist"
 
 step "3. allow-list"
 bad=0
