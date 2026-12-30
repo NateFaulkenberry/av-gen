@@ -161,7 +161,7 @@ std::vector<Command> studioCommands() {
         } else if (c.id == cmd::kAbout) {
             c.labelFn = [] { return "About AV Gen " + api::version().engine; }; // the version, without opening it
         } else if (c.id == cmd::kUpdateRestart || c.id == cmd::kUpdateFetch || c.id == cmd::kUpdatePage) {
-            c.gate = [] { return session::Gate{session::GateState::Hidden, {}, {}}; }; // until there is one (initUpdates)
+            c.gate = [] { return session::Gate{session::GateState::Hidden, "There is no newer version ready", {}}; }; // until there is one (initUpdates)
         }
     }
     return out;

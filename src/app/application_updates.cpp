@@ -83,7 +83,7 @@ void Application::initUpdates() {
 
     const auto shownWhen = [](std::function<bool()> yes) {
         return [yes = std::move(yes)] {
-            return yes() ? ui::session::Gate::ok() : ui::session::Gate{ui::session::GateState::Hidden, {}, {}};
+            return yes() ? ui::session::Gate::ok() : ui::session::Gate{ui::session::GateState::Hidden, "There is no newer version ready", {}};
         };
     };
     commands_.rebind(cmd::kCheckForUpdates, [this] {
