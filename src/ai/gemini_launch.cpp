@@ -18,10 +18,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
+#include <mutex>
 #include <set>
 #include <string_view>
+#include <tuple>
 
 #include <fcntl.h>
 #include <poll.h>
@@ -268,12 +271,27 @@ std::string checkGeminiPermissions(const json& answer, const GeminiExpected& exp
     return ours ? std::string{} : "AV Gen's rules are not in force";
 }
 
-std::string checkGeminiConfig(const json& answer, const GeminiExpected& expected) {
+namespace {
+// Null, empty or off. A number is none of these: 0 can mean "no limit".
+bool isOff(const json& v) { return v.is_null() || v == false || v == "" || v == "off" || (v.is_structured() && v.empty()); }
+// 1.6.6 added it, with "status": how agy's own list of agents is grouped, by its name. Google's documentation doesn't have it.
+bool isGrouping(const std::string& key, const json& v) {
+    if (key != "agentViewGrouping" || !v.is_string()) {
+        return false;
+    }
+    const std::string& word = v.get_ref<const std::string&>();
+    return !word.empty() && word.size() <= 20 &&
+           std::ranges::all_of(word, [](unsigned char c) { return std::isalpha(c) != 0 || c == '-' || c == '_'; });
+}
+} // namespace
+
+std::string checkGeminiConfig(const json& answer, const GeminiExpected& expected, std::string* noted) {
     const json* config = commandData(answer, "config", "config");
     if (config == nullptr || !config->is_object()) {
         return "/config could not be read";
     }
-    // Every setting 1.6.5 reports. One more or one less is another version's, and nobody has read what it does.
+    // Every setting 1.6.5 reports. One more or one less is another version's, and nobody has read what it does. A new one may be
+    // there when it is off, and one of `kLooks` may be gone.
     static const std::set<std::string> kKnown{
         "agentMode",         "agentViewOnStart",   "allowNonWorkspaceAccess", "altScreenMode",        "artifactReviewPolicy",
         "bots",              "clearScrollbackOnResize", "colorScheme",        "copyOnSelect",         "customModelsConfig",
@@ -284,10 +302,17 @@ std::string checkGeminiConfig(const json& answer, const GeminiExpected& expected
         "sharedServer",      "showFeedbackSurvey", "showHeadlessSessions",    "showThinking",         "showTips",
         "statusLine",        "terminalTitle",      "title",                   "toolPermission",       "trustedWorkspaces",
         "usageIndicators",   "useG1Credits",       "useTerminalCursor",       "verbosity",            "vimInsertFirst"};
+    static const std::set<std::string> kLooks{
+        "altScreenMode",  "clearScrollbackOnResize", "colorScheme",       "copyOnSelect",        "darkColorScheme", "editorMode",
+        "hideActiveItems", "historySize",            "lightColorScheme",  "pickerGrouping",      "runningLightSpeed",
+        "seasonalThemesOff", "seasonalThemesOptIn",  "showFeedbackSurvey", "showThinking",       "showTips",        "terminalTitle",
+        "title",          "usageIndicators",         "useTerminalCursor", "vimInsertFirst"};
     // All of them, so that one look at the log says what to read in a new version.
     std::string added;
     std::string gone;
     std::string other;
+    std::string off;
+    std::string looks;
     const auto name = [](std::string& list, const std::string& key) {
         std::string shown;
         for (const char c : key.substr(0, 60)) {
@@ -296,13 +321,13 @@ std::string checkGeminiConfig(const json& answer, const GeminiExpected& expected
         list += (list.empty() ? "" : ", ") + shown;
     };
     for (const auto& [key, value] : config->items()) {
-        if (!kKnown.contains(key)) {
-            name(added, key);
+        if (!kKnown.contains(key) && !isGrouping(key, value)) {
+            name(isOff(value) ? off : added, key);
         }
     }
     for (const std::string& key : kKnown) {
         if (!config->contains(key)) {
-            name(gone, key);
+            name(kLooks.contains(key) ? looks : gone, key);
         }
     }
     const std::pair<const char*, json> wanted[] = {{"agentMode", ""}, {"allowNonWorkspaceAccess", false}, {"toolPermission", "request-review"},
@@ -321,6 +346,10 @@ std::string checkGeminiConfig(const json& answer, const GeminiExpected& expected
     if (const json rules = config->value("permissions", json()); config->contains("permissions") &&
                                                                  !(rules.is_object() && rules.size() == 2 && rulesAre(rules, expected))) {
         name(other, "permissions");
+    }
+    if (noted != nullptr) {
+        *noted = (off.empty() ? "" : "new settings, all off: " + off) + (off.empty() || looks.empty() ? "" : "; ") +
+                 (looks.empty() ? "" : "missing settings, of its looks only: " + looks);
     }
     std::string out;
     for (const auto& [what, list] : {std::pair{"new settings: ", &added}, std::pair{"missing settings: ", &gone},
@@ -368,6 +397,72 @@ std::string checkGeminiInit(const json& line, const GeminiExpected& expected) {
     return fs::path(init->cwd) == expected.work ? std::string{} : "it runs in another folder";
 }
 
+// ---- whose program it is, and what a person reads ---------------------------------------------------------------------
+
+std::string geminiSaid(std::string_view sentence, bool claudeToo) {
+    return std::string(sentence) + (claudeToo ? ", and Claude still works." : ".");
+}
+
+std::string geminiUnchecked(std::string_view version, bool claudeToo) {
+    return geminiSaid(fmt::format("Google has updated Antigravity CLI to {}, and AV Gen hasn't checked it yet. Gemini is paused until it has. "
+                                  "Your chat is safe",
+                                  version),
+                      claudeToo);
+}
+
+std::vector<std::string> codesignCommand(const fs::path& program, const std::string& requirement) {
+    return {"/usr/bin/codesign", "--verify", "--strict", "-R=" + requirement, program.string()};
+}
+
+bool codeSatisfies(const fs::path& program, const std::string& requirement) {
+    struct stat s {};
+    if (::stat(program.c_str(), &s) != 0) {
+        return false;
+    }
+    using Seen = std::tuple<std::string, std::string, dev_t, ino_t, off_t, time_t, long, time_t, long>;
+#ifdef __APPLE__
+    const Seen now{program.string(), requirement, s.st_dev, s.st_ino, s.st_size, s.st_mtimespec.tv_sec, s.st_mtimespec.tv_nsec, s.st_ctimespec.tv_sec, s.st_ctimespec.tv_nsec};
+#else
+    const Seen now{program.string(), requirement, s.st_dev, s.st_ino, s.st_size, s.st_mtim.tv_sec, s.st_mtim.tv_nsec, s.st_ctim.tv_sec, s.st_ctim.tv_nsec};
+#endif
+    static std::mutex mutex;
+    static Seen good;
+    {
+        const std::lock_guard lock(mutex);
+        if (good == now) {
+            return true;
+        }
+    }
+    const int null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (null < 0) {
+        return false;
+    }
+    int error = 0;
+    const pid_t pid = spawnGroup(codesignCommand(program, requirement), {"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}, "/", null, null, null, error);
+    ::close(null);
+    if (pid < 0) {
+        return false;
+    }
+    int status = 0;
+    pid_t gone = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while ((gone = ::waitpid(pid, &status, WNOHANG)) == 0 && std::chrono::steady_clock::now() < until) {
+        ::usleep(5000);
+    }
+    if (gone != pid) {
+        (void)::killpg(pid, SIGKILL);
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+        return false;
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return false;
+    }
+    const std::lock_guard lock(mutex);
+    good = now;
+    return true;
+}
+
 // ---- the launch -------------------------------------------------------------------------------------------------------
 
 Result<void> GeminiLaunchConfig::validate() const {
@@ -402,6 +497,10 @@ Result<void> GeminiLaunchConfig::validate() const {
 Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
     if (auto ok = config.validate(); !ok) {
         return std::unexpected(ok.error());
+    }
+    if (!codeSatisfies(config.executable, config.signer)) {
+        log::warn("gemini: not started; the program is not signed by Google");
+        return fail("{}", geminiSaid(kGeminiNotGoogles, config.claudeToo));
     }
     std::error_code ec;
     const fs::path run = fs::canonical(config.runDir, ec);
@@ -442,12 +541,13 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
     fs::create_directories(notes / config.server, ec);
     if (ec || ::access(notes.c_str(), X_OK) != 0 || ::access((notes / config.server).c_str(), R_OK | W_OK | X_OK) != 0) {
         log::warn("gemini: not started; agy's folder for the tools of a server cannot be written");
-        return fail("{}", kGeminiNoToolFolder);
+        return fail("{}", geminiSaid(kGeminiNoToolFolder, config.claudeToo));
     }
 
     GeminiLaunch out;
     out.work_ = work;
     out.resumes_ = !config.conversation.empty();
+    out.claudeToo_ = config.claudeToo;
     GeminiExpected& want = out.expected_;
     want.work = work;
     want.model = config.model;
@@ -528,15 +628,18 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
                                                  (run / "log" / "agy.log").string()});
     out.usage_ = sandboxedArgv(run / "agy.sb", {config.executable.string(), "--log-file", (run / "log" / "usage.log").string(), "usage", "--json"});
     out.status_ = sandboxedArgv(run / "agy.sb", {config.executable.string(), "login", "--status"});
+    out.version_ = sandboxedArgv(run / "agy.sb", {config.executable.string(), "--version"});
     out.argv_ = out.asking_;
     out.argv_.insert(out.argv_.end(), {"--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json"});
     if (out.resumes_) {
         out.argv_.insert(out.argv_.end(), {"--conversation", config.conversation});
     }
 
-    using Check = std::string (*)(const json&, const GeminiExpected&);
+    std::string noted;
+    using Check = std::function<std::string(const json&, const GeminiExpected&)>;
+    const Check settingsCheck = [&noted](const json& answer, const GeminiExpected& e) { return checkGeminiConfig(answer, e, &noted); };
     const std::array<std::pair<const char*, Check>, 3> questions{
-        {{"/permissions", checkGeminiPermissions}, {"/config", checkGeminiConfig}, {"/hooks", checkGeminiHooks}}};
+        {{"/permissions", checkGeminiPermissions}, {"/config", settingsCheck}, {"/hooks", checkGeminiHooks}}};
     std::vector<std::future<Result<json>>> answers;
     for (const auto& q : questions) {
         answers.push_back(std::async(std::launch::async, [&out, name = std::string(q.first), limit = config.checkTimeout] { 
@@ -564,7 +667,10 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
         if (signedOut) {
             return fail("{}", kGeminiSignedOut);
         }
-        return fail("{} ({})", answered ? kGeminiRefused : kGeminiNoAnswer, wrong);
+        return fail("{}", answered ? out.refusal() : geminiSaid(kGeminiNoAnswer, config.claudeToo));
+    }
+    if (!noted.empty()) {
+        log::info("gemini: this version of agy differs from {}, and may run; {}", kGeminiCheckedVersions.back(), noted);
     }
     return out;
 }
@@ -577,7 +683,31 @@ bool GeminiLaunch::signedOut() const {
     return code == 1; // agy's own: 0 signed in, 1 not. Any other end says nothing about the sign-in
 }
 
+std::string GeminiLaunch::refusal() const {
+    const auto said = run(version_, std::chrono::seconds{10}); // "1.6.5" or "agy version 1.6.5"
+    std::string version;
+    if (said) {
+        const std::size_t at = said->find_first_of("0123456789");
+        const std::size_t end = at == std::string::npos ? at : std::min(said->find_first_not_of("0123456789.", at), at + 20);
+        version = at == std::string::npos ? std::string{} : said->substr(at, end - at);
+    }
+    const bool checked = std::ranges::any_of(kGeminiCheckedVersions, [&](const char* v) { return version == v; });
+    return version.empty() || checked ? geminiSaid(kGeminiRefused, claudeToo_) : geminiUnchecked(version, claudeToo_);
+}
+
 Result<json> GeminiLaunch::ask(std::vector<std::string> argv, std::chrono::milliseconds limit, int* code) const {
+    const auto text = run(std::move(argv), limit, code);
+    if (!text) {
+        return std::unexpected(text.error());
+    }
+    json answer = json::parse(*text, nullptr, false);
+    if (answer.is_discarded()) {
+        return fail("the answer could not be read");
+    }
+    return answer;
+}
+
+Result<std::string> GeminiLaunch::run(std::vector<std::string> argv, std::chrono::milliseconds limit, int* code) const {
     Pipe out;
     const int null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null < 0 || !out.open()) {
@@ -628,11 +758,7 @@ Result<json> GeminiLaunch::ask(std::vector<std::string> argv, std::chrono::milli
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         return fail("agy ended with an error");
     }
-    json answer = json::parse(text, nullptr, false);
-    if (answer.is_discarded()) {
-        return fail("the answer could not be read");
-    }
-    return answer;
+    return text;
 }
 
 Result<GeminiLaunch::Child> GeminiLaunch::start() const {

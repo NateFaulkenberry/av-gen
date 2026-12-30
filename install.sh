@@ -16,7 +16,7 @@
 # Everything is inside functions and main runs on the last line, so a download that was cut off does nothing.
 
 set -u
-OFFER_GEMINI=0 # 1 once AV Gen can work with Gemini. The .pkg reads this line too (tools/ci/build-pkg.sh).
+OFFER_GEMINI=1 # 0 leaves Gemini out everywhere here. The .pkg reads this line too (tools/ci/build-pkg.sh).
 export LC_CTYPE=en_US.UTF-8
 
 REPO_URL="https://github.com/NateFaulkenberry/av-gen.git"
@@ -34,6 +34,7 @@ BLACKHOLE_TEAM_ID="Q5C99V536K" # Existential Audio Inc., who make and sign Black
 MIN_CLAUDE="2.1.318" # src/app/claude_accounts.hpp, kMinimumVersion
 MIN_AGY="1.6.5" # Antigravity CLI, Google's command-line tool for Gemini
 AGY_TEAM_ID="EQHXZ8M8AV" # Google
+AGY_FIRST_RUN_LIMIT=30 # seconds
 AGY_MANIFEST="https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json"
 NEED_FREE_GB=25
 NEED_FREE_ONLY_GB=5
@@ -547,7 +548,8 @@ assistant_choice() {
     gap
     if [ $OFFER_GEMINI = 1 ]; then
         say "1  ${B}Claude${R}, from Anthropic. It needs a paid Claude plan or an Anthropic Console account."
-        say "2  ${B}Gemini${R}, from Google. It needs a Google account; a Google plan has a weekly limit."
+        say "2  ${B}Gemini${R}, from Google. New in AV Gen. It needs a Google account: a free one works, and Google"
+        say "   limits how much you can use it each week."
         say "3  ${B}Both${R}"
         say "4  ${B}None for now${R}"
         gap
@@ -767,8 +769,34 @@ agy_bin() {
     [ $REHEARSE = 1 ] && return 1
     if [ -x "$HOME/.local/bin/agy" ]; then echo "$HOME/.local/bin/agy"; else command -v agy 2>/dev/null; fi
 }
-agy_version() { "$(agy_bin)" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
-agy_signed_in() { "$(agy_bin)" login --status >/dev/null 2>&1; } # it prints the person's e-mail address: never show or keep it
+agy_version() { agy_is_googles && "$(agy_bin)" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
+agy_signed_in() { agy_is_googles && "$(agy_bin)" login --status >/dev/null 2>&1; } # it prints the person's e-mail address: never show or keep it
+# Nothing of an agy is started before this says yes. A yes is kept while the file stays as it is: it takes a second.
+AGY_GOOD=""
+agy_is_googles() {
+    local now
+    now="$(agy_bin) $(/usr/bin/stat -Lf '%i %z %Fm %Fc' "$(agy_bin)" 2>/dev/null)"
+    [ "$now" != "$AGY_GOOD" ] || return 0
+    codesign --verify --strict "$(agy_bin)" >/dev/null 2>&1 && codesign -dvv "$(agy_bin)" 2>&1 | grep -qx "TeamIdentifier=$AGY_TEAM_ID" && AGY_GOOD=$now
+}
+agy_other() { [ $REHEARSE = 0 ] && [ -n "$(agy_bin)" ] && ! agy_is_googles; }
+# agy writes files of its own when it is first started, and AV Gen later runs it where it can't write them. So it is started once
+# here, signed in: /config reaches no model, the folder is empty, and what it answers is dropped. GeminiAccount does the same.
+agy_first_run() {
+    [ ! -e "$HOME/.gemini/antigravity-cli/installation_id" ] || return 0
+    local d p i rc=1
+    agy_is_googles && d=$(mktemp -d) || return 1
+    ( cd "$d" && AGY_CLI_DISABLE_AUTO_UPDATE=1 exec "$(agy_bin)" --no-server --output-format json -p /config </dev/null >/dev/null 2>&1 ) & p=$!
+    for ((i = 0; i < AGY_FIRST_RUN_LIMIT * 5; i++)); do kill -0 $p 2>/dev/null || break; sleep 0.2; done
+    if kill -0 $p 2>/dev/null; then kill -9 $p 2>/dev/null; wait $p 2>/dev/null; else wait $p; rc=$?; fi
+    rm -rf "$d"
+    return $rc
+}
+agy_ready() {
+    good "Signed in to Google"
+    [ $REHEARSE = 1 ] && return
+    agy_first_run || { warn "Antigravity CLI could not set itself up. Run agy once in Terminal and quit it. AV Gen tries again too."; [ "$MODE" = agent ] && flush; }
+}
 # Google's own script does the same, and then changes your shell's settings. This leaves those alone.
 get_agy() {
     job agy "$1" "set -e
@@ -785,18 +813,20 @@ mkdir -p \"$HOME/.local/bin\"; chmod 755 \"\$t/antigravity\"
 cp \"\$t/antigravity\" \"$HOME/.local/bin/.agy.new\"; mv \"$HOME/.local/bin/.agy.new\" \"$HOME/.local/bin/agy\""
 }
 
-# BEFORE OFFER_GEMINI=1: read Google's pages again (antigravity.google/terms, /docs/faq, /docs/plans), and compare every line
-# with the finished app: noticeText() in src/app/gemini_account.cpp says the same in Studio.
+# Read against Google's pages (antigravity.google/terms, /docs/faq, /docs/plans) on 2026-12-30. noticeText() in
+# src/app/gemini_account.cpp says the same in Studio: change both.
 gemini_step() {
     step "Gemini"
     say "You describe a scene and Gemini builds it: the scene, the 3D models, how it follows the music."
-    say "It works through Antigravity CLI (agy), Google's command-line tool, with your Google account. You"
-    say "must be 18 or older, in a country where Google offers it. Personal plans have usage limits, and"
-    say "large scenes can use a lot of them."
+    say "This is new in AV Gen. It works through Antigravity CLI (agy), Google's command-line tool, with"
+    say "your Google account. You must be 18 or older, in a country where Google offers it. A free account"
+    say "works. Personal plans have usage limits, and large scenes can use a lot of them. A work or school"
+    say "account works only if its administrator has set Antigravity up."
     gap
     say "${B}What Gemini can see and do inside AV Gen${R}"
     say "• ${B}Leaves your Mac:${R} your messages, notes and attached files, pictures of your scene, and"
-    say "  any file Gemini reads are sent to Google, under the terms of your Google account."
+    say "  any file Gemini reads are sent to Google, under its Antigravity terms, which you accept by using"
+    say "  it: antigravity.google/terms"
     say "• ${B}What Google may do with it:${R} on personal plans, free or paid, Google says it uses this to"
     say "  improve its products and AI, and that its staff and contractors may view it. On Workspace and"
     say "  Team plans, Google says it doesn't use it to train its AI unless that has been changed."
@@ -820,6 +850,12 @@ gemini_step() {
         without gemini
         return
     fi
+    if agy_other; then
+        warn "The Antigravity CLI on this Mac is not signed by Google, so it is not used: $(agy_bin)"
+        say "Delete it, then run: avgen assistant"
+        [ "$MODE" = agent ] && flush
+        return
+    fi
     if [ -z "$(agy_bin)" ]; then
         get_agy "Antigravity CLI" || { warn "Go on without it for now. Try again later: avgen assistant"; [ "$MODE" = agent ] && flush; return; }
         record gemini
@@ -827,10 +863,10 @@ gemini_step() {
         get_agy "a newer Antigravity CLI (AV Gen needs $MIN_AGY)" || { warn "The older one stays for now."; [ "$MODE" = agent ] && flush; }
     fi
     [ $REHEARSE = 1 ] || good "Antigravity CLI $(agy_version)"
-    if [ $REHEARSE = 0 ] && agy_signed_in; then good "Signed in to Google"
+    if [ $REHEARSE = 0 ] && agy_signed_in; then agy_ready
     elif yes_no gemini_login "Sign in to Google for Gemini now? Your browser opens." yes; then
         by_hand gemini_login "Sign in to Google in the browser." "\"$(agy_bin || echo agy)\" login"
-        if [ $REHEARSE = 1 ] || agy_signed_in; then good "Signed in to Google"; else warn "Not signed in yet. Later: agy login"; fi
+        if [ $REHEARSE = 1 ] || agy_signed_in; then agy_ready; else warn "Not signed in yet. Later: agy login"; fi
     else say "Later: agy login"; fi
 }
 assistant_steps() {
@@ -1159,6 +1195,7 @@ check_assistant() {
     elif uses claude; then probe 0 "Claude Code is new enough" "run: claude update" claude_new_enough; fi
     if uses gemini; then
         if [ $REHEARSE = 0 ] && [ -z "$(agy_bin)" ]; then warn "Antigravity CLI is not here yet. Run: avgen assistant"; return 0; fi
+        if agy_other; then warn "Antigravity CLI is not signed by Google, so AV Gen does not use it. Delete it, then run: avgen assistant"; return 0; fi
         probe 0 "Antigravity CLI is new enough" "run: avgen assistant" agy_new_enough
         probe 0 "Signed in to Google" "run: agy login" agy_signed_in
     fi
@@ -1222,7 +1259,7 @@ only_first_run() {
     say "${B}Adding the rest later${R}"
     say "Type ${B}avgen setup${R} in a new Terminal window, or open AV Gen Installer again: you see what is here and"
     say "tick what to add. AV Gen itself stays as it is."
-    uses claude || uses gemini || say "The assistant in AV Gen needs Claude Code, which is not set up yet. That is in the same list."
+    uses claude || uses gemini || say "The assistant in AV Gen needs Claude Code or Antigravity CLI. Neither is set up yet. Both are in the same list."
 }
 
 blackhole_routing() {
@@ -1729,6 +1766,7 @@ find_missing() {
     if [ $OFFER_GEMINI = 1 ]; then
         v=$(agy_bin)
         if [ -z "$v" ]; then lacks gemini "Gemini, the assistant"
+        elif agy_other; then lacks gemini "Gemini, the assistant" "the one here is not signed by Google"
         elif ! agy_new_enough; then lacks gemini "Gemini, the assistant" "too old for AV Gen"
         elif ! agy_signed_in; then lacks gemini "Gemini, the assistant" "not signed in"
         else here "Antigravity CLI, for Gemini"; fi

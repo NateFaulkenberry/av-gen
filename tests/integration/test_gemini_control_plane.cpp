@@ -87,6 +87,7 @@ struct Studio {
     ai::GeminiSetup setup() const {
         ai::GeminiSetup s;
         s.executable = AVGEN_FAKE_AGY;
+        s.signer = gemini::kFakeSigned;
         s.home = rig.home;
         s.effort = "low";
         s.noticeAccepted = true;
@@ -450,7 +451,7 @@ TEST_CASE("An agy whose first line is another launch's gets no message answered 
         auto task = s.plane.submit("wider");
         REQUIRE(s.ends(task, ai::TaskState::Failed));
         CHECK(has(task->outcome().error, "Gemini was not started"));
-        CHECK(has(task->outcome().error, "Claude still works"));
+        CHECK_FALSE(has(task->outcome().error, "Claude")); // nobody set it up here
         CHECK_THAT(s.value(), WithinAbs(before, 1e-3));
         CHECK(s.until([&] { return s.living() == 0; }, 10.0));
     }

@@ -121,7 +121,7 @@
     <choice id="claude" start_selected="false" enabled="alone()" selected="extra()"
             title="Add to 1: Claude, the assistant"
             description="Describe a scene and Claude builds it. It needs a paid Claude plan or an Anthropic Console account. Terminal opens for one short step: it says what Claude can see and do and what is sent to Anthropic, and installs Claude Code only after your yes."/>
-    <choice id="gemini" start_selected="false" enabled="alone()" selected="extra()" title="Add to 1: Gemini, the assistant" description="Describe a scene and Gemini builds it. It needs a Google account. Terminal opens for one short step: it says what Gemini can see and do and what is sent to Google, and installs Google's Antigravity CLI only after your yes."/><!--gemini-->
+    <choice id="gemini" start_selected="false" enabled="alone()" selected="extra()" title="Add to 1: Gemini, the assistant (new)" description="New in AV Gen. Describe a scene and Gemini builds it. It needs a Google account; a free one works. Terminal opens for one short step: it says what Gemini can see and do and what is sent to Google, and installs Google's Antigravity CLI only after your yes."/><!--gemini-->
     <choice id="blackhole" start_selected="false" enabled="alone()" selected="extra()"
             title="Add to 1: BlackHole 2ch (app sound)"
             description="Free, from Existential Audio. It lets AV Gen hear what other apps on this Mac play, such as Logic, Spotify or a browser. It is downloaded from its maker, and its own installer opens after this one.">

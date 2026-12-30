@@ -19,10 +19,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -30,8 +32,15 @@ namespace avgen::ai {
 
 inline constexpr const char* kGeminiAgent = "avgen"; // the role file's name, and what `init` must say
 
+// A code requirement (`man csreq`): Google's own Developer ID team.
+inline constexpr const char* kGoogleSigned = "anchor apple generic and certificate leaf[subject.OU] = \"EQHXZ8M8AV\"";
+// The versions whose every setting somebody has read.
+inline constexpr std::array<const char*, 2> kGeminiCheckedVersions{"1.6.5", "1.6.6"};
+
 struct GeminiLaunchConfig {
     std::filesystem::path executable; // the person's `agy`
+    std::string signer = kGoogleSigned; // what its signature must satisfy, checked before anything is started
+    bool claudeToo = false;             // Claude is set up here, so a refusal may say that it still works
     std::filesystem::path home;       // the HOME it gets; its `.gemini` holds the sign-in
     std::filesystem::path runDir;     // an empty folder of this launch's own, 0700
     std::filesystem::path projectDir;
@@ -65,30 +74,40 @@ struct GeminiExpected {
 
 // The answers agy gives, without a model, to `-p "/permissions"`, `/config` and `/hooks` with `--output-format json`, and
 // its stream's `init` line, held to `expected`. "" when they are what they must be; otherwise what is wrong: the names of what
-// differs, never a value. An answer of another shape than the known one is wrong too: a setting nobody has read could be one
-// that opens something.
+// differs, never a value. An answer of another shape than the known one is wrong too.
+//
+// A setting nobody has read could be one that opens something, so a new one is wrong unless it is null, empty or off. One that
+// only changes how agy looks in a Terminal may be gone. `noted` gets the names of both.
 [[nodiscard]] std::string checkGeminiPermissions(const nlohmann::json& answer, const GeminiExpected& expected);
-[[nodiscard]] std::string checkGeminiConfig(const nlohmann::json& answer, const GeminiExpected& expected);
+[[nodiscard]] std::string checkGeminiConfig(const nlohmann::json& answer, const GeminiExpected& expected, std::string* noted = nullptr);
 [[nodiscard]] std::string checkGeminiHooks(const nlohmann::json& answer, const GeminiExpected& expected);
 [[nodiscard]] std::string checkGeminiInit(const nlohmann::json& line, const GeminiExpected& expected);
 
-// The words a person sees when agy did not report what Studio wrote, and when it reported nothing. The failed check follows.
+// What a person reads when agy is not started. What differed goes to the log. `geminiSaid` ends each sentence.
 inline constexpr const char* kGeminiRefused =
-    "Gemini was not started. This version of Antigravity CLI has not been checked with AV Gen yet. Nothing is wrong with your "
-    "account, and Claude still works.";
+    "Gemini was not started. Antigravity CLI did not confirm the limits AV Gen set for it. Your chat is safe";
 inline constexpr const char* kGeminiNoAnswer =
-    "Gemini was not started. Antigravity CLI did not answer when AV Gen asked it about its limits. Nothing is wrong with your "
-    "account, and Claude still works.";
+    "Gemini was not started. Antigravity CLI did not answer when AV Gen asked it about its limits. Nothing is wrong with your account";
+// agy writes down each server's tools and gives the model their names. When it can't, it gives the model all of them in full
+// with every step, which would use up an allowance fast.
+inline constexpr const char* kGeminiNoToolFolder =
+    "Gemini was not started. Antigravity CLI cannot write in its own folder (.gemini in your home folder), and without that it "
+    "would use up your allowance fast. Nothing is wrong with your account";
+inline constexpr const char* kGeminiNotGoogles =
+    "Gemini was not started. The Antigravity CLI on this Mac is not signed by Google, so AV Gen does not run it. Delete it, then run "
+    "avgen assistant in Terminal. Your chat is safe";
+[[nodiscard]] std::string geminiSaid(std::string_view sentence, bool claudeToo);
+// For a version that is not in `kGeminiCheckedVersions`.
+[[nodiscard]] std::string geminiUnchecked(std::string_view version, bool claudeToo);
 
 inline constexpr const char* kGeminiSignedOut =
     "Gemini was not started. Your Google sign-in is missing or has run out. Open Settings > Gemini, sign in, and send your message "
     "again.";
 
-// agy writes down each server's tools and gives the model their names. When it can't, it gives the model all of them in full
-// with every step, which would use up an allowance fast.
-inline constexpr const char* kGeminiNoToolFolder =
-    "Gemini was not started. Antigravity CLI cannot write in its own folder (.gemini in your home folder), and without that it "
-    "would use up your allowance fast. Nothing is wrong with your account, and Claude still works.";
+// `codesign`'s word on a program: whole, and satisfying `requirement`. A yes is kept for as long as the file stays the same.
+[[nodiscard]] bool codeSatisfies(const std::filesystem::path& program, const std::string& requirement);
+// The command that asks, for whoever waits in another way.
+[[nodiscard]] std::vector<std::string> codesignCommand(const std::filesystem::path& program, const std::string& requirement);
 
 // The ports of the proxies in this environment, each once.
 [[nodiscard]] std::vector<int> proxyPorts(const std::vector<std::string>& environment);
@@ -113,6 +132,8 @@ public:
     [[nodiscard]] Result<nlohmann::json> usage() const;
     // agy says that nobody is signed in (`login --status`). Its exit code only: what it prints names the account, and is dropped.
     [[nodiscard]] bool signedOut() const;
+    // What a person reads when this agy did not report what was written: it asks its version.
+    [[nodiscard]] std::string refusal() const;
 
     [[nodiscard]] const GeminiExpected& expected() const { return expected_; }
     [[nodiscard]] const std::string& mark() const { return mark_; }
@@ -121,18 +142,21 @@ public:
 
 private:
     GeminiLaunch() = default;
+    [[nodiscard]] Result<std::string> run(std::vector<std::string> argv, std::chrono::milliseconds limit, int* code = nullptr) const;
     [[nodiscard]] Result<nlohmann::json> ask(std::vector<std::string> argv, std::chrono::milliseconds limit, int* code = nullptr) const;
 
     std::filesystem::path work_;
     std::string mark_;
     std::vector<std::string> usage_;
     std::vector<std::string> status_;
+    std::vector<std::string> version_;
     std::vector<std::string> asking_; // the command line up to what tells a question from a conversation
     std::vector<std::string> argv_;
     std::vector<std::string> environment_;
     std::vector<std::pair<std::filesystem::path, std::string>> files_; // as written
     GeminiExpected expected_;
     bool resumes_ = false;
+    bool claudeToo_ = false;
 };
 
 } // namespace avgen::ai

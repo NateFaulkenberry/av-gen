@@ -35,6 +35,8 @@ inline constexpr const char* kSecret = "THE-SECRET-WORDS";
 inline constexpr const char* kConversation = "00000000-0000-4000-8000-0000000000aa"; // the stand-in's
 inline constexpr const char* kAsk = "{\"event\":\"user\",\"message\":{\"content\":\"go\"}}\n";
 
+inline constexpr const char* kFakeSigned = "identifier \"avgen_fake_agy\""; // what the linker signs the stand-in with
+
 inline void put(const fs::path& file, const std::string& text) {
     fs::create_directories(file.parent_path());
     std::ofstream(file, std::ios::binary) << text;
@@ -104,6 +106,7 @@ struct Rig {
     [[nodiscard]] avgen::ai::GeminiLaunchConfig config() {
         avgen::ai::GeminiLaunchConfig c;
         c.executable = AVGEN_FAKE_AGY;
+        c.signer = kFakeSigned;
         c.home = home;
         c.runDir = root / ("run" + std::to_string(++runs));
         fs::create_directories(c.runDir);

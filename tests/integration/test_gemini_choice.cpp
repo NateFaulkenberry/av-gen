@@ -37,8 +37,13 @@ fs::path script(const fs::path& folder, const std::string& version, int signedIn
     const fs::path file = folder / "agy";
     gemini::put(file, "#!/bin/sh\necho \"$@\" >> '" + (folder / "calls").string() + "'\nif [ \"$1\" = --version ]; then echo '" + version +
                           "'; exit 0; fi\nif [ \"$1 $2\" = 'login --status' ]; then echo 'someone@example.com'; exit " +
-                          std::to_string(signedIn) + "; fi\nexit 9\n");
+                          std::to_string(signedIn) + "; fi\nif [ \"$5\" = /config ]; then pwd > '" + (folder / "first").string() +
+                          "'; ls -A >> '" + (folder / "first").string() + "'; echo 'someone@example.com'; [ -e '" + (folder / "slow").string() +
+                          "' ] && exec sleep 100; [ -e '" + (folder / "broken").string() +
+                          "' ] && exit 1; mkdir -p \"$HOME/.gemini/antigravity-cli\"; echo x > \"$HOME/.gemini/antigravity-cli/installation_id\"; exit 0; fi\n"
+                          "exit 9\n");
     fs::permissions(file, fs::perms::owner_all);
+    REQUIRE(std::system(("/usr/bin/codesign -f -s - -i avgen_fake_agy '" + file.string() + "' 2>/dev/null").c_str()) == 0);
     return file;
 }
 
@@ -78,6 +83,7 @@ struct Create {
         plane.setReadableFolders({gem.shelf.string()}, gem.access());
         ai::GeminiSetup s;
         s.executable = AVGEN_FAKE_AGY;
+        s.signer = gemini::kFakeSigned;
         s.home = gem.home;
         s.effort = "low";
         s.usageDir = gem.root / "usage";
@@ -183,14 +189,14 @@ TEST_CASE("Studio asks agy its version and sign-in, and keeps nothing it prints"
     gm::GeminiSettings settings;
     const fs::path bin = rig.home / ".local" / "bin";
     {
-        gm::GeminiAccount none(rig.root / "g", settings, "", rig.home);
+        gm::GeminiAccount none(rig.root / "g", settings, "", rig.home, {}, gemini::kFakeSigned);
         none.refresh();
         CHECK(std::string(none.stateText()) == "Not installed");
         CHECK(has(none.problem(), "not installed"));
         CHECK_FALSE(none.signIn().has_value());
     }
     script(bin, "agy version 1.6.5 (abc)", 0);
-    gm::GeminiAccount a(rig.root / "g", settings, "", rig.home);
+    gm::GeminiAccount a(rig.root / "g", settings, "", rig.home, {}, gemini::kFakeSigned);
     CHECK_FALSE(fs::exists(bin / "calls")); // nothing is started for a person who uses Claude
     a.refresh();
     settle(a);
@@ -198,6 +204,7 @@ TEST_CASE("Studio asks agy its version and sign-in, and keeps nothing it prints"
     CHECK(std::string(a.stateText()) == "Signed in");
     CHECK(a.problem().empty());
     CHECK(gemini::textOf(bin / "calls").find("login --status") != std::string::npos);
+    CHECK_FALSE(has(gemini::textOf(bin / "calls"), "/config")); // the person has not agreed to anything
 
     script(bin, "1.6.5", 1);
     a.refresh();
@@ -230,6 +237,103 @@ TEST_CASE("Studio asks agy its version and sign-in, and keeps nothing it prints"
     CHECK(a.problem().empty());
 }
 
+TEST_CASE("An agy that has never run is started once, and only after the sign-in and the agreement", "[unit][gemini][gemini-choice]") {
+    gemini::Rig rig("choice_first");
+    gm::GeminiSettings settings;
+    const fs::path bin = rig.home / ".local" / "bin";
+    const fs::path id = rig.home / ".gemini" / "antigravity-cli" / "installation_id";
+    const auto firsts = [&] {
+        const std::string calls = gemini::textOf(bin / "calls");
+        int n = 0;
+        for (std::size_t at = 0; (at = calls.find("--no-server --output-format json -p /config\n", at)) != std::string::npos; ++at) {
+            ++n;
+        }
+        return n;
+    };
+    gm::GeminiAccount a(rig.root / "g", settings, "", rig.home, {}, gemini::kFakeSigned);
+    script(bin, "1.6.6", 1);
+    settings.noticeAccepted = true;
+    a.refresh();
+    settle(a);
+    a.poll();
+    CHECK(firsts() == 0); // signed out
+    settings.noticeAccepted = false;
+    script(bin, "1.6.6", 0);
+    a.refresh();
+    settle(a);
+    a.poll();
+    CHECK(firsts() == 0); // not agreed
+    CHECK(a.problem().empty());
+
+    SECTION("it works") {
+        settings.noticeAccepted = true;
+        a.poll();
+        CHECK(a.busy());
+        CHECK(has(a.problem(), "getting ready"));
+        settle(a);
+        CHECK(a.problem().empty());
+        CHECK(std::string(a.stateText()) == "Signed in");
+        CHECK(fs::exists(id));
+        const std::string where = gemini::textOf(bin / "first");
+        CHECK(std::count(where.begin(), where.end(), '\n') == 1); // its folder, with nothing in it
+        CHECK_FALSE(fs::exists(where.substr(0, where.find('\n'))));
+        a.refresh();
+        settle(a);
+        a.poll();
+        CHECK(firsts() == 1);
+    }
+    SECTION("it fails, and Check Again tries again") {
+        settings.noticeAccepted = true;
+        gemini::put(bin / "broken", "");
+        a.poll();
+        settle(a);
+        CHECK(has(a.problem(), "run agy once"));
+        CHECK_FALSE(has(a.problem(), "@"));
+        a.poll();
+        a.poll();
+        CHECK(firsts() == 1);
+        fs::remove(bin / "broken");
+        a.refresh();
+        settle(a);
+        a.poll();
+        settle(a);
+        CHECK(a.problem().empty());
+        CHECK(firsts() == 2);
+    }
+    SECTION("it does not end") {
+        settings.noticeAccepted = true;
+        gemini::put(bin / "slow", "");
+        a.poll();
+        a.poll(std::chrono::steady_clock::now() + std::chrono::seconds(31));
+        CHECK_FALSE(a.busy());
+        CHECK(has(a.problem(), "run agy once"));
+    }
+    SECTION("it ran before") {
+        settings.noticeAccepted = true;
+        gemini::put(id, "x");
+        a.poll();
+        CHECK_FALSE(a.busy());
+        CHECK(firsts() == 0);
+        CHECK(a.problem().empty());
+    }
+}
+
+TEST_CASE("A program that is not Google's is never started", "[unit][gemini][gemini-choice][security]") {
+    gemini::Rig rig("choice_signer");
+    gm::GeminiSettings settings;
+    settings.noticeAccepted = true;
+    const fs::path bin = rig.home / ".local" / "bin";
+    script(bin, "1.6.5", 0);
+    gm::GeminiAccount a(rig.root / "g", settings, "", rig.home); // Google's signature is asked for
+    a.openInTerminal = [](const fs::path&) { return true; };
+    a.refresh();
+    settle(a);
+    a.poll();
+    CHECK_FALSE(fs::exists(bin / "calls"));
+    CHECK(has(a.problem(), "not signed by Google"));
+    CHECK_FALSE(a.signIn().has_value());
+}
+
 TEST_CASE("What goes to Google is said in full, and claims nothing Google doesn't", "[unit][gemini][gemini-choice]") {
     std::string all;
     for (const auto& [heading, words] : gm::noticeText()) {
@@ -237,7 +341,7 @@ TEST_CASE("What goes to Google is said in full, and claims nothing Google doesn'
     }
     for (const char* part : {"are sent to Google", "improve its products and AI", "staff and contractors may view it", "On personal plans, free or paid",
                              "On Workspace and Team plans", "Google keeps this until you ask it to delete it.", "confidential", "Enable Telemetry",
-                             "Google doesn't say whether people can still view it", "18 or older", "usage limits", ".gemini", "Readable folders"}) {
+                             "Google doesn't say whether people can still view it", "18 or older", "usage limits", ".gemini", "Readable folders", "antigravity.google/terms", "A free account works", "administrator"}) {
         INFO(part);
         CHECK(has(all, part));
     }

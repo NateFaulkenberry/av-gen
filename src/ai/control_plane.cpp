@@ -473,6 +473,8 @@ Result<void> ControlPlane::ensureGemini() {
         const std::lock_guard lock(configMutex_);
         ensureScratchLocked();
         cfg.executable = geminiSetup_.executable;
+        cfg.signer = geminiSetup_.signer;
+        cfg.claudeToo = !setup_.executable.empty() && !setup_.configDir.empty();
         cfg.home = geminiSetup_.home;
         cfg.projectDir = project_.empty() ? scratch_ : project_;
         cfg.model = geminiModelId(geminiSetup_.model, geminiSetup_.effort);
