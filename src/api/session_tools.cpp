@@ -9,10 +9,13 @@
 
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
+#include "api/answer_parts.hpp"
 #include "api/asset_root.hpp"
+#include "api/jobs.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include <fmt/format.h>
@@ -411,6 +414,51 @@ void registerSessionTools(ai::ToolRegistry& registry) {
             out["stepped"] = frames;
             return ai::ToolResult::ok(std::move(out), fmt::format("stepped {} frame(s) to {:.4f} s", frames,
                                                                   engine.lastRenderTime()));
+        });
+
+    add(registry, kReadAnswerTool, "Read the rest of a long answer",
+        "One part of an answer that was too long to send whole, or of a job's record. An answer that came in part has a "
+        "warning ANSWER_TOO_LARGE with its `id` and `leftOut`, the parts that were cut short; a job's answer has `leftOut` "
+        "too, read with the job's id. `part` is the place, as leftOut gives it (/result/routes, or deeper: /result/routes/12). "
+        "A long list comes a page at a time: pass `nextOffset` as `offset` for the next. Only the agent an answer was "
+        "sent to can read it, and only its last 8 are kept.",
+        schema::object({{"id", schema::string("The id in the warning (answer-3), or a job's id")},
+                        {"part", schema::string("The place to read; absent: all of it, in pages")},
+                        {"offset", schema::integer("Where to go on from: the last page's nextOffset", 0)}},
+                       {"id"}),
+        sessionAnnotations(true),
+        schema::object({{"id", schema::string("The answer or job")},
+                        {"part", schema::string("The place read")},
+                        {"value", json{{"description", "What is there: whole, or this page of it"}}},
+                        {"total", schema::integer("How many items (or characters of text) are there")},
+                        {"nextOffset", json{{"description", "The offset of the next page; null when there is no more"}}},
+                        {"leftOut", json{{"description", "[{part, shown, of}] for an item that was itself too long"}}}},
+                       {"id", "part", "value", "nextOffset"}),
+        [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
+            // An answer's own id is served by the connection that sent it (api/jsonrpc_server.cpp); here, a job's.
+            Session* const session = ctx.session();
+            if (session == nullptr) {
+                return noSession(kReadAnswerTool);
+            }
+            const std::string id = args.at("id").get<std::string>();
+            const auto job = session->jobs().get(id);
+            if (!job) {
+                return ai::ToolResult::failure(ai::ToolErrorCode::NotFound,
+                                               id.starts_with(HeldAnswers::kPrefix)
+                                                   ? fmt::format("'{}' is not kept here: this client is sent every answer whole", id)
+                                                   : fmt::format("no job '{}' in this session", id),
+                                               "give the id from the warning, or a job's id (job.list has them)", json{{"field", "id"}});
+            }
+            auto part = readPart(job->toJson(), args.value("part", std::string{}),
+                                 static_cast<std::size_t>(std::max(0.0, args.value("offset", 0.0))));
+            if (!part) {
+                return ai::ToolResult::failure(ai::ToolErrorCode::NotFound,
+                                               fmt::format("'{}' has no part '{}'", id, args.value("part", std::string{})),
+                                               "give a part from the job's leftOut; an empty part is all of it", json{{"field", "part"}});
+            }
+            (*part)["id"] = id;
+            std::string summary = readAnswerSummary(*part);
+            return ai::ToolResult::ok(std::move(*part), std::move(summary));
         });
 }
 

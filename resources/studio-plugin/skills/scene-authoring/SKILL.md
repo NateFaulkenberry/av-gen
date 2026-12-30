@@ -20,6 +20,10 @@ are one transaction, so the person undoes all of it with one step. Never begin o
    returns the current value, the default, and the hard and soft range a set is clamped to.
 3. `signal.list` names the signals a route can read (`audio.bass`, `beat.pulse`, ...) and the sources in the project (`noise`, `lfo`, ...). `capability.list` says what the
    engine supports: what each domain is for and its tools' names. Give it a `domain` for that one with every tool described.
+4. **Long answers come in parts.** In a big project a list gives short rows, a page at a time: narrow it (`query`, `name`,
+   `group`), or pass `nextOffset` as `offset`. A finished job answers with `verdict` first: whether it worked, its
+   `problems` with the worst first, the numbers and the files. Where an answer has `leftOut`, or a warning
+   ANSWER_TOO_LARGE, read a missing part with `session.read_answer {id, part, offset}`. Never repeat a change to see its result.
 
 ## Build
 
@@ -157,7 +161,7 @@ or two before calling the move done.
 ## Keep the timeline organised
 
 The Sequence panel lists the tracks (sequence actors) in named, nestable groups. Use the `timeline.*` tools for them, not
-a `document.patch` of `timelineGroups`: `timeline.list_groups` (ids, members, `folded`, `arrangedBy`, `ungrouped`),
+a `document.patch` of `timelineGroups`: `timeline.list_groups` (ids, members or their `counts`, `folded`, `arrangedBy`, `ungrouped`; `group` for the members of one),
 `timeline.create_group`, `timeline.move`, `timeline.rename_group`, `timeline.color_group`, `timeline.delete_group` (its tracks stay),
 `timeline.fold`, `timeline.group_activity` (where a group's tracks are active), `timeline.find_tracks` (by id, node, group
 or clip name, or what is active at a moment), and `timeline.organise` for many tracks at once (`auto: true` groups
@@ -361,7 +365,7 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    say what you would like and leave it to them.
 5. **Check the default routes.** A new project routes `audio.bass` to `root/scale`, which scales the whole scene with
    the bass. `modulation.list` shows it; remove it unless that is what the piece should do.
-6. **Rehearse it: play it, do not only look at its peak.** Read `modulation.list`: every route should be `live` (a
+6. **Rehearse it: play it, do not only look at its peak.** Read `modulation.list {notLive: true}`: it should be empty (a
    headless session reports `hazard`, "only while played live", which is expected). Then `rehearsal.run {sweep: true}`
    presses every mapped key as an ordinary player does (velocity 64, 150 ms) in a private copy: fix every dead key and
    weak key, neighbours that move the same targets, and second keys nothing answers. Read `neverMoved`, and look at the

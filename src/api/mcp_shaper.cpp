@@ -187,78 +187,90 @@ json mcpToolsListResult(const json& tools) {
 namespace {
 
 // The envelope, cut to the budget when it is over it (mcpCallToolResult).
-json withinBudget(const json& envelope, const json& inputSchema) {
-    const std::size_t size = envelope.dump(-1, ' ', false, json::error_handler_t::replace).size();
+json withinBudget(const json& envelope, const json& inputSchema, HeldAnswers* held) {
+    const std::size_t size = jsonCharacters(envelope);
     if (size <= kMcpAnswerBudgetChars || !envelope.is_object()) {
         return envelope;
     }
-    json cut = envelope;
-    cut["result"] = nullptr;
-    if (cut.contains("changes") && cut["changes"].is_array() && cut["changes"].size() > 20) {
-        json first = json::array();
-        for (std::size_t i = 0; i < 20; ++i) {
-            first.push_back(cut["changes"][i]);
-        }
-        cut["changes"] = std::move(first);
-    }
-    // A refusal's size is in its details (findings, a list of candidates): its code, message, recovery and the
-    // details' short fields (pointer, path, field) stay.
-    if (const auto error = cut.find("error"); error != cut.end() && error->is_object()) {
-        if (const auto details = error->find("details"); details != error->end() && details->is_object()) {
-            json kept = json::object();
-            for (const auto& [key, value] : details->items()) {
-                const bool shortText = value.is_string() && value.get_ref<const std::string&>().size() <= 500;
-                if (value.is_boolean() || value.is_number() || shortText) {
-                    kept[key] = value;
-                }
-            }
-            *details = std::move(kept);
-        }
-    }
+    const std::string id = held != nullptr ? held->keep(envelope, size) : std::string{};
     std::vector<std::string> arguments;
     if (inputSchema.is_object() && inputSchema.contains("properties") && inputSchema["properties"].is_object()) {
         for (const auto& [name, _] : inputSchema["properties"].items()) {
             arguments.push_back(name);
         }
     }
-    const bool success = envelope.value("success", false);
     // Whether the call did what it was asked is the one thing a cut answer must still say: a change that stands, called
     // again to see its result, would be made twice.
-    const std::string outcome = success ? "The call succeeded and what it did stands: do not repeat a change to see its "
-                                          "result."
-                                        : "The call did not succeed; its error is below.";
-    const std::string ask = arguments.empty()
-                                ? std::string("It takes no arguments to narrow it: use a more specific tool for the part you need.")
-                                : fmt::format("To read less, it takes: {}.", fmt::join(arguments, ", "));
-    // The result's own yes/no and number fields are small and say what happened (applied, dryRun, a count): kept.
-    json fields = json::object();
-    if (const auto it = envelope.find("result"); it != envelope.end() && it->is_object()) {
-        for (const auto& [key, value] : it->items()) {
-            if (value.is_boolean() || value.is_number()) {
-                fields[key] = value;
+    const std::string outcome = envelope.value("success", false)
+                                    ? "The call succeeded and what it did stands: do not repeat a change to see its result."
+                                    : "The call did not succeed; its error is below.";
+    std::string more;
+    if (!id.empty()) {
+        more = fmt::format(" `leftOut` says what is missing; read it with session.read_answer {{id: \"{}\", part, offset}}.", id);
+    }
+    if (!arguments.empty()) {
+        more += fmt::format(" To ask for less, it takes: {}.", fmt::join(arguments, ", "));
+    }
+    const std::string message = fmt::format("The answer was {} characters, more than one reply carries ({}), so this is its first part. {}{}",
+                                            size, kMcpAnswerBudgetChars, outcome, more);
+    constexpr std::size_t kMostChanges = 20, kMostGaps = 12;
+    json cut;
+    // The parts are measured before they are put together, so a first try can come out a little over: then again with less.
+    for (std::size_t room = kMcpAnswerBudgetChars - 1'500 - message.size(); room >= 2'000; room = room * 4 / 5) {
+        std::vector<json> leftOut;
+        cut = envelope;
+        std::size_t left = room;
+        const auto take = [&](const char* key, std::size_t most) {
+            if (const auto it = cut.find(key); it != cut.end()) {
+                *it = firstPart(*it, std::min(left, most), std::string("/") + key, leftOut);
+                left -= std::min(left, jsonCharacters(*it));
+            }
+        };
+        take("summary", 3'000);
+        take("warnings", left);
+        // A refusal's size is in its details (findings, a list of candidates); its code, message and recovery stay whole.
+        if (const auto error = cut.find("error"); error != cut.end() && error->is_object()) {
+            if (const auto details = error->find("details"); details != error->end()) {
+                const std::size_t others = jsonCharacters(*error) - jsonCharacters(*details);
+                left -= std::min(left, others);
+                *details = firstPart(*details, left, "/error/details", leftOut);
+                left -= std::min(left, jsonCharacters(*details));
             }
         }
+        if (const auto changes = cut.find("changes"); changes != cut.end() && changes->is_array() && changes->size() > kMostChanges) {
+            const std::size_t all = changes->size();
+            changes->erase(changes->begin() + static_cast<std::ptrdiff_t>(kMostChanges), changes->end());
+            leftOut.push_back(json{{"part", "/changes"}, {"shown", kMostChanges}, {"of", all}});
+        }
+        take("changes", left / 3);
+        take("result", left);
+        json warning{{"code", "ANSWER_TOO_LARGE"}, {"message", message}, {"leftOutCount", leftOut.size()}};
+        if (!id.empty()) {
+            warning["id"] = id;
+        }
+        if (leftOut.size() > kMostGaps) {
+            leftOut.resize(kMostGaps);
+        }
+        warning["leftOut"] = std::move(leftOut);
+        if (!cut.contains("warnings") || !cut["warnings"].is_array()) {
+            cut["warnings"] = json::array();
+        }
+        cut["warnings"].push_back(std::move(warning));
+        if (cut.contains("summary") && cut["summary"].is_string()) {
+            const std::string summary = cut["summary"].get<std::string>();
+            cut["summary"] = summary + (summary.empty() ? "" : " ") + "(the first part: see warnings)";
+        }
+        if (jsonCharacters(cut) <= kMcpAnswerBudgetChars) {
+            break;
+        }
     }
-    json warning{{"code", "ANSWER_TOO_LARGE"},
-                 {"message", fmt::format("The answer was {} characters, more than one reply carries ({}), so its result "
-                                         "was not sent. {} {}",
-                                         size, kMcpAnswerBudgetChars, outcome, ask)}};
-    if (!fields.empty()) {
-        warning["result"] = std::move(fields);
-    }
-    if (!cut.contains("warnings") || !cut["warnings"].is_array()) {
-        cut["warnings"] = json::array();
-    }
-    cut["warnings"].push_back(std::move(warning));
-    const std::string summary = cut.value("summary", std::string{});
-    cut["summary"] = summary + (summary.empty() ? "" : " ") + "(too large to send: see warnings)";
     return cut;
 }
 
 } // namespace
 
-json mcpCallToolResult(const json& original, const json& inputSchema) {
-    const json envelope = withinBudget(original, inputSchema);
+json mcpCallToolResult(const json& original, const json& inputSchema, HeldAnswers* held) {
+    const json envelope = withinBudget(original, inputSchema, held);
     const bool success = envelope.at("success").get<bool>();
     std::string text = envelope.value("summary", std::string{});
     text += "\n";
@@ -352,11 +364,18 @@ std::string mcpMarkdown(const json& catalogue) {
            "`tools/call` answers a `CallToolResult`:\n\n"
            "- `structuredContent` is the envelope every client receives (`docs/api/protocol.md`): `success`, `result`, "
            "`summary`, `changes`, `warnings`, `transaction`, `job`, and `error {code, message, recovery, details?}` "
-           "on failure. It is the same JSON `avgen serve` answers for the same call.\n"
+           "on failure. It is the same JSON `avgen serve` answers for the same call, but for the two rules below.\n"
            "- `isError` is `!success`. A tool failure, including invalid arguments and a refused permission, is a "
            "result with `isError: true`, so the model can read the error and retry.\n"
            "- `content[0]` is a text block: the summary, a newline, and the envelope as compact JSON, for clients "
            "that do not read `structuredContent`.\n"
+           "- **An answer over 24,000 characters** comes in part, with a warning `ANSWER_TOO_LARGE`: its warnings and error "
+           "whole, the first part of `result`, and `leftOut`, the places cut short as `{part, shown, of}`. The whole is kept "
+           "for this connection only (its last 8): `session_read_answer` with the warning's `id` and a `part` reads the "
+           "rest, a page at a time.\n"
+           "- **A job answers with a verdict.** `job_wait` and `job_status` put `verdict` in the record (whether it worked, "
+           "the problems, worst first, the numbers and the files) and shorten its long lists, which `leftOut` names; "
+           "`session_read_answer` with the job's id reads them. `avgen serve` and `avgen call` get the whole record.\n"
            "- **Files are paths.** A capture or render lists its outputs as absolute paths in the job record "
            "(`job_wait`'s `result.outputs[].path`, with `sha256` and the frame hashes). No image is inlined.\n"
            "- Each tool's `outputSchema` describes the envelope, with the tool's own output schema under `result` "

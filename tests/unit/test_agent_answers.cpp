@@ -239,16 +239,20 @@ TEST_CASE("The MCP shaper never hands over an answer bigger than one reply", "[a
     CHECK(shaped.at("content").at(0).at("text").get<std::string>().size() <= api::kMcpAnswerBudgetChars + 200);
     CHECK(envelope.at("success") == true); // what the call did is not changed by how much of it is sent
     CHECK(shaped.at("isError") == false);
-    CHECK(envelope.at("result").is_null());
+    // ADR-3420: the first part of the result, its short fields whole.
+    CHECK(envelope.at("result").at("applied") == true);
+    CHECK(envelope.at("result").at("total") == 7);
+    CHECK(envelope.at("result").at("items").get<std::string>().size() > 10'000);
     REQUIRE_FALSE(envelope.at("warnings").empty());
     const json& warning = envelope.at("warnings").back();
     CHECK(warning.at("code") == "ANSWER_TOO_LARGE");
     const std::string message = warning.at("message").get<std::string>();
     CHECK(message.find("limit") != std::string::npos);
     CHECK(message.find("offset") != std::string::npos);
-    // A cut answer still says what the call did: that it succeeded, and the result's yes/no and number fields.
+    // A cut answer still says what the call did, and what is missing.
     CHECK(message.find("succeeded") != std::string::npos);
-    CHECK(warning.at("result") == json({{"applied", true}, {"total", 7}}));
+    CHECK(warning.at("leftOut").at(0).at("part") == "/result/items");
+    CHECK(warning.at("leftOut").at(0).at("of") == api::kMcpAnswerBudgetChars * 3);
     api::CallResult refused;
     refused.success = false;
     refused.result = nullptr;

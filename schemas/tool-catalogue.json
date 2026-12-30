@@ -5397,11 +5397,15 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. One that cannot move in this project as it stands says why in `cannotRun`. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.",
+      "description": "Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. One that cannot move in this project as it stands says why in `cannotRun`. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them. A long list comes as short rows, a page at a time (`nextOffset`, `sourcesNextOffset`); narrow it with `query`, or pass `detail`, for every field.",
       "domain": "signal",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "detail": {
+            "description": "true: every field; false: short rows. Absent: every field when it is short enough",
+            "type": "boolean"
+          },
           "eventsOnly": {
             "description": "Only momentary event signals",
             "type": "boolean"
@@ -5412,9 +5416,19 @@
             "minimum": 1.0,
             "type": "integer"
           },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          },
           "query": {
             "description": "Case-insensitive fragment of a name or label, e.g. 'bass', 'kick'",
             "type": "string"
+          },
+          "sourcesOffset": {
+            "description": "The same for `sources`: the last page's sourcesNextOffset",
+            "minimum": 0.0,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -5424,9 +5438,16 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "detail": {
+            "description": "Every field is here; false: short rows, without min, max, settings and parameters",
+            "type": "boolean"
+          },
           "matched": {
             "description": "All matches",
             "type": "integer"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next signals; null when these are the last"
           },
           "signals": {
             "description": "Matches",
@@ -5481,6 +5502,13 @@
               "description": "{kind, name, editable, outputs, settings, parameters}"
             },
             "type": "array"
+          },
+          "sourcesMatched": {
+            "description": "All sources that match",
+            "type": "integer"
+          },
+          "sourcesNextOffset": {
+            "description": "Pass as sourcesOffset for the next sources; null when these are the last"
           }
         },
         "required": [
@@ -6120,11 +6148,34 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Every modulation route: which signal drives which parameter, how hard, with what operation, and whether it is actually bound. An unbound route is a connection that does nothing, so check that field.",
+      "description": "Every modulation route: which signal drives which parameter, how hard, with what operation, and whether it is actually bound. An unbound route is a connection that does nothing, so check that field. A long list comes as short rows (which say so when a route is not live), a page at a time (`nextOffset`); narrow it, or pass `detail`, for each route's chain and liveness.",
       "domain": "modulation",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "detail": {
+            "description": "true: every field; false: short rows. Absent: every field when it is short enough",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Maximum results",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "notLive": {
+            "description": "Only routes that do nothing or are a hazard",
+            "type": "boolean"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Only routes with this fragment in the source or the target, case ignored",
+            "type": "string"
+          },
           "source": {
             "description": "Only routes from this signal",
             "type": "string"
@@ -6141,9 +6192,24 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "detail": {
+            "description": "Every field is here; false: short rows, without chain, liveness and lastOutput",
+            "type": "boolean"
+          },
           "masterGain": {
             "description": "Multiplies every route's amount",
             "type": "number"
+          },
+          "matched": {
+            "description": "All matches",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when these are the last"
+          },
+          "notLive": {
+            "description": "How many of the matches do nothing, or are a hazard",
+            "type": "integer"
           },
           "routes": {
             "description": "The routes, by index",
@@ -6199,6 +6265,10 @@
                 "target": {
                   "description": "Parameter path",
                   "type": "string"
+                },
+                "verdict": {
+                  "description": "In a short row, when it is not live: dead or hazard",
+                  "type": "string"
                 }
               },
               "required": [
@@ -6207,8 +6277,7 @@
                 "target",
                 "amount",
                 "op",
-                "bound",
-                "chain"
+                "bound"
               ],
               "type": "object"
             },
@@ -8491,11 +8560,20 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The capability registry, generated from the scene: each character's activities (semantic names; whether each exists on its loaded rig and how long it plays), locomotion speeds and jump envelope; the camera vocabulary; event kinds and whether each renders deterministically; effect types and instances. Ask before planning an action -- a capability not listed does not exist.",
+      "description": "The capability registry, generated from the scene: each character's activities (semantic names; whether each exists on its loaded rig and how long it plays), locomotion speeds and jump envelope; the camera vocabulary; event kinds and whether each renders deterministically; effect types and instances. Ask before planning an action -- a capability not listed does not exist. In a big scene its long lists are cut short and named in `leftOut` as {part, shown, of}: pass that `part` to read one whole.",
       "domain": "director",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "offset": {
+            "description": "With part: where to go on from, the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "part": {
+            "description": "One part of the registry, as leftOut gives it (/reactive)",
+            "type": "string"
+          },
           "subject": {
             "description": "A character's id; omit for everything",
             "type": "string"
@@ -11344,6 +11422,89 @@
       },
       "since": 1,
       "title": "Step time"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "One part of an answer that was too long to send whole, or of a job's record. An answer that came in part has a warning ANSWER_TOO_LARGE with its `id` and `leftOut`, the parts that were cut short; a job's answer has `leftOut` too, read with the job's id. `part` is the place, as leftOut gives it (/result/routes, or deeper: /result/routes/12). A long list comes a page at a time: pass `nextOffset` as `offset` for the next. Only the agent an answer was sent to can read it, and only its last 8 are kept.",
+      "domain": "session",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The id in the warning (answer-3), or a job's id",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "part": {
+            "description": "The place to read; absent: all of it, in pages",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "session_read_answer",
+      "name": "session.read_answer",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The answer or job",
+            "type": "string"
+          },
+          "leftOut": {
+            "description": "[{part, shown, of}] for an item that was itself too long"
+          },
+          "nextOffset": {
+            "description": "The offset of the next page; null when there is no more"
+          },
+          "part": {
+            "description": "The place read",
+            "type": "string"
+          },
+          "total": {
+            "description": "How many items (or characters of text) are there",
+            "type": "integer"
+          },
+          "value": {
+            "description": "What is there: whole, or this page of it"
+          }
+        },
+        "required": [
+          "id",
+          "part",
+          "value",
+          "nextOffset"
+        ],
+        "type": "object"
+      },
+      "since": 1,
+      "title": "Read the rest of a long answer"
     },
     {
       "annotations": {
@@ -17606,11 +17767,21 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are counted, not listed.",
+      "description": "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are counted, not listed. When the groups hold a lot, each comes with `counts` instead of `members`: pass `group` for one group's members, a page at a time (`nextOffset`).",
       "domain": "timeline",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "group": {
+            "description": "One group, with its members: an id, or a name only one group has",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "mcpName": "timeline_list_groups",
@@ -17618,8 +17789,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -17633,11 +17816,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -17700,9 +17889,14 @@
             "type": "number"
           },
           "limit": {
-            "description": "The most tracks to list (default 200)",
+            "description": "The most tracks to list (default 200, and as many as fit one reply)",
             "maximum": 5000.0,
             "minimum": 1.0,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
             "type": "integer"
           },
           "text": {
@@ -17719,6 +17913,9 @@
         "properties": {
           "count": {
             "description": "How many tracks match"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "tracks": {
             "description": "[{track, kind, node, groups, clips}], up to limit: actors in sequence order, then parameter tracks, then routes"
@@ -17886,7 +18083,7 @@
         "additionalProperties": true,
         "properties": {
           "groups": {
-            "description": "As timeline.list_groups"
+            "description": "The groups it changed, as timeline.list_groups gives them"
           },
           "id": {
             "description": "The new group's id"
@@ -17977,8 +18174,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -17992,11 +18201,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -18064,8 +18279,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -18079,11 +18306,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -18151,8 +18384,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -18166,11 +18411,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -18233,8 +18484,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -18248,11 +18511,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -18465,19 +18734,19 @@
         "additionalProperties": true,
         "properties": {
           "groups": {
-            "description": "As timeline.list_groups"
+            "description": "The groups it changed, as timeline.list_groups gives them"
           },
           "made": {
-            "description": "Ids of groups made"
+            "description": "Ids of groups made; the first 20 of `madeCount`"
           },
           "placed": {
-            "description": "Tracks put into a group"
+            "description": "Tracks put into a group; the first 20 of `placedCount`"
           },
           "removed": {
-            "description": "Names of empty groups removed"
+            "description": "Names of empty groups removed; the first 20 of `removedCount`"
           },
           "skipped": {
-            "description": "\"<track>: <why>\" for tracks left where they were"
+            "description": "\"<track>: <why>\" for tracks left where they were; the first 20 of `skippedCount`"
           }
         },
         "required": [
@@ -20763,11 +21032,25 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. `opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. A surface shader also gives its node, its material and how many parts of the scene wear it; one of the stage over gives the layer it reads in `images`.",
+      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. `opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. A surface shader also gives its node, its material and how many parts of the scene wear it; one of the stage over gives the layer it reads in `images`. A long list comes as short rows, a page at a time (`nextOffset`): each input as its name and value (its parameter is shader/<layer>/<input>). Pass `name` for one layer with everything.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "detail": {
+            "description": "true: every field; false: short rows. Absent: every field when it is short enough",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "One layer, with every field",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "mcpName": "shader_list",
@@ -20775,12 +21058,23 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "detail": {
+            "description": "Every field is here; false: short rows, whose inputs are {name, value}",
+            "type": "boolean"
+          },
           "layers": {
             "description": "The layers, in drawing order",
             "items": {
               "description": "{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, images?: {input: {id, name}}, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?, choices?: [{value, name}]}], error?}"
             },
             "type": "array"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when these are the last"
+          },
+          "total": {
+            "description": "How many layers there are",
+            "type": "integer"
           }
         },
         "required": [
