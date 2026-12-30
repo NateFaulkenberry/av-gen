@@ -1,6 +1,6 @@
 # ADR-3400: Gemini runs through the person's own Antigravity CLI, behind three walls
 
-Status: proposed (design approved; nothing built)
+Status: accepted; the seam, the launch and the three walls are built and tested, and nothing in Studio starts them yet
 
 ## Context
 
@@ -33,11 +33,27 @@ a recording made before the change (`tests/integration/test_claude_launch_bytes.
 
 **Three walls**, each tested with the other two removed:
 
-1. *The launch check.* The rules, mode, hook and agent agy reports must equal what Studio wrote. A check that cannot be
-   read, or that has another shape than the known one, refuses the launch and says so.
+1. *The rules and the launch check.* agy is given an allow list, and before each launch Studio asks it (`/permissions`,
+   `/config`, `/hooks`) what is in force. The answers must equal what Studio wrote; the stream's `init` line must name the
+   same agent, model, folder and mode. A check that cannot be read, or that has another shape than the known one, refuses the
+   launch and says so. That includes a setting 1.6.5 did not have: a new version of agy can stop Gemini in Studio until
+   somebody has read what is new. `GeminiLaunch` holds the command line and is only made by passing the check.
 2. *The hook*, on every tool: `read_file` in the allowed folders, `search_web` and AV Gen's own tools. Anything else, a new
-   tool included, is refused.
+   tool included, is refused. agy ignores a hook that fails, so the hook's shell command answers "deny" when the guard did
+   not end well, and the guard ends itself long before agy's time limit.
 3. *A macOS sandbox* Studio writes around the process. It does not depend on agy.
+
+**What one wall alone does not stop** (`tests/integration/test_gemini_escape.cpp` holds each of these to it):
+
+- The sandbox leaves agy its own folder, sign-in and chats, its run folder and the network, because agy needs them. The hook
+  and the rules close those to the model.
+- A hard link is the same file under another name, and the sandbox and the rules know a file by the name it was asked for by.
+  The hook refuses a file with a second name. So a hard link put in a file's place after the hook has looked, and before
+  agy reads, gets through. Only something that can already write in the project can do that; agy's own process cannot make one.
+- A symbolic link put there in the same moment is stopped by the sandbox.
+
+**`files.list` and `files.search`** give a Gemini role the looking around that Claude Code has in Glob and Grep. They follow the
+session's path policy and are given to a Gemini session only, so Claude's tools stay as they were.
 
 **The login keychain file is readable to agy, never writable.** agy keeps its Google sign-in in the login keychain. In the
 sandbox, with that file closed, it reported that it was not signed in; with it readable, the sign-in worked. The file is
@@ -50,7 +66,7 @@ not touched. Only Gemini models are offered, and paid credits are off (`"useG1Cr
 ## Not proved against the real agy
 
 The owner limits real runs to one basic check at the end. The tests use a stand-in, which shows that Studio's side is
-right, not that agy behaves as the stand-in does. Open until a real run, or accepted as unproven:
+right, not that agy behaves as the stand-in does. The first seven are accepted as known gaps:
 
 - A broken hook (crash, time-out, garbage) really falls through to the rules, as documented.
 - Rules in the person's own `~/.gemini` that allow everything: whether `--settings` replaces or joins them. The launch
@@ -62,5 +78,12 @@ right, not that agy behaves as the stand-in does. Open until a real run, or acce
 - A usage limit in the middle of a turn, and an expired sign-in: their exact words.
 - A sign-in refreshed inside the sandbox, which may need the keychain written.
 - Skills given through a role's file.
+
+Added while building, for the one real check to show:
+
+- The sandbox here is tighter than the one agy ran in: its temporary folder is the run's own, the user's temporary folder is
+  closed, and opening an application or leaving a job behind is refused.
+- agy gets a short list of environment variables, and the ticket for AV Gen's tools through `env` in `mcp_config.json`.
+- The exact values of a few `/config` settings that were seen only as text (`statusLine`, `trustedWorkspaces`, `sandboxProxy`).
 
 The sandbox tests are not in this list: they run real programs under the real profile.
