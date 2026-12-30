@@ -18,6 +18,6 @@ Four tools: `text.set`, `text.shape`, `text.list`, `text.remove`. The first two 
 
 ## Consequences
 
-- The panel's inspector reads the parameters before it writes them. It used to write its own copy each frame, over whatever a tool or a slider had set on the selected layer.
-- A shader layer runs before the words are drawn and cannot act on them.
+- The panel's name and words fields follow a change made elsewhere while they are not being typed in. They used to keep the old text of the selected layer, and one key press put it back.
+- A background, post or late shader layer runs before the words are drawn and cannot act on them.
 - Picture files are not layers yet. The compositor draws every layer from one glyph texture; a picture needs its own.

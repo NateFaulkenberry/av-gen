@@ -115,6 +115,11 @@ Result<void> Engine::applyCompositionBlock(const json& value) {
             if (auto r = layer->assign(e); !r) {
                 return r;
             }
+            for (const std::string& path : layer->parameterPaths()) {
+                if (params::IParameter* p = params_.find(path); p != nullptr) {
+                    p->resetFinal(); // a reader before the next frame sees what was asked for
+                }
+            }
         } else {
             auto made = comp::Layer::fromJson(e);
             if (!made) {

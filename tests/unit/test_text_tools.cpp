@@ -151,12 +151,13 @@ TEST_CASE("words an agent makes leave the person's layers as they are", "[text-t
     theirs.name = "title";
     const std::uint32_t id = theirs.id;
     const comp::Layer* where = &theirs;
-    const params::IParameter* opacity = rig.engine.params().find(theirs.parameterPath("opacity"));
     const json was = rig.layers().at(0);
     CHECK(was.at("owner") == "person");
 
     CHECK(rig.refused("text.set", {{"name", "title"}, {"text", "YOURS"}}).error->code == ai::ToolErrorCode::Conflict);
     CHECK(rig.refused("text.remove", {{"name", "title"}}).error->code == ai::ToolErrorCode::NotFound);
+    // after the refusals: a rollback reads the scene again, which registers every parameter anew
+    const params::IParameter* opacity = rig.engine.params().find(theirs.parameterPath("opacity"));
     rig.ok("text.set", {{"name", "other"}, {"text", "YOURS"}, {"order", "top"}});
     rig.ok("text.set", {{"name", "other"}, {"text", "OURS"}});
     CHECK(rig.layers().at(0) == was);
