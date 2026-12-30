@@ -111,6 +111,10 @@ public:
     // A take's looks (src/take): while `on`, a picker shows what `showRecorded` last gave it.
     void setRecorded(bool on);
     void showRecorded(std::string_view name, const params::Look& look, float transition);
+    // The changes still coming in at the last update, by picker, and one of them taken up again after `showRecorded`
+    // (false when the picker's slots are no longer what it was written for).
+    [[nodiscard]] nlohmann::json fadesUnderWay() const;
+    bool resumeRecorded(std::string_view name, const nlohmann::json& fade);
 
     [[nodiscard]] std::vector<LookPickerStatus> status() const;
     // The looks shown live, by picker; what an earlier show left. `keptSerial` moves when there is more to keep.
@@ -171,6 +175,8 @@ private:
         params::Look look;
         float transitionNow = 0.0f;
         float progress = 1.0f;
+        params::LookMix from; // of a change still coming in; else empty
+        double since = 0.0;   // and how long ago it began
         std::uint64_t serial = 0;
         double shownAt = -1.0;
         bool showsSong = false;
