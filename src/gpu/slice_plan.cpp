@@ -132,8 +132,25 @@ void SliceBook::learnBands(std::string_view label, double pixels, double ms, dou
     c.measuredAt = changes_;
 }
 
-BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost)
-    : tuning_(tuning), height_(height), knownRowMs_(std::max(rowMs, 0.0)), unmeasured_(!(rowMs > 0.0)), cost_(cost) {
+namespace {
+
+std::string forgivenKey(std::string_view label, double pixels) {
+    return std::string(label) + '#' + std::to_string(sizeClass(pixels));
+}
+
+} // namespace
+
+BandWalk SliceBook::walk(std::string_view label, std::uint32_t width, std::uint32_t height, const SliceTuning& t,
+                         RowCost cost, bool probe) const {
+    const bool mayForgive = !forgiven_.contains(forgivenKey(label, static_cast<double>(width) * height));
+    return {height, probe ? 0.0 : peakRowMs(label, width, height), t, cost, mayForgive};
+}
+
+void SliceBook::forgive(std::string_view label, double pixels) { forgiven_.insert(forgivenKey(label, pixels)); }
+
+BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost, bool mayForgive)
+    : tuning_(tuning), height_(height), knownRowMs_(std::max(rowMs, 0.0)), unmeasured_(!(rowMs > 0.0)), cost_(cost),
+      mayForgive_(mayForgive) {
     // Unmeasured: a 64th of the picture. A frame that would take 5 s whole starts with about 80 ms.
     rows_ = rowMs > 0.0 ? aligned(tuning_.targetMs / rowMs) : aligned(static_cast<double>(height) / 64.0);
 }
@@ -167,7 +184,7 @@ void BandWalk::done(double ms) {
     // program on the GPU, takes that long once. Nothing is learnt from it; a second is the pass. No band is under
     // `minRows`, so the one after it is that, without the rows a last band would take in.
     const bool slow = rows < 2 * tuning_.minRows && ms > tuning_.refuseAboveMs;
-    afterSlow_ = slow && !forgave_;
+    afterSlow_ = slow && mayForgive_ && !forgave_;
     if (afterSlow_) {
         forgave_ = true;
         return;

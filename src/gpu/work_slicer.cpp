@@ -179,7 +179,7 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
     if (!cutAndWait(encoder, fmt::format("before {}", label))) {
         return;
     }
-    BandWalk walk(height, probe ? 0.0 : book_.peakRowMs(label, width, height), t, cost);
+    BandWalk walk = book_.walk(label, width, height, t, cost, probe);
     BandPass pass(desc);
     ++stats_.slicedPasses;
     const auto drawBand = [&](BandWalk::Band b, bool first) {
@@ -215,6 +215,7 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
         const bool forgave = walk.forgave();
         walk.done(lastPieceMs_);
         if (walk.forgave() && !forgave) {
+            book_.forgive(label, static_cast<double>(width) * height);
             log::warn("[gpu] '{}' took {:.0f} ms for rows {}-{} of {} ({} wide): once is not believed", label, lastPieceMs_,
                       b.begin, b.end, height, width);
         }

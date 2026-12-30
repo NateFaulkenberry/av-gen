@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace avgen::gpu {
 
@@ -94,6 +95,8 @@ private:
     bool viewChanged_ = false;
 };
 
+class BandWalk;
+
 // What each pass costs, by label and size. One label may name passes of many sizes (a glow's levels), and a small one
 // says little about a large one: part of its time is there whatever its size, and the clock charges it with whatever
 // overlapped it. So a size answers for itself, within a factor of two, and lends its cost only to a size never drawn.
@@ -129,7 +132,17 @@ public:
     void learnWhole(std::string_view label, double pixels, double ms, std::uint32_t drawnAt = 0xffffffffu);
     // A pass drawn in bands: its bands' own times, summed. Taken as it is: it was measured on an idle queue.
     void learnBands(std::string_view label, double pixels, double ms, double peakRowMs, double width);
-    void clear() { costs_.clear(); }
+    void clear() {
+        costs_.clear();
+        forgiven_.clear();
+    }
+    // The walk for a pass about to be cut; `probe`: as if nothing were known of its rows. A pass of this label and size
+    // that had a slow band forgiven in this render is not forgiven another: heavy in every frame, it is refused.
+    [[nodiscard]] BandWalk walk(std::string_view label, std::uint32_t width, std::uint32_t height, const SliceTuning& t,
+                                RowCost cost, bool probe) const;
+    void forgive(std::string_view label, double pixels);
+    // Another render begins: every pass may be forgiven once again. A live session is one, and never refuses anyway.
+    void newRender() { forgiven_.clear(); }
     // Whether a pass near this size was measured.
     [[nodiscard]] bool measured(std::string_view label, double pixels) const;
     // The cost that answers for this size.
@@ -142,6 +155,7 @@ private:
     };
     using Sizes = std::array<Cost, kSizes>;
     std::unordered_map<std::string, Sizes, Hash, std::equal_to<>> costs_;
+    std::unordered_set<std::string> forgiven_; // label and size class
     std::uint32_t changes_ = 0;
 };
 
@@ -153,13 +167,14 @@ public:
         std::uint32_t end = 0;
     };
     // `rowMs` is the dearest row known (0: nothing is known, start thin).
-    BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost = RowCost::Uneven);
+    BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost = RowCost::Uneven,
+             bool mayForgive = true);
     [[nodiscard]] bool finished() const { return next_ >= height_; }
     [[nodiscard]] Band next() const; // the band to draw now
     void done(double ms);            // it was drawn, in this long
     // Two bands as small as a band gets ran past `refuseAboveMs`: cutting cannot help.
     [[nodiscard]] bool stuck() const { return stuck_; }
-    // One such band is not believed, once a walk: the band after it is `minRows`, and nothing goes out without a wait.
+    // With `mayForgive`, the first such band is not believed: the band after it is `minRows`, and nothing goes out without a wait.
     // What the walk measured is then missing that band, and is not to be learnt.
     [[nodiscard]] bool forgave() const { return forgave_; }
     // The rows left would fit one piece even if they cost four times what the last ones did, and as much as the dearest row
@@ -198,6 +213,7 @@ private:
     double knownRowMs_ = 0.0; // the constructor's `rowMs`
     bool unmeasured_ = false; // nothing was known when the walk began
     RowCost cost_ = RowCost::Uneven;
+    bool mayForgive_ = true;
 };
 
 } // namespace avgen::gpu

@@ -242,6 +242,27 @@ TEST_CASE("After a slow band that is not believed the walk goes on at its smalle
     CHECK(walk.stuck());
 }
 
+TEST_CASE("A pass is forgiven one slow band a render, not one a frame", "[gpu][slices][adr3274]") {
+    const SliceTuning tuning = SliceTuning::render();
+    const double pixels = 1920.0 * 1080.0;
+    SliceBook book;
+    BandWalk first = book.walk("march", 1920, 1080, tuning, RowCost::March, true);
+    first.done(14000.0);
+    REQUIRE(first.forgave());
+    book.forgive("march", pixels);
+    BandWalk second = book.walk("march", 1920, 1080, tuning, RowCost::March, true); // the next frame
+    second.done(14000.0);
+    CHECK_FALSE(second.forgave());
+    CHECK(second.stuck());
+    BandWalk other = book.walk("fog", 1920, 1080, tuning, RowCost::March, true);
+    other.done(14000.0);
+    CHECK_FALSE(other.stuck());
+    book.newRender();
+    BandWalk again = book.walk("march", 1920, 1080, tuning, RowCost::March, true);
+    again.done(14000.0);
+    CHECK_FALSE(again.stuck());
+}
+
 TEST_CASE("The live window cuts only what would hold the display up", "[gpu][slices][adr3274]") {
     const SliceTuning live = SliceTuning::live();
     SliceBook book;
