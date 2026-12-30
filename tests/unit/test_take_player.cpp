@@ -1147,6 +1147,29 @@ TEST_CASE("Takes are listed, finished after a crash, and renamed without overwri
     CHECK_FALSE(take::takeBeingRecorded(takes / "live"));
 }
 
+TEST_CASE("The takes list has a new take the moment recording ends, and repairs nothing during a show", "[take][library][takes]") {
+    Rig rig;
+    const fs::path takes = rig.dir / "takes";
+    makeTake(rig.dir, "first", playing());
+    ui::workspace::TakesShelf shelf;
+    const auto start = std::chrono::steady_clock::now();
+    const auto ms = [&](int n) { return start + std::chrono::milliseconds(n); };
+    CHECK(shelf.view(takes, "live", ms(0), false).rows.size() == 1);
+    const fs::path live = makeTake(rig.dir, "live", playing());
+    CHECK(shelf.view(takes, "live", ms(10), false).rows.size() == 1); // read once a second
+    CHECK(shelf.view(takes, "", ms(20), false).rows.size() == 2);     // Stop: at once
+
+    auto header = nlohmann::json::parse(std::ifstream(live / take::kHeaderFile));
+    header["state"] = "recording";
+    std::ofstream(live / take::kHeaderFile) << header.dump();
+    CHECK_FALSE(shelf.view(takes, "", ms(9000), false).rows.at(1).canPlay);
+    CHECK_FALSE(take::loadTake(live).has_value()); // a damaged take is not mended beside a show
+    CHECK(shelf.view(takes, "", ms(9100), true).rows.at(1).canPlay); // Show setup mends it, straight after
+    REQUIRE(take::renameTake(live, "encore").has_value());
+    shelf.changed();
+    CHECK(shelf.view(takes, "", ms(9110), true).rows.at(0).name == "encore");
+}
+
 TEST_CASE("Deleting a take hands its folder to the Trash, and never a take being recorded", "[take][library]") {
     Rig rig;
     const fs::path takes = rig.dir / "takes";

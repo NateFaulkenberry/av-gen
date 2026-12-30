@@ -77,6 +77,9 @@ struct RenderHost {
     // Choose...: the app's file dialog (a folder for a sequence, a save file for a video); `done` gets the path, or is
     // not called when the dialog is cancelled.
     std::function<void(bool video, std::function<void(std::string)> done)> chooseOutput;
+    // Lets the person's session write in a folder the person named here: picked in the dialog, or typed. Empty when it may;
+    // otherwise why not. Never an agent's session.
+    std::function<std::string(const std::filesystem::path& folder)> allowFolder;
     // ADR-186's limits lifted in the viewport too ("Viewport matches render"): the editor's own, not the project's.
     std::function<bool()> viewportMatchesRender;
     std::function<void(bool)> setViewportMatchesRender;
@@ -137,7 +140,6 @@ private:
     std::string problem_;       // the form's own: what to change
     std::string callError_;     // the engine's answer to the last submit
     std::string callRecovery_;
-    std::string callCode_;
     bool callInFlight_ = false;
     // The job a submit returned, until the jobs list shows it (the feed re-lists a table 4 times a second): the queue
     // must not submit again in that gap.
@@ -146,7 +148,7 @@ private:
     std::uint64_t generation_ = 0;
     std::uint64_t stampSerial_ = 0;
     std::string lastStamp_;
-    char pathBuffer_[256] = {};
+    char pathBuffer_[1024] = {};
 
     // output.list
     nlohmann::json outputsJson_;

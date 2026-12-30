@@ -4,6 +4,8 @@
 
 #include <fmt/format.h>
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -44,6 +46,41 @@ std::string pathForForm(const std::string& chosen, const std::string& folder) {
         return chosen;
     }
     return rel.generic_string();
+}
+
+std::string cannotSaveTo(const std::string& path) {
+    return fmt::format("AV Gen can't save to {}. Choose another place.", path);
+}
+
+OutputPlace outputPlace(const RenderForm& form, const std::filesystem::path& projectFolder, const std::filesystem::path& home) {
+    namespace fs = std::filesystem;
+    OutputPlace out;
+    out.path = form.path;
+    if (form.path.empty() || form.path != form.personPath || projectFolder.empty()) {
+        return out;
+    }
+    const fs::path given = form.path.starts_with("~/") && !home.empty() ? home / form.path.substr(2) : fs::path(form.path);
+    fs::path at = (given.is_absolute() ? given : projectFolder / given).lexically_normal();
+    if (!at.has_filename()) {
+        at = at.parent_path(); // "frames/" is "frames"
+    }
+    const fs::path inside = at.lexically_relative(projectFolder.lexically_normal());
+    if (!inside.empty() && *inside.begin() != "..") {
+        return out;
+    }
+    out.path = at.string();
+    std::error_code ec;
+    const bool video = form.output == RenderOutputKind::Video;
+    const bool there = !video && fs::is_directory(at, ec);
+    const fs::path mustExist = there ? at : at.parent_path();
+    if (!fs::is_directory(mustExist, ec)) {
+        out.problem = fmt::format("There is no folder {}.", mustExist.string());
+    } else if (::access(mustExist.c_str(), W_OK) != 0 || (!video && !there && fs::exists(at, ec))) {
+        out.problem = cannotSaveTo(at.string());
+    } else {
+        out.folder = video ? mustExist : at;
+    }
+    return out;
 }
 
 std::string clockLabel(double seconds) {

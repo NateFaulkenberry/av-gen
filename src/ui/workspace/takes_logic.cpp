@@ -26,4 +26,28 @@ TakesView takesView(const std::vector<take::TakeSummary>& takes, const std::stri
     return view;
 }
 
+TakesView TakesShelf::view(const std::filesystem::path& folder, const std::string& busyName,
+                           std::chrono::steady_clock::time_point now, bool repair) {
+    const bool opened = folder != folder_ || now - read_ > std::chrono::seconds(3);
+    if (opened) {
+        repaired_ = false;
+    }
+    const bool mend = repair && !repaired_;
+    if (stale_ || mend || folder != folder_ || busyName != busy_ || now - read_ > std::chrono::seconds(1)) {
+        stale_ = false;
+        folder_ = folder;
+        busy_ = busyName; // a take that has just ended is on the disk by now
+        read_ = now;
+        found_.clear();
+        if (!folder.empty()) {
+            if (mend) {
+                take::recoverCutTakes(folder);
+            }
+            found_ = take::listTakes(folder);
+        }
+        repaired_ = repaired_ || mend;
+    }
+    return takesView(found_, busyName);
+}
+
 } // namespace avgen::ui::workspace
