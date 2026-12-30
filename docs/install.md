@@ -122,6 +122,8 @@ Google's pages again before Gemini is offered.
   staff and contractors may view it. Google asks you not to submit anything confidential.
 - **Turning that off:** run `agy` in Terminal, type `/config` and switch off Enable Telemetry. Google still uses your data to
   run the service, handle feedback and keep it safe. Google doesn't say whether people can still view it.
+- **What it can read:** the open project and `Documents/AV Gen`, and folders you add in Settings > Gemini > Readable folders.
+- **Kept on your Mac:** Antigravity CLI keeps its own copy of the chats and pictures in `~/.gemini`.
 - You must be 18 or older, in a country where Google offers it. Personal plans have usage limits.
 
 ## Good to know
@@ -133,7 +135,7 @@ Google's pages again before Gemini is offered.
 - **A copy you build yourself** asks for the microphone in Terminal's name, because Terminal starts it, and a
   rebuild can make macOS ask again for folders such as the Desktop.
 - **AV Gen has its own Claude sign-in** (Settings > Claude > Accounts), apart from the one in Terminal.
-- **Adobe Substance 3D is optional and paid.** If Designer, Painter or Sampler is in Applications, Claude can use
+- **Adobe Substance 3D is optional and paid.** If Designer, Painter or Sampler is in Applications, the assistant can use
   it for richer materials. You don't need them, and a normal Creative Cloud plan does not include them. The
   installer explains this and can open Adobe's page; it never installs them.
 - **Houdini Apprentice** is for non-commercial work only.

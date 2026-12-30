@@ -1,6 +1,7 @@
 # ADR-3400: Gemini runs through the person's own Antigravity CLI, behind three walls
 
-Status: accepted; the seam, the launch and the three walls are built and tested, and nothing in Studio starts them yet
+Status: accepted; built and tested against a stand-in for agy. The installer does not offer Gemini until one check against
+the real agy has been made
 
 ## Context
 
@@ -30,6 +31,18 @@ Seen on agy 1.6.5 (the recordings in `tests/fixtures/agy/` are from those runs, 
 a recording made before the change (`tests/integration/test_claude_launch_bytes.cpp`).
 
 **Each role is its own process**, with its own settings, hook, ticket and attach endpoint. agy's own subagents stay off.
+The orchestrator starts an agent with AV Gen's `agent.start` (a role, a short name, what to do), sees them with `agent.list`
+and ends one with `agent.stop`; Claude is never offered these. At most three agents work at once, or fewer if the person says
+so. An agent's last words come back to the orchestrator as a message, as Claude Code's do. Engine works at Medium effort and
+the others at High, until the person chooses.
+
+**No agy is left behind.** Stop, an agent's end, another project, another assistant, closing Studio: each ends the process by
+its own process id (SIGTERM, then SIGKILL after 1.5 s), and then what it started, which is known by a mark in its environment
+that is made for that one launch. If Studio itself dies, a small watcher beside each agy sees it and does the same.
+
+**The run folder** (`<temporary folder>/avgen-gemini/<project>/<role>`, 0700) holds the settings, the hook, the sandbox
+profile and agy's temporary files. agy reads the ticket for AV Gen's tools from it whenever it starts the relay, so the file
+stays for as long as the process does. The ticket is good for that one role and that one process.
 
 **Three walls**, each tested with the other two removed:
 
@@ -60,13 +73,25 @@ sandbox, with that file closed, it reported that it was not signed in; with it r
 encrypted. No AV Gen process opens it, and its path and contents go into no log, report or crash file. If agy ever needs
 to write it, the rule is not widened: the work stops and the owner decides.
 
+**The person chooses, and agrees first.** One assistant is in use, chosen in Settings or in Create; Claude unless the person
+says otherwise. It cannot change while a request runs or is paused. Each assistant keeps its own conversation in the project's
+journal (`session` for Claude, as before; `geminiSession` for Gemini), and an iteration's record says `"assistant": "gemini"`
+when Gemini was asked. With its next request an assistant is told what the other was asked and did since.
+
+Before the first message to Gemini a person reads what goes to Google and agrees, once. A project Claude worked on last asks
+again, because its chat, notes and pictures then go to another company. The control plane holds both: nothing that starts a
+request can pass them. There is no such notice for Claude, by the owner's decision.
+
+Studio asks `agy login --status` for its exit code and drops what it prints. It does that only when Gemini is in use or its
+page of Settings is open. "Sign in" opens Terminal with `agy login`.
+
 **agy does not update itself in the runs Studio starts** (`AGY_CLI_DISABLE_AUTO_UPDATE=1`). The person's own use of it is
 not touched. Only Gemini models are offered, and paid credits are off (`"useG1Credits": false`).
 
 ## Not proved against the real agy
 
 The owner limits real runs to one basic check at the end. The tests use a stand-in, which shows that Studio's side is
-right, not that agy behaves as the stand-in does. The first seven are accepted as known gaps:
+right, not that agy behaves as the stand-in does. These eight are accepted as known gaps:
 
 - A broken hook (crash, time-out, garbage) really falls through to the rules, as documented.
 - Rules in the person's own `~/.gemini` that allow everything: whether `--settings` replaces or joins them. The launch
@@ -78,6 +103,7 @@ right, not that agy behaves as the stand-in does. The first seven are accepted a
 - A usage limit in the middle of a turn, and an expired sign-in: their exact words.
 - A sign-in refreshed inside the sandbox, which may need the keychain written.
 - Skills given through a role's file.
+- A hard link swapped in between the hook's look and agy's read, which gets through (above).
 
 Added while building, for the one real check to show:
 
@@ -85,5 +111,9 @@ Added while building, for the one real check to show:
   closed, and opening an application or leaving a job behind is refused.
 - agy gets a short list of environment variables, and the ticket for AV Gen's tools through `env` in `mcp_config.json`.
 - The exact values of a few `/config` settings that were seen only as text (`statusLine`, `trustedWorkspaces`, `sandboxProxy`).
+
+- Going on with a conversation from the run folder, after agy was started again.
+- `agy usage --json` inside the sandbox, for the usage meter. Without an answer the meter says that nothing was reported.
+- `agy login` started by the Sign in button.
 
 The sandbox tests are not in this list: they run real programs under the real profile.
