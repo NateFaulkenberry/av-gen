@@ -80,6 +80,10 @@ inline constexpr const char* kGeminiNoAnswer =
     "Gemini was not started. Antigravity CLI did not answer when AV Gen asked it about its limits. Nothing is wrong with your "
     "account, and Claude still works.";
 
+inline constexpr const char* kGeminiSignedOut =
+    "Gemini was not started. Your Google sign-in is missing or has run out. Open Settings > Gemini, sign in, and send your message "
+    "again.";
+
 // agy writes down each server's tools and gives the model their names. When it can't, it gives the model all of them in full
 // with every step, which would use up an allowance fast.
 inline constexpr const char* kGeminiNoToolFolder =
@@ -107,6 +111,8 @@ public:
 
     // `agy usage --json`, in the same sandbox: what is left of the person's allowance. No model runs.
     [[nodiscard]] Result<nlohmann::json> usage() const;
+    // agy says that nobody is signed in (`login --status`). Its exit code only: what it prints names the account, and is dropped.
+    [[nodiscard]] bool signedOut() const;
 
     [[nodiscard]] const GeminiExpected& expected() const { return expected_; }
     [[nodiscard]] const std::string& mark() const { return mark_; }
@@ -115,11 +121,12 @@ public:
 
 private:
     GeminiLaunch() = default;
-    [[nodiscard]] Result<nlohmann::json> ask(std::vector<std::string> argv, std::chrono::milliseconds limit) const;
+    [[nodiscard]] Result<nlohmann::json> ask(std::vector<std::string> argv, std::chrono::milliseconds limit, int* code = nullptr) const;
 
     std::filesystem::path work_;
     std::string mark_;
     std::vector<std::string> usage_;
+    std::vector<std::string> status_;
     std::vector<std::string> asking_; // the command line up to what tells a question from a conversation
     std::vector<std::string> argv_;
     std::vector<std::string> environment_;

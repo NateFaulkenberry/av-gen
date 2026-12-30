@@ -682,7 +682,7 @@ class Gemini(Bench):
             asked, rc, text = self.agent(answers, *cmd, *extra)
             self.assertEqual((asked[-1], rc), ("accept_gemini", 10), text)
             before = text.split("@@ASK accept_gemini")[0]
-            for said in ("are sent to Google", "staff and contractors may view it", "Enable Telemetry", "anything confidential",
+            for said in ("are sent to Google", "staff and contractors may view it", "Google keeps this until you ask it to delete it", "Enable Telemetry", "anything confidential",
                          "Passwords, keys and sign-in folders stay closed", "scripts in Blender and Houdini", "it can't open pages"):
                 self.assertIn(said, before)
             self.assertIn("@@ASK accept_gemini (accept)", text)

@@ -527,6 +527,7 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
                                                  "--agent", kGeminiAgent, "--model", config.model, "--log-file",
                                                  (run / "log" / "agy.log").string()});
     out.usage_ = sandboxedArgv(run / "agy.sb", {config.executable.string(), "--log-file", (run / "log" / "usage.log").string(), "usage", "--json"});
+    out.status_ = sandboxedArgv(run / "agy.sb", {config.executable.string(), "login", "--status"});
     out.argv_ = out.asking_;
     out.argv_.insert(out.argv_.end(), {"--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json"});
     if (out.resumes_) {
@@ -546,17 +547,23 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
     }
     std::string wrong;
     bool answered = true;
+    bool failed = false; // one had no answer that could be read
     for (std::size_t i = 0; i < questions.size(); ++i) {
         const auto answer = answers[i].get();
         const std::string why = answer ? questions[i].second(*answer, want) : answer.error().message;
         if (!why.empty()) {
             wrong += fmt::format("{}{}: {}", wrong.empty() ? "" : "; ", questions[i].first, why);
+            failed = failed || !answer;
             answered = answered && (answer || answer.error().message != kSilent);
         }
     }
     if (!wrong.empty()) {
-        log::warn("gemini: not started; {}", wrong);
+        const bool signedOut = failed && out.signedOut();
+        log::warn("gemini: not started; {}{}", wrong, signedOut ? " (nobody is signed in)" : "");
         (void)stopRunProcesses({out.mark_, false, {}, -1});
+        if (signedOut) {
+            return fail("{}", kGeminiSignedOut);
+        }
         return fail("{} ({})", answered ? kGeminiRefused : kGeminiNoAnswer, wrong);
     }
     return out;
@@ -564,7 +571,13 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
 
 Result<json> GeminiLaunch::usage() const { return ask(usage_, std::chrono::seconds{15}); }
 
-Result<json> GeminiLaunch::ask(std::vector<std::string> argv, std::chrono::milliseconds limit) const {
+bool GeminiLaunch::signedOut() const {
+    int code = -1;
+    (void)ask(status_, std::chrono::seconds{10}, &code);
+    return code == 1; // agy's own: 0 signed in, 1 not. Any other end says nothing about the sign-in
+}
+
+Result<json> GeminiLaunch::ask(std::vector<std::string> argv, std::chrono::milliseconds limit, int* code) const {
     Pipe out;
     const int null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null < 0 || !out.open()) {
@@ -608,6 +621,9 @@ Result<json> GeminiLaunch::ask(std::vector<std::string> argv, std::chrono::milli
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
         return fail("{}", kSilent);
+    }
+    if (code != nullptr && WIFEXITED(status)) {
+        *code = WEXITSTATUS(status);
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         return fail("agy ended with an error");
