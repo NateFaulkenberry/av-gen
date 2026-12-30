@@ -50,6 +50,6 @@ else
     "$here/check-pkg.sh" "$work/$pkg" "$(field teamId)" || die "$pkg did not pass its check"
     # The same app is inside.
     pkgutil --expand-full "$work/$pkg" "$work/pkg"
-    diff -r "$APP" "$work/pkg/app.pkg/Payload/AV Gen.app" >/dev/null || die "the app in $pkg is not the published one"
+    diff -r --no-dereference "$APP" "$work/pkg/app.pkg/Payload/AV Gen.app" >/dev/null || die "the app in $pkg is not the published one"
 fi
 echo "verify-download: ok: $version, $file${pkg:+ and $pkg}"

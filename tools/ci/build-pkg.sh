@@ -79,7 +79,7 @@ productbuild --distribution "$W/distribution.xml" --resources "$W/resources" --p
 # What is in it is what went in.
 pkgutil --expand-full "$W/out.pkg" "$W/check"
 codesign --verify --deep --strict "$W/check/app.pkg/Payload/AV Gen.app" || die "the app's signature does not survive the package"
-diff -r "$APP" "$W/check/app.pkg/Payload/AV Gen.app" >/dev/null || die "the app in the package is not the app given"
+diff -r --no-dereference "$APP" "$W/check/app.pkg/Payload/AV Gen.app" >/dev/null || die "the app in the package is not the app given"
 mkdir -p "$(dirname "$OUT")"
 mv -f "$W/out.pkg" "$OUT"
 echo "build-pkg: $OUT (not signed), version $version, commit ${commit:0:9}"
