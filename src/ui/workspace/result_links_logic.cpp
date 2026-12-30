@@ -203,8 +203,12 @@ ResultNames ResultNames::build(const std::vector<ResultGroup>& groups, const std
             const std::filesystem::path video(card.video);
             out.addFile(image, projectFolder, c);
             out.addFile(video, projectFolder, c);
+            for (const std::string& was : card.originals) {
+                out.addFile(was, projectFolder, c);
+            }
             // A render kept as a folder of frames (or one picture in its own folder) is also named by that folder.
-            const std::filesystem::path first = image.empty() ? video : image;
+            const std::filesystem::path first =
+                !card.originals.empty() ? std::filesystem::path(card.originals.front()) : image.empty() ? video : image;
             if (first.filename().generic_string().starts_with("frame_")) {
                 const std::filesystem::path dir = first.parent_path();
                 const std::string inside = dir.lexically_relative(projectFolder).generic_string();

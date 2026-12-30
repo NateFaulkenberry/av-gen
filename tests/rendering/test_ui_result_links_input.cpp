@@ -58,8 +58,9 @@ struct Studio {
     std::unique_ptr<gpu::Context> gpuContext; // only when the frames are drawn to a picture
     wgpu::Texture picture;
 
-    // `full`: the agent's handed-over work and the held card too.
-    explicit Studio(bool full = false, std::optional<Look> look = std::nullopt) {
+    // `full`: the agent's handed-over work and the held card too. `cleanedUp`: the clean-up has been through, so one render
+    // is only a small copy and one agent preview is gone altogether.
+    explicit Studio(bool full = false, std::optional<Look> look = std::nullopt, bool cleanedUp = false) {
         fs::remove_all(folder);
         fs::create_directories(app::journalPath(folder).parent_path());
         const auto start = std::chrono::system_clock::now() - std::chrono::hours(24);
@@ -100,7 +101,9 @@ struct Studio {
                 p.path = fmt::format("art/preview/{}.png", name);
                 p.bytes = 1;
                 p.sha256 = name;
-                touch(folder / p.path);
+                if (!cleanedUp || std::string_view(name) != "tower_study_a") {
+                    touch(folder / p.path);
+                }
                 del.produced.push_back(p);
             }
             journal << app::delegationRecord(del).dump() << '\n';
@@ -118,7 +121,8 @@ struct Studio {
         } else {
             message(orchestratorMessageId(it.id), "orchestrator",
                     "Done. The first is renders/looks/oldest.png and the sweep is renders/looks/swept.png here.\n\n"
-                    "- Compare it with renders/looks/" + kLong + " before we decide.");
+                    "- Compare it with renders/looks/" + kLong + " before we decide." +
+                        (cleanedUp ? "\n\nThe tidied one was renders/looks/tidied.png." : ""));
         }
         app::JournalOutcome o;
         o.iteration = it.id;
@@ -145,6 +149,9 @@ struct Studio {
                 renders.emplace_back(fmt::format("take-{}.png", i), true);
             }
         }
+        if (cleanedUp && !full) {
+            renders.insert(renders.begin(), {"tidied.png", false}); // not the newest, which is selected already
+        }
         nlohmann::json rows = nlohmann::json::array();
         for (std::size_t i = 0; i < renders.size(); ++i) {
             const auto& [name, present] = renders[i];
@@ -152,11 +159,16 @@ struct Studio {
             if (present) {
                 touch(file);
             }
-            const nlohmann::json row = {
+            nlohmann::json row = {
                 {"job", "job-" + fs::path(name).stem().string()},
                 {"kind", "still"},
                 {"created", app::journalTime(start + std::chrono::minutes(61) + std::chrono::seconds(i))},
                 {"files", {{{"path", file.string()}, {"frame", 0}, {"present", present}}}}};
+            if (cleanedUp && name == "tidied.png") {
+                const fs::path small = folder / ".avgen" / "studio" / "kept" / "pic-tidied.jpg";
+                touch(small);
+                row["files"][0]["smallCopies"] = {small.string()};
+            }
             rows.insert(rows.begin(), row);
         }
 
@@ -439,4 +451,28 @@ TEST_CASE("Create: pictures of result links in the chat", "[.result-links-look]"
         s.frames(10);
         s.save(fs::path(out) / fmt::format("chat-{}.png", light ? "light" : "dark"));
     }
+}
+
+TEST_CASE("Create: a click on a tidied result's name opens its small copy", "[ui][result-links][cleanup]") {
+    Studio s(false, std::nullopt, true);
+    const auto found = s.words("job-tidied");
+    REQUIRE(found.size() == 1);
+    CHECK_FALSE(found[0].gone);
+    REQUIRE(s.ws.viewer().state().a != "job-tidied");
+    s.click((found[0].x0 + found[0].x1) * 0.5f, (found[0].y0 + found[0].y1) * 0.5f);
+    CHECK(s.ws.viewer().state().a == "job-tidied");
+}
+
+TEST_CASE("Create: a preview the clean-up removed altogether is crossed out", "[ui][result-links][cleanup]") {
+    const auto crossed = [](const Studio& s) {
+        return std::count_if(s.ws.drawnLinks().begin(), s.ws.drawnLinks().end(),
+                             [](const kit::FlowDrawnWord& w) { return w.gone; });
+    };
+    std::ptrdiff_t was = 0;
+    {
+        Studio before(true);
+        was = crossed(before);
+    }
+    const Studio after(true, std::nullopt, true);
+    CHECK(crossed(after) > was); // its name in the agent's message
 }

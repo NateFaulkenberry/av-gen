@@ -2,6 +2,7 @@
 // control plane and fake `claude`, and the same CleanupHost Studio's frame drives, over a small made-up project in a
 // temporary folder. Only the renderer behind the host is a stand-in: its job runs until the test lets it end.
 
+#include "app/project_export.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/agent_task.hpp"
 #include "api/engine_host.hpp"
@@ -83,11 +84,12 @@ struct Studio {
     bool away = false; // a take is being watched
     double skipped = 0.0; // seconds the test's clock is ahead of the real one
 
-    // The project is made here, or `made`: a finished one, by its file.
-    explicit Studio(const std::function<fs::path(const fs::path&)>& made = {}) {
+    // The project is made here, in a folder called `folder`, or `made`: a finished one, by its file.
+    explicit Studio(const std::function<fs::path(const fs::path&)>& made = {}, const std::string& folder = "cave") {
         const fs::path file = made ? made(rig.root) : fs::path{};
-        project = made ? file.parent_path() : rig.root / "cave";
+        project = made ? file.parent_path() : rig.root / folder;
         textures = assets::sharedTextureCacheDir(rig.root / "cache");
+        fs::create_directories(project); // the journal is only written into a folder that is there
         for (int n = 1; !made && n <= 3; ++n) {
             round(n, fmt::format("2026-01-0{}T08:00:00Z", n));
         }
@@ -471,4 +473,51 @@ void cleanMadeProject(bool clips) {
 TEST_CASE("The project of Studio's clean-up tests is cleaned up after a round", "[integration][ai][cleanup]") { cleanMadeProject(false); }
 TEST_CASE("The project of Studio's clean-up tests keeps a picture of each marked moment", "[integration][ai][cleanup][needs-lock]") {
     cleanMadeProject(true);
+}
+
+TEST_CASE("The clean-up works in a package and follows it when it is renamed while open", "[integration][ai][cleanup]") {
+    Studio s({}, "cave.avgen");
+    s.open();
+    s.playRound();
+    s.save();
+    s.frame();
+    const fs::path old = s.project;
+    const fs::path now = s.rig.root / "late.avgen";
+    fs::rename(old, now);
+    s.project = now;
+    // Not yet followed: nothing is done under either name.
+    s.skipped += 60.0;
+    s.frame();
+    s.skipped += 60.0;
+    s.frame();
+    CHECK_FALSE(s.running());
+    CHECK(s.left() == kPictures);
+
+    const auto move = s.host->engine().followRename();
+    REQUIRE(move.has_value());
+    s.cleaner->moved(*move);
+    s.skipped += 60.0;
+    REQUIRE(s.until([&] { s.skipped += 0.5; return s.left() == 0; }));
+    REQUIRE(s.until([&] { return !s.running(); }));
+    CHECK_FALSE(fs::exists(old));
+    CHECK(fs::exists(now / "renders/mine.png"));
+}
+
+TEST_CASE("The clean-up waits while a copy of the project is exported", "[integration][ai][cleanup]") {
+    Studio s;
+    s.open();
+    s.playRound();
+    s.save();
+    {
+        auto turn = app::exporting::Exporter::shared().take(s.rig.root / "copy.avgen", "the person");
+        REQUIRE(turn.has_value());
+        s.frame();
+        s.skipped += 60.0;
+        s.frame();
+        CHECK_FALSE(s.running());
+        CHECK(s.left() == kPictures);
+    }
+    s.frame();
+    s.skipped += 60.0;
+    REQUIRE(s.until([&] { return s.left() == 0; }));
 }

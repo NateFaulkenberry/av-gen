@@ -2543,6 +2543,7 @@ void CreateWorkspace::refreshResultNames() {
                     seenFiles_.insert(*file);
                 }
             }
+            seenFiles_.insert(c.originals.begin(), c.originals.end());
         }
     }
     // What else is known to have been a result: a picture a note was made on, and the previews agents made.

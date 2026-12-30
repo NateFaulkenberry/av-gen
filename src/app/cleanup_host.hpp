@@ -36,6 +36,8 @@ public:
     // `textures`: the shared texture folder. `usedElsewhere`: ProjectCleaner::Hooks.
     CleanupHost(Engine& engine, EditSystem& edits, std::filesystem::path textures, UsedElsewhere usedElsewhere);
     void frame(const Frame& f);
+    // The open project was followed to a new name or place (ADR-3414).
+    void moved(const FolderMove& move);
     [[nodiscard]] ProjectCleaner& cleaner() { return cleaner_; }
 
 private:

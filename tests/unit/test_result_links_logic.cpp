@@ -129,3 +129,26 @@ TEST_CASE("Result links: in a package, and after the project was renamed while i
     // Another project's file of the same name is not this one's.
     CHECK(shown("/p/Other.avgen/kali.png", renamed) == "/p/Other.avgen/kali.png");
 }
+
+TEST_CASE("Result links: a result kept as a small copy stays a link to it, one with no copy is crossed out",
+          "[result-links][cleanup]") {
+    const auto row = [](const std::string& job, const std::string& file, const nlohmann::json& small) {
+        nlohmann::json f{{"path", file}, {"frame", 0}, {"present", false}};
+        if (!small.empty()) {
+            f["smallCopies"] = small;
+        }
+        return nlohmann::json{{"job", job}, {"kind", "still"}, {"created", "2026-01-01T00:00:00Z"}, {"files", {f}}};
+    };
+    const std::string kept = "/p/proj/.avgen/studio/kept/";
+    nlohmann::json film = row("film", "/p/proj/renders/intro.mp4", {kept + "clip-7@0.jpg"});
+    film["kind"] = "sequence";
+    const nlohmann::json listed{{"outputs",
+                                 {row("a", "/p/proj/renders/looks/dawn.png", {kept + "pic-1.jpg"}), film,
+                                  row("f", "/p/proj/renders/take_1/frame_0001.png", {kept + "pic-2.jpg"}),
+                                  row("g", "/p/proj/renders/looks/moth.png", nlohmann::json::array())}}};
+    const ResultNames names = index(parseOutputs(listed));
+    CHECK(shown("renders/looks/dawn.png and dawn.png", names) == "{dawn.png|a} and {dawn.png|a}");
+    CHECK(shown("intro.mp4", names) == "{intro.mp4|film}");
+    CHECK(shown("see renders/take_1", names) == "see {take_1|f}");
+    CHECK(shown("renders/looks/moth.png", names) == "~moth.png~");
+}

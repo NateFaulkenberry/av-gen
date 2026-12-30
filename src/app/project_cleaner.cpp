@@ -104,6 +104,17 @@ ProjectCleaner::~ProjectCleaner() {
 
 std::optional<RunReport> ProjectCleaner::takeReport() { return std::exchange(report_, std::nullopt); }
 
+void ProjectCleaner::moved(const FolderMove& move) {
+    if (project_.empty() || !move.apply(project_)) {
+        return;
+    }
+    links_ = {};
+    if (work_ != nullptr) {
+        work_->stop = true; // it looked under the old name; what is left is done from a new look
+        work_->project = project_;
+    }
+}
+
 void ProjectCleaner::service(const Conditions& c) {
     if (c.project != project_) {
         project_ = c.project;

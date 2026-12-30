@@ -3,6 +3,7 @@
 #include "ai/agent_task.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "app/project_export.hpp"
 #include "ui/undo_files.hpp"
 
 #include <utility>
@@ -41,6 +42,11 @@ ProjectCleaner::Hooks hooksFor(Engine& engine, EditSystem& edits, std::filesyste
 CleanupHost::CleanupHost(Engine& engine, EditSystem& edits, std::filesystem::path textures, UsedElsewhere usedElsewhere)
     : engine_(engine), edits_(edits), cleaner_(hooksFor(engine, edits, std::move(textures), std::move(usedElsewhere))) {}
 
+void CleanupHost::moved(const FolderMove& move) {
+    cleaner_.moved(move);
+    (void)move.apply(project_);
+}
+
 void CleanupHost::frame(const Frame& f) {
     const bool request = f.task != nullptr && !f.task->finished();
     if (!std::exchange(following_, true)) {
@@ -59,8 +65,12 @@ void CleanupHost::frame(const Frame& f) {
     }
     c.project = project_;
     c.writable = f.writable;
+    // An export reads the project's files (ADR-3413); a renamed project is not under the name known here until it is followed.
     c.busyWith = request ? "a request is running" : f.away ? "a take is being watched" : !f.busyWith.empty() ? f.busyWith
-                 : engine_.isPlaying() ? "the project is playing" : std::string_view{};
+                 : engine_.isPlaying()                           ? "the project is playing"
+                 : exporting::Exporter::shared().state().running ? "a copy is being exported"
+                 : engine_.renamePending()                       ? "the project was renamed"
+                                                                 : std::string_view{};
     c.quiet = c.busyWith.empty() && !f.input;
     c.saved = !engine_.revisions().dirty() && !engine_.savePending();
     // Anything that could make the project name another file moves one of these.

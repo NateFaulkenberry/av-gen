@@ -4377,6 +4377,9 @@ ui::studio::ProjectHooks::Followed Application::followProject() {
     if (autosaver_ != nullptr) {
         autosaver_->moved(*move);
     }
+    if (cleanup_ != nullptr) {
+        cleanup_->moved(*move);
+    }
     (void)allowPersonsFolder(file.parent_path());
     operator_->session().jobTable()->projectMoved(*move);
     if (ai_ != nullptr) {
