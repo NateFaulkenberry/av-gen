@@ -63,7 +63,3 @@ if(_instructions)
 endif()
 install(FILES "${AVGEN_BUILD_INFO_DIR_FOR_INSTALL}/avgen-Info.plist" DESTINATION "AV Gen.app/Contents"
         RENAME Info.plist)
-# Without what only a compiler or a sandboxed app needs. Its own seal is left out too: signing the app makes a new one.
-install(DIRECTORY "${AVGEN_SPARKLE_DIR}/Sparkle.framework" DESTINATION "AV Gen.app/Contents/Frameworks" USE_SOURCE_PERMISSIONS
-        PATTERN "Headers" EXCLUDE PATTERN "PrivateHeaders" EXCLUDE PATTERN "Modules" EXCLUDE PATTERN "XPCServices" EXCLUDE
-        REGEX "/Versions/B/_CodeSignature$" EXCLUDE)

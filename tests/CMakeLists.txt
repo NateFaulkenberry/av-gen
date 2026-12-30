@@ -220,6 +220,8 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/shell/command_table.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/about_text.cpp" # ADR-3415
     "${CMAKE_SOURCE_DIR}/src/ui/shell/whats_new_text.cpp" # ADR-3418
+    "${CMAKE_SOURCE_DIR}/src/app/updates/updates.cpp" # ADR-3417
+    "${CMAKE_SOURCE_DIR}/src/app/updates/place.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/palette_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/status_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/account_menu_logic.cpp" # ADR-2298

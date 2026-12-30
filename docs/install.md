@@ -76,6 +76,19 @@ for them. Do not get around a failed minimum requirement without their yes.
 | First scene, sound, MIDI, playing live | `avgen guide` |
 | Uninstall | `avgen uninstall`: a checklist of what is on this Mac; you choose what goes |
 
+### Updates by themselves
+
+The downloaded AV Gen looks for a newer version once a day, prepares it in the background and installs it **when you quit**. A notice says
+when one is ready; *Restart to Update* does it at once and opens your project again. Nothing is downloaded or installed during a show or a
+render, and a crash on stage brings back the same version.
+
+- **What is sent:** a request to GitHub for the list of versions, and for the download. GitHub sees your internet address and the
+  time, and the name "AVGen-Updater". Nothing about you, your Mac or your projects.
+- **What is checked:** AV Gen's own update signature, and Apple's signature and check. A download that fails is thrown away.
+- **Switch it off:** Settings > General > Updates. Help > Check for Updates still works, and asks before it downloads.
+- **Where it works:** in Applications, for an account that may replace the app. It never asks for a password. If it can't update itself,
+  Settings says why.
+
 ### Adding something later
 
 `avgen setup` shows what is on this Mac and what is missing. You tick what you want, and only that is done. A new version
@@ -83,7 +96,7 @@ of AV Gen is on the list too, and so is "Go through everything again".
 
 `avgen assistant` changes the assistant. An assistant you had stays on the Mac; `avgen uninstall` can remove it.
 
-### Letting Claude keep it up to date
+### Letting Claude do it
 
 Start `claude` in Terminal and say:
 

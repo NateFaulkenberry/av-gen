@@ -85,6 +85,31 @@ number="${version%%+*}"
 for key in CFBundleVersion CFBundleShortVersionString; do
     plutil -replace "$key" -string "$number" "$APP/Contents/Info.plist"
 done
+# Where updates come from and what they must be signed with (ADR-3417). Only here, so a copy built from source has none of it.
+# Without the public key the app says that updates are not set up yet, and does nothing.
+python3 - "$APP/Contents/Info.plist" "$ROOT/resources/update-public-key.txt" <<'PY'
+import base64, os, plistlib, sys
+path, key_file = sys.argv[1:]
+info = plistlib.load(open(path, "rb"))
+info.update({
+    "SUFeedURL": "https://github.com/NateFaulkenberry/av-gen/releases/latest/download/appcast.xml",
+    "SUVerifyUpdateBeforeExtraction": True,
+    "SURequireSignedFeed": True,
+    "SURequireFeedBundleIdentifier": True,
+    "SUSignedFeedFailureExpirationInterval": 0,
+    "SUAllowsPackageUpdates": False,
+    "SUEnableAutomaticChecks": False,  # when to look is AV Gen's own decision
+    "SUEnableSystemProfiling": False,
+})
+if os.path.exists(key_file):
+    key = open(key_file).read().strip()
+    if len(base64.b64decode(key, validate=True)) != 32:
+        sys.exit("package_app: FAIL: resources/update-public-key.txt is not an Ed25519 public key")
+    info["SUPublicEDKey"] = key
+else:
+    print("  note: no resources/update-public-key.txt; this app does not update itself")
+plistlib.dump(info, open(path, "wb"))
+PY
 [ "$version" = "$number" ] || echo "package_app: WARNING: version $version cannot be published (cmake/GitRevision.cmake says why)" >&2
 
 python3 "$ROOT/tools/ci/whats_new.py" > "$RES/whats-new.json" # Help > What's New (ADR-3418)
@@ -191,6 +216,7 @@ for program in "$APP/Contents/MacOS/"*; do
         fi
     done
     nonsys="$(otool -L "$program" | tail -n +2 | awk '$1 !~ "^/usr/lib/" && $1 !~ "^/System/" {print $1}')"
+    [ "$(basename "$program")" != avgen ] || nonsys="$(grep -vx '@rpath/Sparkle.framework/Versions/B/Sparkle' <<< "$nonsys" || true)"
     [ -z "$nonsys" ] || die "$(basename "$program") links non-system libraries: $nonsys"
     echo "  ok: $(basename "$program")"
 done

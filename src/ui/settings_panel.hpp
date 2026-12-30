@@ -69,6 +69,11 @@ public:
     std::string cleanupPaused; // ADR-3385: why the clean-up cannot work on the open project; empty: it can
     // ADR-2276: manual-only mode. (ADR-2660: there is no projects folder setting; New Project asks where.)
     std::function<void(bool)> onManualOnlyChanged;
+    // ADR-3417: one line on where updates stand, whether this copy can update itself, and the two controls.
+    std::function<std::string()> updateStatus;
+    std::function<bool()> updatesPossible;
+    std::function<void(bool)> onAutomaticUpdates;
+    std::function<void()> onCheckForUpdates;
     // ADR-2451, ADR-3091: the art agent's applications, read each frame the Agents section shows: each one's name, whether
     // it can run, and why not. An optional application that is not installed is left out.
     struct ArtAppNote {

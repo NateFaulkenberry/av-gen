@@ -38,6 +38,11 @@ inline constexpr const char* kSettings = "studio.settings";
 inline constexpr const char* kExit = "file.exit";
 inline constexpr const char* kWhatsNew = "help.whats_new"; // ADR-3418
 inline constexpr const char* kAbout = "help.about"; // ADR-3415
+// ADR-3417. The last three are offered by a notice; "Restart to Update" is in the menu too, while an update is ready.
+inline constexpr const char* kCheckForUpdates = "help.check_updates";
+inline constexpr const char* kUpdateRestart = "help.update_restart";
+inline constexpr const char* kUpdateFetch = "help.update_download";
+inline constexpr const char* kUpdatePage = "help.update_page";
 inline constexpr const char* kToggleTimelineGroup = "timeline.toggle_group"; // ADR-3012
 inline constexpr const char* kRevealTimelineTrack = "timeline.reveal_selected"; // ADR-3012
 } // namespace cmd

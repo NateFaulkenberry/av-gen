@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/project_cleanup.hpp"
+#include "app/updates/updates.hpp"
 #include "app/interactive_resolution.hpp"
 
 // Application settings (ADR-094, spec §7).
@@ -192,6 +193,7 @@ struct AppSettings {
         std::string videosFolder;
         // ADR-3418: the version that last started here, so the first start of a newer one can say so.
         std::string lastVersion;
+        updates::Memory updates; // ADR-3417
     } studio;
 
     // ---- claude (ADR-2298; U-20, ADR-2322) ----

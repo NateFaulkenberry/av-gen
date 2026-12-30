@@ -219,6 +219,24 @@ void SettingsPanel::drawGeneral() {
             }
         }
     }
+    // ADR-3417.
+    if (settings != nullptr && updateStatus) {
+        sectionHeading("Updates", "Newer versions of AV Gen");
+        const bool possible = updatesPossible && updatesPossible();
+        ImGui::BeginDisabled(!possible);
+        bool automatic = settings->studio.updates.automatic;
+        if (ImGui::Checkbox("Update automatically", &automatic)) {
+            onAutomaticUpdates(automatic);
+        }
+        if (ImGui::Button("Check Now")) {
+            onCheckForUpdates();
+        }
+        ImGui::EndDisabled();
+        hint(updateStatus().c_str());
+        if (possible) {
+            hint("Asks GitHub once a day. A newer version installs when you quit, never during a show.");
+        }
+    }
     sectionHeading("Workspace", "Editor layout");
     // ADR-3010: the timeline's track height for projects that have not chosen their own.
     if (settings != nullptr) {

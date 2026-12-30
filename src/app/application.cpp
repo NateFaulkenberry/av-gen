@@ -1574,6 +1574,11 @@ Application::~Application() {
     // Destruction order matters: UI before GPU context, renderer before context, window last.
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
+    if (updates_ != nullptr) { // ADR-3417: a prepared version installs when this process has ended
+        othersLookedAt_ = 0.0;
+        (void)updates_->quitting();
+        updates_.reset();
+    }
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     cleanup_.reset(); // ADR-3385: stops between two files
     serviceLookMemory(true);
@@ -2136,8 +2141,15 @@ void Application::initStudioShell() {
     commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
     commands_.rebind(ui::shell::cmd::kAbout, [this] { about_.open(); });
     commands_.rebind(ui::shell::cmd::kWhatsNew,
-                     [this] { whatsNew_.open(ui::shell::loadWhatsNew(executablePath_), versionBefore_); });
+                     [this] {
+                         if (updates_ != nullptr && !updates_->ready().news.empty()) { // of the version that is waiting
+                             whatsNew_.open(ui::shell::parseWhatsNew(updates_->ready().news), api::version().engine);
+                             return;
+                         }
+                         whatsNew_.open(ui::shell::loadWhatsNew(executablePath_), versionBefore_);
+                     });
     noticeNewVersion();
+    initUpdates();
     commands_.rebind(ui::shell::cmd::kExit,
                      [this] { requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; }); });
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
@@ -9318,6 +9330,7 @@ int Application::runLive() {
         // this line, because `requestClose` runs the action immediately when it is not dirty.
         if (events.quit) {
             stopTakePlayback(); // the prompt is about the person's project, not the take's
+            quitting_ = quitting_ || (updates_ != nullptr && updates_->state() == updates::Updates::State::Restarting); // answered
             requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
         }
         if (quitting_) {
@@ -9846,6 +9859,7 @@ int Application::runLive() {
         laps_.lap("assistant");
         // ADR-2268: the operator session's frame, after the host queue it shares with the assistant has been pumped.
         serviceOperatorSession();
+        serviceUpdates();
         if (engine_->saveWritten()) {
             engine_->finishSave(); // the files are there, or the write failed: the flow that asked hears it below
         }

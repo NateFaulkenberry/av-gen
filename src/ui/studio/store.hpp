@@ -91,6 +91,7 @@ struct Notification {
     std::string body;
     std::string source;       // "Render", "Assistant", "Project": who raised it
     std::string actionCommand; // a command id the notification offers ("Open result"), or empty
+    std::string secondCommand; // another, beside it
     bool toast = true;        // shown as a toast as well as in the centre
     bool overShow = false;    // ... even in Perform: the answer to something the person just asked for
     bool read = false;

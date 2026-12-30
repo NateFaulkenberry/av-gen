@@ -44,7 +44,7 @@ PY
 mkdir -p "$W/root" "$W/parts" "$W/resources" "$W/s-app"
 ditto "$APP" "$W/root/AV Gen.app"
 # root:admin and group-writable, as macOS's own Applications folder is: an administrator can update it without a
-# password (avgen update), and nobody else can change it.
+# password (avgen update), and nobody else can change it. pkg/postinstall then gives it to the administrator who installs it.
 chmod -R u+rwX,g+rwX,o+rX,o-w "$W/root/AV Gen.app"
 pkgbuild --analyze --root "$W/root" "$W/parts.plist" >/dev/null
 # Always this place, and always replaced, whatever the version there says.

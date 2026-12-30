@@ -368,6 +368,22 @@ void addDialogTests(std::vector<TestDef>& out) {
                       .waitFor("closed", [](Driver& d) { return !d.windowOpen("What's New##whats-new"); }, "What's New to close", 3.0)
                       .take());
 
+    // The suite runs a copy that never updates itself: the answer is the reason, and Restart to Update is not in the menu.
+    out.push_back(T("dialogs.updates", "dialogs", "Help > Check for Updates answers with a notice")
+                      .screen("Help > Check for Updates")
+                      .component("Help menu, notice")
+                      .expect("a notice says why this copy does not update itself")
+                      .step("project", needProject, 20.0)
+                      .step("Help > Check for Updates...", [](Driver& d) { return openMenuItem(d, "Help", "Check for Updates..."); })
+                      .waitFor("the notice",
+                               [](Driver& d) {
+                                   const auto& all = d.store().notifications.history;
+                                   return !all.empty() && all.back().title == "AV Gen does not update itself here" && !all.back().body.empty();
+                               },
+                               "the notice", 3.0)
+                      .capture("dialogs-updates")
+                      .take());
+
     out.push_back(T("dialogs.exit-asks", "dialogs", "File > Exit with unsaved work asks first; Cancel keeps AV Gen open")
                       .screen("Unsaved changes")
                       .component("File > Exit, unsaved-changes dialog")

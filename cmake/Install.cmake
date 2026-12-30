@@ -49,6 +49,13 @@ else()
             FILES_MATCHING PATTERN "*.md" PATTERN "README.md" EXCLUDE)
 endif()
 
+if(AVGEN_PACKAGE_APP) # before VERSION.json: the program does not start without it
+    # Without what only a compiler or a sandboxed app needs. Its own seal is left out too: signing the app makes a new one.
+    install(DIRECTORY "${AVGEN_SPARKLE_DIR}/Sparkle.framework" DESTINATION "AV Gen.app/Contents/Frameworks" USE_SOURCE_PERMISSIONS
+            PATTERN "Headers" EXCLUDE PATTERN "PrivateHeaders" EXCLUDE PATTERN "Modules" EXCLUDE PATTERN "XPCServices" EXCLUDE
+            REGEX "/Versions/B/_CodeSignature$" EXCLUDE)
+endif()
+
 # VERSION.json from the installed binary itself, so the file and the executable cannot disagree and the
 # install proves the binary starts. DESTDIR-aware, like the rules above. Read into a variable and written by CMake: in
 # "AV Gen.app" the file is inside the bundle of the program being run, where macOS drops what that program writes to it
