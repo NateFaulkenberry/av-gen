@@ -335,7 +335,7 @@ void StillsSession::finishIfDone() {
     }
 }
 
-StillsSession::Progress StillsSession::step() {
+StillsSession::Progress StillsSession::step(bool mayCompile) {
     Progress p;
     std::unique_lock lock(mutex_);
     p.task = task_;
@@ -357,6 +357,34 @@ StillsSession::Progress StillsSession::step() {
             return p;
         }
         if (renderer_ == nullptr) {
+            // Its pipelines first, without this frame waiting for them.
+            auto state = rendering::RendererPrime::State::Waiting;
+            if (mayCompile) {
+                if (!prime_) {
+                    prime_ = std::make_unique<rendering::RendererPrime>(context_, shaders_);
+                }
+                const auto r = prime_->step();
+                if (!r) {
+                    prime_.reset();
+                    lock.lock();
+                    stage_ = Stage::Failed;
+                    error_ = r.error().message;
+                    cv_.notify_all();
+                    p.failed = true;
+                    p.phase = error_;
+                    return p;
+                }
+                state = *r;
+            }
+            if (state != rendering::RendererPrime::State::Done) {
+                lock.lock();
+                p.done = done_;
+                p.busy = true;
+                p.phase = "Preparing";
+                mainMs_ += since(start);
+                return p;
+            }
+            prime_.reset();
             renderer_ = std::make_unique<rendering::SceneRenderer>(context_, shaders_);
             renderer_->setSplitSubmissions(true);
             if (auto r = renderer_->init(); !r) {

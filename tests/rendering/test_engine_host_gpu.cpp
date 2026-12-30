@@ -824,6 +824,52 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
         CHECK(fs::exists(rig.root / "after-cancel.png"));
         WARN("second render after a cancel took " << since(second) << " ms; worst step " << worstStep << " ms");
     }
+    SECTION("a second render queued while the first one's shaders compile") {
+        const std::string first = startSequence("seq-e");
+        prepareFor(first, 500.0);
+        const std::string second = startSequence("seq-f");
+        const auto began = Clock::now();
+        while (!api::jobFinished(rig.session->jobs().get(second)->state)) {
+            step();
+            REQUIRE(since(began) < 600'000.0);
+        }
+        CHECK(rig.session->jobs().get(first)->state == api::JobState::Succeeded);
+        CHECK(rig.session->jobs().get(second)->state == api::JobState::Succeeded);
+    }
+    SECTION("a show starts before the shaders have been asked for") {
+        bool on = false;
+        rig.host->local().setShowState([&on] {
+            return on ? api::showStateFor(api::ShowFacts{.outputsOpen = 1, .transportPlaying = true}) : api::ShowState{};
+        });
+        const std::string id = startSequence("seq-g");
+        const std::size_t before = gpu::primesStarted();
+        on = true;
+        for (int i = 0; i < 120; ++i) {
+            step();
+        }
+        CHECK(gpu::primesStarted() == before); // nothing is compiled ahead while the show runs
+        CHECK_FALSE(api::jobFinished(rig.session->jobs().get(id)->state));
+        on = false;
+        const auto began = Clock::now();
+        while (!api::jobFinished(rig.session->jobs().get(id)->state)) {
+            step();
+            REQUIRE(since(began) < 600'000.0);
+        }
+        CHECK(rig.session->jobs().get(id)->state == api::JobState::Succeeded);
+        CHECK(gpu::primesStarted() > before);
+    }
+    SECTION("the status says what it waits for") {
+        const std::string id = startSequence("seq-h");
+        bool said = false;
+        const auto began = Clock::now();
+        while (!said && !api::jobFinished(rig.session->jobs().get(id)->state)) {
+            step();
+            said = rig.session->jobs().get(id)->phase == "preparing: compiling this render's shaders";
+            REQUIRE(since(began) < 600'000.0);
+        }
+        CHECK(said);
+        REQUIRE(rig.session->call("job.cancel", json{{"id", id}}).success);
+    }
     SECTION("the project closed") {
         const std::string id = startSequence("seq-b");
         prepareFor(id, 500.0); // the scene is small: its programs are ready within a couple of seconds
@@ -881,6 +927,29 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
     CHECK(worstStep < 1000.0);
     WARN("worst host step " << worstStep << " ms; " << slowSteps << " step(s) over 100 ms, " << slowTotal << " ms in all; load "
                                 << [] { double l[1] = {0.0}; return getloadavg(l, 1) > 0 ? l[0] : -1.0; }());
+}
+
+// A shader the compiler refuses: the job ends with the compiler's words; it does not wait for a pipeline for ever.
+TEST_CASE("engine host: a render whose shaders do not compile fails with the compiler's message",
+          "[gpu][api][jobs][first-render]") {
+    const fs::path shaders = coldShaderCopy("broken");
+    {
+        std::ofstream(shaders / "pbr_shade.wgsl", std::ios::app) << "\nconst kBroken: f32 = not_a_thing;\n";
+    }
+    GpuRig rig("broken", true, nullptr, shaders);
+    REQUIRE(rig.host->ensureDevice().has_value());
+    const std::string id = *rig.require("render.start", json{{"range", "0:1"}, {"fps", 24}, {"width", 160}, {"height", 90},
+                                                            {"output", "png"}, {"path", "broken-seq"}}).job;
+    const auto began = std::chrono::steady_clock::now();
+    while (!api::jobFinished(rig.session->jobs().get(id)->state)) {
+        (void)rig.host->stepJobs();
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        REQUIRE(std::chrono::steady_clock::now() - began < std::chrono::minutes(5));
+    }
+    const auto record = rig.session->jobs().get(id);
+    INFO(record->toJson().dump());
+    CHECK(record->state == api::JobState::Failed);
+    CHECK(record->toJson().dump().find("not_a_thing") != std::string::npos);
 }
 
 TEST_CASE("engine host: a feature a track or a route switches on partway through a render builds nothing on this thread",

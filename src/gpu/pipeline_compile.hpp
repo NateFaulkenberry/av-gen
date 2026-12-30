@@ -111,6 +111,29 @@ void startBackgroundRenderPipeline(const wgpu::Device& device, const wgpu::Rende
 [[nodiscard]] wgpu::ComputePipeline compileComputePipeline(const wgpu::Device& device,
                                                            const wgpu::ComputePipelineDescriptor* desc);
 
+// A renderer's pipelines compiled ahead of the renderer that will draw with them. While a `PipelinePrimeScope` is alive,
+// start*Pipeline begins each compile on Dawn's workers and writes nothing to `out`: nothing points into the caller, so
+// whoever asked can be thrown away at once (a cancelled render) while the compiles go on. Each pipeline that lands is
+// kept for the device's life, so a later renderer asking for the same one has it at once. Main thread only.
+struct PipelinePrime {
+    int outstanding = 0;
+    std::vector<std::string> failures; // "'label': the compiler's message"
+};
+class PipelinePrimeScope {
+public:
+    explicit PipelinePrimeScope(std::shared_ptr<PipelinePrime> prime);
+    ~PipelinePrimeScope();
+    PipelinePrimeScope(const PipelinePrimeScope&) = delete;
+    PipelinePrimeScope& operator=(const PipelinePrimeScope&) = delete;
+
+private:
+    std::shared_ptr<PipelinePrime> previous_;
+};
+// Lands what has finished, without waiting; true while any of `prime`'s compiles is still out.
+[[nodiscard]] bool primeCompiling(const wgpu::Device& device, const PipelinePrime& prime);
+// How many compiles any prime has started in this process.
+[[nodiscard]] std::size_t primesStarted();
+
 // For AVGEN_PIPELINE_TIMING (ADR-1560).
 void notePipelineTime(const char* kind, const std::string& label, double ms);
 

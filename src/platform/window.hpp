@@ -76,6 +76,8 @@ class Window {
 public:
     static Result<std::unique_ptr<Window>> create(const WindowDesc& desc);
     ~Window();
+    // Takes the window off the screen; it is still there until destroyed.
+    void hide();
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 

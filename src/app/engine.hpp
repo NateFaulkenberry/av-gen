@@ -1778,6 +1778,7 @@ public:
     void setDetailLimits(const scene::DetailLimits& limits) { detailLimits_ = limits; }
     // In front of an audience (LocalHost::setPerformanceMode): what can wait and would hold up a frame waits (ADR-3251).
     void setPerforming(bool on) { performing_ = on; }
+    [[nodiscard]] bool performing() const { return performing_; }
     [[nodiscard]] const scene::DetailLimits& detailLimits() const { return detailLimits_; }
     [[nodiscard]] scene::SceneController& controller() { return *controller_; }
     // The orb preset when it is the active controller (nullptr otherwise).

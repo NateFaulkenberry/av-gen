@@ -43,6 +43,10 @@
 #include <thread>
 #include <vector>
 
+namespace avgen::rendering {
+class RendererPrime;
+}
+
 namespace avgen::app {
 
 // ADR-2341: what a frame hook says about the frame it was called for.
@@ -356,8 +360,9 @@ private:
         return replayWindow_ > 0.0 && history_ == RenderHistory::Seek && settings_.startSeconds > replayWindow_;
     }
     enum class StartStage : std::uint8_t {
-        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Textures, Started
+        Setup, Prime, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Textures, Started
     };
+    std::unique_ptr<rendering::RendererPrime> prime_; // yielding: StartStage::Prime
     int initPart_ = 0; // yielding: the next SceneRenderer::initPart of the renderer being made
     StartStage stage_ = StartStage::Setup;
     std::unique_ptr<rendering::SceneRenderer> warm_; // the warm-up's throwaway renderer, between yielding stages

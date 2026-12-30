@@ -194,6 +194,12 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
     return window;
 }
 
+void Window::hide() {
+    if (window_ != nullptr) {
+        SDL_HideWindow(window_);
+    }
+}
+
 Window::~Window() {
 #if defined(__APPLE__)
     presentTimes_.reset(); // while its layer is alive

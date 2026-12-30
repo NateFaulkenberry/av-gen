@@ -1547,6 +1547,11 @@ Application::~Application() {
         }
         last = now;
     };
+    // Releasing the device waits for any pipeline still compiling (a render's, started just before the quit: up to 20 s
+    // on a cold machine). The window goes now rather than standing there unanswering.
+    if (const auto compiles = gpu::pipelineCompileProgress(); window_ != nullptr && compiles.started > compiles.landed) {
+        window_->hide();
+    }
     // Destruction order matters: UI before GPU context, renderer before context, window last.
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
@@ -6681,7 +6686,7 @@ void Application::serviceDirectorStills() {
     if (!stillsSession_) {
         stillsSession_ = std::make_unique<StillsSession>(*context_, *shaders_, std::filesystem::temp_directory_path());
     }
-    const StillsSession::Progress p = stillsSession_->step();
+    const StillsSession::Progress p = stillsSession_->step(!engine_->performing());
     stillsBusy_ = p.busy;
     if (!p.phase.empty() && p.phase != stillsPhase_) {
         stillsPhase_ = p.phase;

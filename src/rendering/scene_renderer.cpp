@@ -282,6 +282,40 @@ Result<void> SceneRenderer::initPart(int part) {
     return part + 1 == kInitParts ? initTail() : Result<void>{};
 }
 
+RendererPrime::RendererPrime(gpu::Context& context, gpu::ShaderLibrary& shaders)
+    : context_(context), shaders_(shaders), prime_(std::make_shared<gpu::PipelinePrime>()) {}
+
+RendererPrime::~RendererPrime() = default;
+
+Result<RendererPrime::State> RendererPrime::step() {
+    if (part_ < SceneRenderer::kInitParts) {
+        if (!renderer_) {
+            renderer_ = std::make_unique<SceneRenderer>(context_, shaders_);
+        }
+        const gpu::PipelinePrimeScope scope(prime_);
+        if (auto r = renderer_->primePart(part_); !r) {
+            return std::unexpected(r.error());
+        }
+        if (++part_ == SceneRenderer::kInitParts) {
+            renderer_.reset();
+            waitingSince_ = std::chrono::steady_clock::now();
+        }
+        return State::More;
+    }
+    const bool compiling = gpu::primeCompiling(context_.device(), *prime_);
+    if (!prime_->failures.empty()) {
+        std::string all;
+        for (const std::string& f : prime_->failures) {
+            all += (all.empty() ? "" : "; ") + f;
+        }
+        return fail("a shader did not compile: {}", all);
+    }
+    if (compiling && std::chrono::steady_clock::now() - waitingSince_ < std::chrono::minutes(10)) {
+        return State::Waiting;
+    }
+    return State::Done; // after 10 minutes the renderer's own setup waits for what is left
+}
+
 Result<void> SceneRenderer::initPartImpl(int part) {
     if (part == 0) {
         initErrors_ = gpu::ErrorWindow(context_.errors()); // ADR-3274: this renderer's errors, not the process's

@@ -221,7 +221,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                               : std::chrono::steady_clock::time_point::max();
     for (;;) {
         {
-            static const char* const names[] = {"start:setup",         "start:warm-renderer", "start:warm-engine",
+            static const char* const names[] = {"start:setup",         "start:compile",       "start:warm-renderer", "start:warm-engine",
                                                 "start:warm-submit",   "start:warm-wait",     "start:warm-compile",
                                                 "start:renderer",      "start:renderer-setup", "start:outputs",
                                                 "start:position",      "start:textures",      "start:started"};
@@ -236,8 +236,27 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (auto r = startSetup(); !r) {
                 return std::unexpected(r.error());
             }
-            stage_ = std::getenv("AVGEN_NO_WARMUP") == nullptr ? StartStage::WarmRenderer : StartStage::Renderer;
+            stage_ = StartStage::Prime;
             break;
+        case StartStage::Prime: {
+            // What a render's shaders compile to is not what the window's renderer already holds. Ask for all of it
+            // first and wait here, a step at a time, so that no renderer of this job compiles it on the window's thread.
+            if (!prime_) {
+                prime_ = std::make_unique<rendering::RendererPrime>(context_, shaders_);
+            }
+            const auto r = prime_->step();
+            if (!r) {
+                return std::unexpected(r.error());
+            }
+            if (*r == rendering::RendererPrime::State::Waiting) {
+                return false; // the window's frame goes next
+            }
+            if (*r == rendering::RendererPrime::State::Done) {
+                prime_.reset();
+                stage_ = std::getenv("AVGEN_NO_WARMUP") == nullptr ? StartStage::WarmRenderer : StartStage::Renderer;
+            }
+            break;
+        }
         case StartStage::WarmRenderer:
             // start()'s throwaway renderer, its init a part per step
             if (!warm_) {
@@ -2619,6 +2638,9 @@ void RenderJob::cancel() {
 }
 
 std::string RenderJob::startPhase() const {
+    if (stage_ == StartStage::Prime) {
+        return "compiling this render's shaders";
+    }
     return replay_.started() && !started_ ? replay_.describe(settings_.startSeconds) : std::string{};
 }
 

@@ -43,6 +43,14 @@ renderers draw with those.
 - At the edge of a boulder a render or a still can differ from the live view.
 - Renders no longer share the lit pass's compiled pipelines with the live view. The first render of a scene on a machine
   compiles its own, and the pipeline cache keeps them after that.
+- Compiling them held a window for 14 s at a cold render start. A render job stepped by a window, and the Director's
+  stills, first ask for all of a renderer's pipelines without waiting for any (`rendering::RendererPrime`): a throwaway
+  renderer is set up with every creation started on Dawn's workers, and what lands is kept for the device's life. It
+  waits in steps, so the window goes on; nothing points into the throwaway, so a cancelled job just goes. Nothing is
+  asked for during a show. A quit while they compile still waits for them, up to 20 s, as the device is released; the
+  window is taken off the screen first. The longest step of a cold start is then 0.3 s, and a second render in the session starts in
+  0.5 s. A runtime value in place of the constant would share the live view's pipelines and was not taken: it costs the
+  live frame.
 
 ## Not done
 

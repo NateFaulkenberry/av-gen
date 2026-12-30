@@ -823,7 +823,8 @@ TEST_CASE("a frame rendered offline matches the same frame rendered live",
     // Phase G measured, where the deliverable was byte-identical to an interactive frame.
     app::Engine engine(app::EngineMode::Offline);
     REQUIRE(engine.loadProject("show.json").has_value());
-    rendering::SceneRenderer renderer(*ctx, shaders);
+    gpu::ShaderLibrary renderShaders = shaders.forRenders(); // as the job draws
+    rendering::SceneRenderer renderer(*ctx, renderShaders);
     REQUIRE(renderer.init().has_value());
     {
         rendering::QualityTier jobTier = rendering::QualityTier::Offline;
@@ -3103,9 +3104,19 @@ TEST_CASE("each isolation arm removes exactly its own pass", "[gpu][composition]
         for (const std::string& m : missing) {
             report += (report.empty() ? "" : ", ") + m;
         }
-        INFO("gone: [" << report << "]; unexpectedly added: " << extra.size());
-        // Nothing new may appear because a subsystem was switched off.
-        CHECK(extra.empty());
+        std::string added;
+        for (const std::string& e : extra) {
+            added += (added.empty() ? "" : ", ") + e;
+        }
+        INFO("gone: [" << report << "]; unexpectedly added: [" << added << "]");
+        // Nothing new may appear because a subsystem was switched off -- with one exception. The mask takes the
+        // cascades' second look at close casters (ADR-3376); with the mask off, that look has a pass of its own, so the
+        // picture keeps its shadows.
+        if (std::string_view(arm.name) == "shadow mask") {
+            CHECK(extra == std::vector<std::string>{"shadowclose"});
+        } else {
+            CHECK(extra.empty());
+        }
         if (arm.pass != nullptr) {
             // Exactly its own pass, and only its own. `post` is excluded from this table because the
             // post chain is several labelled passes rather than one, which is a fact about the chain
