@@ -111,6 +111,7 @@ struct Iteration {
     std::optional<app::JournalOutcome> outcome; // read from the journal, or written by this run
     std::vector<app::JournalDecision> decisions; // closed decisions read from the journal (an iteration of an earlier run)
     std::vector<app::JournalDelegation> delegations; // ADR-2420: the agents' work read from the journal (an earlier run)
+    ai::AssistantKind assistant = ai::AssistantKind::Claude; // ADR-3400: who was asked
     std::string account; // the Claude account it started on (this run only; "" when unknown)
     // ADR-2450: the account's weekly utilisation (0..1) as Claude Code last reported it when the log first saw the task and
     // when it ended (this run); an earlier run's are read from the journal's outcome.
@@ -279,7 +280,26 @@ inline constexpr double kWeeklyGuardAt = 0.90;
 
 // ---- the gates ---------------------------------------------------------------------------------------------------
 
+// ADR-3400: what the assistant still needs from the person, in this order.
+enum class AssistantStep : std::uint8_t {
+    None,
+    Choose,  // Claude or Gemini
+    SetUp,   // Gemini: agy is missing, too old or signed out (`ComposerFacts::problem`)
+    Notice,  // Gemini: what goes to Google
+    Project, // Gemini: this project went to Claude until now
+};
+// What Create cannot see itself: the settings, and the person's agy.
+struct AssistantFacts {
+    bool ask = false;     // the person has not chosen, and both are possible
+    std::string problem;  // why Gemini cannot work now, as a sentence
+    bool canSignIn = false; // ... and signing in is what it needs
+    bool claudeToo = false; // there is a Claude account to go back to
+};
+
 struct ComposerFacts {
+    ai::AssistantKind assistant = ai::AssistantKind::Claude;
+    AssistantStep step = AssistantStep::None;
+    AssistantFacts about; // the step's
     bool hasPlane = true;     // this build and this session have a control plane
     bool configured = false;  // the assistant can run (signed in)
     bool projectOpen = false;
@@ -405,6 +425,7 @@ public:
         std::function<BriefingFacts()> facts; // for the open notes' briefing; asked only when notes go
         std::function<bool()> typingNote;     // a note's words are being typed: what is held waits for them
         std::function<void()> notesSent;      // notes went with a message
+        std::function<AssistantFacts()> assistant; // ADR-3400; unset: Claude, as it was
         std::function<void()> leaving;        // another project is about to be adopted; the journal is still the old one's
     };
     Host host;
@@ -450,6 +471,9 @@ public:
     [[nodiscard]] std::uint64_t journalWrites() const { return journalWrites_; }
     [[nodiscard]] JournalFacts journalFacts() const;
     [[nodiscard]] ComposerFacts composerFacts(bool hasText) const;
+    // ADR-3400: Claude had this project last and the person has not said that it may go to Google now.
+    [[nodiscard]] bool projectNeedsConsent() const;
+    void consentProject();
     // Bumps on every project reset.
     [[nodiscard]] std::uint64_t resets() const { return resets_; }
     // C1: the project's review set and what it has rendered (read from the journal when the project is adopted).
@@ -514,6 +538,10 @@ private:
     // U-20: the last `session` record this project's journal holds ("<session>\n<account>"), and the plane's
     // conversation generation when it was adopted (a record is written only for a change made since).
     std::string lastSession_;
+    std::string lastGemini_;            // ADR-3400: as those two, for Gemini's conversation
+    std::uint64_t geminiGeneration_ = 0;
+    [[nodiscard]] const Iteration* lastForClaude() const; // Claude's newest iteration, when Gemini has not worked since
+    std::string consentedAfter_;        // the iteration of Claude's the person agreed after
     std::uint64_t sessionGeneration_ = 0;
 };
 

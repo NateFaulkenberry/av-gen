@@ -1,7 +1,10 @@
 #include "ai/control_plane.hpp"
 
+#include "ai/agent_tools.hpp"
 #include "ai/claude_usage.hpp"
 #include "ai/context.hpp"
+#include "ai/file_tools.hpp"
+#include "ai/gemini_roles.hpp"
 #include "ai/persistent_changes.hpp"
 #include "ai/request_flow.hpp"
 #include "ai/studio_plugin.hpp"
@@ -46,6 +49,12 @@ api::SessionOptions withArtTools(api::SessionOptions options) {
     for (Tool& t : artToolDefinitions()) {
         options.extraTools.push_back(std::move(t));
     }
+    // ADR-3400: what agy lacks and Claude Code has. Only Gemini's connections are offered them.
+    for (std::vector<Tool> more : {fileTools(), agentTools()}) {
+        for (Tool& t : more) {
+            options.extraTools.push_back(std::move(t));
+        }
+    }
     return options;
 }
 
@@ -78,6 +87,7 @@ std::shared_ptr<AgentTask> borrowed(AgentTask& task) { return std::shared_ptr<Ag
 // One iteration's progress, kept across a pause.
 struct ControlPlane::Drive {
     std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+    AssistantKind kind = AssistantKind::Claude; // whom the request was given to
     TaskOutcome outcome;
     std::string message;        // the next user message
     std::string finalText;      // the model's last words
@@ -135,6 +145,7 @@ ControlPlane::~ControlPlane() {
     {
         const std::lock_guard lock(claudeMutex_);
         claude_.reset();
+        gemini_.reset();
     }
     if (!scratch_.empty()) {
         std::error_code ec;
@@ -156,6 +167,42 @@ void ControlPlane::setClaude(ClaudeSetup setup) {
 ClaudeSetup ControlPlane::claude() const {
     const std::lock_guard lock(configMutex_);
     return setup_;
+}
+
+bool ControlPlane::setAssistant(AssistantKind kind) {
+    const std::lock_guard tasks(taskMutex_); // no request starts while it changes
+    const bool busy = current_ != nullptr && !current_->finished();
+    const std::lock_guard lock(configMutex_);
+    if (kind != assistant_ && busy) {
+        return false;
+    }
+    assistant_ = kind;
+    return true;
+}
+
+AssistantKind ControlPlane::assistant() const {
+    const std::lock_guard lock(configMutex_);
+    return assistant_;
+}
+
+void ControlPlane::setGemini(GeminiSetup setup) {
+    const std::lock_guard lock(configMutex_);
+    geminiSetup_ = std::move(setup);
+}
+
+GeminiSetup ControlPlane::gemini() const {
+    const std::lock_guard lock(configMutex_);
+    return geminiSetup_;
+}
+
+void ControlPlane::allowProjectForGemini(std::optional<fs::path> folder) {
+    const std::lock_guard lock(configMutex_);
+    geminiProject_ = std::move(folder);
+}
+
+void ControlPlane::setHandover(std::function<std::string(AssistantKind)> handover) {
+    const std::lock_guard lock(configMutex_);
+    handover_ = std::move(handover);
 }
 
 void ControlPlane::setRelay(fs::path executable, std::vector<std::string> arguments) {
@@ -224,8 +271,22 @@ std::vector<AgentRole> ControlPlane::agentRolesNow() const {
 
 bool ControlPlane::configured() const { return unconfiguredReason().empty(); }
 
-std::string ControlPlane::unconfiguredReason() const {
+std::string ControlPlane::unconfiguredReason() const { return unconfiguredReason(assistant()); }
+
+std::string ControlPlane::unconfiguredReason(AssistantKind kind) const {
     const std::lock_guard lock(configMutex_);
+    if (kind == AssistantKind::Gemini) {
+        if (geminiSetup_.executable.empty()) {
+            return "Antigravity CLI is not installed";
+        }
+        if (!geminiSetup_.noticeAccepted) {
+            return "you have not agreed yet to what goes to Google";
+        }
+        if (geminiProject_ != project_) {
+            return "you have not agreed yet to sending this project to Google";
+        }
+        return relay_.empty() ? "this session cannot reach the engine from Gemini" : std::string{};
+    }
     if (setup_.executable.empty()) {
         return "Claude Code is not installed: see code.claude.com";
     }
@@ -242,13 +303,17 @@ void ControlPlane::setArtLane(ArtLaneConfig config) { artLane_->configure(std::m
 
 ArtLaneStatus ControlPlane::artLaneStatus() const { return artLane_->status(); }
 
-void ControlPlane::setProject(fs::path folder, std::string resumeSession) {
+void ControlPlane::setProject(fs::path folder, std::string resumeSession, std::string resumeGemini) {
     artLane_->setProject(folder);
     const std::lock_guard lock(configMutex_);
     if (folder != project_) {
         project_ = std::move(folder);
         resume_ = std::move(resumeSession);
+        resumeGemini_ = std::move(resumeGemini);
         return;
+    }
+    if (!resumeGemini.empty()) {
+        resumeGemini_ = std::move(resumeGemini);
     }
     if (!resumeSession.empty()) {
         resume_ = std::move(resumeSession);
@@ -260,8 +325,62 @@ void ControlPlane::setPrimer(std::function<std::string()> primer) {
     primer_ = std::move(primer);
 }
 
-std::string ControlPlane::primerText() {
+namespace {
+// The most recent requests matter most: what is too long loses its beginning, at a line.
+std::string newest(std::string body) {
     constexpr std::size_t kCap = 8000;
+    if (body.size() > kCap) {
+        std::size_t cut = body.size() - kCap;
+        if (const std::size_t nl = body.find('\n', cut); nl != std::string::npos) {
+            cut = nl + 1;
+        }
+        body = "(earlier requests omitted)\n" + body.substr(cut);
+    }
+    return body;
+}
+
+std::string requestLine(const AgentTask& t) {
+    const TaskOutcome o = t.outcome();
+    return fmt::format("- request: {}\n  outcome: {}{}{}\n", t.prompt(), taskStateName(t.state()), o.summary.empty() ? "" : " -- ",
+                       o.summary);
+}
+} // namespace
+
+std::string ControlPlane::handoverText(AssistantKind kind) {
+    std::function<std::string(AssistantKind)> handover;
+    {
+        const std::lock_guard lock(configMutex_);
+        handover = handover_;
+    }
+    std::string body;
+    if (handover) {
+        body = handover(kind);
+    } else {
+        const std::lock_guard lock(taskMutex_);
+        for (const auto& t : history_) {
+            if (!t || !t->finished()) {
+                continue;
+            }
+            if (t->assistant() == kind) {
+                if (const TaskOutcome o = t->outcome(); o.success || o.iterations > 0) { // else it was never told
+                    body.clear();
+                }
+            } else {
+                body += requestLine(*t);
+            }
+        }
+    }
+    if (body.empty()) {
+        return {};
+    }
+    return fmt::format("Since your last request in this project the person worked on it with another assistant ({}). This is AV Gen's "
+                       "summary of that, not word for word, the most recent last:\n<requests-with-another-assistant>\n{}"
+                       "</requests-with-another-assistant>\n\n",
+                       assistantWords(kind == AssistantKind::Gemini ? AssistantKind::Claude : AssistantKind::Gemini).name,
+                       newest(std::move(body)));
+}
+
+std::string ControlPlane::primerText(AssistantKind kind) {
     std::function<std::string()> primer;
     {
         const std::lock_guard lock(configMutex_);
@@ -277,23 +396,14 @@ std::string ControlPlane::primerText() {
             if (!t || !t->finished()) {
                 continue;
             }
-            const TaskOutcome o = t->outcome();
-            body += fmt::format("- request: {}\n  outcome: {}{}{}\n", t->prompt(), taskStateName(t->state()),
-                                o.summary.empty() ? "" : " -- ", o.summary);
+            body += requestLine(*t);
         }
     }
-    if (body.size() > kCap) {
-        // The most recent requests matter most: drop from the front, at a line.
-        std::size_t cut = body.size() - kCap;
-        if (const std::size_t nl = body.find('\n', cut); nl != std::string::npos) {
-            cut = nl + 1;
-        }
-        body = "(earlier requests omitted)\n" + body.substr(cut);
-    }
+    body = newest(std::move(body));
     if (body.empty()) {
         body = "(no earlier requests were recorded)\n";
     }
-    return "AV Gen could not resume this project's earlier Claude Code conversation, so this is a summary of it from "
+    return "AV Gen could not resume this project's earlier " + std::string(assistantWords(kind).program) + " conversation, so this is a summary of it from "
            "AV Gen's journal -- not verbatim, the most recent requests last:\n<earlier-requests>\n" +
            body + "</earlier-requests>\n\n";
 }
@@ -308,6 +418,23 @@ ClaudeConversation ControlPlane::conversation() const {
     return conversation_;
 }
 
+ClaudeConversation ControlPlane::geminiConversation() const {
+    const std::lock_guard lock(taskMutex_);
+    return geminiConversation_;
+}
+
+void ControlPlane::takeUsage(AssistantKind kind, const std::string& account, const RateLimitInfo& info) {
+    {
+        const std::lock_guard lock(taskMutex_);
+        rateLimits_[account] = info;
+    }
+    if (const fs::path dir = kind == AssistantKind::Gemini ? gemini().usageDir : claude().usageDir; !dir.empty() && !account.empty()) {
+        if (auto w = writeClaudeUsage(dir, ClaudeUsage{account, info, utcNow()}); !w) {
+            log::warn("{}: {}", assistantWords(kind).id, w.error().message);
+        }
+    }
+}
+
 std::map<std::string, RateLimitInfo> ControlPlane::rateLimits() const {
     const std::lock_guard lock(taskMutex_);
     return rateLimits_;
@@ -318,19 +445,105 @@ bool ControlPlane::taskActive() const {
     return current_ != nullptr && !current_->finished() && current_->state() != TaskState::AwaitingApproval;
 }
 
+void ControlPlane::ensureScratchLocked() {
+    if (project_.empty() && scratch_.empty()) {
+        static std::atomic<int> counter{0};
+        std::error_code ec;
+        fs::path scratch = fs::temp_directory_path(ec) / fmt::format("avgen-assistant-{}-{}", ::getpid(), counter.fetch_add(1));
+        fs::create_directories(scratch, ec);
+        scratch_ = fs::weakly_canonical(scratch, ec);
+    }
+}
+
+Result<void> ControlPlane::ensureGemini() {
+    GeminiSessionConfig cfg;
+    std::string resume;
+    fs::path scratch;
+    {
+        const std::lock_guard lock(configMutex_);
+        ensureScratchLocked();
+        cfg.executable = geminiSetup_.executable;
+        cfg.home = geminiSetup_.home;
+        cfg.projectDir = project_.empty() ? scratch_ : project_;
+        cfg.model = geminiModelId(geminiSetup_.model, geminiSetup_.effort);
+        cfg.relayExecutable = relay_;
+        cfg.relayArguments = relayArguments_;
+        cfg.extraEnvironment = geminiSetup_.extraEnvironment;
+        cfg.offerProjectLifecycle = agentMayChangeProject_;
+        cfg.agents = geminiAgentRoles(artLane_->status().apps, geminiSetup_.agents, geminiSetup_.model, pluginDir_);
+        cfg.maxConcurrentAgents = std::clamp(geminiSetup_.agents.maxConcurrent, 1, kGeminiAgentsAtOnceMax);
+        cfg.skillsDir = pluginDir_.empty() ? fs::path{} : pluginDir_ / "skills";
+        ReadAccess access = readAccessLocked();
+        for (const std::string& why : access.refused) {
+            log::warn("ai: the assistant may not read {}", why);
+        }
+        cfg.readableFolders = std::move(access.folders);
+        cfg.closed = std::move(access.denied);
+        cfg.roleText = geminiRoleText(cfg.readableFolders, cfg.agents, cfg.maxConcurrentAgents, pluginDir_);
+        resume = resumeGemini_;
+        scratch = scratch_;
+    }
+    cfg.projectKey = claudeProjectKey(cfg.projectDir);
+    cfg.offered = [tools = &session_->tools(), lane = artLane_, agents = !cfg.agents.empty()](std::string_view role, std::string_view tool) {
+        if (isAgentTool(tool)) {
+            return role == kOrchestratorRole && agents;
+        }
+        if (isFileTool(tool)) { // where these roles may read; art and the reviewer keep to what they are handed
+            return role == kOrchestratorRole || role == "engine";
+        }
+        return roleMayCall(role, tool, *tools) && (!isArtTool(tool) || lane->offers(tool));
+    };
+    cfg.ledger = ledger_;
+    cfg.onUsage = [this](const RateLimitInfo& info) { takeUsage(AssistantKind::Gemini, kGeminiAccount, info); };
+    std::error_code ec;
+    const fs::path temp = fs::weakly_canonical(fs::temp_directory_path(ec), ec);
+    cfg.runParentDir = api::attachParentDir(temp);
+    cfg.runRoot = temp / "avgen-gemini";
+    const std::lock_guard lock(claudeMutex_);
+    std::string conversationId = resume;
+    if (gemini_) {
+        const GeminiSessionConfig& old = gemini_->config();
+        if (old.same(cfg) && (resume.empty() || resume == gemini_->conversation())) {
+            return {};
+        }
+        // As Claude's: another model or setting continues the conversation, and so does the first project opened after a chat
+        // that began without one.
+        const bool adopting = !scratch.empty() && old.projectDir == scratch && cfg.projectDir != scratch;
+        if ((old.projectDir == cfg.projectDir || adopting) && resume.empty()) {
+            conversationId = gemini_->conversation();
+        }
+        const auto shown = [](const GeminiSessionConfig& c) { // as the person chose them: a model, and an effort
+            std::vector<AgentRole> agents = c.agents;
+            for (AgentRole& r : agents) {
+                r.model = geminiModelName(r.model);
+            }
+            return std::tuple{geminiModelName(c.model), c.model.substr(c.model.rfind('-') + 1), std::move(agents)};
+        };
+        const auto [oldModel, oldEffort, oldAgents] = shown(old);
+        const auto [newModel, newEffort, newAgents] = shown(cfg);
+        if (auto lines = configChangeNotices(oldModel, oldEffort, oldAgents, newModel, newEffort, newAgents); !lines.empty()) {
+            const std::lock_guard config(configMutex_);
+            configNotices_.insert(configNotices_.end(), lines.begin(), lines.end());
+        }
+        gemini_->stop();
+        gemini_.reset();
+    }
+    gemini_ = std::make_unique<GeminiSession>(*session_, runner_->hook(), std::move(cfg));
+    gemini_->setConversation(conversationId, !conversationId.empty());
+    {
+        const std::lock_guard config(configMutex_);
+        resumeGemini_.clear(); // taken
+    }
+    return {};
+}
+
 Result<void> ControlPlane::ensureClaude() {
     ClaudeSessionConfig cfg;
     std::string resume;
     fs::path scratch;
     {
         const std::lock_guard lock(configMutex_);
-        if (project_.empty() && scratch_.empty()) {
-            static std::atomic<int> counter{0};
-            std::error_code ec;
-            fs::path scratch = fs::temp_directory_path(ec) / fmt::format("avgen-assistant-{}-{}", ::getpid(), counter.fetch_add(1));
-            fs::create_directories(scratch, ec);
-            scratch_ = fs::weakly_canonical(scratch, ec);
-        }
+        ensureScratchLocked();
         cfg.executable = setup_.executable;
         cfg.configDir = setup_.configDir;
         cfg.account = setup_.account;
@@ -426,14 +639,29 @@ Result<void> ControlPlane::ensureClaude() {
 
 void ControlPlane::endChildIfDue() {
     std::unique_lock lock(claudeMutex_, std::try_to_lock);
-    if (!lock.owns_lock() || !claude_ || !claude_->running() || taskActive()) {
+    if (!lock.owns_lock() || taskActive()) {
+        return;
+    }
+    if (gemini_ && gemini_->running()) {
+        bool due = std::chrono::steady_clock::now() - gemini_->lastActivity() > idleClose_;
+        {
+            const std::lock_guard config(configMutex_);
+            due = due || assistant_ != AssistantKind::Gemini || gemini_->config().projectDir != (project_.empty() ? scratch_ : project_) ||
+                  gemini_->config().executable != geminiSetup_.executable;
+        }
+        if (due) {
+            gemini_->closeInputThenEnd(std::chrono::seconds{3});
+        }
+    }
+    if (!claude_ || !claude_->running()) {
         return;
     }
     bool due = std::chrono::steady_clock::now() - claude_->lastActivity() > idleClose_;
     {
         const std::lock_guard config(configMutex_);
         const fs::path folder = project_.empty() ? scratch_ : project_;
-        due = due || claude_->config().projectDir != folder || claude_->config().configDir != setup_.configDir;
+        due = due || assistant_ != AssistantKind::Claude || claude_->config().projectDir != folder ||
+              claude_->config().configDir != setup_.configDir;
     }
     if (due) {
         // Non-blocking: the child finishes and exits; the next message resumes (or another project starts afresh).
@@ -463,6 +691,7 @@ std::shared_ptr<AgentTask> ControlPlane::start(std::shared_ptr<AgentTask> task, 
         if (current_ && !current_->finished()) {
             return nullptr; // one task at a time; a paused one holds the place
         }
+        task->setAssistant(assistant());
         current_ = task;
         history_.push_back(task);
     }
@@ -510,6 +739,7 @@ void ControlPlane::runTaskBlocking(AgentTask& task) {
     {
         const std::lock_guard lock(taskMutex_);
         if (!current_ || current_.get() != &task) {
+            task.setAssistant(assistant());
             current_ = borrowed(task); // a caller driving a task it made itself
         }
     }
@@ -569,6 +799,8 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
     }
     if (!d) {
         d = std::make_shared<Drive>();
+        d->kind = task.assistant();
+        const AssistantWords& w = assistantWords(d->kind);
         const auto failNow = [&](std::string message, bool cancelled) {
             TaskOutcome outcome;
             outcome.cancelled = cancelled;
@@ -581,12 +813,14 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
             task.append(std::move(a));
             task.finish(std::move(outcome));
         };
-        if (!configured()) {
+        if (const std::string missing = unconfiguredReason(d->kind); !missing.empty()) {
             // Section 46: the "not configured" path is a clean, informative stop.
             task.setState(TaskState::Failed);
-            failNow(fmt::format("AI assistant is not configured: {}. Open Settings -> Claude to sign in to a Claude "
-                                "account.",
-                                unconfiguredReason()),
+            failNow(d->kind == AssistantKind::Gemini
+                        ? fmt::format("Nothing was sent to Gemini: {}. Open {}.", missing, w.settings)
+                        : fmt::format("AI assistant is not configured: {}. Open Settings -> Claude to sign in to a Claude "
+                                      "account.",
+                                      missing),
                     false);
             return;
         }
@@ -603,7 +837,7 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
             failNow("cancelled before the task started", true);
             return;
         }
-        d->message = std::move(*message);
+        d->message = handoverText(d->kind) + *message;
         ledger_->reset(); // ADR-2413: the iteration's delegations count from here
         runner_->begin(borrowed(task));
     }
@@ -634,6 +868,10 @@ Usage spent(const DelegationLedger& ledger) {
 
 void ControlPlane::drive(AgentTask& task, Drive& d) {
     using Flow = RequestFlow::Status;
+    const AssistantWords& w = assistantWords(d.kind);
+    const bool gemini = d.kind == AssistantKind::Gemini;
+    ClaudeConversation& record = gemini ? geminiConversation_ : conversation_; // taskMutex_
+    const std::string stoppedEarly = std::string(w.program) + " could not start, so nothing was left half-applied";
     // No more messages for this request. Those nobody read are the person's again, before the task says it has ended.
     const auto closeDoor = [&] {
         const std::lock_guard door(d.door);
@@ -713,7 +951,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             const std::lock_guard door(d.door);
             d.open = false;
         }
-        runner_->hold();
+        runner_->hold(w.limit);
         const std::vector<std::string> ended = ledger_->stopAll(); // the child ends; a running agent does not survive the pause
         for (const Delegation& agent : ledger_->delegations()) {
             // One the limit ended is named too, whether its notice came before the pause or not.
@@ -727,11 +965,11 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         const bool signIn = why == TaskPause::Reason::SignIn;
         const bool limit = why == TaskPause::Reason::UsageLimit;
         p.reason = why;
-        p.account = claude != nullptr ? claude->account() : this->claude().account; // the one it ran on
+        p.account = claude != nullptr ? claude->account() : gemini ? std::string(kGeminiAccount) : this->claude().account; // the one it ran on
         p.message = !words.empty() ? words
-                    : signIn       ? std::string("Claude Code is not signed in on this account")
-                    : limit        ? std::string("the Claude account reached its usage limit")
-                                   : std::string("Claude Code reported an error");
+                    : signIn       ? std::string(w.signIn)
+                    : limit        ? std::string(w.limit)
+                                   : std::string(w.program) + " reported an error";
         if (limit) {
             const std::lock_guard lock(taskMutex_);
             if (const auto rl = rateLimits_.find(p.account); rl != rateLimits_.end()) {
@@ -742,7 +980,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         p.cutOff = runner_->takeCutOff();
         Activity a;
         a.kind = ActivityKind::Note;
-        a.title = signIn ? "Paused: sign in needed" : limit ? "Paused: usage limit" : "Paused: Claude Code stopped with an error";
+        a.title = signIn ? "Paused: sign in needed" : limit ? std::string("Paused: usage limit") : fmt::format("Paused: {} stopped with an error", w.program);
         a.detail = p.message;
         a.success = false;
         task.append(std::move(a));
@@ -766,7 +1004,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         }
         closeDoor(); // what was not read goes with the resumed request
         if (claude != nullptr) {
-            claude->closeInputThenEnd(this->claude().limitGrace);
+            claude->closeInputThenEnd(gemini ? this->gemini().limitGrace : this->claude().limitGrace);
         }
         task.holdOutcome(d.outcome);
         task.setState(TaskState::Paused);
@@ -787,13 +1025,13 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         }
     };
 
-    if (auto ready = ensureClaude(); !ready) {
-        failPart(ready.error().message, "Claude Code could not start, so nothing was left half-applied");
+    if (auto ready = gemini ? ensureGemini() : ensureClaude(); !ready) {
+        failPart(ready.error().message, stoppedEarly);
         return;
     }
     {
         const std::lock_guard lock(claudeMutex_);
-        claude = claude_.get();
+        claude = gemini ? static_cast<AssistantSession*>(gemini_.get()) : claude_.get();
     }
     claude->discardEvents();
     task.setState(TaskState::WaitingForModel);
@@ -802,23 +1040,23 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     const auto primeAfresh = [&](const char* why) {
         const std::string lost = claude->conversation();
         claude->setConversation({}, false);
-        log::info("claude: the conversation {} cannot be resumed ({}); starting {} briefed from the journal", lost, why,
+        log::info("{}: the conversation {} cannot be resumed ({}); starting {} briefed from the journal", w.id, lost, why,
                   claude->conversation());
         task.setContextSummarised();
         Activity a;
         a.kind = ActivityKind::Note;
         a.title = "Context carried as a summary";
-        a.detail = fmt::format("Claude Code's record of this project's conversation could not be used ({}), so a new "
+        a.detail = fmt::format("{}'s record of this project's conversation could not be used ({}), so a new "
                                "conversation was started and told what happened before from AV Gen's journal: a "
                                "summary, not word for word",
-                               why);
+                               w.program, why);
         task.append(std::move(a));
         {
             const std::lock_guard lock(taskMutex_);
-            conversation_.summarised = true;
-            conversation_.replaced = lost;
+            record.summarised = true;
+            record.replaced = lost;
         }
-        return primerText(); // takes the locks it needs itself
+        return primerText(d.kind); // takes the locks it needs itself
     };
     d.flow = RequestFlow{};
     d.messageId = newClaudeSessionId();
@@ -834,7 +1072,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         runner_->expectInit(); // a new child: its calls wait until its init line is read and accepted
     }
     if (auto sent = claude->send(message, d.messageId); !sent) {
-        failPart(sent.error().message, "Claude Code could not start, so nothing was left half-applied");
+        failPart(sent.error().message, stoppedEarly);
         return;
     }
     d.flow.sent(d.messageId, std::chrono::steady_clock::now());
@@ -846,10 +1084,10 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     const std::string account = claude->account();
     {
         const std::lock_guard lock(taskMutex_);
-        if (conversation_.claudeSession != claude->conversation() || conversation_.account != account) {
-            conversation_.claudeSession = claude->conversation();
-            conversation_.account = account;
-            ++conversation_.generation;
+        if (record.claudeSession != claude->conversation() || record.account != account) {
+            record.claudeSession = claude->conversation();
+            record.account = account;
+            ++record.generation;
         }
     }
     std::optional<Interruption> pending;
@@ -964,7 +1202,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 done = true;
                 break;
             }
-            log::info("claude: nothing heard for a while with {} message(s) unread; closing the child's input", d.flow.unread().size());
+            log::info("{}: nothing heard for a while with {} message(s) unread; closing the child's input", w.id, d.flow.unread().size());
             ending = true;
             claude->closeInput();
             d.flow.waitAgain(std::chrono::steady_clock::now());
@@ -978,10 +1216,10 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 // Claude Code refused the resume before it started (a transcript it cannot read, "No conversation
                 // found"): once, a new session briefed from the journal.
                 retried = true;
-                message = primeAfresh("Claude Code refused to resume it") + d.message;
+                message = primeAfresh(gemini ? "Gemini refused to resume it" : "Claude Code refused to resume it") + d.message;
                 runner_->expectInit();
                 if (auto sent = claude->send(message, d.messageId); !sent) {
-                    failPart(sent.error().message, "Claude Code could not start, so nothing was left half-applied");
+                    failPart(sent.error().message, stoppedEarly);
                     return;
                 }
                 d.flow = RequestFlow{};
@@ -1000,8 +1238,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 launch = claude->launches();
                 resumedLaunch = claude->lastLaunchResumed();
                 const std::lock_guard lock(taskMutex_);
-                conversation_.claudeSession = claude->conversation();
-                ++conversation_.generation;
+                record.claudeSession = claude->conversation();
+                ++record.generation;
                 continue;
             }
             if (pending) {
@@ -1019,9 +1257,9 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             if (tail.size() > 600) {
                 tail = tail.substr(tail.size() - 600);
             }
-            failPart(fmt::format("Claude Code stopped before it answered (exit {}){}{}", event->exitStatus,
+            failPart(fmt::format("{} stopped before it answered (exit {}){}{}", w.program, event->exitStatus,
                                         tail.empty() ? "" : ": ", tail),
-                            "Claude Code stopped part-way through, so nothing was left half-applied");
+                            std::string(w.program) + " stopped part-way through, so nothing was left half-applied");
             return;
         }
         const StreamEvent& e = event->stream;
@@ -1039,14 +1277,15 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             if (const auto delegation = ledger_->find(e.taskToolUseId); delegation && delegation->rateLimited) {
                 pending = Interruption::UsageLimit;
                 pendingEvent = e;
-                pendingEvent.resultText = e.taskSummary.empty() ? std::string("the Claude account reached its usage limit")
+                pendingEvent.resultText = e.taskSummary.empty() ? std::string(w.limit)
                                                                 : e.taskSummary;
             }
         }
         syncDelegations(task, d);
         switch (e.kind) {
         case StreamKind::Init: {
-            if (const auto v = parseCliVersion(e.version); !v || *v < kMinimumClaudeVersion) {
+            // (Gemini's own check is the session's: GeminiLaunch::checkInit.)
+            if (const auto v = parseCliVersion(e.version); !gemini && (!v || *v < kMinimumClaudeVersion)) {
                 claude->stop();
                 failPart(fmt::format("Claude Code {} is older than {}.{}.{}, the oldest AV Gen runs: update it",
                                             e.version.empty() ? std::string("(unknown version)") : e.version,
@@ -1061,7 +1300,9 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 break; // every turn begins with this line; a launch is reported once
             }
             sawInit = true;
-            {
+            if (gemini) {
+                log::info("gemini: {} answers", e.model);
+            } else {
                 std::string servers;
                 for (const auto& [name, status] : e.mcpServers) {
                     servers += (servers.empty() ? "" : ", ") + name + " " + status;
@@ -1084,9 +1325,9 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             }
             if (!e.sessionId.empty()) {
                 const std::lock_guard lock(taskMutex_);
-                if (conversation_.claudeSession != e.sessionId) {
-                    conversation_.claudeSession = e.sessionId;
-                    ++conversation_.generation;
+                if (record.claudeSession != e.sessionId) {
+                    record.claudeSession = e.sessionId;
+                    ++record.generation;
                 }
             }
             break;
@@ -1110,22 +1351,14 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             }
             break;
         case StreamKind::RateLimit: {
-            {
-                const std::lock_guard lock(taskMutex_);
-                rateLimits_[account] = e.rateLimit;
-            }
-            if (const fs::path dir = this->claude().usageDir; !dir.empty() && !account.empty()) {
-                if (auto w = writeClaudeUsage(dir, ClaudeUsage{account, e.rateLimit, utcNow()}); !w) {
-                    log::warn("claude: {}", w.error().message);
-                }
-            }
+            takeUsage(d.kind, account, e.rateLimit);
             break;
         }
         case StreamKind::ApiRetry: {
             Activity a;
             a.kind = ActivityKind::Note;
-            a.title = "Claude Code is retrying";
-            a.detail = e.retryError.empty() ? std::string("a request to Claude failed") : e.retryError;
+            a.title = fmt::format("{} is retrying", w.program);
+            a.detail = e.retryError.empty() ? fmt::format("a request to {} failed", w.name) : e.retryError;
             task.append(std::move(a));
             break;
         }
@@ -1149,10 +1382,10 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             }
             if (e.isError) {
                 for (const json& denial : e.permissionDenials) {
-                    log::warn("claude: a tool was refused: {}", denial.dump().substr(0, 300));
+                    log::warn("{}: a tool was refused: {}", w.id, denial.dump().substr(0, 300));
                 }
-                failPart(e.resultText.empty() ? std::string("Claude Code reported an error") : e.resultText,
-                                "Claude Code failed part-way through, so nothing was left half-applied");
+                failPart(e.resultText.empty() ? std::string(w.program) + " reported an error" : e.resultText,
+                                std::string(w.program) + " failed part-way through, so nothing was left half-applied");
                 return;
             }
             if (!e.resultText.empty()) {
@@ -1380,10 +1613,12 @@ bool ControlPlane::resumeCurrentTask() {
     }
     const bool signIn = pause && pause->reason == TaskPause::Reason::SignIn;
     const bool failed = pause && pause->reason == TaskPause::Reason::Error;
+    const bool gemini = d->kind == AssistantKind::Gemini;
     d->message = fmt::format("{}; continue the request.{}",
-                             signIn ? "The Claude account was signed in again"
-                             : failed ? "Claude Code stopped with an error"
-                                      : "Your account changed after a usage limit",
+                             signIn ? (gemini ? "The Google account was signed in again" : "The Claude account was signed in again")
+                             : failed ? std::string(assistantWords(d->kind).program) + " stopped with an error"
+                             : gemini ? std::string("The usage limit is over")
+                                      : std::string("Your account changed after a usage limit"),
                              cut.empty() ? std::string(" No tool calls were cut off.")
                                          : " These tool calls were cut off: " + list + ".");
     if (!d->stopped.empty()) {
@@ -1406,8 +1641,8 @@ bool ControlPlane::resumeCurrentTask() {
     Activity a;
     a.kind = ActivityKind::Note;
     a.title = "Resumed";
-    const std::string account = claude().account;
-    a.detail = account.empty() ? std::string("on the current account") : "on account " + account;
+    const std::string account = gemini ? std::string() : claude().account;
+    a.detail = gemini ? std::string("the request continues") : account.empty() ? std::string("on the current account") : "on account " + account;
     task->append(std::move(a));
     task->setState(TaskState::WaitingForModel);
     return start(task, true) != nullptr;
@@ -1576,7 +1811,8 @@ json ControlPlane::assistantInfo() const {
                     {"since", running != nullptr ? json(running->startedAt) : json(nullptr)}};
     };
     json agents = json::array({roleEntry(kOrchestratorRole)});
-    for (const AgentRole& role : agentRolesNow()) {
+    const std::vector<AgentRole> roles = task->assistant() == AssistantKind::Gemini ? agentRoles(ArtApps{}, gemini().agents) : agentRolesNow();
+    for (const AgentRole& role : roles) {
         agents.push_back(roleEntry(role.name));
     }
     return json{{"task", {{"id", task->id()}, {"state", taskStateName(task->state())}, {"prompt", task->prompt()}}},
@@ -1630,6 +1866,9 @@ void ControlPlane::shutdown() {
     const std::lock_guard lock(claudeMutex_);
     if (claude_) {
         claude_->stop(); // the child ends on quit
+    }
+    if (gemini_) {
+        gemini_->stop();
     }
 }
 

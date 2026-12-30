@@ -2,6 +2,8 @@
 
 #include "ui/workspace/change_set_logic.hpp"
 #include "ui/workspace/create_claude.hpp"
+#include "ai/gemini_roles.hpp"
+#include "ui/google_notice.hpp"
 #include "ui/workspace/create_usage_logic.hpp"
 #include "ui/workspace/drawing_export.hpp"
 #include "ui/studio/project_assets.hpp"
@@ -222,6 +224,7 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     };
     model_.host.notesSent = [this] { pruneDrawingUndo(nullptr); }; // a sent drawing is no longer undoable
     model_.host.typingNote = [this] { return notes_.typing(); };
+    model_.host.assistant = [this] { return assistantFacts ? assistantFacts() : AssistantFacts{}; };
     model_.host.leaving = [this] { notes_.keepDrafts(); }; // while the journal is still the old project's
     // The result viewer draws the notes over its panes (ADR-2360 amendment).
     viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
@@ -684,7 +687,7 @@ void CreateWorkspace::drawWeeklyGuard() {
     const bool anyway = ImGui::Button("Send anyway");
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    const bool switchAccount = ImGui::Button("Switch account");
+    const bool switchAccount = plane->assistant() == ai::AssistantKind::Claude && ImGui::Button("Switch account");
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     muted("Your message is kept in the box below.");
@@ -880,6 +883,9 @@ bool CreateWorkspace::captureOpen(const std::string& what) {
 }
 
 std::string CreateWorkspace::accountLabel(const std::string& id) const {
+    if (id == ai::assistantWords(ai::AssistantKind::Gemini).id) {
+        return "your Google account";
+    }
     if (accounts) {
         for (const AccountChoice& a : accounts()) {
             if (a.id == id) {
@@ -1332,8 +1338,10 @@ void CreateWorkspace::drawThreadRegion() {
         return;
     }
     const ComposerFacts facts = composerFacts();
-    const float composerH = (composerBoxH_ > 0.0f ? composerBoxH_
-                                                   : ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f) +
+    stepMax_ = ImGui::GetContentRegionAvail().y * 0.7f;
+    const float composerH = facts.step != AssistantStep::None ? std::min(stepH_, stepMax_) + ImGui::GetStyle().ItemSpacing.y * 3.0f
+                                                              : (composerBoxH_ > 0.0f ? composerBoxH_
+                                                                                       : ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f) +
                             ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 4.0f +
                             (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
                             // ADR-2451: the weekly guard's two lines (the sentence, then its buttons) sit above the box
@@ -1346,7 +1354,7 @@ void CreateWorkspace::drawThreadRegion() {
     const float notesH = notes_.listHeight(std::min(240.0f, std::max(90.0f, availH * 0.33f)));
     const float threadH = std::max(60.0f, availH - composerH - notesH);
     const bool empty = model_.log().iterations().empty() && model_.waiting().empty();
-    if (!facts.configured && empty) {
+    if (!facts.configured && facts.step == AssistantStep::None && empty) {
         if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             drawNotConfigured(false);
         }
@@ -2018,11 +2026,89 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
     }
 }
 
+void CreateWorkspace::drawAssistantStep(const ComposerFacts& facts) {
+    const Palette& p = palette();
+    const auto choose = [this](ai::AssistantKind kind) { status_ = chooseAssistant ? chooseAssistant(kind) : std::string{}; };
+    const auto primary = [&p](const char* label) {
+        ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
+        const bool pressed = ImGui::Button(label);
+        ImGui::PopStyleColor();
+        return pressed;
+    };
+    const auto title = [](const char* text) {
+        ImGui::PushTextWrapPos(0.0f);
+        kit::strong(text);
+        ImGui::PopTextWrapPos();
+    };
+    const float h = stepH_ > 0.0f ? std::min(stepH_, stepMax_) : ImGui::GetTextLineHeight() * 8.0f;
+    if (ImGui::BeginChild("assistant-step", ImVec2(0.0f, h), ImGuiChildFlags_None)) {
+        switch (facts.step) {
+        case AssistantStep::Choose:
+            title("Which assistant do you want to use?");
+            ImGui::TextWrapped("Claude runs on your Claude account, Gemini on your Google account. You can change this in Settings.");
+            if (ImGui::Button("Use Claude")) {
+                choose(ai::AssistantKind::Claude);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Use Gemini")) {
+                choose(ai::AssistantKind::Gemini);
+            }
+            break;
+        case AssistantStep::SetUp:
+            title("Gemini is not ready");
+            ImGui::TextWrapped("%s", facts.about.problem.c_str());
+            ImGui::BeginDisabled(!facts.about.canSignIn);
+            if (primary("Sign in") && signInGemini) {
+                signInGemini();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Open Settings") && openSettings) {
+                openSettings();
+            }
+            break;
+        case AssistantStep::Notice:
+            googleNotice();
+            if (primary("Agree and use Gemini") && acceptGoogleNotice) {
+                acceptGoogleNotice();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Google's terms") && openGoogleTerms) {
+                openGoogleTerms();
+            }
+            break;
+        case AssistantStep::Project:
+            title("This project's chat, notes and pictures will now go to Google.");
+            ImGui::TextWrapped("Until now Claude worked on it. Claude's chat stays as it is. Gemini is told what was asked and done.");
+            if (primary("Continue with Gemini")) {
+                model_.consentProject();
+            }
+            break;
+        case AssistantStep::None: break;
+        }
+        if ((facts.step == AssistantStep::Notice || facts.step == AssistantStep::Project || facts.step == AssistantStep::SetUp) && facts.about.claudeToo) {
+            ImGui::SameLine();
+            if (ImGui::Button("Use Claude instead")) {
+                choose(ai::AssistantKind::Claude);
+            }
+        }
+        if (!status_.empty()) {
+            muted(status_, true);
+        }
+        stepH_ = ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y;
+    }
+    ImGui::EndChild();
+}
+
 void CreateWorkspace::drawComposer() {
     const ComposerFacts facts = composerFacts();
     const Palette& p = palette();
     const ImGuiStyle& style = ImGui::GetStyle();
     ImGui::Separator();
+    if (facts.step != AssistantStep::None) {
+        drawAssistantStep(facts);
+        return;
+    }
     if (!facts.configured) {
         drawNotConfigured(true);
         return;
@@ -2183,6 +2269,9 @@ void CreateWorkspace::drawComposer() {
         ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
         ImGui::TextUnformatted(note.c_str());
         ImGui::PopStyleColor();
+    } else if (plane->assistant() == ai::AssistantKind::Gemini) {
+        const ai::GeminiSetup setup = plane->gemini();
+        muted(fmt::format("Runs Antigravity CLI on your Google account \xc2\xb7 {}", ai::geminiModelName(setup.model)));
     } else if (const ai::ClaudeSetup setup = plane->claude(); !setup.account.empty()) {
         const std::string label = accountLabel(setup.account);
         muted(fmt::format("Runs Claude Code on {}{}{}", label.empty() ? setup.account : label,
@@ -2664,7 +2753,9 @@ void CreateWorkspace::drawUsage(const Iteration& it) {
     WeeklyReading weekly{it.weeklyBefore, std::nullopt};
     double seconds = -1.0;
     const std::optional<app::JournalOutcome> outcome = outcomeOf(it);
-    const std::string orchestratorModel = model_.plane != nullptr ? model_.plane->claude().model : std::string{};
+    const bool gemini = it.assistant == ai::AssistantKind::Gemini;
+    const bool inUse = model_.plane != nullptr && model_.plane->assistant() == it.assistant;
+    const std::string orchestratorModel = !inUse ? std::string{} : gemini ? model_.plane->gemini().model : model_.plane->claude().model;
     if (outcome) {
         by = outcome->byAgent;
         weekly = {outcome->weeklyBefore ? outcome->weeklyBefore : it.weeklyBefore,
@@ -2681,7 +2772,9 @@ void CreateWorkspace::drawUsage(const Iteration& it) {
     if (!it.account.empty()) {
         account = accountLabel(it.account);
     }
-    const UsageSummary u = usageSummary(it.n, by, seconds, account, weekly, orchestratorModel, agentModelsOf(model_.plane));
+    const UsageSummary u = usageSummary(it.n, by, seconds, account, weekly, orchestratorModel,
+                                         inUse ? agentModelsOf(model_.plane) : std::map<std::string, std::string>{},
+                                         gemini ? "Antigravity CLI" : "Claude Code");
     muted(u.heading);
     if (!u.note.empty()) {
         muted(u.note, true);

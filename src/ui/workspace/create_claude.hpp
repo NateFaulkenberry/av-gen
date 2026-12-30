@@ -15,6 +15,8 @@
 // `bound()` says whether this build has those seams (it does since U-20; the views still ask, so a build without the
 // assistant draws no meter).
 
+#include "ai/assistant_kind.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -32,6 +34,7 @@ namespace avgen::ui::workspace::claude {
 struct Pause {
     enum class Reason : std::uint8_t { UsageLimit, SignIn, Error };
     Reason reason = Reason::UsageLimit;
+    ai::AssistantKind assistant = ai::AssistantKind::Claude; // ADR-3400
     std::string account;             // the account that hit it (an id)
     std::string message;             // Claude Code's own words
     std::optional<double> resetsAt;  // seconds since the epoch
@@ -54,7 +57,7 @@ struct Usage {
 
 [[nodiscard]] std::optional<Pause> pauseOf(const ai::AgentTask& task);
 [[nodiscard]] bool contextSummarised(const ai::AgentTask& task);
-// The active account's id the plane runs Claude Code as ("" when none, or not bound).
+// The active account's id the plane runs Claude Code as ("" when none, or not bound); with Gemini, "gemini".
 [[nodiscard]] std::string activeAccount(const ai::ControlPlane& plane);
 
 // False when the current task is not Paused (or not bound).

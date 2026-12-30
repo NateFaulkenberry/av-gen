@@ -1776,6 +1776,63 @@ void Application::applyClaudeSettings() {
         return;
     }
     ai_->setClaude(std::move(setup));
+    applyGeminiSettings();
+}
+
+void Application::applyGeminiSettings() {
+    // ADR-3400: the other assistant, through the person's own Antigravity CLI. Nothing is started here.
+    const gemini::GeminiSettings& g = settings_.gemini;
+    const std::filesystem::path prefs = platform::preferencesDirectory();
+    const char* path = std::getenv("PATH");
+    const char* home = std::getenv("HOME");
+    ai::GeminiSetup setup;
+    setup.home = home != nullptr ? std::filesystem::path(home) : std::filesystem::path{};
+    setup.executable = gemini::locateAgy(g.executable, path != nullptr ? path : "", setup.home).path;
+    setup.model = g.model;
+    setup.effort = g.effort;
+    setup.agents = ai::AgentPlan{{g.engine.enabled, g.engine.model, g.engine.effort},
+                                 {g.art.enabled, g.art.model, g.art.effort},
+                                 g.atOnce,
+                                 {g.reviewer.enabled, g.reviewer.model, g.reviewer.effort}};
+    setup.noticeAccepted = g.noticeAccepted;
+    if (!prefs.empty()) {
+        setup.usageDir = prefs / "gemini" / "usage";
+    }
+    ai_->setGemini(std::move(setup));
+    if (const std::optional<ai::AssistantKind> kind = chosenAssistant()) {
+        (void)ai_->setAssistant(*kind); // refused while a request runs: it stays as it is
+    }
+    if (aiEditSink_ != nullptr) {
+        aiEditSink_->setAuthor(ai::assistantWords(ai_->assistant()).name); // ADR-2410: the History tab says who made an entry
+    }
+}
+
+std::optional<ai::AssistantKind> Application::chosenAssistant() {
+    if (!settings_.assistant.empty()) {
+        return ai::assistantKindOf(settings_.assistant);
+    }
+    // A session with preferences of its own (a test, a capture) is nobody's first run.
+    const char* own = std::getenv("AVGEN_PREFS_DIR");
+    if ((own != nullptr && *own != '\0') || (ai_ != nullptr && ai_->claude().executable.filename() == "avgen_fake_claude")) {
+        return ai::AssistantKind::Claude;
+    }
+    if (!installerAnswer_) {
+        const char* home = std::getenv("HOME");
+        installerAnswer_ = gemini::installerAnswer(home != nullptr ? std::filesystem::path(home) : std::filesystem::path{});
+    }
+    return gemini::firstAssistant(*installerAnswer_, !settings_.claude.accounts.empty(), ai_ != nullptr && !ai_->gemini().executable.empty());
+}
+
+std::string Application::chooseAssistant(ai::AssistantKind kind) {
+    if (ai_ == nullptr) {
+        return "This session has no assistant.";
+    }
+    if (!ai_->setAssistant(kind)) {
+        return "A request is running. Let it finish or stop it first.";
+    }
+    settings_.assistant = ai::assistantWords(kind).id;
+    saveSettings();
+    return {};
 }
 
 void Application::initOperatorSession(const std::vector<std::filesystem::path>& readRoots) {
@@ -1920,7 +1977,9 @@ void Application::initStudioShell() {
     create_->commands = &commands_;
     create_->gates = [this] { return shellHost().gates; };
     create_->openSettings = [this] {
-        panel_->settings.show(ui::SettingsPanel::Section::Claude); // the sign-in section, in the shell's Settings
+        panel_->settings.show(ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini
+                                  ? ui::SettingsPanel::Section::Gemini
+                                  : ui::SettingsPanel::Section::Claude); // the sign-in section, in the shell's Settings
         shell_.openSettings();
     };
     create_->client = operatorClient_.get(); // C0.3: `output.list` for the Results
@@ -2005,6 +2064,31 @@ void Application::initStudioShell() {
         saveSettings();
         return true;
     };
+    create_->assistantFacts = [this] {
+        ui::workspace::AssistantFacts f;
+        f.ask = !chosenAssistant();
+        f.claudeToo = !settings_.claude.accounts.empty();
+        if (gemini_ != nullptr) {
+            f.problem = gemini_->problem();
+            f.canSignIn = gemini_->state() == gemini::GeminiAccount::SignIn::SignedOut;
+        }
+        return f;
+    };
+    create_->chooseAssistant = [this](ai::AssistantKind kind) { return chooseAssistant(kind); };
+    create_->acceptGoogleNotice = [this] {
+        settings_.gemini.noticeAccepted = true;
+        settings_.assistant = ai::assistantWords(ai::AssistantKind::Gemini).id;
+        saveSettings();
+    };
+    create_->signInGemini = [this] {
+        if (gemini_ == nullptr) {
+            return;
+        }
+        if (const auto r = gemini_->signIn(); !r) {
+            log::warn("gemini: {}", r.error().message);
+        }
+    };
+    create_->openGoogleTerms = [] { (void)SDL_OpenURL(gemini::kTermsUrl); };
     create_->registerCommands();
     initInspectWorkspace();
     initRenderWorkspace();
@@ -3534,6 +3618,15 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
         };
         host.accountMenu.opened = [this] { claudeAccounts_->checkAll(); };
     }
+    const bool geminiInUse = gemini_ != nullptr && ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini;
+    if (geminiInUse) { // ADR-3400: the same menu, for the assistant in use
+        host.accountMenu = ui::shell::accountMenuFrom(*gemini_, store_->prefs.manualOnly);
+        host.accountMenu.manage = [this] {
+            panel_->settings.show(ui::SettingsPanel::Section::Gemini);
+            shell_.openSettings();
+        };
+        host.accountMenu.opened = [this] { gemini_->check(); };
+    }
     host.menuExtension = [this](std::string_view menu, int section) { panel_->drawMenuExtension(menu, section); };
     // The world editor writes in every workspace that shows it (Inspect's gizmo is Edit's, folded in); only a task that
     // holds the writer makes it read-only (below).
@@ -3595,6 +3688,11 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             active.empty() ? std::nullopt
                            : ui::workspace::claude::usage(ai_.get(), claudeAccounts_->prefsDir(), active),
             std::chrono::system_clock::now(), store_->prefs.manualOnly);
+        if (geminiInUse) {
+            usageMeter_ = ui::shell::usageMeterFrom(ui::workspace::claude::bound(), "gemini", "Your Google account",
+                                                    ui::workspace::claude::usage(ai_.get(), claudeAccounts_->prefsDir(), "gemini"),
+                                                    std::chrono::system_clock::now(), store_->prefs.manualOnly, "Antigravity CLI");
+        }
     }
     host.usageMeter = usageMeter_;
     // ADR-2360: the kit's one image cache, made once the device exists; it uploads finished decodes once a frame.
@@ -4220,6 +4318,8 @@ bool Application::installScriptedClaude() {
     setup.account = "script";
     setup.extraEnvironment = {{"AVGEN_FAKE_CLAUDE_SCRIPT", script.string()}};
     ai_->setClaude(std::move(setup));
+    (void)ai_->setAssistant(ai::AssistantKind::Claude); // the script is a `claude`'s, whatever the person uses
+    aiEditSink_->setAuthor(ai::assistantWords(ai::AssistantKind::Claude).name);
     log::info("ai: scripted run of {} through {}", script.string(), fake.string());
     return true;
 }
@@ -4327,6 +4427,12 @@ void Application::serviceClaudeAccounts() {
     if (claudeAccounts_ != nullptr && claudeAccounts_->poll()) {
         saveSettings();
     }
+    if (gemini_ != nullptr) {
+        if (!gemini_->asked() && ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini) {
+            gemini_->refresh();
+        }
+        gemini_->poll();
+    }
     // --capture-ui-open: Settings and a sign-in at the first frame; the account menu shortly before the capture, so
     // nothing that lands later (the workspace, a sheet) takes its focus away.
     if (!options_.captureUi || options_.captureUiOpen.empty()) {
@@ -4344,6 +4450,7 @@ void Application::serviceClaudeAccounts() {
             static const std::pair<const char*, ui::SettingsPanel::Section> kSections[] = {
                 {"general", ui::SettingsPanel::Section::General}, {"rendering", ui::SettingsPanel::Section::Rendering},
                 {"claude", ui::SettingsPanel::Section::Claude},
+                {"gemini", ui::SettingsPanel::Section::Gemini},
                 {"filmed-takes", ui::SettingsPanel::Section::FilmedTakes},
                 {"advanced", ui::SettingsPanel::Section::Advanced}};
             for (const auto& [name, id] : kSections) {
@@ -4996,8 +5103,34 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 prefs, settings_.claude, std::move(environment), home != nullptr ? std::filesystem::path(home)
                                                                                  : std::filesystem::path{});
             claudeAccounts_->refresh();
+            const char* searchPath = std::getenv("PATH");
+            gemini_ = std::make_unique<gemini::GeminiAccount>(prefs / "gemini", settings_.gemini, searchPath != nullptr ? searchPath : "",
+                                                              home != nullptr ? std::filesystem::path(home) : std::filesystem::path{});
+            gemini_->openInTerminal = [](const std::filesystem::path& file) {
+                claude::Launch open;
+                open.executable = "/usr/bin/open";
+                open.argv = {"open", "-a", "Terminal", file.string()};
+                for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
+                    open.env.emplace_back(*e);
+                }
+                auto child = claude::Child::start(open);
+                for (int i = 0; child && !child->poll(); ++i) { // `open` hands it over and ends
+                    if (i == 300) {
+                        return false;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                return child && child->exitCode() == 0;
+            };
         }
         panel_->settings.claude = claudeAccounts_.get();
+        panel_->settings.gemini = gemini_.get();
+        panel_->settings.assistantInUse = [this] { return chosenAssistant(); };
+        panel_->settings.assistantBusy = [this] {
+            const auto task = ai_ != nullptr ? ai_->currentTask() : nullptr;
+            return task != nullptr && !task->finished();
+        };
+        panel_->settings.chooseAssistant = [this](ai::AssistantKind kind) { return chooseAssistant(kind); };
         panel_->settings.openUrl = [](const std::string& url) { (void)SDL_OpenURL(url.c_str()); };
         panel_->settings.onAppearanceChanged = [this](app::AppearanceTheme theme) {
             if (imgui_) {

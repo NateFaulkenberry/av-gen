@@ -6,6 +6,8 @@
 #include "app/engine.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/claude_accounts.hpp"
+#include "ai/gemini_roles.hpp"
+#include "ui/google_notice.hpp"
 #include "app/settings.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -29,7 +31,7 @@ namespace avgen::ui {
 namespace {
 
 constexpr std::array<const char*, static_cast<std::size_t>(SettingsPanel::Section::Count)>
-    kSectionNames{{"General", "Rendering", "Claude", "Filmed takes", "Advanced"}};
+    kSectionNames{{"General", "Rendering", "Claude", "Gemini", "Filmed takes", "Advanced"}};
 
 void resizableBuffer(std::string& buffer, std::size_t capacity) {
     if (buffer.size() < capacity) {
@@ -108,6 +110,7 @@ void SettingsPanel::draw(app::Engine& engine) {
         case Section::General: drawGeneral(); break;
         case Section::Rendering: drawRendering(); break;
         case Section::Claude: drawClaude(); break;
+        case Section::Gemini: drawGemini(); break;
         case Section::FilmedTakes: drawFilmReader(); break;
         case Section::Advanced: drawAdvanced(); break;
         default: break;
@@ -372,6 +375,8 @@ void SettingsPanel::drawClaude() {
             onChanged();
         }
     };
+
+    drawAssistantChoice();
 
     // ---- Claude Code itself ----
     sectionHeading("Claude Code", "The assistant runs the Claude Code installed on this Mac");
@@ -785,6 +790,20 @@ void SettingsPanel::drawClaudeAgents() {
     // The number is fixed when Claude Code starts; the next message after the running work ends starts it again
     // (ControlPlane compares maxConcurrentAgents) and resumes the same conversation.
     hint("A change takes effect with your next message after all running agents have finished.");
+    if (changed && onChanged) {
+        onChanged();
+    }
+    drawArtApps(cs.agents.art.enabled);
+}
+
+void SettingsPanel::drawArtApps(bool artAgentOn) {
+    namespace cl = app::claude;
+    if (settings == nullptr) {
+        return;
+    }
+    const Palette& p = palette();
+    cl::ClaudeSettings& cs = settings->claude; // where these have always been kept
+    bool changed = false;
 
     // ---- Blender, for the art agent ----
     if (!blenderPathsSeeded_) {
@@ -920,7 +939,7 @@ void SettingsPanel::drawClaudeAgents() {
                 ++count;
             }
         }
-        if (count > 0 && cs.agents.art.enabled) {
+        if (count > 0 && artAgentOn) {
             ImGui::TextDisabled("The art agent can run %s (without a window, in a sandbox, on the CPU).", running.c_str());
         }
     }
@@ -928,6 +947,152 @@ void SettingsPanel::drawClaudeAgents() {
     if (changed && onChanged) {
         onChanged();
     }
+}
+
+void SettingsPanel::drawAssistantChoice() {
+    sectionHeading("Assistant");
+    const std::optional<ai::AssistantKind> now = assistantInUse ? assistantInUse() : std::optional(ai::AssistantKind::Claude);
+    const bool busy = assistantBusy && assistantBusy();
+    ImGui::BeginDisabled(busy || !chooseAssistant);
+    const auto choice = [&](const char* label, ai::AssistantKind kind) {
+        if (ImGui::RadioButton(label, now == kind) && now != kind) {
+            assistantError_ = chooseAssistant(kind);
+        }
+        if (busy && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("A request is running. Let it finish or stop it first.");
+        }
+    };
+    choice("Use Claude", ai::AssistantKind::Claude);
+    ImGui::SameLine();
+    choice("Use Gemini", ai::AssistantKind::Gemini);
+    ImGui::EndDisabled();
+    if (!assistantError_.empty()) {
+        colouredText(palette().error, assistantError_);
+    }
+}
+
+namespace {
+
+constexpr std::array<std::string_view, 2> kGeminiModels{"gemini-helium", "gemini-4-hydrogen"};
+constexpr std::array<std::string_view, 3> kGeminiAgentModels{"", "gemini-helium", "gemini-4-hydrogen"};
+constexpr std::array<std::string_view, 4> kGeminiEfforts{"low", "medium", "high", "xhigh"};
+
+std::string geminiModelLabel(std::string_view model) { return model.empty() ? std::string("Same as orchestrator") : ai::geminiModelName(model); }
+
+} // namespace
+
+void SettingsPanel::drawGemini() {
+    namespace gm = app::gemini;
+    if (gemini == nullptr || settings == nullptr) {
+        ImGui::TextDisabled("This session has no preferences folder, so Gemini cannot be set up in it.");
+        return;
+    }
+    const Palette& p = palette();
+    gm::GeminiSettings& gs = settings->gemini;
+    if (!geminiSeeded_) {
+        gemini->refresh(); // opening the section asks agy itself
+        geminiPath_ = gs.executable;
+        geminiSeeded_ = true;
+    }
+    bool changed = false;
+    drawAssistantChoice();
+
+    // ---- agy ----
+    sectionHeading("Antigravity CLI", "Gemini runs through Google's own program, with your Google account");
+    const app::claude::BinaryInfo& bin = gemini->binary();
+    if (bin.installed()) {
+        propertyLabel("Installed");
+        kit::monoText(bin.version.empty() ? (bin.checking ? std::string("checking...") : std::string("version unknown")) : bin.version);
+        ImGui::SameLine();
+        kit::monoText(bin.location.path.string(), p.textMuted);
+        propertyLabel("Google account");
+        kit::chip("gemini-state", gemini->stateText(), 0, toneColour(shell::accountTone(*gemini)));
+    }
+    if (const std::string why = gemini->problem(); !why.empty()) {
+        ImGui::TextWrapped("%s", why.c_str());
+    }
+    const bool canSignIn = bin.installed() && gemini->state() != gm::GeminiAccount::SignIn::SignedIn;
+    ImGui::BeginDisabled(!canSignIn);
+    if (ImGui::Button("Sign in##gemini")) {
+        const auto r = gemini->signIn();
+        geminiError_ = r ? std::string{} : r.error().message;
+    }
+    ImGui::EndDisabled();
+    if (canSignIn && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Opens Terminal, where Antigravity CLI signs you in with Google");
+    }
+    if (!geminiError_.empty()) {
+        colouredText(p.error, geminiError_);
+    }
+    resizableBuffer(geminiPath_, 1024);
+    propertyLabel("Path", "Empty: find agy");
+    ImGui::SetNextItemWidth(-110.0f);
+    ImGui::InputTextWithHint("##gemini-path", "found automatically", geminiPath_.data(), geminiPath_.size());
+    const bool pathDone = ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::SameLine();
+    if (ImGui::Button("Check Again##gemini") || pathDone) {
+        const std::string path(geminiPath_.c_str());
+        if (path.empty() || path.front() == '/') {
+            geminiError_.clear();
+            gs.executable = path;
+            changed = true;
+        } else {
+            geminiError_ = "A path must start with / (the full path), or be empty.";
+        }
+        gemini->refresh();
+    }
+
+    // ---- what goes to Google ----
+    sectionHeading("What goes to Google");
+    googleNotice();
+    changed |= ImGui::Checkbox("I have read this and agree", &gs.noticeAccepted);
+    if (ImGui::Button("Google's terms") && openUrl) {
+        openUrl(gm::kTermsUrl);
+    }
+
+    // ---- agents ----
+    sectionHeading("Agents", "The orchestrator can hand work to these");
+    if (ImGui::BeginTable("##gemini-agents", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) {
+        ImGui::TableSetupColumn("Agent", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+        ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthStretch, 0.5f);
+        ImGui::TableSetupColumn("Model", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableSetupColumn("Effort", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableHeadersRow();
+        const auto row = [&](const char* name, bool* on, std::string& model, std::string& effort, const auto& models) {
+            ImGui::PushID(name);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(name);
+            ImGui::TableNextColumn();
+            if (on != nullptr) {
+                changed |= ImGui::Checkbox("##on", on);
+            } else {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("always");
+            }
+            ImGui::TableNextColumn();
+            changed |= choiceCombo("##model", model, models, geminiModelLabel);
+            ImGui::TableNextColumn();
+            changed |= choiceCombo("##effort", effort, kGeminiEfforts, effortLabel);
+            ImGui::PopID();
+        };
+        row("Orchestrator", nullptr, gs.model, gs.effort, kGeminiModels);
+        row("Engine agent", &gs.engine.enabled, gs.engine.model, gs.engine.effort, kGeminiAgentModels);
+        row("Art agent", &gs.art.enabled, gs.art.model, gs.art.effort, kGeminiAgentModels);
+        row("Reviewer", &gs.reviewer.enabled, gs.reviewer.model, gs.reviewer.effort, kGeminiAgentModels);
+        ImGui::EndTable();
+    }
+    ImGui::Spacing();
+    propertyLabel("Agents at once", "Each agent uses your allowance");
+    ImGui::SetNextItemWidth(120.0f);
+    changed |= ImGui::SliderInt("##gemini-at-once", &gs.atOnce, app::claude::kAgentsAtOnceMin, app::claude::kAgentsAtOnceMax);
+    gs.atOnce = std::clamp(gs.atOnce, app::claude::kAgentsAtOnceMin, app::claude::kAgentsAtOnceMax);
+    if (changed && onChanged) {
+        onChanged();
+    }
+    drawArtApps(gs.art.enabled);
+    drawClaudeFolders();
 }
 
 void SettingsPanel::poll() {
@@ -1066,6 +1231,9 @@ void SettingsPanel::drawAdvanced() {
     ImGui::Spacing();
     ImGui::TextWrapped("Claude accounts: Claude Code keeps each account's sign-in in that account's own folder. AV Gen "
                        "never reads, stores or passes a Claude credential.");
+    ImGui::Spacing();
+    ImGui::TextWrapped("Gemini: Antigravity CLI keeps your Google sign-in in the macOS keychain, and its chats in the .gemini folder in "
+                       "your home folder. AV Gen never reads, stores or passes a Google credential.");
 }
 
 } // namespace avgen::ui

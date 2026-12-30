@@ -59,7 +59,7 @@ std::vector<Command> studioCommands() {
     add({"file.save_scene_as", "Save Scene As...", "File", 2, {}, false, ""});
     add({"file.auto_director_settings", "Auto-Director Settings...", "File", 3, {}, false, ""});
     add({cmd::kSettings, "Settings...", "File", 3, {"Cmd+,"}, false,
-         "appearance, rendering and Claude accounts"});
+         "appearance, rendering, Claude and Gemini"});
     add({cmd::kExit, "Exit", "File", 4, {}, false, "close AV Gen; asks first when there are unsaved changes"});
 
     // ---- Edit (labels come from the edit system: "Undo Move 3 objects") ----

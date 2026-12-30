@@ -28,6 +28,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,12 +48,18 @@ namespace avgen::ui {
 
 class SettingsPanel {
 public:
-    enum class Section : int { General = 0, Rendering, Claude, FilmedTakes, Advanced, Count };
+    enum class Section : int { General = 0, Rendering, Claude, Gemini, FilmedTakes, Advanced, Count };
 
     // Installed by the host.
     // ADR-2298: the Claude accounts (Settings > Claude); null in a session with no preferences folder.
     app::claude::ClaudeAccounts* claude = nullptr;
     std::function<void(const std::string& url)> openUrl; // the install guide's link
+    // ADR-3400: the person's Antigravity CLI (Settings > Gemini); null in a session with no preferences folder. And which
+    // assistant is in use: empty while the person has not chosen. `chooseAssistant` says why it could not ("" when it did).
+    app::gemini::GeminiAccount* gemini = nullptr;
+    std::function<std::optional<ai::AssistantKind>()> assistantInUse;
+    std::function<bool()> assistantBusy;
+    std::function<std::string(ai::AssistantKind)> chooseAssistant;
     app::AppSettings* settings = nullptr;
     std::function<void(app::AppearanceTheme)> onAppearanceChanged;
     float* canvasRenderScale = nullptr;
@@ -88,6 +95,9 @@ private:
     void drawGeneral();
     void drawRendering();
     void drawClaude();
+    void drawAssistantChoice(); // ADR-3400: first in Settings > Claude and in Settings > Gemini
+    void drawGemini();
+    void drawArtApps(bool artAgentOn); // the art agent's applications, whichever assistant runs it
     void drawClaudeAgents(); // ADR-2451: Settings > Claude > Agents
     void drawFilmReader();   // ADR-3296: Settings > Filmed takes
     void drawClaudeFolders(); // ADR-3085: Settings > Claude > Readable folders
@@ -97,6 +107,10 @@ private:
     // Settings > Claude's own entry state.
     std::string claudeAddLabel_;
     std::string foldersError_; // ADR-3085: why the last picked folder was not added
+    std::string assistantError_;
+    std::string geminiPath_;
+    std::string geminiError_;
+    bool geminiSeeded_ = false;
     std::string claudePath_;
     bool claudePathSeeded_ = false;
     std::string blenderPath_, blenderMcpPath_, designerPath_, painterPath_, materialLibraryPath_; // the Agents section's path fields

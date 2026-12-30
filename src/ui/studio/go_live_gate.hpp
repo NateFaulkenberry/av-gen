@@ -41,6 +41,7 @@ struct GoLiveFacts {
     bool writable = false; // the folder can be written
     bool agentHoldsWriter = false;
     std::string agentLabel; // the task's request, short
+    std::string agentName = "Claude"; // ADR-3400: whose task it is
     bool agentDeciding = false; // a plan waits for the person: nothing has changed, nobody holds the writer
     bool gestureOpen = false;
     std::string gestureLabel;

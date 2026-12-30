@@ -12,6 +12,7 @@ target_link_libraries(avgen_tests PRIVATE tinyexr::tinyexr PRIVATE avgen_quality
 target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/settings.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp" # ADR-2298: the Claude accounts model (settings.cpp reads it)
+    "${CMAKE_SOURCE_DIR}/src/app/gemini_account.cpp" # ADR-3400
     "${CMAKE_SOURCE_DIR}/src/app/engine.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/contact_scan.cpp" # ADR-3233: the engine keeps the latest scan
     "${CMAKE_SOURCE_DIR}/src/app/engine_project.cpp" # QA pass 2: engine.cpp's project persistence
@@ -476,6 +477,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/settings.cpp" # ADR-3359: the clock device is kept there
         "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/gemini_account.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/projection.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/live_mode.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/take_player.cpp"
@@ -530,6 +532,10 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         add_dependencies(avgen_render_tests avgen_fake_claude avgen_attach_helper)
         target_compile_definitions(avgen_render_tests PRIVATE AVGEN_FAKE_CLAUDE="$<TARGET_FILE:avgen_fake_claude>"
                                                               AVGEN_ATTACH_HELPER="$<TARGET_FILE:avgen_attach_helper>")
+    endif()
+    if(TARGET avgen_fake_agy)
+        add_dependencies(avgen_render_tests avgen_fake_agy)
+        target_compile_definitions(avgen_render_tests PRIVATE AVGEN_FAKE_AGY="$<TARGET_FILE:avgen_fake_agy>")
     endif()
     # Output windows need the platform layer (SDL); the window smoke test enumerates displays.
     target_link_libraries(avgen_render_tests PRIVATE avgen_gpu avgen_platform Catch2::Catch2WithMain)

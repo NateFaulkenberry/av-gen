@@ -83,7 +83,7 @@ public:
     void expectInit();
     void admit();
     // A usage-limit pause: calls are refused (and listed in `cutOff`) until `release`; the transaction stays open.
-    void hold();
+    void hold(std::string why = {}); // `why`: what a call then is told; empty: the Claude account's limit
     void release();
     // The calls refused or cut short since the last `takeCutOff`, by tool name.
     [[nodiscard]] std::vector<std::string> takeCutOff();
@@ -174,6 +174,7 @@ private:
     std::shared_ptr<ArtLane> artLane_;
     bool stopping_ = false;
     bool held_ = false;
+    std::string heldWhy_;
     bool admitted_ = true;
     bool closing_ = false;
     std::shared_ptr<AgentTask> task_;

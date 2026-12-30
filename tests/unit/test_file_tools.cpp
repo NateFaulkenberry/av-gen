@@ -3,6 +3,8 @@
 #include "integration/gemini_rig.hpp"
 
 #include "ai/control_plane.hpp"
+#include "ai/agent_roles.hpp"
+#include "ai/agent_tools.hpp"
 #include "ai/file_tools.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
@@ -23,9 +25,7 @@ struct Files {
     app::Engine engine{app::EngineMode::Offline};
     std::unique_ptr<ai::ControlPlane> plane;
     Files() {
-        api::SessionOptions options = ai::studioSessionOptions();
-        options.extraTools = ai::fileTools();
-        plane = std::make_unique<ai::ControlPlane>(engine, nullptr, std::move(options));
+        plane = std::make_unique<ai::ControlPlane>(engine, nullptr);
         plane->setReadableFolders({r.shelf.string()}, r.access());
         plane->session().pump();
         engine.newComposition();
@@ -122,13 +122,20 @@ TEST_CASE("A long files.list or files.search goes on where it stopped, with noth
     }
 }
 
-TEST_CASE("The file tools are nobody's but a session's that is given them", "[ai][gemini][files][adr3400]") {
+TEST_CASE("Claude's roles are never offered the file and agent tools", "[ai][gemini][files][adr3400]") {
     app::Engine engine{app::EngineMode::Offline};
     ai::ControlPlane plane(engine, nullptr);
-    for (const ai::Tool& t : ai::fileTools()) {
+    std::vector<ai::Tool> theirs = ai::fileTools();
+    for (ai::Tool t : ai::agentTools()) {
+        theirs.push_back(std::move(t));
+    }
+    for (const ai::Tool& t : theirs) {
         INFO(t.definition.name);
-        CHECK(ai::isFileTool(t.definition.name));
-        CHECK(plane.tools().find(t.definition.name) == nullptr); // Claude's roles have the list they had
+        CHECK((ai::isFileTool(t.definition.name) || ai::isAgentTool(t.definition.name)));
+        REQUIRE(plane.tools().find(t.definition.name) != nullptr);
+        for (const char* role : {"avgen", "engine", "art", "reviewer"}) {
+            CHECK_FALSE(ai::roleMayCall(role, t.definition.name, plane.tools()));
+        }
     }
     CHECK_FALSE(ai::isFileTool("asset.list_importable"));
 }

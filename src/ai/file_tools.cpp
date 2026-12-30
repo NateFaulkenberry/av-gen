@@ -121,6 +121,9 @@ std::optional<std::string> readText(const fs::path& path, const fs::path& root, 
 
 std::expected<fs::path, ToolError> folderOf(const json& args, ToolContext& ctx) {
     const std::string given = args.value("folder", std::string{});
+    if (given.empty() && ctx.paths().projectFolder().empty()) {
+        return std::unexpected(ToolError{ToolErrorCode::InvalidArguments, "no project folder is open", "name a folder", {}});
+    }
     const auto where = ctx.paths().forImport(given.empty() ? ctx.paths().projectFolder().string() : given);
     if (!where) {
         return std::unexpected(where.error());

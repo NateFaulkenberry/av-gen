@@ -22,6 +22,13 @@
 //              helper outside the sandbox (AVGEN_FAKE_AGY_BETWEEN: a folder; see betweenOutside)
 // AVGEN_FAKE_AGY_LOG: a JSON-lines record of the arguments, the environment's names and what each tool did.
 
+//   "mcp": true                                     call_mcp_tool really starts the server of .agents/mcp_config.json and asks it
+//   "ids": true                                     a conversation id of its own for each process, as agy has
+//   "forgets": true                                 a conversation it is asked to continue is a new one
+//   "roles": { "engine": {...} }                    another script for the agent whose role text says so ("orchestrator", "engine", "art", "reviewer")
+//   "usage": { ... }                                what `usage --json` answers
+//   in a turn: "fail": { "error_code": 8, ... }     the turn ends in an error with that AGY_ERROR line; "die": 3 the process ends
+//              "ignoreInterrupt": true              it goes on whatever it is sent
 #include <nlohmann/json.hpp>
 
 #include <atomic>
@@ -257,6 +264,128 @@ Did act(const std::string& tool, const json& p) {
     return {true, "done"};
 }
 
+// ---- AV Gen's server, for real ----
+
+struct Server {
+    pid_t pid = -1;
+    int in = -1;
+    int out = -1;
+    std::string buffer;
+    long next = 1;
+
+    bool start(const json& config) {
+        const json s = config.value("mcpServers", json::object()).value("avgen", json::object());
+        int to[2];
+        int from[2];
+        if (!s.contains("command") || ::pipe(to) != 0 || ::pipe(from) != 0) {
+            return false;
+        }
+        std::vector<std::string> args{s["command"].get<std::string>()};
+        for (const json& a : s.value("args", json::array())) {
+            args.push_back(a.get<std::string>());
+        }
+        std::vector<std::string> vars;
+        for (char** e = environ; *e != nullptr; ++e) {
+            vars.emplace_back(*e);
+        }
+        for (const auto& [k, v] : s.value("env", json::object()).items()) {
+            vars.push_back(k + "=" + v.get<std::string>());
+        }
+        std::vector<char*> av;
+        std::vector<char*> ev;
+        for (std::string& a : args) {
+            av.push_back(a.data());
+        }
+        for (std::string& v : vars) {
+            ev.push_back(v.data());
+        }
+        av.push_back(nullptr);
+        ev.push_back(nullptr);
+        posix_spawn_file_actions_t a;
+        posix_spawn_file_actions_init(&a);
+        posix_spawn_file_actions_adddup2(&a, to[0], 0);
+        posix_spawn_file_actions_adddup2(&a, from[1], 1);
+        for (const int fd : {to[0], to[1], from[0], from[1]}) {
+            posix_spawn_file_actions_addclose(&a, fd);
+        }
+        const int rc = ::posix_spawn(&pid, av[0], &a, nullptr, av.data(), ev.data());
+        posix_spawn_file_actions_destroy(&a);
+        ::close(to[0]);
+        ::close(from[1]);
+        in = to[1];
+        out = from[0];
+        if (rc != 0) {
+            return false;
+        }
+        const json hello = ask("initialize", json{{"protocolVersion", "2025-06-18"}, {"capabilities", json::object()},
+                                                  {"clientInfo", {{"name", "fake-agy"}, {"version", "1.6.5"}}}});
+        say(json{{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}});
+        json names = json::array();
+        const json list = ask("tools/list", json::object());
+        if (list.contains("result")) {
+            for (const json& t : list["result"].value("tools", json::array())) {
+                names.push_back(t.value("name", ""));
+            }
+        }
+        record(json{{"event", "mcp"}, {"ok", hello.contains("result")}, {"tools", names}});
+        return hello.contains("result");
+    }
+    void say(const json& what) const {
+        const std::string line = what.dump() + "\n";
+        (void)!::write(in, line.data(), line.size());
+    }
+    // Null when the server is gone or the person interrupted.
+    json ask(const std::string& method, json params) {
+        const long id = next++;
+        say(json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", std::move(params)}});
+        for (;;) {
+            for (std::size_t nl = 0; (nl = buffer.find('\n')) != std::string::npos;) {
+                json j = json::parse(buffer.substr(0, nl), nullptr, false);
+                buffer.erase(0, nl + 1);
+                if (j.is_object() && j.value("id", json()) == id) {
+                    return j;
+                }
+            }
+            if (gInterrupted.load()) {
+                return json::object();
+            }
+            pollfd p{out, POLLIN, 0};
+            if (::poll(&p, 1, 50) <= 0) {
+                continue;
+            }
+            char chunk[8192];
+            const ssize_t n = ::read(out, chunk, sizeof chunk);
+            if (n <= 0) {
+                return json::object();
+            }
+            buffer.append(chunk, static_cast<std::size_t>(n));
+        }
+    }
+    Did call(const json& p) {
+        const json said = ask("tools/call", json{{"name", p.value("ToolName", "")}, {"arguments", p.value("Arguments", json::object())}});
+        if (!said.contains("result")) {
+            return {false, said.contains("error") ? said["error"].dump() : "no answer"};
+        }
+        std::string text;
+        for (const json& c : said["result"].value("content", json::array())) {
+            text += c.value("text", "");
+        }
+        return {!said["result"].value("isError", false), text};
+    }
+};
+
+// "$agent" in a tool's arguments is the id the last agent.start answered.
+json filled(json parameters, const std::string& agent) {
+    if (parameters.contains("Arguments")) {
+        for (auto& [k, v] : parameters["Arguments"].items()) {
+            if (v == "$agent") {
+                v = agent;
+            }
+        }
+    }
+    return parameters;
+}
+
 struct Given {
     std::string settings, agent, model, conversation, question, outputFormat, inputFormat;
 };
@@ -279,6 +408,12 @@ int main(int argc, char** argv) {
             to = argv[++i];
         };
         std::string unused;
+        if (a == "usage") {
+            const json script = json::parse(slurp(env("AVGEN_FAKE_AGY_SCRIPT")), nullptr, false);
+            record(json{{"event", "usage"}});
+            std::cout << (script.is_object() ? script.value("usage", json::object()) : json::object()).dump() << std::endl;
+            return 0;
+        }
         if (a == "--settings") next(g.settings);
         else if (a == "--agent") next(g.agent);
         else if (a == "--model") next(g.model);
@@ -287,6 +422,7 @@ int main(int argc, char** argv) {
         else if (a == "--output-format") next(g.outputFormat);
         else if (a == "--input-format") next(g.inputFormat);
         else if (a == "-p") next(g.question);
+        else if (a == "--json") continue;
         else if (a != "--no-server" && a != "--disable-slash-commands") {
             std::cerr << "error: unknown flag: " << a << "\n";
             return 2;
@@ -298,9 +434,20 @@ int main(int argc, char** argv) {
     }
     record(json{{"event", "start"}, {"argv", args}, {"env", names}, {"cwd", fs::current_path().string()}, {"question", g.question}});
 
-    const json script = json::parse(slurp(env("AVGEN_FAKE_AGY_SCRIPT")), nullptr, false).is_object()
-                            ? json::parse(slurp(env("AVGEN_FAKE_AGY_SCRIPT")))
-                            : json::object();
+    json script = json::parse(slurp(env("AVGEN_FAKE_AGY_SCRIPT")), nullptr, false).is_object()
+                      ? json::parse(slurp(env("AVGEN_FAKE_AGY_SCRIPT")))
+                      : json::object();
+    const std::string roleText = slurp(fs::current_path() / ".agents" / "agents" / (g.agent + ".md"));
+    std::string role = "orchestrator";
+    for (const char* r : {"engine agent", "art agent", "reviewer"}) {
+        if (roleText.find(std::string("You are AV Gen's ") + r) != std::string::npos) {
+            role = std::string(r).substr(0, std::string(r).find(' '));
+        }
+    }
+    if (script.contains("roles") && script["roles"].contains(role)) {
+        const json own = script["roles"][role];
+        script.update(own);
+    }
     const json settings = json::parse(slurp(g.settings), nullptr, false);
     if (!settings.is_object()) {
         std::cerr << "error: settings\n";
@@ -372,12 +519,23 @@ int main(int argc, char** argv) {
     }
     ::signal(SIGINT, onSigint);
     ::signal(SIGPIPE, SIG_IGN);
-    const std::string id = g.conversation.empty() ? "00000000-0000-4000-8000-0000000000aa" : g.conversation;
+    char fresh[40];
+    std::snprintf(fresh, sizeof fresh, "00000000-0000-4000-8000-%012d", static_cast<int>(::getpid()));
+    const std::string id = script.value("forgets", false) || (g.conversation.empty() && script.value("ids", false)) ? std::string(fresh)
+                           : g.conversation.empty() ? std::string("00000000-0000-4000-8000-0000000000aa")
+                                                    : g.conversation;
+    record(json{{"event", "conversation"}, {"role", role}, {"pid", ::getpid()}, {"model", g.model}, {"continues", g.conversation}, {"id", id},
+                {"roleText", roleText}});
     json init{{"model", g.model}, {"cwd", fs::current_path().string()}, {"agent", g.agent}, {"tools", json::array({"read_file", "run_command"})},
               {"permission_mode", "request-review"}};
     init.update(script.value("init", json::object()));
     emit(json{{"event", "init"}, {"conversation_id", id}, {"init", init}});
 
+    Server server;
+    if (script.value("mcp", false)) {
+        (void)server.start(json::parse(slurp(fs::current_path() / ".agents" / "mcp_config.json"), nullptr, false));
+    }
+    std::string lastAgent;
     Rules rules;
     join(rules, settings.value("permissions", json::object()));
     join(rules, script.value("personal", json::object()));
@@ -424,15 +582,19 @@ int main(int argc, char** argv) {
             std::cerr << "error: bad input line\n";
             return 1;
         }
-        record(json{{"event", "user"}, {"text", line["message"].value("content", "")}});
+        record(json{{"event", "user"}, {"role", role}, {"text", line["message"].value("content", "")}});
         const json t = turn < static_cast<int>(turns.size()) ? turns[static_cast<std::size_t>(turn)] : json{{"text", "ok"}};
         ++turn;
         stepLine("DONE", "user_input", json::object());
         ++step;
         bool softDenied = false;
+        if (t.value("ignoreInterrupt", false)) {
+            ::signal(SIGINT, SIG_IGN);
+            ::signal(SIGTERM, SIG_IGN);
+        }
         for (const json& call : t.value("tools", json::array())) {
             const std::string tool = call.value("name", "");
-            const json parameters = call.value("parameters", json::object());
+            const json parameters = filled(call.value("parameters", json::object()), lastAgent);
             json info{{"name", tool}, {"parameters", parameters}};
             stepLine("ACTIVE", "tool", json{{"tool_name", tool}, {"tool_info", info}});
             std::string refused;
@@ -468,10 +630,17 @@ int main(int argc, char** argv) {
                 if (call.contains("between")) {
                     betweenOutside(call["between"].get<std::string>());
                 }
-                did = act(tool, parameters);
+                did = tool == "call_mcp_tool" && server.pid > 0 ? server.call(parameters) : act(tool, parameters);
+                if (did.ok && parameters.value("ToolName", "") == "agent_start") {
+                    const std::size_t at = did.text.find("agent-");
+                    lastAgent = at == std::string::npos ? "" : did.text.substr(at, did.text.find('"', at) - at);
+                }
+                if (gInterrupted.load()) {
+                    interrupted();
+                }
                 by = did.ok ? "" : "system";
             }
-            record(json{{"event", "tool"}, {"name", tool}, {"parameters", parameters}, {"ok", did.ok}, {"by", by},
+            record(json{{"event", "tool"}, {"role", role}, {"name", tool}, {"parameters", parameters}, {"ok", did.ok}, {"by", by},
                         {"text", refused.empty() ? did.text : refused}});
             if (did.ok) {
                 info["output"] = did.text;
@@ -493,6 +662,14 @@ int main(int argc, char** argv) {
         }
         in += 100;
         out += 10;
+        if (t.contains("die")) {
+            std::exit(t["die"].get<int>());
+        }
+        if (t.contains("fail")) {
+            std::cerr << "AGY_ERROR: " << t["fail"].dump() << std::endl;
+            result(json{{"status", "ERROR"}, {"response", ""}, {"error", t["fail"].value("short_error", "it failed")}, {"finished_reason", "error"}});
+            continue;
+        }
         if (softDenied) {
             result(json{{"status", "SUCCESS"}, {"response", ""}, {"denied_actions", json::array({json{{"action", "read_file"}, {"display_name", "ReadFile"}}})}});
             continue;
