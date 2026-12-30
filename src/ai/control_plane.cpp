@@ -468,6 +468,7 @@ Result<void> ControlPlane::ensureGemini() {
     GeminiSessionConfig cfg;
     std::string resume;
     fs::path scratch;
+    std::vector<fs::path> former;
     {
         const std::lock_guard lock(configMutex_);
         ensureScratchLocked();
@@ -491,6 +492,7 @@ Result<void> ControlPlane::ensureGemini() {
         cfg.roleText = geminiRoleText(cfg.readableFolders, cfg.agents, cfg.maxConcurrentAgents, pluginDir_);
         resume = resumeGemini_;
         scratch = scratch_;
+        former = formerFolders_;
     }
     cfg.projectKey = claudeProjectKey(cfg.projectDir);
     cfg.offered = [tools = &session_->tools(), lane = artLane_, agents = !cfg.agents.empty()](std::string_view role, std::string_view tool) {
@@ -518,7 +520,8 @@ Result<void> ControlPlane::ensureGemini() {
         // As Claude's: another model or setting continues the conversation, and so does the first project opened after a chat
         // that began without one.
         const bool adopting = !scratch.empty() && old.projectDir == scratch && cfg.projectDir != scratch;
-        if ((old.projectDir == cfg.projectDir || adopting) && resume.empty()) {
+        const bool sameProject = old.projectDir == cfg.projectDir || std::ranges::find(former, old.projectDir) != former.end();
+        if ((sameProject || adopting) && resume.empty()) {
             conversationId = gemini_->conversation();
         }
         const auto shown = [](const GeminiSessionConfig& c) { // as the person chose them: a model, and an effort
