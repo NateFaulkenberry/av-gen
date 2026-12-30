@@ -5728,6 +5728,29 @@ bool Application::attachDropped(const std::string& path) {
     return create_->attachFiles({path});
 }
 
+void Application::takeHanded(const std::string& path) {
+    std::error_code ec;
+    const bool recipe = world::isRecipeFile(path);
+    if (projectUi_ != nullptr && !recipe &&
+        (package::isPackage(path) || std::filesystem::is_directory(path, ec) || opensADifferentProject(path))) {
+        const std::string refused = watching_ != nullptr ? "A take is playing: stop it first" : "";
+        if (projectUi_->openHanded(path, refused) == ui::studio::ProjectController::Handed::AlreadyOpen) {
+            window_->bringToFront();
+        }
+        return;
+    }
+    if (watching_ != nullptr) {
+        return; // the take is what is on screen; nothing is added to the project under it
+    }
+    // A recipe makes a project of its own, so it is held to the same gate.
+    if (recipe && projectUi_ != nullptr && !projectUi_->mayOpen(path)) {
+        return;
+    }
+    if (!attachDropped(path)) {
+        loadAny(path);
+    }
+}
+
 void Application::loadAny(const std::filesystem::path& path) {
     if (panel_ == nullptr) {
         performOpen(path);
@@ -8857,13 +8880,12 @@ int Application::runLive() {
         if (quitting_) {
             break;
         }
-        if (watching_ != nullptr) {
-            events.droppedFiles.clear();
+        if (!handedAtStart_.empty() && (store_ == nullptr || store_->session.known)) {
+            events.droppedFiles.insert(events.droppedFiles.begin(), handedAtStart_.begin(), handedAtStart_.end());
+            handedAtStart_.clear();
         }
         for (const auto& dropped : events.droppedFiles) {
-            if (!attachDropped(dropped)) {
-                loadAny(dropped);
-            }
+            takeHanded(dropped);
         }
         if (window_->minimised()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -9204,9 +9226,7 @@ int Application::runLive() {
             // resize that arrives now is next frame's business.
             pendingResize_ = pendingResize_ || late.resized;
             for (const std::string& dropped : late.droppedFiles) {
-                if (!attachDropped(dropped)) {
-                    loadAny(dropped);
-                }
+                takeHanded(dropped);
             }
             prof.add(kPhEvents,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lateStart).count());
@@ -12233,6 +12253,7 @@ void Application::drawCompilingScreen(const gpu::PipelineCompileProgress& progre
     if (events.quit || events.closeRequested) {
         bootQuitRequested_ = true; // honoured when init can stop: it cannot abandon a compile half-way
     }
+    handedAtStart_.insert(handedAtStart_.end(), events.droppedFiles.begin(), events.droppedFiles.end());
     if (events.resized) {
         context_->configureSurface(window_->pixelWidth(), window_->pixelHeight());
     }

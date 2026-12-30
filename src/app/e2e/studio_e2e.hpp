@@ -188,6 +188,8 @@ public:
     StepResult cmdDrag(float x0, float y0, float x1, float y1, int steps = 8);
     // A file dragged from the desktop and dropped on the window: the OS's drop event, as SDL delivers it.
     StepResult dropFile(const std::filesystem::path& file);
+    // The same event as macOS sends for a double click in Finder: it names no window (ADR-3412).
+    StepResult openFromFinder(const std::filesystem::path& file);
     StepResult wait(int frames);
     StepResult resizeWindow(int w, int h);
     // Several of the above, one after another, inside one step.

@@ -1,5 +1,8 @@
 #include "platform/window.hpp"
 
+#include "platform/drop_route.hpp"
+#include "platform/launch_arguments.hpp"
+
 #include "core/log.hpp"
 #include "platform/preferences_path.hpp"
 
@@ -77,6 +80,9 @@ bool initVideo() {
     // ADR-3353: SDL blocks the screen saver for as long as video is up unless told not to. A show blocks it
     // (platform::PowerPolicy); editing does not.
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
+#ifdef __APPLE__
+    keepArgumentsFromBeingOpened(); // ADR-3412
+#endif
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         log::warn("SDL video init failed: {}", SDL_GetError());
         return false;
@@ -260,11 +266,12 @@ void Window::pumpEvents(const std::function<void(const SDL_Event&)>& sink) {
             continue;
         }
         if (event.type == SDL_EVENT_DROP_FILE) {
-            for (Window* w : live) {
-                if (w->id_ == event.drop.windowID) {
-                    w->handleEvent(event);
-                    break;
-                }
+            std::vector<std::uint32_t> ids;
+            for (const Window* w : live) {
+                ids.push_back(w->id_);
+            }
+            if (const auto to = dropWindow(event.drop.windowID, ids)) {
+                live[*to]->handleEvent(event);
             }
             continue;
         }
@@ -440,7 +447,7 @@ void Window::openFileDialog(DialogKind kind, std::function<void(std::string)> on
     static const SDL_DialogFileFilter sceneFilters[] = {{"glTF scenes", "glb;gltf"}, {"All files", "*"}};
     static const SDL_DialogFileFilter envFilters[] = {{"HDR environments", "hdr"}, {"All files", "*"}};
     static const SDL_DialogFileFilter shaderFilters[] = {{"WGSL shaders", "wgsl;isf"}, {"All files", "*"}};
-    static const SDL_DialogFileFilter anyFilters[] = {{"Supported files", "wav;flac;mp3;ogg;glb;gltf;hdr;json;wgsl"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter anyFilters[] = {{"Supported files", "avgen;wav;flac;mp3;ogg;glb;gltf;hdr;json;wgsl"}, {"All files", "*"}};
     const SDL_DialogFileFilter* filters = kind == DialogKind::Audio ? audioFilters
                                           : kind == DialogKind::Scene ? sceneFilters
                                           : kind == DialogKind::Environment ? envFilters

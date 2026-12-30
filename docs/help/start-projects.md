@@ -84,6 +84,7 @@ Dropping a file on the window, or using **File ▸ Open...**, dispatches on the 
 
 | Extension | What happens |
 |---|---|
+| `.avgen` | a project package: opened as a project |
 | `.gltf`, `.glb` | loaded as a scene |
 | `.hdr` | loaded as an equirectangular environment map |
 | `.json` | a `avgen-scene` document loads as a composition; anything else is tried as a project |

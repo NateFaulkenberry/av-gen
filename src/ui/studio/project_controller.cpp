@@ -307,6 +307,40 @@ bool ProjectController::allowOpen(const fs::path& file) {
     return false;
 }
 
+ProjectController::Handed ProjectController::openHanded(const fs::path& given, const std::string& refused) {
+    const std::optional<fs::path> file = projectAt(given);
+    if (!file) {
+        return Handed::Refused; // the Open-failed sheet says why
+    }
+    const SessionSlice& s = store_->session;
+    std::error_code ec;
+    if (s.projectOpen() && (fs::path(s.project.file).lexically_normal() == file->lexically_normal() ||
+                            fs::equivalent(s.project.file, *file, ec))) {
+        return Handed::AlreadyOpen; // a second double click shows the project, and never reads it again over the work in it
+    }
+    if (!mayOpen(given, refused)) {
+        return Handed::Refused;
+    }
+    if (open(*file)) {
+        return Handed::Opening;
+    }
+    if (!failure_) {
+        (void)mayOpen(given, "Finish what is open first");
+    }
+    return Handed::Refused;
+}
+
+bool ProjectController::mayOpen(const fs::path& given, const std::string& refused) {
+    const std::string why = refused.empty() ? appState().open.reason : refused;
+    if (why.empty()) {
+        return true;
+    }
+    store_->notify({.severity = Severity::Warning, .title = "Couldn't open " + nameOf(given) + ": " + why + ".",
+                    .source = "Project", .toast = true},
+                   Clock::now());
+    return false;
+}
+
 bool ProjectController::openRecent(const fs::path& file) {
     if (app::RecentFiles::presence(app::RecentEntry{file, {}}) == app::RecentPresence::Missing) {
         FlowFailure f;

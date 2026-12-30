@@ -704,6 +704,21 @@ StepResult Driver::dropFile(const std::filesystem::path& file) {
     return StepResult::done();
 }
 
+StepResult Driver::openFromFinder(const std::filesystem::path& file) {
+    if (phase_ != 0) {
+        return StepResult::done();
+    }
+    dropPath_ = file.string();
+    SDL_Event e{};
+    e.type = SDL_EVENT_DROP_FILE;
+    e.drop.data = dropPath_.c_str();
+    if (!SDL_PushEvent(&e)) {
+        return StepResult::fail(fmt::format("could not push the open event: {}", SDL_GetError()));
+    }
+    phase_ = 1;
+    return StepResult::running("the open is delivered");
+}
+
 StepResult Driver::click(const Query& q, int button, int clicks, bool checkHover) {
     if (phase_ == 0) {
         const Item* it = find(q);

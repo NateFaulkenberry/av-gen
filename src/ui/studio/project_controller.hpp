@@ -99,6 +99,13 @@ public:
     bool newProject(NewProjectRequest request);
     bool open(const std::filesystem::path& given, bool example = false); // a project file, a package or a project folder
     bool openRecent(const std::filesystem::path& file);
+    // ADR-3412: a project that arrived from outside Studio (Finder, the Dock icon, a drop on the window). It goes the way
+    // File > Open goes, behind the same gates; what is refused says why, in a toast. `refused` is a reason of the app's
+    // own (a take is playing), or empty.
+    enum class Handed : std::uint8_t { Opening, AlreadyOpen, Refused };
+    Handed openHanded(const std::filesystem::path& given, const std::string& refused = {});
+    // Whether a project may be replaced now; if not, says so in a toast that names what was not opened.
+    bool mayOpen(const std::filesystem::path& given, const std::string& refused = {});
     // ADR-3351: offers the copy of a project that was never saved, found at start-up.
     bool offerNeverSaved(const std::filesystem::path& copy);
     bool close();

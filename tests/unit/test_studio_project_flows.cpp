@@ -570,6 +570,7 @@ TEST_CASE("Import copies into the project and never opens", "[studio][flows][imp
     CHECK(importKindOf("t.jpeg") == ImportKind::Texture);
     CHECK(importKindOf("song.wav") == ImportKind::Audio);
     CHECK(importKindOf("p.json") == ImportKind::Project);
+    CHECK(importKindOf("Tide.avgen") == ImportKind::Project);
     CHECK(importKindOf("clip.ogg") == ImportKind::Unsupported); // plan Q10: dropped
     CHECK(stemKeyFor("Kick Drum (dry).wav") == "kick_drum_dry");
     CHECK(stemKeyFor("---.wav") == "stem");

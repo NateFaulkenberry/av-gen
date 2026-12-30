@@ -10,6 +10,7 @@
 #include "app/application.hpp"
 #include "audio/audio_file.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/shell/status_logic.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/workspace/create_workspace.hpp"
 
@@ -233,6 +234,55 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
         backHome(t);
         out.push_back(t.take());
+
+    {
+        T t("project.open-from-finder", "project", "A package double clicked in Finder opens, and a second double click changes nothing");
+        t.home()
+            .screen("Home, Overview")
+            .component("the open request from macOS")
+            .expect("the project in the package opens under the package's name; the same package again leaves the open project "
+                    "and its unsaved edit as they are")
+            .step("Home", atHome, 20.0)
+            .step("a package renamed in Finder",
+                  [](Driver& d) {
+                      const fs::path folder = projectsFolder() / "Reef.avgen";
+                      std::error_code ec;
+                      fs::remove_all(folder, ec);
+                      fs::create_directories(folder, ec);
+                      std::ofstream(folder / "Tide.json") << nlohmann::json{{"format", "avgen-project"}, {"version", 1}}.dump();
+                      d.vars["package"] = folder.string();
+                      return StepResult::done();
+                  })
+            .step("double click", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project in the package", 30.0)
+            .check("the project inside, by the package's name",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.projectFile().filename() != "Tide.json") {
+                           return "the open project is " + d.projectFile().string();
+                       }
+                       if (const std::string title = ui::shell::projectTitle(d.store().session, false); title != "Reef") {
+                           return "the project is called " + title;
+                       }
+                       return std::nullopt;
+                   })
+            .step("an edit",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 41.25}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the project to say it is edited", 5.0)
+            .step("double click again", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .frames("nothing happens", 20)
+            .check("the edit is still there and nothing was asked", [](Driver& d) -> std::optional<std::string> {
+                if (d.windowOpen(kAsk)) {
+                    return std::string("the open project was asked about its unsaved changes");
+                }
+                return d.store().session.dirty() ? std::nullopt : std::optional<std::string>("the edit is gone");
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
 
     {
         T t("project.new-with-stems", "project", "New project: several audio files, one main track, the rest stems");

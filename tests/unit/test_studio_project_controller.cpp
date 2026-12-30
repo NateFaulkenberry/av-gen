@@ -399,9 +399,8 @@ TEST_CASE("Check again: project.refresh_assets updates the banner without a revi
 namespace {
 
 // A recorded edit, as an agent's request or a person's drag leaves one.
-void recordEdit(Rig& rig, float by) {
+void recordEdit(Rig& rig, float by, const std::string& path = "scene/volumeDensity") {
     ui::EditCommand command("Thicken the fog");
-    const std::string path = "scene/volumeDensity";
     REQUIRE(rig.engine.params().find(path) != nullptr);
     const float v0 = rig.engine.params().find(path)->baseComponent(0);
     rig.engine.params().find(path)->setBaseComponent(0, v0 + by);
@@ -541,6 +540,16 @@ TEST_CASE("A save asked for as a show ends goes through, and one asked for as a 
     rig.liveShow = std::nullopt;
 }
 
+namespace {
+
+// One file or folder by two spellings: the temp folder is /var/... here and /private/var/... once the engine resolves it.
+bool samePlace(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    return !a.empty() && fs::equivalent(a, b, ec);
+}
+
+} // namespace
+
 TEST_CASE("A package the person opens is its project, under the name it has in Finder", "[studio][controller][package][adr3411]") {
     Rig rig;
     const fs::path package = rig.projects / "Reef.avgen";
@@ -554,18 +563,19 @@ TEST_CASE("A package the person opens is its project, under the name it has in F
     INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
     REQUIRE_FALSE(rig.controller->failure().has_value());
     REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
-    CHECK(fs::path(rig.store.session.project.file) == package / "Tide.json");
+    CHECK(samePlace(rig.store.session.project.file, package / "Tide.json"));
     CHECK(rig.controller->appState().name == "Reef");
     REQUIRE_FALSE(rig.recent.entries().empty());
-    CHECK(rig.recent.entries().front().path == package / "Tide.json");
-    CHECK(rig.controller->suggestedLocation() == rig.projects); // beside the package, never inside it
+    CHECK(samePlace(rig.recent.entries().front().path, package / "Tide.json"));
+    CHECK(samePlace(rig.controller->suggestedLocation(), rig.projects)); // beside the package, never inside it
 
     // Moved while nobody looked: Locate takes the package too.
     REQUIRE(rig.controller->close());
     REQUIRE(rig.settle());
+    const fs::path listed = rig.recent.entries().front().path;
     fs::rename(package, rig.root / "Far.avgen");
-    CHECK(rig.controller->locate(package / "Tide.json", rig.root / "Far.avgen"));
-    CHECK(rig.recent.entries().front().path == rig.root / "Far.avgen" / "Tide.json");
+    CHECK(rig.controller->locate(listed, rig.root / "Far.avgen"));
+    CHECK(samePlace(rig.recent.entries().front().path, rig.root / "Far.avgen" / "Tide.json"));
 
     // Two projects and nothing that says which.
     fs::copy_file(rig.root / "Far.avgen" / "Tide.json", rig.root / "Far.avgen" / "Wave.json");
@@ -575,4 +585,55 @@ TEST_CASE("A package the person opens is its project, under the name it has in F
     CHECK(rig.controller->failure()->kind == FailureKind::OpenFailed);
     CHECK(rig.controller->failure()->title == "Couldn't open Far");
     CHECK_THAT(rig.controller->failure()->error.message, ContainsSubstring("Wave.json"));
+}
+
+TEST_CASE("A project handed over by Finder goes through Open's gates and says what it would not do", "[studio][controller][package][adr3412]") {
+    using Handed = ProjectController::Handed;
+    Rig rig;
+    const auto make = [&](const char* name) {
+        const fs::path package = rig.projects / (std::string(name) + ".avgen");
+        fs::create_directories(package);
+        app::Engine other{app::EngineMode::Offline};
+        REQUIRE(other.saveProject(package / (std::string(name) + ".json")).has_value());
+        return package;
+    };
+    const fs::path tide = make("Tide");
+    const fs::path reef = make("Reef");
+    const auto lastToast = [&] {
+        return rig.store.notifications.history.empty() ? std::string() : rig.store.notifications.history.back().title;
+    };
+    CHECK(rig.controller->openHanded(tide) == Handed::Opening);
+    // Two chosen in Finder at once: the first is opened, the second says why it was not.
+    CHECK(rig.controller->openHanded(reef) == Handed::Refused);
+    CHECK_THAT(lastToast(), ContainsSubstring("Couldn't open Reef"));
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return samePlace(rig.store.session.project.file, tide / "Tide.json"); }));
+
+    // The same project again: nothing is read, and the work in it stays.
+    recordEdit(rig, 0.5f, "scene/brightness");
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    const std::uint64_t loads = app::Engine::projectLoadsOnThisThread();
+    CHECK(rig.controller->openHanded(tide) == Handed::AlreadyOpen);
+    CHECK(rig.controller->openHanded(tide / "Tide.json") == Handed::AlreadyOpen);
+    CHECK_FALSE(rig.controller->busy());
+    CHECK(app::Engine::projectLoadsOnThisThread() == loads);
+
+    // Another project over unsaved work asks first, as File > Open does.
+    CHECK(rig.controller->openHanded(reef) == Handed::Opening);
+    REQUIRE(rig.settle());
+    REQUIRE(rig.controller->pendingAsk().has_value());
+    CHECK(rig.controller->pendingAsk()->kind == AskKind::UnsavedChanges);
+    rig.controller->answer(Answer{Choice::Cancel, {}});
+    REQUIRE(rig.settle());
+    CHECK(samePlace(rig.store.session.project.file, tide / "Tide.json"));
+
+    // While performing it is refused, and not kept for later.
+    rig.store.show.performanceMode = true;
+    CHECK(rig.controller->openHanded(reef) == Handed::Refused);
+    CHECK_THAT(lastToast(), ContainsSubstring("Couldn't open Reef") && ContainsSubstring("Leave Perform first"));
+    rig.store.show.performanceMode = false;
+    CHECK_FALSE(rig.controller->busy());
+    CHECK(rig.controller->openHanded(reef, "A take is playing: stop it first") == Handed::Refused);
+    CHECK_THAT(lastToast(), ContainsSubstring("A take is playing"));
+    CHECK(app::Engine::projectLoadsOnThisThread() == loads);
 }
