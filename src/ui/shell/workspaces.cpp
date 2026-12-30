@@ -12,7 +12,7 @@ namespace {
 
 constexpr std::array<WorkspaceDef, 8> kWorkspaces = {{
     {WorkspaceId::Home, "home", "Home", WorkspaceKind::State, ViewportRole::None, "", 0, 1,
-     "Start or reopen a project", "No project open", "Create a project, open one, or start from an example.", "A1"},
+     "Start or reopen a project", "No project open", "Create a project or open one.", "A1"},
     {WorkspaceId::Overview, "overview", "Overview", WorkspaceKind::Workspace, ViewportRole::None, "ws/overview", 1, 1,
      "What this project is, what needs attention, the latest results", "Overview",
      "The project's status, its latest results and the next actions appear here.", "A1"},

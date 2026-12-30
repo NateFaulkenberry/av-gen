@@ -76,5 +76,9 @@ struct LookApplyResult {
 };
 LookApplyResult applyLook(params::ParameterSet& params, const LookPreset& look);
 [[nodiscard]] std::vector<LookPreset> scanLooks(const std::vector<std::filesystem::path>& dirs);
+// The looks that ship with the app: where they may be beside `executable` (an app bundle's Contents/Resources, or the
+// source tree in a development build), and those of the first of these folders that holds any.
+[[nodiscard]] std::vector<std::filesystem::path> lookSearchDirs(const std::filesystem::path& executable);
+[[nodiscard]] std::vector<LookPreset> loadShippedLooks(const std::filesystem::path& executable);
 
 } // namespace avgen::app

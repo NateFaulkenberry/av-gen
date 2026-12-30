@@ -179,6 +179,9 @@ void ClipPlayer::jump(std::uint64_t frame) {
     playFrom_ = playhead_;
     playClock_ = clock_;
     rebase_ = true; // the clip's time zero is the next pump, so later pumps fall on its grid
+    ++jumps_;
+    follow_.reset();
+    followAt_ = 0.0;
     {
         std::lock_guard lock(mutex_);
         want_ = playhead_;
@@ -187,6 +190,22 @@ void ClipPlayer::jump(std::uint64_t frame) {
         wantPlaying_ = playing_;
     }
     wake_.notify_all();
+}
+
+double ClipPlayer::playSeconds() const {
+    if (!(info_.fps > 0.0)) {
+        return 0.0;
+    }
+    return static_cast<double>(playFrom_) / info_.fps + (clockRunning() ? std::max(0.0, clock_ - playClock_) : 0.0);
+}
+
+void ClipPlayer::followSound(double seconds) {
+    if (!clockRunning()) {
+        return;
+    }
+    const double dt = followAt_ > 0.0 ? clock_ - followAt_ : period_.seconds();
+    followAt_ = clock_;
+    playClock_ -= follow_.update(seconds - playSeconds(), dt, period_.seconds());
 }
 
 void ClipPlayer::seek(std::uint64_t frame) {
@@ -244,7 +263,7 @@ void ClipPlayer::pump(double now) {
     rebase_ = false;
     if (playing_) {
         const std::uint64_t to = clip::frameAt(playFrom_, now - playClock_, info_.fps, period_.seconds(), info_.frames);
-        if (to != playhead_) {
+        if (to > playhead_) { // forward only: a correction toward the sound may step the clock back by a pump
             playhead_ = to;
             {
                 std::lock_guard lock(mutex_);

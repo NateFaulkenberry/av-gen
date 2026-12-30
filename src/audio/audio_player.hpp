@@ -51,6 +51,13 @@ public:
     void setVolume(float volume); // 0..1 linear, clamped
     [[nodiscard]] float volume() const;
 
+    // Silences what this player puts out without touching its volume, position or analysis stream: the song while a clip
+    // in the review viewer sounds (ADR-3379).
+    void setHushed(bool hushed);
+    [[nodiscard]] bool hushed() const;
+    // How far the speakers are behind `positionFrames`, from the device's own buffer (0 with no device).
+    [[nodiscard]] double latencySeconds() const;
+
     // The next samples of a `Pulled` player, interleaved stereo.
     void pull(std::span<float> stereo);
 

@@ -16,7 +16,6 @@
 // Lifetimes: the client's completions run on the UI thread at a frame start; every continuation holds a weak token,
 // so a completion that arrives after the controller is gone does nothing.
 
-#include "app/examples.hpp"
 #include "app/recent_files.hpp"
 #include "app/save_ticket.hpp"
 #include "ui/session/session_client.hpp"
@@ -91,7 +90,7 @@ struct ProjectSettings {
 class ProjectController {
 public:
     ProjectController(session::SessionClient& client, StudioStore& store, app::RecentFiles& recent,
-                      std::vector<app::ExampleInfo> examples, ProjectSettings settings, ProjectHooks hooks);
+                      std::vector<std::filesystem::path> exampleFiles, ProjectSettings settings, ProjectHooks hooks);
     ~ProjectController();
     ProjectController(const ProjectController&) = delete;
     ProjectController& operator=(const ProjectController&) = delete;
@@ -170,8 +169,7 @@ public:
     // when it has finished; a save that fails drops them and says why.
     [[nodiscard]] bool saving() const { return writing_.ticket != nullptr; }
     [[nodiscard]] AppState appState(bool compiling = false) const;
-    [[nodiscard]] HomeModel home(ExampleFilter filter) const;
-    [[nodiscard]] const std::vector<app::ExampleInfo>& examples() const { return examples_; }
+    [[nodiscard]] HomeModel home() const;
     [[nodiscard]] const ProjectSettings& settings() const { return settings_; }
     void setManualOnly(bool on);
     // The folder New Project and Save As show first: the one holding the most recently opened project's folder (the
@@ -199,7 +197,6 @@ private:
     session::SessionClient* client_;
     StudioStore* store_;
     app::RecentFiles* recent_;
-    std::vector<app::ExampleInfo> examples_;
     std::vector<std::filesystem::path> exampleFiles_;
     ProjectSettings settings_;
     ProjectHooks hooks_;

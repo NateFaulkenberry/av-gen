@@ -48,6 +48,7 @@ struct ResultCard {
     bool sequence = false; // a clip rendered as numbered images: the viewer plays them like a video
     std::string manifest;
     bool current = false;  // made from the scene as it is now
+    bool currentKnown = true; // false: `output.list` could not say (the scene was edited during a running show)
     bool present = true;   // its file is still on disk
     std::size_t frames = 0;
     std::string iteration; // the iteration it belongs to ("" for Other results)
@@ -105,6 +106,30 @@ struct IterationWindow {
 // it). Pictures without a readable note are still cards (source ""). Tolerant: a note that does not parse is ignored.
 [[nodiscard]] std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolder,
                                                      const std::vector<IterationWindow>& windows);
+
+// When Create asks for the project's outputs again. A project opened, an iteration that started or ended and a job that
+// finished ask in every workspace; the 15 s look for files made elsewhere only while Create is on screen. During a show
+// nothing is asked: the audience's frames come first, and what came due meanwhile is asked once when the show ends.
+class ResultsPoll {
+public:
+    struct Facts {
+        std::uint64_t generation = 0; // the open project
+        std::size_t iterations = 0;
+        std::size_t outcomes = 0;
+        std::size_t unfinishedJobs = 0;
+        bool known = false;   // an answer for this project is in
+        bool visible = false; // the Create workspace is the one on screen
+        bool show = false;    // a show is running, or Perform is on
+    };
+    static constexpr std::chrono::seconds kEvery{15};
+    // True: ask now (counted as asked). Call every frame no answer is awaited.
+    [[nodiscard]] bool due(const Facts& f, std::chrono::steady_clock::time_point now);
+
+private:
+    Facts asked_{};
+    bool wanted_ = false;
+    std::chrono::steady_clock::time_point at_{};
+};
 
 enum class ResultFilter : std::uint8_t { Everything, Stills, Clips, ThisIteration };
 [[nodiscard]] const char* filterLabel(ResultFilter f);

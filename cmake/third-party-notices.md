@@ -1,6 +1,6 @@
 # Components whose fetched sources carry no licence file
 
-These are linked into `bin/avgen` but the files AV Gen fetches for them hold no licence text, so the notice is
+These are linked into `avgen` but the files AV Gen fetches for them hold no licence text, so the notice is
 stated here (cmake/third-party-notices.md, read by cmake/Install.cmake, ADR-2160). Each was checked against its
 project's published licence when this file was written; check again before a public release.
 The last entry is not fetched: it is our own code written after another project's.
@@ -57,7 +57,9 @@ recipient's choice (https://github.com/simdjson/simdjson/blob/master/LICENSE).
 
 `src/music/providers/beat_this_frontend.cpp` and `beat_this.cpp` are C++ written for AV Gen that follow the project's
 Python (https://github.com/CPJKU/beat_this, v1.1.0) step by step, so its notice is given whether or not a package carries
-the trained model. The licence, from the project's `LICENSE`:
+the trained model. The licence covers the model too: the project's README says "The code and the published model weights are
+released under the MIT license." A package that carries the model has those weights, converted to Apple's Core ML format and to
+16 bits, and none of the tools that converted them. The licence, from the project's `LICENSE`:
 
 ```text
 MIT License

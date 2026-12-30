@@ -11,6 +11,7 @@
 #include "api/version.hpp"
 #include "app/contact_scan.hpp"
 #include "app/engine.hpp"
+#include "contact/plant_lean.hpp"
 #include "contact/press.hpp"
 #include "contact/rules.hpp"
 #include "scene/composition.hpp"
@@ -329,6 +330,13 @@ public:
             if (path[i].entity == r.entity) {
                 const contact::Press p = contact::pressFrom(path[i]);
                 out.most = std::max(out.most, glm::length(contact::pushAt({&p, 1}, {plant.root.x, plant.root.z})) * gives);
+            }
+        }
+        const auto& pushes = scan_.log.pushes();
+        for (std::size_t i = 0; r.kind == Kind::Hand && i < pushes.size() && pushes[i].at <= end; ++i) { // ADR-3261
+            const Record& of = scan_.log.records()[pushes[i].record];
+            if (of.begin == r.begin && of.entity == r.entity && of.part == r.part) {
+                out.most = std::max(out.most, glm::length(pushes[i].over) * gives);
             }
         }
         out.most = std::min(out.most, 1.0f);
@@ -796,12 +804,76 @@ std::string plannedSentence(const ContactScan& scan, const Record& r) {
     }
 }
 
+// What became of the thing, when the hand was to take it along (ADR-3254): added to an answer about that touch.
+void addCarry(const ContactScan& scan, const Record& r, json& out, std::string& detail) {
+    using Down = scene::Composition::CarryReport::Down;
+    const auto it = std::find_if(scan.carries.begin(), scan.carries.end(), [&](const auto& c) {
+        return c.from == r.begin && c.entity == scan.log.name(r.entity) && c.part == scan.log.name(r.part) && c.thing == scan.log.name(r.other);
+    });
+    if (it == scan.carries.end()) {
+        return;
+    }
+    json carry{{"carried", it->carried}, {"from", rounded(it->from)}, {"to", rounded(it->to)}};
+    if (!it->carried) {
+        carry["why"] = it->why;
+        detail += fmt::format(" It does not carry it: {}.", it->why);
+    } else {
+        detail += fmt::format(" It carries it until {:.2f} s", it->to);
+        if (it->flight.asked) { // ADR-3255
+            const auto& f = it->flight;
+            const auto place = [](const glm::vec3& p) { return json::array({rounded(p.x), rounded(p.y), rounded(p.z)}); };
+            json release{{"flies", f.flies}};
+            if (!f.flies) {
+                release["why"] = f.why;
+                detail += fmt::format(" and leaves it where it is then: {}", f.why);
+            } else {
+                detail += " and lets it go";
+                if (f.passesAt) {
+                    release["passes"] = rounded(*f.passesAt);
+                }
+                if (f.lands) {
+                    release["lands"] = {{"at", rounded(f.landsAt)}, {"place", place(f.landsOn)}, {"on", f.ground}};
+                    detail += fmt::format("; it meets {} at {:.2f} s", f.ground, f.landsAt);
+                }
+                if (f.missed) {
+                    release["missed"] = rounded(*f.missed, 1000.0);
+                }
+                release["taken"] = f.taken;
+                if (!f.taken) {
+                    release["rests"] = {{"at", rounded(f.rests)}, {"place", place(f.place)}};
+                    detail += fmt::format(" and lies still from {:.2f} s", f.rests);
+                }
+            }
+            carry["release"] = std::move(release);
+        } else if (it->below) {
+            const char* const how = it->down == Down::InTheAir ? "in the air" : it->down == Down::InTheGround ? "in the ground" : "rests";
+            carry["letGo"] = {{"lies", how}, {"gap", rounded(*it->below, 1000.0)}, {"on", it->ground}};
+            detail += it->down == Down::InTheAir      ? fmt::format(" and leaves it {} above {}", centimetres(*it->below), it->ground)
+                      : it->down == Down::InTheGround ? fmt::format(" and leaves it {} inside {}", centimetres(-*it->below), it->ground)
+                                                      : fmt::format(" and sets it down on {}", it->ground);
+        }
+        detail += ".";
+        if (!it->notes.empty()) {
+            carry["notes"] = it->notes;
+            for (const std::string& note : it->notes) {
+                detail += fmt::format(" Note: {}.", note);
+            }
+        }
+    }
+    out["carry"] = std::move(carry);
+}
+
 // What to do about one that failed.
 std::string plannedAdvice(const Record& r) {
     if (r.with != With::Character) {
         switch (r.reason) {
         case contact::Reason::NotThere: return "show it at that second, and check that the contact names a node of the scene or a layer of its plants";
         case contact::Reason::OutOfReach:
+            if (r.kind == Kind::Body) { // hips and spine are bones deep inside the body
+                return fmt::format("if the body is seen to rest on it, the contact is measured from the bone and not from the skin: give it a `point`, the skin's place in "
+                                   "the joint's own space. If not, move the character or the thing: the nearest of the surface is at [{:.2f}, {:.2f}, {:.2f}]", r.point.x,
+                                   r.point.y, r.point.z);
+            }
             return fmt::format("move the character or the thing: the nearest of the surface is at [{:.2f}, {:.2f}, {:.2f}] and has to come {} nearer to the hand", r.point.x,
                                r.point.y, r.point.z, centimetres(r.gap));
         case contact::Reason::NotMeasured: return "let the cue play with adjust final, blended in before the contact; a character is named by its actor, not by its node";
@@ -844,7 +916,14 @@ ToolResult explainTarget(const ContactScan& scan, const Range& range, const std:
         out["answer"] = "touched";
         out["total"] = total;
         out["contacts"] = std::move(contacts);
-        const std::string detail = fmt::format("{} touched {} {} time(s).", entity, target, total);
+        std::string detail = fmt::format("{} touched {} {} time(s).", entity, target, total);
+        for (std::size_t i = 0; i < scan.log.records().size(); ++i) { // the first it was to carry
+            const Record& r = scan.log.records()[i];
+            if (r.origin == contact::Origin::Authored && r.state == State::Touched && within(r, range) && r.entity == who && scan.log.name(r.other) == target &&
+                (part.empty() || scan.log.name(r.part) == part) && !out.contains("carry")) {
+                addCarry(scan, r, out, detail);
+            }
+        }
         out["detail"] = detail;
         return ToolResult::ok(std::move(out), detail);
     }
@@ -852,7 +931,8 @@ ToolResult explainTarget(const ContactScan& scan, const Range& range, const std:
         const Record& r = scan.log.records()[i];
         if (r.origin == contact::Origin::Authored && r.state != State::Touched && within(r, range) && r.entity == who &&
             scan.log.name(r.other) == target && (part.empty() || scan.log.name(r.part) == part)) {
-            const std::string detail = plannedSentence(scan, r);
+            std::string detail = plannedSentence(scan, r);
+            addCarry(scan, r, out, detail);
             out["answer"] = "attempted";
             out["reason"] = contact::reasonName(r.reason);
             out["contact"] = contactJson(scan, i);
@@ -940,9 +1020,11 @@ ToolResult explain(const json& args, ai::ToolContext& ctx) {
             }
             planned = true;
             if (r.begin <= at && r.end >= at) {
-                const std::string detail = plannedSentence(scan, r);
+                std::string detail = plannedSentence(scan, r);
                 json out{{"answer", r.state == State::Touched ? "yes" : "no"}, {"entity", entity}, {"part", part}, {"at", rounded(at)},
-                         {"contact", contactJson(scan, i)}, {"detail", detail}};
+                         {"contact", contactJson(scan, i)}};
+                addCarry(scan, r, out, detail);
+                out["detail"] = detail;
                 if (r.state != State::Touched) {
                     out["state"] = contact::stateName(r.state);
                     out["reason"] = contact::reasonName(r.reason);
@@ -1468,6 +1550,9 @@ void registerContactTools(ai::ToolRegistry& registry) {
                       {"lastContact", anything("The part's contact before")},
                       {"nextContact", anything("And after")},
                       {"nearest", anything("{at, gap, point}: the closest it came to the target")},
+                      {"carry", anything("For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the "
+                                         "ground, gap in metres (under zero: into it), on}, release, when it was to fall or be thrown: {flies, why, passes: the second it is where "
+                                         "it was thrown to, when that is in the air, lands: {at, place, on}, missed: metres from there, taken: by a hand, rests: {at, place}}}")},
                       {"suggest", schema::string("What would change it")}}),
         explain);
 
@@ -1502,8 +1587,8 @@ void registerContactTools(ai::ToolRegistry& registry) {
     const json remove = schema::boolean("Take it away instead");
     addEdit(registry, "contact.set_rule", "Say what answers a contact",
             "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and "
-            "bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does, and "
-            "a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says "
+            "bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does (and, through audio.set_feeds, all that follows the music's hits), and "
+            "a pulse moves a parameter for a moment. A path-traced picture shows no glows, bursts, ripples or marks. Leave parts of 'when' out to match anything. Then contact.responses says "
             "what it does in the piece.",
             schema::object({{"name", schema::string("The rule's name")},
                             {"when", schema::object({{"kind", namesWith("foot, hand, body, object, landing")},

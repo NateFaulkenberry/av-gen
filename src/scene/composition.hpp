@@ -50,6 +50,7 @@
 #include "scene/pose_layers.hpp"
 #include "scene/root_motion.hpp"
 #include "contact/crowd_tally.hpp"
+#include "contact/flight.hpp"
 #include "contact/recorder.hpp"
 #include "contact/marks.hpp"
 #include "contact/rules.hpp"
@@ -893,6 +894,19 @@ public:
     void nodesReturned(std::span<const std::string> names);
     [[nodiscard]] CompositionNode* findNode(const std::string& name);
     [[nodiscard]] const CompositionNode* findNode(const std::string& name) const;
+    // ADR-3345: clears every entity's surface shader, or gives the still parts of a node's model (those of `material`, or
+    // all when empty) this one.
+    void clearSurfaceShaders();
+    void setSurfaceShader(const std::string& node, const std::string& material, std::uint32_t shader);
+    // The parts of a node's model: how many stand still and how many a skeleton moves, the still ones' material names,
+    // and how many of the still ones have `material` (all of them when it is empty).
+    struct SurfaceParts {
+        std::size_t still = 0;
+        std::size_t skinned = 0;
+        std::size_t matching = 0;
+        std::vector<std::string> materials;
+    };
+    [[nodiscard]] SurfaceParts surfaceParts(const std::string& node, const std::string& material = {});
     // ADR-2393 (the range-start spawn pass): the particle system at scene index `index` as this frame's parameter finals
     // leave it -- its rest, the finals `applyParticleParameters` copies, enabled only while its node is visible -- without
     // the flatten (no transform, no entity, no effect). What `scene::particleEmitCount` and the spawn ledger read, and no more.
@@ -1081,8 +1095,48 @@ public:
     // While held, a thing that is moved is not looked for where it now is: that costs a frame. It is once it is let go (ADR-3251).
     void holdContacts(bool on);
     [[nodiscard]] std::uint64_t contactSetUps() const { return contactSetUps_; } // how often what could be touched was looked over
+    [[nodiscard]] std::uint64_t flightsWorkedOut() const { return flightsWorkedOut_; } // ADR-3255
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
+    // ---- ADR-3254: things a hand carries ----
+    // What came of each plan that carries, in the order they begin. Where a carried thing is, is worked out from the second
+    // that is drawn and written nowhere: its parameters keep the place it was authored at.
+    struct CarryReport {
+        std::string who;    // the node
+        std::string entity; // what the record of contacts calls it
+        std::string joint;
+        std::string part;   // and that
+        std::string thing;
+        double from = 0.0;
+        double to = 0.0;
+        bool carried = false;
+        std::string why;                // it was not, and this is why
+        std::vector<std::string> notes; // it was, and this is worth knowing
+        std::optional<float> below;     // metres from its lowest point down to the ground where it was let go; under zero: in it
+        std::string ground;             // what that is
+        enum class Down : std::uint8_t { NotAsked, Rests, InTheAir, InTheGround } down = Down::NotAsked;
+        // ADR-3255: it was to fall or to be thrown.
+        struct Flight {
+            bool asked = false;
+            bool flies = false;
+            bool taken = false;        // a hand takes it before it lies still
+            std::string why;           // it does not, and stays where the hand left it
+            bool lands = false;        // and meets something
+            double landsAt = 0.0;      // the second, and where
+            glm::vec3 landsOn{0.0f};
+            std::string ground;        // what it meets first
+            double rests = 0.0;        // the second from which it lies still
+            glm::vec3 place{0.0f};     // where its middle is then
+            std::optional<double> passesAt; // of a throw to a place in the air: the second its middle is there
+            std::optional<float> missed; // of a throw: metres from the place it was aimed at
+            std::vector<std::pair<double, std::string>> later; // notes by when they come true: a hand may take it before
+            [[nodiscard]] bool operator==(const Flight&) const = default;
+        } flight;
+        [[nodiscard]] bool operator==(const CarryReport&) const = default;
+    };
+    [[nodiscard]] const std::vector<CarryReport>& carryReports() const { return carryReports_; }
+    // Where a node would be if no hand had moved it: what an edit of its place starts from.
+    [[nodiscard]] Transform nodeUncarriedWorldTransform(const CompositionNode& node) const;
     // ---- ADR-3238: what answers a contact ----
     // The scene's "contacts" block, checked by `contact::rulesFromJson`.
     void setContactRules(contact::RuleSet rules);
@@ -1339,6 +1393,14 @@ public:
     [[nodiscard]] static std::string uniqueAuthoredLightId(std::string_view name,
                                                            std::span<const std::string> taken);
     [[nodiscard]] const std::vector<AuthoredLight>& authoredLights() const { return authoredLights_; }
+    // Where an authored light is, for the renderer and the editor alike: `local` is its own position (modulation
+    // included), `frame` the world transform of the node it rides (identity without one), `position` the two composed.
+    struct LightPlace {
+        Transform frame;
+        glm::vec3 local{0.0f};
+        glm::vec3 position{0.0f};
+    };
+    [[nodiscard]] LightPlace authoredLightPlace(std::size_t index) const;
     // The authored lights as *structure*: what `setAuthoredLights` was given, untouched by the
     // per-frame parameter writeback.
     //
@@ -2023,7 +2085,9 @@ private:
     std::vector<ProceduralRebuildState> proceduralRebuild_;
     std::chrono::steady_clock::time_point lastRebuildPollTime_{};
     void rebuildSdfs();
-    [[nodiscard]] Transform nodeTransform(const CompositionNode& node) const; // params or authored values (local)
+    [[nodiscard]] Transform nodeTransform(const CompositionNode& node) const; // params or authored values (local), or where a hand has it
+    [[nodiscard]] Transform nodeUncarriedTransform(const CompositionNode& node) const;
+    [[nodiscard]] Transform nodeFloatedTransform(const CompositionNode& node, const glm::vec3& bob) const;
     // ADR-703: `nodeWorldTransform` with the play's transform automation re-applied at `seconds`.
     [[nodiscard]] Transform automatedWorldTransform(const CompositionNode& node,
                                                     const world::HistoryAutomation& automation,
@@ -2658,6 +2722,60 @@ private:
         std::vector<TouchedPart> parts;
     };
     std::map<std::string, TouchedThing> touchedThings_;
+    // ADR-3254. A place without a size, which stays the node's own.
+    struct Place {
+        glm::vec3 position{0.0f};
+        glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+        [[nodiscard]] bool operator==(const Place&) const = default;
+    };
+    struct Carry {
+        std::string thing;
+        contact::PlannedSide who;
+        contact::Carrying clip;
+        double from = 0.0;
+        double to = 0.0;
+        Place grip; // the thing in the hand's own space
+        Place left; // the thing in the scene, from `to` on
+        std::shared_ptr<const contact::Flight> flight; // or its way from there (ADR-3255), in the world as contacts see it
+        [[nodiscard]] bool operator==(const Carry& o) const;
+    };
+    struct Reached { // what was measured of a plan that carries, for its record
+        std::string who;
+        contact::PlannedSide with;
+        std::string joint;
+        double from = 0.0;
+        contact::Surface surface;
+    };
+    std::vector<Carry> carries_; // those that happen, by when they begin
+    std::vector<Reached> carryReached_;
+    std::vector<CarryReport> carryReports_;
+    std::vector<std::pair<std::string, Place>> carriedNow_; // where the drawn second has them
+    std::uint64_t carriesSerial_ = 0;
+    std::uint64_t carriedSerial_ = 0; // of the carries `carriedNow_` was worked out from
+    std::uint64_t carryTracks_ = 0;   // the key tracks they were worked out from
+    bool carryRetry_ = false;
+    bool plansCarry_ = false;
+    std::vector<CarryReport> carrySaid_; // what was last logged, while it is worked out again
+    [[nodiscard]] std::optional<Place> handAt(const contact::PlannedSide& who, const contact::Carrying& clip, double seconds, const Transform& body) const;
+    [[nodiscard]] Transform carrierAt(const CompositionNode& node, double seconds, const world::HistoryAutomation& automation) const;
+    [[nodiscard]] const Carry* carryOf(const std::string& thing, double seconds) const;
+    [[nodiscard]] static Transform putAt(Transform own, const Place& world, const Transform& parent);
+    [[nodiscard]] bool carryTracksEdited() const;
+    void resolveCarries(const world::HistoryAutomation* automation, const contact::SolidMeshes& solids, std::span<const contact::Body> bodies);
+    // ADR-3255: how `carry` goes on once it is let go. All of it is worked out here, when the contacts are set up.
+    void letGo(Carry& carry, CarryReport& report, const world::HistoryAutomation& automation, const contact::SolidMeshes& solids, std::span<const contact::Body> bodies);
+    [[nodiscard]] Place leftAt(const Carry& carry, double seconds) const; // from `carry.to` on
+    struct WorkedOut {
+        std::shared_ptr<const contact::Flight> flight;
+        std::optional<double> passes; // where nothing stops it, when it is where it was thrown to
+        glm::vec2 lo{0.0f}, hi{0.0f}; // the piece of the ground over which anything was asked
+        std::uint64_t stood = 0;      // and what stood there
+    };
+    std::map<std::uint64_t, WorkedOut> flights_; // by all they were worked out from
+    std::map<std::uint64_t, WorkedOut> flightsBefore_;
+    std::uint64_t flightsWorkedOut_ = 0;
+    void measurePutDowns(const world::HistoryAutomation* automation);
+    void placeCarried(double seconds);
     [[nodiscard]] contact::Surface surfaceOf(const contact::Plan& plan, const glm::vec3& from, double now,
                                              const world::HistoryAutomation* automation) const;
     bool contactMeasuring_ = false;
@@ -2723,6 +2841,18 @@ private:
                                         const CompositionNode* within = nullptr) const;
     // `automation` as `recordHistory` takes it: null when the finals already carry the timeline.
     void recordContacts(double now, const world::HistoryAutomation* automation);
+    // ADR-3260. What stays, but floats, is set up where it rests. How far each such thing is from there: `floatContacts` for
+    // the second being drawn or replayed, `driftAt` for any (`drift` counts from 1, as `contact::Floating` does).
+    struct DriftTerm {
+        std::string bob;
+        glm::mat3 by{1.0f}; // from the space the formation's offset is in, to the world
+    };
+    std::vector<std::vector<DriftTerm>> contactDrifts_;
+    std::map<std::string, std::uint32_t, std::less<>> driftByName_; // by what a contact calls it
+    std::vector<glm::vec3> driftsNow_;                              // scratch
+    void floatContacts();
+    [[nodiscard]] glm::vec3 driftAt(std::uint32_t drift, double seconds) const;
+    [[nodiscard]] std::uint32_t driftNamed(std::string_view other) const;
     // `under` becomes the first surface of a model that stays, below `from`, when that is the higher of the two.
     // How high the knee of a body is, from its shape in the contact world; 0 when that has no such body.
     [[nodiscard]] float kneeOf(const entity::Entity& body) const;
@@ -3040,6 +3170,14 @@ private:
     std::unordered_map<std::string, std::pair<glm::vec3, double>> wakePrev_;
     void updateCloudWakes();
     [[nodiscard]] glm::vec3 cloudBobFor(const std::string& name) const; // ADR-2112
+    // ADR-3260: the same at any second, with the lift the timeline gives it there. What a route adds to a lift is not in it.
+    [[nodiscard]] glm::vec3 cloudBobAt(const std::string& name, double seconds, const world::HistoryAutomation* automation) const;
+    struct Replayed {
+        double second = 0.0;
+        const world::HistoryAutomation* automation = nullptr;
+    };
+    std::optional<Replayed> replayed_; // the second a seek is working out; `cloudBobFor` answers for that one
+    bool bobsRest_ = false;            // while the contacts are set up: things are where they float about
     AttractorWorldBlock attractorWorld_;     // ADR-1850: the authored block (rest values) and the generated world
     std::optional<AttractorWorldParameters> attractorParams_; // its live knobs, while attached
     MeshWire meshWire_;                      // ADR-1862: the authored block (rest values)

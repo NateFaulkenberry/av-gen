@@ -134,6 +134,8 @@ public:
 
     // Actions (the commands and the banner run these).
     void send();
+    // Studio is closing: a note still being written is saved on its picture.
+    void keepDrafts() { notes_.keepDrafts(); }
     void stop();
     void undoIteration();
     void toggleDetails() { detailsOpen_ = !detailsOpen_; }
@@ -229,7 +231,9 @@ public:
 
 private:
     [[nodiscard]] ComposerFacts composerFacts() const {
-        return model_.composerFacts(!draft_.empty() || !attached_.empty());
+        ComposerFacts f = model_.composerFacts(!draft_.empty() || !attached_.empty());
+        f.openNotes += notes_.draftsWithWords();
+        return f;
     }
     [[nodiscard]] std::string sendBody() const; // the draft with the attached files named
     // ADR-3271: before Send, the open drawings' marked pictures are written and named in the briefing; false when a
@@ -307,6 +311,9 @@ private:
     // Panel-local state, cleared on a project reset.
     std::string selectedId_; // the iteration Details shows; empty: the newest
     std::string draft_; // as typed or pasted, however long (the field grows it through a resize callback)
+    bool noteFocus_ = false;       // a note was entered: the message box takes the keyboard once Enter is up
+    int noteEnterSeen_ = -1;       // `NotesController::enteredAt` already acted on
+    bool cursorToEnd_ = false;     // the message box's cursor goes to the end of what is in it
     bool focusComposer_ = false;
     bool detailsOpen_ = false;
     std::string status_;
@@ -376,11 +383,7 @@ private:
     std::string outputsError_;
     bool outputsPending_ = false;
     bool outputsKnown_ = false;
-    std::uint64_t outputsGeneration_ = 0;
-    std::size_t outputsIterations_ = 0;
-    std::size_t outputsOutcomes_ = 0;
-    std::size_t outputsUnfinishedJobs_ = 0;
-    std::chrono::steady_clock::time_point outputsAt_{};
+    ResultsPoll resultsPoll_;
 
     // The header region (the dock node above the two regions), kept to its content: the banner comes and goes.
     ImGuiID headerNode_ = 0;

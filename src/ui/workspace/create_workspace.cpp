@@ -222,11 +222,13 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     };
     model_.host.notesSent = [this] { pruneDrawingUndo(nullptr); }; // a sent drawing is no longer undoable
     model_.host.typingNote = [this] { return notes_.typing(); };
+    model_.host.leaving = [this] { notes_.keepDrafts(); }; // while the journal is still the old project's
     // The result viewer draws the notes over its panes (ADR-2360 amendment).
     viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
     viewer_.addNote = [this](const std::string& job, float x, float y) { notes_.requestPin(job, x, y); };
     viewer_.timeNote = [this] { notes_.beginTimeNote(); };
     // ADR-3271: the pencil. A drawing is a note; its undo steps are the app's own.
+    viewer_.holds = [this](const std::string& job) { return notes_.holds(job); };
     viewer_.hasDrawings = [this](const std::string& job) { return notes_.hasDrawings(job); };
     viewer_.eraseDrawings = [this](const std::string& job) { notes_.eraseDrawings(job); };
     notes_.host.recordEdit = [this](const std::string& label, std::vector<std::string> owners,
@@ -372,6 +374,7 @@ void CreateWorkspace::send() {
         status_ = "Still importing an attached file";
         return;
     }
+    notes_.keepDrafts(); // every note still being written goes with the message
     std::string text = sendBody();
     if (text.empty() && facts.waiting == 0 && model_.notes().openCount() == 0) {
         draft_.clear();
@@ -901,6 +904,7 @@ std::optional<claude::Pause> CreateWorkspace::currentPause() const {
 // ---- per frame ---------------------------------------------------------------------------------------------------
 
 void CreateWorkspace::update() {
+    viewer_.beginFrame(); // ADR-3379: a viewer no longer on screen stops its clip
     model_.plane = plane;
     model_.store = store;
     notes_.client = client;
@@ -1035,24 +1039,19 @@ void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) 
     if (client == nullptr || store == nullptr || !store->session.projectOpen() || outputsPending_ || outputsFed_) {
         return;
     }
-    std::size_t outcomes = 0;
+    ResultsPoll::Facts facts;
+    facts.generation = store->session.generation;
     for (const Iteration& it : model_.log().iterations()) {
-        outcomes += it.outcome ? 1 : 0;
+        facts.outcomes += it.outcome ? 1 : 0;
     }
-    const std::size_t iterations = model_.log().iterations().size();
-    const std::size_t unfinished = store->jobs.unfinished;
-    // Asked again when another project opens, an iteration starts or ends, a job finishes, and every 15 s.
-    const bool due = !outputsKnown_ || outputsGeneration_ != store->session.generation ||
-                     outputsIterations_ != iterations || outputsOutcomes_ != outcomes ||
-                     unfinished < outputsUnfinishedJobs_ || now - outputsAt_ > std::chrono::seconds(15);
-    outputsUnfinishedJobs_ = unfinished;
-    if (!due) {
+    facts.iterations = model_.log().iterations().size();
+    facts.unfinishedJobs = store->jobs.unfinished;
+    facts.known = outputsKnown_;
+    facts.visible = store->workspace.current == shell::WorkspaceId::Create;
+    facts.show = store->show.active || store->show.performanceMode;
+    if (!resultsPoll_.due(facts, now)) {
         return;
     }
-    outputsAt_ = now;
-    outputsGeneration_ = store->session.generation;
-    outputsIterations_ = iterations;
-    outputsOutcomes_ = outcomes;
     if (const session::Gate g = store->availability.gate(session::tool::output_list); !g.enabled()) {
         outputsKnown_ = true;
         outputsError_ = g.reason.empty() ? std::string("Results are not available") : g.reason;
@@ -2076,6 +2075,19 @@ void CreateWorkspace::drawComposer() {
     }
     ImGui::EndGroup();
     ImGui::SameLine();
+    // A note entered with Enter hands the keyboard to the message box, so the next Enter sends. Only once that Enter is up:
+    // a held key repeats, and one press does one thing.
+    if (const int at = notes_.enteredAt(); at != noteEnterSeen_) {
+        noteEnterSeen_ = at;
+        noteFocus_ = at >= ImGui::GetFrameCount() - 1;
+    }
+    if (notes_.composing()) {
+        noteFocus_ = false; // the next note's field is open: the keyboard is its
+    } else if (noteFocus_ && !ImGui::IsKeyDown(ImGuiKey_Enter) && !ImGui::IsKeyDown(ImGuiKey_KeypadEnter)) {
+        noteFocus_ = false;
+        focusComposer_ = true;
+        cursorToEnd_ = true;
+    }
     if (focusComposer_) {
         ImGui::SetKeyboardFocusHere();
         focusComposer_ = false;
@@ -2084,19 +2096,27 @@ void CreateWorkspace::drawComposer() {
     const float boxW = std::max(100.0f, ImGui::GetContentRegionAvail().x - buttonsW - style.ItemSpacing.x);
     // Enter sends; Shift+Enter (and Ctrl+Enter) insert a new line. Enter validates the field, which then drops its
     // focus, so it is given back to keep typing.
+    struct Box {
+        std::string* text;
+        bool* toEnd;
+    } box{&draft_, &cursorToEnd_};
     const bool entered = ImGui::InputTextMultiline(
         "##message", draft_.data(), draft_.capacity() + 1, ImVec2(boxW, h),
         ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_EnterReturnsTrue |
-            ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackResize,
+            ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackResize |
+            ImGuiInputTextFlags_CallbackAlways,
         [](ImGuiInputTextCallbackData* data) {
             if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) { // the draft grows with what is typed or pasted
-                auto* text = static_cast<std::string*>(data->UserData);
+                auto* text = static_cast<Box*>(data->UserData)->text;
                 text->resize(static_cast<std::size_t>(data->BufTextLen));
                 data->Buf = text->data();
+            } else if (bool* toEnd = static_cast<Box*>(data->UserData)->toEnd; *toEnd) {
+                data->CursorPos = data->SelectionStart = data->SelectionEnd = data->BufTextLen;
+                *toEnd = false;
             }
             return 0;
         },
-        &draft_);
+        &box);
     const bool typing = ImGui::IsItemActive();
     if (entered && commands != nullptr) {
         (void)commands->invoke(cmd::kSend, ctx);

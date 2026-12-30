@@ -63,6 +63,8 @@ public:
     [[nodiscard]] Result<void> discard();
     // The project was closed, or Studio is quitting, in the ordinary way: the recovery copy is not needed.
     void closed();
+    // The same project was loaded again (a take was played): keep the recovery copy and what is unsaved.
+    void adopt();
     // Something to tell the person, once.
     [[nodiscard]] std::optional<std::string> takeNotice();
     [[nodiscard]] const std::filesystem::path& recoveryWritten() const { return recovery_; }

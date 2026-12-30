@@ -212,6 +212,65 @@ TEST_CASE("The art sandbox profile denies the home folder, then allows only what
     fs::remove_all(root);
 }
 
+TEST_CASE("The art sandbox gives no way to a take's audio: not by name, by a link, a copy or a clone of its folder",
+          "[ai][art][take][adr3336][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("take_audio");
+    const fs::path project = root / "proj";
+    const fs::path work = root / "scratch";
+    fs::create_directories(root / "home");
+    fs::create_directories(project / "art");
+    fs::create_directories(project / "takes" / "night");
+    fs::create_directories(work);
+    std::ofstream(project / "takes" / "night" / "audio.wav") << "a voice";
+    std::ofstream(project / "takes" / "night" / "take.json") << "{}";
+    ai::ArtSandbox box;
+    box.home = root / "home";
+    box.project = project;
+    box.art = project / "art";
+    box.scratch = work;
+    box.executables = {"/bin", "/usr/bin", "/System", "/Library"};
+    const auto profile = ai::artSandboxProfile(box);
+    REQUIRE(profile.has_value());
+    const fs::path sb = root / "take.sb";
+    std::ofstream(sb) << *profile;
+    // The script sees $T (the take), $W (the scratch folder) and $P (the project).
+    const std::string take = (project / "takes" / "night").string();
+    const auto run = [&](const std::string& script) {
+        const std::string all = "T='" + take + "'; W='" + work.string() + "'; P='" + project.string() + "'; " + script;
+        const fs::path file = root / "step.sh";
+        std::ofstream(file) << all << "\n";
+        std::string shell;
+        for (const std::string& a : ai::sandboxedArgv(sb, {"/bin/sh"})) {
+            shell += "'" + a + "' ";
+        }
+        shell += "< '" + file.string() + "' >/dev/null 2>&1";
+        return std::system(shell.c_str());
+    };
+    // clonefileat(2), which `cp -c` and the file frameworks use.
+    const auto clone = [&](const std::string& from, const std::string& to) {
+        return run("/usr/bin/perl -e 'exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 : 1)' \"" + from + "\" \"" +
+                   to + "\"");
+    };
+    CHECK(run("/bin/cat \"$T/take.json\"") == 0); // the rest of a take may be read
+    CHECK(run("/bin/cat \"$T/audio.wav\"") != 0);
+    CHECK(run("/bin/cat \"$T\"/*.wav") != 0);
+    CHECK(run("/bin/ln -s \"$T/audio.wav\" \"$W/l\" && /bin/cat \"$W/l\"") != 0);
+    CHECK(run("/bin/ln \"$T/audio.wav\" \"$W/h\"") != 0);
+    CHECK(run("/bin/cp \"$T/audio.wav\" \"$W/c\"") != 0);
+    CHECK(clone("$T", "$W/one") != 0);
+    CHECK(clone("$P/takes", "$W/all") != 0);
+    CHECK(clone("$P", "$W/project") != 0);
+    for (const char* got : {"c", "h", "one/audio.wav", "all/night/audio.wav", "project/takes/night/audio.wav"}) {
+        INFO(got);
+        CHECK_FALSE(fs::exists(work / got));
+    }
+    CHECK(clone("$P/art", "$W/art") == 0); // other folders still clone
+    fs::remove_all(root);
+}
+
 // ---- the negative tests ------------------------------------------------------------------------------------------------
 
 TEST_CASE("Negative: an art script cannot read ~/.claude, the Keychains or the home folder, write outside art/, reach the "
@@ -1077,6 +1136,45 @@ TEST_CASE("A show that starts mid-run cuts the Blender run off: its process grou
     CHECK(noted);
     REQUIRE(r.plane.stopCurrentTask(false));
     REQUIRE(r.waitFor([&] { return task->finished(); }));
+}
+
+TEST_CASE("Stop on a task that is waiting on a running job ends the job, and keeps or undoes what was changed",
+          "[integration][ai][claude][art][golive]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    for (const bool keep : {true, false}) {
+        INFO("keep " << keep);
+        Rig r(keep ? "stop-job-keep" : "stop-job-undo");
+        const fs::path pids = r.dir / "proj" / "art" / "pids.txt";
+        r.rig.script({
+            delegate("A marker, then a long carve.",
+                     json::array({delegation("toolu_E", "engine",
+                                             json::array({agentCall("toolu_e1", "scene.create_node",
+                                                                    json{{"name", "job_marker"}, {"kind", "group"}})})),
+                                  delegation("toolu_A", "art",
+                                             json::array({agentCall("toolu_a1", "blender.run",
+                                                                    json{{"code", "blender 60000 " + pids.string() + "\n"}})}),
+                                             json{{"delayMs", 200}})})),
+            fake::Turn{"Done."},
+        });
+        auto task = r.plane.submit("carve something, slowly");
+        const auto [server, blender] = r.pidsFrom(pids);
+        REQUIRE(blender > 0);
+        REQUIRE(r.waitFor([&] { return !r.rig.resultOf("toolu_e1").is_null(); }));
+        REQUIRE(::kill(blender, 0) == 0); // the job is really running
+        REQUIRE(r.engine.composition()->findNode("job_marker") != nullptr);
+        CHECK(task->state() == ai::TaskState::ExecutingTools);
+
+        const auto began = std::chrono::steady_clock::now();
+        REQUIRE(r.plane.stopCurrentTask(keep));
+        REQUIRE(r.waitFor([&] { return task->finished(); }));
+        CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds{20});
+        CHECK(gone(blender));
+        CHECK(gone(server));
+        CHECK(task->state() == (keep ? ai::TaskState::Completed : ai::TaskState::Cancelled));
+        CHECK((r.engine.composition()->findNode("job_marker") != nullptr) == keep);
+    }
 }
 
 TEST_CASE("End to end: a procedural request runs Houdini for the OBJ, Blender for the GLB from it, then the import",

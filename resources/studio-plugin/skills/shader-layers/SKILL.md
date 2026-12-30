@@ -1,6 +1,6 @@
 ---
 name: shader-layers
-description: How to write a custom shader layer for an AV Gen project (a full-frame WGSL effect over or behind the scene), check it, see it and add it. Read before reaching past the look, post, grade and environment settings.
+description: How to write a custom shader for an AV Gen project (a full-frame WGSL effect over or behind the scene, or the surface of one model), check it, see it and add it. Read before reaching past the look, post, grade and environment settings.
 ---
 
 # Writing a shader layer
@@ -15,7 +15,8 @@ light. They are tuned, cheap and already react to the music through routes.
 
 Write a shader layer when the look is something no setting makes: a painterly or watercolour treatment, a glow or
 pattern of your own design, a distortion, a feedback trail, an effect timed to the beat or shaped by the spectrum. A
-layer draws over the whole frame; it cannot change one model's surface.
+layer draws over the whole frame. When the look belongs on one model (skin that ripples, facets that shift colour, veins
+that glow), write a surface shader instead: see "A model's own surface".
 
 ## Light and patterns, not things
 
@@ -97,6 +98,31 @@ Only a layer that asks pays; `result.shaderCheck.estimatedDepthMsAt1080p` is rou
   positions.
 - Distances are in metres and do not depend on the resolution, so the live picture and the render agree. Make a width
   that must not shimmer far away grow with the distance, as the ring below does.
+
+## A model's own surface
+
+A surface shader has the same file, header, limits, tools and inputs, and draws the surface of one model. Its body defines
+
+    fn surface(p: SurfacePoint, base: Surface) -> Surface
+
+in place of mainImage. Pass `node` (the model) to `shader.check`, and `material` to reach only one of its materials.
+
+- `base` is the model's own material at that point, its textures applied. Start from `var s = base;`, change what the look
+  needs, return it. The engine then lights it as any material, with shadows, haze, reflections and bloom.
+- `Surface`: `color`, `roughness`, `metallic`, `emission` (above 1 it blooms), `opacity`, `occlusion`, `normal` (world space).
+- `SurfacePoint`: `position` (world, metres), `local` (the model's own space, which moves with it: anchor patterns to
+  this), `normal`, `view` (towards the camera), `uv`, `distance` (metres), `pixel` (metres of surface under one pixel).
+- Relief comes from the normal. Work out how steeply a height rises in each direction, in metres per metre, and return
+  `surfaceBumpLocal(s.normal, slope)` for a pattern over `p.local`, or `surfaceBump(s.normal, slope)` over `p.position`.
+  A slope of 0.3 is a clear ripple; above 1 it looks like foil.
+- Fade detail finer than about two pixels with `p.pixel`, as below, or it shimmers when the model is far away.
+- Changing colour alone looks painted on. Move the relief and the roughness together, so the light moves over the model.
+- It works out nothing outside the point: no textures to sample, no scene picture, no depth, no discard, no dpdx or
+  fwidth. For the music use `sys.audio`, `sys.beat` and inputs driven by routes.
+
+What it cannot do yet: the outline does not move, so keep relief to about 1% of the model's size. Animated characters,
+scattered copies and shapes made from primitives are refused. A path-traced render shows the model's own material. A
+see-through surface needs a model whose material is already see-through. At most 8 in a scene.
 
 ## Limits
 
@@ -242,8 +268,44 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
 }
 ```
 
+Rings that run over a model from a point on it, with a sheen that turns with the view (surface; pass `node`):
+
+```wgsl
+/*{
+  "DESCRIPTION": "Rings run over the model from a point; their crests glow and the sheen turns with the view",
+  "INPUTS": [
+    {"NAME": "fromX", "TYPE": "float", "DEFAULT": 0.0, "MIN": -50.0, "MAX": 50.0},
+    {"NAME": "fromY", "TYPE": "float", "DEFAULT": 0.0, "MIN": -50.0, "MAX": 50.0},
+    {"NAME": "fromZ", "TYPE": "float", "DEFAULT": 0.0, "MIN": -50.0, "MAX": 50.0},
+    {"NAME": "ringMetres", "TYPE": "float", "DEFAULT": 0.15, "MIN": 0.005, "MAX": 10.0},
+    {"NAME": "speed", "TYPE": "float", "DEFAULT": 0.6, "MIN": 0.0, "MAX": 4.0},
+    {"NAME": "steepness", "TYPE": "float", "DEFAULT": 0.35, "MIN": 0.0, "MAX": 1.5},
+    {"NAME": "sheen", "TYPE": "color", "DEFAULT": [0.25, 0.7, 1.0, 1.0]},
+    {"NAME": "glow", "TYPE": "float", "DEFAULT": 0.6, "MIN": 0.0, "MAX": 10.0}
+  ]
+}*/
+fn surface(p: SurfacePoint, base: Surface) -> Surface {
+    var s = base;
+    let away = p.local - vec3<f32>(inputs.fromX, inputs.fromY, inputs.fromZ);
+    let r = max(length(away), 1e-4);
+    let phase = 6.2832 * (r / inputs.ringMetres - sys.time * inputs.speed);
+    let fine = smoothstep(2.0, 6.0, inputs.ringMetres / max(p.pixel, 1e-6));
+    s.normal = surfaceBumpLocal(s.normal, away / r * cos(phase) * inputs.steepness * fine);
+    let crest = pow(0.5 + 0.5 * sin(phase), 6.0) * fine;
+    let rim = pow(1.0 - clamp(dot(s.normal, p.view), 0.0, 1.0), 3.0);
+    s.color = mix(s.color, inputs.sheen.rgb, 0.6 * rim);
+    s.roughness = mix(s.roughness, 0.15, 0.7 * crest);
+    s.emission += inputs.sheen.rgb * inputs.glow * (crest * 0.3 + rim * 0.4);
+    return s;
+}
+```
+
+`ringMetres`, `speed` and the point suit the model's own size: check them in the preview. Changing `speed` or `ringMetres`
+while it plays makes the rings jump; drive `steepness` and `glow` with the music, and leave those two alone.
+
 ## Do not
 
+- Do not leave a surface shader's look to one still: check it moving, and with the music quiet and loud.
 - Do not build a set of effects before one of them is proven, in a still and in a short clip.
 - Do not write a layer for what a setting already does (a grade, bloom, a vignette): set the setting.
 - Do not add a layer whose preview you have not looked at.

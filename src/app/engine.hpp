@@ -12,6 +12,7 @@
 #include "core/hash.hpp"
 #include "app/camera_director.hpp"
 #include "app/control_hub.hpp"
+#include "control/live_beat.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/music_runtime.hpp"
 #include "app/offline_worker.hpp"
@@ -97,6 +98,10 @@
 #include <unordered_set>
 #include <vector>
 
+namespace avgen::audio {
+class InputTap;
+}
+
 namespace avgen::app {
 
 struct PreparedProject; // app/project_prepare.hpp (ADR-3072)
@@ -181,6 +186,7 @@ struct SignalClock {
     std::uint32_t lastAnalysisBeatCount = 0;
     double clockBeats = 0.0;
     bool haveClockBeats = false;
+    control::LiveBeat live; // ADR-3359: the beat clock while live
     std::int64_t lastPhraseIndex = kNoIndex;
     // ADR-899: which section of the sequence's section timeline the previous frame was in (-1 = none).
     std::int64_t lastSectionIndex = kNoIndex;
@@ -229,7 +235,14 @@ class ContactScans;
 
 struct SeenCopy;
 
+struct TakeRun;
+class TakePlayer;
+class TakeRecorder;
+
 class Engine {
+    friend class TakeRecorder;
+    friend class TakePlayer; // ADR-3337: the only way into playing a take
+    friend class RehearsalInput; // ADR-3360: made-up playing, in a private copy
 public:
     explicit Engine(EngineMode mode);
     ~Engine();
@@ -305,6 +318,10 @@ public:
     [[nodiscard]] std::shared_ptr<const SaveTicket> pendingSaveTicket() const;
     // For tests: on the writing thread, before anything is renamed; an error returned fails the save there.
     std::function<std::string()> beforeSaveRenameForTest;
+    // A test's: a Live engine that loads audio takes its output by hand (audio::AudioPlayer::pull) and opens no device.
+    void useSilentOutputForTest() {
+        player_ = std::make_unique<audio::AudioPlayer>(audio::AudioPlayer::Output::Pulled);
+    }
     // What a save records against the scene file: the live side, taken on the engine's thread. Comparing it with the file
     // (`addSceneOverlays`) needs no engine, so an autosave does that, and reads the file, on its own thread.
     struct SceneLive {
@@ -942,6 +959,8 @@ public:
     [[nodiscard]] bool hasLiveInput() const { return input_ != nullptr; }
     [[nodiscard]] audio::AudioInput* audioInput() { return input_.get(); }
     [[nodiscard]] const audio::AudioInput* audioInput() const { return input_.get(); }
+    // ADR-3335: the take being recorded from this engine, or nullptr. The recorder sets and clears it.
+    [[nodiscard]] TakeRecorder* takeRecorder() const { return takeRecorder_; }
     // ADR-1521: live input through a capture backend -- the Core Audio one for multichannel sources, the synthetic
     // one in tests and benchmarks. Otherwise exactly useAudioInput().
     [[nodiscard]] Result<void> useAudioInputBackend(std::unique_ptr<audio::CaptureBackend> backend);
@@ -999,10 +1018,16 @@ public:
     // Seconds on the live clock at the start of the current frame.
     [[nodiscard]] double liveSonicSeconds() const { return liveFrameSeconds_; }
     [[nodiscard]] std::uint64_t liveSonicFrameNs() const { return liveFrameNs_; }
+    // ADR-3337: the take frame being drawn, or null.
+    [[nodiscard]] const TakeRun* takeRun() const { return takeRun_; }
     // ADR-1605: the events the last update fired, kept past its end-of-frame clearEvents() for a per-frame log (the
     // --sonic-live-log). Indexed by SignalId: the event's strength, or 0 when it did not fire. Off unless asked for.
     void setKeepFrameEvents(bool keep) { keepFrameEvents_ = keep; }
     [[nodiscard]] const std::vector<float>& frameEvents() const { return frameEvents_; }
+    // ADR-3359: live audio input, or a live project with no song loaded. The beat is then a MIDI clock that has a
+    // tempo and otherwise the transport's tempo (`kDefaultLiveBpm` when none was set), whatever `tempoSource` says.
+    static constexpr double kDefaultLiveBpm = 120.0;
+    [[nodiscard]] bool liveTempo() const { return input_ != nullptr || (projectIsLive() && !(audioDurationSeconds() > 0.0)); }
     // Tempo source (saved in the project's "control" block as "tempoSource").
     void setTempoSource(TempoSource source);
     [[nodiscard]] TempoSource tempoSource() const { return tempoSource_; }
@@ -1034,6 +1059,17 @@ public:
     // The artist's number. Setting it makes it win over everything below; clearing returns the
     // project to whatever the file and the analyzer say.
     void setTempoOverride(double bpm);
+    // ADR-3359: the player's beat while live. Both do nothing when the tempo is not live.
+    // Says that now is beat 1 of a bar.
+    void beatOneNow() { markBeat(0); }
+    // One tap of a tapped tempo: the first of a run is beat 1, and from the second the taps give the transport's
+    // tempo. A MIDI clock owns the tempo while it has one, so a tap then does nothing.
+    void tapTempo();
+    void tapTempoAt(double seconds); // `seconds` on any steady clock
+    // Marks the beat as `beatOneNow` (0) or a later tap of a run (the number of beats after its first) does.
+    void markBeat(int beatsAfterBarStart);
+    // A MIDI clock is giving the live tempo.
+    [[nodiscard]] bool clockDrivesLiveTempo() const { return liveTempo() && midiClockActive_; }
     void clearTempoOverride();
     [[nodiscard]] const audio::AudioTempo& tempoOverride() const { return tempoOverride_; }
     // ADR-1783: the manual beat clock. One hand-marked beat (seconds on the project clock; it is beat 1 of a bar)
@@ -1432,6 +1468,30 @@ public:
     // waveform under the new clips. That was rare when audio changed only on an explicit load and
     // became likely the moment a clip drag started re-mixing.
     [[nodiscard]] std::uint64_t audioRevision() const { return audioRevision_; }
+    // Whether the audio of `revision` is the audio loaded now: nothing changed it, or a take played, and the same
+    // audio was put back after it (loaded again, or given back after being set aside for the take's input).
+    [[nodiscard]] bool sameAudioAs(std::uint64_t revision) const {
+        return revision == audioRevision_ || (revision == audioLeftAt_ && audioRevision_ == audioBackAt_);
+    }
+    // A take is playing: what is in the engine is the take's. Work that was started before it keeps its result
+    // until the take is over.
+    struct AudioPlace {
+        std::uint64_t revision = 0;
+        std::filesystem::path path;
+        Hash128 track;
+    };
+    [[nodiscard]] AudioPlace audioPlace() const { return {audioRevision_, audioPath_, trackKey_}; }
+    void audioCameBack(const AudioPlace& was) {
+        if (was.path != audioPath_ || was.track != trackKey_) {
+            return; // other audio
+        }
+        if (was.revision != audioBackAt_) {
+            audioLeftAt_ = was.revision; // else: left again before anything changed the audio
+        }
+        audioBackAt_ = audioRevision_;
+    }
+    [[nodiscard]] bool takeReplaying() const { return takeReplaying_; }
+    void setTakeReplaying(bool replaying) { takeReplaying_ = replaying; }
     // ---- analysis stems (ADR-1520) --------------------------------------------------------------
     //
     // Files analysed beside the mix and published as `stem.<key>.*`; never played, never mixed (the arrangement above
@@ -1800,12 +1860,11 @@ private:
         double midiPhase = 0.0;
         std::uint32_t midiCount = 0;
         bool midiPulse = false;
-        // ADR-1581: live input with a beat feed on an active input source: its tracker instead of the mix's.
-        const analysis::BeatState* sourceBeat = nullptr;
-        bool sourceBeatHeld = false; // the beat feed is a live source that is inactive now: free-run, no resync
         double position = 0.0;
         double duration = 0.0;
         bool playing = false;
+        bool live = false;            // ADR-3359: `liveBeat` is the clock, and nothing else
+        control::LiveBeatInput liveBeat;
     };
     // The time and beat signals of `time`, advancing the beat clock. Returns the beat pulse.
     bool advanceClock(SignalClock& clock, signals::SignalBus& bus, const FrameTime& time,
@@ -1937,7 +1996,10 @@ private:
     [[nodiscard]] bool wantsMultichannelPath() const { return !inputSources_.empty() || !inputMain_.empty(); }
     std::vector<signals::StemSignals> inputSignals_;
     std::vector<analysis::LiveStemLatch> inputLatches_;
-    std::vector<std::chrono::steady_clock::time_point> inputLastFrame_;
+    std::vector<std::int64_t> inputLastFrame_; // sourceClockNs when each source last had a hop
+    [[nodiscard]] std::int64_t sourceClockNs() const; // ADR-3338: the take's time while one plays
+    TakeRun* takeRun_ = nullptr;
+    std::function<void(double)> beforeFrame_; // ADR-3360: the rehearsal's notes for the frame at these seconds
     std::vector<std::uint8_t> inputActive_;
     std::vector<double> inputLatencyMs_;                 // a ring of the most recent onset latencies
     std::size_t inputLatencyNext_ = 0;
@@ -1951,6 +2013,10 @@ private:
     bool inputStopped_ = false; // the open input's device went away and its IO was stopped
     void publishInputSources();
     Result<void> adoptAudioInput(std::unique_ptr<audio::AudioInput> input);
+    // What every block of the live input also goes to, the input opened after this call included.
+    void setInputTap(audio::InputTap* tap);
+    TakeRecorder* takeRecorder_ = nullptr;
+    audio::InputTap* inputTap_ = nullptr;
     params::Parameter<float>* inputGain_ = nullptr;
     params::TimelineClock timelineClock_;
     params::Timeline::CueState cueState_;
@@ -2119,6 +2185,15 @@ private:
     void declareContactSignals();
     // What the step before `renderTime` touched, by signal, and the hardest of it.
     [[nodiscard]] std::vector<std::pair<signals::SignalId, float>> contactEventsBefore(double renderTime, double step);
+    // ADR-3256: the hits of `response.*` that the project's feeds take from contacts: the signal each hit class (low, onset)
+    // follows, empty for one that the sound drives.
+    std::array<std::string, audio::kFeedHitNames.size()> contactFeeds_;
+    std::array<signals::SignalId, audio::kFeedHitNames.size()> contactFeedHits_{signals::kInvalidSignal, signals::kInvalidSignal};
+    std::array<signals::SignalId, audio::kFeedHitNames.size()> contactFeedEnvs_{signals::kInvalidSignal, signals::kInvalidSignal};
+    [[nodiscard]] std::string contactFeedOf(std::size_t hit) const; // what the feeds name, when a rule sends it
+    [[nodiscard]] int feedElsewhere(std::size_t hit) const;         // the routing of a class: elsewhere, or the mix
+    void publishContactFeeds(signals::SignalBus& bus, double renderTime, double step);
+    void restartLiveFeeds();
     void declareStagingSignals();
     void publishStagingSignals(const FrameTime& time);
     [[nodiscard]] std::vector<signals::SignalId> stagingEventsBefore(double renderTime, double step) const;
@@ -2177,6 +2252,9 @@ private:
     // A new document (a scene opened on its own, a new composition, a new project): no loaded block, no extras, and
     // every parameter's origin is its value now.
     void resetProjectBasis();
+    // ADR-3339: loads the project as it is now again, from a copy written to `scratch`, so that everything that ran is
+    // forgotten and nothing that was set is. It stays the same document: its path, its scene file and what was unsaved.
+    [[nodiscard]] Result<void> reloadCurrentProject(const std::filesystem::path& scratch);
     void captureParameterOrigins();
     // Post, temporal and camera settings stay on screen when the scene is replaced, so their value then is not the
     // scene's. What the scene owns of them is their default, or what its own post block names.
@@ -2231,6 +2309,20 @@ private:
         std::map<std::string, nlohmann::json> removed;
     };
     SceneDocumentEdit sceneEdit_;
+    // Which project is open and what has been done to it: what a take that switches projects comes back to.
+    struct ProjectPlace {
+        std::filesystem::path project;
+        std::filesystem::path composition;
+        SceneDocumentEdit sceneEdit;
+        bool editedThisDocument = false;
+        nlohmann::json baseline;
+        bool baselineValid = false;
+        params::ParameterBasis basis;
+        ProjectRevisions revisions;
+    };
+    [[nodiscard]] ProjectPlace projectPlace() const;
+    // Loads `copy` (written by `writeProjectCopy` at that place) and is at `place` again.
+    [[nodiscard]] Result<void> returnTo(const ProjectPlace& place, const std::filesystem::path& copy);
     bool sceneFileAhead_ = false; // ADR-3351: an autosave wrote the scene file, so a save must write it again
     std::shared_ptr<FileGuard> fileGuard_ = std::make_shared<FileGuard>();
     // ADR-3278: why a project saved now would not find its scene (the file is gone, or is not one); empty when it would.
@@ -2300,6 +2392,9 @@ private:
 
     std::shared_ptr<ContactScans> contactScans_;
     std::unique_ptr<OfflineWorker> offlineWorker_; // ADR-3356
+    std::uint64_t audioLeftAt_ = 0; // `audioRevision_` before a take played, and after the same audio was back
+    std::uint64_t audioBackAt_ = 0;
+    bool takeReplaying_ = false;
     std::vector<audio::AudioClip> audioClips_;
     std::uint64_t audioRevision_ = 1;
     // ADR-1520: the analysis stems, their bus ids (parallel to stems_), and every stem vocabulary ever declared and no
@@ -2324,11 +2419,6 @@ private:
     [[nodiscard]] std::optional<app::MusicRuntime::BeatFields> gridBeatAt(std::size_t frameIndex) const;
     // Live (ADR-1580/1581): the fed input sources' feeds for the live Sonic step, and the beat feed's source's tracker.
     std::unique_ptr<analysis::LiveFeedMixer> liveFeeds_;
-    int liveBeatSource_ = -1;           // index into inputSources_ of the beat feed's source, -1 none
-    analysis::BeatState liveBeat_{};    // its tracker after the newest hop the render thread took
-    bool liveBeatValid_ = false;        // ...while the source is active
-    mutable std::uint32_t liveGridCount_ = 0;
-    [[nodiscard]] std::optional<app::MusicRuntime::BeatFields> liveGridBeat() const;
     // The stems at `to` onto `bus` (the engine's own, or a seek replay's engine-shaped scratch bus), events since `from`;
     // then the role aliases (publishRoles).
     void publishStems(signals::SignalBus& bus, double from, double to) const;
@@ -2361,6 +2451,9 @@ private:
     // The artist's tempo. Persisted; `available` false means "not overridden", which is not the
     // same as 0 bpm.
     audio::AudioTempo tempoOverride_;
+    int pendingBeatMark_ = -1; // ADR-3359: taken by the next frame's clock
+    std::vector<double> taps_; // the latest taps of the run, up to 8
+    int tapBeats_ = 0;         // taps since the run's first
     std::optional<double> beatAnchor_; // ADR-1783
     Transport transport_;
     // The interactive seek's outstanding request. See `requestSeek`.
@@ -2421,6 +2514,9 @@ private:
     [[nodiscard]] nlohmann::json shotSpansJson() const;
     [[nodiscard]] Result<void> applyProjectBlock(std::string_view key, const nlohmann::json& value,
                                                  BlockFiles files = BlockFiles::Found);
+    // ADR-3345: puts each surface shader on the parts of the scene it names, every frame after the scene is final.
+    void applySurfaceShaders();
+    bool surfaceShadersApplied_ = false;
     // ADR-3186: the "shaders" block (app/engine_shader_block.cpp): the layers in order, each {name, path, stage,
     // enabled, values}, `values` its inputs' base values so an undo of a removal brings them back. Installed in place:
     // a layer that stays keeps its parameters (and the routes on them).

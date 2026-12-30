@@ -120,8 +120,17 @@ public:
     void drawViewerField(const ResultViewer& viewer);
     // The inline field is open (a new mark's, or an edit's).
     [[nodiscard]] bool composing() const { return field_.has_value(); }
+    // The ImGui frame in which Enter last added or saved a note (-1: never): Create's message box takes the keyboard then.
+    [[nodiscard]] int enteredAt() const { return enteredAt_; }
     // A note is being made on screen: its words are typed, a new mark's or an edit's, or its stroke is drawn.
     [[nodiscard]] bool typing() const;
+    // A note is being written, or a box or a stroke drawn, on result `job`'s picture.
+    [[nodiscard]] bool holds(const std::string& job) const;
+    // A message is being sent, the project is being left or Studio is closing: every note still being written that has
+    // words becomes a note on its picture, the ones put away included; an empty mark is dropped.
+    void keepDrafts();
+    // How many new notes `keepDrafts` would add (Send counts them as notes to send).
+    [[nodiscard]] std::size_t draftsWithWords() const;
     // A node answer is still out for the field or for a note already added.
     [[nodiscard]] bool snapPending() const;
 
@@ -193,6 +202,16 @@ private:
         std::string pickKey; // ADR-3356: this field's looks replace one another
         ResultView target;      // the result a pane note is on
     };
+    // A field whose picture is not the one shown: kept as it was, and back when the picture is.
+    struct Parked {
+        InlineComposer composer;
+        Field field;
+    };
+    std::map<std::string, Parked> parked_; // by the result's job
+    void park();
+    void closeForNewField();
+    void keep(InlineComposer& composer, Field& field);
+    void unpark(const ResultViewer& viewer);
     // A node answer for a note already added (the field closed before the answer came).
     struct LateSnap {
         std::string noteId;
@@ -232,6 +251,7 @@ private:
     int marksDrawn_ = 0;
     std::vector<Note> sceneMarks_; // this frame's scene notes, placed on the picture
     std::optional<Field> field_;
+    std::string gestureJob_; // the result a box is being dragged on; "" for none
     std::vector<LateSnap> lateSnaps_;
     std::string viewportPickFor_; // the added note the viewport's pick answers for; "" for none
     bool pickAsked_ = false;      // a viewport pick is out
@@ -245,6 +265,7 @@ private:
     std::map<std::string, PaneRect> paneRects_; // by the result's job
     std::string selected_;
     std::string editing_;
+    int enteredAt_ = -1;
     int typingAt_ = -2; // the ImGui frame a note's field was last drawn in
     std::array<char, 1024> editText_{};
     bool editFocus_ = false;

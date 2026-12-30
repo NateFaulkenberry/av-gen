@@ -1356,6 +1356,9 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
             sawProject_ = true;
             adoptProject({});
         } else {
+            if (host.leaving) {
+                host.leaving();
+            }
             if (plane != nullptr) {
                 write(log_.sync(plane->history(), at), journalFile_, journalWritable_); // the old project's last news
                 drainDecisions(at);

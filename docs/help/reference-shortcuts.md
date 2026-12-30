@@ -33,6 +33,7 @@ reason, whichever way you reach it.
 | `Cmd+1` ... `Cmd+5` | Overview, Create, Inspect, Render, Advanced |
 | `Cmd+K` | Go to Anything: commands, workspaces, recent projects and Help (`>` commands only, `?` Help only) |
 | `Cmd+Shift+L` | enter or leave Perform; leaving stops playback and returns to the start |
+| `Cmd+Shift+R` | in Perform, start or stop recording a take |
 | `Cmd+Z` | undo the last edit, whoever made it, you or an agent |
 | `Cmd+Shift+Z`, `Cmd+Y` | redo |
 | `Cmd+X`, `Cmd+C`, `Cmd+V` | cut, copy, paste |
@@ -68,6 +69,7 @@ A projection that opens on this screen takes the keyboard. While a show is on, t
 |---|---|
 | `PageUp`, `PageDown` | the previous or next scene |
 | `Cmd+Shift+L` | enter or leave Perform |
+| `Cmd+Shift+R` | start or stop recording a take |
 
 The modifier keys on their own (`Ctrl`, `Shift`, `Cmd`) pass through too, so a chord that starts in the projection window still works. They are not shortcuts of their own.
 

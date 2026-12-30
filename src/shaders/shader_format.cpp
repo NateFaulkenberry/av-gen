@@ -1,4 +1,5 @@
 #include "shaders/shader_format.hpp"
+#include "shaders/surface_shader.hpp"
 
 #include "core/log.hpp"
 
@@ -690,9 +691,17 @@ Result<ParsedShader> parseShaderSource(const std::string& source, const std::str
         parsed.description.passes.push_back(PassDesc{});
     }
 
-    if (!bodyDefinesMainImage(parsed.body)) {
+    const bool image = bodyDefinesMainImage(parsed.body);
+    parsed.description.surface = !image && bodyDefinesSurface(parsed.body);
+    if (parsed.description.surface) { // ADR-3345
+        if (parsed.description.depth || parsed.description.passes.size() > 1) {
+            return fail("shader '{}': a surface shader has no {}; it draws one point of a model at a time", name,
+                        parsed.description.depth ? "DEPTH" : "PASSES");
+        }
+    } else if (!image) {
         return fail("shader '{}': body does not define 'fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) "
-                    "-> vec4<f32>' as the user shader contract requires",
+                    "-> vec4<f32>' as the user shader contract requires (a surface shader defines 'fn surface(p: SurfacePoint, "
+                    "base: Surface) -> Surface')",
                     name);
     }
     log::debug("shader '{}': {} inputs, {} passes, body at line {}", name, parsed.description.inputs.size(),
@@ -774,7 +783,45 @@ void packInputs(const ShaderDescription& description, const InputsLayout& layout
 
 // ---- module generation -----------------------------------------------------------------------
 
+std::string standardUniformsWgsl(const ShaderDescription& description, std::uint32_t group, std::uint32_t binding) {
+    std::string out = "struct Std {\n    time: f32,\n    timeDelta: f32,\n    frameIndex: f32,\n    passIndex: f32,\n"
+                      "    renderSize: vec2<f32>,\n    passSize: vec2<f32>,\n    audio: vec4<f32>,\n    audio2: vec4<f32>,\n"
+                      "    beat: vec4<f32>,\n    pad: vec4<f32>,\n};\n";
+    out += fmt::format("@group({}) @binding({}) var<uniform> sys: Std;\nstruct Inputs {{\n", group, binding);
+    if (description.inputs.empty()) {
+        out += "    _pad0: vec4<f32>,\n";
+    }
+    for (const InputDesc& input : description.inputs) {
+        out += fmt::format("    {}: {},\n", input.name, input.wgslType());
+    }
+    out += fmt::format("}};\n@group({}) @binding({}) var<uniform> inputs: Inputs;\n", group, binding + 1);
+    return out;
+}
+
+std::string fullScreenEntryPointsWgsl() {
+    return "// ---- entry points ----\n"
+           "struct VsOut {\n"
+           "    @builtin(position) position: vec4<f32>,\n"
+           "    @location(0) uv: vec2<f32>,\n"
+           "};\n"
+           "@vertex fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {\n"
+           "    var positions = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), "
+           "vec2<f32>(-1.0, 3.0));\n"
+           "    let p = positions[i];\n"
+           "    var out: VsOut;\n"
+           "    out.position = vec4<f32>(p, 0.0, 1.0);\n"
+           "    out.uv = vec2<f32>(p.x * 0.5 + 0.5, 1.0 - (p.y * 0.5 + 0.5));\n"
+           "    return out;\n"
+           "}\n"
+           "@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n"
+           "    return mainImage(in.uv, in.uv * sys.passSize);\n"
+           "}\n";
+}
+
 std::string generateModuleSource(const ShaderDescription& description, const std::string& body) {
+    if (description.surface) {
+        return generateSurfaceTestModule(description, body); // ADR-3345
+    }
     std::string prologue;
     auto line = [&prologue](std::string_view text) {
         prologue.append(text);
@@ -783,28 +830,7 @@ std::string generateModuleSource(const ShaderDescription& description, const std
 
     // Line 1 is patched below once the prologue length is known; keep it a single line.
     line("");
-    line("struct Std {");
-    line("    time: f32,");
-    line("    timeDelta: f32,");
-    line("    frameIndex: f32,");
-    line("    passIndex: f32,");
-    line("    renderSize: vec2<f32>,");
-    line("    passSize: vec2<f32>,");
-    line("    audio: vec4<f32>,");
-    line("    audio2: vec4<f32>,");
-    line("    beat: vec4<f32>,");
-    line("    pad: vec4<f32>,");
-    line("};");
-    line("@group(0) @binding(0) var<uniform> sys: Std;");
-    line("struct Inputs {");
-    if (description.inputs.empty()) {
-        line("    _pad0: vec4<f32>,");
-    }
-    for (const InputDesc& input : description.inputs) {
-        line(fmt::format("    {}: {},", input.name, input.wgslType()));
-    }
-    line("};");
-    line("@group(0) @binding(1) var<uniform> inputs: Inputs;");
+    prologue += standardUniformsWgsl(description, 0, 0);
     line("@group(0) @binding(2) var linearSampler: sampler;");
     line("@group(0) @binding(3) var inputImage: texture_2d<f32>;");
     line("@group(0) @binding(4) var audioSpectrum: texture_2d<f32>;");
@@ -842,23 +868,7 @@ std::string generateModuleSource(const ShaderDescription& description, const std
     if (module.empty() || module.back() != '\n') {
         module.push_back('\n');
     }
-    module += "// ---- entry points ----\n"
-              "struct VsOut {\n"
-              "    @builtin(position) position: vec4<f32>,\n"
-              "    @location(0) uv: vec2<f32>,\n"
-              "};\n"
-              "@vertex fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {\n"
-              "    var positions = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), "
-              "vec2<f32>(-1.0, 3.0));\n"
-              "    let p = positions[i];\n"
-              "    var out: VsOut;\n"
-              "    out.position = vec4<f32>(p, 0.0, 1.0);\n"
-              "    out.uv = vec2<f32>(p.x * 0.5 + 0.5, 1.0 - (p.y * 0.5 + 0.5));\n"
-              "    return out;\n"
-              "}\n"
-              "@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n"
-              "    return mainImage(in.uv, in.uv * sys.passSize);\n"
-              "}\n";
+    module += fullScreenEntryPointsWgsl();
     return module;
 }
 

@@ -24,8 +24,10 @@
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "core/hash.hpp"
+#include "scene/composition.hpp"
 #include "shaders/shader_layers.hpp"
 #include "shaders/shader_safety.hpp"
+#include "shaders/surface_shader.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -36,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <utility>
 
 namespace avgen::api {
 
@@ -249,6 +252,95 @@ std::optional<ToolResult> refuseBackgroundDepth(const std::string& name, shaders
                   json{{"field", "stage"}});
 }
 
+constexpr const char* kSurfaceContract =
+    " A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself "
+    "(skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: "
+    "Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's "
+    "own material at that point with its textures applied: change what you want and return it; the engine then lights it, "
+    "with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, "
+    "opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own "
+    "space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface "
+    "under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a "
+    "height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world "
+    "space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; "
+    "there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline "
+    "does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and "
+    "shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 "
+    "switched on in a scene.";
+
+struct SurfaceTarget {
+    std::string node;
+    std::string material;
+};
+
+std::string listed(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& n : names) {
+        out += (out.empty() ? "'" : ", '") + n + "'";
+    }
+    return out;
+}
+
+// ADR-3345: the model a surface shader is for, or why it cannot be on it.
+std::optional<ToolResult> readSurfaceTarget(app::Engine& engine, const SurfaceTarget& t) {
+    scene::Composition* comp = engine.composition();
+    if (comp == nullptr) {
+        return refuse(ToolErrorCode::FailedPrecondition, "this session has no scene with a model to put a surface shader on",
+                      "create or open a project with a scene");
+    }
+    std::vector<std::string> models;
+    for (const auto& n : comp->nodes()) {
+        if (n && n->kind == scene::NodeKind::Gltf) {
+            models.push_back(n->name);
+        }
+    }
+    const std::string which = models.empty() ? std::string("the scene has no model yet: add one, then name its node")
+                                             : "the models here: " + listed(models);
+    if (t.node.empty()) {
+        return refuse(ToolErrorCode::InvalidArguments, "a surface shader needs `node`, the model it draws", which, json{{"field", "node"}});
+    }
+    const scene::CompositionNode* node = std::as_const(*comp).findNode(t.node);
+    if (node == nullptr) {
+        return refuse(ToolErrorCode::NotFound, fmt::format("no node named '{}'", t.node), which, json{{"field", "node"}});
+    }
+    if (node->kind != scene::NodeKind::Gltf) {
+        return refuse(ToolErrorCode::InvalidArguments,
+                      fmt::format("'{}' is a {} node; a surface shader goes on a node made from a model file", t.node,
+                                  scene::nodeKindName(node->kind)),
+                      which, json{{"field", "node"}});
+    }
+    const scene::Composition::SurfaceParts parts = comp->surfaceParts(t.node);
+    if (parts.still == 0) {
+        return refuse(ToolErrorCode::InvalidArguments,
+                      parts.skinned > 0 ? fmt::format("'{}' is an animated character; a surface shader does not reach a skinned model yet", t.node)
+                                        : fmt::format("'{}' draws no model parts now (hidden, or its file did not load)", t.node),
+                      which, json{{"field", "node"}});
+    }
+    if (!t.material.empty() && std::ranges::find(parts.materials, t.material) == parts.materials.end()) {
+        return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' has no material '{}'", t.node, t.material),
+                      parts.materials.empty() ? std::string("the model names no materials: leave `material` out to draw all of it")
+                                              : "its materials: " + listed(parts.materials) + " (leave it out for all of them)",
+                      json{{"field", "material"}});
+    }
+    return std::nullopt;
+}
+
+// The renderer draws the first eight and leaves any after them plain, so the ninth is refused where it is switched on.
+std::optional<ToolResult> refuseNinthSurface(const app::Engine& engine, const std::string& name) {
+    std::vector<std::string> on;
+    for (const auto& l : engine.shaderLayers().layers()) {
+        if (l->stage == shaders::LayerStage::Surface && l->enabled && l->name != name) {
+            on.push_back(l->name);
+        }
+    }
+    if (on.size() < shaders::kMaxSurfaceShaders) {
+        return std::nullopt;
+    }
+    return refuse(ToolErrorCode::FailedPrecondition,
+                  fmt::format("the scene has {} surface shaders switched on, and that is the most it may have", on.size()),
+                  "remove one or switch it off with shader.set: " + listed(on), json{{"field", "name"}});
+}
+
 } // namespace
 
 void registerShaderTools(ai::ToolRegistry& registry) {
@@ -272,11 +364,15 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                         "of this name is already in the project, the preview shows this source in its place. `inputs` "
                         "sets input values for the preview (and for shader.add). Nothing in the project changes; to add "
                         "the layer, call shader.add with this job's id. ") +
-            kContract;
+            kContract + kSurfaceContract;
         tool.definition.inputSchema = schema::object(
             {{"name", schema::string("The layer's name: letters, digits and _, starting with a letter (at most 48)")},
              {"source", schema::string("The whole WGSL file: the optional /*{...}*/ header, then the body with mainImage")},
-             {"stage", schema::string("post (default), late or background", {"post", "late", "background"})},
+             {"stage", schema::string("post (default), late or background; surface for a source that defines fn surface "
+                                      "(the default for one)",
+                                      {"post", "late", "background", "surface"})},
+             {"node", schema::string("A surface shader's model: the node's name")},
+             {"material", schema::string("The one material of that model it draws, by name (left out: all of it)")},
              {"inputs", anything("Input values for the preview, by input name: a number, true/false or an array")},
              {"time", schema::number("The preview frame's time in seconds (default: the playhead). More than 60 seconds in, only the last 60 are played before it, so its particles are not the exact ones", 0.0)},
              {"width", schema::integer("The preview's width in pixels (default 640; the height follows the project)", 64, 1920)},
@@ -314,19 +410,39 @@ void registerShaderTools(ai::ToolRegistry& registry) {
             if (auto bad = checkName(name)) {
                 return *bad;
             }
-            const std::string stageName = args.value("stage", std::string("post"));
+            const std::string source = args.value("source", std::string{});
+            const shaders::SafetyReport report = shaders::checkShaderSafety(source, name);
+            const bool surface = report.parsed && report.parsed->description.surface;
+            const std::string stageName = args.value("stage", std::string(surface ? "surface" : "post"));
             auto stage = shaders::layerStageFromName(stageName);
             if (!stage) {
                 return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a stage", stageName),
-                              "post, late or background", json{{"field", "stage"}});
+                              "post, late, background or surface", json{{"field", "stage"}});
             }
-            const std::string source = args.value("source", std::string{});
-            const shaders::SafetyReport report = shaders::checkShaderSafety(source, name);
             if (!report.ok) {
                 return refuse(ToolErrorCode::InvalidArguments,
                               fmt::format("the shader is refused before the GPU sees it: {}", report.firstError()),
                               "fix the lines error.details.diagnostics names (line numbers are your source's) and check again",
                               json{{"field", "source"}, {"diagnostics", diagnosticsJson(report.diagnostics)}});
+            }
+            if (surface != (*stage == shaders::LayerStage::Surface)) {
+                return refuse(ToolErrorCode::InvalidArguments,
+                              surface ? "the source defines fn surface, which draws a model's surface, and the stage is a picture's"
+                                      : "a surface shader defines fn surface(p: SurfacePoint, base: Surface) -> Surface, and this source defines mainImage",
+                              surface ? "use the stage surface and name the model in `node`" : "define surface, or use the stage post, late or background",
+                              json{{"field", "stage"}});
+            }
+            const SurfaceTarget target{args.value("node", std::string{}), args.value("material", std::string{})};
+            if (surface) {
+                if (auto bad = readSurfaceTarget(engine, target)) {
+                    return *bad;
+                }
+                if (auto bad = refuseNinthSurface(engine, name)) { // its preview would show the model plain
+                    return *bad;
+                }
+            } else if (!target.node.empty() || !target.material.empty()) {
+                return refuse(ToolErrorCode::InvalidArguments, "`node` and `material` are for a surface shader, and this one draws over the picture",
+                              "leave them out, or define fn surface", json{{"field", "node"}});
             }
             if (auto bad = refuseBackgroundDepth(name, *stage, report.parsed->description)) {
                 return *bad;
@@ -381,6 +497,10 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                     return fail("the project copy is not JSON");
                 }
                 json entry{{"path", staged.string()}, {"stage", shaders::layerStageName(*stage)}, {"enabled", true}, {"name", name}};
+                if (surface) {
+                    entry["node"] = target.node;
+                    entry["material"] = target.material;
+                }
                 json shadersArr = doc.contains("shaders") && doc["shaders"].is_array() ? doc["shaders"] : json::array();
                 bool placed = false;
                 for (auto& e : shadersArr) {
@@ -414,6 +534,8 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                                            {"stage", shaders::layerStageName(*stage)},
                                            {"source", staged.string()},
                                            {"sha256", sha ? json(*sha) : json(nullptr)},
+                                           {"node", target.node},
+                                           {"material", target.material},
                                            {"inputs", values}};
             });
             json out{{"job", id},
@@ -546,6 +668,17 @@ void registerShaderTools(ai::ToolRegistry& registry) {
             const bool replaced = at >= 0;
             const fs::path rel = target.lexically_relative(engine.projectBlockDir());
             json entry{{"name", name}, {"path", rel.empty() ? target.generic_string() : rel.generic_string()}, {"stage", stage}, {"enabled", true}};
+            if (stage == "surface") { // ADR-3345
+                const SurfaceTarget on{shader.value("node", std::string{}), shader.value("material", std::string{})};
+                if (auto bad = readSurfaceTarget(engine, on)) { // the scene may have changed since the check
+                    return *bad;
+                }
+                entry["node"] = on.node;
+                entry["material"] = on.material;
+                if (auto bad = refuseNinthSurface(engine, name)) {
+                    return *bad;
+                }
+            }
             json values = shader.value("inputs", json::object());
             if (replaced) {
                 entry["enabled"] = block[static_cast<std::size_t>(at)].value("enabled", true);
@@ -611,7 +744,8 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         tool.definition.name = "shader.set";
         tool.definition.title = "Change a shader layer";
         tool.definition.description =
-            "Switch a shader layer on or off (`enabled`), change its `stage` (post, late or background), or move it in "
+            "Switch a shader layer on or off (`enabled`), change its `stage` (post, late or background; a surface shader "
+            "keeps its own, and takes `node` and `material` to go on another model), or move it in "
             "the drawing order (`position`: 0 is first; post layers apply in this order). Its inputs are parameters: set "
             "them with parameter.set on shader/<name>/<input>. A layer that reads the scene's depth cannot be a background "
             "layer. To change its code, check the new source with "
@@ -620,6 +754,8 @@ void registerShaderTools(ai::ToolRegistry& registry) {
             {{"name", schema::string("The layer")},
              {"enabled", schema::boolean("Draw it (true) or skip it (false)")},
              {"stage", schema::string("post, late or background", {"post", "late", "background"})},
+             {"node", schema::string("A surface shader: move it to this model")},
+             {"material", schema::string("A surface shader: the one material it draws (\"\" for all of the model)")},
              {"position", schema::integer("Its place in the drawing order, 0 first", 0, 64)},
              {"dryRun", schema::boolean("Check only; change nothing")}},
             {"name"});
@@ -644,17 +780,41 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                 return refuse(ToolErrorCode::NotFound, fmt::format("no shader layer named '{}'", name),
                               "shader.list names the layers", json{{"field", "name"}, {"layers", layerNames(engine)}});
             }
-            if (!args.contains("enabled") && !args.contains("stage") && !args.contains("position")) {
-                return refuse(ToolErrorCode::InvalidArguments, "nothing to change: no enabled, stage or position given",
-                              "pass enabled, stage or position");
+            if (!args.contains("enabled") && !args.contains("stage") && !args.contains("position") && !args.contains("node") &&
+                !args.contains("material")) {
+                return refuse(ToolErrorCode::InvalidArguments, "nothing to change: no enabled, stage, node, material or position given",
+                              "pass enabled, stage or position, or a surface shader's node or material");
             }
             json entry = block[static_cast<std::size_t>(at)];
+            const bool surface = entry.value("stage", std::string{}) == "surface";
+            if (surface && args.contains("stage")) {
+                return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is a surface shader; it has no other stage", name),
+                              "leave stage out", json{{"field", "stage"}});
+            }
+            if (args.contains("node") || args.contains("material")) { // ADR-3345
+                if (!surface) {
+                    return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' draws over the picture, not on a model", name),
+                                  "leave node and material out", json{{"field", "node"}});
+                }
+                SurfaceTarget on{args.value("node", entry.value("node", std::string{})), std::string{}};
+                on.material = args.value("material", args.contains("node") ? std::string{} : entry.value("material", std::string{}));
+                if (auto bad = readSurfaceTarget(engine, on)) {
+                    return *bad;
+                }
+                entry["node"] = on.node;
+                entry["material"] = on.material;
+            }
             if (args.contains("enabled")) {
+                if (surface && args.at("enabled").get<bool>()) {
+                    if (auto bad = refuseNinthSurface(engine, name)) {
+                        return *bad;
+                    }
+                }
                 entry["enabled"] = args.at("enabled").get<bool>();
             }
             if (args.contains("stage")) {
                 const std::string s = args.at("stage").get<std::string>();
-                if (!shaders::layerStageFromName(s)) {
+                if (!shaders::layerStageFromName(s) || s == "surface") {
                     return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a stage", s), "post, late or background",
                                   json{{"field", "stage"}});
                 }
@@ -754,10 +914,11 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         tool.definition.title = "List the shader layers";
         tool.definition.description =
             "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its "
-            "description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now.";
+            "description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. "
+            "A surface shader also gives its node, its material and how many parts of the scene wear it.";
         tool.definition.inputSchema = schema::object(json::object());
         tool.definition.outputSchema = schema::object(
-            {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, depth, inputs: [{name, type, "
+            {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, depth, node?, material?, parts?, inputs: [{name, type, "
                                                "parameter, value, default, min?, max?}], error?}"),
                                       "The layers, in drawing order")}},
             {"layers"}, true);
@@ -791,6 +952,21 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                          {"passes", l->parsed.description.passes.size()},
                          {"depth", l->parsed.description.depth},
                          {"inputs", std::move(inputs)}};
+                if (l->stage == shaders::LayerStage::Surface) { // ADR-3345
+                    one["node"] = l->node;
+                    if (!l->material.empty()) {
+                        one["material"] = l->material;
+                    }
+                    scene::Composition* comp = engine.composition();
+                    const bool there = comp != nullptr && std::as_const(*comp).findNode(l->node) != nullptr;
+                    const std::size_t parts = there ? comp->surfaceParts(l->node, l->material).matching : 0;
+                    one["parts"] = parts;
+                    if (l->enabled && parts == 0) {
+                        one["error"] = there ? fmt::format("it draws nothing: '{}' has no still part{} now", l->node,
+                                                           l->material.empty() ? std::string{} : fmt::format(" with the material '{}'", l->material))
+                                             : fmt::format("it draws nothing: there is no node '{}'", l->node);
+                    }
+                }
                 if (!l->parseError.empty()) {
                     one["error"] = l->parseError;
                 }

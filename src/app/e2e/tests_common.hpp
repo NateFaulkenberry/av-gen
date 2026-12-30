@@ -64,6 +64,7 @@ std::optional<std::string> noErrorsLogged(Driver& d); // no [error] line since t
 std::optional<std::string> nothingOpen(Driver& d);    // no popup and no modal
 // Click the dock tab that shows a docked panel ("Assets"): the tab is drawn by the dock host, not by the panel.
 ImGuiDockNode* panelDockNode(const std::string& panelWindow, ImGuiWindow** panelOut, std::string* why);
+StepResult clickInnerTab(Driver& d, const char* name); // a tab inside a panel
 StepResult clickDockTab(Driver& d, const std::string& tab, const std::string& panelWindow);
 // Drag the dock splitter on a docked panel's right edge sideways by `dx` points (negative narrows the panel), as a
 // person drags the gap between two panels.
@@ -92,6 +93,10 @@ void addEdgeTests(std::vector<TestDef>& out);
 void addDropdownTests(std::vector<TestDef>& out);
 void addInspectTests(std::vector<TestDef>& out);
 void addPerformTests(std::vector<TestDef>& out); // ADR-3343
+void addTakeTests(std::vector<TestDef>& out);    // ADR-3335..3340
+// Perform's ways in and out, as the perform tests use them.
+StepResult goLiveFromAnywhere(Driver& d); // Cmd+Shift+L and the sheet; done when already in Perform
+StepResult stopTransport(Driver& d);
 void addTimelineTests(std::vector<TestDef>& out); // ADR-2900
 void addModulationTests(std::vector<TestDef>& out); // ADR-2980
 void addFileAccessTests(std::vector<TestDef>& out); // ADR-3085..3089

@@ -10,6 +10,9 @@
 //   - DEFAULT PAIR: the newest iteration's first result against the previous iteration's result of the same moment, so
 //     "what did this iteration change here" opens ready. A card the person picked is never replaced by a default; a
 //     new iteration clears the picks.
+//   - THE MODE is the person's alone. It starts Single and no result changes it: a default only chooses A and B, so the
+//     previous version is ready when the person presses Wipe, Side by side or Flip. Only choosing B (a comparison
+//     asked for) takes Single to Wipe.
 //   - TRANSFORM: zoom 1 fits the pane; the centre is the point of the image (0..1) shown at the pane's centre. Wheel
 //     zoom keeps the point under the cursor still; a drag pans; the image is never lost off the pane.
 //
@@ -19,6 +22,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,7 +31,8 @@ namespace avgen::ui::workspace {
 
 enum class ViewMode : std::uint8_t { Single, Wipe, SideBySide, Flip };
 [[nodiscard]] const char* modeLabel(ViewMode mode);
-// "single", "wipe", "side", "flip" (the capture flag's names).
+// "single", "wipe", "side", "flip" (the capture flag's names, and the settings file's).
+[[nodiscard]] const char* modeName(ViewMode mode);
 [[nodiscard]] std::optional<ViewMode> modeFromName(std::string_view name);
 
 struct ViewRect {
@@ -68,6 +73,8 @@ struct ViewerState {
     bool flipB = false; // flip mode shows B
     bool picked = false; // the person chose A or B since the last default
     std::string defaultFor; // the newest iteration the default was made for
+    bool behind = false;    // a new default was passed over while the person was at work: the next new result brings it
+    std::set<std::string> seen; // the results there were then (job ids)
 };
 
 // The results the viewer can show: present stills with an image and present clips that are a video file, in the groups'
@@ -88,9 +95,12 @@ struct PairChoice {
 [[nodiscard]] PairChoice defaultPair(const std::vector<ResultGroup>& groups, std::string_view moment = {});
 
 // Every frame, with the groups as they are now: applies the default when there is no pair yet, when another iteration
-// became the newest, or when a chosen result is gone. Never replaces a pick otherwise. The mode becomes Wipe when a
-// default finds a B and Single when it does not; later it is the person's.
-void reconcile(ViewerState& state, const std::vector<ResultGroup>& groups);
+// became the newest, or when a chosen result is gone. Never replaces a pick otherwise, and never changes the mode.
+// `hold`: the person is at work on what is shown (a note, a stroke, a zoom, a playing clip, a comparison), so nothing
+// shown changes unless it is gone. Afterwards nothing moves until another result arrives.
+void reconcile(ViewerState& state, const std::vector<ResultGroup>& groups, bool hold = false);
+// The person set up a comparison: two results compared, and a result chosen, the divider moved or Flip left on B.
+[[nodiscard]] bool personComparing(const ViewerState& state);
 void pickA(ViewerState& state, std::string job);
 void pickB(ViewerState& state, std::string job);
 // Swaps A and B.

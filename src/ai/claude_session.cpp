@@ -1,4 +1,5 @@
 #include "ai/claude_session.hpp"
+#include "take/take_audio.hpp"
 
 #include "ai/file_access.hpp"
 #include "ai/read_guard.hpp"
@@ -247,13 +248,11 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
         allowed += fmt::format(",mcp__{}__*", role.server()); // the agents' own servers; the main thread cannot see them
     }
     a.insert(a.end(), {"--allowedTools", allowed});
-    if (!toolResults.denied.empty()) {
-        std::string denied;
-        for (const std::string& d : toolResults.denied) {
-            denied += (denied.empty() ? "" : ",") + readRule(d);
-        }
-        a.insert(a.end(), {"--disallowedTools", denied});
+    std::string denied = take::kTakeAudioReadRule; // ADR-3336: whatever else is closed
+    for (const std::string& d : toolResults.denied) {
+        denied += "," + readRule(d);
     }
+    a.insert(a.end(), {"--disallowedTools", denied});
     a.insert(a.end(), {"--permission-mode", "dontAsk", "--permission-prompts", "none"});
     a.insert(a.end(), {"--append-system-prompt", config.roleText});
     a.insert(a.end(), {"--add-dir", config.projectDir.string()});
@@ -274,7 +273,18 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     return a;
 }
 
-std::string claudeSettings() { return json{{"crossSessionInbound", "refuse"}}.dump(2) + "\n"; }
+std::string claudeSettings(const std::string& takeGuard) {
+    json out{{"crossSessionInbound", "refuse"}};
+    if (!takeGuard.empty()) {
+        // ADR-3336: the settings' hooks run for the orchestrator and for every agent it starts. `disableAllHooks` is
+        // said here too, so that the account's own settings cannot switch the guard off.
+        out["disableAllHooks"] = false;
+        out["hooks"] = json{{"PreToolUse",
+                             json::array({json{{"matcher", "Read|Glob|Grep"},
+                                               {"hooks", json::array({json{{"type", "command"}, {"command", takeGuard}}})}}})}};
+    }
+    return out.dump(2) + "\n";
+}
 
 std::string claudeMcpConfig(const ClaudeSessionConfig& config, const fs::path& socket, const std::string& ticket) {
     json args = json::array();
@@ -467,7 +477,7 @@ Result<void> ClaudeSession::launch() {
         return w;
     }
     const fs::path settingsFile = endpoint_->runDir() / "settings.json";
-    if (auto w = writePrivate(settingsFile, claudeSettings()); !w) {
+    if (auto w = writePrivate(settingsFile, claudeSettings(takeGuardShellCommand(config_.relayExecutable))); !w) {
         endpoint_.reset();
         return w;
     }

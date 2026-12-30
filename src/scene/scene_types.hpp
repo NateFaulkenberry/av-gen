@@ -552,6 +552,9 @@ struct Entity {
     // Set by the Composition when it flattens; never serialised.
     bool corruptTarget = false;
     std::uint8_t corruptEcho = 0;
+    // ADR-3345: the shader layer (stage "surface") that draws this entity's surface; 0 = its own material. Set each frame by
+    // the engine from the project's layers; never serialised.
+    std::uint32_t surfaceShader = 0;
     // ADR-1097: copied from the node at flatten (heroes inferred). Read only by the live scalability levers.
     Importance importance = Importance::Normal;
     // ADR-1934: the node's slot in the gated slit's table (0 = ungated). Set at flatten; never serialised.
@@ -601,6 +604,8 @@ struct Entity {
         float give = 0.0f;      // 0 does not lean; 1 leans as far as a plant of its height does
         float rootAbove = 0.0f; // metres from the entity's origin up to the root, in the world
         float height = 1.0f;    // metres
+        glm::vec2 rootAside{0.0f}; // metres from the entity's origin to the root, x and z
+        float halfWidth = 0.0f; // metres: a narrow plant leans as one (contact::plantParts)
         [[nodiscard]] bool operator==(const Press&) const = default;
     };
     Press press;

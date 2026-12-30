@@ -261,6 +261,14 @@
  ],
  "shortcuts": [
   {
+   "command": "perform.record",
+   "keys": "Cmd+Shift+R",
+   "context": "General",
+   "description": "In Perform, start or stop recording the performance.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, Application::initPerform"
+  },
+  {
    "command": "transport.play",
    "keys": "Space",
    "context": "General",
@@ -304,7 +312,7 @@
    "command": "live.previous-scene",
    "keys": "Pageup",
    "context": "General",
-   "description": "Open the previous live scene (Sonic Live and the Sonic VFX examples), while live input runs or a live scene is open (ADR-1063).",
+   "description": "Open the previous live scene in the set list, while live input runs or a live scene is open (ADR-1063).",
    "document": "sequencer/transport",
    "callSite": "src/app/application.cpp, Application::handleTransportShortcut"
   },
@@ -312,7 +320,7 @@
    "command": "live.next-scene",
    "keys": "Pagedown",
    "context": "General",
-   "description": "Open the next live scene (Sonic Live and the Sonic VFX examples), while live input runs or a live scene is open (ADR-1063).",
+   "description": "Open the next live scene in the set list, while live input runs or a live scene is open (ADR-1063).",
    "document": "sequencer/transport",
    "callSite": "src/app/application.cpp, Application::handleTransportShortcut"
   },

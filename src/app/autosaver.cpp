@@ -44,6 +44,12 @@ void Autosaver::removeRecovery() {
     }
 }
 
+void Autosaver::adopt() {
+    if (following_ && engine_.projectPath() == project_) {
+        generation_ = engine_.projectGeneration();
+    }
+}
+
 // A project opened, closed or saved since the last look.
 void Autosaver::follow(double now) {
     const std::uint64_t writes = engine_.fileGuard()->writes.load();

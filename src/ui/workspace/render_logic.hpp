@@ -56,6 +56,9 @@ struct RenderForm {
     std::string cameraName;
     RenderTierChoice tier = RenderTierChoice::Project;
     bool preRoll = true;
+    // ADR-3340: a recorded take to render instead of a range; empty: the project. `takeOffsetMs` moves its sound earlier.
+    std::string take;
+    double takeOffsetMs = 0.0;
 };
 
 struct BuiltRequest {

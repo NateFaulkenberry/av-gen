@@ -125,6 +125,7 @@ public:
         settingsOpen_ = true;
         settingsOverModal_ = modals_.any();
     }
+    void closeSettings() { settingsOpen_ = false; }
     void toggleNotifications() { notificationsOpen_ = !notificationsOpen_; }
     // Opens the project bar's account menu on the next frame (a capture photographs it this way).
     void openAccountMenu() { accountMenuWanted_ = true; }

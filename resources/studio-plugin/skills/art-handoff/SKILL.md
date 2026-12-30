@@ -197,3 +197,9 @@ show. Keep each Blender run well under two minutes, and do not retry a run that 
 4. A warning means fix the model in Blender and import again with `ifExists: "version"`; the engine never edits a GLB.
 
 Full contract: `docs/api/gltf-export.md` in the repository.
+
+## What travels with the model
+
+Hand a model over with what is wrong with it. Pass `notes` to `asset.import` (or `asset.set_notes` on the project's
+copy): open faults, what was not checked, and what it cost when measured (frame time, count, size of the smallest parts
+on screen). Read `notes` in `asset.inspect` before calling somebody else's model finished.

@@ -15,7 +15,7 @@ std::optional<std::string> transportVisible(Driver& d) {
     const std::string where = fmt::format("at {:.0f}x{:.0f}", d.windowWidth(), d.windowHeight());
     const Item* timeNote = d.find(exactly(kResults, "Time note"));
     const Item* play = d.find(byId(kResults, "##clip-play"));
-    for (const char* id : {"##clip-back", "##clip-play", "##clip-forward", "##clip-scrub"}) {
+    for (const char* id : {"##clip-back", "##clip-play", "##clip-forward", "##clip-sound", "##clip-scrub"}) {
         const Item* it = d.find(byId(kResults, id));
         if (it == nullptr) {
             return fmt::format("{}: {} is not drawn", where, id);

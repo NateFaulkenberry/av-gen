@@ -308,6 +308,9 @@ struct ObjectUniforms {
     // ADR-3235: a plant that leans when something passes. x = how much (0 = it does not), y = its root's height and z =
     // its own height: in the world for a mesh, in the source's space (as windPlant) for copies.
     press: vec4<f32>,
+    // ADR-3259: xy = the root's world xz for a mesh (a copy has its own), z = the plant's half width: in metres for a
+    // mesh, in the source's space for copies.
+    pressRoot: vec4<f32>,
 };
 
 // ADR-703 (FXL): one owner's folded effect state, 16 lanes. Mirrors world::EntityFxRecord; the
@@ -1079,7 +1082,15 @@ fn markedNormal(n: vec3<f32>, slope: vec2<f32>) -> vec3<f32> {
 
 const kPressOver: f32 = 1.35; // radians
 
-// The lean of a point `y` up a plant standing where `p` is: about its own root, more the higher, and shorter as it
+// Where a vertex at `at` of a plant rooted at `root` asks which way to lean. A narrow plant leans as one: under a body the
+// push turns about within a hand's breadth, and would pull a blade that lies across it into a sheet (ADR-3259).
+// contact::plantParts is the same.
+fn pressReadAt(at: vec3<f32>, root: vec2<f32>, halfWide: f32) -> vec3<f32> {
+    let place = mix(root, at.xz, smoothstep(0.5, 1.0, halfWide));
+    return vec3<f32>(place.x, at.y, place.y);
+}
+
+// The lean of a point `y` up a plant that asks at `p`: about its own root, more the higher, and shorter as it
 // lies down. `scaleY` is a copy's own scale. contact::plantGive is the same as `give`.
 fn pressLean(y: f32, p: vec3<f32>, scaleY: f32, layer: i32) -> vec3<f32> {
     let push = contactPush(p, layer);
@@ -1104,10 +1115,11 @@ fn plantsPressed(at: vec3<f32>, wide: f32) -> bool {
 }
 
 fn meshPressOffset(worldPos: vec3<f32>, layer: i32) -> vec3<f32> {
-    if (!plantsPressed(worldPos, 0.0)) {
+    let asks = pressReadAt(worldPos, object.pressRoot.xy, object.pressRoot.z);
+    if (!plantsPressed(asks, 0.0)) {
         return vec3<f32>(0.0);
     }
-    return pressLean(worldPos.y, worldPos, 1.0, layer);
+    return pressLean(worldPos.y, asks, 1.0, layer);
 }
 
 fn meshWorld(in: VertexIn) -> vec4<f32> {

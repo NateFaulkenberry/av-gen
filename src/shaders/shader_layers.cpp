@@ -13,6 +13,7 @@ const char* layerStageName(LayerStage stage) {
     switch (stage) {
     case LayerStage::Post: return "post";
     case LayerStage::Late: return "late"; // ADR-1935
+    case LayerStage::Surface: return "surface"; // ADR-3345
     case LayerStage::Background: break;
     }
     return "background";
@@ -28,8 +29,27 @@ Result<LayerStage> layerStageFromName(const std::string& name) {
     if (name == "late") { // ADR-1935
         return LayerStage::Late;
     }
+    if (name == "surface") { // ADR-3345
+        return LayerStage::Surface;
+    }
     return fail("unknown shader stage '{}'", name);
 }
+
+namespace {
+
+// ADR-3345: a surface shader's body is a function of a point on a model, any other's a function of the picture.
+Result<void> fitsStage(const ParsedShader& parsed, LayerStage stage) {
+    if (parsed.description.surface == (stage == LayerStage::Surface)) {
+        return {};
+    }
+    return parsed.description.surface
+               ? fail("'{}' defines fn surface, which draws a model's surface: its stage is surface", parsed.description.name)
+               : fail("'{}' defines mainImage, which draws over the picture: a surface shader defines fn surface(p: "
+                      "SurfacePoint, base: Surface) -> Surface",
+                      parsed.description.name);
+}
+
+} // namespace
 
 ShaderLayerSet::ShaderLayerSet(params::ParameterSet& params, double watchIntervalSeconds)
     : params_(params), watcher_(watchIntervalSeconds) {}
@@ -99,6 +119,10 @@ Result<void> ShaderLayerSet::parseInto(ShaderLayer& layer, bool keepValues) {
     if (!parsed) {
         layer.parseError = parsed.error().message;
         return std::unexpected(parsed.error());
+    }
+    if (auto fits = fitsStage(*parsed, layer.stage); !fits) {
+        layer.parseError = fits.error().message;
+        return fits;
     }
     std::vector<std::vector<float>> previous;
     if (keepValues) {
@@ -217,6 +241,9 @@ Result<void> ShaderLayerSet::repath(std::uint32_t id, const std::filesystem::pat
     auto parsed = parseShaderFile(path);
     if (!parsed) {
         return std::unexpected(parsed.error());
+    }
+    if (auto fits = fitsStage(*parsed, layer->stage); !fits) {
+        return fits;
     }
     // Values by input name and type, so an input the new version keeps keeps its value wherever it now sits.
     std::map<std::string, std::pair<InputType, std::vector<float>>> previous;
@@ -386,6 +413,12 @@ nlohmann::json ShaderLayerSet::toJson() const {
         if (layer->namedInProject) {
             entry["name"] = layer->name; // ADR-3186
         }
+        if (layer->stage == LayerStage::Surface) { // ADR-3345
+            entry["node"] = layer->node;
+            if (!layer->material.empty()) {
+                entry["material"] = layer->material;
+            }
+        }
         arr.push_back(std::move(entry));
     }
     return arr;
@@ -410,7 +443,15 @@ Result<void> ShaderLayerSet::fromJson(const nlohmann::json& j) {
             log::warn("project shader skipped: {}", id.error().message);
             continue;
         }
-        find(*id)->enabled = entry.value("enabled", true);
+        ShaderLayer* layer = find(*id);
+        layer->enabled = entry.value("enabled", true);
+        if (*stage == LayerStage::Surface) { // ADR-3345
+            const auto text = [&](const char* key) {
+                return entry.contains(key) && entry[key].is_string() ? entry[key].get<std::string>() : std::string{};
+            };
+            layer->node = text("node");
+            layer->material = text("material");
+        }
     }
     return {};
 }

@@ -336,6 +336,42 @@ void MidiMapper::releaseGate(Entry& e, MidiTargets& targets) {
     noteKeyWrite(e, targets);
 }
 
+void MidiMapper::closeGate(Entry& e, MidiTargets& targets) {
+    e.rt.heldOverflow = false;
+    // A tap whose press and release are in one frame closes on the next, so that it shows.
+    if (e.rt.pressed) {
+        e.rt.releasePending = true;
+    } else {
+        releaseGate(e, targets);
+    }
+}
+
+void MidiMapper::setPedal(std::uint16_t device, std::uint8_t channel, bool down, MidiTargets& targets) {
+    std::uint16_t& mask = pedals_[device % pedals_.size()];
+    const auto bit = static_cast<std::uint16_t>(1U << (channel & 0x0F));
+    mask = static_cast<std::uint16_t>(down ? (mask | bit) : (mask & ~bit));
+    if (down) {
+        return;
+    }
+    for (Entry& e : entries_) {
+        std::uint8_t kept = 0;
+        for (std::uint8_t i = 0; i < e.rt.heldCount; ++i) {
+            const Held& h = e.rt.held[i];
+            if (!(h.sustained && h.device == device && h.channel == channel)) {
+                e.rt.held[kept++] = h;
+            }
+        }
+        if (kept == e.rt.heldCount) {
+            continue;
+        }
+        e.rt.heldCount = kept;
+        statuses_[e.status].held = kept;
+        if (kept == 0) {
+            closeGate(e, targets);
+        }
+    }
+}
+
 void MidiMapper::beginFrame(MidiTargets& targets) {
     for (Entry& e : entries_) {
         e.rt.pressed = false;
@@ -345,7 +381,26 @@ void MidiMapper::beginFrame(MidiTargets& targets) {
     }
 }
 
+std::vector<std::string> MidiMapper::latchedToggles() const {
+    std::vector<std::string> out;
+    for (const Entry& e : entries_) {
+        if (e.binding.toggle && e.rt.toggle) {
+            out.push_back(e.binding.id);
+        }
+    }
+    return out;
+}
+
+void MidiMapper::latchToggle(std::string_view id) {
+    for (Entry& e : entries_) {
+        if (e.binding.id == id && e.binding.toggle) {
+            e.rt.toggle = true;
+        }
+    }
+}
+
 void MidiMapper::releaseAll(MidiTargets& targets) {
+    pedals_.fill(0);
     for (Entry& e : entries_) {
         if (gateOpen(e.rt)) {
             releaseGate(e, targets);
@@ -410,6 +465,11 @@ int MidiMapper::apply(const MidiMessage& m, MidiTargets& targets, double nowSeco
     if (m.kind == MidiKind::DeviceRemoved) {
         // Its note-offs will never come: whatever it holds is released (kAllMidiDevices: notes were lost in a full
         // queue, so everything is).
+        if (m.device == kAllMidiDevices) {
+            pedals_.fill(0);
+        } else {
+            pedals_[m.device % pedals_.size()] = 0;
+        }
         for (Entry& e : entries_) {
             if (e.rt.heldCount == 0 && !e.rt.heldOverflow) {
                 continue;
@@ -431,6 +491,9 @@ int MidiMapper::apply(const MidiMessage& m, MidiTargets& targets, double nowSeco
             statuses_[e.status].held = e.rt.heldCount;
         }
         return 0;
+    }
+    if (m.kind == MidiKind::ControlChange && m.data1 == 64) {
+        setPedal(m.device, m.channel, m.data2 >= 64, targets); // before the mappings of CC 64 itself see it
     }
     collect(m);
     int moved = 0;
@@ -473,8 +536,16 @@ int MidiMapper::apply(const MidiMessage& m, MidiTargets& targets, double nowSeco
             }
             const auto same = [&](const Held& h) { return h.device == m.device && h.channel == m.channel && h.note == m.data1; };
             if (m.kind == MidiKind::NoteOn) {
-                const bool already = std::any_of(e.rt.held.begin(), e.rt.held.begin() + e.rt.heldCount, same);
-                if (!already) {
+                const auto end = e.rt.held.begin() + e.rt.heldCount;
+                const auto already = std::find_if(e.rt.held.begin(), end, same);
+                if (already != end) {
+                    already->sustained = false;
+                } else {
+                    // A full set gives up a note that only the pedal holds: the new key keeps the gate open itself.
+                    if (e.rt.heldCount == kMaxHeld) {
+                        const auto kept = std::remove_if(e.rt.held.begin(), end, [](const Held& h) { return h.sustained; });
+                        e.rt.heldCount = static_cast<std::uint8_t>(kept - e.rt.held.begin());
+                    }
                     if (e.rt.heldCount < kMaxHeld) {
                         e.rt.held[e.rt.heldCount++] = Held{m.device, m.channel, m.data1};
                     } else {
@@ -488,6 +559,12 @@ int MidiMapper::apply(const MidiMessage& m, MidiTargets& targets, double nowSeco
                 }
                 write(e, shape(e, b.velocity ? *raw : 1.0f), targets, nowSeconds);
                 noteKeyWrite(e, targets);
+            } else if (pedalDown(m.device, m.channel)) {
+                for (std::uint8_t i = 0; i < e.rt.heldCount; ++i) {
+                    if (same(e.rt.held[i])) {
+                        e.rt.held[i].sustained = true;
+                    }
+                }
             } else {
                 std::uint8_t kept = 0;
                 for (std::uint8_t i = 0; i < e.rt.heldCount; ++i) {
@@ -497,14 +574,7 @@ int MidiMapper::apply(const MidiMessage& m, MidiTargets& targets, double nowSeco
                 }
                 e.rt.heldCount = kept;
                 if (kept == 0) {
-                    // Every note of the range is up: the gate closes (a velocity-0 note-on arrives here as a NoteOff).
-                    // A tap whose press and release are in one frame closes on the next, so that it shows.
-                    e.rt.heldOverflow = false;
-                    if (e.rt.pressed) {
-                        e.rt.releasePending = true;
-                    } else {
-                        releaseGate(e, targets);
-                    }
+                    closeGate(e, targets); // every note of the range is up (a velocity-0 note-on arrives as a NoteOff)
                 }
                 s.held = e.rt.heldCount;
             }

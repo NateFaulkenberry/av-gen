@@ -1,5 +1,6 @@
 #include "app/interactive_resolution.hpp"
 
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -553,6 +554,7 @@ void InteractiveResolution::noteDeadline(double gpuMs, double wallMs) {
     const bool gpuFull = period > 0.0 && gpuMs >= period * kGpuFull &&
                          (gpuMs <= period * kGpuStall || medianGpu() >= period);
     bool miss = false;
+    CountedMiss note{wallMs, gpuMs, CountedMiss::Why::SameFrame, 0};
     // ADR-1363: a frame stretched past the period while the GPU's median span is past it too. On a display whose
     // refresh is a fine grid against the period (30 on 120 Hz), a level a few milliseconds over the frame never lands a
     // quarter period late: measured on Cymatic World at High, every interval was 34-38.6 ms (none at 41.7) with every
@@ -562,26 +564,56 @@ void InteractiveResolution::noteDeadline(double gpuMs, double wallMs) {
     if (gpuFull && stretched && !missedDeadline(wallMs)) {
         ++stats_.missedDeadlines;
         miss = true;
+        note.why = CountedMiss::Why::Stretched;
         lateWaiting_ = 0;
     } else if (missedDeadline(wallMs)) {
         ++stats_.missedDeadlines;
         if (gpuFull || gpuFullAge_ <= 1) {
             miss = true;
+            if (!gpuFull) {
+                note.gpuMs = gpuFullMs_;
+                note.why = CountedMiss::Why::FrameBefore;
+            }
         } else {
             lateWaiting_ = kAttributeFrames;
+            lateWallMs_ = wallMs;
         }
     } else if (lateWaiting_ > 0) {
         if (gpuFull) {
             miss = true;
+            note.wallMs = lateWallMs_;
+            note.why = CountedMiss::Why::FrameAfter;
             lateWaiting_ = 0;
         } else if (--lateWaiting_ == 0) {
             ++stats_.lateNotGpu;
         }
     }
+    if (gpuFull) {
+        gpuFullMs_ = gpuMs;
+    }
     gpuFullAge_ = gpuFull ? 0 : std::min(gpuFullAge_ + 1, 1000);
     miss_[missCursor_] = miss ? 1 : 0;
+    missNote_[missCursor_] = note;
     missCursor_ = (missCursor_ + 1) % miss_.size();
     ++atLevel_;
+}
+
+std::string InteractiveResolution::countedText() const {
+    std::string s = fmt::format("{} frames at the level; {} late frame(s) counted of a {:.1f} ms period", framesAtLastMove_,
+                                countedAtLastMove_.size(), pacing_.periodMs);
+    for (std::size_t i = 0; i < countedAtLastMove_.size(); ++i) {
+        const CountedMiss& m = countedAtLastMove_[i];
+        const char* why = m.why == CountedMiss::Why::SameFrame     ? "the same frame"
+                          : m.why == CountedMiss::Why::FrameBefore ? "the frame before"
+                          : m.why == CountedMiss::Why::FrameAfter  ? "a frame soon after"
+                                                                   : "the median past the period too";
+        s += fmt::format("{} {:.1f} ms {} frames ago (GPU {:.1f} ms: {})", i == 0 ? ":" : ";", m.wallMs, m.framesAgo, m.gpuMs,
+                         why);
+    }
+    if (notCountedAtLastMove_ > 0) {
+        s += fmt::format("; {} more late with no full GPU span near", notCountedAtLastMove_);
+    }
+    return s;
 }
 
 int InteractiveResolution::recentMisses() const {
@@ -705,6 +737,17 @@ double InteractiveResolution::stepRatio(std::size_t k) const {
 void InteractiveResolution::moveTo(std::size_t rung, double medianAtLeave) {
     missesAtLastMove_ = recentMisses(); // ADR-1600: before atLevel_ restarts the window
     gpuAtLastMove_ = medianAtLeave;
+    countedAtLastMove_.clear();
+    framesAtLastMove_ = atLevel_;
+    notCountedAtLastMove_ = stats_.lateNotGpu - lateNotGpuSeen_;
+    lateNotGpuSeen_ = stats_.lateNotGpu;
+    for (int ago = std::min(std::max(0, atLevel_ - kTransitionFrames), settings_.missWindowFrames) - 1; ago >= 0; --ago) {
+        const std::size_t at = (missCursor_ + miss_.size() - 1 - static_cast<std::size_t>(ago)) % miss_.size();
+        if (miss_[at] != 0) {
+            countedAtLastMove_.push_back(missNote_[at]);
+            countedAtLastMove_.back().framesAgo = ago;
+        }
+    }
     raisedInto_ = rung < rung_;
     atLevel_ = 0;
     lateWaiting_ = 0; // a late frame of the level being left is not the next level's

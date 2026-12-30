@@ -6,6 +6,8 @@
 #include "api/session.hpp"
 #include "app/contact_scan.hpp"
 #include "app/engine.hpp"
+#include "contact/plant_lean.hpp"
+#include "contact/press.hpp"
 #include "contact/recorder.hpp"
 #include "contact/rules.hpp"
 #include "core/time.hpp"
@@ -365,6 +367,7 @@ struct Wall {
     json with = {{"node", "wall"}};
     std::string adjust = "final";
     std::string tag = "solid";
+    std::string joint = "hand.r";
 };
 
 json wallDoc(const Wall& w) {
@@ -390,6 +393,7 @@ seq::Sequence wallPiece(const Wall& w) {
     json& cue = saved["actors"][0]["clips"][0];
     cue["adjust"] = w.adjust;
     cue["contacts"][0]["with"] = w.with;
+    cue["contacts"][0]["joint"] = w.joint;
     if (w.moves) {
         const json at = wallDoc(w)["nodes"][1]["position"];
         const double when = s.start + kMeet;
@@ -570,6 +574,109 @@ TEST_CASE("the wall answers the hand, and only a hand that touched", "[contact][
     }
 }
 
+// ---- a hand that pushes a plant (ADR-3261) ----
+
+namespace {
+
+constexpr double kReach = 0.7; // of the clip: the hand is on its way still, and goes 0.18 m further
+constexpr double kHolds = 0.4;
+
+// A bush of one metre whose near side is where the hand is at kReach.
+struct BushShow : Show {
+    BushShow(const std::string& tag, const std::string& joint, double rate = 60.0) : Show(Setup{}, rate) {
+        Setup s;
+        s.other = false;
+        const glm::vec3 hand = placesOf(stand(Stander{}))[biped::HandR];
+        json out = doc(s);
+        out["nodes"].push_back({{"name", "bush"}, {"kind", "procedural"}, {"tags", {tag}}, {"position", {hand.x, 0.75, hand.z - 0.18 + 0.2}},
+                                {"procedural", {{"source", {{"kind", "box"}, {"size", {0.4, 1.5, 0.4}}}}, {"distribution", {{"kind", "single"}}}}}});
+        json saved = piece(s).toJson();
+        saved["actors"].erase(1);
+        saved["actors"][0]["clips"][0]["contacts"] = json::array({{{"from", kReach}, {"to", kReach + kHolds}, {"joint", joint}, {"with", {{"node", "bush"}}}}});
+        if (joint == "hips") { // the hand's own place, told by the hips: they go together
+            const glm::vec3 at = hand - placesOf(stand(Stander{}))[biped::Hips];
+            saved["actors"][0]["clips"][0]["contacts"][0]["point"] = {at.x, at.y, at.z};
+        }
+        auto made = seq::Sequence::fromJson(saved);
+        REQUIRE(made.has_value());
+        REQUIRE(engine.setCompositionJson(out).has_value());
+        REQUIRE(engine.setSequence(*made).has_value());
+        engine.composition()->setContactRecording(true);
+    }
+    // How far aside the bush is where the hand is on it.
+    [[nodiscard]] float aside(double now) {
+        std::vector<contact::Press> presses;
+        contact::pressesAt(log(), {}, now, presses);
+        const glm::vec3 hand = placesOf(stand(Stander{}))[biped::HandR];
+        return contact::leanOf(contact::pushAt(presses, {hand.x, hand.z + 0.02f}), hand.y, 1.5f).z;
+    }
+};
+
+} // namespace
+
+TEST_CASE("a plant goes with the hand that pushes it, and swings back when it is let go", "[contact][press][seq][adr3261]") {
+    const double met = 0.5137 + kReach;
+    BushShow show("plant", "hand.r");
+    float last = 0.0f;
+    float most = 0.0f;
+    float least = 0.0f;
+    while (show.next / show.fps < met + kHolds + 6.0) {
+        const double now = static_cast<double>(show.next) / show.fps;
+        show.draw(show.next);
+        const float is = show.aside(now);
+        INFO(now - met << " s after the hand met it: " << is);
+        CHECK(std::abs(is - last) < 0.03f); // nothing snaps, also not as it is let go
+        last = is;
+        most = std::max(most, is);
+        least = std::min(least, is);
+        const double in = now - met;
+        if (in < 0.0) {
+            CHECK(is == 0.0f);
+        } else if (in < kHolds - 0.02) {
+            const double t = kReach + in;
+            const double went = 0.6 * (std::min(t, kMeet) - kReach) - 0.3 * std::max(0.0, t - kMeet);
+            CHECK(std::abs(is - went) < 0.015);
+        }
+    }
+    CHECK(most > 0.15f);
+    CHECK(least < -0.002f); // a little past upright
+    CHECK(last == 0.0f);
+}
+
+TEST_CASE("only a hand pushes, and only a plant", "[contact][press][seq][adr3261]") {
+    for (const auto& [tag, joint] : {std::pair{"solid", "hand.r"}, std::pair{"plant", "hips"}}) {
+        INFO(tag << " by " << joint);
+        BushShow show(tag, joint);
+        show.playTo(2.0);
+        bool touched = false;
+        for (std::size_t i = 0; i < show.log().records().size(); ++i) {
+            const Record& r = show.log().records()[i];
+            touched = touched || (r.origin == contact::Origin::Authored && r.state == contact::State::Touched);
+        }
+        CHECK(touched); // or the case shows nothing
+        CHECK(show.log().pushes().size() == 0);
+    }
+}
+
+TEST_CASE("a pushed plant is the same played, sought and scrubbed", "[contact][press][seek][determinism][seq][adr3261]") {
+    for (const double fps : {60.0, 24.0}) {
+        for (const double at : {1.4, 2.5}) {
+            INFO(at << " at " << fps);
+            BushShow play("plant", "hand.r", fps);
+            BushShow seek("plant", "hand.r", fps);
+            play.playTo(at);
+            seek.seekTo(at);
+            CHECK(play.log().pushes().size() > 0);
+            CHECK(play.log() == seek.log());
+            seek.seekTo(0.5);
+            CHECK(seek.log().pushes().size() == 0);
+            seek.seekTo(at);
+            CHECK(play.log() == seek.log());
+            CHECK(play.aside(at) == seek.aside(at));
+        }
+    }
+}
+
 // Dragged in the viewport or typed in a panel, a thing's place is a parameter that is set, and nothing else is told.
 TEST_CASE("a wall moved in place is where the hand finds it, played on, scrubbed and rendered", "[contact][seq][seek][determinism][adr3250][adr3251]") {
     const double at = 0.5137 + kMeet;
@@ -725,28 +832,32 @@ TEST_CASE("in performance mode a moved thing is not looked for, and once when it
 }
 
 TEST_CASE("contact.explain says how far a hand was from a thing", "[contact][api][tools][seq][adr3250]") {
-    Wall w;
-    w.past = 0.05;
-    WallShow asked(w);
-    api::LocalHost host{asked.engine};
-    api::SessionOptions o;
-    o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
-    auto session = api::Session::create(std::move(o), host);
-    REQUIRE(session.has_value());
-    (*session)->pump();
-    const json args{{"entity", "one"}, {"target", "wall"}, {"end", 3.0}};
-    auto r = (*session)->call("contact.explain", args);
-    REQUIRE(r.success);
-    if (r.result.value("state", std::string{}) == "scanning") {
-        REQUIRE((*session)->call("job.wait", json{{"id", r.result.at("job")}, {"timeoutMs", 120000}}).success);
-        r = (*session)->call("contact.explain", args);
+    for (const bool hand : {true, false}) { // the hips are a bone inside the body, and no hand
+        Wall w;
+        w.past = 0.05;
+        w.joint = hand ? "hand.r" : "hips";
+        WallShow asked(w);
+        api::LocalHost host{asked.engine};
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+        auto session = api::Session::create(std::move(o), host);
+        REQUIRE(session.has_value());
+        (*session)->pump();
+        const json args{{"entity", "one"}, {"target", "wall"}, {"end", 3.0}};
+        auto r = (*session)->call("contact.explain", args);
         REQUIRE(r.success);
+        if (r.result.value("state", std::string{}) == "scanning") {
+            REQUIRE((*session)->call("job.wait", json{{"id", r.result.at("job")}, {"timeoutMs", 120000}}).success);
+            r = (*session)->call("contact.explain", args);
+            REQUIRE(r.success);
+        }
+        INFO(r.result.dump(1));
+        CHECK(r.result.at("answer") == "attempted");
+        CHECK(r.result.at("reason") == "out_of_reach");
+        CHECK(r.result.at("detail").get<std::string>().find("5.0 cm from its surface") != std::string::npos);
+        CHECK((r.result.at("suggest").get<std::string>().find("nearer to the hand") != std::string::npos) == hand);
+        CHECK((r.result.at("suggest").get<std::string>().find("give it a `point`") != std::string::npos) == !hand);
     }
-    INFO(r.result.dump(1));
-    CHECK(r.result.at("answer") == "attempted");
-    CHECK(r.result.at("reason") == "out_of_reach");
-    CHECK(r.result.at("detail").get<std::string>().find("5.0 cm from its surface") != std::string::npos);
-    CHECK(r.result.at("suggest").get<std::string>().find("nearer to the hand") != std::string::npos);
 }
 
 TEST_CASE("a cue's contact with a thing: the file, and one that makes no sense", "[seq][adr3250]") {

@@ -5,6 +5,7 @@
 #include "ai/persistent_changes.hpp"
 #include "ai/request_flow.hpp"
 #include "ai/studio_plugin.hpp"
+#include "api/attach_endpoint.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
@@ -366,7 +367,7 @@ Result<void> ControlPlane::ensureClaude() {
     };
     cfg.ledger = ledger_;
     std::error_code ec;
-    cfg.runParentDir = fs::temp_directory_path(ec);
+    cfg.runParentDir = api::attachParentDir(fs::temp_directory_path(ec));
     if (auto valid = cfg.validate(); !valid) {
         return valid;
     }

@@ -124,6 +124,7 @@ std::vector<fs::path> defaultModelRoots(const fs::path& exeDir, const fs::path& 
     if (!exeDir.empty()) {
         roots.push_back(exeDir / "models" / "beat_this");
         roots.push_back(exeDir / ".." / "share" / "avgen" / "models" / "beat_this");
+        roots.push_back(exeDir / ".." / "Resources" / "models" / "beat_this"); // inside "AV Gen.app"
     }
     if (!sourceDir.empty()) {
         roots.push_back(sourceDir / "models" / "beat_this");

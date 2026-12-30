@@ -137,10 +137,21 @@ they are skipped, and the Jobs table says so.
   - `avgen_render_tests` in one process (one GPU; see `RESOURCE_LOCK` in `tests/CMakeLists.txt`);
   - then the headless smoke test (`avgen --headless --example Hyperspace --frames 1`), the same
     command ctest registers as `gpu.the-binary-renders-a-frame-headless`.
-- **App package** (`package`): `tools/package_app.sh` on a push to `main` or a dispatch, beside the build: `AV Gen.app`, checked (tracked
-  files only, no home paths, system libraries only, macOS 26.0, finds its own files), then an ad-hoc rehearsal of
+- **Beat model** (`beat-model`): the Beat This! model for the app. `tools/models/fetch_beat_this.py` fetches the official
+  checkpoint, checks its pinned checksum, converts it and refuses other weights than the app accepts. The model is never
+  committed; it is kept in the cache until the scripts change. The Python packages the conversion needs are pinned by
+  checksum (`tools/models/requirements-beat-this.lock`). A job of its own without secrets, so the Python packages it
+  installs never run on the machine that builds or signs the app.
+- **App package** (`package`): `tools/package_app.sh --require-music` on a push to `main` or a dispatch: `AV Gen.app`, checked (tracked
+  files and the beat model only, no home paths, system libraries only, macOS 26.0, finds its own files, analyses a short song),
+  then an ad-hoc rehearsal of
   signing and a dry run of publishing. No secret reaches it. It adds no time to the test jobs.
-- **Sign and notarize** (`sign`): a push to `main` only, after the build, the CPU tests and the package passed, in the
+  It runs on the `xcode-27` image with Xcode 27.3, unlike every test job: Apple's music analysis helper compiles only
+  with the macOS 27 SDK. `XCODE_VERSION` and `DEVELOPER_DIR` are set in the job.
+- **App on macOS 26** (`app-floor`): starts that app on `macos-26`, the oldest macOS it promises, and analyses a short
+  song (`tools/ci/check-song-analysis.py`): beats from the model, sections and key from the engine, with the reason.
+- **Sign and notarize** (`sign`): it first checks that the app has the checksum the `package` job gave it. A push to `main` only, after the build, the CPU tests, the package and its check on
+  macOS 26 passed, in the
   `release` environment, and the one job with the signing secrets (`tools/ci/sign-app.sh`; `MACOS_APPLICATION_P12`,
   `MACOS_APPLICATION_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`).
   With any of them missing it says so and nothing is published: there is no unsigned release.
@@ -421,7 +432,7 @@ allows, and save none of their own. Each workflow's report job on `main` then ru
 `tools/ci/prune-caches.sh`, which keeps only the newest entry per key prefix. Before this
 (2026-09-28) every push on every branch saved a 150-550 MB ccache under its own commit key: 24
 entries, 10.7 GB against the repository's 10 GB quota, and GitHub was evicting the least recently
-used, which was `main`'s TSan cache. A job that fails saves no cache. Each build step prints the ccache hit rate, and the
+used, which was `main`'s TSan cache. A build that fails or runs out of time still saves its compiler cache (since 2026-12-29), so the next run continues from it. Each build step prints the ccache hit rate, and the
 summary shows whether each cache was restored.
 
 The build directory itself is not cached. Every run configures fresh. (The test globs use
@@ -447,7 +458,8 @@ Why this runner:
 - `macos-26` is named explicitly rather than `macos-latest`, so a future image migration is a
   deliberate edit.
 - When the image drops Xcode 26.6, the Toolchain step fails with a message listing what is
-  available. Bump `XCODE_VERSION` and `DEVELOPER_DIR` in both workflow files together.
+  available. Bump `XCODE_VERSION` and `DEVELOPER_DIR` in both workflow files together. The `package` job has its own
+  pair (Xcode 27.3, runner `xcode-27`).
 
 ## Timings (measured 2026-09-24)
 

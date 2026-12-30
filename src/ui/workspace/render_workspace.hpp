@@ -98,6 +98,9 @@ public:
     // The workspace body.
     void draw(ImGuiID dockspace, bool rebuildLayout);
 
+    // Sets the form up to render a recorded take as a video (ADR-3340).
+    void useTake(const std::string& name);
+
     // Actions (the buttons run these).
     void renderNow();
     void addToQueue();

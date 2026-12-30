@@ -221,6 +221,18 @@ std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolde
     return out;
 }
 
+bool ResultsPoll::due(const Facts& f, std::chrono::steady_clock::time_point now) {
+    wanted_ = wanted_ || !f.known || f.generation != asked_.generation || f.iterations != asked_.iterations ||
+              f.outcomes != asked_.outcomes || f.unfinishedJobs < asked_.unfinishedJobs;
+    asked_ = f;
+    if (f.show || (!wanted_ && !(f.visible && now - at_ > kEvery))) {
+        return false;
+    }
+    wanted_ = false;
+    at_ = now;
+    return true;
+}
+
 std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
     std::vector<ResultCard> out;
     if (!result.is_object()) {
@@ -263,6 +275,8 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
         }
         if (const auto cur = o.find("current"); cur != o.end() && cur->is_boolean()) {
             c.current = cur->get<bool>();
+        } else if (cur != o.end() && cur->is_null()) {
+            c.currentKnown = false;
         }
         // The first PNG by frame (a capture has one); a video is shown by its kind.
         const nlohmann::json* first = nullptr;

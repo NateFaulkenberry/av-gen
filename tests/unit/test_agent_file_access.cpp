@@ -7,7 +7,10 @@
 #include "ai/claude_session.hpp"
 #include "ai/file_access.hpp"
 #include "ai/read_guard.hpp"
+#include "ai/context.hpp"
 #include "app/claude_accounts.hpp"
+#include "app/settings.hpp"
+#include "take/take_audio.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -71,11 +74,11 @@ std::vector<std::string> all(const std::vector<std::string>& argv, const std::st
 
 } // namespace
 
-TEST_CASE("Readable folders: the Desktop by default; every closed place, broad root, symlink escape and .. refused",
+TEST_CASE("Readable folders: the Desktop can be added; every closed place, broad root, symlink escape and .. refused",
           "[ai][file-access][adr3085]") {
     Tree t;
     // The default resolves from the home it is given, never a hard-coded path.
-    auto desktop = ai::checkReadableFolder(ai::kDefaultReadableFolders[0], t.env);
+    auto desktop = ai::checkReadableFolder("~/Desktop", t.env);
     REQUIRE(desktop.has_value());
     CHECK(*desktop == t.home / "Desktop");
     CHECK(ai::checkReadableFolder("~/Desktop/refs", t.env).value() == t.home / "Desktop" / "refs");
@@ -229,7 +232,8 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
           "Read(//prefs/claude/accounts/acc-1/projects/p-1/11111111-1111-4111-8111-111111111111/tool-results/**),"
           "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*,mcp__avgen-reviewer__*");
     CHECK(at(argv, "--disallowedTools") ==
-          "Read(//Users/someone/.claude/**),Read(//Users/someone/.ssh/**),Read(//private/var/folders/x/T/avgen-art-*/**)");
+          "Read(//**/takes/*/audio.wav),Read(//Users/someone/.claude/**),Read(//Users/someone/.ssh/**),"
+          "Read(//private/var/folders/x/T/avgen-art-*/**)");
     CHECK(all(argv, "--add-dir") ==
           std::vector<std::string>{"/Users/someone/Projects/Tide", "/Users/someone/Desktop", "/Volumes/Work/refs"});
     for (const char* banned : {"Bash", "Edit", "Write", "NotebookEdit", "MultiEdit"}) {
@@ -417,14 +421,14 @@ TEST_CASE("The art agent's read guard: inside the project only, symlinks and .. 
 #endif
 }
 
-TEST_CASE("Settings > Claude > Readable folders: the Desktop by default, kept as written, odd entries dropped",
+TEST_CASE("Settings > Claude > Readable folders: only the AV Gen folder by default, kept as written, odd entries dropped",
           "[app][claude][file-access][adr3085]") {
     namespace cl = app::claude;
     const cl::ClaudeSettings fresh;
-    const std::vector<std::string> defaults{"~/Desktop", "~/Documents/AV Gen"};
+    const std::vector<std::string> defaults{"~/Documents/AV Gen"};
     CHECK(fresh.readableFolders == defaults);
-    CHECK(fresh.toJson().at("readableFolders") == json::array({"~/Desktop", "~/Documents/AV Gen"}));
-    // Absent: the default. Present and empty: none (the person removed the Desktop).
+    CHECK(fresh.toJson().at("readableFolders") == json::array({"~/Documents/AV Gen"}));
+    // Absent: the default. Present and empty: none (the person removed every folder).
     CHECK(cl::ClaudeSettings::fromJson(json::object())->readableFolders == defaults);
     // A saved list is kept as written: an old file's ["~/Desktop"] does not gain the newer default (no migration).
     CHECK(cl::ClaudeSettings::fromJson(json{{"readableFolders", json::array({"~/Desktop"})}})->readableFolders ==
@@ -446,6 +450,28 @@ TEST_CASE("Settings > Claude > Readable folders: the Desktop by default, kept as
     CHECK(cl::validFolderEntry("/x"));
     CHECK_FALSE(cl::validFolderEntry("x"));
     CHECK_FALSE(cl::validFolderEntry("~x"));
+}
+
+TEST_CASE("A saved list of readable folders that names the Desktop is loaded and saved as it was",
+          "[app][claude][file-access]") {
+    Tree t;
+    const fs::path file = t.root / "settings.json";
+    json saved = app::AppSettings{}.toJson(); // a settings file as Studio writes one, with the old default in it
+    saved["claude"]["readableFolders"] = json::array({"~/Desktop", "~/Documents/AV Gen"});
+    std::ofstream(file) << saved.dump(2);
+    auto loaded = app::AppSettings::load(file);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->claude.readableFolders == std::vector<std::string>{"~/Desktop", "~/Documents/AV Gen"});
+    REQUIRE(loaded->save(file).has_value());
+    auto again = app::AppSettings::load(file);
+    REQUIRE(again.has_value());
+    CHECK(again->claude.readableFolders == std::vector<std::string>{"~/Desktop", "~/Documents/AV Gen"});
+}
+
+TEST_CASE("The orchestrator says which setting to change for a file it may not read", "[ai][file-access]") {
+    const std::string role = ai::claudeRoleText();
+    CHECK(role.find("Settings > Claude > Readable folders") != std::string::npos);
+    CHECK(role.find("Add folder...") != std::string::npos);
 }
 
 TEST_CASE("The orchestrator is told the readable folders; no folders, no paragraph", "[ai][file-access][adr3085]") {
@@ -490,5 +516,33 @@ TEST_CASE("The app's own examples and assets are closed to every role's Read, un
     for (const std::string& d : denied) {
         INFO(d);
         CHECK(rules.find(ai::readRule(d)) != std::string::npos);
+    }
+}
+
+TEST_CASE("No agent reads a take's audio: the launch rules, the art agent's guard and the sandbox",
+          "[ai][file-access][take][adr3336]") {
+    CHECK(take::isTakeAudio("/p/takes/night/audio.wav"));
+    CHECK(take::isTakeAudio("/p/Takes/night/AUDIO.WAV"));
+    CHECK_FALSE(take::isTakeAudio("/p/takes/night/take.json"));
+    CHECK_FALSE(take::isTakeAudio("/p/assets/audio.wav"));
+
+    ai::ClaudeSessionConfig c;
+    c.executable = "/usr/local/bin/claude";
+    c.configDir = "/acc";
+    c.projectDir = "/projects/Tide";
+    c.projectKey = "p";
+    c.roleText = "role";
+    const auto argv = ai::claudeArguments(c, "/run/mcp.json", "11111111-1111-4111-8111-111111111111", std::nullopt);
+    CHECK(at(argv, "--disallowedTools").find("Read(//**/takes/*/audio.wav)") != std::string::npos);
+
+    Tree t;
+    const fs::path audio = t.root / "takes" / "night" / "audio.wav";
+    fs::create_directories(audio.parent_path());
+    std::ofstream(audio) << "a voice";
+    fs::create_symlink(audio, t.root / "other.wav");
+    for (const fs::path& named : {audio, t.root / "other.wav"}) {
+        const nlohmann::json call = {{"tool_name", "Read"}, {"tool_input", {{"file_path", named.string()}}}};
+        INFO(named.string());
+        CHECK_FALSE(ai::readGuardRefusal(call, t.root).empty());
     }
 }

@@ -786,9 +786,9 @@ std::vector<float> playTaps(Rig& rig) {
     up(rig, 60);
     up(rig, 62);
     frame();
-    frame();           // 8: the gates have closed; the latch and the pedal stay
+    frame();           // 8: the keys are up and the pedal holds their gates; the latch and the pedal stay
     send(rig, 0xB0, 64, 0);
-    down(rig, 62);     // 9: the latch off again
+    down(rig, 62);     // 9: the pedal up; the latch off again
     up(rig, 62);
     frame();
     down(rig, 60);     // 10: tapped on the frame before another tap
@@ -819,10 +819,12 @@ TEST_CASE("a tap inside one frame still shows on a held mapping", "[live-tools][
     CHECK(at(7, pads) == Approx(1.0f));
     CHECK(at(7, latch) == Approx(1.0f));
     CHECK(at(7, pedal) == Approx(1.0f));
-    CHECK(at(8, knob) == 0.0f);
-    CHECK(at(8, pads) == 0.0f);
+    CHECK(at(8, knob) == Approx(1.0f)); // ADR-3359: the sustain pedal (CC 64, down here) holds momentary key mappings
+    CHECK(at(8, pads) == Approx(1.0f));
     CHECK(at(8, latch) == Approx(1.0f));
-    CHECK(at(8, pedal) == Approx(1.0f)); // the pedal holds only what is mapped to it
+    CHECK(at(8, pedal) == Approx(1.0f));
+    CHECK(at(9, knob) == 0.0f); // the pedal came up: what it held is let go
+    CHECK(at(9, pads) == 0.0f);
     CHECK(at(9, latch) == 0.0f);
     CHECK(at(10, knob) == Approx(1.0f));
     CHECK(at(11, knob) == Approx(1.0f));

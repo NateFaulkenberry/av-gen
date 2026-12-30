@@ -212,6 +212,10 @@ By default the mix drives everything. A project's top-level `feeds` block lets a
   works in both).
 - `"role.<role>"` (ADR-1630) is the first source of that role: offline the first stem, live the first input source, in
   list order, whatever its key.
+- `"contact.<name>"` (ADR-3256), for `hits`, `low` and `onset` only, is the signal a contact rule of the scene sends
+  (`contacts.rules[].do[].signal`): the hits are then the footfalls, landings or touches of that rule, and the sound has
+  none. The performer's controls shape them as they do a song's. It needs no song and no `sonic` block. A frame hears a
+  contact one frame after it was made. The onset's register is not moved by them.
 - Anything else is a load warning, and then the mix feeds everything.
 
 **Rules:**
@@ -227,13 +231,13 @@ By default the mix drives everything. A project's top-level `feeds` block lets a
   silent rows. One history is uploaded either way: no GPU cost.
 - **Not fed by a source:** `response.melodic`, `pitch` and `note` stay on the mix and MIDI. `audio.*` is always the
   mix's measurement, `audio.beat` and `audio.tempo` included.
-- **Needs a `sonic` block:** `response.*` runs only with a `sonic` block (or live Sonic input). `beat` needs none.
+- **Needs a `sonic` block:** `response.*` runs only with a `sonic` block (or live Sonic input), but for hits fed from contacts. `beat` needs none.
 - **The hits tier:** a stem or input source that a response feed names runs it for the feed's onsets and levels, whatever
   its role; no other does.
 - **Inactive sources:** an inactive source feeds nothing: no hits, and its levels read 0. That covers a stem outside
   `[offset, offset + duration)`, and an absent, disconnected or stalled input channel. Offline the beat clock keeps the
   stem's grid, extrapolated at its tempo. Live it free-runs at the last tempo.
-- **Unknown keys:** a key with no stem or input source is a project warning, and that part reads the mix.
+- **Unknown keys:** a key with no stem or input source, or a contact signal no rule sends, is a project warning, and that part reads the mix.
 - **Seek equals play:** the fed response and the stem's grid are pure functions of the second, like everything a seek
   replays.
 - **Guidance:** take hits from a drum source and levels from a sustained one. Levels read from a drum stem pulse with

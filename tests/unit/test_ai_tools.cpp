@@ -224,6 +224,25 @@ TEST_CASE("Inspection tools read the real engine", "[ai][tools]") {
         REQUIRE(result.success);
         CHECK(result.value.at("drawCalls").get<int>() == 42);
         CHECK(result.value.at("gpuPasses").at(0).at("label") == "shadow");
+        CHECK(result.value.at("pictures").is_null()); // nothing was timed on the display, and it says so
+        CHECK(result.value.contains("picturesNote"));
+    }
+    SECTION("performance.get_stats says how evenly the pictures were shown") { // ADR-3364
+        f.ctx.setPerformanceSource([] {
+            ai::PerformanceSnapshot s;
+            s.available = true;
+            s.fps = 30.0;
+            s.pictures = {true, "projection", 33.3, {300, 40, 38, 2, 83.4, 10.0}, {3000, 400, 380, 9, 254.0, 100.0}, {}, 0};
+            return s;
+        });
+        const auto result = f.call("performance.get_stats");
+        REQUIRE(result.success);
+        const json& pictures = result.value.at("pictures");
+        CHECK(pictures.at("window") == "projection");
+        CHECK(pictures.at("last10Seconds").at("evenPercent") == 74.0);
+        CHECK(pictures.at("total").at("heldTooLong") == 400);
+        CHECK(pictures.at("total").at("heldTooShort") == 380);
+        CHECK(pictures.at("total").at("missed") == 9);
     }
 }
 

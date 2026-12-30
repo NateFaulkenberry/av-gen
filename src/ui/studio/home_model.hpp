@@ -6,7 +6,6 @@
 // the examples index (app/examples.*: readiness, why-unavailable text, hidden entries stay hidden, Live/Offline/All)
 // and the "Start here" cards. One pure function, `buildHome`, so the drawing code has nothing to decide.
 
-#include "app/examples.hpp"
 #include "app/recent_files.hpp"
 
 #include <cstddef>
@@ -34,30 +33,8 @@ struct ContinueCard {
     std::string lastOpened;
 };
 
-enum class ExampleFilter : std::uint8_t { All, Live, Offline };
-[[nodiscard]] const char* exampleFilterName(ExampleFilter filter);
-
-struct ExampleCard {
-    std::size_t index = 0;       // into the examples list
-    std::string name;
-    std::string description;
-    std::string category;
-    bool live = false;
-    app::ExampleReadiness readiness = app::ExampleReadiness::Ready;
-    std::string status;          // "", "No audio", "Not installed"
-    std::string tooltip;         // app::exampleTooltip: what is missing, and that it is not installed
-    bool canStart = false;       // "Start a project from this"
-    bool canOpen = false;        // "Open example" (in place, with the Example banner)
-    std::string unavailableReason; // why the two above are off
-};
-
-struct ExampleGroup {
-    std::string category;
-    std::vector<ExampleCard> cards;
-};
-
 struct StartHereCard {
-    std::string id;     // "describe", "example", "basics"
+    std::string id;     // "describe", "basics"
     std::string title;
     std::string body;
 };
@@ -65,7 +42,6 @@ struct StartHereCard {
 struct HomeOptions {
     std::int64_t now = 0;                    // seconds since the Unix epoch
     std::filesystem::path home;              // the person's home folder, for "~"
-    ExampleFilter filter = ExampleFilter::All;
     bool manualOnly = false;                 // agents off: no "Describe a world"
     // Whether a recent entry's file is here; defaults to app::RecentFiles::presence (a stat).
     std::function<app::RecentPresence(const app::RecentEntry&)> presence;
@@ -74,15 +50,12 @@ struct HomeOptions {
 struct HomeModel {
     std::optional<ContinueCard> continueCard; // the newest present recent project
     std::vector<RecentCard> recent;
-    std::vector<ExampleGroup> examples;
-    std::size_t exampleCount = 0;             // shown under the filter
     std::vector<StartHereCard> startHere;
     bool firstRun = false;                    // no recent projects at all
     std::string firstRunText;                 // what a project is, and where they go
 };
 
-[[nodiscard]] HomeModel buildHome(const std::vector<app::RecentEntry>& recent,
-                                  const std::vector<app::ExampleInfo>& examples, const HomeOptions& options);
+[[nodiscard]] HomeModel buildHome(const std::vector<app::RecentEntry>& recent, const HomeOptions& options);
 
 // "just now", "5 minutes ago", "3 hours ago", "yesterday", "4 days ago", else the date ("2026-10-02"); "" for
 // unknown or a time in the future.

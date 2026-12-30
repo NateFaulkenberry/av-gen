@@ -165,4 +165,31 @@ TEST_CASE("which runs open OSC and MIDI", "[control][cli][adr2133]") {
     auto quiet = liveControlFor(LiveControlAsk{.interactive = true, .oscFlag = true, .noOsc = true});
     CHECK_FALSE(quiet.osc);
     CHECK(quiet.midi);
+    // An E2E run: nothing a controller somebody is playing can reach, whatever else was asked.
+    CHECK(editor.systemMidi);
+    auto driven = liveControlFor(LiveControlAsk{.interactive = true, .e2e = true});
+    CHECK_FALSE(driven.osc);
+    CHECK_FALSE(driven.systemMidi);
+    CHECK(driven.midi); // injected input still plays
+    CHECK_FALSE(liveControlFor(LiveControlAsk{.interactive = true, .midiFlag = true, .e2e = true}).systemMidi);
+}
+
+TEST_CASE("with system MIDI off no port is opened and injected input still arrives", "[control][midi][adr2133]") {
+    // The opener is replaced, so this case never touches a port on this machine.
+    int opened = 0;
+    app::ControlHub hub;
+    hub.setMidiOpener([&](control::MidiInput&, const std::string&) -> Result<void> {
+        ++opened;
+        return {};
+    });
+    hub.setSystemMidi(false);
+    hub.setLiveMidi(true);
+    CHECK(opened == 0);
+    const std::array<std::uint8_t, 3> noteOn{0x90, 60, 100};
+    hub.injectMidi(noteOn, "test keys");
+    CHECK(hub.status().midi.messages == 1);
+    CHECK_FALSE(hub.status().midiOpen);
+    // The control: the same hub with the switch on asks for the port.
+    hub.setSystemMidi(true);
+    CHECK(opened == (control::hasMidiBackend() ? 1 : 0));
 }

@@ -102,8 +102,8 @@ analyses the stem again).
 By default the beat clock (`beat.*`, bars, `music.*`) and `response.*` follow the main mix. The **Feeds** row, under
 the Inputs table and under the Stems section, lets a source drive them instead:
 
-- **Beat**: the beat clock from this source. A clean kick or drum bus gives a steadier grid than a full mix. A running
-  MIDI clock still wins.
+- **Beat**: for a loaded song, the beat clock from this stem. A clean kick or drum bus gives a steadier grid than a
+  full mix. While live the beat comes from a MIDI clock or the transport's tempo, never from a source.
 - **Hits**: `response.low` and `response.onset` (their envelopes and the onset register) from this source. From a drum
   bus, the bass line in the mix no longer fires `response.low`.
 - **Levels**: `response.bass`, `level`, `levelSlow`, `intensity`, `sustain`, `transient`, `flux`, `mid` and `high`
@@ -138,6 +138,28 @@ whole block is disabled when there is no audio.
 
 To loop a section, turn the loop on with ⟳ or `L` and set its range; see
 [Transport](help://sequencer/transport).
+
+## Recording a take
+
+A take is what you played: the input's sound, every MIDI and OSC message, and what you moved in Perform. It is kept
+beside the project, in a `takes` folder, so it can be watched again or rendered at full quality.
+
+**Record** and **Stop** are at the top of Perform (Cmd+Shift+R). A take starts with a three second count-in, ends when
+you leave Perform, and stops by itself before the disk fills. With no audio input the take records no sound of its own, and the
+project's song is what it is heard with.
+
+The project's takes are listed in Show setup:
+
+- **Play** shows the take in Studio with the sound of that night: what the input recorded, or, with no input, the
+  project's song. Stop, Escape or Space end it. Live input is off while it plays.
+- **Render...** opens Render with the take chosen: set the size (up to 3840 x 2160) and render. The video sounds as
+  the night did: the recorded input, or, with no input, the project's song where it was playing. If an instrument's
+  sound arrived after its notes, **Sound offset** moves the sound earlier.
+- **Rename** and **Delete**. Delete moves the take to the Trash.
+
+A take plays on the project as it is now, so a changed scene answers the old playing. It does not keep the picture:
+quality, size and frame rate are those of the playback or the render. A switch to another project during a take is
+replayed, and needs that project to be where it was.
 
 ## With no audio at all
 

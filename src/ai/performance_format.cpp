@@ -560,7 +560,7 @@ CheckedStage checkStage(const json& place, const json& meets, const json& things
                 r.problem("things", fmt::format("'{}' is not a plain name, or is one of the cast", shortText(name, 40)));
                 continue;
             }
-            if (!r.object(t, where, {"at", "size", "up", "heading"})) {
+            if (!r.object(t, where, {"at", "size", "up", "heading", "gives"})) {
                 continue;
             }
             if (!t.contains("size")) {
@@ -570,6 +570,19 @@ CheckedStage checkStage(const json& place, const json& meets, const json& things
             r.numbersInto(one, t, "size", where, 3, 0.01, 100.0);
             r.numberInto(one, t, "up", where, -10.0, 100.0);
             r.numberInto(one, t, "heading", where, -360.0, 360.0);
+            if (t.contains("gives") && r.object(t["gives"], where + ".gives", {"from", "to", "by"})) { // it is caught, and carried on a little (ADR-3257)
+                json gives = json::object();
+                r.numberInto(gives, t["gives"], "from", where + ".gives", 0.0, seconds);
+                r.numberInto(gives, t["gives"], "to", where + ".gives", 0.0, seconds);
+                r.numbersInto(gives, t["gives"], "by", where + ".gives", 3, -2.0, 2.0);
+                if (gives.size() != 3) {
+                    r.problem(where + ".gives", "needs `from`, `to` and `by`");
+                } else if (gives["to"].get<double>() - gives["from"].get<double>() < 0.0999) {
+                    r.problem(where + ".gives", "lasts under 0.1 s: that is a stop, not giving with the weight");
+                } else {
+                    one["gives"] = std::move(gives);
+                }
+            }
             out.things[name] = std::move(one);
         }
     }

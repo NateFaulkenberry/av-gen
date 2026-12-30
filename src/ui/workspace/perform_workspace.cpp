@@ -1,5 +1,6 @@
 #include "ui/workspace/perform_workspace.hpp"
 
+#include "ui/live_tempo_row.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
@@ -13,11 +14,13 @@
 #include <implot.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace avgen::ui::workspace {
 
 namespace {
+constexpr float kGraphHeight = 190.0f; // the frame graph at its smallest
 
 constexpr const char* kBodyWindow = "Perform###perform.body";
 constexpr const char* kGoLiveSheet = "Go live###perform.golive";
@@ -253,8 +256,9 @@ void PerformWorkspace::draw(ImGuiID dockspace) {
         const float total = ImGui::GetContentRegionAvail().x;
         const float controlsWidth = std::clamp(total * 0.34f, 300.0f, 460.0f);
         if (ImGui::BeginChild("##perform.monitor", ImVec2(total - controlsWidth - 12.0f, 0.0f), ImGuiChildFlags_None)) {
-            drawMonitor();
-            drawPreview();
+            const float columnHeight = ImGui::GetContentRegionAvail().y;
+            drawMonitor(columnHeight);
+            askLiveRoom(columnHeight);
         }
         ImGui::EndChild();
         ImGui::SameLine();
@@ -275,6 +279,7 @@ void PerformWorkspace::drawHeader() {
         reasons += (reasons.empty() ? "" : " · ") + r;
     }
     muted(reasons.empty() ? "SHOW" : "SHOW · " + reasons, false);
+    drawRecord();
     // Right: the chord's hint and the button.
     const std::string hint = "or hold Cmd+Shift+L";
     const float buttonWidth = ImGui::CalcTextSize("Leave Perform").x + ImGui::GetStyle().FramePadding.x * 2.0f;
@@ -311,7 +316,47 @@ void PerformWorkspace::drawHeader() {
     }
 }
 
-// ADR-3343: Start is a click. Stop takes the picture off the audience's screen, so it is held, as leaving by the keys is.
+// Record and Stop (ADR-3336): always here, a click or Cmd+Shift+R each way. What it shows is the operator's only.
+void PerformWorkspace::drawRecord() {
+    if (!host.recordFacts || !host.toggleRecord) {
+        return;
+    }
+    const RecordFacts f = host.recordFacts();
+    const Palette& p = palette();
+    ImGui::SameLine(0.0f, 24.0f);
+    ImGui::BeginDisabled(!f.recording && !f.refusal.empty());
+    const float width = ImGui::CalcTextSize("Record").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    if (ImGui::Button(f.recording ? "Stop###perform.record" : "Record###perform.record", ImVec2(width, 0.0f))) {
+        host.toggleRecord();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (f.recording) {
+        ImGui::PushStyleColor(ImGuiCol_Text, p.live);
+        ImGui::TextUnformatted(kit::icon::kDot);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (f.countIn > 0.0) {
+            ImGui::TextUnformatted(fmt::format("Starting in {}", static_cast<int>(std::ceil(f.countIn))).c_str());
+            ImGui::SameLine();
+        }
+        ImGui::TextUnformatted(f.status.c_str());
+        ImGui::SameLine();
+        if (f.noSound) {
+            muted("No sound", false);
+        } else {
+            ImGui::ProgressBar(std::clamp(f.level, 0.0f, 1.0f), ImVec2(60.0f, ImGui::GetFontSize() * 0.6f), "");
+        }
+    } else if (!f.refusal.empty()) {
+        muted(f.refusal, false);
+    } else if (!f.notice.empty()) {
+        muted(f.notice, false);
+    } else if (f.noSound) {
+        muted("No audio input: no sound", false);
+    }
+}
+
+// ADR-3343: Start and Stop are each a click.
 void PerformWorkspace::drawProjectionButton(float width) {
     if (!host.projecting || !host.startProjection || !host.stopProjection) {
         return;
@@ -321,24 +366,15 @@ void PerformWorkspace::drawProjectionButton(float width) {
     ImGui::BeginDisabled(!active && !usable);
     const bool clicked = projectionButton(active, ImVec2(width, 0.0f));
     ImGui::EndDisabled();
-    const bool held = active && ImGui::IsItemActive();
-    const ImVec2 from = ImGui::GetItemRectMin();
-    const ImVec2 to = ImGui::GetItemRectMax();
-    if (stopProjectionHold_.update(held, dt_)) {
-        host.stopProjection();
-        return;
-    }
-    if (stopProjectionHold_.holding()) {
-        const float x = from.x + (to.x - from.x) * static_cast<float>(stopProjectionHold_.progress());
-        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(from.x, to.y - 3.0f), ImVec2(x, to.y), IM_COL32_WHITE);
-    }
-    if (clicked && !active) {
-        host.startProjection();
+    if (clicked) {
+        active ? host.stopProjection() : host.startProjection();
     }
 }
 
-void PerformWorkspace::drawMonitor() {
+// The graph takes what the column has over the monitor's own lines.
+void PerformWorkspace::drawMonitor(float columnHeight) {
     const studio::MonitorView& v = view_;
+    const float top = ImGui::GetCursorPosY();
     heading("Monitor");
     // On the heading's own line, so nothing moves when it comes and goes.
     playingShown_ = host.playingLine ? host.playingLine() : std::string();
@@ -348,7 +384,8 @@ void PerformWorkspace::drawMonitor() {
         ImGui::TextUnformatted(playingShown_.c_str());
         ImGui::PopStyleColor();
     }
-    if (ImPlot::BeginPlot("##perform.graph", ImVec2(-1, 190), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect |
+    const float graphHeight = std::max(kGraphHeight, columnHeight - belowGraph_);
+    if (ImPlot::BeginPlot("##perform.graph", ImVec2(-1, graphHeight), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect |
                                                                   ImPlotFlags_NoMouseText)) {
         ImPlot::SetupAxes("seconds ago", "ms", ImPlotAxisFlags_None, ImPlotAxisFlags_None);
         ImPlot::SetupAxesLimits(-v.graphSeconds, 0.0, 0.0, std::max(v.graph.peak, v.frameBudgetMs) * 1.15, ImPlotCond_Always);
@@ -394,6 +431,10 @@ void PerformWorkspace::drawMonitor() {
         muted(v.rungNote);
     }
     toned(v.droppedTone, v.droppedText);
+    toned(v.even.tone, v.even.text);
+    if (!v.unevenText.empty()) {
+        muted(v.unevenText, false);
+    }
     ImGui::Separator();
     toned(v.midi.tone, v.midi.text);
     toned(v.osc.tone, v.osc.text);
@@ -402,6 +443,7 @@ void PerformWorkspace::drawMonitor() {
     if (!v.analysis.empty()) {
         muted(v.analysis, false);
     }
+    belowGraph_ = ImGui::GetCursorPosY() - top - graphHeight;
 }
 
 void PerformWorkspace::drawSetList() {
@@ -454,46 +496,17 @@ void PerformWorkspace::drawSetList() {
     ImGui::Spacing();
 }
 
-// ADR-3343: what the audience sees, under the monitor: the live target itself, or a line saying why there is none.
-void PerformWorkspace::drawPreview() {
-    picture_ = {};
-    if (!host.preview) {
+// ADR-3343: the room the live target is sized for: the column's width, and its height under a monitor whose graph is
+// at its smallest, so the show is drawn at one size however tall the graph is on screen.
+void PerformWorkspace::askLiveRoom(float columnHeight) {
+    if (!host.liveRoom) {
         return;
     }
-    ImGui::Spacing();
-    ImGui::Separator();
-    heading("Output");
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float maxW = avail.x;
-    const float maxH = avail.y - ImGui::GetTextLineHeightWithSpacing();
-    if (maxW < 80.0f || maxH < 45.0f) {
-        return; // no room: the monitor is what matters
-    }
-    const studio::PreviewView v = host.preview(maxW, maxH);
-    float w = maxW;
-    float h = v.frame.width > 0 ? maxW * static_cast<float>(v.frame.height) / static_cast<float>(v.frame.width)
-                                : maxW * 9.0f / 16.0f;
-    if (h > maxH) {
-        w *= maxH / h;
-        h = maxH;
-    }
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    ImDrawList* list = ImGui::GetWindowDrawList();
-    const Palette& p = palette();
-    if (v.decision.mode == studio::PreviewMode::Live && v.texture != 0) {
-        ImGui::Image(static_cast<ImTextureID>(v.texture), ImVec2(w, h));
-        picture_ = {true, v.width, v.height, w, h};
-        list->AddRect(at, ImVec2(at.x + w, at.y + h), p.border);
-        char size[48];
-        std::snprintf(size, sizeof(size), "%u x %u", v.width, v.height);
-        muted(size, false);
-    } else {
-        const std::string placeholder = studio::previewPlaceholder(v.decision);
-        ImGui::Dummy(ImVec2(w, h));
-        list->AddRectFilled(at, ImVec2(at.x + w, at.y + h), p.lane);
-        list->AddRect(at, ImVec2(at.x + w, at.y + h), p.border);
-        const ImVec2 size = ImGui::CalcTextSize(placeholder.c_str());
-        list->AddText(ImVec2(at.x + (w - size.x) * 0.5f, at.y + (h - size.y) * 0.5f), p.textMuted, placeholder.c_str());
+    const float overhead = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 2.0f;
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float height = columnHeight - belowGraph_ - kGraphHeight - overhead;
+    if (width >= 80.0f && height >= 45.0f) {
+        host.liveRoom(width, height);
     }
 }
 
@@ -501,6 +514,8 @@ void PerformWorkspace::drawControls() {
     drawSetList();
     heading("Live input");
     muted(studio::kNotUndoneLabel, false);
+    ImGui::Spacing();
+    drawLiveTempo(port_->engine()); // ADR-3359
     ImGui::Spacing();
     for (const studio::PerformerState& s : controls_.read()) {
         const studio::PerformerSpec& spec = studio::performerSpec(s.id);

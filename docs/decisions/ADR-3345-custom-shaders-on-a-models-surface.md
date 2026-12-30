@@ -1,6 +1,22 @@
 # ADR-3345: Custom shaders on a model's surface
 
-Status: accepted for version 1; not built yet. Movement and scattered copies are not part of it.
+Status: accepted for version 1; step 1 is built. Movement and scattered copies are not part of it.
+
+## What is built, and what changed from the plan
+
+One surface shader on a still model, through the tools, with its inputs, undo, save, Save As, live fallback and the guard.
+
+- **It is a shader layer of a new stage, `surface`.** The plan had tools and parameters of its own (`material_shader.*`, `materialShader/<name>/`). The file format, header, inputs, project block,
+  staged check, undo step, hot reload, Save As and bundles would have been the same code twice. So the shader tools take a source that defines `fn surface` and a `node` (and `material`), a project's
+  `shaders` entry carries both, and an input is `shader/<name>/<input>`.
+- **`base`.** The function gets the model's own material with its textures applied, and returns the same structure changed. The author samples no textures.
+- **Where it goes.** The entity shader's text, with ten named pieces replaced: the program's evaluation becomes the call, and the texture reads after it go (they are in `base`). A piece that is missing
+  or there twice is an error, and a test holds `pbr_shade.wgsl` to it. The engine's own shader files and pipelines are untouched.
+- **Names.** The entity shader has hundreds of module names. The author's own get a prefix in both modules; messages and columns are put back.
+- **Two uniform buffers for each version**, the standard ones and the inputs, not one shared 4 KB buffer: the bind group is per material anyway, and a new version can have other inputs than the one still drawing.
+- **The check** compiles and times the function alone on a sphere that fills the picture, so a mistake is reported against the author's lines. The lit pipeline is compiled by the preview.
+- **Skinned models are refused** until step 3. The other limits and refusals are the ones below.
+- **Not measured yet:** the frame's cost, compile time and memory, and with them the limit of eight and the choice of building with every lighting feature on.
 
 ## Decision in short
 
@@ -14,7 +30,7 @@ It gets the position, normal, uv, view direction, time, audio, beat, object iden
 Programs share one shader for the whole scene, so one that fails to compile takes the others back to the interpreter. A custom material gets a module and pipelines of its own: one for plain meshes and
 one for skinned, each only if used. Its transparency and sidedness come from the material. Existing materials keep their pipelines and pictures.
 
-- **How many:** eight custom materials in a scene, up to sixteen pipelines. The ninth is refused with a reason.
+- **How many:** eight custom materials in a scene, up to sixteen pipelines. The ninth is refused with a reason, by the check as by adding it and switching it on.
 - **Compile time:** a program variant recompiles the same shader, and those took 1 to 46 s cold and 12 to 20 ms once cached (ADR-1812, ADR-1815). Metal compiles two at a time, so eight new materials could
   take minutes, once per machine.
 - **Memory:** not measured anywhere in the code or records. Step 1 measures it, and the limit of eight stands or falls on it.
@@ -76,7 +92,7 @@ materials are drawn solid there today, so a see-through custom material is refus
 - **Failure:** the material falls back to the last good version or the plain one, with the author's line. Invalid numbers are replaced, so one bad pixel cannot
   spread through bloom.
 - **Not reached:** shadows and cutouts follow the model's own shape and texture. Glass refraction and the extra glossy reflection pass skip a custom material, which keeps environment reflections.
-- **Path-traced and hybrid renders:** they cannot run it. They use the plain material, and the render says which materials were replaced.
+- **Path-traced and hybrid renders:** they cannot run it. They use the plain material, and say which models that was: `render.coverage` before the render, and the result's warnings and `trace.drawnPlain` after it, over all its frames. A glass model that wears a shader is traced as glass: the raster has it among its opaque surfaces, which a traced picture stands in for, so leaving it to the raster would lose it.
 
 ## What version 1 cannot do, and how it says so
 

@@ -559,6 +559,12 @@ AttachEndpoint::AttachEndpoint(std::shared_ptr<State> state) : state_(std::move(
 
 AttachEndpoint::~AttachEndpoint() { stop(); }
 
+std::filesystem::path attachParentDir(const std::filesystem::path& preferred) {
+    // The socket `start` makes: <parent>/avgen-attach-XXXXXX/s, with its terminating byte.
+    const bool fits = (preferred / "avgen-attach-XXXXXX" / "s").native().size() < sizeof(sockaddr_un::sun_path);
+    return fits ? preferred : std::filesystem::path("/tmp");
+}
+
 Result<std::unique_ptr<AttachEndpoint>> AttachEndpoint::start(AttachOptions options) {
     if (!kHavePeerCredentials) {
         return fail("attach: this platform cannot name a socket's peer");

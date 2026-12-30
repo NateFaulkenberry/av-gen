@@ -426,3 +426,5 @@ I check each result myself before reporting it: read the change, rerun its tests
 ## Closed on 2026-12-25
 
 The owner decided to finish without chords, melody and time signatures such as 5/4 and 7/8, and without an "Analyze song" button for now (ADR-3212). Results are in [05-evaluation.md](05-evaluation.md).
+
+Two smaller items were closed on 2026-12-29. **The agent's own reading of a song is not saved** in the project: the stored analysis and the conversation have been enough, and a saved opinion would go out of date without anyone noticing. **Metal stays untested**, because no song that may be used was found.

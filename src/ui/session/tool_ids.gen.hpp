@@ -33,6 +33,7 @@ inline constexpr ToolId asset_list{.name = "asset.list", .domain = "asset", .exe
 inline constexpr ToolId asset_search{.name = "asset.search", .domain = "asset", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId asset_get{.name = "asset.get", .domain = "asset", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId asset_import{.name = "asset.import", .domain = "asset", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Never, .liveShowWhy = "an import changes the show's project"};
+inline constexpr ToolId asset_set_notes{.name = "asset.set_notes", .domain = "asset", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it writes into the show's project"};
 inline constexpr ToolId asset_list_importable{.name = "asset.list_importable", .domain = "asset", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId asset_import_audio{.name = "asset.import_audio", .domain = "asset", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "it replaces what the audience is hearing"};
 inline constexpr ToolId sequence_add_marker{.name = "sequence.add_marker", .domain = "sequence", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
@@ -134,6 +135,7 @@ inline constexpr ToolId transport_get_policy{.name = "transport.get_policy", .do
 inline constexpr ToolId transport_set_policy{.name = "transport.set_policy", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId transport_step{.name = "transport.step", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a step moves the show's own clock"};
 inline constexpr ToolId render_capture{.name = "render.capture", .domain = "render", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
+inline constexpr ToolId rehearsal_run{.name = "rehearsal.run", .domain = "rehearsal", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId render_start{.name = "render.start", .domain = "render", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId job_status{.name = "job.status", .domain = "job", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId job_wait{.name = "job.wait", .domain = "job", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
@@ -216,7 +218,7 @@ inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 202> kAll{
+inline constexpr std::array<ToolId, 204> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -238,6 +240,7 @@ inline constexpr std::array<ToolId, 202> kAll{
     asset_search,
     asset_get,
     asset_import,
+    asset_set_notes,
     asset_list_importable,
     asset_import_audio,
     sequence_add_marker,
@@ -339,6 +342,7 @@ inline constexpr std::array<ToolId, 202> kAll{
     transport_set_policy,
     transport_step,
     render_capture,
+    rehearsal_run,
     render_start,
     job_status,
     job_wait,

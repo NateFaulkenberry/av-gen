@@ -393,6 +393,7 @@ TEST_CASE("A project with sonic.live turns live input on in the live editor, and
     std::filesystem::create_directories(dir);
     const auto write = [&](const char* name, nlohmann::json sonic) {
         nlohmann::json p = {{"format", "avgen-project"}, {"version", 4}};
+        p["control"] = {{"midi", {{"enabled", false}}}}; // live control is on below; no device is opened
         if (!sonic.is_null()) {
             p["sonic"] = std::move(sonic);
         }
@@ -406,6 +407,9 @@ TEST_CASE("A project with sonic.live turns live input on in the live editor, and
 
     // The editor's engine (live control on). With live control off -- a render, a trace -- nothing turns on.
     app::Engine editor(app::EngineMode::Live);
+    auto quiet = editor.control().map();
+    quiet.midiEnabled = false; // the default map would open this computer's MIDI
+    editor.control().setMap(quiet);
     editor.setLiveControl(true); // ADR-2133: the app turns it on for the interactive editor
     REQUIRE(editor.loadProject(liveProject).has_value());
     CHECK(editor.liveSonic());

@@ -30,6 +30,7 @@ API level 4. A failed call returns `{success: false, error: {code, message, reco
 | `schema.range` | error | A number is outside the range the schema publishes for its key. |
 | `schema.invalid` | error | Any other schema violation: a wrong constant (`format`, `version`), an array of the wrong length, a value matching none of a key's allowed forms. The message is the validator's. |
 | `scene.unknownKey` | warning | A scene key the engine does not read. A file on disk is only warned about (ADR-278); `document.patch` refuses a patch that adds one with INVALID_ARGUMENTS and this pointer. `_` keys are notes and exempt. |
+| `scene.noEffect` | warning | An `add` or `replace` of a `document.patch` left no trace: the scene reads the same without it, because the value is what the engine does anyway or the engine does not read it there. `pointer` names it. |
 | `scene.parse` | error | The engine refused the scene document when it built a composition from it, on a private engine; the message is the parser's. |
 | `scene.missing` | error | The project names a scene that did not load, so the orb stands in for its world (requireProjectScene). |
 | `project.parse` | error | The engine refused the project document (Engine::loadProject failed); the message is the loader's. |

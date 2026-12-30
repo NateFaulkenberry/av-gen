@@ -384,6 +384,9 @@ ShaderStack::ShaderStack(gpu::Context& context, gpu::ShaderLibrary& shaders) : c
 void ShaderStack::sync(const shaders::ShaderLayerSet& layers) {
     std::vector<std::uint32_t> present;
     for (const auto& layer : layers.layers()) {
+        if (layer->stage == shaders::LayerStage::Surface) {
+            continue; // ADR-3345: rendering/surface_shaders.cpp draws it, on the model
+        }
         present.push_back(layer->id);
         auto it = layers_.find(layer->id);
         if (it == layers_.end()) {

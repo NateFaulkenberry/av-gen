@@ -36,6 +36,7 @@ enum class FindingCode : std::uint8_t {
     SchemaRange,
     SchemaInvalid,
     SceneUnknownKey,
+    SceneNoEffect,
     SceneParse,
     SceneMissing,
     ProjectParse,
@@ -59,7 +60,7 @@ struct FindingCodeInfo {
     std::string_view meaning;
 };
 
-inline constexpr std::array<FindingCodeInfo, 20> kFindingCodes = {{
+inline constexpr std::array<FindingCodeInfo, 21> kFindingCodes = {{
     {FindingCode::SchemaType, "schema.type", FindingSeverity::Error,
      "A value has the wrong JSON type for its key in the generated document schema (a string where a number "
      "belongs, an array of the wrong length is schema.invalid). `pointer` names the value."},
@@ -77,6 +78,9 @@ inline constexpr std::array<FindingCodeInfo, 20> kFindingCodes = {{
     {FindingCode::SceneUnknownKey, "scene.unknownKey", FindingSeverity::Warning,
      "A scene key the engine does not read. A file on disk is only warned about (ADR-278); `document.patch` "
      "refuses a patch that adds one with INVALID_ARGUMENTS and this pointer. `_` keys are notes and exempt."},
+    {FindingCode::SceneNoEffect, "scene.noEffect", FindingSeverity::Warning,
+     "An `add` or `replace` of a `document.patch` left no trace: the scene reads the same without it, because the "
+     "value is what the engine does anyway or the engine does not read it there. `pointer` names it."},
     {FindingCode::SceneParse, "scene.parse", FindingSeverity::Error,
      "The engine refused the scene document when it built a composition from it, on a private engine; the "
      "message is the parser's."},

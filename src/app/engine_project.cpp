@@ -1555,6 +1555,35 @@ std::size_t Engine::dropPinnedOverrides() {
     return pinned.paths.size();
 }
 
+Result<void> Engine::reloadCurrentProject(const std::filesystem::path& scratch) {
+    if (auto r = writeProjectCopy(scratch); !r) {
+        return std::unexpected(r.error());
+    }
+    return returnTo(projectPlace(), scratch);
+}
+
+Engine::ProjectPlace Engine::projectPlace() const {
+    return {projectPath_,     compositionPath_,     sceneEdit_,       sceneEdit_.projectGeneration == projectGeneration_,
+            projectBaseline_, projectBaselineValid_, parameterBasis_, revisions_};
+}
+
+Result<void> Engine::returnTo(const ProjectPlace& place, const std::filesystem::path& copy) {
+    if (auto r = loadProject(copy); !r) {
+        return std::unexpected(r.error());
+    }
+    projectPath_ = place.project;
+    compositionPath_ = place.composition;
+    sceneEdit_ = place.sceneEdit;
+    if (place.editedThisDocument) {
+        sceneEdit_.projectGeneration = projectGeneration_;
+    }
+    projectBaseline_ = place.baseline;
+    projectBaselineValid_ = place.baselineValid;
+    parameterBasis_ = place.basis;
+    revisions_ = place.revisions;
+    return {};
+}
+
 Result<void> Engine::writeProjectCopy(const std::filesystem::path& path) {
     // While a save is being written the engine already counts its edits as saved and the scene file is still the old
     // one: the copy carries the live scene whole.
@@ -3663,6 +3692,9 @@ void Engine::newProject() {
     controlHub_.setMap(control::ControlMap{});
     outputs_ = nlohmann::json::array();
     setTempoSource(TempoSource::Analysis);
+    clock_.live = {}; // ADR-3359: beat 1 is the start
+    pendingBeatMark_ = -1;
+    taps_.clear();
     // The meter's settings belong to a piece (ADR-896); a new one starts detected.
     setMeterSettings(MeterSettings{});
     ensureControlSource();

@@ -121,6 +121,8 @@ struct ParticlePreRoll {
 };
 [[nodiscard]] ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps, double window = 0.0);
 
+class TakeRender;
+
 class RenderJob {
 public:
     // `engine` must be an Offline engine with the project already loaded. `baseDir` resolves a
@@ -392,6 +394,8 @@ private:
     // which is `startSeconds` minus a whole number of frames), and how many frames it discards before the range.
     [[nodiscard]] double playStartSeconds() const;
     [[nodiscard]] std::uint64_t playHistoryFrames() const;
+    // The next frame of the job's clock, or of its take: the engine is updated to it.
+    [[nodiscard]] Result<FrameTime> advance();
     // Hands completed readbacks to the encoders; `all` waits for every frame in flight first.
     [[nodiscard]] Result<void> drain(bool all);
     void handleFrame(gpu::ReadbackRing::Frame frame);
@@ -410,6 +414,7 @@ private:
     gpu::Context& context_;
     gpu::ShaderLibrary& shaders_;
     std::unique_ptr<Engine> engine_;
+    std::unique_ptr<TakeRender> take_; // after engine_, which it plays into
     RenderSettings settings_;
     std::filesystem::path baseDir_;
     std::filesystem::path output_;

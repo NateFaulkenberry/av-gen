@@ -55,15 +55,13 @@ struct DirectionBox {
     int drawnFrame = -100;
 };
 
-// The surfaces' own state between frames: sheet buffers, the Home filter.
+// The surfaces' own state between frames: sheet buffers.
 struct SurfaceState {
     std::array<DirectionBox, 5> direction;
-    ExampleFilter filter = ExampleFilter::All;
     bool newSheet = false;
     std::array<char, 128> name{};
     std::array<char, 1024> description{};
     int start = 0; // StartingPoint
-    std::size_t example = 0;
     // New Project's audio: every file chosen, and which one is the project's own track. `mainChosen` is set once the
     // person picks the main track themselves; until then the default rule follows the list.
     std::vector<std::string> audio;
@@ -90,8 +88,8 @@ void drawProjectSurfaces(ProjectController& controller, StudioStore& store, Surf
 bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host,
                           shell::WorkspaceId id, ImGuiID dockspace);
 
-// Opens the New-project sheet (File > New Project, Home, Cmd+N), optionally starting from an example.
-void openNewProjectSheet(SurfaceState& ui, std::optional<std::size_t> example = std::nullopt);
+// Opens the New-project sheet (File > New Project, Home, Cmd+N).
+void openNewProjectSheet(SurfaceState& ui);
 // Opens the Save-as sheet (File > Save Project As, scratch work's Save).
 void openSaveAsSheet(SurfaceState& ui, const std::string& suggestedName);
 

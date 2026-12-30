@@ -33,6 +33,8 @@ It lands in the same frame it arrives in. The engine reads MIDI before it evalua
    - **Receiving**: whether it is actually sending. A connected keyboard that nobody plays is not receiving.
    - **Channels 1-16**: which channels it has sent on. Each cell lights up as messages arrive.
    - Its message and clock counts.
+   **Clock from** on the same tab chooses whose clock is followed (see
+   [MIDI and OSC](help://modulation/external-control)).
 3. Untick a device to switch it off on this computer. Its messages are still listed in the monitor, marked
    *switched off*, and nothing else uses them. The choice is saved in the app settings, not in the project.
 4. **Rescan** reopens MIDI input. **Listen to all inputs** clears a device filter that a project or Show setup
@@ -157,6 +159,10 @@ Select a row to edit it below the table. Only the controls that apply to its sou
 - **Off / on**: the two values the destination moves between.
 - **Velocity curve**.
 
+**The sustain pedal** (CC 64) holds gates. A key let go while the pedal of its device and channel is down stays held
+until the pedal comes up. Toggles, triggers and app actions are not affected. A mapping of CC 64 itself still receives
+the pedal, so a project that does its own pedal logic keeps it, and its gates are now held by the pedal as well.
+
 **Combine** says what happens when several mappings drive one destination:
 
 - **Replace**: the latest message wins. This is the default, and what bindings always did.
@@ -184,6 +190,8 @@ A pad, button or key can fire one of the keyboard's commands:
 | Return to start | Return |
 | Next live scene | Page Down |
 | Previous live scene | Page Up |
+| Tap tempo | **Tap**, while live |
+| Beat 1 now | **Beat 1 now**, while live |
 
 An action fires once per press: on a note-on, on a program change, or when a knob or button crosses half-way upwards.
 A button that sends 127 and then 0 is one press. The live scene actions work as Page Up and Page Down do: while a live
@@ -325,7 +333,7 @@ Note names use **middle C = C4** (note 60), as macOS and Ableton Live do. Some d
 | Polyphonic key pressure | yes | per note or note range |
 | NRPN / RPN | yes | decoded from CC 99/98 (101/100) and 6/38/96/97; 7- or 14-bit |
 | Program change | yes | as a trigger (one program) or a value (any program); it also drives the live scene switcher |
-| Clock, start, stop, continue | no | they drive the tempo (see [MIDI and OSC](help://modulation/external-control)) |
+| Clock, start, stop, continue, song position | no | they drive the tempo and, if asked, playback (see [MIDI and OSC](help://modulation/external-control)) |
 | System exclusive | no | ignored |
 
 ### NRPN and RPN

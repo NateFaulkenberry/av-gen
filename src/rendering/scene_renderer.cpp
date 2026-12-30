@@ -455,6 +455,19 @@ Result<void> SceneRenderer::initPart0() {
         desc.entryCount = entries.size();
         desc.entries = entries.data();
         materialLayout_ = device.CreateBindGroupLayout(&desc);
+        // ADR-3345: the same group with a surface shader's two uniforms after it, for its pipelines only.
+        std::array<wgpu::BindGroupLayoutEntry, 15> surface{};
+        std::copy(entries.begin(), entries.end(), surface.begin());
+        for (std::uint32_t i = 13; i < 15; ++i) {
+            surface[i].binding = i;
+            surface[i].visibility = wgpu::ShaderStage::Fragment;
+            surface[i].buffer.type = wgpu::BufferBindingType::Uniform;
+        }
+        surface[13].buffer.minBindingSize = sizeof(shaders::StdUniforms);
+        desc.label = "surface-material-layout";
+        desc.entryCount = surface.size();
+        desc.entries = surface.data();
+        surfaceMaterialLayout_ = device.CreateBindGroupLayout(&desc);
     }
     {
         std::array<wgpu::BindGroupLayoutEntry, 6> entries{};
@@ -513,6 +526,9 @@ Result<void> SceneRenderer::initPart0() {
         desc.bindGroupLayoutCount = layouts.size();
         desc.bindGroupLayouts = layouts.data();
         scenePipelineLayout_ = device.CreatePipelineLayout(&desc);
+        layouts[2] = surfaceMaterialLayout_; // ADR-3345
+        desc.label = "surface-pipeline-layout";
+        surfacePipelineLayout_ = device.CreatePipelineLayout(&desc);
     }
     { // ADR-1820: glossy SSR's pyramid and group 3 (its pipelines are built the first frame a scene asks)
         glossySsr_ = std::make_unique<GlossySsr>(context_, shaders_);
@@ -674,6 +690,14 @@ Result<void> SceneRenderer::initPart2() {
                 }
             }
             return true;
+        });
+    // ADR-3345: every lighting feature on, so a scene that starts using one never waits for a surface to be built again.
+    surfaceShaders_ = std::make_unique<SurfaceShaders>(
+        context_, shaders_, [this](const wgpu::ShaderModule& module, std::size_t variant, const SurfaceShaders::Start& start) {
+            static constexpr LitVariant kOrder[] = {LitVariant::OpaqueCull, LitVariant::OpaqueNoCull, LitVariant::Blend};
+            return createLitPipeline(module, kOrder[variant], nullptr, false, &start, kAllLitFeatures, false, false,
+                                     &surfacePipelineLayout_)
+                .has_value();
         });
     // ADR-099: water draws inside the scene pass with the scene's own frame, object and IBL
     // groups, and one of its own for the surface settings.
@@ -1355,6 +1379,7 @@ Result<void> SceneRenderer::createAuxTargets(std::uint32_t width, std::uint32_t 
 }
 
 void SceneRenderer::setInteractivePipelineDeferral(bool on) {
+    deferOnDemand_ = on;
     if (procedurals_) {
         procedurals_->setDeferredPipelines(on);
     }
@@ -1364,7 +1389,11 @@ void SceneRenderer::setInteractivePipelineDeferral(bool on) {
 }
 
 std::size_t SceneRenderer::onDemandPipelinesPending() const {
-    return (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0);
+    std::size_t pending = (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0);
+    for (const auto& slot : entityRefractBuilding_) {
+        pending += slot && !slot->done ? 1 : 0;
+    }
+    return pending;
 }
 
 void SceneRenderer::retainOnDemandPipelines() {
@@ -1373,6 +1402,17 @@ void SceneRenderer::retainOnDemandPipelines() {
     }
     if (volumes_) {
         volumes_->retainOnDemandPipelines();
+    }
+    for (const auto& slot : entityRefractBuilding_) {
+        if (slot && slot->done && !slot->failed) {
+            gpu::retainPipeline(context_.device(), slot->pipeline);
+        }
+    }
+    for (const wgpu::RenderPipeline* made :
+         {&entityRefractCull_, &entityRefractNoCull_, &entityRefractDepth_, &entityRefractDepthCull_}) {
+        if (*made) {
+            gpu::retainPipeline(context_.device(), *made);
+        }
     }
 }
 
@@ -1504,7 +1544,8 @@ static_assert(sizeof(scene::Vertex) == 32);
 Result<wgpu::RenderPipeline> SceneRenderer::createLitPipeline(const wgpu::ShaderModule& module, LitVariant variant,
                                                                wgpu::RenderPipeline* startInto, bool programTextures,
                                                                const CompiledMaterialVariants::Start* sink,
-                                                               std::uint32_t litFeatures, bool refract, bool ssr) {
+                                                               std::uint32_t litFeatures, bool refract, bool ssr,
+                                                               const wgpu::PipelineLayout* layout) {
     VertexLayoutStorage vertex;
     wgpu::BlendState blend{};
     blend.color.operation = wgpu::BlendOperation::Add;
@@ -1574,7 +1615,9 @@ Result<wgpu::RenderPipeline> SceneRenderer::createLitPipeline(const wgpu::Shader
                                : variant == LitVariant::OpaqueNoCull ? "pbr-opaque-twosided"
                                                                      : "pbr-blend");
     desc.label = ssr ? "pbr-glossy-ssr" : label;
-    desc.layout = ssr ? glossySsr_->pipelineLayout() : scenePipelineLayout_; // ADR-1820: group 3 + the pyramid
+    desc.layout = layout != nullptr ? *layout
+                  : ssr             ? glossySsr_->pipelineLayout() // ADR-1820: group 3 + the pyramid
+                                    : scenePipelineLayout_;
     desc.vertex.module = module;
     // `vs_main` plus the Effect Library's per-entity displacement (pbr.wgsl); the depth-only pipeline
     // below uses the same entry, so the prepass, the shadows and the colour see the same surface.
@@ -1624,16 +1667,57 @@ bool SceneRenderer::ensureEntitySsrPipelines(std::uint32_t litFeatures) {
 bool SceneRenderer::ensureEntityRefractPipelines(std::uint32_t litFeatures) {
     // ADR-1819: specialised to the scene's lit features (ADR-1815), as the opaque entities around the glass are: the
     // general shader on the glass's pixels cost +1.3 ms on the S3 lab. Rebuilt when the (sticky) mask grows.
-    if (entityRefractCull_ && entityRefractNoCull_ && entityRefractDepth_ && entityRefractDepthCull_ &&
-        entityRefractFeatures_ == litFeatures) {
+    // Pipelines for a smaller feature mask still draw glass while the ones for a grown mask are built.
+    bool have = entityRefractCull_ && entityRefractNoCull_ && entityRefractDepth_ && entityRefractDepthCull_;
+    if (have && entityRefractFeatures_ == litFeatures) {
         return true;
     }
     if (entityRefractFailed_ || !pbrModule_) {
         return false;
     }
-    entityRefractFeatures_ = litFeatures;
-    auto a = createLitPipeline(pbrModule_, LitVariant::OpaqueCull, nullptr, false, nullptr, litFeatures, true);
-    auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, false, nullptr, litFeatures, true);
+    if (entityRefractBuilding_[0]) {
+        for (const auto& slot : entityRefractBuilding_) {
+            if (!slot->done) {
+                return have;
+            }
+        }
+        for (const auto& slot : entityRefractBuilding_) {
+            if (slot->failed) {
+                log::warn("the entity refraction pipelines failed ({}); refractive entities draw opaque (ADR-1819)",
+                          slot->error);
+                entityRefractFailed_ = true;
+                entityRefractBuilding_ = {};
+                return false;
+            }
+        }
+        entityRefractCull_ = entityRefractBuilding_[0]->pipeline;
+        entityRefractNoCull_ = entityRefractBuilding_[1]->pipeline;
+        entityRefractDepth_ = entityRefractBuilding_[2]->pipeline;
+        entityRefractDepthCull_ = entityRefractBuilding_[3]->pipeline;
+        entityRefractFeatures_ = entityRefractBuildingFeatures_; // a mask grown meanwhile is built from the next frame
+        entityRefractBuilding_ = {};
+        log::info("entity refraction pipelines built (an imported glass or a refractive entity; ADR-1819)");
+        return true;
+    }
+    const auto background = [this](std::size_t i) -> CompiledMaterialVariants::Start {
+        entityRefractBuilding_[i] = std::make_shared<gpu::BackgroundPipeline>();
+        return [this, slot = entityRefractBuilding_[i]](const wgpu::RenderPipelineDescriptor& d) {
+            gpu::startBackgroundRenderPipeline(context_.device(), &d, slot);
+        };
+    };
+    CompiledMaterialVariants::Start startCull;
+    CompiledMaterialVariants::Start startNoCull;
+    if (deferOnDemand_) {
+        startCull = background(0);
+        startNoCull = background(1);
+        entityRefractBuildingFeatures_ = litFeatures;
+    } else {
+        entityRefractFeatures_ = litFeatures;
+    }
+    auto a = createLitPipeline(pbrModule_, LitVariant::OpaqueCull, nullptr, false, startCull ? &startCull : nullptr,
+                               litFeatures, true);
+    auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, false,
+                               startNoCull ? &startNoCull : nullptr, litFeatures, true);
     // The depth lay-down: the prepass's stages inside the scene pass, its colour targets written by nothing.
     VertexLayoutStorage vertex;
     std::array<wgpu::ColorTargetState, kSceneTargetCount> colorTargets{};
@@ -1661,6 +1745,13 @@ bool SceneRenderer::ensureEntityRefractPipelines(std::uint32_t litFeatures) {
     desc.multisample.count = 1;
     desc.multisample.mask = 0xFFFFFFFFu;
     desc.fragment = &fragment;
+    if (deferOnDemand_) {
+        background(2)(desc);
+        desc.label = "entity-refract-depth-cull"; // ADR-3365
+        desc.primitive.cullMode = wgpu::CullMode::Back;
+        background(3)(desc);
+        return have;
+    }
     auto c = finishPipeline(desc, "entity-refract-depth");
     desc.label = "entity-refract-depth-cull"; // ADR-3365: laid down for the faces the colour draws
     desc.primitive.cullMode = wgpu::CullMode::Back;
@@ -2467,6 +2558,7 @@ void SceneRenderer::setCompiledMaterials(CompiledMaterialsMode mode) {
 
 std::size_t SceneRenderer::compiledMaterialsPending() const {
     return procedurals_->pendingCompiles() + (entityMaterials_ ? entityMaterials_->pendingCompiles() : 0) +
+           (surfaceShaders_ ? surfaceShaders_->pending() : 0) + // ADR-3345
            skinning_->compiledMaterialsPending() + sdfs_->compiledMaterialsPending();
 }
 
@@ -2899,12 +2991,16 @@ Result<void> SceneRenderer::reloadEngineShaders() {
             entityRefractDepth_ = nullptr;
             entityRefractDepthCull_ = nullptr;
             entityRefractFailed_ = false;
+            entityRefractBuilding_ = {};
             entitySsrCull_ = nullptr; // ADR-1820
             entitySsrNoCull_ = nullptr;
             entitySsrFailed_ = false;
             sdfs_->setMeshPipelines(litOpaqueCull_, litOpaqueNoCull_);
             if (entityMaterials_) {
                 entityMaterials_->reset(); // ADR-1812: rebuilt from the reloaded source on the next frame
+            }
+            if (surfaceShaders_) {
+                surfaceShaders_->reset(); // ADR-3345
             }
         } else {
             keep("pbr.wgsl", std::unexpected((!a ? a : !b ? b : c).error()));
@@ -3655,20 +3751,24 @@ const gpu::GpuTexture& SceneRenderer::textureOrDefault(const scene::TextureRef& 
 // Two copies of a six-line frustum test in two files is how a diagnostic and the pass it describes
 // come to disagree about one entity, which is the whole subject of the Shadow Lab's §37 note.
 
-const wgpu::BindGroup& SceneRenderer::materialBindGroup(const scene::Material& material) {
+const wgpu::BindGroup& SceneRenderer::materialBindGroup(const scene::Material& material,
+                                                        const SurfaceShaders::Version* surface) {
     // The program slot is part of the key: the same textures with a different program need their
     // own group (it binds a different 16-byte region of the select buffer).
     // ADR-1098: the `noprograms` diagnostic arm draws every program-driven material as its base material, so the live
     // profiler can MEASURE what the programs cost. Part of the key below, so both states keep their own groups.
     const int programSlot = qualitySettings_.materialProgramsOff ? -1 : materialPrograms_->slotOf(material.program);
-    const std::uint64_t key = materialKey(material) * 31ull + static_cast<std::uint64_t>(programSlot + 1);
+    std::uint64_t key = materialKey(material) * 31ull + static_cast<std::uint64_t>(programSlot + 1);
+    if (surface != nullptr) {
+        key = (key ^ (surface->serial + 0x51ull)) * 0x9e3779b97f4a7c15ull; // ADR-3345
+    }
     if (auto it = materialBindGroups_.find(key); it != materialBindGroups_.end()) {
         return it->second;
     }
     if (!programTexturesSrgb_.valid()) {
         uploadProgramTextures(scene::Scene{}); // ADR-1642: the 1x1 defaults, before any scene names an image
     }
-    std::array<wgpu::BindGroupEntry, 13> entries{};
+    std::array<wgpu::BindGroupEntry, 15> entries{};
     entries[0].binding = 0;
     entries[0].sampler = samplers_->get(materialSamplerRef(material));
     entries[1].binding = 1;
@@ -3702,7 +3802,17 @@ const wgpu::BindGroup& SceneRenderer::materialBindGroup(const scene::Material& m
     wgpu::BindGroupDescriptor desc{};
     desc.label = "material-bind-group";
     desc.layout = materialLayout_;
-    desc.entryCount = entries.size();
+    desc.entryCount = 13;
+    if (surface != nullptr) { // ADR-3345
+        entries[13].binding = 13;
+        entries[13].buffer = surface->std;
+        entries[13].size = sizeof(shaders::StdUniforms);
+        entries[14].binding = 14;
+        entries[14].buffer = surface->inputs;
+        entries[14].size = surface->inputsSize;
+        desc.layout = surfaceMaterialLayout_;
+        desc.entryCount = 15;
+    }
     desc.entries = entries.data();
     return materialBindGroups_.emplace(key, context_.device().CreateBindGroup(&desc)).first->second;
 }
@@ -4833,6 +4943,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             return cullsBackFaces(entity->material, fxTwoSided && !skinned(), blendGlassRefracts);
         }
     };
+    // Which lit pipeline an entity's material asks for: opaque, opaque two-sided, blended (LitVariant's order).
+    const auto litVariantOf = [](const DrawItem& item) -> std::size_t {
+        const scene::Material& m = item.entity->material;
+        return m.alphaMode == scene::AlphaMode::Blend ? 2u : (m.doubleSided || item.fxTwoSided) ? 1u : 0u;
+    };
     std::vector<DrawItem> opaque;
     std::vector<DrawItem> grid;
     std::vector<DrawItem> blended;
@@ -5141,6 +5256,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         if (entity.press.give > 0.0f) { // ADR-3235
             obj.press = glm::vec4(entity.press.give * entity.sway.motion.givesWay, obj.model[3].y + entity.press.rootAbove, entity.press.height, 0.0f);
+            obj.pressRoot = glm::vec4(obj.model[3].x + entity.press.rootAside.x, obj.model[3].z + entity.press.rootAside.y, entity.press.halfWidth, 0.0f);
         }
         obj.press.w = entity.unmarked ? 1.0f : 0.0f; // ADR-3247
         // A model swaying as one tree: the species response, once per draw, and the model's shared frame.
@@ -5186,7 +5302,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // ADR-1819: a BLEND-exported glass that refracts draws as the opaque glass it is (its alpha was the fallback for
         // a viewer without transmission): full alpha, no blend dither in its depth. Skinned glass is not refracted.
         const bool blendGlassRefracts = glassRefracts && m.alphaMode == scene::AlphaMode::Blend &&
-                                        m.refraction.transmission > 0.0f && !skin.valid();
+                                        m.refraction.transmission > 0.0f && !skin.valid() &&
+                                        entity.surfaceShader == 0; // ADR-3345
         // ADR-1873: the world-space data mosh's targets (and their echo copies). Zero for everything else.
         if (entity.corruptTarget) {
             obj.corrupt = glm::vec4(1.0f, static_cast<float>(entity.corruptEcho), 0.0f, 0.0f);
@@ -5520,6 +5637,22 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             skinning_->waitForCompiledMaterials();
             sdfs_->waitForCompiledMaterials();
         }
+        if (surfaceShaders_) { // ADR-3345
+            std::map<std::uint32_t, std::uint32_t> used;
+            for (const auto* list : {&opaque, &blended}) {
+                for (const DrawItem& item : *list) {
+                    if (item.entity->surfaceShader != 0 && !item.skinned()) {
+                        used[item.entity->surfaceShader] |= 1u << litVariantOf(item);
+                    }
+                }
+            }
+            surfaceShaders_->sync(layerSet, used, compiledMode_ != CompiledMaterialsMode::Async);
+            if (compiledMode_ != CompiledMaterialsMode::Async) {
+                if (const std::string why = surfaceShaders_->failure(); !why.empty()) {
+                    return fail("surface shader {}", why);
+                }
+            }
+        }
         // Mesh-mode SDF objects draw through the entity lit pipelines (ADR-027), so they take the variant too.
         const wgpu::RenderPipeline cull = entityMaterials_ ? entityMaterials_->pipeline(0) : wgpu::RenderPipeline{};
         const wgpu::RenderPipeline noCull = entityMaterials_ ? entityMaterials_->pipeline(1) : wgpu::RenderPipeline{};
@@ -5552,7 +5685,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // ADR-1819: refractive entities (imported glass): static meshes in the opaque list (a BLEND-exported glass is there
     // when it refracts this frame); a skinned one, or a blended one, draws as it did.
     const auto refractiveEntity = [](const DrawItem& item) {
-        return !item.skinned() && item.entity->material.refraction.enabled();
+        return !item.skinned() && item.entity->material.refraction.enabled() && item.entity->surfaceShader == 0; // ADR-3345
     };
     const bool entityRefractive =
         qualitySettings_.refraction && std::any_of(opaque.begin(), opaque.end(), refractiveEntity);
@@ -5583,7 +5716,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         const float roughnessCap = glossySsr_->settings().roughnessFadeEnd;
         for (const DrawItem& item : opaque) {
             const scene::Material& m = item.entity->material;
-            if (!item.skinned() && m.program.empty() && !m.unlit && !m.toon.enabled() && m.roughness < roughnessCap) {
+            if (!item.skinned() && m.program.empty() && !m.unlit && !m.toon.enabled() && m.roughness < roughnessCap &&
+                item.entity->surfaceShader == 0) { // ADR-3345: its roughness is the shader's
                 glossy.push_back(item);
             }
         }
@@ -6171,6 +6305,15 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                                 skinning_->litPipeline(m.alphaMode == scene::AlphaMode::Blend, m.doubleSided),
                                 skinnedBound);
                     rp.SetBindGroup(2, materialBindGroup(m));
+                } else if (const SurfaceShaders::Version* surface =
+                               lit && item.entity->surfaceShader != 0 && surfaceShaders_
+                                   ? surfaceShaders_->ready(item.entity->surfaceShader, litVariantOf(item))
+                                   : nullptr;
+                           surface != nullptr) {
+                    // ADR-3345: the model's surface as its shader draws it; its own material until that is ready.
+                    rp.SetPipeline(surface->pipelines[litVariantOf(item)]);
+                    rp.SetBindGroup(2, materialBindGroup(m, surface));
+                    rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
                 } else if (lit) {
                     // ADR-1642: a program that samples a texture draws through the textured variant.
                     const bool textured = programSamplesTexture(m) && ensureTexturedLitPipelines();

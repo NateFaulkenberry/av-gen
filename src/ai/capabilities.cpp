@@ -96,9 +96,11 @@ const std::vector<DomainCapability> kDomains = {
      "Full-frame WGSL shader layers written for a look the engine's settings cannot make: over the scene before tone "
      "mapping (post), after the trails (late) or behind it (background), with time, audio bands, onsets, beat and bar "
      "phase, the audio spectrum, the scene image, the scene's depth (post and late) and feedback targets to read. A layer is checked on the GPU (compiled, "
-     "timed, previewed) before it joins; its inputs are parameters, so routes and keys drive them.",
+     "timed, previewed) before it joins; its inputs are parameters, so routes and keys drive them. A shader can also draw a "
+     "model's surface (stage surface): colour, roughness, metalness, emission, opacity and fine relief, lit by the engine.",
      true,
-     "Not exposed: shaders on a model's surfaces (materials) and compute shaders. A loop must "
+     "Not exposed: a surface shader on an animated character, a scatter or a primitive, one that "
+     "moves the outline, and compute shaders. A loop must "
      "have a fixed bound; a layer over the frame-time budget is refused."},
     // ADR-3320: the live tools' mappings and channels (project.set_live_mode is in the project domain).
     {"midi", "MIDI mappings and control channels",
@@ -154,6 +156,8 @@ const std::vector<DomainCapability> kDomains = {
      "lights the ecology derives are rebuilt every frame and are not editable."},
     {"render", "Rendering",
      "Measuring what the camera sees, capturing one frame, and rendering a range to files as a job.", true, {}},
+    {"rehearsal", "Rehearsing a live scene",
+     "Playing made-up notes into a private copy of a live project and saying what each one did.", true, {}},
     {"vision", "Looking at the picture",
      "render.capture writes one frame to a PNG in the project folder and gives its path: read that file to see it. "
      "Several frames close together, or a render.start sequence, show how something moves.",

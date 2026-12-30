@@ -20,22 +20,14 @@ void LiveStemLatch::apply(LiveStemFrame& f) {
 }
 
 ChannelAnalysis::ChannelAnalysis(std::vector<Source> sources, std::uint32_t sampleRate, AnalyzerConfig base,
-                                 std::unique_ptr<ChannelAnalysis> previous, BeatTrackerConfig beatConfig)
-    : beatConfig_(beatConfig) {
+                                 std::unique_ptr<ChannelAnalysis> previous) {
     base.sampleRate = sampleRate;
     hopSize_ = base.hopSize;
-    const auto hopSeconds = static_cast<float>(static_cast<double>(base.hopSize) / static_cast<double>(sampleRate));
     // The roles that can change without a reset (no thread runs while this does).
     const auto roles = [&](Slot& slot, const Source& s) {
         slot.source.gainDb = s.gainDb;
-        slot.source.beat = s.beat;
         slot.source.feed = s.feed && s.hits;
         slot.gainDb.store(s.gainDb, std::memory_order_relaxed);
-        if (s.beat && !slot.tracker) {
-            slot.tracker = std::make_unique<BeatTracker>(beatConfig_, hopSeconds);
-        } else if (!s.beat) {
-            slot.tracker.reset();
-        }
         TimedFeed stale;
         while (slot.feeds.pop(stale)) {
         }
@@ -89,6 +81,20 @@ void ChannelAnalysis::stop() {
     }
 }
 
+std::size_t ChannelAnalysis::pump() {
+    if (thread_.joinable()) {
+        return 0;
+    }
+    const std::uint64_t before = hops_.load(std::memory_order_relaxed);
+    for (bool any = true; any;) {
+        any = false;
+        for (const auto& slot : slots_) {
+            any |= step(*slot);
+        }
+    }
+    return static_cast<std::size_t>(hops_.load(std::memory_order_relaxed) - before);
+}
+
 void ChannelAnalysis::setGainDb(std::size_t index, float gainDb) {
     if (index < slots_.size()) {
         slots_[index]->gainDb.store(gainDb, std::memory_order_relaxed);
@@ -116,9 +122,6 @@ bool ChannelAnalysis::step(Slot& slot) {
     if (result.discontinuity) {
         slot.analyzer->reset(result.startFrame); // a dropped block or a gap: never splice across it
         slot.pending = {};
-        if (slot.tracker) {
-            slot.tracker->reset(); // as the mix's runner does
-        }
     }
     if (const float g = slot.gainDb.load(std::memory_order_relaxed); g != slot.appliedGainDb) {
         slot.analyzer->setGainDb(g); // ADR-1582: the trim moves; the analysis carries on
@@ -138,12 +141,6 @@ bool ChannelAnalysis::step(Slot& slot) {
     LiveStemFrame out;
     while (slot.analyzer->pop(out.frame)) {
         out.serial = ++slot.serial;
-        out.tracked = false;
-        if (slot.tracker) {
-            out.beat = slot.tracker->push(out.frame.beatOnsetStrength, out.frame.beatLowStrength, out.frame.beatOnset,
-                                           out.frame.rms); // ADR-1581
-            out.tracked = true;
-        }
         if (slot.source.feed && !slot.feeds.push({out.frame.timeSeconds, out.frame.feed})) {
             feedsDropped_.fetch_add(1, std::memory_order_relaxed); // ADR-1580: the render thread fell 5 s behind
         }

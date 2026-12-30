@@ -76,7 +76,8 @@ AgentRole engineRole() {
         "parameter such as camera/orbitSpeed stays in the project after the render. When you do change persistent "
         "project or scene state, say so plainly: what changed (old and new value), that it stays after any render, "
         "and how to undo it (undoing the request, or setting it back), and call project.changes before you finish so "
-        "the list you report is the measured one. Prefer a dedicated tool to a document.patch; before patching a scene block "
+        "the list you report is the measured one. In a live project, do not report keys or routes done until "
+        "rehearsal.run has played them and project.changes no longer says otherwise. Prefer a dedicated tool to a document.patch; before patching a scene block "
         "you have not written yet, look its keys up with document.schema rather than guessing them, and when a patch "
         "is refused apply the finding's didYouMean, elsewhere or example. When you add tracks (sequence actors), "
         "parameter animation tracks or modulation routes, put them in clearly named groups before you finish "
@@ -86,8 +87,8 @@ AgentRole engineRole() {
         "source and a route, never keys set by hand: signal.create_source (noise for a flicker, lfo for a pulse or a "
         "breath), then modulation.create from its signal to the parameter. For a look the look, post, grade and environment "
         "settings cannot make (a painterly or watercolour treatment, a glow pattern of your own, a music-driven effect over "
-        "the frame), write a shader layer: shader.check, read its preview, then shader.add (the shader-layers skill has the "
-        "contract). " kApprovedThings " " kEngineFiles " " kWebResearch,
+        "the frame, or a model's own surface that ripples or shifts), write a shader: shader.check, read its preview, then "
+        "shader.add (the shader-layers skill has the contract). " kApprovedThings " " kEngineFiles " " kWebResearch,
         "sonnet", "medium"};
 }
 
@@ -307,7 +308,8 @@ AgentRole reviewerRole() {
         "`consecutive` it shows a short run of every frame in turn: look at several runs spread over the clip, above all where "
         "the camera passes close to things, and give `part` to cut out what is near at full size. A slow change does not show "
         "between neighbouring frames: also look at the same part over frames spread along the whole stretch (`part` without "
-        "`consecutive`). Name the frames where you see a fault.\n"
+        "`consecutive`). Name the frames where you see a fault. Where light changes with music or in a rhythm, call it with "
+        "`light`: light that flashes over a large part of the picture is a \"Must fix\", unless the brief asks for it.\n"
         "7. Anything that flows, scrolls or loops (water, smoke, particles, a moving texture) can look right in every single "
         "frame and still be wrong. Look at a run of evenly spaced frames that covers at least 5 to 6 seconds, up close: crop "
         "the same part of each with picture.crop and go through them in order. Look for a gap, a seam or a straight edge that "

@@ -76,6 +76,10 @@ If your interpretation disagrees with a measurement, the measurement stands, or 
 - **Section edges** are often off by a second or more. Before anything has to land on one, find the change itself with a
   fine timeline, or as an event from `audio.find_events`. Builds and drops are its least certain events: read the
   basis it gives, and check one that would change your plan.
+- **Most builds in finished songs are not listed.** The rules look for a level that climbs, and a loud, finished mix hardly
+  gets louder. No build in the list does not mean no build. A part named for it (build, riser, rise, sweep, fill) shows
+  where one is: `audio.find_events {stem, types}` with `entrance` and `exit` gives its times. Without such a part, look at
+  the bars before each big entrance for onsets, brightness or `bass` that change step by step.
 - **Section labels** are guesses from energy: music with no verse or drop still gets those words. Say what the section
   does and leave the label out unless the person uses it.
 - **The key is a guess.** Apple's reading is the better one; the engine's own was the exact key less than half the time on
@@ -88,7 +92,8 @@ If your interpretation disagrees with a measurement, the measurement stands, or 
   songs behind their number, so it stops at 0.7 or below: go by the basis.
 - **"together"** means two stems coincide more than chance would give. It never means one drives the other. "same grid"
   is not a relationship at all. "too little to say" is normal for slow parts with few onsets; compare their level over
-  time instead.
+  time instead. A `lagMs` under about 60 is usually right to 15 ms or so; a longer one is often the distance to the
+  next note, so do not time anything to it.
 - **Nothing names an instrument.** Use the artist's stem names and roles, and describe the rest by what it does ("the
   bright, sparse part").
 
@@ -151,10 +156,12 @@ For a smaller question, answer it in a sentence or two with the readings behind 
 Reading never does. These do, so use them only when the request is for a change that rests on them, and say what you
 did.
 
-- **`audio.set_feeds`** chooses which source runs the beat clock, the hits, the levels and the audio history for the
+- **`audio.set_feeds`** chooses which source runs the beat clock (of a loaded song; live
+  the beat is the MIDI clock or the transport's tempo), the hits, the levels and the audio history for the
   whole project. Right when one stem clearly carries what a feed should follow and the mix muddies it. Read
   `audio.get_feeds` first: feeds already set are someone's choice, and everything that already reacts will change with
-  them. Wrong for one response: route that stem's own signal and leave the feeds alone. Wrong for the beat when no stem
+  them. Wrong for one response: route that stem's own signal and leave the feeds alone. `hits`, `low` and `onset` can also follow
+  what touches in the scene, by the signal a contact rule sends: `audio.set_feeds {hits: "contact.step"}`. The beat and the levels cannot. Wrong for the beat when no stem
   has a steady pulse.
 - **`audio.apply_sections`** writes the found sections into the project, where section signals and the timeline use
   them. Right when the work will be cued to sections and you have checked the edges that matter. Wrong when

@@ -228,6 +228,9 @@ std::string feedLabel(const std::string& value, const std::vector<StemRow>& stem
     if (value.rfind("role.", 0) == 0) {
         return "Any " + value.substr(5);
     }
+    if (value.rfind("contact.", 0) == 0) {
+        return "Contacts: " + value.substr(8);
+    }
     return value;
 }
 

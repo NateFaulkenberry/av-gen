@@ -86,7 +86,7 @@ Result<BindingTarget> targetFromJson(const nlohmann::json& j) {
         const auto action = j["action"].is_string() ? midiActionFromName(j["action"].get<std::string>()) : std::nullopt;
         if (!action) {
             return fail("binding 'action' must be one of transport.play, transport.return-to-start, live.next-scene, "
-                        "live.previous-scene");
+                        "live.previous-scene, tempo.tap, tempo.beat-one");
         }
         if (!t.signal.empty() || !t.parameter.empty()) {
             return fail("binding 'action' cannot be combined with a 'signal' or a 'parameter'");
@@ -490,6 +490,9 @@ const char* midiActionName(MidiAction action) {
     case MidiAction::TransportReturnToStart: return "transport.return-to-start";
     case MidiAction::LiveNextScene: return "live.next-scene";
     case MidiAction::LivePreviousScene: return "live.previous-scene";
+    case MidiAction::TapTempo: return "tempo.tap";
+    case MidiAction::BeatOne: return "tempo.beat-one";
+    case MidiAction::RecordToggle: return "perform.record";
     }
     return "";
 }
@@ -501,6 +504,9 @@ const char* midiActionLabel(MidiAction action) {
     case MidiAction::TransportReturnToStart: return "Return to start";
     case MidiAction::LiveNextScene: return "Next live scene";
     case MidiAction::LivePreviousScene: return "Previous live scene";
+    case MidiAction::TapTempo: return "Tap tempo";
+    case MidiAction::BeatOne: return "Beat 1 now";
+    case MidiAction::RecordToggle: return "Record / stop recording";
     }
     return "None";
 }
@@ -663,6 +669,7 @@ nlohmann::json ControlMap::toJson() const {
     nlohmann::json midiOut = nlohmann::json::object();
     if (midiEnabled != defaults.midiEnabled) midiOut["enabled"] = midiEnabled;
     if (midiFilter != defaults.midiFilter) midiOut["filter"] = midiFilter;
+    if (midiTransport) midiOut["transport"] = true; // ADR-3359
     if (!midiJson.empty()) midiOut["bindings"] = std::move(midiJson);
     nlohmann::json out = nlohmann::json::object();
     if (!oscOut.empty()) out["osc"] = std::move(oscOut);
@@ -772,6 +779,7 @@ Result<ControlMap> ControlMap::fromJson(const nlohmann::json& j) {
         m.midiEnabled = mj.value("enabled", true);
         m.midiFilter = mj.value("filter", std::string("*"));
         m.midiPickup = mj.value("pickup", false); // ADR-1606
+        m.midiTransport = mj.value("transport", false); // ADR-3359
         if (mj.contains("bindings")) {
             if (!mj["bindings"].is_array()) {
                 return fail("control.midi.bindings must be an array");

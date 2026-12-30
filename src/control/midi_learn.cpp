@@ -383,6 +383,7 @@ std::string midiMessageDescription(const MidiMessage& m) {
     case MidiKind::Start: return "Start";
     case MidiKind::Continue: return "Continue";
     case MidiKind::Stop: return "Stop";
+    case MidiKind::SongPosition: return "Song position";
     case MidiKind::DeviceRemoved: return "Device removed";
     default: break;
     }

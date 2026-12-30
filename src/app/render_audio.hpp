@@ -25,6 +25,13 @@ public:
 
     // Empty when the project has nothing to hear. `sounds`: those of its contacts, null for none.
     [[nodiscard]] static Result<RenderAudio> of(const Engine& engine, const ContactSounds* sounds = nullptr);
+    // A temporary file made for this video by somebody else: it goes with this.
+    [[nodiscard]] static RenderAudio adopt(std::filesystem::path file) {
+        RenderAudio out;
+        out.file_ = std::move(file);
+        out.made_ = true;
+        return out;
+    }
     [[nodiscard]] const std::filesystem::path& file() const { return file_; }
     [[nodiscard]] bool made() const { return made_; }
 

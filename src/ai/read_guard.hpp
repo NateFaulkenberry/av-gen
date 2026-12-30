@@ -15,6 +15,14 @@
 // which Claude Code hands the agent). `|| exit 2` keeps it closed when the executable cannot run at all. An allowed call
 // still goes through the session's own rules (the closed places stay closed).
 //
+// Recordings (ADR-3336): every role, the orchestrator included, runs the same guard with `--takes` from the session's
+// settings, so that no Read, Glob or Grep reaches a take's audio whatever the session's permission rules do:
+//
+//   '<studio executable>' agent-read-guard --takes || exit 2
+//
+// That form asks one thing only, takeAudioRefusal; where a role may otherwise read stays with the session's rules. The
+// art agent's own guard asks it too, before its folder rule.
+//
 // Standalone: nlohmann::json and the standard library only, so the test relay helper can carry it as well.
 
 #include <nlohmann/json.hpp>
@@ -26,6 +34,12 @@
 namespace avgen::ai {
 
 inline constexpr const char* kReadGuardCommand = "agent-read-guard";
+inline constexpr const char* kReadGuardTakesOnly = "--takes";
+
+// "" when the call cannot reach a recording's audio; otherwise why not. A call that cannot be read or decided is refused.
+[[nodiscard]] std::string takeAudioRefusal(const nlohmann::json& hookInput);
+// The hook's shell command for the form that asks only that.
+[[nodiscard]] std::string takeGuardShellCommand(const std::filesystem::path& executable);
 
 // "" when the hook input's call stays inside `root`; otherwise why not.
 [[nodiscard]] std::string readGuardRefusal(const nlohmann::json& hookInput, const std::filesystem::path& root);

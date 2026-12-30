@@ -119,6 +119,20 @@ TEST_CASE("a navmesh walks two levels: the ground, a deck over it, and the ramp 
     CHECK(p.length > glm::length(glm::vec3(20.0f, 3.0f, 20.0f)));
 }
 
+TEST_CASE("a hidden scatter does not block the crowd, as a hidden model does not", "[navmesh][procedural]") {
+    scene::Scene s;
+    scene::ProceduralGeometry proc;
+    proc.source.kind = scene::PrimitiveKind::Box;
+    spatial::InstanceRecord r;
+    r.rotation = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    r.scale = glm::vec4(1.0f);
+    proc.instances.push_back(r);
+    s.procedurals.push_back(proc);
+    CHECK(nav::gatherNavGeometry(s).triangles() == 12);
+    s.procedurals[0].visible = false;
+    CHECK(nav::gatherNavGeometry(s).triangles() == 0);
+}
+
 TEST_CASE("a navmesh build gives the same tiles on 1 and 8 threads", "[navmesh][determinism][adr2221]") {
     nav::NavMeshSettings s;
     s.tileCells = 32; // several tiles

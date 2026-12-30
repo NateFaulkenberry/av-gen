@@ -109,19 +109,18 @@ private:
 };
 
 ProjectController::ProjectController(session::SessionClient& client, StudioStore& store, app::RecentFiles& recent,
-                                     std::vector<app::ExampleInfo> examples, ProjectSettings settings,
+                                     std::vector<fs::path> exampleFiles, ProjectSettings settings,
                                      ProjectHooks hooks)
     : client_(&client)
     , store_(&store)
     , recent_(&recent)
-    , examples_(std::move(examples))
     , settings_(std::move(settings))
     , hooks_(std::move(hooks))
     , alive_(std::make_shared<bool>(true))
     , port_(std::make_unique<Port>(*this))
     , runner_(*port_) {
-    for (const app::ExampleInfo& e : examples_) {
-        exampleFiles_.push_back(e.file.lexically_normal());
+    for (const fs::path& file : exampleFiles) {
+        exampleFiles_.push_back(file.lexically_normal());
     }
     if (!hooks_.exists) {
         hooks_.exists = [](const fs::path& p) {
@@ -823,13 +822,12 @@ AppState ProjectController::appState(bool compiling) const {
     return deriveAppState(info, f);
 }
 
-HomeModel ProjectController::home(ExampleFilter filter) const {
+HomeModel ProjectController::home() const {
     HomeOptions o;
     o.now = hooks_.now();
     o.home = settings_.home;
-    o.filter = filter;
     o.manualOnly = settings_.manualOnly;
-    return buildHome(recent_->entries(), examples_, o);
+    return buildHome(recent_->entries(), o);
 }
 
 json infoJsonFromStore(const StudioStore& store) {

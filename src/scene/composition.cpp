@@ -4941,6 +4941,13 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     for (const auto& sink : animationSinks_) {
         sink->prepareChain();
     }
+    // ADR-3260: what floats is where it was at the second being replayed, not where the last frame left it.
+    struct Replaying {
+        std::optional<Replayed>& at;
+        ~Replaying() { at.reset(); }
+    } const replaying{replayed_};
+    const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
+    const auto replay = [&](double now) { replayed_ = Replayed{now, automation}; };
     staging_.reset(&entityWorld_, &params);
     seekPlacementLive_ = false;
     // ADR-870: the replay's bus. Reset to a play's frame-zero state here -- a replay from zero starts
@@ -4969,7 +4976,6 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     PoseReplay poses(*this, seconds, step);
     poses.reset();
     // ADR-3231: and what touches what, from the same bodies and clips, last on each step.
-    const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
     if (contacts_ != nullptr || contactsStale_) {
         prepareContacts();
     }
@@ -4990,6 +4996,8 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
         if (!poses.empty() || contacts_ != nullptr) {
             hooks.poseTail = poses.tail();
             hooks.pose = [&](double now, std::uint64_t stepsLeft) {
+                replay(now);
+                floatContacts();
                 poses.step(now, stepsLeft, params, /*offsetsApplied=*/false);
                 if (contacts_ != nullptr && seconds > 0.0) { // at 0 no clip has been asked for: the first frame records it
                     params.resetFinals();
@@ -5021,6 +5029,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
                 // bases, every body's offsets written on, recorded, and the finals put back as the
                 // director-less replay keeps them (reset, never written) so the step after reads
                 // exactly what it read before HIST existed.
+                replay(now);
                 params.resetFinals();
                 entityWorld_.applyAllOffsets();
                 recordHistory(*history, now, history->automation());
@@ -5094,6 +5103,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
         applyDirectives(now, dt); // ADR-824
     };
     hooks.after = [&](double now, double) {
+        replay(now);
         // The offsets a play's entity pass writes, and the "flattening" the next step's director
         // will ask about.
         entityWorld_.applyAllOffsets();
@@ -5148,6 +5158,8 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
         hooks.poseTail = poses.tail();
         // After `after`, which wrote the bodies' offsets.
         hooks.pose = [&](double now, std::uint64_t stepsLeft) {
+            replay(now);
+            floatContacts();
             poses.step(now, stepsLeft, params, /*offsetsApplied=*/true);
             if (seconds > 0.0) { // at 0 no clip has been asked for: the first frame records it
                 recordContacts(now, automation);
@@ -5621,16 +5633,35 @@ void Composition::markCameraCut() {
 Transform Composition::automatedWorldTransform(const CompositionNode& node, const world::HistoryAutomation& automation,
                                                double seconds) const {
     const auto localOf = [&](const CompositionNode& n) {
-        Transform t = nodeTransform(n);
-        glm::vec3 delta(0.0f);
-        if (n.positionParam != nullptr && automation.transformDelta(*n.positionParam, seconds, delta)) {
-            t.position = n.positionParam->value() + delta;
+        const glm::vec3 bob = n.bob.empty() ? glm::vec3(0.0f) : cloudBobAt(n.bob, seconds, &automation); // ADR-3260
+        Transform t = nodeFloatedTransform(n, bob);
+        const auto at = [&](const auto* param, glm::vec3& value) {
+            glm::vec3 to = param != nullptr ? param->value() : value;
+            if (param == nullptr || !automation.transformAt(*param, seconds, to)) {
+                return false; // as it is, with all that is added to it
+            }
+            value = to;
+            return true;
+        };
+        glm::vec3 degrees(0.0f);
+        if (at(n.positionParam, t.position) && !n.bob.empty()) {
+            t.position += bob;
         }
-        if (n.rotationParam != nullptr && automation.transformDelta(*n.rotationParam, seconds, delta)) {
-            t.rotation = quatFromEulerDegrees(n.rotationParam->value() + delta);
+        (void)at(n.scaleParam, t.scale);
+        if (at(n.rotationParam, degrees)) {
+            t.rotation = quatFromEulerDegrees(degrees);
         }
-        if (n.scaleParam != nullptr && automation.transformDelta(*n.scaleParam, seconds, delta)) {
-            t.scale = n.scaleParam->value() + delta;
+        if (const Carry* const carry = carryOf(n.name, seconds)) { // ADR-3254
+            Place place = leftAt(*carry, seconds);
+            if (seconds < carry->to) {
+                if (const CompositionNode* const body = findNode(carry->who.node)) {
+                    if (const std::optional<Place> hand = handAt(carry->who, carry->clip, seconds, automatedWorldTransform(*body, automation, seconds))) {
+                        place = {hand->position + hand->rotation * carry->grip.position, hand->rotation * carry->grip.rotation};
+                    }
+                }
+            }
+            const CompositionNode* const parent = n.parent.empty() ? nullptr : findNode(n.parent);
+            t = putAt(t, place, parent != nullptr ? automatedWorldTransform(*parent, automation, seconds) : Transform{});
         }
         return t;
     };
@@ -5645,6 +5676,27 @@ Transform Composition::automatedWorldTransform(const CompositionNode& node, cons
         current = parent;
     }
     return world;
+}
+
+Composition::LightPlace Composition::authoredLightPlace(std::size_t index) const {
+    LightPlace place;
+    const AuthoredLight& a = authoredLights_[index];
+    const bool applied = index < authoredLightParams_.size() && authoredLightParams_[index].position != nullptr;
+    place.local = applied ? authoredLightParams_[index].position->value() : a.light.position;
+    place.position = place.local;
+    if (a.node.empty()) {
+        return place;
+    }
+    for (std::size_t n = 0; n < nodes_.size(); ++n) {
+        if (nodes_[n]->name != a.node) {
+            continue;
+        }
+        // as the frame was last flattened; before the first flatten, from the parent chain
+        place.frame = n < ranges_.size() && ranges_[n].worldValid ? ranges_[n].world : nodeWorldTransform(*nodes_[n]);
+        place.position = transformPoint(place.frame, place.local);
+        break;
+    }
+    return place;
 }
 
 Transform Composition::nodeWorldTransform(const CompositionNode& node) const {
@@ -6396,6 +6448,52 @@ CompositionNode* Composition::findNode(const std::string& name) {
     const auto it = std::find_if(nodes_.begin(), nodes_.end(),
                                  [&](const std::unique_ptr<CompositionNode>& n) { return n->name == name; });
     return it == nodes_.end() ? nullptr : it->get();
+}
+
+void Composition::clearSurfaceShaders() {
+    for (Entity& e : scene_.entities) {
+        e.surfaceShader = 0;
+    }
+}
+
+void Composition::setSurfaceShader(const std::string& node, const std::string& material, std::uint32_t shader) {
+    ensureBuilt();
+    const auto it = std::find_if(nodes_.begin(), nodes_.end(), [&](const std::unique_ptr<CompositionNode>& n) { return n->name == node; });
+    const auto index = static_cast<std::size_t>(std::distance(nodes_.begin(), it));
+    if (it == nodes_.end() || index >= ranges_.size()) {
+        return;
+    }
+    const NodeRange& range = ranges_[index];
+    for (std::size_t e = range.firstEntity; e < range.firstEntity + range.entityCount && e < scene_.entities.size(); ++e) {
+        Entity& entity = scene_.entities[e];
+        if (entity.rig == kInvalidRig && (material.empty() || entity.materialName == material)) {
+            entity.surfaceShader = shader;
+        }
+    }
+}
+
+Composition::SurfaceParts Composition::surfaceParts(const std::string& node, const std::string& material) {
+    ensureBuilt();
+    SurfaceParts out;
+    const auto it = std::find_if(nodes_.begin(), nodes_.end(), [&](const std::unique_ptr<CompositionNode>& n) { return n->name == node; });
+    const auto index = static_cast<std::size_t>(std::distance(nodes_.begin(), it));
+    if (it == nodes_.end() || index >= ranges_.size()) {
+        return out;
+    }
+    const NodeRange& range = ranges_[index];
+    for (std::size_t e = range.firstEntity; e < range.firstEntity + range.entityCount && e < scene_.entities.size(); ++e) {
+        const Entity& entity = scene_.entities[e];
+        if (entity.rig != kInvalidRig) {
+            ++out.skinned;
+            continue;
+        }
+        ++out.still;
+        out.matching += material.empty() || entity.materialName == material ? 1 : 0;
+        if (!entity.materialName.empty() && std::ranges::find(out.materials, entity.materialName) == out.materials.end()) {
+            out.materials.push_back(entity.materialName);
+        }
+    }
+    return out;
 }
 
 std::vector<std::string> Composition::waterMaterialProblems() const {
@@ -8461,7 +8559,31 @@ void Composition::addDefaultRoutes(params::Modulator& modulator) {
 
 // ADR-2112: a formation's offset at this second, by name (zero for a name the clouds do not have). The lift is the
 // live one (this frame's or the last's: the routes move it over seconds), the bob a function of the second.
+glm::vec3 Composition::cloudBobAt(const std::string& name, double seconds, const world::HistoryAutomation* automation) const {
+    for (std::size_t i = 0; i < clouds_.bobs.size(); ++i) {
+        if (clouds_.bobs[i].name != name) continue;
+        CloudBob b = clouds_.bobs[i];
+        if (cloudParams_ && cloudParams_->lifts + i < cloudParams_->all.size()) {
+            const params::IParameter& lift = *cloudParams_->all[cloudParams_->lifts + i];
+            glm::vec3 value(lift.baseComponent(0));
+            if (automation != nullptr && automation->transformOfBase(lift, seconds, value)) {
+                b.lift = value.x;
+            } else {
+                b.lift = lift.baseComponent(0);
+            }
+        }
+        return cloudBobOffset(b, seconds);
+    }
+    return glm::vec3(0.0f);
+}
+
 glm::vec3 Composition::cloudBobFor(const std::string& name) const {
+    if (bobsRest_) {
+        return glm::vec3(0.0f);
+    }
+    if (replayed_) {
+        return cloudBobAt(name, replayed_->second, replayed_->automation);
+    }
     for (std::size_t i = 0; i < clouds_.bobs.size(); ++i) {
         if (clouds_.bobs[i].name != name) continue;
         CloudBob b = clouds_.bobs[i];
@@ -8517,6 +8639,21 @@ void Composition::updateCloudWakes() {
 }
 
 Transform Composition::nodeTransform(const CompositionNode& node) const {
+    const Transform t = nodeUncarriedTransform(node);
+    for (const auto& [name, place] : carriedNow_) { // ADR-3254
+        if (name == node.name) {
+            const CompositionNode* const parent = node.parent.empty() ? nullptr : findNode(node.parent);
+            return putAt(t, place, parent != nullptr ? nodeWorldTransform(*parent) : Transform{});
+        }
+    }
+    return t;
+}
+
+Transform Composition::nodeUncarriedTransform(const CompositionNode& node) const {
+    return nodeFloatedTransform(node, node.bob.empty() ? glm::vec3(0.0f) : cloudBobFor(node.bob)); // ADR-2112
+}
+
+Transform Composition::nodeFloatedTransform(const CompositionNode& node, const glm::vec3& bob) const {
     Transform t = node.transform;
     if (node.positionParam != nullptr) {
         t.position = node.positionParam->value();
@@ -8528,7 +8665,7 @@ Transform Composition::nodeTransform(const CompositionNode& node) const {
         t.scale = node.scaleParam->value();
     }
     if (!node.bob.empty()) {
-        t.position += cloudBobFor(node.bob); // ADR-2112
+        t.position += bob;
     }
     if (node.journeyAnchor && journey_) {
         // ADR-1042: on the journey, wrapped with the camera (one reference for the whole frame), facing
@@ -10553,8 +10690,10 @@ void Composition::update(const FrameTime& time) {
     if (cameraOrbitSpeed_ != nullptr) {
         cameraAngle_ += cameraOrbitSpeed_->value() * dt;
     }
+    placeCarried(currentTime_);  // ADR-3254: before anything asks where a thing is
     cameraCutThisFrame_ = false; // ADR-912: `applyParameters` says whether this frame is a cut
     applyParameters();
+    floatContacts(); // ADR-3260: before a foot asks what it is on
     // ADR-346: after `applyParameters`, not before it. The day/night cycle asks for the map swap
     // from inside that call, so resolving first meant the swap landed a frame late -- and in a
     // one-frame headless render it never landed at all, which is how this was found: the night map
@@ -10575,9 +10714,17 @@ void Composition::update(const FrameTime& time) {
     updateFloaters(time.renderTime);
     updateCharacters(time);
     // ADR-3231: once every body and clip is where this frame has it. The first frame finishes building the scene.
-    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun()) || placesEdited()) {
+    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun()) || placesEdited() || carryTracksEdited()) {
         prepareContacts();
         contactsSettled_ = true;
+        if (carriedSerial_ != carriesSerial_ && !carryRetry_) { // ADR-3254: what is carried is known only now; the frame is made again with it
+            carryRetry_ = true;
+            FrameTime again = time;
+            again.deltaTime = 0.0;
+            update(again);
+            carryRetry_ = false;
+            return;
+        }
     }
     if (contacts_ != nullptr) {
         recordContacts(time.renderTime, nullptr);
@@ -12806,7 +12953,7 @@ void Composition::applyParameters() {
         // ADR-3355: from the values just applied above, in the node's frame, so a route or a key on a riding light
         // still moves it; the authored ones only where there is no parameter to have applied.
         const bool applied = i < authoredLightParams_.size();
-        light.position = transformPoint(world, applied ? light.position : a.light.position);
+        light.position = authoredLightPlace(i).position;
         light.direction = transformDirection(world, applied ? light.direction : a.light.direction);
         light.up = transformDirection(world, a.light.up);
         // A hidden node's light goes out with it, which is what hiding a lamp means -- the same

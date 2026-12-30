@@ -362,6 +362,7 @@ struct CloudParameters {
     std::vector<params::IParameter*> all;
     std::size_t floats = 0;  // the leading float parameters (in kCloudFloats order)
     std::size_t vectors = 0; // then the vec3s (in kCloudVectors order)
+    std::size_t lifts = 0;   // where the formations' lifts begin, in the order of `Clouds::bobs`
                              // then two per glow: intensity, colour; then (ADR-2102) beamAir, beamCloud,
                              // halo intensity, one per beam: intensity
 };

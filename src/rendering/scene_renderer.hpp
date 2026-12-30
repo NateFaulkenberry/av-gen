@@ -68,6 +68,7 @@
 #include "rendering/distortion_renderer.hpp"
 #include "scene/rebuild_deferral.hpp"
 #include "scene/scene.hpp"
+#include "rendering/surface_shaders.hpp"
 #include "shaders/shader_layers.hpp"
 #include "world/atmospherics.hpp"
 #include "world/wave_effect.hpp"
@@ -78,6 +79,7 @@
 #include <glm/glm.hpp>
 #include <webgpu/webgpu_cpp.h>
 
+#include <array>
 #include <chrono>
 #include <array>
 #include <cstddef>
@@ -90,6 +92,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+namespace avgen::gpu {
+struct BackgroundPipeline;
+}
 
 namespace avgen::gpu {
 class Context;
@@ -585,8 +591,11 @@ struct ObjectUniforms {
     // and z = its own: in the world for a mesh, in the source's space (as windPlant) for copies.
     // w = 1: contacts leave no marks on it (ADR-3247, Entity::unmarked).
     glm::vec4 press{0.0f};
+    // ADR-3259: xy = the root's world xz for a mesh (a copy has its own), z = the plant's half width: in metres for a mesh,
+    // in the source's space for copies.
+    glm::vec4 pressRoot{0.0f};
 };
-static_assert(sizeof(ObjectUniforms) == 688);
+static_assert(sizeof(ObjectUniforms) == 704);
 static_assert(offsetof(ObjectUniforms, morph) == 656);
 static_assert(offsetof(ObjectUniforms, model) == 0);
 static_assert(offsetof(ObjectUniforms, normalMatrix) == 64);
@@ -1258,7 +1267,8 @@ private:
                                                    bool programTextures = false,
                                                    const CompiledMaterialVariants::Start* sink = nullptr,
                                                    std::uint32_t litFeatures = 0x3FFu, bool refract = false,
-                                                   bool ssr = false); // ADR-1820
+                                                   bool ssr = false, // ADR-1820
+                                                   const wgpu::PipelineLayout* layout = nullptr); // ADR-3345
     // ADR-1819: the refractive entities' pipelines (fs_main_refract culled and two-sided, and the depth lay-down), built
     // the first time a frame has one. False when they failed (those entities draw opaque).
     bool ensureEntityRefractPipelines(std::uint32_t litFeatures);
@@ -1304,7 +1314,9 @@ private:
     wgpu::BindGroup tonemapBindGroupFor(const wgpu::TextureView& view);
     void ensureTonemapBindGroup();
     void rebuildIblBindGroup();
-    const wgpu::BindGroup& materialBindGroup(const scene::Material& material);
+    // ADR-3345: with `surface`, the same material in the surface shaders' layout, with that shader's two uniforms.
+    const wgpu::BindGroup& materialBindGroup(const scene::Material& material,
+                                             const SurfaceShaders::Version* surface = nullptr);
     const gpu::GpuTexture& textureOrDefault(const scene::TextureRef& ref, const gpu::GpuTexture& fallback) const;
 
     gpu::Context& context_;
@@ -1348,6 +1360,7 @@ private:
     // ADR-1812: the entity lit pass's compiled-materials variants (pbr.wgsl): pipelines 0-2 are LitVariant
     // OpaqueCull, OpaqueNoCull, Blend; 3-5 the same with program textures, present only when a program samples one.
     std::unique_ptr<CompiledMaterialVariants> entityMaterials_;
+    std::unique_ptr<SurfaceShaders> surfaceShaders_; // ADR-3345
     CompiledMaterialsMode compiledMode_ = CompiledMaterialsMode::Off;
     // ADR-1815: the lit features this scene has used since it opened. Sticky, so a feature that comes and goes with the
     // music (a wave on the beat) costs one more variant once, not a variant switch every time it appears.
@@ -1492,6 +1505,8 @@ private:
     wgpu::BindGroupLayout frameLayout_;
     wgpu::BindGroupLayout objectLayout_;
     wgpu::BindGroupLayout materialLayout_;
+    wgpu::BindGroupLayout surfaceMaterialLayout_; // ADR-3345: materialLayout_ and two uniforms
+    wgpu::PipelineLayout surfacePipelineLayout_;
     wgpu::BindGroupLayout iblLayout_;
     wgpu::BindGroupLayout tonemapLayout_;
     wgpu::PipelineLayout scenePipelineLayout_;
@@ -1505,6 +1520,11 @@ private:
     wgpu::RenderPipeline entityRefractDepth_;  // ADR-1819: the depth lay-down
     wgpu::RenderPipeline entityRefractDepthCull_; // ADR-3365: the same without back faces
     bool entityRefractFailed_ = false;
+    // ADR-1805: with deferral on, the four are built on Dawn's workers (colour culled and not, depth culled and not) and
+    // glass draws with what there is meanwhile.
+    bool deferOnDemand_ = false;
+    std::array<std::shared_ptr<gpu::BackgroundPipeline>, 4> entityRefractBuilding_;
+    std::uint32_t entityRefractBuildingFeatures_ = 0;
     std::uint32_t entityRefractFeatures_ = 0x3FFu; // ADR-1819: the lit features the refraction pipelines keep
     std::unique_ptr<GlossySsr> glossySsr_;  // ADR-1820: the pyramid and the SSR draws' group 3
     wgpu::RenderPipeline entitySsrCull_;    // ADR-1820

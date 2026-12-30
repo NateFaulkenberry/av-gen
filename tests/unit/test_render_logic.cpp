@@ -270,3 +270,23 @@ TEST_CASE("Choose...: a path inside the project folder is kept relative to it", 
     CHECK(pathForForm("/a/b", "").empty() == false);
     CHECK(pathForForm("", "/p/film").empty());
 }
+
+TEST_CASE("A take is rendered by name, whole, through the film's camera", "[ui][render][take]") {
+    RenderForm form;
+    form.take = "night one";
+    form.output = RenderOutputKind::Video;
+    form.path = "renders/night one.mp4";
+    form.camera = RenderCameraChoice::Viewport;
+    form.width = 3840;
+    form.height = 2160;
+    const BuiltRequest built = buildStartRequest(form, 0.0, "T");
+    REQUIRE(built.args);
+    CHECK((*built.args)["take"] == "night one");
+    CHECK((*built.args)["width"] == 3840);
+    for (const char* unset : {"range", "history", "camera", "preRoll", "offsetMs"}) {
+        CHECK_FALSE(built.args->contains(unset));
+    }
+    CHECK(built.label == "night one video, Raster");
+    form.takeOffsetMs = 20.0;
+    CHECK((*buildStartRequest(form, 0.0, "T").args)["offsetMs"] == 20.0);
+}

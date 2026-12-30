@@ -7,6 +7,7 @@
 
 #include "contact/contact_log.hpp"
 #include "contact/feet.hpp"
+#include "contact/flight.hpp"
 #include "contact/planned.hpp"
 #include "contact/statics.hpp"
 
@@ -31,6 +32,7 @@ struct Ground {
     std::string_view surface;
     std::int32_t instance = -1;
     bool water = false;
+    std::uint32_t drift = 0; // as `Floating::drift`
 };
 // The first surface straight down from `from`, no further than `reach`.
 using GroundFn = std::function<Ground(const glm::vec3& from, float reach)>;
@@ -70,6 +72,8 @@ struct BodyStep {
     bool active = true;
     bool feetPlanted = false; // the feet are put on the ground after the clip has placed them
     Playing playing;
+    const Flight* flight = nullptr; // it was let go and is on its way, or lies where that ended: its landings are known
+    double letGo = 0.0;             // the second it was
 };
 
 class Recorder {
@@ -86,6 +90,8 @@ public:
     // playhead draws the same second again and again.
     // `surface` answers for the things that plans name.
     void step(double now, std::span<const BodyStep> bodies, const GroundFn& ground, const SurfaceFn& surface = {});
+    // Where what floats is from now on (ADR-3260): before `step`, and before anything asks about the ground at another second.
+    void floatTo(const std::vector<glm::vec3>& drifts);
 
     // After `step`: how far the feet of `body` that are down were drawn from the ground, given where their joints were
     // drawn and which legs were straight. `out` is by record; each keeps the nearest its foot came.
@@ -142,9 +148,10 @@ public:
         std::vector<BodyMemory> bodies;
         std::vector<PlanMemory> plans;
         double last = -1.0;
+        std::vector<glm::vec3> drifts; // at `last`
         [[nodiscard]] std::size_t bytes() const;
     };
-    [[nodiscard]] Snapshot snapshot() const { return {log_, memory_, planned_, last_}; }
+    [[nodiscard]] Snapshot snapshot() const { return {log_, memory_, planned_, last_, driftsBefore_}; }
     void restore(const Snapshot& snapshot);
 
 private:
@@ -162,6 +169,7 @@ private:
     void stepBodies(double now, std::span<const BodyStep> bodies);
     void stepPlans(double now, std::span<const BodyStep> bodies, const SurfaceFn& surface); // planned.cpp
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
+    void stepFlight(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground, bool onGround);
     void samplePath(std::size_t body, double now, const Shape& shape, const GroundFn& ground);
     void leave(std::size_t body, double now);
     void carryOn(const Fingerprints& before, const Fingerprints& plannedBefore, const PlantField& plantsBefore);
@@ -171,8 +179,12 @@ private:
     std::vector<std::shared_ptr<const Soles>> soles_; // copies of a model share them
     std::vector<const scene::Skeleton*> shape_; // the first body's of its kind: copies of a model share what is known of its clips
     std::vector<std::vector<std::string>> parts_;
+    // How far a piece of ground went in this step.
+    [[nodiscard]] glm::vec3 wentBy(std::uint32_t drift) const;
+
     PlantField plants_;
     SolidMeshes solids_;
+    std::vector<glm::vec3> drifts_, driftsBefore_; // of what floats: now, and at `last_`
     std::vector<std::uint64_t> bones_; // of each body: its skeleton may be gone when the next ones are given
     Fingerprints things_;
     Fingerprints plannedThings_;
@@ -182,6 +194,8 @@ private:
     std::vector<BodyMemory> memory_;
     std::vector<Plan> plans_;
     std::vector<PlanMemory> planned_; // as `plans_`
+    [[nodiscard]] std::int32_t plantAt(const std::string& node, std::int32_t instance, const glm::vec3& point) const;
+    void pushPlant(double now, const PlanMemory& m, const glm::vec3& hand);
     std::vector<Shape> shapes_, before_; // scratch
     std::vector<std::uint8_t> jumped_;
     std::vector<Touching> touching_;

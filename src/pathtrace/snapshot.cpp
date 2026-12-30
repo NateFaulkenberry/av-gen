@@ -170,10 +170,21 @@ std::size_t Snapshot::instanceCount() const {
     return n;
 }
 
+std::string namesText(std::span<const std::string> names) {
+    constexpr std::size_t kMost = 12;
+    std::string out;
+    for (std::size_t i = 0; i < std::min(names.size(), kMost); ++i) {
+        out += (i == 0 ? "" : ", ") + names[i];
+    }
+    return names.size() > kMost ? fmt::format("{} and {} more", out, names.size() - kMost) : out;
+}
+
 bool rasterOwnedEntity(const scene::Entity& entity, bool skinned) {
     if (entity.style == scene::MeshStyle::Water || entity.style == scene::MeshStyle::Grid) return true;
     if (entity.material.alphaMode == scene::AlphaMode::Blend) return true;
-    return !skinned && entity.material.refraction.enabled();
+    // ADR-3345: a surface shader's model is not drawn as glass, so the raster has it among its opaque surfaces, which a
+    // traced frame stands in for.
+    return !skinned && entity.material.refraction.enabled() && entity.surfaceShader == 0;
 }
 
 bool rasterOwnedProcedural(const scene::ProceduralGeometry& procedural) {
@@ -415,6 +426,9 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         out.indices = src.indices;
 
         if (!out.valid()) { ++degenerate; continue; }
+        if (e.surfaceShader != 0 && palette == nullptr) {
+            snap.drawnPlain.push_back(e.materialName.empty() ? e.name : fmt::format("{} ({})", e.name, e.materialName));
+        }
 
         // Previous-frame positions for the motion AOV. Matched by entity index, then verified by
         // vertex count: an index that now names a different object would otherwise produce a
@@ -454,6 +468,12 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         snap.meshes.push_back(std::move(out));
     }
 
+    if (!snap.drawnPlain.empty()) {
+        snap.capabilities.note("surface shader", Support::Unsupported,
+                               "a surface shader runs only in the raster renderer: traced with the model's own material: " +
+                                   namesText(snap.drawnPlain),
+                               static_cast<int>(snap.drawnPlain.size()));
+    }
     if (skippedInvisible > 0) {
         snap.capabilities.note("invisible entity", Support::Full, "not drawn, as the scene asks", skippedInvisible);
     }
@@ -494,12 +514,6 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
                                "alpha-blended, water, grid-styled or refractive: passed through by every ray and drawn "
                                "by the raster over the traced frame (ADR-2252); traced reflections and GI do not see it",
                                rasterOwnedEntities);
-    }
-    if (rasterOwnedProcedurals > 0) {
-        snap.capabilities.note("refractive procedural", Support::Composited,
-                               "passed through by every ray and drawn by the raster's refraction phase over the traced "
-                               "frame (ADR-2252)",
-                               rasterOwnedProcedurals);
     }
     if (!scene.particles.empty()) {
         snap.capabilities.note("particle system", rasterSide,
@@ -665,7 +679,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
     int proceduralFailed = 0;
     for (std::size_t pi = 0; pi < scene.procedurals.size(); ++pi) {
         const scene::ProceduralGeometry& proc = scene.procedurals[pi];
-        if (proc.instances.empty()) continue;
+        if (!proc.visible || proc.instances.empty()) continue; // hidden: the raster draws none of it
         if (hybrid && rasterOwnedProcedural(proc)) { ++rasterOwnedProcedurals; continue; }
 
         auto sourceMesh = scene::makeSourceMesh(proc.source);
@@ -745,6 +759,12 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         }
         proceduralInstances += static_cast<int>(obj.transforms.size());
         snap.instanced.push_back(std::move(obj));
+    }
+    if (rasterOwnedProcedurals > 0) {
+        snap.capabilities.note("refractive procedural", Support::Composited,
+                               "passed through by every ray and drawn by the raster's refraction phase over the traced "
+                               "frame (ADR-2252)",
+                               rasterOwnedProcedurals);
     }
     if (proceduralInstances > 0) {
         snap.capabilities.note("procedural instance", Support::Degraded,

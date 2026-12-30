@@ -46,6 +46,14 @@ struct AudioSignals {
 
     // Drops this frame's event pulses (onset, beat) and keeps every level.
     void clearEvents(SignalBus& bus) const;
+    // Live, the beat clock's values in place of the frame's (ADR-3359).
+    void publishBeat(SignalBus& bus, const analysis::AnalysisFrame& beatFields) const {
+        bus.set(tempo, beatFields.tempoBpm);
+        bus.set(tempoConfidence, beatFields.tempoConfidence);
+        bus.setEvent(beat, beatFields.beat, 1.0f);
+        bus.set(beatPhase, beatFields.beatPhase);
+        bus.set(beatCount, static_cast<float>(beatFields.beatCount));
+    }
 };
 
 } // namespace avgen::signals

@@ -77,21 +77,36 @@ then follows; after a reset it lets go until it comes back.
 
 ### MIDI clock as the tempo source
 
-System real-time messages (Clock at 24 ppqn, Start, Continue, Stop) never bind or count as
-unmatched; they feed `control::MidiClockTracker`. The tracker reports the tempo (a
-median-gated mean over the last 48 tick intervals: an interval far from the window's median is a
-dropped or doubled tick and is discarded, a run of four is a tempo change; the mean of the
-accepted intervals telescopes to the window span so per-tick jitter cancels — ±1 ms jitter
-stays within ±0.5 BPM), the beat phase (extrapolated between ticks from the frame time), the
-beat count since Start and a running flag (Stop, or two seconds without a tick, clears it; a
-device that sends clocks without a Start free-runs). Messages without a timestamp use the
-engine's frame time.
+System real-time messages (Clock at 24 ppqn, Start, Continue, Stop) and the song position pointer never bind or count as
+unmatched; they feed `control::MidiClockTracker`. The tracker reports the tempo (the slope of a straight line fitted to
+the times of the last 192 ticks, tick number against time; ticks far from the line, such as a late burst, are left out;
+when the newest ticks leave the older ones' line the older ones are forgotten, or one tick is counted as lost and the
+rest move up a number), a steady number for the screen (held until the estimate moves by more than its own doubt), the
+beat phase (extrapolated between ticks from the frame time), the beat count since Start and a running flag (Stop, or two
+seconds without a tick, clears it; a device that sends clocks without a Start free-runs). After eight beats, clocks up to
+5 ms early or late are shown within 0.5 BPM at 60 to 200. A tempo step is followed within about three beats (small steps
+under heavy jitter are the slow ones; large ones take under one); a ramp is followed a beat or two behind. Messages
+without a timestamp use the engine's frame time.
 
-`Engine::setTempoSource(TempoSource::MidiClock)` (project `control.tempoSource: "midi"`) makes
-`beat.phase/pulse/count/bpm/bar`, the `SourceContext` tempo fields and the timeline's beat clock
-follow the MIDI clock while it is running and has a tempo; otherwise, and with `"analysis"`
-(default), the analyzer's beat tracker drives them. The analyzer keeps running either way, so
-switching back is instant.
+While live (a live audio input, or a live project with no song loaded) there is no choice to make
+(ADR-3359): a clock that is arriving and has a tempo drives `beat.*` (running or not, so a Stop from
+a sender that keeps its clock going changes nothing), and otherwise the transport's tempo does, 120
+when none is set. The beat keeps its place when one hands over to the other; a Start or Continue
+puts it at the sender's position, as does a song position followed by Continue. Nothing detects a tempo from the input.
+
+The player's own tempo and beat: the transport's tempo (typed, or tapped with **Tap**) and **Beat 1 now**, both in Show
+setup and Perform, on the transport bar and as app actions (`tempo.tap`, `tempo.beat-one`). The first tap of a run is
+beat 1; a wait over two seconds starts a new run. While a clock drives, Tap does nothing and Beat 1 now moves the bar by
+whole beats, so the beat stays on the clock. Takes record both.
+
+One device's clock is followed: this machine's choice (`live.midiClockDevice` in the app settings), or else the first to
+send until it goes quiet for half a second. With `control.midi.transport: true` (off by default, never while live),
+Start plays from the start, Stop pauses, Continue resumes and a song position seeks.
+
+For a loaded file, `Engine::setTempoSource(TempoSource::MidiClock)` (project
+`control.tempoSource: "midi"`) makes `beat.*`, the `SourceContext` tempo fields and the timeline's
+beat clock follow the MIDI clock while it is running and has a tempo; with `"analysis"` (default) the
+song's analysed grid drives them.
 
 ## Project JSON
 
@@ -117,8 +132,8 @@ reported and not read.
 ## Live audio input
 
 `--input [name]` (or the transport's input selector) opens a capture device instead of a file;
-`--list-audio-devices` and `--list-midi` enumerate. Analysis, signals and the beat clock run
-unchanged; the render clock is the wall clock and there is no transport. The input gain is the
+`--list-audio-devices` and `--list-midi` enumerate. Analysis and signals run
+unchanged, the beat clock is the live one above; the render clock is the wall clock and there is no transport. The input gain is the
 `audio/inputGain` parameter.
 
 ## Testing

@@ -328,7 +328,11 @@ TEST_CASE("the skill's examples compile and draw", "[gpu][shader-layer-tool][ski
     const std::regex block("```wgsl\\n([\\s\\S]*?)```");
     int n = 0;
     for (auto it = std::sregex_iterator(text.begin(), text.end(), block); it != std::sregex_iterator(); ++it, ++n) {
-        const json checked = rig.check(fmt::format("example{}", n), (*it)[1].str());
+        const std::string source = (*it)[1].str();
+        if (source.find("fn surface(") != std::string::npos) {
+            continue; // on a model: test_surface_shader_gpu.cpp
+        }
+        const json checked = rig.check(fmt::format("example{}", n), source);
         INFO("example " << n << ": " << checked.dump().substr(0, 3000));
         CHECK(checked.at("state") == "succeeded");
         if (checked.at("state") == "succeeded") {

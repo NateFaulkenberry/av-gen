@@ -1,6 +1,9 @@
 #include "app/engine.hpp"
+#include "app/take_recorder.hpp"
 #include "api/open_for_write.hpp"
 #include "app/seen_copy.hpp"
+#include "app/take_run.hpp"
+#include "take/replay_input.hpp"
 #include "core/grid_instant.hpp"
 #include "audio/capture_coreaudio.hpp"
 #include "app/contact_scan.hpp"
@@ -38,6 +41,7 @@
 #include "core/log.hpp"
 #include "core/vortex.hpp"
 #include "core/wind.hpp"
+#include "params/limited.hpp"
 #include "params/serialization.hpp"
 #include "world/effects/distortion_frame.hpp"
 #include "world/effects/effect_params.hpp"
@@ -108,7 +112,7 @@ void declareFrameSignals(signals::SignalBus& bus, signals::AudioSignals& audio, 
     // ADR-1724: after everything older, for the same reason.
     time.clockSource = bus.declare("beat.source", 0.0f, 4.0f);
     bus.setLabel(time.clockSource, "which clock the beat is (0 none, 1 MIDI clock, 2 analysed file grid: no lock state, "
-                                   "3 live tracker, 4 manual: the tempo override and a marked beat)");
+                                   "3 live with no MIDI clock: the transport tempo, 4 manual: the tempo override and a marked beat)");
 }
 
 } // namespace
@@ -185,7 +189,13 @@ public:
         in.position = now; // the offline transport sits at the frame's instant
         in.duration = duration_;
         in.playing = playing_;
+        if (engine_.liveTempo()) { // ADR-3359: a replay hears no clock
+            in.live = true;
+            in.liveBeat.dt = dt;
+            in.liveBeat.transportBpm = in.bpm;
+        }
         const bool pulse = engine_.advanceClock(state_, bus_, time, fresh, in);
+        engine_.publishContactFeeds(bus_, now, dt); // ADR-3256
         lastPulse_ = pulse;
         lastBpm_ = in.bpm;
         lastBuilt_ = now;
@@ -1338,6 +1348,7 @@ void Engine::publishStagingSignals(const FrameTime& time) {
     for (const auto& [id, strength] : contactEventsBefore(time.renderTime, stagingStep_)) {
         bus_.setEvent(id, true, strength);
     }
+    publishContactFeeds(bus_, time.renderTime, stagingStep_);
 }
 
 // ADR-3238: a rule's `signal` is a bus event, declared before the routes that name it bind.
@@ -1345,13 +1356,68 @@ void Engine::declareContactSignals() {
     contactSignals_.clear();
     contactSignalsRevision_ = ~std::uint64_t{0};
     const scene::Composition* comp = composition();
-    if (comp == nullptr) {
-        return;
-    }
-    for (std::string& name : comp->contactSignalNames()) {
+    for (std::string& name : comp != nullptr ? comp->contactSignalNames() : std::vector<std::string>{}) {
         const signals::SignalId id = bus_.declare(name, 0.0f, 1.0f, true);
         bus_.setLabel(id, fmt::format("Contact: {}", std::string_view(name).substr(std::string_view("contact.").size())));
         contactSignals_.push_back({std::move(name), id});
+    }
+    // ADR-3256: a rule that begins or ceases to send what a feed names changes who drives that feed.
+    for (std::size_t k = 0; k < contactFeeds_.size(); ++k) {
+        if (contactFeedOf(k) != contactFeeds_[k]) {
+            rebuildFeeds();
+            restartLiveFeeds();
+            break;
+        }
+    }
+}
+
+std::string Engine::contactFeedOf(std::size_t hit) const {
+    const std::string& key = feeds_.hitSource(hit);
+    const bool sent = audio::feedIsContact(key) &&
+                      std::any_of(contactSignals_.begin(), contactSignals_.end(), [&](const ContactSignalId& s) { return s.name == key; });
+    return sent ? key : std::string();
+}
+
+int Engine::feedElsewhere(std::size_t hit) const { return contactFeeds_[hit].empty() ? -1 : analysis::FeedRouting::kElsewhere; }
+
+namespace {
+// The lightest contact is half a hit and the hardest a whole one, as in what else answers one: a walking step touches at 0.08.
+float hitOfContact(float strength) { return 0.5f + (0.5f * std::clamp(strength, 0.0f, 1.0f)); }
+} // namespace
+
+// ADR-3256: the response's hits, and what is left of them, from contacts. Both follow from the contact list and the second, as a
+// played note's do, so a play and a jump agree; the model has no hits of its own there.
+void Engine::publishContactFeeds(signals::SignalBus& bus, double renderTime, double step) {
+    // A contact is heard a frame after it is made. Its envelope is counted from about then, so that a hit begins at its full height.
+    constexpr double kHeardAfter = 1.0 / 30.0;
+    for (std::size_t k = 0; k < contactFeeds_.size(); ++k) {
+        scene::Composition* const comp = composition();
+        if (contactFeeds_[k].empty() || comp == nullptr) {
+            continue;
+        }
+        const auto hit = static_cast<sonic::ResponseHit>(k); // the feeds' hit classes come first, in the same order
+        const sonic::ResponseSettings settings = sonic_ ? sonic_->response : sonic::ResponseSettings{};
+        const double fall = sonic::hitRelease(hit, responseControls_, settings);
+        float now = 0.0f;
+        float left = 0.0f;
+        if (step > 0.0) {
+            const auto& sent = comp->contactSignals(renderTime, step);
+            if (const auto list = sent.find(contactFeeds_[k]); list != sent.end()) {
+                for (auto e = list->second.rbegin(); e != list->second.rend(); ++e) {
+                    const double age = renderTime - e->at;
+                    if (age > 8.0 * fall + kHeardAfter) {
+                        break;
+                    }
+                    const float shaped = sonic::shapeHit(hitOfContact(e->strength), responseControls_);
+                    left = std::max(left, shaped * static_cast<float>(std::exp(-std::max(0.0, age - kHeardAfter) / fall)));
+                    if (e->at > renderTime - 2.0 * step + 1e-6) {
+                        now = std::max(now, shaped);
+                    }
+                }
+            }
+        }
+        bus.setEvent(contactFeedHits_[k], now > 0.0f, now);
+        bus.set(contactFeedEnvs_[k], left);
     }
 }
 
@@ -1568,6 +1634,7 @@ scene::LivenessInputs Engine::livenessInputs() const {
     in.liveInputRunning = liveSonic_.running(); // ADR-3320
     in.projectLive = projectIsLive();
     in.hasSongCharacter = sonic_ != nullptr && track_ != nullptr && !track_->empty();
+    in.contactHits = contactFeeds_;
     in.hasSongNotes = sonic_ != nullptr && !sonic_->notes.notes.empty();
     // ADR-916: the tear rule asks whether anything lifts a water's tear amount.
     in.modulator = &modulator_;
@@ -2707,6 +2774,10 @@ void Engine::setFeeds(audio::Feeds feeds) {
     } else {
         rebuildFeeds();
     }
+    restartLiveFeeds();
+}
+
+void Engine::restartLiveFeeds() {
     if (input_ && channels_) {
         std::vector<std::string> keys;
         for (const signals::StemSignals& s : inputSignals_) {
@@ -2722,6 +2793,10 @@ Engine::FeedState Engine::feedState(const std::string& key) const {
     out.key = key;
     if (key.empty()) {
         out.resolved = out.active = true;
+        return out;
+    }
+    if (audio::feedIsContact(key)) { // ADR-3256
+        out.resolved = out.active = std::find(contactFeeds_.begin(), contactFeeds_.end(), key) != contactFeeds_.end();
         return out;
     }
     if (input_) {
@@ -2771,15 +2846,6 @@ std::optional<MusicRuntime::BeatFields> Engine::gridBeatAt(std::size_t frameInde
                                     .beatCount = count};
 }
 
-std::optional<MusicRuntime::BeatFields> Engine::liveGridBeat() const {
-    if (!liveBeatValid_) {
-        return std::nullopt;
-    }
-    const bool landed = liveBeat_.beatCount != liveGridCount_;
-    liveGridCount_ = liveBeat_.beatCount;
-    return MusicRuntime::BeatFields{.beat = landed, .beatCount = liveBeat_.beatCount};
-}
-
 // ---- the stored song answers (ADR-3204) ----
 
 Hash128 Engine::songHash() const {
@@ -2820,6 +2886,20 @@ void Engine::rebuildFeeds() {
                                            audio::feedValue(key)));
         }
     };
+
+    for (std::size_t k = 0; k < contactFeeds_.size(); ++k) { // ADR-3256
+        const std::string was = std::exchange(contactFeeds_[k], contactFeedOf(k));
+        const std::string hit = std::string("response.") + audio::kFeedHitNames[k];
+        contactFeedHits_[k] = bus_.find(hit).value_or(signals::kInvalidSignal);
+        contactFeedEnvs_[k] = bus_.find(hit + "Env").value_or(signals::kInvalidSignal);
+        if (!was.empty() && contactFeeds_[k].empty()) {
+            bus_.set(contactFeedEnvs_[k], 0.0f); // without a song nothing else would write it again
+        }
+        if (const std::string& key = feeds_.hitSource(k); !feedsQuiet_ && contactFeeds_[k].empty() && audio::feedIsContact(key)) {
+            noteBindingProblem(fmt::format("feeds.{}: no contact rule of this scene sends the signal '{}'; it follows the mix",
+                                           feeds_.hit[k] ? audio::kFeedHitNames[k] : "hits", key));
+        }
+    }
 
     // ---- the grid (ADR-1581) ----
     grid_ = analysis::TrackedGrid{};
@@ -2965,7 +3045,8 @@ void Engine::rebuildFeeds() {
             return static_cast<int>(sources.size()) - 1;
         };
         for (std::size_t k = 0; k < routing.hit.size(); ++k) {
-            routing.hit[k] = route(audio::kFeedHitNames[k], feeds_.hitSource(k));
+            const std::string& key = feeds_.hitSource(k);
+            routing.hit[k] = audio::feedIsContact(key) ? feedElsewhere(k) : route(audio::kFeedHitNames[k], key);
         }
         routing.levels = route("levels", feeds_.levels);
         if (routing.any()) {
@@ -3924,6 +4005,14 @@ void Engine::replayControl(double target) {
                 scratch.set(id, built.value(id));
             }
         }
+        // What the world sent, as a frame that plays is told it (ADR-3256): the composition has been replayed to the target by now. Set pieces
+        // are remembered for a minute, contacts for the whole piece.
+        for (const signals::SignalId id : stagingEventsBefore(now, dt)) {
+            scratch.setEvent(id, true, 1.0f);
+        }
+        for (const auto& [id, strength] : contactEventsBefore(now, dt)) {
+            scratch.setEvent(id, true, strength);
+        }
         const SignalClock& clock = replay.state();
         signals::SourceContext ctx;
         ctx.time = FrameTime{now, dt, k};
@@ -4240,6 +4329,16 @@ std::pair<audio::TempoProvenance, double> Engine::resolvedTempo(const SignalCloc
     // so a lower source can never overwrite a higher one. That is the whole point -- an import
     // must not silently replace a tempo the artist typed, and making it structural beats making it
     // a rule somebody has to remember.
+    if (liveTempo()) { // ADR-3359: its own short chain -- a clock, else the transport
+        if (midiActive) {
+            return {audio::TempoProvenance::ExternalClock, clock.live.fromClock ? clock.live.shownBpm
+                                                                                : controlHub_.midiClock().bpm()};
+        }
+        if (tempoOverride_.available) {
+            return {audio::TempoProvenance::UserOverride, tempoOverride_.bpm};
+        }
+        return {audio::TempoProvenance::TransportDefault, kDefaultLiveBpm};
+    }
     if (tempoOverride_.available) {
         return {audio::TempoProvenance::UserOverride, tempoOverride_.bpm};
     }
@@ -4251,11 +4350,7 @@ std::pair<audio::TempoProvenance, double> Engine::resolvedTempo(const SignalCloc
     if (embeddedTempo_.available) {
         return {audio::TempoProvenance::EmbeddedMetadata, embeddedTempo_.bpm};
     }
-    // ADR-1581: a beat feed's source has its own tempo (the mix's frames carry the mix's): live, the input source's
-    // tracker; offline, the stem's grid.
-    if (input_ != nullptr && liveBeatSource_ >= 0 && liveBeat_.tempoBpm > 0.0f) {
-        return {audio::TempoProvenance::Detected, static_cast<double>(liveBeat_.tempoBpm)};
-    }
+    // ADR-1581: a beat feed's stem has its own tempo (the mix's frames carry the mix's).
     if (input_ == nullptr && (!grid_.sourceKey.empty() || !grid_.stored.empty()) && grid_.beats.tempoBpm > 0.0f) {
         return {audio::TempoProvenance::Detected, static_cast<double>(grid_.beats.tempoBpm)};
     }
@@ -4282,6 +4377,8 @@ audio::AudioTempo Engine::tempo() const {
                                  .bpm = bpm,
                                  .source = source,
                                  .confidence = static_cast<double>(clock_.latest.tempoConfidence)};
+    case audio::TempoProvenance::TransportDefault:
+        return audio::AudioTempo{.available = true, .bpm = bpm, .source = source, .confidence = 1.0};
     case audio::TempoProvenance::None:
         break;
     }
@@ -4303,6 +4400,41 @@ void Engine::setTempoOverride(double bpm) {
         rebuildFeeds(); // ADR-1783: the manual grid at the new tempo
     }
     refreshTransport();
+}
+
+void Engine::markBeat(int beatsAfterBarStart) {
+    if (liveTempo() && beatsAfterBarStart >= 0) {
+        pendingBeatMark_ = beatsAfterBarStart;
+    }
+}
+
+void Engine::tapTempo() { tapTempoAt(controlHub_.clockSeconds()); }
+
+void Engine::tapTempoAt(double seconds) {
+    if (!liveTempo() || midiClockActive_) {
+        return;
+    }
+    constexpr double kRunEnds = 2.0; // a longer wait starts again (30 bpm)
+    if (!taps_.empty() && seconds - taps_.back() < 60.0 / audio::kMaxPlausibleBpm && seconds >= taps_.back()) {
+        return; // a bounce
+    }
+    if (taps_.empty() || seconds < taps_.back() || seconds - taps_.back() > kRunEnds) {
+        taps_ = {seconds};
+        tapBeats_ = 0;
+        markBeat(0);
+        return;
+    }
+    taps_.push_back(seconds);
+    if (taps_.size() > 8) {
+        taps_.erase(taps_.begin());
+    }
+    ++tapBeats_;
+    const double period = (taps_.back() - taps_.front()) / static_cast<double>(taps_.size() - 1);
+    const double bpm = std::round(600.0 / period) / 10.0;
+    if (bpm >= audio::kMinPlausibleBpm && bpm <= audio::kMaxPlausibleBpm) {
+        setTempoOverride(bpm);
+    }
+    markBeat(tapBeats_);
 }
 
 void Engine::setBeatAnchor(double seconds) {
@@ -4591,6 +4723,13 @@ Result<void> Engine::useAudioInputBackend(std::unique_ptr<audio::CaptureBackend>
     return adoptAudioInput(std::move(input));
 }
 
+void Engine::setInputTap(audio::InputTap* tap) {
+    inputTap_ = tap;
+    if (input_) {
+        input_->setTap(tap);
+    }
+}
+
 Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     liveFeeds_.reset(); // ADR-1580: reads `channels_`
     channels_.reset(); // reads the old input's streams: goes first
@@ -4602,6 +4741,7 @@ Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     runner_ = std::make_unique<analysis::AnalysisRunner>(analyzerConfig_, input->analysisStream());
     startRunner();
     input_ = std::move(input);
+    input_->setTap(inputTap_);
     inputStopped_ = false;
     rebuildChannelAnalysis({}); // a new device: nothing carries over
     // The project's song is not played over the input, and stays the project's (`audioClips_`, what a save writes).
@@ -4612,6 +4752,7 @@ Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     clock_.beatCount = 0;
     clock_.lastAnalysisBeatCount = 0;
     clock_.haveClockBeats = false;
+    clock_.live = {};
     clock_.lastPhraseIndex = SignalClock::kNoIndex;
     log::info("live audio input '{}' at {} Hz", input_->deviceName(), input_->sampleRate());
     return {};
@@ -4622,8 +4763,6 @@ void Engine::stopAudioInput() {
         return;
     }
     liveFeeds_.reset(); // ADR-1580: reads `channels_`
-    liveBeatSource_ = -1;
-    liveBeatValid_ = false;
     channels_.reset();
     runner_.reset();
     input_.reset();
@@ -4742,7 +4881,7 @@ void Engine::setInputMainChannels(std::vector<std::uint32_t> channels) {
 void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys) {
     // The render side's state per source follows its key, so an edit to one source leaves the others' latches alone.
     std::vector<analysis::LiveStemLatch> latches(inputSources_.size());
-    std::vector<std::chrono::steady_clock::time_point> last(inputSources_.size());
+    std::vector<std::int64_t> last(inputSources_.size());
     std::vector<std::uint8_t> active(inputSources_.size(), 0);
     for (std::size_t i = 0; i < inputSources_.size(); ++i) {
         for (std::size_t j = 0; j < previousKeys.size() && j < inputLatches_.size(); ++j) {
@@ -4757,9 +4896,6 @@ void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys
     inputLastFrame_ = std::move(last);
     inputActive_ = std::move(active);
     liveFeeds_.reset(); // it reads `channels_`
-    liveBeatSource_ = -1;
-    liveBeatValid_ = false;
-    liveBeat_ = {};
     std::unique_ptr<analysis::ChannelAnalysis> previous = std::move(channels_);
     if (!input_ || inputSources_.empty()) {
         return; // `previous` goes, stopping its thread
@@ -4768,15 +4904,10 @@ void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys
     for (std::size_t i = 0; i < inputSources_.size(); ++i) {
         const audio::InputSource& s = inputSources_[i];
         const bool fed = fedForResponse(feeds_, s.key, s.role); // ADR-1580: needs the hits tier
-        const bool beat = liveBeatSource_ < 0 && static_cast<int>(i) == liveSourceIndex(feeds_.beat);
-        if (beat) {
-            liveBeatSource_ = static_cast<int>(i);
-        }
         sources.push_back({.stream = input_->sourceStream(i),
                            .pair = s.pair,
                            .hits = fed,
                            .gainDb = s.gainDb,
-                           .beat = beat,
                            .feed = fed});
     }
     channels_ = std::make_unique<analysis::ChannelAnalysis>(std::move(sources), input_->sampleRate(), analyzerConfig_,
@@ -4798,14 +4929,17 @@ void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys
             return static_cast<int>(slots.size()) - 1;
         };
         for (std::size_t k = 0; k < routing.hit.size(); ++k) {
-            routing.hit[k] = route(feeds_.hitSource(k));
+            const std::string& key = feeds_.hitSource(k);
+            routing.hit[k] = audio::feedIsContact(key) ? feedElsewhere(k) : route(key);
         }
         routing.levels = route(feeds_.levels);
         if (routing.any()) {
             liveFeeds_ = std::make_unique<analysis::LiveFeedMixer>(*channels_, std::move(slots), routing);
         }
     }
-    channels_->start();
+    if (takeRun_ == nullptr) {
+        channels_->start(); // a take steps it (ADR-3338)
+    }
 }
 
 void Engine::watchInputDevice() {
@@ -4894,11 +5028,18 @@ void Engine::reportInputSources() {
     inputReportBusy_ = busy;
 }
 
+std::int64_t Engine::sourceClockNs() const {
+    return takeRun_ != nullptr ? takeRun_->nanos
+                               : std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count();
+}
+
 void Engine::publishInputSources() {
     // A source with no frame for this long reads inactive: the device stalled, or its analysis cannot keep up. Never
     // a held value, never an event that stays asserted.
-    constexpr auto kStale = std::chrono::milliseconds(250);
-    const auto now = std::chrono::steady_clock::now();
+    constexpr std::int64_t kStale = 250'000'000; // ns
+    const std::int64_t now = sourceClockNs();
     const bool live = input_ && input_->connected();
     const int historySpectrum = liveSourceIndex(feeds_.spectrumSource()); // ADR-1631
     const int historyOnsets = liveSourceIndex(feeds_.onsetsSource());
@@ -4907,10 +5048,6 @@ void Engine::publishInputSources() {
         if (live && channels_ && i < channels_->size() && channels_->acquire(i)) {
             analysis::LiveStemFrame f = channels_->latest(i);
             inputLatches_[i].apply(f);
-            if (static_cast<int>(i) == liveBeatSource_ && f.tracked) {
-                liveBeat_ = f.beat; // ADR-1581
-                liveBeatValid_ = true;
-            }
             ids.publish(bus_, f.frame);
             if (static_cast<int>(i) == historySpectrum) {
                 liveHistoryRow_ = f.frame.spectrumRow; // ADR-1631
@@ -4921,15 +5058,14 @@ void Engine::publishInputSources() {
                     liveHistoryPending_[k] = std::max(liveHistoryPending_[k], rows[k]); // until the next history row
                 }
             }
-            if (f.frame.onset && input_->sampleRate() > 0) {
+            if (takeRun_ == nullptr && f.frame.onset && input_->sampleRate() > 0) { // latency measures the machine
                 // When the newest sample of the window that found it arrived, from the input's last block stamp.
                 const audio::AudioInput::BlockStamp stamp = input_->lastBlock();
                 const double rate = static_cast<double>(input_->sampleRate());
                 const double windowEnd = f.frame.timeSeconds * rate + static_cast<double>(analyzerConfig_.windowSize) / 2.0;
                 const double arrivedNs = static_cast<double>(stamp.steadyNs) -
                                          (static_cast<double>(stamp.frameEnd) - windowEnd) / rate * 1e9;
-                const double nowNs = static_cast<double>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+                const auto nowNs = static_cast<double>(now);
                 constexpr std::size_t kLatencyRing = 1024;
                 if (inputLatencyMs_.size() < kLatencyRing) {
                     inputLatencyMs_.push_back((nowNs - arrivedNs) / 1e6);
@@ -4945,9 +5081,6 @@ void Engine::publishInputSources() {
         } else {
             ids.publishInactive(bus_);
             inputActive_[i] = 0;
-            if (static_cast<int>(i) == liveBeatSource_) {
-                liveBeatValid_ = false; // the clock free-runs at the last tempo it was given
-            }
         }
     }
 }
@@ -5114,11 +5247,11 @@ void Engine::publishFrame(SignalClock& clock, signals::SignalBus& bus, const ana
     // ADR-1581: music.* takes its beat from the clock's grid when that is a stem's (playback of a file: the track
     // frame at this instant) or a live source's.
     std::optional<MusicRuntime::BeatFields> gridBeat;
-    if (input_ == nullptr && !gridBeatCount_.empty() && track_ != nullptr && !track_->empty()) {
+    if (liveTempo()) {
+        gridBeat = MusicRuntime::BeatFields{}; // ADR-3359: the metre's events come from the live beat clock
+    } else if (input_ == nullptr && !gridBeatCount_.empty() && track_ != nullptr && !track_->empty()) {
         const analysis::AnalysisFrame& here = track_->at(published.timeSeconds);
         gridBeat = gridBeatAt(static_cast<std::size_t>(&here - track_->frames().data()));
-    } else if (input_ != nullptr) {
-        gridBeat = liveGridBeat();
     }
     clock.music.consume(published, meter(), gridBeat);
 }
@@ -5194,8 +5327,17 @@ bool Engine::advanceClock(SignalClock& clock, signals::SignalBus& bus, const Fra
     // loaded (not live input) and no MIDI clock is running. In both engine modes, so the editor's
     // bars are the render's bars.
     // ADR-1581: the mix's grid, or the beat feed's stem's (`grid_`).
-    const std::vector<double>* grid = !in.midi && input_ == nullptr && !grid_.empty() ? &grid_.beats.beatTimes : nullptr;
-    if (in.midi) {
+    const std::vector<double>* grid =
+        !in.live && !in.midi && input_ == nullptr && !grid_.empty() ? &grid_.beats.beatTimes : nullptr;
+    if (in.live) {
+        // ADR-3359: one clock, its own position. The analyser's beat is not read.
+        pulse = control::advanceLiveBeat(clock.live, in.liveBeat);
+        clockBeats = clock.live.position;
+        clock.beatPhase = clockBeats - std::floor(clockBeats);
+        clock.beatCount = static_cast<std::uint32_t>(clockBeats);
+        source = clock.live.fromClock ? 1.0f : 3.0f;
+        publishedBpm = clock.live.shownBpm;
+    } else if (in.midi) {
         // The MIDI clock owns the beat clock: phase and count come straight from the tracker
         // (already extrapolated to this frame by the hub). Its beat 0 is the song's first beat.
         clock.beatPhase = in.midiPhase;
@@ -5217,17 +5359,13 @@ bool Engine::advanceClock(SignalClock& clock, signals::SignalBus& bus, const Fra
         }
     } else if (bpm > 0.0) {
         source = 3.0f;
-        // Live input: advance the per-frame beat clock; re-sync to the analyzer whenever it reports
-        // a beat.
+        // No grid: advance the per-frame beat clock at the tempo, re-synced to the song's frames when they
+        // carry beats.
         clock.beatPhase += time.deltaTime * bpm / 60.0;
-        // ADR-1581: the beat feed's input source's tracker when it has one, else the mix's.
-        const bool fromSource = in.sourceBeat != nullptr;
-        const std::uint32_t trackedCount = fromSource ? in.sourceBeat->beatCount : clock.latest.beatCount;
-        const float trackedPhase = fromSource ? in.sourceBeat->phase : clock.latest.beatPhase;
-        if (!in.sourceBeatHeld && (newAnalysisFrame || fromSource) && trackedCount != clock.lastAnalysisBeatCount) {
-            clock.beatPhase = static_cast<double>(trackedPhase);
-            clock.beatCount = trackedCount;
-            clock.lastAnalysisBeatCount = trackedCount;
+        if (newAnalysisFrame && clock.latest.beatCount != clock.lastAnalysisBeatCount) {
+            clock.beatPhase = static_cast<double>(clock.latest.beatPhase);
+            clock.beatCount = clock.latest.beatCount;
+            clock.lastAnalysisBeatCount = clock.latest.beatCount;
             pulse = true;
         } else if (clock.beatPhase >= 1.0) {
             clock.beatPhase -= 1.0;
@@ -5297,6 +5435,17 @@ bool Engine::advanceClock(SignalClock& clock, signals::SignalBus& bus, const Fra
                      clock.lastSectionIndex != SignalClock::kNoIndex && index != clock.lastSectionIndex, 1.0f);
         clock.lastSectionIndex = index;
     }
+    if (in.live) {
+        // ADR-3359: what would have carried a detected beat carries the clock's.
+        analysis::AnalysisFrame& f = clock.latest;
+        f.beat = pulse;
+        f.tempoBpm = static_cast<float>(publishedBpm);
+        f.tempoConfidence = 1.0f;
+        f.beatPhase = static_cast<float>(clock.beatPhase);
+        f.beatCount = clock.beatCount + 1; // beats that have landed
+        audioSignals_.publishBeat(bus, f);
+        clock.music.liveBeat(pulse, m, clockBeats, time.renderTime);
+    }
     // The classifier's events, after the clock as they always were. Unconditional: no audio
     // consumed means every music.* signal is false.
     clock.music.publish(bus);
@@ -5317,26 +5466,44 @@ bool Engine::advanceClock(SignalClock& clock, signals::SignalBus& bus, const Fra
 void Engine::updateTimeSignals(const FrameTime& time, bool newAnalysisFrame) {
     syncResponseControls(); // ADR-1062: before the clock steps the response model
     const auto& midiClock = controlHub_.midiClock();
-    midiClockActive_ = tempoSource_ == TempoSource::MidiClock && midiClock.running() && midiClock.hasTempo();
+    const bool live = liveTempo();
+    // ADR-3359: live, a clock that is there is followed; a file keeps to what the project asked for.
+    midiClockActive_ = live ? midiClock.present()
+                            : tempoSource_ == TempoSource::MidiClock && midiClock.running() && midiClock.hasTempo();
     // The same resolution the transport readout uses, so the picture and the display cannot be
     // driven by different numbers (ADR-394). The *phase* still comes from the analyzer even
     // when the bpm came from a tag, because a BPM tag has no phase in it.
     ClockInputs in;
     in.bpm = resolvedTempo().second;
-    if (midiClockActive_) {
+    if (live) {
+        in.live = true;
+        in.liveBeat = {.dt = time.deltaTime,
+                       .transportBpm = tempoOverride_.available ? tempoOverride_.bpm : kDefaultLiveBpm,
+                       .clockPresent = midiClock.present(),
+                       .clockBpm = midiClock.bpm(),
+                       .clockShownBpm = midiClock.shownBpm(),
+                       .clockPlaced = midiClock.placed(),
+                       .clockPosition = midiClock.position(),
+                       .relocations = midiClock.relocations(),
+                       .sinceTickSeconds = midiClock.sinceTickSeconds()};
+        const analysis::Meter m = meter();
+        in.liveBeat.mark = pendingBeatMark_;
+        in.liveBeat.downbeat = m.downbeat;
+        in.liveBeat.beatsPerBar = m.beatsPerBar;
+        if (pendingBeatMark_ >= 0 && takeRecorder_ != nullptr) {
+            takeRecorder_->beatMark(pendingBeatMark_);
+        }
+    } else if (midiClockActive_) {
         in.midi = true;
         in.bpm = midiClock.bpm();
         in.midiPhase = midiClock.beatPhase();
         in.midiCount = midiClock.beatCount();
         in.midiPulse = midiClock.beatEvent();
     }
-    if (input_ != nullptr && liveBeatSource_ >= 0) { // ADR-1581
-        in.sourceBeat = liveBeatValid_ ? &liveBeat_ : nullptr;
-        in.sourceBeatHeld = !liveBeatValid_;
-    }
     in.position = positionSeconds();
     in.duration = durationSeconds();
     in.playing = isPlaying();
+    pendingBeatMark_ = -1;
     const bool pulse = advanceClock(clock_, bus_, time, newAnalysisFrame, in);
     if (liveSonic_.running()) {
         liveSonic_.setControls(responseControls_);
@@ -5350,7 +5517,7 @@ void Engine::updateTimeSignals(const FrameTime& time, bool newAnalysisFrame) {
     sourceContext_.playing = in.playing;
     sourceContext_.beatPhase = static_cast<float>(clock_.beatPhase);
     sourceContext_.musicalBeats = clock_.haveClockBeats ? meter().beats(clock_.clockBeats) : 0.0;
-    sourceContext_.tempoBpm = static_cast<float>(in.bpm);
+    sourceContext_.tempoBpm = static_cast<float>(live ? clock_.live.shownBpm : in.bpm);
     sourceContext_.beatEvent = pulse;
 }
 
@@ -5658,29 +5825,23 @@ class TimelineTransformAutomation final : public world::HistoryAutomation {
 public:
     explicit TimelineTransformAutomation(const params::Timeline& timeline) : timeline_(timeline) {}
 
-    [[nodiscard]] bool transformDelta(const params::IParameter& param, double seconds,
-                                      glm::vec3& delta) const override {
+    [[nodiscard]] bool transformOfBase(const params::IParameter& param, double seconds, glm::vec3& out) const override {
         if (!timeline_.enabled) {
             return false;
         }
         bool any = false;
-        delta = glm::vec3(0.0f);
         const std::size_t count = std::min<std::size_t>(param.componentCount(), 3);
+        for (std::size_t c = 0; c < count; ++c) {
+            out[static_cast<int>(c)] = param.baseComponent(c);
+        }
         for (const params::Track& track : timeline_.tracks()) {
             if (!track.enabled || track.param != &param || track.timeBase != params::TimeBase::Seconds) {
                 continue;
             }
             const params::KeyValue value = track.evaluate(seconds);
             const auto apply = [&](std::size_t c, float v) {
-                const float base = param.baseComponent(c);
-                const float current = base + delta[static_cast<int>(c)];
-                float next = current;
-                switch (track.mode) {
-                case params::TrackMode::Replace: next = v; break;
-                case params::TrackMode::Add: next = current + v; break;
-                case params::TrackMode::Multiply: next = current * v; break;
-                }
-                delta[static_cast<int>(c)] = next - base;
+                float& now = out[static_cast<int>(c)];
+                now = params::limited(param, c, params::applyTrackMode(track.mode, now, v)); // as `Timeline::apply` sets it
             };
             if (track.component >= 0) {
                 if (static_cast<std::size_t>(track.component) < count) {
@@ -5713,7 +5874,8 @@ public:
         for (const params::Track& track : timeline_.tracks()) {
             const std::string_view target = track.target;
             if (!(target.ends_with("/position") || target.ends_with("/rotation") || target.ends_with("/scale") ||
-                  target.ends_with("/visible"))) { // ADR-3231: what is hidden touches nothing
+                  target.ends_with("/visible") || // ADR-3231: what is hidden touches nothing
+                  target.ends_with("/lift"))) {   // ADR-3260: what floats, and all that is on it
                 continue;
             }
             for (const char c : target) {
@@ -5975,6 +6137,9 @@ void Engine::serviceSignalTriggers() {
     key ^= reinterpret_cast<std::uintptr_t>(track_.get()) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
     key ^= (track_ ? track_->frames().size() : 0) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
     key ^= (live ? 1u : 2u) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
+    for (const std::string& fed : contactFeeds_) { // ADR-3256
+        key ^= std::hash<std::string>{}(fed) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
+    }
     if (key != signalTriggerKey_) {
         triggerClock_.resetSignals();
         signalDeriver_.clear();
@@ -5991,6 +6156,16 @@ void Engine::serviceSignalTriggers() {
                 if (const auto it = sent.find(signal.name); it != sent.end()) {
                     for (const auto& e : it->second) {
                         onsets.push_back({e.at, e.strength});
+                    }
+                }
+                for (std::size_t k = 0; k < contactFeeds_.size(); ++k) {
+                    if (contactFeeds_[k] == signal.name) { // ADR-3256: as the piece has it, like a song's: not as the controls stand
+                        std::vector<world::TriggerOnset> hits = onsets;
+                        std::erase_if(hits, [&](world::TriggerOnset& o) {
+                            o.strength = sonic::shapeHit(hitOfContact(o.strength), sonic_ ? sonic_->response.controls : sonic::ResponseControls{});
+                            return !(o.strength > 0.0f);
+                        });
+                        triggerClock_.setDerivedSignal(std::string("response.") + audio::kFeedHitNames[k], std::move(hits));
                     }
                 }
                 triggerClock_.setDerivedSignal(signal.name, std::move(onsets));
@@ -6246,6 +6421,9 @@ void Engine::update(const FrameTime& time) { updateImpl(time, false); }
 void Engine::updateDrivers(const FrameTime& time) { updateImpl(time, true); }
 
 void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
+    if (beforeFrame_ && !driversOnly) {
+        beforeFrame_(time.renderTime);
+    }
     const auto start = std::chrono::steady_clock::now();
     bool newFrame = false;
     if (rereadUnderPlayhead_) {
@@ -6261,7 +6439,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     if (liveSonic_.running()) {
         // ADR-1025: the live clock's reading for this frame, taken before the MIDI is drained, so every message
         // drained this frame is at or before the instant the frame publishes.
-        liveFrameNs_ = sonic::hostNowNs();
+        liveFrameNs_ = takeRun_ != nullptr ? take::replayHostNs(takeRun_->nanos) : sonic::hostNowNs();
         liveFrameSeconds_ = liveSonic_.seconds(liveFrameNs_);
     }
 
@@ -6284,7 +6462,11 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         }
     }
 
-    if (mode_ == EngineMode::Offline) {
+    if (takeRun_ != nullptr) {
+        // ADR-3337: the take's transport lines, on the take's clock, in either mode.
+        transport_.setMode(TransportMode::Offline);
+        transport_.setOfflinePosition(takeRun_->position);
+    } else if (mode_ == EngineMode::Offline) {
         // The offline position, taken from whatever clock produced this frame. No clamp, no loop and
         // no end rule: a render of 0..120 s against 30 s of audio renders 120 seconds, and a loop
         // set for previewing must not silently become part of an export (ADR-102).
@@ -6292,7 +6474,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         transport_.setOfflinePosition(time.renderTime);
     }
 
-    if (mode_ == EngineMode::Live) {
+    if (mode_ == EngineMode::Live || (takeRun_ != nullptr && input_ != nullptr)) {
         if (runner_ && runner_->acquire()) {
             newFrame = true;
             publishFrame(clock_, bus_, runner_->latest());
@@ -6381,6 +6563,11 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     if (input_ && inputGain_ != nullptr) {
         input_->setGain(inputGain_->value());
     }
+    // What the last step touched and entered, before the sources and the states that a signal can set off. A frame that is drawn again
+    // tells them nothing: it carries the same events, and each would count again.
+    if (!driversOnly && time.deltaTime > 0.0) {
+        publishStagingSignals(time);
+    }
     sources_.update(bus_, sourceContext_);
     // ADR-1124: the scene states read the bus AFTER the sources, so a one-frame event a source publishes this
     // frame -- a MIDI noteEvent pad, a control pulse, an envelope's trigger -- reaches a state trigger before the
@@ -6437,7 +6624,9 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         // ADR-703 (rendering-architecture §3): the entity-derived signals, from the last completed step,
         // before the routes that read them -- one step of latency, the same in a play and a scrub.
         publishEntitySignals();
-        publishStagingSignals(time); // ADR-930: last step's staging beats, as bus events
+        if (!(time.deltaTime > 0.0)) {
+            publishStagingSignals(time); // ADR-930: last step's staging beats, as bus events
+        }
     }
     modulator_.applyRoutes(bus_, params_, time.deltaTime);
     if (auto* comp = composition()) {
@@ -6615,6 +6804,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         base.beat[2] = bus_.value(timeSignals_.barPhase);
         base.beat[3] = bus_.value(timeSignals_.progress);
         shaderLayers_.update(time, base);
+        applySurfaceShaders(); // ADR-3345
     }
     if (keepFrameEvents_) {
         // ADR-1605: what fired this frame, before it is cleared (a fired event of strength 0 reads as a tiny pulse).
@@ -6916,7 +7106,9 @@ void Engine::startRunner() {
                                                       sonic_ ? sonic_->timbreConfig : sonic::TimbreConfig{});
     liveTimbre_->setEnabled(liveSonic_.running());
     runner_->setTap(liveTimbre_.get());
-    runner_->start();
+    if (takeRun_ == nullptr) {
+        runner_->start(); // a take steps it (ADR-3338)
+    }
 }
 
 Result<void> Engine::setLiveSonic(bool enabled) {
