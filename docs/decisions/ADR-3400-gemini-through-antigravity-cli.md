@@ -92,7 +92,9 @@ checks the folder before a launch and refuses without it, and a new conversation
   listens on localhost.
 - The system's services answer agy as they do any program, apart from starting applications, jobs and Apple events.
 - A hard link is the same file under another name, and the sandbox and the rules know a file by the name it was asked for by.
-  The hook refuses a file with a second name. So a hard link put in a file's place after the hook has looked, and before
+  The same goes for a file asked for by its number: macOS
+  can report it under either name, so the sandbox alone does not reliably stop a recording that has a second name. The hook refuses a
+  file with a second name. So a hard link put in a file's place after the hook has looked, and before
   agy reads, gets through. Only something that can already write in the project can do that; agy's own process cannot make one.
 - A symbolic link put there in the same moment is stopped by the sandbox.
 
