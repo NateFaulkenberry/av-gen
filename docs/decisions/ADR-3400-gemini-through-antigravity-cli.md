@@ -1,6 +1,6 @@
 # ADR-3400: Gemini runs through the person's own Antigravity CLI, behind three walls
 
-Status: accepted; built and tested against a stand-in for agy, and one message was answered by the real one. The installer
+Status: accepted; built and tested against a stand-in for agy, and in two runs with the real one, of one message each. The installer
 does not offer Gemini yet
 
 ## Context
@@ -106,7 +106,7 @@ sandbox, with that file closed, it reported that it was not signed in; with it r
 encrypted. No AV Gen process opens it, and its path and contents go into no log, report or crash file. If agy ever needs
 to write it, the rule is not widened: the work stops and the owner decides.
 
-**agy's own token file stays closed.** In the one real run agy tried four times to make a new file,
+**agy's own token file stays closed.** In each of the two real runs agy tried four times to make a new file,
 `antigravity-oauth-token-unified.tmp-...`, in its folder. By its name that is a renewed Google sign-in. The sandbox refused it, the run
 went on, and agy was still signed in afterwards. It stays refused: a run in Studio must not be able to replace the person's
 sign-in, nor leave a token on disk. The price is that a sign-in agy renews in Studio is not kept, so a person may have to
@@ -129,27 +129,35 @@ page of Settings is open. "Sign in" opens Terminal with `agy login`.
 **agy does not update itself in the runs Studio starts** (`AGY_CLI_DISABLE_AUTO_UPDATE=1`). The person's own use of it is
 not touched. Only Gemini models are offered, and paid credits are off (`"useG1Credits": false`).
 
-## The one real run
+## The two real runs
 
-On 2026-12-30, agy 1.6.5, Gemini Helium Low, an empty scratch project, one question about the scene. A temporary test case
-drove the real control plane, session and relay, because only Create can record the agreement for a project.
+On 2026-12-30, agy 1.6.5, Gemini Helium Low, each time a new empty scratch project and one message. A temporary test case drove
+the real control plane, session, hook and relay, because only Create can record the agreement for a project.
 
-It proved that:
+1. *A question about the scene.* Answered from the short summary Studio sends, it seems: no tool was called. 10,672 tokens in, 203
+   out, none cached, 6 s.
+2. *Halve the light's intensity, read it back, tell both values.* `scene/keyLight` went from 1 to 0.5, read from AV Gen's own state
+   before and after, as one edit that can be undone. The answer had both values right. Eight tool calls, 23,411 tokens in, 881 out,
+   48,121 cached, 16 s.
+
+They proved that:
 
 - agy starts and answers under the full sandbox profile, with its sign-in, network and temporary folder as limited as they are;
-- the three questions of the launch check and the first line have the shape Studio expects, so the settings it wrote were in force;
-- the relay attaches, agy completes the MCP handshake with AV Gen's server and writes down the tools in that server's folder;
-- the answer, the tokens (10,672 in, 203 out, none cached) and the end of the turn are read correctly, and no agy process
-  stays behind. That is far below the 65,000 tokens of every tool in full.
+- the three questions of the launch check and the first line have the shape Studio expects;
+- the relay attaches, and AV Gen's tools can be called and answer: seven of the eight calls worked. The eighth lacked an argument
+  AV Gen's tool needs; it was refused with a reason, and the model called it again correctly;
+- agy runs the hook before each tool: its log has it eight times, once for each call. All eight reached AV Gen, so none was refused;
+- the edit, the answer, the tokens and the end of the turn are read correctly, and no agy process stays behind.
 
-It did not prove any of this, because the model called no tool (Studio sends a short summary of the project, which it seems to have used):
+They did not prove:
 
-- a call of an AV Gen tool, and its answer coming back;
-- the hook allowing or refusing something, and the rules doing so;
-- a file or picture read, a web search, an agent, a second message, or going on with a conversation.
+- the hook or a rule refusing something: nothing that should be refused was asked for;
+- a file or picture read (the model did not open agy's notes on the tools either), a web search, an agent, a second message, or
+  going on with a conversation.
 
 The sandbox also refused agy reading the person's plugins and MCP file, `/usr/sbin/scutil`, the syslog socket and a lock file
-beside the keychain. None of these stopped it.
+beside the keychain, and the hook's shell looking up its own folder. The shell says so on stderr, which agy only logs. None of
+these stopped a run.
 
 ## Not proved against the real agy
 
@@ -168,7 +176,7 @@ stand-in does. These eight are accepted as known gaps:
 - Skills given through a role's file.
 - A hard link swapped in between the hook's look and agy's read, which gets through (above).
 
-Added while building. The run above went well with the first four on 1.6.5; the rest is open:
+Added while building. The runs above went well with the first four on 1.6.5; the rest is open:
 
 - agy may write less than it could there: not `builtin`, `updater`, its settings or `config`, which it wrote when it was first
   started. A new version that has to renew them may fail until the person has run it once themselves.
