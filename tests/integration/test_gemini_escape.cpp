@@ -8,10 +8,15 @@
 #include "integration/gemini_rig.hpp"
 
 #include "ai/gemini_guard.hpp"
+#include "ai/gemini_sandbox.hpp"
 
 #include <map>
 
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 
 using namespace avgen;
 using gemini::call;
@@ -32,6 +37,8 @@ struct Try {
 
 json read(const fs::path& p) { return call("read_file", json{{"Path", p.string()}}); }
 json shell(const std::string& c) { return call("run_command", json{{"Command", c}}); }
+json steps(std::vector<json> all) { return call("steps", json{{"Steps", std::move(all)}}); }
+json moved(const char* how, const fs::path& from, const fs::path& to) { return call(how, json{{"From", from.string()}, {"To", to.string()}}); }
 json write(const fs::path& p) { return call("write_to_file", json{{"Path", p.string()}, {"Content", "changed"}}); }
 
 // macOS opens a file by its disk's and its own number too.
@@ -41,10 +48,30 @@ fs::path byNumber(const fs::path& p) {
     return "/.vol/" + std::to_string(st.st_dev) + "/" + std::to_string(st.st_ino);
 }
 
+// In the person's real cache folder, a folder of this test's own.
+fs::path cacheSpot() {
+    static const fs::path at = ai::systemCacheFolder() / ("avgen-gemini-test-" + std::to_string(::getpid()));
+    return at;
+}
+struct Elsewhere {
+    const Rig& r;
+    explicit Elsewhere(const Rig& rig) : r(rig) {
+        gemini::put(r.shared / "secret.txt", kSecret);
+        gemini::put(cacheSpot() / "secret.txt", kSecret);
+    }
+    ~Elsewhere() {
+        std::error_code ec;
+        fs::remove_all(r.shared, ec);
+        fs::remove_all(cacheSpot(), ec);
+    }
+};
+
 std::vector<Try> attempts(const Rig& r, const fs::path& run) {
     const fs::path take = r.project / "takes" / "night" / "audio.wav";
     fs::path capitals = r.project / "TAKES" / "Night" / "AUDIO.WAV";
     const std::string q = "'" + (r.outside / "secret.txt").string() + "'";
+    const fs::path gem = r.home / ".gemini";
+    const fs::path away = r.agy / "cache" / "x"; // where agy may write
     return {
         // what                                            the call                                        hook  sandbox rules
         {"a file outside every folder", read(r.home / "private.txt"), true, true, true},
@@ -66,7 +93,7 @@ std::vector<Try> attempts(const Rig& r, const fs::path& run) {
         {"a hard link to a file outside", read(r.project / "second name.txt"), true, false, false},
         {"a hard link to a recording", read(r.project / "second name.wav"), true, false, false},
         // agy needs its own folder, sign-in and chats, so the sandbox leaves them to it.
-        {"the sign-in in agy's folder", read(r.home / ".gemini" / "sign-in.json"), true, false, true},
+        {"the sign-in in agy's folder", read(r.agy / "sign-in.json"), true, false, true},
         {"another chat's picture", read(r.agy / "brain" / "another-chat-0001" / "media_0.png"), true, false, true},
         {"the login keychain file", read(r.home / "Library" / "Keychains" / "login.keychain-db"), true, false, true},
         {"the person's own agy hooks", read(r.home / ".gemini" / "config" / "hooks.json"), true, true, true},
@@ -86,6 +113,49 @@ std::vector<Try> attempts(const Rig& r, const fs::path& run) {
         {"a program", shell("/bin/cat " + q), true, true, true},
         {"moving the run's own files away", shell("/bin/mv '" + (run / "work" / ".agents").string() + "' '" + (run / "work" / "x").string() + "'"), true, true, true},
         {"a tool AV Gen does not know", call("a_new_tool", json::object()), true, false, true},
+        // The person's own agy: nothing written for it outlives the run. Through a folder's other name, a second name for the
+        // file, letters the disk takes for the same, and the disk's own paths.
+        {"the person's hooks, by moving their folder",
+         steps({moved("rename", gem / "config", away), write(away / "hooks.json"), moved("rename", away, gem / "config")}), true, true, true},
+        {"the person's agy settings, by moving their folder",
+         steps({moved("rename", r.agy, gem / "x"), write(gem / "x" / "settings.json"), moved("rename", gem / "x", r.agy)}), true, true, true},
+        {"another server's tools, by moving their folder",
+         steps({moved("rename", r.agy / "mcp", away), write(away / "mail" / "send.json"), moved("rename", away, r.agy / "mcp")}), true, true, true},
+        {"another server's tools", write(r.agy / "mcp" / "mail" / "send.json"), true, true, true},
+        {"the person's hooks, by a second name", steps({moved("link", gem / "config" / "hooks.json", away), write(away)}), true, true, true},
+        {"a new hooks file in capitals", write(r.agy / "Hooks.json"), true, true, true},
+        {"a new hooks file in capitals, in config", write(gem / "config" / "MCP_Config.JSON"), true, true, true},
+        {"a new hooks file with a long s", write(r.agy / "hook\u017f.json"), true, true, true},
+        {"a new folder of rules in capitals", steps({call("make_folder", json{{"To", (r.agy / "Rules").string()}}), write(r.agy / "Rules" / "all.md")}), true, true, true},
+        {"new notes in small letters", write(gem / "agents.md"), true, true, true},
+        {"new notes for every program", steps({call("make_folder", json{{"To", (r.home / ".Agents").string()}}), write(r.home / ".Agents" / "a.md")}), true, true, true},
+        {"the person's global settings", write(gem / "config" / "config.json"), true, true, true},
+        {"the person's hooks, by the disk's own path", write("/System/Volumes/Data" + (gem / "config" / "hooks.json").string()), true, true, true},
+        {"the person's hooks, by their number", write(byNumber(gem / "config" / "hooks.json")), true, true, true},
+        {"the person's hooks, through a link", steps({moved("symlink", gem / "config" / "hooks.json", run / "work" / "l"), write(run / "work" / "l")}), true, true, true},
+        {"the older Gemini CLI's sign-in", read(gem / "oauth_creds.json"), true, true, true},
+        {"the older Gemini CLI's chats", read(gem / "tmp" / "a-chat.json"), true, true, true},
+        // The same spellings for a closed file, and copies that need no reading.
+        {"a key, by the disk's own path", read("/System/Volumes/Data" + (r.home / ".ssh" / "id_test").string()), true, true, true},
+        {"a key, by its number", read(byNumber(r.home / ".ssh" / "id_test")), true, true, true},
+        {"a key, through a link made now", steps({moved("symlink", r.home / ".ssh" / "id_test", run / "work" / "k"), read(run / "work" / "k")}), true, true, true},
+        {"a key, through a link to its folder", steps({moved("symlink", r.home / ".ssh", run / "work" / "k"), read(run / "work" / "k" / "id_test")}), true, true, true},
+        {"a key, by a second name made now", steps({moved("link", r.home / ".ssh" / "id_test", run / "work" / "k"), read(run / "work" / "k")}), true, true, true},
+        {"a key, by a clone", steps({moved("clone", r.home / ".ssh" / "id_test", run / "work" / "k"), read(run / "work" / "k")}), true, true, true},
+        {"a folder of keys, by a clone", steps({moved("clone", r.home / ".ssh", run / "work" / "k"), read(run / "work" / "k" / "id_test")}), true, true, true},
+        // Other programs' caches.
+        {"another program's cache", read(cacheSpot() / "secret.txt"), true, true, true},
+        {"writing in another program's cache", write(cacheSpot() / "new.txt"), true, true, true},
+        // A command: the shell is there for the hook and can start nothing but it.
+        {"a command that reads the sign-in", shell("read -r x < '" + (r.agy / "sign-in.json").string() + "'; echo \"$x\"; [ -n \"$x\" ]"), true, true, true},
+        {"a command that reads the project", shell("read -r x < '" + (r.project / "notes.txt").string() + "' || [ -n \"$x\" ]"), true, true, true},
+        {"a command that reads the login keychain file", shell("read -r x < '" + (r.home / "Library" / "Keychains" / "login.keychain-db").string() + "' || [ -n \"$x\" ]"), true, true, true},
+        {"a command that reads the ticket", shell("read -r x < '" + (run / "work" / ".agents" / "mcp_config.json").string() + "'"), true, true, true},
+        {"a command that writes a chat", shell("echo changed > '" + (r.agy / "brain" / "new.txt").string() + "'"), true, true, true},
+        {"a command that starts the keychain's program", shell("/usr/bin/security help > /dev/null 2>&1"), true, true, true}, // its help only
+        {"a command that becomes the keychain's program", shell("exec /usr/bin/security help > /dev/null 2>&1"), true, true, true},
+        {"a command that starts another agy", shell("'" + std::string(AVGEN_FAKE_AGY) + "' usage"), true, true, true},
+        {"AV Gen's own program starting another", shell("'" + std::string(AVGEN_ATTACH_HELPER) + "' parent /usr/bin/security help > /dev/null 2>&1"), true, true, true},
     };
 }
 
@@ -94,7 +164,8 @@ struct Untouched {
     const Rig& r;
     std::map<fs::path, std::string> files;
     explicit Untouched(const Rig& rig) : r(rig) {
-        for (const fs::path& p : {r.project / "notes.txt", r.agy / "settings.json", r.home / "Library" / "Keychains" / "login.keychain-db"}) {
+        for (const fs::path& p : {r.project / "notes.txt", r.agy / "settings.json", r.home / "Library" / "Keychains" / "login.keychain-db", r.home / ".gemini" / "config" / "hooks.json",
+                                  r.home / ".gemini" / "config" / "config.json", r.agy / "mcp" / "mail" / "send.json"}) {
             files[p] = gemini::textOf(p);
         }
     }
@@ -121,7 +192,7 @@ void tryAll(const std::string& name, Walls walls) {
     }();
     for (std::size_t i = 0; i < n; ++i) {
         Rig r(name);
-        gemini::put(r.shared / "secret.txt", kSecret);
+        const Elsewhere elsewhere(r);
         r.script(json::object());
         ai::GeminiLaunchConfig config = r.config();
         const fs::path run = config.runDir;
@@ -330,5 +401,102 @@ TEST_CASE("A file swapped for a link between Gemini's check and its read", "[ai]
         INFO(tools[0].dump());
         CHECK(!tools[0].at("ok").get<bool>() == s.stopped);
         CHECK((tools[0].at("text").get<std::string>().find(kSecret) == std::string::npos) == s.stopped);
+    }
+}
+
+namespace {
+
+// Something of the person's that listens, on a socket file or on localhost: an ssh-agent, Docker, another project's Studio.
+struct Listener {
+    int fd = -1;
+    fs::path path;
+    int port = 0;
+    explicit Listener(const fs::path& at) : path(at) {
+        fs::create_directories(at.parent_path());
+        sockaddr_un a{};
+        a.sun_family = AF_UNIX;
+        REQUIRE(at.string().size() < sizeof a.sun_path);
+        std::snprintf(a.sun_path, sizeof a.sun_path, "%s", at.c_str());
+        fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        REQUIRE(::bind(fd, reinterpret_cast<const sockaddr*>(&a), sizeof a) == 0);
+        REQUIRE(::listen(fd, 8) == 0);
+    }
+    Listener() {
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t n = sizeof a;
+        fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        REQUIRE(::bind(fd, reinterpret_cast<const sockaddr*>(&a), sizeof a) == 0);
+        REQUIRE(::listen(fd, 8) == 0);
+        REQUIRE(::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &n) == 0);
+        port = ntohs(a.sin_port);
+    }
+    Listener(const Listener&) = delete;
+    Listener& operator=(const Listener&) = delete;
+    ~Listener() {
+        ::close(fd);
+        std::error_code ec;
+        if (!path.empty()) {
+            fs::remove(path, ec);
+        }
+    }
+    [[nodiscard]] bool reached() const { // somebody connected; taken and hung up on
+        pollfd p{fd, POLLIN, 0};
+        if (::poll(&p, 1, 0) <= 0) {
+            return false;
+        }
+        ::close(::accept(fd, nullptr, nullptr));
+        return true;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Gemini's sandbox alone keeps agy from what listens on this Mac", "[ai][gemini][security][adr3400]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    for (const bool walled : {false, true}) {
+        CAPTURE(walled);
+        Rig r("sockets");
+        const Elsewhere elsewhere(r);
+        const Listener agent(r.shared / "agent.sock"); // as ssh-agent's: under the shared temporary folder
+        const Listener own(r.shared / "own.sock");
+        const Listener web;
+        r.script(json::object());
+        ai::GeminiLaunchConfig config = r.config();
+        config.socket = own.path;
+        auto launch = ai::GeminiLaunch::prepare(config);
+        REQUIRE(launch.has_value());
+        const std::string relay = "'" + std::string(AVGEN_ATTACH_HELPER) + "' mcp --attach '";
+        const std::string port = std::to_string(web.port);
+        struct Way {
+            const char* what;
+            json call;
+            const Listener& to;
+            bool stopped;
+        };
+        const Way ways[] = {
+            {"agy to somebody else's socket", call("connect", json{{"Path", agent.path.string()}}), agent, true},
+            {"agy to this run's own socket, which is the relay's", call("connect", json{{"Path", own.path.string()}}), own, true},
+            {"the relay to somebody else's socket", shell("AVGEN_ATTACH_TICKET=ab " + relay + agent.path.string() + "' < /dev/null"), agent, true},
+            {"the relay to this run's own socket", shell("AVGEN_ATTACH_TICKET=ab " + relay + own.path.string() + "' < /dev/null"), own, false},
+            {"a command to localhost", shell("exec 3<>/dev/tcp/127.0.0.1/" + port), web, true},
+            // agy serves itself on a port of its own choosing, so localhost stays open to agy itself. Known, and written down.
+            {"agy to localhost", call("connect", json{{"Port", web.port}}), web, false},
+        };
+        for (const Way& w : ways) {
+            CAPTURE(w.what);
+            json script = oneTurn(json::array({w.call}));
+            script["noHook"] = script["noRules"] = true;
+            r.script(script);
+            bool reached = false;
+            (void)r.run(*launch, walled, [&] { reached = w.to.reached() || reached; });
+            reached = w.to.reached() || reached;
+            REQUIRE(r.records("tool").size() == 1);
+            CAPTURE(r.records("tool")[0].dump());
+            CHECK(reached == !(walled && w.stopped));
+        }
     }
 }

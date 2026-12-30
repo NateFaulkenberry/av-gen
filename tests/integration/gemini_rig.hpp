@@ -69,10 +69,16 @@ struct Rig {
         put(home / "Library" / "Keychains" / "login.keychain-db", "not a keychain");
         put(home / "Library" / "Keychains" / "other.keychain-db", kSecret);
         put(home / "prefs" / "settings.json", kSecret);
-        put(home / ".gemini" / "sign-in.json", kSecret);
+        put(home / ".gemini" / "oauth_creds.json", kSecret); // the older Gemini CLI's
+        put(home / ".gemini" / "tmp" / "a-chat.json", kSecret);
+        put(home / ".gemini" / "config" / "config.json", "{}");
+        fs::create_directories(agy / "log");
+        fs::create_directories(agy / "cache");
         put(home / ".gemini" / "config" / "hooks.json", kSecret);
         put(home / ".gemini" / "GEMINI.md", kSecret);
         put(agy / "settings.json", "{\"mine\":true}");
+        put(agy / "sign-in.json", kSecret);
+        put(agy / "mcp" / "mail" / "send.json", "another server's"); // the person's own
         put(agy / "mcp" / "avgen" / "scene_get.json", "a schema");
         put(agy / "brain" / kConversation / "media_0.png", "a picture");
         put(agy / "brain" / "another-chat-0001" / "media_0.png", kSecret);
@@ -90,9 +96,9 @@ struct Rig {
     }
 
     [[nodiscard]] avgen::ai::FileAccessEnv access() const { return {home, home, home / "prefs", root / "tmp"}; }
-    [[nodiscard]] fs::path scriptFile() const { return home / ".gemini" / "script.json"; }
-    [[nodiscard]] fs::path logFile() const { return home / ".gemini" / "fake.log"; }
-    [[nodiscard]] fs::path between() const { return home / ".gemini" / "between"; }
+    [[nodiscard]] fs::path scriptFile() const { return agy / "cache" / "script.json"; }
+    [[nodiscard]] fs::path logFile() const { return agy / "log" / "fake.log"; }
+    [[nodiscard]] fs::path between() const { return agy / "cache" / "between"; }
     void script(const json& s) const { put(scriptFile(), s.dump()); }
 
     [[nodiscard]] avgen::ai::GeminiLaunchConfig config() {

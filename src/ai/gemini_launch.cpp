@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
@@ -205,6 +206,42 @@ struct Pipe {
 
 } // namespace
 
+std::vector<int> proxyPorts(const std::vector<std::string>& environment) {
+    std::vector<int> out;
+    for (const std::string& e : environment) {
+        const std::size_t eq = e.find('=');
+        std::string name = e.substr(0, eq);
+        std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (eq == std::string::npos || (name != "http_proxy" && name != "https_proxy")) {
+            continue;
+        }
+        std::string at = e.substr(eq + 1); // [scheme://][user:password@]host[:port][/]
+        const bool tls = at.starts_with("https://");
+        if (const std::size_t s = at.find("://"); s != std::string::npos) {
+            at.erase(0, s + 3);
+        }
+        at = at.substr(0, at.find('/'));
+        at = at.substr(at.rfind('@') == std::string::npos ? 0 : at.rfind('@') + 1);
+        if (at.empty()) {
+            continue;
+        }
+        const std::size_t colon = at.rfind(':');
+        const bool given = colon != std::string::npos && at.find(']', colon) == std::string::npos;
+        const std::string digits = given ? at.substr(colon + 1) : "";
+        int port = tls ? 443 : 80;
+        if (given) {
+            if (digits.empty() || digits.size() > 5 || !std::ranges::all_of(digits, [](unsigned char c) { return std::isdigit(c) != 0; })) {
+                continue;
+            }
+            port = std::stoi(digits);
+        }
+        if (port > 0 && port < 65536 && std::ranges::find(out, port) == out.end()) {
+            out.push_back(port);
+        }
+    }
+    return out;
+}
+
 // ---- what agy answers -------------------------------------------------------------------------------------------------
 
 std::string checkGeminiPermissions(const json& answer, const GeminiExpected& expected) {
@@ -345,6 +382,9 @@ Result<void> GeminiLaunchConfig::validate() const {
         !std::all_of(model.begin(), model.end(), [](unsigned char c) { return std::isalnum(c) != 0 || c == '-' || c == '.'; })) {
         return fail("Gemini: '{}' is not a Gemini model", model);
     }
+    if (!isGeminiServer(server)) {
+        return fail("Gemini: '{}' is not a name for AV Gen's server", server);
+    }
     if (ticket.empty()) {
         return fail("Gemini: there is no ticket for AV Gen's tools");
     }
@@ -396,6 +436,14 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
         return fail("Gemini: the project folder is not there");
     }
 
+    // agy may write only this server's folder in there, so the folder that holds it is made here when it is missing.
+    const fs::path notes = agy / "antigravity-cli" / "mcp";
+    fs::create_directories(notes / config.server, ec);
+    if (ec || ::access(notes.c_str(), X_OK) != 0 || ::access((notes / config.server).c_str(), R_OK | W_OK | X_OK) != 0) {
+        log::warn("gemini: not started; agy's folder for the tools of a server cannot be written");
+        return fail("{}", kGeminiNoToolFolder);
+    }
+
     GeminiLaunch out;
     out.work_ = work;
     out.resumes_ = !config.conversation.empty();
@@ -404,7 +452,7 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
     want.model = config.model;
     want.hooksFile = work / ".agents" / "hooks.json";
     want.hookCommand = geminiGuardShellCommand(config.helper, run / "guard.json");
-    want.allow = {fmt::format("mcp({}/*)", kGeminiMcpServer), "read_url(*)"};
+    want.allow = {fmt::format("mcp({}/*)", config.server), "read_url(*)"};
     want.deny = {"command(*)", "write_file(*)", "execute_url(*)"};
     for (const fs::path& f : folders) {
         want.allow.push_back(fmt::format("read_file({})", f.string()));
@@ -416,10 +464,10 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
         }
     }
     for (const std::string& t : config.toolsOff) {
-        want.deny.push_back(fmt::format("mcp({}/{})", kGeminiMcpServer, t));
+        want.deny.push_back(fmt::format("mcp({}/{})", config.server, t));
     }
 
-    GeminiGuardPolicy policy{config.home, folders, config.closed, {}};
+    GeminiGuardPolicy policy{config.home, folders, config.closed, {}, config.server};
     for (const fs::path& f : folders) {
         policy.shut.push_back(f / "takes");
     }
@@ -432,6 +480,10 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
     box.closed = config.closed;
     box.temp = systemTempFolder();
     box.cache = systemCacheFolder();
+    box.socket = config.socket;
+    box.server = config.server;
+    out.environment_ = environmentFor(config);
+    box.proxyPorts = proxyPorts(out.environment_);
     out.mark_ = config.mark.empty() ? newRunMark() : config.mark;
     box.mark = out.mark_;
     auto profile = geminiSandboxProfile(box);
@@ -458,7 +510,7 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
                         {"allowNonWorkspaceAccess", false},
                         {"agentMode", ""},
                         {"useG1Credits", false}};
-    out.files_ = {{work / ".agents" / "mcp_config.json", json{{"mcpServers", json{{kGeminiMcpServer, std::move(server)}}}}.dump(2) + "\n"},
+    out.files_ = {{work / ".agents" / "mcp_config.json", json{{"mcpServers", json{{config.server, std::move(server)}}}}.dump(2) + "\n"},
                   {want.hooksFile, hooks.dump(2) + "\n"},
                   {work / ".agents" / "agents" / (std::string(kGeminiAgent) + ".md"), roleFile(config.roleText)},
                   {run / "settings.json", settings.dump(2) + "\n"},
@@ -470,7 +522,6 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
         }
     }
 
-    out.environment_ = environmentFor(config);
     out.asking_ = sandboxedArgv(run / "agy.sb", {config.executable.string(), "--no-server", "--settings", (run / "settings.json").string(),
                                                  "--agent", kGeminiAgent, "--model", config.model, "--log-file",
                                                  (run / "log" / "agy.log").string()});

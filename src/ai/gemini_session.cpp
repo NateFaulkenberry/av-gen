@@ -176,6 +176,19 @@ struct GeminiSession::Process {
     bool answered = false;
     bool limited = false;
     StreamUsage spent;
+    bool weighed = false;
+
+    // A new conversation's first step, once: agy that could not write its notes on the tools loads all of them every time.
+    void weigh(const StreamEvent& e) {
+        if (weighed || e.kind != StreamKind::Assistant || e.messageUsage.inputTokens == 0) {
+            return;
+        }
+        weighed = true;
+        if (wanted.empty() && e.messageUsage.inputTokens > kGeminiHeavyFirstStep) {
+            log::warn("gemini: the first step of '{}' took {} new tokens, more than {}: agy may be loading every tool in full", role,
+                      e.messageUsage.inputTokens, kGeminiHeavyFirstStep);
+        }
+    }
 
     std::thread thread;
     std::thread errors;
@@ -555,6 +568,7 @@ Result<void> GeminiSession::begin(Process& p, const std::string& model, const st
     c.helper = config_.relayExecutable;
     c.relayArguments = config_.relayArguments;
     c.socket = p.endpoint->socketPath();
+    c.server = p.role == kOrchestratorRole ? std::string(kGeminiMcpServer) : fmt::format("{}-{}", kGeminiMcpServer, p.role);
     c.ticket = std::move(*ticket);
     c.conversation = conversation;
     c.extraEnvironment = config_.extraEnvironment;
@@ -751,6 +765,7 @@ void GeminiSession::readMain(Process& p, std::string_view line) {
         p.admitted.store(true);
     }
     for (StreamEvent& e : p.reader.read(line)) {
+        p.weigh(e);
         if (e.kind == StreamKind::Invalid) {
             log::debug("gemini: a line that could not be read");
             continue;
@@ -908,6 +923,7 @@ void GeminiSession::readAgent(Process& p, std::string_view line) {
         p.admitted.store(true);
     }
     for (StreamEvent& e : p.reader.read(line)) {
+        p.weigh(e);
         if (e.kind == StreamKind::Assistant) {
             e.parentToolUseId = p.id;
             e.messageId = p.id + "/" + e.messageId;

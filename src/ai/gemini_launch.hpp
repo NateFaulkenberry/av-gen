@@ -42,6 +42,7 @@ struct GeminiLaunchConfig {
     std::filesystem::path helper;                         // Studio's own executable: the relay and the hook
     std::vector<std::string> relayArguments{"mcp", "--attach"}; // the socket path is appended
     std::filesystem::path socket;                         // the attach endpoint's
+    std::string server = "avgen"; // AV Gen's server in this run: each role's has its own, for agy keeps each one's tools in a folder
     std::string ticket;
     std::vector<std::string> toolsOff;                    // tools of AV Gen's server agy must not offer
     std::string conversation;                             // continue this one; empty: a new one
@@ -78,6 +79,15 @@ inline constexpr const char* kGeminiRefused =
 inline constexpr const char* kGeminiNoAnswer =
     "Gemini was not started. Antigravity CLI did not answer when AV Gen asked it about its limits. Nothing is wrong with your "
     "account, and Claude still works.";
+
+// agy writes down each server's tools and gives the model their names. When it can't, it gives the model all of them in full
+// with every step, which would use up an allowance fast.
+inline constexpr const char* kGeminiNoToolFolder =
+    "Gemini was not started. Antigravity CLI cannot write in its own folder (.gemini in your home folder), and without that it "
+    "would use up your allowance fast. Nothing is wrong with your account, and Claude still works.";
+
+// The ports of the proxies in this environment, each once.
+[[nodiscard]] std::vector<int> proxyPorts(const std::vector<std::string>& environment);
 
 class GeminiLaunch {
 public:

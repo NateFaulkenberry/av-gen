@@ -87,6 +87,9 @@ struct GeminiSessionConfig {
 // Why a turn failed, from the AGY_ERROR line agy writes to stderr.
 [[nodiscard]] Interruption geminiFailure(std::string_view stderrText);
 
+// Fresh tokens in a first step. The recorded ones took 2,900 to 8,600; every tool in full is about 65,000 more.
+inline constexpr std::uint64_t kGeminiHeavyFirstStep = 30000;
+
 class GeminiSession : public AssistantSession {
 public:
     GeminiSession(api::Session& session, api::AttachCallHook hook, GeminiSessionConfig config);

@@ -71,9 +71,25 @@ TEST_CASE("Gemini's guard: only the three tools, and only a call it can read", "
     ai::GeminiGuardPolicy back;
     CHECK(ai::parseGeminiGuardPolicy(policy.toJson(), back));
     CHECK(back.toJson() == policy.toJson());
-    for (const char* key : {"home", "folders", "closed", "shut"}) {
+    for (const char* key : {"home", "folders", "closed", "shut", "server"}) {
         json j = policy.toJson();
         j.erase(key);
+        CHECK_FALSE(ai::parseGeminiGuardPolicy(j, back));
+    }
+    // Each role's server is its own: another role's is refused, and so are its notes.
+    ai::GeminiGuardPolicy engine = policy;
+    engine.server = "avgen-engine";
+    REQUIRE(ai::parseGeminiGuardPolicy(engine.toJson(), back));
+    const auto toServer = [&](const char* name) {
+        return ai::geminiGuardRefusal(json{{"conversationId", "another-chat-0001"}, {"toolCall", {{"name", "call_mcp_tool"}, {"args", {{"ServerName", name}, {"ToolName", "x"}}}}}}, back);
+    };
+    CHECK(toServer("avgen-engine").empty());
+    CHECK_FALSE(toServer("avgen").empty());
+    CHECK_FALSE(toServer("avgen-art").empty());
+    for (const char* name : {"", "other", "avgen-", "avgen-a/b", "avgen-..", "Avgen"}) {
+        json j = policy.toJson();
+        j["server"] = name;
+        INFO(name);
         CHECK_FALSE(ai::parseGeminiGuardPolicy(j, back));
     }
     json relative = policy.toJson();
@@ -85,7 +101,7 @@ TEST_CASE("Gemini's sandbox is not written for places that would open too much",
     const Rig r("profile");
     fs::create_directories(r.root / "run");
     fs::create_directories(r.root / "tmp");
-    ai::GeminiSandbox good{r.home, r.root / "run", AVGEN_FAKE_AGY, AVGEN_ATTACH_HELPER, {r.project}, {}, r.root / "tmp", r.root / "tmp"};
+    ai::GeminiSandbox good{r.home, r.root / "run", AVGEN_FAKE_AGY, AVGEN_ATTACH_HELPER, {r.project}, {}, r.root / "tmp", r.root / "tmp", r.root / "s.sock"};
     const auto profile = ai::geminiSandboxProfile(good);
     REQUIRE(profile.has_value());
     for (const char* elsewhere : {"/Users", "/Volumes", "/private/tmp", "/private/var/tmp"}) { // other accounts, disks and shared folders
@@ -108,6 +124,9 @@ TEST_CASE("Gemini's sandbox is not written for places that would open too much",
     CHECK(bad([&](auto& b) { b.run = r.root; }));
     CHECK(bad([&](auto& b) { b.run = "/"; }));
     CHECK(bad([&](auto& b) { b.temp.clear(); }));
+    CHECK(bad([&](auto& b) { b.socket.clear(); }));
+    CHECK(bad([&](auto& b) { b.server = "a/b"; }));
+    CHECK(bad([&](auto& b) { b.server.clear(); }));
     CHECK(bad([&](auto& b) { b.helper = r.root / "helper"; })); // beside the home folder: its folder would open it
     CHECK(bad([&](auto& b) { b.closed = {"relative"}; }));
     CHECK(ai::systemTempFolder().is_absolute());
@@ -125,7 +144,8 @@ TEST_CASE("Gemini's sandbox profile is the reviewed one", "[ai][gemini][security
     const ai::FileAccessEnv access{home, home, home / "Library" / "Application Support" / "avgen", temp};
     const auto profile = ai::geminiSandboxProfile({home, temp / "avgen-gemini" / "p-1" / "avgen", home / ".local" / "bin" / "agy",
                                                    "/Applications/AV Gen.app/Contents/MacOS/avgen", {project, home / "Documents" / "AV Gen"},
-                                                   ai::deniedReadPaths(access), temp, "/private/var/folders/aa/a-person/C", "a-mark"});
+                                                   ai::deniedReadPaths(access), temp, "/private/var/folders/aa/a-person/C",
+                                                   temp / "avgen-gemini" / "p-1" / "avgen.sock", "avgen", {}, "a-mark"});
     REQUIRE(profile.has_value());
     const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "agy" / "sandbox.sb";
     if (const char* update = std::getenv("AVGEN_UPDATE_GEMINI_SANDBOX"); update != nullptr && std::string(update) == "1") {

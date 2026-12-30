@@ -7,6 +7,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cctype>
 #include <string_view>
 #include <system_error>
 
@@ -130,40 +131,78 @@ Result<std::string> geminiSandboxProfile(const GeminiSandbox& sandbox) {
         folders.push_back(std::move(*r));
     }
 
+    const auto socket = resolved(sandbox.socket, "socket's");
+    if (!socket) {
+        return std::unexpected(socket.error());
+    }
+    if (sandbox.server.empty() || !std::ranges::all_of(sandbox.server, [](unsigned char c) { return std::isalnum(c) != 0 || c == '-'; })) {
+        return fail("Gemini's sandbox: the server's name cannot be used");
+    }
+    const fs::path cli = agy / "antigravity-cli";
+    const fs::path signIn = p.home / "Library" / "Keychains" / "login.keychain-db";
+    const std::string mds = subpath(p.cache / "mds"); // the keychain's program keeps its index there
+
     std::string out = "(version 1)\n"
                       ";; AV Gen, for one run of agy (ADR-3400). Written by Studio; never edited by hand. The last rule that fits wins.\n"
                       "(allow default)\n";
-    out += ";; Reads.\n";
-    // Not the person's home folder only: other accounts, other disks and the folders every account shares hold files too.
-    out += "(deny file-read-data" + subpath(p.home) + subpath(p.temp) +
-           " (subpath \"/Users\") (subpath \"/Volumes\") (subpath \"/private/tmp\") (subpath \"/private/var/tmp\"))\n";
-    out += "(allow file-read* file-read-data" + literal(p.home) + subpath(agy) + subpath(p.run) + literal(p.executable) + subpath(program);
+    // Where people's files are: this home folder, other accounts, other disks and the folders every program shares.
+    const std::string personal = subpath(p.home) + subpath(p.temp) + subpath(p.cache) +
+                                 " (subpath \"/Users\") (subpath \"/Volumes\") (subpath \"/private/tmp\") (subpath \"/private/var/tmp\")"
+                                 " (subpath \"/private/var/folders\")";
+    std::string mayRead = literal(p.home) + literal(agy) + subpath(cli) + literal(agy / "config") + literal(agy / "config" / "config.json") +
+                          subpath(agy / "config" / "projects") + literal(agy / "antigravity-unified-session") + subpath(p.run) +
+                          literal(p.executable) + subpath(program) + mds;
     for (const fs::path& f : folders) {
-        out += subpath(f);
+        mayRead += subpath(f);
     }
-    out += ")\n";
-    out += ";; Writes.\n(deny file-write*)\n";
-    out += "(allow file-write*" + subpath(agy) + subpath(p.run / "work") + subpath(p.run / "tmp") + subpath(p.run / "log") +
-           subpath(p.cache) + " (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\") (literal \"/dev/tty\"))\n";
+    out += ";; Reads.\n(deny file-read-data" + personal + ")\n";
+    out += "(allow file-read* file-read-data" + mayRead + ")\n";
+
+    out += ";; Writes: the run's own folders, and in agy's folder only what a run of it has been seen to write.\n(deny file-write*)\n";
+    std::string mayWrite;
+    for (const char* name : {"brain", "cache", "conversations", "crashes", "implicit", "log", "media_cas", "presence"}) {
+        mayWrite += subpath(cli / name);
+    }
+    mayWrite += subpath(cli / "mcp" / sandbox.server);
+    mayWrite += fmt::format(" (prefix \"{}\") (prefix \"{}\")", (cli / "cli.log").string(), (cli / "conversation_summaries.db").string());
+    mayWrite += literal(agy / "antigravity-unified-session");
+    out += "(allow file-write*" + mayWrite + subpath(p.run / "work") + subpath(p.run / "tmp") + subpath(p.run / "log") + mds +
+           " (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\") (literal \"/dev/tty\"))\n";
+    out += ";; No second name for a file, no copy that needs no reading, and no link but agy's own to its last log.\n";
+    out += "(deny file-link file-clone)\n";
+    out += fmt::format("(deny file-write-create (require-all (vnode-type SYMLINK) (require-not (prefix \"{}\"))))\n", (cli / "cli.log").string());
     out += ";; What Studio wrote for this run stays as it wrote it, and stays where it is.\n";
     out += "(deny file-write*" + literal(p.run / "work") + subpath(p.run / "work" / ".agents") + literal(p.run / "tmp") +
            literal(p.run / "log") + ")\n";
-    out += ";; The person's own agy customisations are not for this run, and it does not change them.\n";
-    std::string own;
-    for (const char* name : {"rules", "plugins", "skills", "agents", "workflows"}) {
-        own += subpath(agy / "config" / name) + subpath(agy / "antigravity-cli" / name);
-    }
-    own += subpath(p.home / ".agents");
-    own += fmt::format(" (regex #\"^{}/(config/|antigravity-cli/)?(mcp_config|hooks|rules|plugins|skills|agents)[.]json$\")", escaped(agy.string()));
-    own += fmt::format(" (regex #\"^{}/(config/|antigravity-cli/)?(GEMINI|AGENTS)[.]md$\")", escaped(agy.string()));
-    out += "(deny file-read-data file-write*" + own + ")\n";
-    out += "(deny file-write*" + literal(agy) + literal(agy / "antigravity-cli" / "settings.json") + literal(agy / "settings.json") + ")\n";
+    out += ";; The person's own agy customisations are not for this run.\n";
+    out += "(deny file-read-data file-write*" + subpath(p.home / ".agents");
+    out += fmt::format(" (regex #\"^{}/(rules|plugins|skills|agents|workflows)(/|$)\")", escaped(cli.string()));
+    out += fmt::format(" (regex #\"^{}/(mcp_config|hooks|rules|plugins|skills|agents|workflows)[.]json$\")", escaped(cli.string()));
+    out += fmt::format(" (regex #\"^{}/(GEMINI|AGENTS)[.]md$\"))\n", escaped(cli.string()));
+
     out += ";; Programs, and nothing that would run outside this sandbox.\n";
     out += "(deny process-exec*)\n";
     out += "(allow process-exec*" + literal(p.executable) + literal(p.helper) +
            " (literal \"/bin/sh\") (literal \"/bin/bash\") (literal \"/usr/bin/security\"))\n";
     out += "(deny lsopen)\n(deny job-creation)\n(deny appleevent-send)\n";
     out += "(deny signal)\n(allow signal (target self) (target same-sandbox))\n";
+
+    out += ";; Network: the web over https, names, and agy's own server on localhost, at a port it picks itself.\n";
+    out += "(deny network*)\n";
+    out += "(allow network-outbound (remote tcp \"*:443\") (remote udp \"*:443\") (remote tcp \"localhost:*\")"
+           " (literal \"/private/var/run/mDNSResponder\") (control-name \"com.apple.netsrc\"))\n";
+    for (const int port : sandbox.proxyPorts) {
+        out += fmt::format("(allow network-outbound (remote tcp \"*:{}\"))\n", port);
+    }
+    out += "(allow network-bind (local tcp \"*:*\"))\n(allow network-inbound (local tcp \"localhost:*\"))\n";
+    out += ";; What often listens on localhost and does what it is asked: debuggers, containers, notebooks, databases.\n(deny network-outbound";
+    for (const int port : {22, 80, 1234, 2375, 2376, 3000, 3306, 4400, 5000, 5432, 5900, 6379, 8000, 8080, 8888, 9222, 9229, 11434, 27017}) {
+        if (std::ranges::find(sandbox.proxyPorts, port) == sandbox.proxyPorts.end()) {
+            out += fmt::format(" (remote tcp \"localhost:{}\")", port);
+        }
+    }
+    out += ")\n";
+
     out += ";; Closed places, whatever is allowed above.\n";
     std::string closed = subpath("/Library/Keychains") + subpath(p.home / "Library" / "Keychains");
     for (const std::string& c : sandbox.closed) {
@@ -174,14 +213,39 @@ Result<std::string> geminiSandboxProfile(const GeminiSandbox& sandbox) {
     }
     out += "(deny file-read-data file-write*" + closed + ")\n";
     out += ";; agy's Google sign-in is in the login keychain: this one file, for reading.\n";
-    out += "(allow file-read* file-read-data" + literal(p.home / "Library" / "Keychains" / "login.keychain-db") + ")\n";
-    out += ";; A recording's audio, wherever it is; nor another name for it, nor a copy of its folder.\n";
-    out += fmt::format("(deny file-read-data file-link file-write* (regex #\"{}\"))\n", take::kTakeAudioSandboxRegex);
-    out += fmt::format("(deny file-clone (regex #\"{}\")", take::kTakeFolderSandboxRegex);
-    for (const fs::path& f : folders) {
-        out += literal(f);
+    out += "(allow file-read* file-read-data" + literal(signIn) + ")\n";
+    out += ";; A recording's audio, wherever it is.\n";
+    out += fmt::format("(deny file-read-data file-write* (regex #\"{}\"))\n", take::kTakeAudioSandboxRegex);
+
+    // The rules above are for agy. Each other program gets only what it is there for, by the path of the program that asks.
+    const auto of = [](const char* what, const std::string& program_, const std::string& target) {
+        return fmt::format("(deny {} (require-all (process-path \"{}\"){}))\n", what, program_, target);
+    };
+    const auto but = [](const std::string& these) { return " (require-not (require-any" + these + "))"; };
+    const std::string anyPersonal = " (require-any" + personal + ")";
+    // By name: a rule for one operation counts for more than one for "network*", wherever it stands.
+    constexpr const char* kNetwork = "network-outbound network-bind network-inbound";
+    const std::string null = " (literal \"/dev/null\")";
+    out += ";; The shell is there to start the hook: it reads and writes nothing of the person's, and starts nothing else.\n";
+    for (const char* shell : {"/bin/sh", "/bin/bash"}) {
+        out += of("process-exec*", shell, but(literal(p.helper) + " (literal \"/bin/bash\")"));
+        out += of("file-read-data", shell, anyPersonal + but(subpath(program)));
+        out += of("file-write*", shell, but(null));
+        out += of(kNetwork, shell, "");
     }
-    out += ")\n";
+    const std::string helper = p.helper.string();
+    out += ";; Studio's program: the hook, which looks at the file agy asks for, and the relay, which has one socket.\n";
+    out += of("process-exec*", helper, "");
+    out += of("file-read-data", helper, " (require-any" + subpath(agy) + subpath(p.home / "Library" / "Keychains") + ")" +
+                                            but(subpath(cli / "mcp" / sandbox.server) + subpath(cli / "brain")));
+    out += of("file-write*", helper, but(null));
+    out += of(kNetwork, helper, "");
+    out += fmt::format("(allow network-outbound (require-all (process-path \"{}\") (literal \"{}\")))\n", helper, socket->string());
+    out += ";; The keychain's program: that keychain.\n";
+    out += of("process-exec*", "/usr/bin/security", "");
+    out += of("file-read-data", "/usr/bin/security", anyPersonal + but(literal(signIn) + mds));
+    out += of("file-write*", "/usr/bin/security", but(null + mds));
+    out += of(kNetwork, "/usr/bin/security", "");
     if (!sandbox.mark.empty()) {
         out += runMarkRule(sandbox.mark);
     }

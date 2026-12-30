@@ -18,6 +18,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::ai {
@@ -31,8 +32,11 @@ struct GeminiGuardPolicy {
     std::vector<std::filesystem::path> folders; // the project first, then the person's readable folders
     std::vector<std::string> closed;            // file_access.hpp's closed places
     std::vector<std::filesystem::path> shut;    // folders in the ones above that stay shut too (the project's takes)
+    std::string server = "avgen";               // AV Gen's server in this run
     [[nodiscard]] nlohmann::json toJson() const;
 };
+// "avgen", or "avgen-" and a role.
+[[nodiscard]] bool isGeminiServer(std::string_view name);
 // False when it is not exactly such a policy.
 [[nodiscard]] bool parseGeminiGuardPolicy(const nlohmann::json& in, GeminiGuardPolicy& out);
 

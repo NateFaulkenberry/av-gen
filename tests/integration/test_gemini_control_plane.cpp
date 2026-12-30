@@ -17,6 +17,9 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <spdlog/sinks/ringbuffer_sink.h>
+#include <spdlog/spdlog.h>
+
 #include <fstream>
 #include <regex>
 #include <set>
@@ -41,7 +44,8 @@ constexpr const char* kPath = "scene/brightness";
 constexpr double kUnit = 20.0; // the tests' numbers, for a value near 1
 
 json mcp(const std::string& tool, json arguments = json::object()) {
-    return gemini::call("call_mcp_tool", json{{"ServerName", "avgen"}, {"ToolName", tool}, {"Arguments", std::move(arguments)}});
+    // "{server}": the stand-in puts in its role's own, as agy's model would.
+    return gemini::call("call_mcp_tool", json{{"ServerName", "{server}"}, {"ToolName", tool}, {"Arguments", std::move(arguments)}});
 }
 json set(double value) { return mcp("parameter_set", json{{"path", kPath}, {"value", value / kUnit}}); }
 json turn(std::string text, json tools = json::array(), json more = json::object()) {
@@ -224,6 +228,23 @@ TEST_CASE("Nothing starts and nothing is sent before the person agreed to what g
 
     s.plane.allowProjectForGemini(s.rig.project);
     CHECK(s.ends(s.plane.submit("hello"), ai::TaskState::Completed));
+}
+
+TEST_CASE("A first step that took far too much is in the log, once", "[integration][ai][gemini][gemini-plane]") {
+    Studio s("heavy");
+    s.rig.script(turns({turn("one", json::array(), json{{"inputTokens", 65000}}), turn("two", json::array(), json{{"inputTokens", 65000}})}));
+    auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(512);
+    auto& sinks = spdlog::default_logger()->sinks();
+    sinks.push_back(sink);
+    auto task = s.plane.submit("go");
+    const bool first = s.ends(task, ai::TaskState::Completed);
+    auto more = s.plane.submit("again");
+    const bool second = s.ends(more, ai::TaskState::Completed);
+    std::erase(sinks, spdlog::sink_ptr(sink));
+    REQUIRE(first);
+    REQUIRE(second);
+    const auto lines = sink->last_formatted();
+    CHECK(std::ranges::count_if(lines, [](const std::string& l) { return l.find("65000 new tokens") != std::string::npos; }) == 1);
 }
 
 TEST_CASE("Another Gemini model goes on with the same conversation", "[integration][ai][gemini][gemini-plane]") {
@@ -415,7 +436,9 @@ TEST_CASE("Gemini's agents are processes with their own limits, and report back"
     REQUIRE(conversations.size() == 3);
     for (const json& m : s.rig.records("mcp")) {
         const auto list = m.at("tools").get<std::set<std::string>>();
-        tools[list.contains("agent_start") ? "orchestrator" : list.contains("parameter_set") ? "engine" : "reviewer"] = list;
+        const std::string role = list.contains("agent_start") ? "orchestrator" : list.contains("parameter_set") ? "engine" : "reviewer";
+        tools[role] = list;
+        CHECK(m.at("server") == (role == "orchestrator" ? "avgen" : "avgen-" + role)); // agy keeps each server's tools in a folder of its own
     }
     REQUIRE(tools.size() == 3);
     CHECK(tools["engine"].contains("files_search"));

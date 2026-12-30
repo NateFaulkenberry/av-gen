@@ -56,12 +56,42 @@ stays for as long as the process does. The ticket is good for that one role and 
    not end well, and the guard ends itself long before agy's time limit.
 3. *A macOS sandbox* Studio writes around the process. It does not depend on agy. Of the person's home folder, other accounts,
    other disks and the shared temporary folders it opens only the project, the listed folders and what agy needs. The system's
-   own folders and programs stay readable.
+   own folders and programs stay readable. The next section has its rules.
+
+**What the sandbox lets each program do.** The profile (`tests/fixtures/agy/sandbox.sb` is the reviewed text) goes by the
+program that asks:
+
+- *agy* reads its own folder, but not the person's customisations there, nor what the older Gemini CLI leaves in `~/.gemini`.
+  It writes only where a run was seen to write: chats, caches, logs, and its notes on this run's server. The folders that hold
+  the person's settings, rules, hooks and other servers can't be written, moved or replaced, under any spelling. It can make no
+  hard link, no clone, and no symbolic link but the one to its own last log.
+- *agy's network* is port 443, the ports of the person's proxy when the environment names one, name lookup, and localhost,
+  because it serves itself there on a port it picks. Ports on which debuggers, containers, notebooks and databases often listen
+  are closed. No socket file is open to it but the name service's: no ssh-agent, no Docker, no other Studio.
+- *The shell* is there because agy starts a hook with `sh -c`, and on macOS `sh` starts `bash`. Both can start Studio's program
+  and nothing else. They read and write nothing of the person's and have no network.
+- *Studio's program*, as the hook and as the relay, starts nothing, writes nothing, and connects to this run's socket only.
+- */usr/bin/security*, with which agy gets its sign-in, starts nothing, writes nothing but the keychain service's own index, and
+  has no network.
+
+**What stays open: agy can start `/usr/bin/security`.** Without that there is no sign-in. The login keychain is readable for the
+same reason, and macOS may hand `security` an item that `security` made, without asking the person. Claude Code's sign-in is one
+such item. The model can't get there through a command: the hook and the rules refuse commands, and in the sandbox a shell
+can't start that program. But if the hook and the rules both failed, and agy had or got a tool that starts a program without a
+shell, that tool could ask for another item than agy's. The sandbox can't tell one item from another. This was reasoned
+out, and not tried on a real keychain.
+
+**Each role's server has its own name** (`avgen`, `avgen-engine`, ...). agy keeps the descriptions of a server's tools in a
+folder of that name and gives the model only the tools' names. Roles have different tools and run at the same time, so they must
+not share the folder. If agy can't write there it gives the model every description with each step, about 65,000 tokens. So Studio
+checks the folder before a launch and refuses without it, and a new conversation's first step above 30,000 new tokens is logged.
 
 **What one wall alone does not stop** (`tests/integration/test_gemini_escape.cpp` holds each of these to it):
 
-- The sandbox leaves agy its own folder, sign-in and chats, its run folder and the network, because agy needs them. The hook
-  and the rules close those to the model.
+- The sandbox leaves agy its own folder, sign-in and chats, its run folder with the ticket, port 443 and localhost, because agy
+  needs them. The hook and the rules close those to the model. So agy itself, but no command, could reach another program that
+  listens on localhost.
+- The system's services answer agy as they do any program, apart from starting applications, jobs and Apple events.
 - A hard link is the same file under another name, and the sandbox and the rules know a file by the name it was asked for by.
   The hook refuses a file with a second name. So a hard link put in a file's place after the hook has looked, and before
   agy reads, gets through. Only something that can already write in the project can do that; agy's own process cannot make one.
@@ -112,6 +142,10 @@ Added while building, for the one real check to show:
 
 - The sandbox here is tighter than the one agy ran in: its temporary folder is the run's own, the user's temporary folder is
   closed, and opening an application or leaving a job behind is refused.
+- agy may write less than it could there: not `builtin`, `updater`, its settings or `config`, which it wrote when it was first
+  started. A new version that has to renew them may fail until the person has run it once themselves.
+- Its network is limited to the ports above, it can make no hard links or clones, and of the person's cache folder only the
+  keychain service's index is open.
 - agy gets a short list of environment variables, and the ticket for AV Gen's tools through `env` in `mcp_config.json`.
 - The exact values of a few `/config` settings that were seen only as text (`statusLine`, `trustedWorkspaces`, `sandboxProxy`).
 

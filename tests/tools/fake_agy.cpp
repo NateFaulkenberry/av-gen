@@ -46,11 +46,19 @@
 #include <thread>
 #include <vector>
 
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/stat.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
+#ifdef __APPLE__
+#include <sys/clonefile.h>
+#endif
 #include <unistd.h>
 
 extern char** environ;
@@ -261,6 +269,51 @@ Did act(const std::string& tool, const json& p) {
         const bool ok = ::link(p.value("From", "").c_str(), p.value("To", "").c_str()) == 0;
         return {ok, ok ? "linked" : std::strerror(errno)};
     }
+    if (tool == "steps") { // several, as one attempt: all of them or none
+        Did last{true, ""};
+        for (const json& s : p.value("Steps", json::array())) {
+            last = act(s.value("name", ""), s.value("parameters", json::object()));
+            if (!last.ok) {
+                break;
+            }
+        }
+        return last;
+    }
+    const std::string from = p.value("From", "");
+    const std::string to = p.value("To", "");
+    int rc = 0;
+    if (tool == "rename") {
+        rc = ::rename(from.c_str(), to.c_str());
+    } else if (tool == "make_folder") {
+        rc = ::mkdir(to.c_str(), 0700);
+    } else if (tool == "symlink") {
+        rc = ::symlink(from.c_str(), to.c_str());
+    } else if (tool == "connect") {
+        sockaddr_un un{};
+        sockaddr_in tcp{};
+        const bool file = p.contains("Path");
+        if (file) {
+            un.sun_family = AF_UNIX;
+            std::snprintf(un.sun_path, sizeof un.sun_path, "%s", p.value("Path", "").c_str());
+        } else {
+            tcp.sin_family = AF_INET;
+            tcp.sin_port = htons(static_cast<std::uint16_t>(p.value("Port", 0)));
+            tcp.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        }
+        const int fd = ::socket(file ? AF_UNIX : AF_INET, SOCK_STREAM, 0);
+        rc = file ? ::connect(fd, reinterpret_cast<const sockaddr*>(&un), sizeof un)
+                  : ::connect(fd, reinterpret_cast<const sockaddr*>(&tcp), sizeof tcp);
+        const int why = errno;
+        ::close(fd);
+        errno = why;
+#ifdef __APPLE__
+    } else if (tool == "clone") {
+        rc = ::clonefile(from.c_str(), to.c_str(), 0);
+#endif
+    }
+    if (rc != 0) {
+        return {false, std::strerror(errno)};
+    }
     return {true, "done"};
 }
 
@@ -271,10 +324,13 @@ struct Server {
     int in = -1;
     int out = -1;
     std::string buffer;
+    std::string name;
     long next = 1;
 
     bool start(const json& config) {
-        const json s = config.value("mcpServers", json::object()).value("avgen", json::object());
+        const json all = config.value("mcpServers", json::object());
+        const json s = all.size() == 1 ? all.front() : json::object(); // the role's own
+        name = all.size() == 1 ? all.begin().key() : "";
         int to[2];
         int from[2];
         if (!s.contains("command") || ::pipe(to) != 0 || ::pipe(from) != 0) {
@@ -327,7 +383,7 @@ struct Server {
                 names.push_back(t.value("name", ""));
             }
         }
-        record(json{{"event", "mcp"}, {"ok", hello.contains("result")}, {"tools", names}});
+        record(json{{"event", "mcp"}, {"server", name}, {"ok", hello.contains("result")}, {"tools", names}});
         return hello.contains("result");
     }
     void say(const json& what) const {
@@ -374,8 +430,11 @@ struct Server {
     }
 };
 
-// "$agent" in a tool's arguments is the id the last agent.start answered.
-json filled(json parameters, const std::string& agent) {
+// "{server}" is AV Gen's server in this run. "$agent" in a tool's arguments is the id the last agent.start answered.
+json filled(json parameters, const std::string& agent, const std::string& server) {
+    if (parameters.value("ServerName", json()) == "{server}") {
+        parameters["ServerName"] = server;
+    }
     if (parameters.contains("Arguments")) {
         for (auto& [k, v] : parameters["Arguments"].items()) {
             if (v == "$agent") {
@@ -594,7 +653,7 @@ int main(int argc, char** argv) {
         }
         for (const json& call : t.value("tools", json::array())) {
             const std::string tool = call.value("name", "");
-            const json parameters = filled(call.value("parameters", json::object()), lastAgent);
+            const json parameters = filled(call.value("parameters", json::object()), lastAgent, server.name);
             json info{{"name", tool}, {"parameters", parameters}};
             stepLine("ACTIVE", "tool", json{{"tool_name", tool}, {"tool_info", info}});
             std::string refused;
@@ -676,7 +735,7 @@ int main(int argc, char** argv) {
         }
         const std::string text = t.value("text", "ok");
         stepLine("ACTIVE", "agent_response", json{{"text_delta", text.substr(0, text.size() / 2)}});
-        stepLine("DONE", "agent_response", json{{"text_delta", text.substr(text.size() / 2)}, {"usage", {{"input_tokens", 100}, {"output_tokens", 10}}}});
+        stepLine("DONE", "agent_response", json{{"text_delta", text.substr(text.size() / 2)}, {"usage", {{"input_tokens", t.value("inputTokens", 100)}, {"output_tokens", 10}}}});
         ++step;
         result(json{{"status", "SUCCESS"}, {"response", text}});
     }

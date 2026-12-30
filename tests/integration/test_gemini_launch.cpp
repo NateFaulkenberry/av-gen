@@ -6,6 +6,7 @@
 #include "ai/gemini_stream.hpp"
 
 #include <algorithm>
+#include <sstream>
 
 #include <sys/stat.h>
 
@@ -115,10 +116,16 @@ TEST_CASE("Gemini's launch files, command line and environment", "[ai][gemini][a
         CHECK(gemini::textOf(run / f).find("login.keychain") == std::string::npos);
     }
     const std::string profile = gemini::textOf(run / "agy.sb");
-    const std::size_t at = profile.find("login.keychain-db");
-    REQUIRE(at != std::string::npos);
-    CHECK(profile.find("login.keychain-db", at + 1) == std::string::npos);
-    CHECK(profile.rfind("(allow file-read* file-read-data (literal", at) > profile.rfind('\n', at));
+    int opened = 0;
+    std::istringstream rules(profile);
+    for (std::string rule; std::getline(rules, rule);) {
+        if (rule.find("login.keychain-db") != std::string::npos && !rule.starts_with("(deny ")) {
+            CAPTURE(rule);
+            CHECK(rule.starts_with("(allow file-read* file-read-data (literal"));
+            ++opened;
+        }
+    }
+    CHECK(opened == 1);
 }
 
 TEST_CASE("Gemini is not started unless agy reports exactly what Studio wrote", "[ai][gemini][security][adr3400]") {
@@ -173,6 +180,47 @@ TEST_CASE("Gemini is not started unless agy reports exactly what Studio wrote", 
     }
 }
 
+TEST_CASE("Gemini is not started when agy cannot write down a server's tools", "[ai][gemini][adr3400]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("notes");
+    r.script(json::object());
+    auto config = r.config();
+    config.server = "avgen-engine";
+    fs::remove_all(r.agy / "mcp");
+    SECTION("no folder yet: it is made, for this server") {
+        const auto launch = ai::GeminiLaunch::prepare(config);
+        REQUIRE(launch.has_value());
+        CHECK(fs::is_directory(r.agy / "mcp" / "avgen-engine"));
+        CHECK(gemini::textOf(config.runDir / "agy.sb").find("mcp/avgen-engine\")") != std::string::npos);
+        const auto& allow = launch->expected().allow;
+        CHECK(std::ranges::count(allow, "mcp(avgen-engine/*)") == 1);
+        CHECK(std::ranges::count(allow, "mcp(avgen/*)") == 0);
+    }
+    SECTION("a folder nobody can write in") {
+        fs::create_directories(r.agy / "mcp" / "avgen-engine");
+        fs::permissions(r.agy / "mcp" / "avgen-engine", fs::perms::owner_read | fs::perms::owner_exec);
+        const auto launch = ai::GeminiLaunch::prepare(config);
+        fs::permissions(r.agy / "mcp" / "avgen-engine", fs::perms::owner_all);
+        REQUIRE_FALSE(launch.has_value());
+        CHECK(launch.error().message == ai::kGeminiNoToolFolder);
+    }
+    SECTION("a file where the folder should be") {
+        gemini::put(r.agy / "mcp", "x");
+        const auto launch = ai::GeminiLaunch::prepare(config);
+        REQUIRE_FALSE(launch.has_value());
+        CHECK(launch.error().message == ai::kGeminiNoToolFolder);
+    }
+}
+
+TEST_CASE("The ports of the person's proxy", "[ai][gemini][adr3400]") {
+    CHECK(ai::proxyPorts({"PATH=/bin", "NO_PROXY=x:9"}).empty());
+    CHECK(ai::proxyPorts({"HTTPS_PROXY=http://proxy.test:3128", "https_proxy=proxy.test:3128", "HTTP_PROXY=http://u:p@proxy.test:8080/"}) == std::vector<int>{3128, 8080});
+    CHECK(ai::proxyPorts({"HTTP_PROXY=http://proxy.test", "HTTPS_PROXY=https://[::1]"}) == std::vector<int>{80, 443});
+    CHECK(ai::proxyPorts({"HTTP_PROXY=", "HTTPS_PROXY=http://proxy.test:99999", "https_proxy=x:1)(allow"}).empty());
+}
+
 TEST_CASE("Gemini's launch refuses what it cannot keep closed", "[ai][gemini][security][adr3400]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox on this machine");
@@ -191,6 +239,8 @@ TEST_CASE("Gemini's launch refuses what it cannot keep closed", "[ai][gemini][se
     CHECK_FALSE(with([](auto& c) { c.model = "gemini-x --dangerously-skip-permissions"; }));
     CHECK_FALSE(with([](auto& c) { c.ticket = ""; }));
     CHECK_FALSE(with([](auto& c) { c.conversation = "../../x"; }));
+    CHECK_FALSE(with([](auto& c) { c.server = "other"; }));
+    CHECK_FALSE(with([](auto& c) { c.server = "avgen-../mail"; }));
     CHECK_FALSE(with([](auto& c) { c.executable = "agy"; }));
     CHECK_FALSE(with([](auto& c) { c.executable = "/not/there/agy"; }));
     CHECK_FALSE(with([](auto& c) { gemini::put(c.runDir / "work" / ".agents" / "hooks.json", "{}"); })); // not empty

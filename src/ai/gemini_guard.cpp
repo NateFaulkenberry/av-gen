@@ -59,7 +59,7 @@ std::string placeRefusal(const fs::path& real, const std::string& conversation, 
     }
     if (pathWithin(real, agy)) {
         // The person's sign-in, settings and other chats are here. Only two folders of it are for the model.
-        return pathWithin(real, agy / "antigravity-cli" / "mcp" / "avgen") ||
+        return pathWithin(real, agy / "antigravity-cli" / "mcp" / policy.server) ||
                        (plainId(conversation) && pathWithin(real, agy / "antigravity-cli" / "brain" / conversation))
                    ? std::string{}
                    : std::string(kClosed);
@@ -122,8 +122,14 @@ void answer(const std::string& refusal) {
 
 } // namespace
 
+bool isGeminiServer(std::string_view name) {
+    constexpr std::string_view kRole = "avgen-";
+    return name == "avgen" || (name.starts_with(kRole) && name.size() > kRole.size() && name.size() < 40 &&
+                               std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c) != 0 || c == '-'; }));
+}
+
 json GeminiGuardPolicy::toJson() const {
-    json out{{"home", home.string()}, {"folders", json::array()}, {"closed", closed}, {"shut", json::array()}};
+    json out{{"home", home.string()}, {"folders", json::array()}, {"closed", closed}, {"shut", json::array()}, {"server", server}};
     for (const fs::path& f : folders) {
         out["folders"].push_back(f.string());
     }
@@ -148,10 +154,12 @@ bool parseGeminiGuardPolicy(const json& in, GeminiGuardPolicy& out) {
         return true;
     };
     GeminiGuardPolicy policy;
-    if (!in.is_object() || in.size() != 4 || !in.contains("home") || !in["home"].is_string() || !paths("folders", policy.folders) ||
-        !paths("closed", policy.closed) || !paths("shut", policy.shut)) {
+    if (!in.is_object() || in.size() != 5 || !in.contains("home") || !in["home"].is_string() || !paths("folders", policy.folders) ||
+        !paths("closed", policy.closed) || !paths("shut", policy.shut) ||
+        !in.contains("server") || !in["server"].is_string() || !isGeminiServer(in["server"].get<std::string>())) {
         return false;
     }
+    policy.server = in["server"].get<std::string>();
     policy.home = in["home"].get<std::string>();
     if (!policy.home.is_absolute()) {
         return false;
@@ -175,7 +183,7 @@ std::string geminiGuardRefusal(const json& call, const GeminiGuardPolicy& policy
     }
     if (name == "call_mcp_tool") {
         const auto server = args.find("ServerName");
-        return server != args.end() && *server == "avgen" ? std::string{} : std::string(kNotOffered);
+        return server != args.end() && *server == policy.server ? std::string{} : std::string(kNotOffered);
     }
     if (name != "read_file") {
         return kNotOffered;

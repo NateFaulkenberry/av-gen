@@ -1,5 +1,7 @@
 #include "ai/gemini_stream.hpp"
 
+#include "ai/gemini_guard.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -38,7 +40,7 @@ std::uint64_t since(std::uint64_t now, std::uint64_t before) { return now >= bef
 } // namespace
 
 std::string geminiToolName(const std::string& tool, const json& parameters) {
-    if (tool == "call_mcp_tool" && parameters.is_object() && str(parameters, "ServerName") == kGeminiMcpServer) {
+    if (tool == "call_mcp_tool" && parameters.is_object() && isGeminiServer(str(parameters, "ServerName"))) {
         return fmt::format("mcp__{}__{}", kGeminiMcpServer, str(parameters, "ToolName"));
     }
     if (tool == "read_file") {
