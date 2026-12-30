@@ -102,3 +102,30 @@ TEST_CASE("Result links: code blocks are left as written", "[result-links]") {
     CHECK_FALSE(linkResults(blocks, names));
     CHECK(blocks[0].spans[0].text == "renders/a.png");
 }
+
+TEST_CASE("Result links: in a package, and after the project was renamed while it was open", "[result-links][package]") {
+    const auto at = [](const std::string& folder) {
+        ResultCard still;
+        still.job = "s";
+        still.image = folder + "/renders/step 2/kali.png";
+        still.present = true;
+        ResultCard frames;
+        frames.job = "f";
+        frames.image = folder + "/renders/take_1/frame_0001.png";
+        frames.present = true;
+        std::vector<ResultGroup> groups(1);
+        groups[0].cards = {still, frames};
+        return groups;
+    };
+    const std::string was = "/p/My Show.avgen";
+    const std::string now = "/p/Late Show.avgen";
+    const std::string text = "See " + was + "/renders/step 2/kali.png, kali.png and " + was + "/renders/take_1";
+    CHECK(shown(text, ResultNames::build(at(was), was)) == "See {kali.png|s}, {kali.png|s} and {take_1|f}");
+
+    const ResultNames renamed = ResultNames::build(at(now), now, {now + "/renders/gone.png"}, {was});
+    CHECK(shown(text, renamed) == "See {kali.png|s}, {kali.png|s} and {take_1|f}");
+    CHECK(shown("See " + now + "/renders/step 2/kali.png", renamed) == "See {kali.png|s}");
+    CHECK(shown(was + "/renders/gone.png", renamed) == "~gone.png~");
+    // Another project's file of the same name is not this one's.
+    CHECK(shown("/p/Other.avgen/kali.png", renamed) == "/p/Other.avgen/kali.png");
+}

@@ -24,10 +24,12 @@ public:
     };
     // `groups` are the results as the panel lists them; `known` are other files that have been results of this project
     // (a note was made on it, an agent made it, it was listed earlier): gone unless a listed result answers to the name.
-    // Two results of one name: one that is there, then the newest.
+    // Two results of one name: one that is there, then the newest. `former` is where the project's folder was earlier
+    // while it was open (it was renamed or moved): a full path from then still names the result.
     [[nodiscard]] static ResultNames build(const std::vector<ResultGroup>& groups,
                                            const std::filesystem::path& projectFolder,
-                                           const std::vector<std::string>& known = {});
+                                           const std::vector<std::string>& known = {},
+                                           const std::vector<std::filesystem::path>& former = {});
 
     [[nodiscard]] const Entry* find(std::string_view name) const; // any case
     [[nodiscard]] bool empty() const { return names_.empty(); }
@@ -43,10 +45,13 @@ private:
     };
     void add(const std::string& name, const Candidate& c);
     void addFile(const std::filesystem::path& file, const std::filesystem::path& folder, const Candidate& c);
+    // The path itself, and the path it had in each former folder.
+    void addWhole(const std::filesystem::path& file, const std::filesystem::path& folder, const Candidate& c);
 
     std::unordered_map<std::string, Candidate> names_; // by lower-case name
     std::vector<std::string> spaced_;
     std::uint64_t revision_ = 0;
+    std::vector<std::filesystem::path> former_;
 };
 
 // Markdown links whose target or label is a result become marks that survive the text's parsing (`linkResults` reads

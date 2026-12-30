@@ -941,6 +941,7 @@ void CreateWorkspace::update() {
         outputsError_.clear();
         viewer_.reset();
         seenFiles_.clear();
+        formerFolders_.clear();
         linked_.clear();
         resultNames_ = {};
         namesFor_ = ~std::uint64_t{0};
@@ -1031,6 +1032,14 @@ void CreateWorkspace::projectMoved(const FolderMove& move) {
     model_.projectMoved(move);
     api::movePaths(outputs_, move);
     ++outputsRevision_;
+    std::set<std::string> seen;
+    for (std::string file : seenFiles_) {
+        move.apply(file);
+        seen.insert(std::move(file));
+    }
+    seenFiles_ = std::move(seen);
+    formerFolders_.push_back(move.from); // the chat may name a result by where it was
+    namesFor_ = ~std::uint64_t{0};
 }
 
 void CreateWorkspace::nameIterationEdits() {
@@ -2550,7 +2559,7 @@ void CreateWorkspace::refreshResultNames() {
             }
         }
     }
-    resultNames_ = ResultNames::build(groups, std::filesystem::path(store->session.project.folder), known);
+    resultNames_ = ResultNames::build(groups, std::filesystem::path(store->session.project.folder), known, formerFolders_);
 }
 
 void CreateWorkspace::assistantText(const std::string& key, const std::string& text, float width, bool rich,

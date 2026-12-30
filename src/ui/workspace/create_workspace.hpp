@@ -282,6 +282,7 @@ private:
         bool any = false;
         std::vector<kit::FlowBlock> blocks;
     };
+    std::vector<std::filesystem::path> formerFolders_; // where the project was while it was open, before each rename
     std::map<std::string, LinkedText> linked_; // by row key
     std::vector<kit::FlowDrawnWord> drawnLinks_;
     std::string scrollToJob_; // the card the list goes to when it is next drawn

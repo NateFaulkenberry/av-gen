@@ -148,11 +148,25 @@ void ResultNames::add(const std::string& name, const Candidate& c) {
     }
 }
 
+void ResultNames::addWhole(const std::filesystem::path& file, const std::filesystem::path& folder, const Candidate& c) {
+    add(file.generic_string(), c);
+    if (former_.empty() || !file.is_absolute() || folder.empty()) {
+        return;
+    }
+    const std::filesystem::path inside = file.lexically_relative(folder);
+    if (inside.empty() || *inside.begin() == "..") {
+        return;
+    }
+    for (const std::filesystem::path& was : former_) {
+        add((was / inside).generic_string(), c);
+    }
+}
+
 void ResultNames::addFile(const std::filesystem::path& file, const std::filesystem::path& folder, const Candidate& c) {
     if (file.empty()) {
         return;
     }
-    add(file.generic_string(), c);
+    addWhole(file, folder, c);
     std::string rel = file.generic_string();
     if (file.is_absolute() && !folder.empty()) {
         const std::string inside = file.lexically_relative(folder).generic_string();
@@ -170,8 +184,9 @@ void ResultNames::addFile(const std::filesystem::path& file, const std::filesyst
 }
 
 ResultNames ResultNames::build(const std::vector<ResultGroup>& groups, const std::filesystem::path& projectFolder,
-                               const std::vector<std::string>& known) {
+                               const std::vector<std::string>& known, const std::vector<std::filesystem::path>& former) {
     ResultNames out;
+    out.former_ = former;
     for (const std::string& k : known) {
         const std::filesystem::path p(k);
         Candidate c;
@@ -195,7 +210,7 @@ ResultNames ResultNames::build(const std::vector<ResultGroup>& groups, const std
                 const std::string inside = dir.lexically_relative(projectFolder).generic_string();
                 if (!inside.empty() && !inside.starts_with("..") && inside.find('/') != std::string::npos) {
                     out.add(inside, c);
-                    out.add(dir.generic_string(), c);
+                    out.addWhole(dir, projectFolder, c);
                 }
                 // The bare folder name only when it cannot be an ordinary word.
                 if (const std::string bare = dir.filename().generic_string(); bare.find('_') != std::string::npos) {
