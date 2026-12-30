@@ -81,7 +81,7 @@ std::string argument(const json& arguments, const char* key) {
 } // namespace
 
 bool GeminiSessionConfig::same(const GeminiSessionConfig& o) const {
-    return executable == o.executable && home == o.home && projectDir == o.projectDir && readableFolders == o.readableFolders &&
+    return executable == o.executable && signer == o.signer && home == o.home && projectDir == o.projectDir && readableFolders == o.readableFolders &&
            closed == o.closed && skillsDir == o.skillsDir && model == o.model && roleText == o.roleText && agents == o.agents &&
            maxConcurrentAgents == o.maxConcurrentAgents && relayExecutable == o.relayExecutable && relayArguments == o.relayArguments &&
            offerProjectLifecycle == o.offerProjectLifecycle && extraEnvironment == o.extraEnvironment;
@@ -558,6 +558,8 @@ Result<void> GeminiSession::begin(Process& p, const std::string& model, const st
     }
     GeminiLaunchConfig c;
     c.executable = config_.executable;
+    c.signer = config_.signer;
+    c.claudeToo = config_.claudeToo;
     c.home = config_.home;
     c.runDir = p.run;
     c.projectDir = config_.projectDir;
@@ -757,10 +759,10 @@ void GeminiSession::readMain(Process& p, std::string_view line) {
     }
     if (!p.admitted.load()) {
         if (const std::string why = firstLine(*p.launch, p.wanted, line); !why.empty()) {
-            p.failure = fmt::format("{} (init: {})", kGeminiRefused, why);
             log::warn("gemini: stopped at its first line; {}", why);
             p.shutInput();
             p.end(milliseconds{0});
+            p.failure = p.launch->refusal();
             return;
         }
         p.admitted.store(true);

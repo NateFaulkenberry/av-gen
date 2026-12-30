@@ -12,8 +12,7 @@ production.
    one is explained first, and you can say no to any of them.
 
 You can start with the first and add to it later. For either one you also choose the assistant that builds scenes from
-your words: Claude, or none. Everything you do by hand works without one. (Gemini, from Google, is being worked on. It is
-not offered yet.)
+your words: Claude, Gemini (new), both, or none. Everything you do by hand works without one.
 
 ## With a double-click
 
@@ -113,11 +112,10 @@ assistants, you accept each one separately.
 sent to Anthropic, under the terms of your account. Claude can read the open project and `Documents/AV Gen`, and folders
 you add in Settings > Claude > Readable folders.
 
-**Gemini, from Google (not available yet).** This is what will be shown first. It will be compared with the finished app and
-Google's pages again before Gemini is offered.
+**Gemini, from Google (new).** It works through Antigravity CLI, Google's command-line tool, with your Google account.
 
 - **Leaves your Mac:** your messages, notes and attached files, pictures of your scene, and any file Gemini reads are sent
-  to Google, under the terms of your Google account.
+  to Google, under its Antigravity terms, which you accept by using it: [antigravity.google/terms](https://antigravity.google/terms).
 - **What Google may do with it:** on personal plans, free or paid, Google says it uses this to improve its products and
   AI, and that its staff and contractors may view it. On Workspace and Team plans, Google says it doesn't use it to train its
   AI unless that has been changed. Google keeps this until you ask it to delete it (its terms give
@@ -126,7 +124,15 @@ Google's pages again before Gemini is offered.
   run the service, handle feedback and keep it safe. Google doesn't say whether people can still view it.
 - **What it can read:** the open project and `Documents/AV Gen`, and folders you add in Settings > Gemini > Readable folders.
 - **Kept on your Mac:** Antigravity CLI keeps its own copy of the chats and pictures in `~/.gemini`.
-- You must be 18 or older, in a country where Google offers it. Personal plans have usage limits.
+- **Set up once:** after you agree and sign in, AV Gen starts Antigravity CLI once in an empty folder so that it can make its own
+  files. No message is sent to Gemini.
+- **New versions:** Antigravity CLI updates itself when you use it. If a new version has a setting AV Gen doesn't know, Gemini can
+  be paused in AV Gen until it has been checked. Your chat stays.
+- **Changes and scripts:** it edits the open project, and writes and runs scripts in Blender and Houdini, closed off from your
+  other files and the internet. Substance 3D Painter runs with fixed steps instead, without that wall.
+- **The web:** it can search, and it can't open pages.
+- You must be 18 or older, in a country where Google offers it. A free account works. Personal plans have usage limits. A work
+  or school account works only if its administrator has set Antigravity up.
 
 ## Good to know
 

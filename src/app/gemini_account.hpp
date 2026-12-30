@@ -4,9 +4,15 @@
 // it is signed in, and what a person reads before anything goes to Google.
 //
 // The sign-in is agy's own. Studio asks `agy login --status` for its exit code and drops what it prints, which holds the
-// person's address. "Sign in" opens Terminal with `agy login`, only when it is pressed.
+// person's address. "Sign in" opens Terminal with `agy login`, only when it is pressed. Nothing of agy's is started before
+// `codesign` has said that it is Google's.
+//
+// agy writes files of its own when it is first started, and the sandbox Studio runs it in closes those places. So an agy that
+// is signed in and has never run is started once without the sandbox, after the person agreed to what goes to Google: with
+// `/config`, which reaches no model, in an empty folder. What it answers is dropped.
 
 #include "ai/assistant_kind.hpp"
+#include "ai/gemini_launch.hpp"
 #include "app/claude_accounts.hpp"
 #include "core/error.hpp"
 
@@ -68,10 +74,11 @@ inline constexpr const char* kNoticeTitle = "What Gemini can see and do inside A
 class GeminiAccount {
 public:
     enum class SignIn : std::uint8_t { Unknown, Checking, SignedIn, SignedOut };
+    enum class FirstRun : std::uint8_t { Unknown, Running, Done, Failed };
 
     // `folder`: where the file Terminal opens is written (`<prefs>/gemini`).
     GeminiAccount(std::filesystem::path folder, GeminiSettings& settings, std::string pathEnv, std::filesystem::path home,
-                  std::vector<std::pair<std::string, std::string>> extraEnvironment = {});
+                  std::vector<std::pair<std::string, std::string>> extraEnvironment = {}, std::string signer = ai::kGoogleSigned);
     GeminiAccount(const GeminiAccount&) = delete;
     GeminiAccount& operator=(const GeminiAccount&) = delete;
     ~GeminiAccount();
@@ -81,7 +88,7 @@ public:
     [[nodiscard]] bool asked() const { return asked_; }
     void check();   // the sign-in only
     void poll(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()); // once a frame
-    [[nodiscard]] bool busy() const { return version_.running() || status_.running(); }
+    [[nodiscard]] bool busy() const { return signed_.running() || version_.running() || status_.running() || first_.running(); }
 
     // Opens Terminal with `agy login`, and looks every few seconds whether it is done.
     Result<void> signIn();
@@ -89,6 +96,7 @@ public:
 
     [[nodiscard]] const claude::BinaryInfo& binary() const { return binary_; }
     [[nodiscard]] SignIn state() const { return state_; }
+    [[nodiscard]] FirstRun firstRun() const { return firstRun_; }
     [[nodiscard]] const char* stateText() const; // "Signed in", "Not signed in", "Not installed", "Update needed", ...
     // Why Gemini cannot work now, as a sentence ("" when it can, or when that is not known).
     [[nodiscard]] std::string problem() const;
@@ -96,7 +104,12 @@ public:
     [[nodiscard]] const GeminiSettings& settings() const { return settings_; }
 
 private:
+    enum class Signature : std::uint8_t { Unknown, Google, Other };
     [[nodiscard]] Result<claude::Child> run(std::vector<std::string> arguments) const;
+    [[nodiscard]] Result<claude::Child> start(std::vector<std::string> command) const;
+    void askAgy();
+    void startFirstRun(std::chrono::steady_clock::time_point now);
+    void endFirstRun(bool well);
 
     std::filesystem::path folder_;
     GeminiSettings& settings_;
@@ -104,8 +117,15 @@ private:
     std::filesystem::path home_;
     std::vector<std::string> environment_;
     claude::BinaryInfo binary_;
+    std::string signer_;
+    Signature signature_ = Signature::Unknown;
+    claude::Child signed_;
     claude::Child version_;
     claude::Child status_;
+    claude::Child first_;
+    FirstRun firstRun_ = FirstRun::Unknown;
+    std::filesystem::path firstFolder_;
+    std::chrono::steady_clock::time_point firstUntil_{};
     SignIn state_ = SignIn::Unknown;
     bool asked_ = false;
     std::chrono::steady_clock::time_point started_{};

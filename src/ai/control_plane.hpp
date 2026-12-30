@@ -76,6 +76,7 @@ struct ClaudeSetup {
 // Where the plane runs Gemini (ADR-3400): the person's own Antigravity CLI. Nothing of its sign-in is here.
 struct GeminiSetup {
     std::filesystem::path executable; // the person's `agy`
+    std::string signer = kGoogleSigned; // what its signature must satisfy
     std::filesystem::path home;       // whose sign-in it is
     std::string model;                // "gemini-helium"; empty: the default
     std::string effort;               // empty: high

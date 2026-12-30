@@ -1,7 +1,7 @@
 # ADR-3400: Gemini runs through the person's own Antigravity CLI, behind three walls
 
-Status: accepted; built and tested against a stand-in for agy, and in two runs with the real one, of one message each. The installer
-does not offer Gemini yet
+Status: accepted; built and tested against a stand-in for agy, and in two runs with the real one (1.6.5), of one message each. The installer
+offers Gemini as new
 
 ## Context
 
@@ -49,8 +49,7 @@ stays for as long as the process does. The ticket is good for that one role and 
 1. *The rules and the launch check.* agy is given an allow list, and before each launch Studio asks it (`/permissions`,
    `/config`, `/hooks`) what is in force. The answers must equal what Studio wrote; the stream's `init` line must name the
    same agent, model, folder and mode. A check that cannot be read, or that has another shape than the known one, refuses the
-   launch and says so. That includes a setting 1.6.5 did not have: a new version of agy can stop Gemini in Studio until
-   somebody has read what is new. `GeminiLaunch` holds the command line and is only made by passing the check.
+   launch and says so. "New versions of agy" has what a setting nobody has read may be. `GeminiLaunch` holds the command line and is only made by passing the check.
 2. *The hook*, on every tool: `read_file` in the allowed folders, `search_web` and AV Gen's own tools. Anything else, a new
    tool included, is refused. agy ignores a hook that fails, so the hook's shell command answers "deny" when the guard did
    not end well, and the guard ends itself long before agy's time limit.
@@ -126,6 +125,32 @@ request can pass them. There is no such notice for Claude, by the owner's decisi
 Studio asks `agy login --status` for its exit code and drops what it prints. It does that only when Gemini is in use or its
 page of Settings is open. "Sign in" opens Terminal with `agy login`.
 
+**New versions of agy.** agy updates itself when the person uses it, so Studio meets versions nobody has checked. In any version:
+
+- refused: a program that `codesign` does not call whole and Google's (nothing of it is started); an answer that cannot be read;
+  our rules or hook different; a setting Studio depends on, or whose meaning it can't judge, missing or different; a new setting that
+  is on or has a value, a number included;
+- goes on: a new setting that is null, empty or off, and a missing setting that only changes agy's looks in a Terminal. The names
+  go to the log.
+
+The person reads that Google has updated it, that Gemini is paused until AV Gen has checked it, that the chat is safe, and, when
+Claude is set up, that Claude still works. What differed goes to the log, by name and without values. "Off" is our reading of a
+setting nobody has studied, and a new feature without a setting is not seen; the hook and the sandbox do not depend on either.
+
+1.6.5 and 1.6.6 have been checked. 1.6.6 has one setting more, `agentViewGrouping`, with "status". It is taken to be how agy's own list
+of agents in Terminal is grouped. That is read from its name: Google's documentation does not have it. So it is known only while its
+value is one short plain word; anything else is refused as a new setting is. The rest of 1.6.6's answers, asked signed in and in
+Studio's sandbox on a virtual Mac, are 1.6.5's. No message was sent to a model with 1.6.6.
+
+*Proposed, not built:* a small signed file that Studio fetches, with the versions and setting names somebody has read. It could name
+versions and settings only and never relax a rule. Without it, a new setting that is on waits for an update of AV Gen.
+
+**An agy that has never run is started once without the sandbox.** When agy first starts it writes `installation_id`, `builtin/`, `config/`
+and its state in its own folder, all of which the sandbox closes; without them it doesn't start (seen with 1.6.6 on a clean virtual
+Mac). `agy login` does not make them. So after the person has agreed and signed in, the installer or Studio starts it once: `/config` only, which reaches no model, in an
+empty temporary folder, with no project, for at most 30 seconds. What it prints is dropped; the log says whether it worked. No wall
+is opened for it, and it is what happens when a person starts agy themselves. If it fails, the person is asked to do that.
+
 **agy does not update itself in the runs Studio starts** (`AGY_CLI_DISABLE_AUTO_UPDATE=1`). The person's own use of it is
 not touched. Only Gemini models are offered, and paid credits are off (`"useG1Credits": false`).
 
@@ -178,8 +203,10 @@ stand-in does. These eight are accepted as known gaps:
 
 Added while building. The runs above went well with the first four on 1.6.5; the rest is open:
 
+- A conversation with 1.6.6.
 - agy may write less than it could there: not `builtin`, `updater`, its settings or `config`, which it wrote when it was first
-  started. A new version that has to renew them may fail until the person has run it once themselves.
+  started. When `builtin` was made to look like an older version's, 1.6.6 tried to renew it, was refused, logged that and still answered the
+  three questions. A conversation was not tried like that.
 - Its network is limited to the ports above, it can make no hard links or clones, and of the person's cache folder only the
   keychain service's index is open.
 - agy gets a short list of environment variables, and the ticket for AV Gen's tools through `env` in `mcp_config.json`.

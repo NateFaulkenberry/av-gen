@@ -54,6 +54,8 @@ inline constexpr int kGeminiAgentsAtOnceMax = 3;
 
 struct GeminiSessionConfig {
     std::filesystem::path executable; // the person's `agy`
+    std::string signer = kGoogleSigned;
+    bool claudeToo = false; // GeminiLaunchConfig's
     std::filesystem::path home;
     std::filesystem::path projectDir;
     std::string projectKey;

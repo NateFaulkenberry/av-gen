@@ -170,7 +170,7 @@ struct Studio {
     bool claudeToo = true;
     Screen screen;
 
-    explicit Studio(const std::string& name) : gem(name), account(gem.root / "g", settings.gemini, "", gem.home) {
+    explicit Studio(const std::string& name) : gem(name), account(gem.root / "g", settings.gemini, "", gem.home, {}, gemini::kFakeSigned) {
         claude.apply(plane);
         plane.setRelay(AVGEN_ATTACH_HELPER, {"mcp", "--attach"});
         plane.setReadableFolders({gem.shelf.string()}, gem.access());
@@ -199,6 +199,7 @@ struct Studio {
     void apply() {
         ai::GeminiSetup s;
         s.executable = AVGEN_FAKE_AGY;
+        s.signer = gemini::kFakeSigned;
         s.home = gem.home;
         s.effort = "low";
         s.noticeAccepted = settings.gemini.noticeAccepted;

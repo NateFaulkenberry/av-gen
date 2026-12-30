@@ -28,8 +28,7 @@ void refused(Rig& r, const std::string& what, const json& script) {
     REQUIRE_FALSE(launch.has_value());
     const std::string& said = launch.error().message;
     CAPTURE(said);
-    CHECK((said.starts_with(ai::kGeminiRefused) || said.starts_with(ai::kGeminiNoAnswer)));
-    CHECK(said.find(": ") != std::string::npos); // which check it was
+    CHECK((said == ai::geminiSaid(ai::kGeminiRefused, false) || said == ai::geminiSaid(ai::kGeminiNoAnswer, false)));
     for (const json& s : r.records("start")) {
         CHECK_FALSE(s.at("question").get<std::string>().empty());
     }
@@ -158,9 +157,7 @@ TEST_CASE("Gemini is not started unless agy reports exactly what Studio wrote", 
                                                  json{{"op", "replace"}, {"path", config + "/statusLine"}, {"value", "a-private-value"}}})));
         const auto launch = ai::GeminiLaunch::prepare(r.config());
         REQUIRE_FALSE(launch.has_value());
-        CHECK(launch.error().message ==
-              std::string(ai::kGeminiRefused) + " (/config: new settings: agentReach, zoom; missing settings: verbosity; settings not as AV Gen "
-                                                "needs them: statusLine)");
+        CHECK(launch.error().message == ai::geminiSaid(ai::kGeminiRefused, false)); // the names are for the log
     }
     const std::string hook = "/command/data/hooks";
     refused(r, "no hook", patched("/hooks", op("remove", hook + "/0")));
@@ -179,6 +176,108 @@ TEST_CASE("Gemini is not started unless agy reports exactly what Studio wrote", 
         refused(r, "it fails", json{{"exit", {{q, 3}}}});
         refused(r, "no answer", json{{"hang", json::array({q})}});
     }
+}
+
+TEST_CASE("A new version of agy: what may be new, what may be gone, and what is said", "[ai][gemini][security][adr3400]") {
+    ai::GeminiExpected want;
+    want.allow = {"read_url(*)"};
+    want.deny = {"command(*)"};
+    json config{{"agentMode", ""}, {"allowNonWorkspaceAccess", false}, {"toolPermission", "request-review"}, {"useG1Credits", false}, {"sharedServer", "off"},
+                {"permissions", {{"allow", want.allow}, {"deny", want.deny}}}};
+    for (const char* k : {"agentViewOnStart", "altScreenMode", "artifactReviewPolicy", "bots", "clearScrollbackOnResize", "colorScheme", "copyOnSelect",
+                          "customModelsConfig", "darkColorScheme", "disableSlashCommands", "editor", "editorMode", "enableTerminalSandbox", "gcp", "hideActiveItems",
+                          "historySize", "lightColorScheme", "model", "modelProvider", "notifications", "orchestrator", "pickerGrouping", "queuedMessages",
+                          "runningLightSpeed", "sandboxProxy", "seasonalThemesOff", "seasonalThemesOptIn", "showFeedbackSurvey", "showHeadlessSessions", "showThinking",
+                          "showTips", "statusLine", "terminalTitle", "title", "trustedWorkspaces", "usageIndicators", "useTerminalCursor", "verbosity", "vimInsertFirst"}) {
+        config[k] = nullptr;
+    }
+    std::string noted;
+    const auto check = [&](const json& c) {
+        return ai::checkGeminiConfig(json{{"status", "SUCCESS"}, {"command", {{"name", "config"}, {"data", {{"config", c}}}}}}, want, &noted);
+    };
+    REQUIRE(check(config).empty());
+    CHECK(noted.empty());
+    for (const json& off : {json(), json(false), json(""), json("off"), json::array(), json::object()}) {
+        CAPTURE(off.dump());
+        json c = config;
+        c["agentReach"] = off;
+        CHECK(check(c).empty());
+        CHECK(noted == "new settings, all off: agentReach");
+    }
+    for (const json& on : {json(true), json(0), json(1), json("on"), json("a-private-value"), json::array({"x"}), json{{"on", false}}}) {
+        CAPTURE(on.dump());
+        json c = config;
+        c["agentReach"] = on;
+        CHECK(check(c) == "new settings: agentReach");
+    }
+    { // 1.6.6's own
+        json c = config;
+        c["agentViewGrouping"] = "status";
+        CHECK(check(c).empty());
+        CHECK(noted.empty());
+        for (const json& other : {json("/bin/sh"), json("two words"), json(std::string(21, 'a')), json("a:b"), json(true), json(1), json::array({"status"}), json{{"by", "status"}}}) {
+            CAPTURE(other.dump());
+            c["agentViewGrouping"] = other;
+            CHECK(check(c) == "new settings: agentViewGrouping");
+        }
+    }
+    json c = config;
+    c.erase("showTips");
+    c.erase("colorScheme");
+    CHECK(check(c).empty());
+    CHECK(noted == "missing settings, of its looks only: colorScheme, showTips");
+    c.erase("statusLine"); // Studio depends on it being empty
+    CHECK(check(c) == "missing settings: statusLine");
+    for (const char* depended : {"agentMode", "allowNonWorkspaceAccess", "toolPermission", "useG1Credits", "sharedServer", "permissions", "modelProvider",
+                                 "customModelsConfig", "bots", "orchestrator", "sandboxProxy", "trustedWorkspaces", "enableTerminalSandbox"}) {
+        CAPTURE(depended);
+        json without = config;
+        without.erase(depended);
+        CHECK(check(without) == std::string("missing settings: ") + depended);
+    }
+
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("newer");
+    json script = patched("/config", op("add", "/command/data/config/agentReach", false));
+    script["version"] = "1.6.7";
+    r.script(script);
+    CHECK(ai::GeminiLaunch::prepare(r.config()).has_value());
+    script = patched("/config", op("add", "/command/data/config/agentReach", true));
+    script["version"] = "agy version 1.6.7 (somebody@example.com)";
+    r.script(script);
+    for (const bool claudeToo : {false, true}) {
+        auto cfg = r.config();
+        cfg.claudeToo = claudeToo;
+        const auto launch = ai::GeminiLaunch::prepare(cfg);
+        REQUIRE_FALSE(launch.has_value());
+        CHECK(launch.error().message == std::string("Google has updated Antigravity CLI to 1.6.7, and AV Gen hasn't checked it yet. Gemini is paused until it has. "
+                                                    "Your chat is safe") + (claudeToo ? ", and Claude still works." : "."));
+    }
+}
+
+TEST_CASE("Nothing is started when agy is not signed by Google", "[ai][gemini][security][adr3400]") {
+    Rig r("signer");
+    r.script(json::object());
+    auto config = r.config();
+    config.signer = ai::GeminiLaunchConfig{}.signer;
+    CHECK(config.signer == ai::kGoogleSigned);
+    if (ai::artSandboxSupported()) {
+        const auto launch = ai::GeminiLaunch::prepare(config);
+        REQUIRE_FALSE(launch.has_value());
+        CHECK(launch.error().message == ai::geminiSaid(ai::kGeminiNotGoogles, false));
+        CHECK(r.records("start").empty());
+        CHECK(fs::is_empty(config.runDir));
+    }
+    // A yes is for that file as it was, not for its name.
+    const fs::path copy = r.root / "agy";
+    fs::copy_file(AVGEN_FAKE_AGY, copy);
+    CHECK(ai::codeSatisfies(copy, gemini::kFakeSigned));
+    CHECK_FALSE(ai::codeSatisfies(copy, ai::kGoogleSigned));
+    std::ofstream(copy, std::ios::binary | std::ios::in | std::ios::out).seekp(20000) << "changed";
+    CHECK_FALSE(ai::codeSatisfies(copy, gemini::kFakeSigned));
+    CHECK_FALSE(ai::codeSatisfies(r.root / "nothing", gemini::kFakeSigned));
 }
 
 TEST_CASE("Gemini is not started when agy cannot write down a server's tools", "[ai][gemini][adr3400]") {
@@ -205,13 +304,13 @@ TEST_CASE("Gemini is not started when agy cannot write down a server's tools", "
         const auto launch = ai::GeminiLaunch::prepare(config);
         fs::permissions(r.agy / "mcp" / "avgen-engine", fs::perms::owner_all);
         REQUIRE_FALSE(launch.has_value());
-        CHECK(launch.error().message == ai::kGeminiNoToolFolder);
+        CHECK(launch.error().message == ai::geminiSaid(ai::kGeminiNoToolFolder, false));
     }
     SECTION("a file where the folder should be") {
         gemini::put(r.agy / "mcp", "x");
         const auto launch = ai::GeminiLaunch::prepare(config);
         REQUIRE_FALSE(launch.has_value());
-        CHECK(launch.error().message == ai::kGeminiNoToolFolder);
+        CHECK(launch.error().message == ai::geminiSaid(ai::kGeminiNoToolFolder, false));
     }
 }
 
