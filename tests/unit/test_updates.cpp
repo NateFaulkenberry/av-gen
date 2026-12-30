@@ -239,6 +239,21 @@ TEST_CASE("Never an older or the same version, whatever the feed says", "[update
     }
 }
 
+TEST_CASE("An update that an earlier run prepared is held to the same rules", "[updates]") {
+    for (const char* v : {"0.3.9", "0.3.8", "0.3.12"}) {
+        Rig r;
+        r.world.heldBack = "0.3.12";
+        r.updates->tick();
+        r.pass(Updates::kFirstCheckAfter);
+        r.fake->waiting = true;
+        r.fake->events.ready(Rig::next(v)); // no found() before it
+        CHECK(r.updates->state() == Updates::State::Idle);
+        CHECK_FALSE(r.fake->waiting);
+        r.pass(600);
+        CHECK(r.fake->checks == 1);
+    }
+}
+
 TEST_CASE("Trouble is told only to the person who asked", "[updates]") {
     Rig r;
     r.updates->tick();

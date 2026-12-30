@@ -228,6 +228,15 @@ void Updates::prepared(const Found& f) {
     }
     const World w = world_();
     const bool fresh = state_ == State::Checking;
+    // One that an earlier run prepared arrives here without found(): this app may have been replaced by hand since.
+    if (ui::shell::compareVersions(version_, f.version) != -1 ||
+        (!w.heldBack.empty() && ui::shell::compareVersions(w.heldBack, f.version) != -1)) {
+        drop();
+        again_ = false;
+        memory_.lastCheck = static_cast<std::int64_t>(w.now);
+        remember_();
+        return;
+    }
     if (fresh) {
         memory_.lastCheck = static_cast<std::int64_t>(w.now);
         log::info("updates: {} is ready", f.version);
