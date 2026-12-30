@@ -23,6 +23,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.environ.get("INSTALL_SH", os.path.join(ROOT, "install.sh"))
 A, B, BAD = "a" * 40, "b" * 40, "c" * 40
+VERSION = {A: "0.0.9", B: "0.0.10", BAD: "0.0.11"}
 OTHER_TOOLS = ("brew", "git", "gh", "xcode-select", "xcrun", "uv", "claude", "agy")  # the last three: only when a check puts them there
 SECRET = "somebody@example.com"  # what `agy login --status` prints: it must never be shown or kept
 
@@ -31,7 +32,7 @@ STUB_C = """
 #include <string.h>
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "--check-install")) { puts("{}"); return BAD; }
-    puts("avgen 0.0.1");
+    puts("avgen " VERSION);
     return 0;
 }
 """
@@ -101,15 +102,15 @@ def make_app(where, commit, bad=0):
     source = os.path.join(where, "stub.c")
     with open(source, "w") as f:
         f.write(STUB_C)
-    subprocess.run(["cc", "-DBAD=%d" % bad, source, "-o", app + "/Contents/MacOS/avgen"], check=True)
+    subprocess.run(["cc", "-DBAD=%d" % bad, '-DVERSION="%s"' % VERSION[commit], source, "-o", app + "/Contents/MacOS/avgen"], check=True)
     os.remove(source)
     with open(app + "/Contents/Info.plist", "w") as f:
         f.write('<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.avgen.avgen</string>'
                 "<key>CFBundleExecutable</key><string>avgen</string><key>CFBundlePackageType</key><string>APPL</string>"
-                "<key>CFBundleShortVersionString</key><string>0.0.1</string><key>CFBundleVersion</key><string>0.0.1</string>"
-                "</dict></plist>")
+                "<key>CFBundleShortVersionString</key><string>%s</string><key>CFBundleVersion</key><string>%s</string>"
+                "</dict></plist>" % (VERSION[commit], VERSION[commit]))
     with open(app + "/Contents/Resources/VERSION.json", "w") as f:
-        json.dump({"engine": "0.0.1", "revision": commit[:12]}, f)
+        json.dump({"engine": VERSION[commit], "revision": commit[:12]}, f)
     shutil.copy(SCRIPT, app + "/Contents/Resources/install.sh")
     subprocess.run(["codesign", "--force", "--sign", "-", app], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return app
@@ -125,15 +126,17 @@ class Bench(unittest.TestCase):
         for commit, bad in ((A, 0), (B, 0), (BAD, 1)):
             rel = os.path.join(cls.shared, commit[0])
             work = rel + "-app"
-            os.makedirs(rel)
+            latest, own = rel + "/latest/download", rel + "/download/v" + VERSION[commit]  # as GitHub lays them out
+            os.makedirs(latest)
+            os.makedirs(own)
             os.makedirs(work)
             make_app(work, commit, bad)
             name = "AV-Gen-20261229-%s-arm64.zip" % commit[:9]
-            subprocess.run(["ditto", "-c", "-k", "--keepParent", "AV Gen.app", os.path.join(rel, name)], cwd=work, check=True)
-            with open(os.path.join(rel, name), "rb") as f:
+            subprocess.run(["ditto", "-c", "-k", "--keepParent", "AV Gen.app", os.path.join(own, name)], cwd=work, check=True)
+            with open(os.path.join(own, name), "rb") as f:
                 data = f.read()
-            with open(rel + "/preview.json", "w") as f:
-                json.dump({"version": "0.0.1", "commit": commit, "date": "29 Dec 2026", "file": name, "size": len(data),
+            with open(latest + "/latest.json", "w") as f:
+                json.dump({"version": VERSION[commit], "commit": commit, "date": "29 Dec 2026", "file": name, "size": len(data),
                            "sha256": hashlib.sha256(data).hexdigest(), "minMacOS": "26.0", "teamId": ""}, f)
 
     @classmethod
@@ -238,7 +241,7 @@ esac""")
     def env(self):
         return {"HOME": self.p("home"), "PATH": self.p("bin") + ":/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": self.p("tmp"),
                 "BENCH": self.d, "LANG": "en_US.UTF-8", "AVGEN_NO_PICTURE": "1", "TERM": "xterm-256color",
-                "AVGEN_RELEASE_URL": "file://" + os.path.join(self.shared, self.release[0])}
+                "AVGEN_RELEASES_URL": "file://" + os.path.join(self.shared, self.release[0])}
 
     def once(self, *args):
         r = subprocess.run(self.argv(args), env=self.env(), cwd=self.p("home"), stdin=subprocess.DEVNULL,
@@ -478,6 +481,16 @@ class Later(Bench):
         self.assertIn("the one you had is back", text)
         self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
         self.assert_no_other_tools()
+
+    def test_a_lower_version_is_never_put_over_a_higher_one(self):
+        self.release = B
+        self.agent(self.ONLY)
+        self.release = A  # B was taken back
+        for command in ("update", "install"):
+            asked, rc, text = self.agent(self.ONLY, *([command] if command == "update" else []))
+            self.assertNotIn("update_now", asked)
+            self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"), text)
+        self.assertNotIn("update", re.findall(r"^  \[.\] ([\w-]+):", text, re.M))
 
     def test_an_app_put_there_by_hand_is_known_by_its_own_version(self):
         shutil.copytree(os.path.join(self.shared, "a-app/AV Gen.app"), self.app())
@@ -831,7 +844,7 @@ class Adding(Bench):
         asked, rc, text = self.agent({})
         self.assertEqual((asked, rc), (["add"], 10), text)
         self.assertEqual(self.ids(text), ["claude", "gemini", "blender", "houdini", "blackhole", "adobe", "again"])
-        self.assertIn("AV Gen 0.0.1 (aaaaaaaaa)", text)
+        self.assertIn("AV Gen 0.0.9 (aaaaaaaaa)", text)
         asked, rc, text = self.agent({"add": "none"})
         self.assertEqual((asked, rc), (["add"], 0), text)
         self.untouched()

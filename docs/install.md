@@ -16,7 +16,7 @@ your words: Claude, Gemini (new), both, or none. Everything you do by hand works
 
 ## With a double-click
 
-Download [AV-Gen-Installer.pkg](https://github.com/NateFaulkenberry/av-gen/releases/download/preview/AV-Gen-Installer.pkg),
+Download [AV-Gen-Installer.pkg](https://github.com/NateFaulkenberry/av-gen/releases/latest/download/AV-Gen-Installer.pkg),
 double-click it and follow it. If that page is not there, no installer has been published yet: use Terminal, below.
 
 - On the page with the choice, pick 1 or 2. Click a name to read more about it. macOS asks for an administrator's password.
@@ -90,7 +90,7 @@ Start `claude` in Terminal and say:
 > Run `avgen update`. If there is a new version, tell me in plain words what changed and ask me before you
 > install it. Tell me when it is ready.
 
-Quit AV Gen first. The download is checked before it replaces anything, and if the new version does not start,
+`avgen update` only ever installs a higher version than the one you have. Quit AV Gen first. The download is checked before it replaces anything, and if the new version does not start,
 the one you had comes back.
 
 If you build AV Gen yourself, the same command fetches the new code and rebuilds it. It never overwrites changes

@@ -146,7 +146,7 @@ they are skipped, and the Jobs table says so.
   files and the beat model only, no home paths, system libraries only, macOS 26.0, finds its own files, analyses a short song),
   then an ad-hoc rehearsal of
   signing, of the double-click installer and a dry run of publishing. Before the build it checks `install.sh` with stand-ins
-  for every tool (`tools/ci/test_installer.py`) and what may be published (`tools/ci/test_publish.py`). No secret reaches it. It adds no time to the test jobs.
+  for every tool (`tools/ci/test_installer.py`) and what may be published (`tools/ci/test_publish.py`, `tools/ci/test_app_changed.py`). No secret reaches it. It adds no time to the test jobs.
   It runs on the `xcode-27` image with Xcode 27.3, unlike every test job: Apple's music analysis helper compiles only
   with the macOS 27 SDK. `XCODE_VERSION` and `DEVELOPER_DIR` are set in the job.
 - **App on macOS 26** (`app-floor`): starts that app on `macos-26`, the oldest macOS it promises, and analyses a short
@@ -163,20 +163,27 @@ they are skipped, and the Jobs table says so.
   (`tools/ci/build-pkg.sh`, pages and scripts in `tools/ci/pkg/`), then signs, notarizes and staples it. It needs a second
   certificate, **Developer ID Installer**: `MACOS_INSTALLER_P12` (base64), `MACOS_INSTALLER_P12_PASSWORD` and
   `MACOS_INSTALLER_IDENTITY` in the `release` environment. With any of them missing the run says so, and the app is signed
-  and published without it. An unsigned package is never published: `publish-preview.sh` asks the file itself
+  and published without it. An unsigned package is never published: `publish.sh` asks the file itself
   (`tools/ci/check-pkg.sh`). The app's `CFBundleVersion` is its version, which rises with every commit of main (ADR-3415), so
   a package never replaces a newer app with an older one; publishing refuses a build whose number does not rise.
   Gemini is offered by the script and the package when `OFFER_GEMINI=1` at the top of `install.sh`.
-- **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It runs only while the
-  repository variable `PUBLISH_PREVIEW` is `true`; without it main signs and notarizes, and publishes nothing. It replaces the rolling
-  pre-release `preview` (`tools/ci/publish-preview.sh`): the archive first, then the installer package, `preview.json` last, the last 3 archives
-  kept, and an older commit's late run changes nothing. Then it downloads the build again and checks it
-  (`tools/ci/verify-download.sh`).
-  The `preview` tag follows the build when GitHub allows it. It refuses the Actions token a tag on a commit whose
-  `.github/workflows/` differ from main's newest commit (a later push changed a workflow while this run was going). The
-  run then warns and still publishes; on the very first publish the release is created with its tag on main's newest
-  commit. Only the tag (and the release page's source archive) is behind: `preview.json` and the notes name the commit
-  built. Remedy: the next publish moves the tag, or move it by hand with `git push -f origin <commit>:refs/tags/preview`.
+- **Is there a new app?** (`changed`): compares the commit with the highest version published. When only paths in
+  `tools/ci/not-in-app.txt` differ (tests, CI, most documents), signing and publishing are skipped and the work goes out with the
+  next version. Anything not on the list counts as the app.
+- **Publish** (`publish`, `tools/ci/publish.sh`, ADR-3416): the one job with `contents: write`, with no signing secret. Each version is
+  a GitHub release of its own, `v0.3.142`, with the app, the installer package and `latest.json`. It is a draft until every file is on it and
+  compared, and then becomes public and "Latest" in one step. The installer reads `releases/latest/download/latest.json`. Then it is
+  downloaded again and checked (`tools/ci/verify-download.sh`). The newest 10 releases keep their files.
+  A number that is not higher than every release so far is refused, and an older commit's late run changes nothing.
+  GitHub refuses the Actions token a tag on a commit whose `.github/workflows/` differ from main's newest. Then that commit is not
+  published, with a warning, and the run of the later push publishes instead.
+
+  *The switch.* It publishes only while the repository variable `PUBLISH_UPDATES` is `true` (Settings > Secrets and variables > Actions >
+  Variables). Without it main signs and notarizes, and publishes nothing.
+
+  *Taking a bad version back.* 1. Set `PUBLISH_UPDATES` to `false`. 2. On the Releases page open the last good release, Edit, tick "Set as
+  the latest release", Update. From then on nobody is offered the bad one. Leave its release and tag where they are. 3. Repair or revert it on
+  main and set the switch to `true`: the repaired build has a higher number, so it also reaches those who have the bad one.
 - **Report:** a Linux job that merges each job's `result.json` into the run summary.
 
 A same-repository pull request doesn't run CI a second time: its branch push already did, and

@@ -10,7 +10,8 @@
 #                                         └─▶ report      the "# AV Gen CI" run summary; prunes caches on main
 #   beat-model ─▶ package   "AV Gen.app", beside build (main and dispatch); signing and publishing are rehearsed
 #             ─▶ app-floor (starts it on macOS 26) ─▶ sign (main push only, after build and cpu-tests passed; the only
-#             job with signing secrets) ─▶ publish (the only job with write access): the rolling pre-release `preview`
+#             job with signing secrets) ─▶ publish (the only job with write access): a release of its own, v0.3.142
+#   changed   is there anything new for the people who have the app? If not, sign and publish are skipped
 #   gpu   self-hosted Apple GPU + private assets, builds for itself   GATES; main push, nightly and
 #         dispatch, only once a runner is registered (vars.AVGEN_GPU_RUNNER == 'true')
 #
@@ -432,6 +433,7 @@ jobs:
           python3 tools/ci/test_installer.py
           python3 tools/ci/test_publish.py
           python3 tools/ci/test_certificates.py
+          python3 tools/ci/test_app_changed.py
       - name: Restore dependency cache (CPM)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -463,7 +465,7 @@ jobs:
         run: |
           tools/ci/sign-app.sh "$RUNNER_TEMP/package/handoff" "$RUNNER_TEMP/rehearsal"
           tools/ci/sign-pkg.sh "$RUNNER_TEMP/package/handoff" "$RUNNER_TEMP/rehearsal"
-          tools/ci/publish-preview.sh --dry-run "$RUNNER_TEMP/rehearsal"
+          tools/ci/publish.sh --dry-run "$RUNNER_TEMP/rehearsal"
       # Passed on apart from the files, so the jobs that take them can tell they are the ones built here.
       - name: Checksum of the hand-off
         id: handoff
@@ -510,13 +512,31 @@ jobs:
           "$avgen" --check-install
           tools/ci/check-song-analysis.py "$avgen"
 
+  # Work on tests, CI and most documents does not make a new version: then nothing is signed or published, and the next push
+  # that changes the app brings it along (tools/ci/not-in-app.txt).
+  changed:
+    name: Is there a new app?
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      app: ${{ steps.compare.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/ci/app-changed.sh
+
   # The ONLY job that sees the signing secrets, and only for a push to main whose build and CPU tests passed. It builds
   # nothing: it takes the finished unsigned app and runs one script. A missing secret is said plainly, and nothing is
   # published.
   sign:
     name: Sign and notarize
-    needs: [build, cpu-tests, package, app-floor]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, cpu-tests, package, app-floor, changed]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changed.outputs.app == 'true'
     runs-on: macos-26
     timeout-minutes: 90 # Apple is asked twice, up to 30 minutes each
     environment: release
@@ -638,16 +658,16 @@ jobs:
 
   # The only job with write access to the repository; it holds no signing secret.
   publish:
-    name: Publish the preview build
+    name: Publish
     needs: [sign]
-    # Held back until the repository variable PUBLISH_PREVIEW is 'true': until then main signs and notarizes only.
-    if: vars.PUBLISH_PREVIEW == 'true' && needs.sign.outputs.signed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # The switch: only while the repository variable PUBLISH_UPDATES is 'true'. Without it main signs and notarizes only.
+    if: vars.PUBLISH_UPDATES == 'true' && needs.sign.outputs.signed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
       contents: write
     concurrency:
-      group: publish-preview
+      group: publish
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -659,15 +679,17 @@ jobs:
           name: app-signed
           path: package
       - name: Publish
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: tools/ci/publish-preview.sh package
+        run: tools/ci/publish.sh package
       - name: Download it again and check it
+        if: steps.publish.outputs.published == 'true'
         run: tools/ci/verify-download.sh "$GITHUB_SHA"
 
   report:
     name: Report
-    needs: [build, cpu-tests, gpu-hosted, cpu-assets, gpu, beat-model, package, app-floor, sign, publish]
+    needs: [build, cpu-tests, gpu-hosted, cpu-assets, gpu, beat-model, package, app-floor, changed, sign, publish]
     if: always() && needs.build.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -694,9 +716,9 @@ jobs:
           R_PACKAGE: "${{ needs.package.result == 'skipped' && 'not run: main pushes and dispatch only' || needs.package.result }}"
           R_MODEL: "${{ needs.beat-model.result == 'skipped' && 'not run: main pushes and dispatch only' || needs.beat-model.result }}"
           R_FLOOR: "${{ needs.app-floor.result == 'skipped' && 'not run: needs the app package' || needs.app-floor.result }}"
-          R_SIGN: "${{ needs.sign.result == 'skipped' && 'not run: main push only, after build and CPU tests pass' || needs.sign.outputs.signed == 'false' && 'NOT SIGNED: signing secrets are missing' || needs.sign.result }}"
+          R_SIGN: "${{ needs.sign.result == 'skipped' && (needs.changed.outputs.app == 'false' && 'not needed: nothing in the app has changed since the last version' || 'not run: main push only, after build and CPU tests pass') || needs.sign.outputs.signed == 'false' && 'NOT SIGNED: signing secrets are missing' || needs.sign.result }}"
           R_PKG: "${{ needs.sign.result == 'skipped' && 'not run: main push only' || needs.sign.outputs.installer == 'true' && needs.sign.result || needs.sign.outputs.installer == 'false' && 'NOT MADE: the installer certificate secrets are missing' || 'not made' }}"
-          R_PUBLISH: "${{ needs.publish.result == 'skipped' && (vars.PUBLISH_PREVIEW == 'true' && 'not run: nothing was published' || 'held back: the variable PUBLISH_PREVIEW is not true') || needs.publish.result }}"
+          R_PUBLISH: "${{ needs.publish.result == 'skipped' && (vars.PUBLISH_UPDATES == 'true' && 'not run: nothing was published' || 'held back: the variable PUBLISH_UPDATES is not true') || needs.publish.result }}"
           R_GPU_HOSTED: "${{ needs.gpu-hosted.result == 'skipped' && 'not run: pushes skip it (runs nightly and on dispatch; hosted GPU is not authoritative)' || needs.gpu-hosted.result }}"
           R_ASSETS: "${{ needs.cpu-assets.result == 'skipped' && (vars.AVGEN_TEST_ASSETS == 'true' && 'not run: nightly and dispatch only' || 'not enabled: the private test assets are not set up (docs/development/gpu-ci-private-assets.md)') || needs.cpu-assets.result }}"
           R_GPU: "${{ needs.gpu.result == 'skipped' && (vars.AVGEN_GPU_RUNNER == 'true' && 'not run: main push, nightly and dispatch only' || 'not enabled: no self-hosted GPU runner registered (docs/development/gpu-ci-private-assets.md)') || needs.gpu.result }}"
@@ -711,7 +733,7 @@ jobs:
               "App on macOS 26": os.environ["R_FLOOR"],
               "Sign and notarize": os.environ["R_SIGN"],
               "Double-click installer (.pkg)": os.environ["R_PKG"],
-              "Publish the preview build": os.environ["R_PUBLISH"],
+              "Publish": os.environ["R_PUBLISH"],
               "GPU tests (hosted, informational, not gating)": os.environ["R_GPU_HOSTED"],
               "CPU tests with private assets": os.environ["R_ASSETS"],
               "GPU tests (self-hosted Apple GPU)": os.environ["R_GPU"],

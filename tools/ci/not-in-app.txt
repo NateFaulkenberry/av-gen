@@ -1,0 +1,15 @@
+# What a downloaded AV Gen does not contain. A push that changes only these is not signed or published (tools/ci/app-changed.sh);
+# its work is in the next one. A folder ends in "/". Anything not named here counts as the app.
+.github/
+.gitignore
+README.md
+docs/decisions/
+docs/design/
+docs/development/
+docs/prototypes/
+docs/research/
+examples/
+tests/
+tools/ci/
+tools/gate/
+tools/studio-e2e/

@@ -5,7 +5,7 @@
 #
 # <dir> (outside every git checkout, and without an earlier run's stage/ or handoff/) receives stage/AV Gen.app, and
 # handoff/unsigned.zip + handoff/meta.json, which tools/ci/sign-app.sh turns into the signed, notarized archive and
-# preview.json. Signing is not done here.
+# latest.json. Signing is not done here.
 #
 # The app carries the Beat This! beat model when models/beat_this holds it (tools/models/fetch_beat_this.py), and Apple's
 # music analysis helper when the macOS SDK is 27 or newer. It works without either. --require-music makes a package
@@ -211,7 +211,7 @@ cat "$RES/VERSION.json"
 
 step "6. hand-off"
 mkdir -p "$OUT/handoff"
-# The commit's date in UTC: compact in the archive's name, plain text in preview.json.
+# The commit's date in UTC: compact in the archive's name, plain text in latest.json.
 python3 - "$RES/VERSION.json" "$OUT/handoff/meta.json" "$(git -C "$ROOT" rev-parse HEAD)" \
     "$(TZ=UTC git -C "$ROOT" show -s --date=format-local:%Y%m%d --format=%cd HEAD)" \
     "$(LC_ALL=C TZ=UTC git -C "$ROOT" show -s --date='format-local:%-d %b %Y' --format=%cd HEAD)" <<'PY'

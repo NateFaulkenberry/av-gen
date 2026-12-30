@@ -21,8 +21,8 @@ export LC_CTYPE=en_US.UTF-8
 
 REPO_URL="https://github.com/NateFaulkenberry/av-gen.git"
 ISSUES_URL="https://github.com/NateFaulkenberry/av-gen/issues"
-RELEASES_PAGE="https://github.com/NateFaulkenberry/av-gen/releases/tag/preview"
-RELEASE_URL="${AVGEN_RELEASE_URL:-https://github.com/NateFaulkenberry/av-gen/releases/download/preview}" # ci.yml puts each passing build here
+RELEASES_PAGE="https://github.com/NateFaulkenberry/av-gen/releases/latest"
+RELEASES_URL="${AVGEN_RELEASES_URL:-https://github.com/NateFaulkenberry/av-gen/releases}" # ci.yml puts each passing build here
 BLENDER_MCP_REPO="https://projects.blender.org/lab/blender_mcp"
 BLENDER_MCP_COMMIT="ff54e4d8f6b09502f2f466189cca0e52b4a91643"
 HYTHON="/Applications/Houdini/Current/Frameworks/Houdini.framework/Versions/Current/Resources/bin/hython"
@@ -1059,26 +1059,36 @@ build_step() {
 
 # ---- set up -------------------------------------------------------------------------------------------------------
 
-# The ready-built app. preview.json names the newest archive, its size and its checksum.
-newest() { # reads it into N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
-    local m="$ST/preview.json" k
+# The ready-built app. latest.json names the newest version, its archive, its size and its checksum. The archive is taken from
+# that version's own release, so a publish in between cannot mix two.
+newest() { # reads it into N_VERSION N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
+    local m="$ST/latest.json" k
     rm -f "$m"
-    curl -fsSL --connect-timeout 10 --retry 2 -m 60 "$RELEASE_URL/preview.json" -o "$m" 2>/dev/null || return 1
+    curl -fsSL --connect-timeout 10 --retry 2 -m 60 "$RELEASES_URL/latest/download/latest.json" -o "$m" 2>/dev/null || return 1
     [ -s "$m" ] || return 1
-    for k in file sha256 commit date size minMacOS; do plutil -extract $k raw -o - "$m" >/dev/null 2>&1 || return 1; done
+    for k in version file sha256 commit date size minMacOS; do plutil -extract $k raw -o - "$m" >/dev/null 2>&1 || return 1; done
     N_FILE=$(plutil -extract file raw -o - "$m") N_SHA=$(plutil -extract sha256 raw -o - "$m") N_COMMIT=$(plutil -extract commit raw -o - "$m")
     N_DATE=$(plutil -extract date raw -o - "$m") N_SIZE=$(plutil -extract size raw -o - "$m") N_OS=$(plutil -extract minMacOS raw -o - "$m")
+    N_VERSION=$(plutil -extract version raw -o - "$m")
+    case "$N_VERSION" in *[!0-9.]* | *.*.*.* | .* | *.) return 1 ;; *.*.*) ;; *) return 1 ;; esac
     case "$N_FILE$N_SHA$N_COMMIT$N_SIZE" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+newer_out() { # is the published version higher than the one in place? One that was taken back can leave a lower one there.
+    local v
+    app_has "$N_COMMIT" && return 1
+    v=$(plutil -extract engine raw -o - "$APP/Contents/Resources/VERSION.json" 2>/dev/null)
+    v=${v%%+*}
+    [ -z "$v" ] || ! at_least "$v" "$N_VERSION"
 }
 put_app() { # the new app takes the old one's place; the old one waits in $ST/previous
     if [ -d "$APP" ] && [ ! -w "$APP" ]; then stop "This account may not replace $APP. Ask an administrator of this Mac to open the newest AV Gen Installer: $RELEASES_PAGE"; fi
     if pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run this again."; fi
     local notarized="spctl --assess --type execute \"\$n\"
 [ \"\$(codesign -dvv \"\$n\" 2>&1 | sed -n 's/^TeamIdentifier=//p')\" = $TEAM_ID ] || { echo 'This app was not signed by AV Gen.'; exit 1; }"
-    case "$RELEASE_URL" in file://*) notarized=true ;; esac # a tester's own local build has no Apple signature
+    case "$RELEASES_URL" in file://*) notarized=true ;; esac # a tester's own local build has no Apple signature
     job download "Download AV Gen ($((N_SIZE / 1000000)) MB)" "set -e
 w=\"$ST/new\"; n=\"\$w/AV Gen.app\"; rm -rf \"\$w\"; mkdir -p \"\$w\" \"$(dirname "$APP")\"
-curl -fL --retry 3 \"$RELEASE_URL/$N_FILE\" -o \"\$w/a.zip\"
+curl -fL --retry 3 \"$RELEASES_URL/download/v$N_VERSION/$N_FILE\" -o \"\$w/a.zip\"
 [ \"\$(shasum -a 256 < \"\$w/a.zip\" | cut -d' ' -f1)\" = \"$N_SHA\" ] || { echo 'The download is damaged: its checksum is wrong.'; exit 1; }
 ditto -x -k \"\$w/a.zip\" \"\$w\"
 codesign --verify --deep --strict \"\$n\"
@@ -1101,7 +1111,7 @@ download_step() {
         [ $SETUP = everything ] || stop "AV Gen cannot be downloaded right now. Check the internet connection and run this again. Still stuck: $ISSUES_URL"
         stop "The ready-built app cannot be downloaded right now. Check the internet connection and try again, or run this again and choose to build it. Still stuck: $ISSUES_URL"
     fi
-    if [ -x "$BIN" ] && app_has "$N_COMMIT"; then good "AV Gen is here and up to date"; return; fi
+    if [ -x "$BIN" ] && ! newer_out; then good "AV Gen is here and up to date"; return; fi
     at_least "$(sw_vers -productVersion)" "$N_OS" || stop "This version needs macOS $N_OS or newer."
     put_app || stop "The download did not finish. Run the installer again. If it keeps failing: $ISSUES_URL"
     good "In $APP"
@@ -1437,9 +1447,9 @@ update_app() {
     newest || stop "The update could not be looked up. Check the internet connection."
     local old
     old=$(plutil -extract revision raw -o - "$APP/Contents/Resources/VERSION.json" 2>/dev/null || cat "$ST/commit" 2>/dev/null)
-    if app_has "$N_COMMIT"; then good "AV Gen is up to date."; flush; return; fi
-    say "There is a new version, from $N_DATE ($((N_SIZE / 1000000)) MB)."
-    [ -z "$old" ] || say "What changed: https://github.com/NateFaulkenberry/av-gen/compare/${old:0:9}...${N_COMMIT:0:9}"
+    if ! newer_out; then good "AV Gen is up to date."; flush; return; fi
+    say "There is a new version, $N_VERSION, from $N_DATE ($((N_SIZE / 1000000)) MB)."
+    say "What changed: https://github.com/NateFaulkenberry/av-gen/releases/tag/v$N_VERSION"
     at_least "$(sw_vers -productVersion)" "$N_OS" || stop "It needs macOS $N_OS or newer. The version you have stays."
     ask_update || return 0
     put_app || stop "The download did not finish. The version you have is unchanged."
@@ -1756,7 +1766,7 @@ find_missing() {
         here "AV Gen ${v:-}${c:+ (${c:0:9})}"
         if [ $WAY = build ]; then item update 0 "Look for a newer AV Gen and build it" ""
         elif ! newest; then dim "·  Whether there is a newer one could not be looked up."
-        elif ! app_has "$N_COMMIT"; then item update 0 "Update AV Gen" "from $N_DATE, $((N_SIZE / 1000000)) MB"; fi
+        elif newer_out; then item update 0 "Update AV Gen" "to $N_VERSION, from $N_DATE, $((N_SIZE / 1000000)) MB"; fi
     fi
     MISSING=0
     v=$(claude_bin)
