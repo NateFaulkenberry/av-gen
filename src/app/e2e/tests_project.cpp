@@ -131,6 +131,13 @@ StepResult renamePackage(Driver& d, const std::string& name) {
     return StepResult::done();
 }
 
+// The job that renders while its package is renamed; empty when it cannot be asked.
+nlohmann::json movedJob(Driver& d) {
+    std::string err;
+    nlohmann::json job = d.callTool("job.status", {{"id", d.vars["movedJob"]}}, &err);
+    return err.empty() ? job : nlohmann::json::object();
+}
+
 bool followsPackage(Driver& d) {
     std::error_code ec;
     return fs::equivalent(d.projectFile().parent_path(), d.vars["package"], ec) &&
@@ -395,21 +402,22 @@ void addProjectTests(std::vector<TestDef>& out) {
                                                 {{"range", "0:4"}, {"fps", 12}, {"width", 320}, {"height", 180}, {"output", "png"},
                                                  {"path", "renders/moved"}, {"history", "seek"}},
                                                 &err);
+                      if (!err.empty()) {
+                          return StepResult::fail("render.start refused: " + err);
+                      }
                       d.vars["movedJob"] = r.value("job", std::string{});
-                      return err.empty() ? StepResult::done() : StepResult::fail("render.start refused: " + err);
+                      return StepResult::done();
                   },
                   30.0)
             .waitFor("it has begun",
                      [](Driver& d) {
-                         std::string err;
-                         return d.callTool("job.status", {{"id", d.vars["movedJob"]}}, &err).value("framesDone", 0) > 0;
+                         return movedJob(d).value("framesDone", 0) > 0;
                      },
                      "the first frame", 60.0)
             .step("renamed again", [](Driver& d) { return renamePackage(d, "E2E Later"); })
             .waitFor("the render ends",
                      [](Driver& d) {
-                         std::string err;
-                         return d.callTool("job.status", {{"id", d.vars["movedJob"]}}, &err).value("state", "") == "succeeded";
+                         return movedJob(d).value("state", "") == "succeeded";
                      },
                      "the render to succeed", 90.0)
             .waitFor("Studio follows again", followsPackage, "the project open from the package renamed twice", 10.0)
