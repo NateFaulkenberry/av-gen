@@ -61,4 +61,12 @@ struct DomainCapability {
 [[nodiscard]] nlohmann::json capabilityAnswer(const ToolRegistry& registry, const app::Engine& engine,
                                               const std::string& domain);
 
+// One page of that document: as many of its domains from `offset` as keep it inside `budget` characters (at least one),
+// `offset` and `nextOffset` (null on the last page), and `moreDomains`, the ids the later pages hold, so that whoever
+// reads one page knows what else there is. Everything beside the domains is on the first page only. A build with more
+// tools gets a second page, never an answer over one reply.
+inline constexpr std::size_t kCapabilityPageChars = 22'500;
+[[nodiscard]] nlohmann::json capabilityPage(nlohmann::json document, std::size_t offset,
+                                            std::size_t budget = kCapabilityPageChars);
+
 } // namespace avgen::ai

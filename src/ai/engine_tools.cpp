@@ -1725,9 +1725,11 @@ void registerCapabilityTools(ToolRegistry& registry) {
         "and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them "
         "render jobs take, and whether this build can denoise a trace (render.renderers has their "
         "settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every "
-        "operation described. Call this before planning anything ambitious; it will save "
+        "operation described. The list holds what fits one reply: when `nextOffset` is a number, `moreDomains` names the "
+        "domains not in it; pass it as `offset` for them, or one as `domain`. Call this before planning anything ambitious; it will save "
         "you from trying to do something this build cannot do.",
-        schema::object({{"domain", schema::string("Only this domain, with each operation's description, e.g. 'asset'")}}),
+        schema::object({{"domain", schema::string("Only this domain, with each operation's description, e.g. 'asset'")},
+                        {"offset", schema::integer("Skip this many domains (a previous page's nextOffset)", 0)}}),
         readOnly(),
         [&registry](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string domain = args.value("domain", std::string{});
@@ -1750,9 +1752,14 @@ void registerCapabilityTools(ToolRegistry& registry) {
             // call that moves it is unsequenced, and it reported zeros for a document that was
             // perfectly correct -- the exact "the report disagrees with reality" failure this API
             // is written against, committed in the API itself.
-            const auto summary = fmt::format("{} domain(s), {} not supported by this build",
-                                             doc.at("domains").size(), unavailable);
-            return ToolResult::ok(std::move(doc), summary);
+            auto summary = fmt::format("{} domain(s), {} not supported by this build",
+                                       doc.at("domains").size(), unavailable);
+            json page = capabilityPage(std::move(doc), offsetOf(args));
+            if (page.at("nextOffset").is_number()) {
+                summary += fmt::format("; {} here, more from offset {}", page.at("domains").size(),
+                                       page.at("nextOffset").get<std::size_t>());
+            }
+            return ToolResult::ok(std::move(page), summary);
         });
 
     add(registry, "capability.list_tools", "List tools",

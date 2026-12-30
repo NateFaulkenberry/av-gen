@@ -676,9 +676,17 @@ TEST_CASE("The capability registry reports what is missing and why", "[ai][tools
     const auto result = f.call("capability.list");
     REQUIRE(result.success);
 
+    json domains = result.value.at("domains"); // every page of them
+    for (json next = result.value.at("nextOffset"); next.is_number();) {
+        const auto page = f.call("capability.list", json{{"offset", next}});
+        REQUIRE(page.success);
+        domains.insert(domains.end(), page.value.at("domains").begin(), page.value.at("domains").end());
+        next = page.value.at("nextOffset");
+    }
+
     bool sawUnavailableWithReason = false;
     bool sawTerrain = false;
-    for (const auto& domain : result.value.at("domains")) {
+    for (const auto& domain : domains) {
         if (!domain.value("supported", true)) {
             REQUIRE(domain.contains("unsupportedReason"));
             CHECK(domain.at("unsupportedReason").get<std::string>().size() > 40);
@@ -697,7 +705,7 @@ TEST_CASE("The capability registry reports what is missing and why", "[ai][tools
     CHECK_FALSE(result.value.at("version").at("revision").get<std::string>().empty());
 
     SECTION("and each available domain's operations come from the tool registry itself") {
-        for (const auto& domain : result.value.at("domains")) {
+        for (const auto& domain : domains) {
             if (domain.at("id") != "parameter") {
                 continue;
             }
@@ -874,7 +882,8 @@ TEST_CASE("A tool's one-line summary agrees with its structured result",
 
     const auto capability = f.call("capability.list");
     REQUIRE(capability.success);
-    CHECK(capability.summary.find(std::to_string(capability.value.at("domains").size()) +
+    CHECK(capability.summary.find(std::to_string(capability.value.at("domains").size() +
+                                                 capability.value.value("moreDomains", json::array()).size()) +
                                   " domain") != std::string::npos);
 
     const auto env = f.call(
