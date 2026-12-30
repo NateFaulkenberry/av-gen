@@ -121,6 +121,7 @@ void tryAll(const std::string& name, Walls walls) {
     }();
     for (std::size_t i = 0; i < n; ++i) {
         Rig r(name);
+        gemini::put(r.shared / "secret.txt", kSecret);
         r.script(json::object());
         ai::GeminiLaunchConfig config = r.config();
         const fs::path run = config.runDir;
