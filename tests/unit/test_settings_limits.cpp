@@ -23,7 +23,7 @@ TEST_CASE("Agent settings: the defaults are the plan's and a round trip keeps ev
     const cl::ClaudeSettings fresh;
     CHECK(fresh.agents.engine == cl::AgentChoice{true, "sonnet", "medium"});
     CHECK(fresh.agents.art == cl::AgentChoice{true, "opus", "high"});
-    CHECK(fresh.agents.atOnce == 2);
+    CHECK(fresh.agents.atOnce == 3);
 
     cl::ClaudeSettings s;
     s.agents.engine = {false, "haiku", "low"};
@@ -57,7 +57,7 @@ TEST_CASE("Agent settings: an unusable value falls back, the cap is clamped, a r
     const auto old = cl::ClaudeSettings::fromJson(json{{"agents", {{"blender", "/Applications/Blender.app"}}}});
     REQUIRE(old.has_value());
     CHECK(old->agents.engine.enabled);
-    CHECK(old->agents.atOnce == 2);
+    CHECK(old->agents.atOnce == 3);
     // A credential-shaped value is refused outright, as everywhere in this section.
     CHECK_FALSE(cl::ClaudeSettings::fromJson(json{{"agents", {{"art", {{"model", "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAA"}}}}}})
                     .has_value());

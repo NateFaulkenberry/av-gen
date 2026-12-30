@@ -100,6 +100,7 @@ while IFS= read -r -d '' f; do
         Resources/studio-plugin/*) src="resources/studio-plugin/${rel#Resources/studio-plugin/}" ;;
         Resources/looks/*) src="resources/looks/${rel#Resources/looks/}" ;;
         Resources/assets/manifest.json|Resources/assets/kenney/*|Resources/assets/quaternius/*) src="${rel#Resources/}" ;;
+        Resources/Assets.car|Resources/AVGen.icns) src="resources/app-icon/${rel#Resources/}" ;;
         Resources/LICENSE) src="LICENSE" ;;
         Resources/models/beat_this/beat_this_model.json|Resources/models/beat_this/LICENSE-beat_this.txt|\
         Resources/models/beat_this/BeatThis.mlmodelc/coremldata.bin|\
@@ -118,6 +119,7 @@ while IFS= read -r -d '' f; do
 done < <(find "$APP" -type f -print0)
 [ "$bad" = 0 ] || die "the app has files outside the layout (cmake/InstallApp.cmake)"
 for need in Info.plist MacOS/avgen Resources/VERSION.json Resources/THIRD-PARTY.md Resources/LICENSE \
+            Resources/Assets.car Resources/AVGen.icns \
             Resources/docs/api/README.md Resources/schemas/tool-catalogue.json \
             Resources/studio-plugin/.claude-plugin/plugin.json Resources/assets/manifest.json; do
     [ -s "$APP/Contents/$need" ] || die "missing from the app: $need"
