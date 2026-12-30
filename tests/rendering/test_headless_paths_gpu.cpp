@@ -26,6 +26,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/shader_library.hpp"
+#include "gpu/slice_plan.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "support/generated_input.hpp"
 #include "support/temp_dir.hpp"
@@ -33,6 +34,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <chrono>
@@ -42,6 +45,7 @@
 #include <iterator>
 #include <thread>
 #include <memory>
+#include <sstream>
 #include <string>
 
 using namespace avgen;
@@ -480,4 +484,59 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
 TEST_CASE("render job: starting on a scene of unlit surfaces never holds a call for their pipelines",
           "[gpu][render-job][yielding][first-render][unlit]") {
     coldStartNeverHoldsACall("examples/labs/hdr-lab.scene.json", "cold-start-unlit");
+}
+
+// ADR-3386: a rehearsal's takes hand on what their passes cost, and the next take may start at another moment, in front of
+// something far dearer. Its renderer is new, so it has no earlier frame to see that change against: the job says it.
+TEST_CASE("render job: costs handed over by another job are doubted, once", "[gpu][render-job][adr3386]") {
+    auto ctx = makeCtx();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const fs::path project = wrapScene("examples/labs/lighting-lab.scene.json", "handed-costs");
+    const auto book = std::make_shared<gpu::SliceBook>();
+    const auto measuredBy = [&](const std::string& out) {
+        // Dear enough to be doubted after a change, cheap enough to go out whole without one.
+        book->learnWhole("scene-pass", static_cast<double>(kW) * kH, 60.0);
+        auto engine = app::makeOfflineRenderEngine(project);
+        REQUIRE(engine.has_value());
+        app::RenderSettings s = (*engine)->renderSettings();
+        s.width = kW;
+        s.height = kH;
+        s.fps = kFps;
+        s.startSeconds = 0.0;
+        s.endSeconds = 0.1;
+        s.outputPath = freshDir(out);
+        s.encoderThreads = 1;
+        app::RenderJob job(*ctx, shaders, std::move(*engine), s, project.parent_path());
+        job.setYielding(true);
+        job.setSliceBook(book);
+        std::ostringstream logged;
+        const auto logger = spdlog::default_logger();
+        const auto level = logger->level();
+        logger->sinks().push_back(std::make_shared<spdlog::sinks::ostream_sink_mt>(logged));
+        logger->set_level(spdlog::level::debug);
+        std::string error;
+        for (bool started = false; !started && error.empty();) {
+            auto r = job.startSlice(0.01);
+            error = r ? "" : r.error().message;
+            started = r && *r;
+        }
+        while (error.empty() && !job.step(1, 0.01)) {
+        }
+        logger->set_level(level);
+        logger->sinks().pop_back();
+        CHECK(error.empty());
+        CHECK(job.progress().framesRendered == 3);
+        const std::string text = logged.str();
+        int times = 0;
+        for (auto at = text.find("measuring 'scene-pass'"); at != std::string::npos;
+             at = text.find("measuring 'scene-pass'", at + 1)) {
+            ++times;
+        }
+        return times;
+    };
+    // Once: by the warm-up's renderer. The job's own renderer draws the same moment and takes its word.
+    CHECK(measuredBy("handed-costs-1") == 1);
+    CHECK(book->changes() == 1);
+    CHECK(measuredBy("handed-costs-2") == 1);
+    CHECK(book->changes() == 2);
 }
