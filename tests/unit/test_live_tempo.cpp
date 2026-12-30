@@ -308,10 +308,18 @@ TEST_CASE("live tempo: Tap and Beat 1 on pads", "[live-tempo][midi][adr3359]") {
     rig.run(1.3);
     press(37);
     CHECK(static_cast<int>(rig.value("beat.count")) % 4 == 0);
+    // The tempo is the time between the taps as they happened: a busy machine sleeps for longer than asked.
+    const auto now = [&] { return rig.engine.control().clockSeconds(); };
+    const double beforeFirst = now();
     press(36);
+    const double afterFirst = now();
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    const double beforeSecond = now();
     press(36);
-    CHECK(rig.engine.tempoOverride().bpm == Approx(100.0).margin(8.0));
+    const double afterSecond = now();
+    REQUIRE(rig.engine.tempoOverride().available);
+    CHECK(rig.engine.tempoOverride().bpm >= 60.0 / (afterSecond - beforeFirst) - 0.1);
+    CHECK(rig.engine.tempoOverride().bpm <= 60.0 / (beforeSecond - afterFirst) + 0.1);
     CHECK(control::midiActionFromName("tempo.tap") == control::MidiAction::TapTempo);
     CHECK(control::midiActionFromName("tempo.beat-one") == control::MidiAction::BeatOne);
 }
