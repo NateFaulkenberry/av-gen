@@ -142,7 +142,7 @@ void drawMarked(const FlowLayout& L, std::size_t index, const ImVec2& at, const 
         dl->AddRectFilled(ImVec2(at.x, lineY), ImVec2(x1, lineY + thick), ink);
         if (drawn != nullptr) {
             drawn->push_back({r.link >= 0 ? L.links[static_cast<std::size_t>(r.link)] : std::string(), r.gone, at.x, at.y,
-                              at.x + ImGui::CalcTextSize(s, e).x, at.y + L.lineHeight, r.gone ? strikeY : 0.0f});
+                              at.x + ImGui::CalcTextSize(s, e).x, at.y + L.lineHeight, lineY});
         }
     };
     if (r.face == FlowFace::Mono) {

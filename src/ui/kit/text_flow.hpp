@@ -24,7 +24,7 @@ struct FlowDrawnWord {
     std::string link; // "" for a word only crossed out
     bool gone = false;
     float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
-    float strikeY = 0.0f; // the line through it, when gone
+    float lineY = 0.0f; // the top of its underline, or of the line through it when gone
 };
 std::string textFlow(const std::string& id, const std::vector<FlowBlock>& blocks, float width, ImU32 colour,
                      const std::string* whole = nullptr, std::vector<FlowDrawnWord>* drawn = nullptr);
