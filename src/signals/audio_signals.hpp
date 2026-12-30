@@ -35,6 +35,7 @@ struct AudioSignals {
     SignalId energy = kInvalidSignal;    // audio.energy: the loudness-independent composite, 0..1
     SignalId onsetRate = kInvalidSignal; // audio.onsetRate: onsets per second (density)
     SignalId width = kInvalidSignal;     // audio.width: stereo side/mid RMS, 0 for mono
+    SignalId stereo = kInvalidSignal;    // audio.stereo: how much of the sound is in the sides, 0..1 (ADR-3395)
 
     static AudioSignals declare(SignalBus& bus);
 

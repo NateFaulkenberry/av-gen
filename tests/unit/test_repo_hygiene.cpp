@@ -163,6 +163,7 @@ TEST_CASE("every writer of a parameter final is a kind the Inspector can name", 
     //   params/parameter_set.cpp -> resets finals; it establishes the base rather than modulating
     //   ui/edit_history.cpp    -> an undo. A user action, not an influence on a running scene.
     //   params/palette.cpp     -> Kind::Palette (ADR-1043, the project palette's bindings)
+    //   params/harmony_palette.cpp -> Kind::Harmony (ADR-3397, the chord's colours)
     //   app/engine.cpp         -> the seek's control replay (ADR-1573) puts back the source knobs' finals as the
     //                             routes left them on the frame before the landing. The writer is still the
     //                             routes (Kind::Route); the replay only restores what they wrote.
@@ -181,6 +182,7 @@ TEST_CASE("every writer of a parameter final is a kind the Inspector can name", 
     const std::set<std::string> known{
         "params/modulation.cpp", "params/timeline.cpp", "entity/entity.cpp",
         "params/parameter_set.cpp", "ui/edit_history.cpp", "stage/staging.cpp", "params/palette.cpp",
+        "params/harmony_palette.cpp",
         "app/engine.cpp", "scene/composition_contact.cpp", "scene/composition.cpp", // ADR-2223: the navigated crowd's members (Influence::Kind::Crowd)
     };
     std::vector<std::string> unexpected;

@@ -216,9 +216,12 @@ inline constexpr ToolId midi_remove_mapping{.name = "midi.remove_mapping", .doma
 inline constexpr ToolId midi_add_key_mappings{.name = "midi.add_key_mappings", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
+inline constexpr ToolId harmony_get{.name = "harmony.get", .domain = "harmony", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId harmony_set{.name = "harmony.set", .domain = "harmony", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
+inline constexpr ToolId harmony_remove{.name = "harmony.remove", .domain = "harmony", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 204> kAll{
+inline constexpr std::array<ToolId, 207> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -422,6 +425,9 @@ inline constexpr std::array<ToolId, 204> kAll{
     midi_remove_mapping,
     midi_add_key_mappings,
     midi_set_channel,
-    midi_remove_channel};
+    midi_remove_channel,
+    harmony_get,
+    harmony_set,
+    harmony_remove};
 
 } // namespace avgen::ui::session::tool

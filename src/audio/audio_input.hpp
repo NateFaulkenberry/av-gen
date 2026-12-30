@@ -8,6 +8,7 @@
 #include "audio/analysis_stream.hpp"
 #include "audio/capture_backend.hpp"
 #include "audio/input_source.hpp"
+#include "audio/stereo_history.hpp"
 #include "core/error.hpp"
 
 #include <cstdint>
@@ -56,6 +57,8 @@ public:
     // Peak of the last callback block (0..1), for a level meter.
     [[nodiscard]] float lastPeak() const;
     [[nodiscard]] AnalysisStream& analysisStream();
+    // ADR-3395: the main mix's last second in stereo, after the gain. Render thread.
+    [[nodiscard]] const StereoHistory& history() const;
     // Software gain applied before the stream (1 = unity).
     void setGain(float gain);
     [[nodiscard]] float gain() const;

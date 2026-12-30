@@ -59,7 +59,7 @@ constexpr std::string_view kBodyMarker = "// ---- user body ----";
 // clang-format off
 constexpr auto kReservedIdentifiers = std::to_array<std::string_view>({
     // generated declarations
-    "Std", "Inputs", "VsOut", "sys", "std", "inputs", "linearSampler", "inputImage", "audioSpectrum",
+    "Std", "Inputs", "VsOut", "sys", "std", "inputs", "linearSampler", "inputImage", "audioSpectrum", "audioWaveform",
     "mainImage", "vs_main", "fs_main",
     // keywords
     "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default",
@@ -854,7 +854,9 @@ std::string generateModuleSource(const ShaderDescription& description, const std
         line(fmt::format("@group(0) @binding({}) var sceneDepthImage: texture_depth_2d;", binding));
         line(fmt::format("@group(0) @binding({}) var<uniform> sceneCamera: SceneCamera;", binding + 1));
         prologue.append(kSceneDepthFunctions);
+        binding += 2;
     }
+    line(fmt::format("@group(0) @binding({}) var audioWaveform: texture_2d<f32>;", binding)); // ADR-3395: last
     line(kBodyMarker);
 
     const std::size_t prologueLines =

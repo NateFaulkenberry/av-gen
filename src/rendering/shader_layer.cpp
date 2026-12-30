@@ -63,7 +63,7 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
     }
 
     // Bind group layout: std, inputs, sampler, inputImage, audioSpectrum, one per named target; with "DEPTH", the depth
-    // and the camera.
+    // and the camera; last audioWaveform.
     std::vector<wgpu::BindGroupLayoutEntry> entries;
     auto uniform = [&](std::uint32_t binding) {
         wgpu::BindGroupLayoutEntry e{};
@@ -102,6 +102,7 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
         entries.back().texture.sampleType = wgpu::TextureSampleType::Depth;
         uniform(binding++);
     }
+    texture(binding);
     wgpu::BindGroupLayoutDescriptor ldesc{};
     ldesc.label = "shader-layer-layout";
     ldesc.entryCount = entries.size();
@@ -277,6 +278,7 @@ wgpu::BindGroup ShaderLayerGpu::makeBindGroup(std::size_t passIndex, const Shade
         e.buffer = sceneCameraBuffer_;
         e.size = sizeof(shaders::SceneCameraUniforms);
     }
+    add(binding).textureView = ctx.audioWaveform ? ctx.audioWaveform : black_.view;
     wgpu::BindGroupDescriptor desc{};
     desc.label = "shader-layer-bind-group";
     desc.layout = layout_;

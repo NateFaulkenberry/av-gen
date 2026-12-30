@@ -165,6 +165,21 @@ std::vector<Influence> directInfluencesOf(app::Engine& engine, const std::string
         i.detail = b.mode == params::PaletteMode::Multiply ? "multiply" : "replace";
         out.push_back(std::move(i));
     }
+    // ADR-3397: the chord's colours, onto the parameter or through a role of the palette.
+    for (const params::HarmonyBinding& b : engine.harmony().bindings) {
+        const bool role = b.target.starts_with(params::kPaletteRoleTarget) &&
+                          std::any_of(out.begin(), out.end(), [&](const Influence& i) {
+                              return i.source == "palette role '" + b.target.substr(params::kPaletteRoleTarget.size()) + "'";
+                          });
+        if ((b.target != path && !role) || engine.harmony().empty()) {
+            continue;
+        }
+        Influence i;
+        i.kind = Influence::Kind::Harmony;
+        i.source = std::string("the chord's ") + params::kHarmonyColorNames[static_cast<std::size_t>(b.color)];
+        i.detail = b.mode == params::PaletteMode::Multiply ? "multiply" : "replace";
+        out.push_back(std::move(i));
+    }
     for (const params::Cue& c : engine.timeline().cues()) {
         const params::Preset* preset = c.preset.empty() ? nullptr : engine.presets().find(c.preset);
         if (preset != nullptr && preset->values.count(path) != 0) {
@@ -679,6 +694,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
                 case Influence::Kind::Staging: kind = "staging"; break;
                 case Influence::Kind::Palette: kind = "palette"; break;
                 case Influence::Kind::Crowd: kind = "crowd"; break;
+                case Influence::Kind::Harmony: kind = "harmony"; break;
                 }
                 // Build the trailing value first: a temporary std::string's c_str() must not
                 // outlive the full expression it was created in.

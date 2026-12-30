@@ -8,13 +8,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace avgen::ui::studio {
 
 namespace {
 // The ranges and wording are the retired Live panel's: gain -24..+18 dB, sensitivity 0..1, attack,
 // release and smoothing 0.25..4x on a log slider, transients and sustain 0..1.
-constexpr PerformerSpec kSpecs[kPerformerControls] = {
+constexpr PerformerSpec kSpecs[kRiddenControls] = {
     {PerformerControl::Gain, "Gain", "audio/inputGain", "dB", -24.0, 18.0, 0.0, PerformerScale::Linear,
      "The input gain before analysis. Aim for the meter to peak around -12 dBFS when you play hard."},
     {PerformerControl::Sensitivity, "Sensitivity", "sonic/response/sensitivity", "", 0.0, 1.0, 0.5,
@@ -29,13 +30,28 @@ constexpr PerformerSpec kSpecs[kPerformerControls] = {
      "How strongly attacks move the world: the hit signals and MIDI notes. 0 turns every hit off."},
     {PerformerControl::Sustain, "Sustain", "sonic/response/sustain", "", 0.0, 1.0, 0.5, PerformerScale::Linear,
      "How strongly held sound moves the world: bass, level, sustained energy. 0 turns them off."},
+    {PerformerControl::HarmonyWheel, "Colour wheel", "harmony/wheel", "wheel", 0.0, 63.0, 0.0, PerformerScale::Linear, ""},
+    {PerformerControl::HarmonyTransition, "Chord fade", "harmony/transition", "s", 0.0, 60.0, 0.8, PerformerScale::Linear, ""},
+    {PerformerControl::HarmonyHold, "Least hold", "harmony/hold", "s", 0.0, 600.0, 0.5, PerformerScale::Linear, ""},
+    {PerformerControl::HarmonyWheelTransition, "Wheel fade", "harmony/wheelTransition", "s", 0.0, 600.0, 2.0,
+     PerformerScale::Linear, ""},
+    {PerformerControl::HarmonyLock, "Hold colours", "harmony/lock", "switch", 0.0, 1.0, 0.0, PerformerScale::Linear, ""},
 };
 } // namespace
 
 const PerformerSpec& performerSpec(PerformerControl id) { return kSpecs[static_cast<std::size_t>(id)]; }
 
 PerformerControl performerControlAt(std::size_t index) {
-    return kSpecs[std::min(index, kPerformerControls - 1)].id;
+    return kSpecs[std::min(index, kRiddenControls - 1)].id;
+}
+
+std::optional<PerformerControl> performerControlFor(std::string_view path) {
+    for (const PerformerSpec& s : kSpecs) {
+        if (path == s.path) {
+            return s.id;
+        }
+    }
+    return std::nullopt;
 }
 
 double performerClamp(const PerformerSpec& spec, double value) {
@@ -70,6 +86,15 @@ std::string performerText(const PerformerSpec& spec, double value) {
     if (unit == "x") {
         return fmt::format("{:.2f}x", v);
     }
+    if (unit == "s") {
+        return fmt::format("{:.2f} s", v);
+    }
+    if (unit == "wheel") {
+        return fmt::format("{:.0f}", v + 1.0);
+    }
+    if (unit == "switch") {
+        return v >= 0.5 ? "on" : "off";
+    }
     return fmt::format("{:.2f}", v);
 }
 
@@ -81,7 +106,7 @@ double gainLinearToDb(double linear) { return 20.0 * std::log10(std::max(linear,
 std::vector<PerformerState> PerformerControls::read() const {
     std::vector<PerformerState> out;
     out.reserve(kPerformerControls);
-    for (const PerformerSpec& spec : kSpecs) {
+    for (const PerformerSpec& spec : std::span(kSpecs).first<kPerformerControls>()) {
         PerformerState s;
         s.id = spec.id;
         if (const auto v = port_->read(spec.id)) {
@@ -112,7 +137,7 @@ bool PerformerControls::setNormalized(PerformerControl id, double normalized) {
 }
 
 void PerformerControls::resetAll() {
-    for (const PerformerSpec& spec : kSpecs) {
+    for (const PerformerSpec& spec : std::span(kSpecs).first<kPerformerControls>()) {
         if (port_->read(spec.id)) {
             port_->reset(spec.id);
         }

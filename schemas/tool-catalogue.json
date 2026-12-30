@@ -11867,7 +11867,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether anything still moves afterwards. It also draws: `bright` (the share near white at the loudest moment and with every key held, each against no keys), `flashing` (brightness jumps at 30 fps over 4 s round the loudest moment), `hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use performance.profile_scene to see what that moment costs. The open project, its history and every device are left alone. It takes about a minute at most: on a heavy project some keys or pictures are left out and named (`partial`, `notDrawn`), so read those before saying it was rehearsed. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.",
+      "description": "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase; where the project's colours follow the chord, `harmony` lists each chord it heard and the colours it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether anything still moves afterwards. It also draws: `bright` (the share near white at the loudest moment and with every key held, each against no keys), `flashing` (brightness jumps at 30 fps over 4 s round the loudest moment), `hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use performance.profile_scene to see what that moment costs. The open project, its history and every device are left alone. It takes about a minute at most: on a heavy project some keys or pictures are left out and named (`partial`, `notDrawn`), so read those before saying it was rehearsed. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.",
       "domain": "rehearsal",
       "inputSchema": {
         "additionalProperties": false,
@@ -20313,7 +20313,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
+      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); audioWaveform (2048 x 1, the sound itself, about the last 43 ms, oldest first, -1..1: r = left, g = right, b = their mean; it starts on a rising zero crossing, so a drawn line stands still; 0 in silence); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
@@ -21621,6 +21621,406 @@
       },
       "since": 4,
       "title": "Remove a control channel"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The colours that follow the chord being played: the project's 12-colour wheels, how they change, what they colour, the wheels that come with AV Gen, and the chord and its three colours now.",
+      "domain": "harmony",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "harmony_get",
+      "name": "harmony.get",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "builtInWheels": {
+            "description": "{id, name, about}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "harmony": {
+            "additionalProperties": true,
+            "description": "The project's harmony block, null when it has none",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "missingTargets": {
+            "description": "Targets nothing in this scene answers to: they colour nothing",
+            "items": {
+              "description": "A path",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "now": {
+            "additionalProperties": true,
+            "description": "{chord, confidence, root, third, fifth}; held back while the person plays and an assistant works",
+            "type": [
+              "object",
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "harmony",
+          "missingTargets"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Read the harmony colours"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Make the project's colours follow the chord being played, or change how they do. A wheel has one colour for each of the twelve notes; the root, third and fifth of the chord held pick three of them, and `bind` puts those on lights, materials, fog, shader layer inputs or palette roles. The notes are the keyboard's, or the project's MIDI file while no key is held. One note counts as a root with its major third and fifth; notes that make no clear chord keep the one before. The first call makes the block (the wheel of fifths unless `wheels` says otherwise). harmony/root, harmony/third and harmony/fifth are the colours now, and the signals chord.root, chord.minor, chord.confidence, chord.change and harmony.<color>.<r|g|b> can drive routes. What is not named stays. Try it with rehearsal.run and a few chords as `notes`: `harmony` in its answer lists each chord and its colours. One undo step.",
+      "domain": "harmony",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bind": {
+            "description": "Add these to what it colours; one on the same target and component is replaced",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "color": {
+                  "description": "Which note of the chord",
+                  "enum": [
+                    "root",
+                    "third",
+                    "fifth"
+                  ],
+                  "type": "string"
+                },
+                "component": {
+                  "description": "One component of the target; omit for all",
+                  "maximum": 2.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "gain": {
+                  "description": "Multiplies the colour (above 1 for something that glows)",
+                  "maximum": 1000.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "mode": {
+                  "description": "replace (the default) or multiply what the parameter holds",
+                  "enum": [
+                    "replace",
+                    "multiply"
+                  ],
+                  "type": "string"
+                },
+                "target": {
+                  "description": "A parameter's path (parameter.search): a light's colour, a material's, the fog's, a shader layer's colour input shader/<layer>/<input>; or palette/role/<name>, a role of the project palette",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "color",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "bindings": {
+            "description": "Everything it colours, replacing what it coloured",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "color": {
+                  "description": "Which note of the chord",
+                  "enum": [
+                    "root",
+                    "third",
+                    "fifth"
+                  ],
+                  "type": "string"
+                },
+                "component": {
+                  "description": "One component of the target; omit for all",
+                  "maximum": 2.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "gain": {
+                  "description": "Multiplies the colour (above 1 for something that glows)",
+                  "maximum": 1000.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "mode": {
+                  "description": "replace (the default) or multiply what the parameter holds",
+                  "enum": [
+                    "replace",
+                    "multiply"
+                  ],
+                  "type": "string"
+                },
+                "target": {
+                  "description": "A parameter's path (parameter.search): a light's colour, a material's, the fog's, a shader layer's colour input shader/<layer>/<input>; or palette/role/<name>, a role of the project palette",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "color",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hold": {
+            "description": "The least seconds between two changes, so fast playing never flashes",
+            "maximum": 600.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "idle": {
+            "description": "When nothing is played: keep the last colours, or go to the `rest` ones, which it then needs",
+            "enum": [
+              "keep",
+              "rest"
+            ],
+            "type": "string"
+          },
+          "idleAfter": {
+            "description": "Seconds of silence before it goes to rest",
+            "maximum": 3600.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "lock": {
+            "description": "Stay on the colours there are, whatever is played",
+            "type": "boolean"
+          },
+          "rest": {
+            "description": "Root, third and fifth at rest",
+            "items": {
+              "anyOf": [
+                {
+                  "items": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "Linear [r, g, b], or #rrggbb"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "source": {
+            "description": "What the chord is found in. notes: the keyboard, or the project's MIDI file",
+            "enum": [
+              "notes"
+            ],
+            "type": "string"
+          },
+          "transition": {
+            "description": "Seconds a change of chord takes",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "unbind": {
+            "description": "Stop colouring these targets",
+            "items": {
+              "description": "A target",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "wheel": {
+            "description": "The one shown, from 0. Also the parameter harmony/wheel, for a knob, a track or a route",
+            "maximum": 63.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "wheelTransition": {
+            "description": "Seconds a change of wheel takes",
+            "maximum": 600.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "wheels": {
+            "description": "Every wheel of the project, replacing the ones there are. Each has `builtIn` or `colors`",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "builtIn": {
+                  "description": "A wheel that comes with AV Gen (harmony.get lists them)",
+                  "type": "string"
+                },
+                "colors": {
+                  "description": "Twelve colours of your own, C first, a semitone apart",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "description": "Linear [r, g, b], or #rrggbb"
+                  },
+                  "maxItems": 12,
+                  "minItems": 12,
+                  "type": "array"
+                },
+                "name": {
+                  "description": "What the person sees in the list",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "harmony_set",
+      "name": "harmony.set",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "harmony": {
+            "additionalProperties": true,
+            "description": "The project's harmony block, null when it has none",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "missingTargets": {
+            "description": "Targets nothing in this scene answers to: they colour nothing",
+            "items": {
+              "description": "A path",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "harmony",
+          "missingTargets"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Colour the scene by harmony"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Take the harmony out of the project. What it coloured goes back to its own colours. One undo step.",
+      "domain": "harmony",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "harmony_remove",
+      "name": "harmony.remove",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "description": "There was one",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Remove the harmony colours"
     }
   ],
   "version": 1

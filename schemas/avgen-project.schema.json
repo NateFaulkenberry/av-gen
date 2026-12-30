@@ -2122,6 +2122,9 @@
     "format": {
       "const": "avgen-project"
     },
+    "harmony": {
+      "x-avgen-untyped": true
+    },
     "heroes": {
       "description": "The session's heroes, when they differ from the scene file's.",
       "x-avgen-untyped": true

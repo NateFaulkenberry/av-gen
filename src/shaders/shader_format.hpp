@@ -35,6 +35,7 @@
 //   @group(0) @binding(3) var inputImage: texture_2d<f32>;   (post stage: the scene; else 1x1 black)
 //   @group(0) @binding(4) var audioSpectrum: texture_2d<f32>; (binCount x 1: r = log spectrum 0..1, g = linear magnitude)
 //   @group(0) @binding(5 + i) var <TARGET i name>: texture_2d<f32>;   (every named pass target; persistent ones hold last frame)
+//   @group(0) @binding(last) var audioWaveform: texture_2d<f32>; (ADR-3395; 2048 x 1: r = left, g = right, b = their mean)
 // With "DEPTH": true in the header (ADR-3330) the body can also ask what the camera sees at a pixel, and only then are
 // these declared, so the module of a layer that does not ask is the text it always was:
 //   sceneDistance(uv) -> f32          metres from the camera along the line of sight; 1e7 where nothing was drawn

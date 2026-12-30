@@ -1,5 +1,6 @@
 #include "ui/workspace/perform_workspace.hpp"
 
+#include "ui/harmony_controls.hpp"
 #include "ui/live_tempo_row.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -546,6 +547,12 @@ void PerformWorkspace::drawControls() {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
         ImGui::SetTooltip("Every control above back to its default (gain 0 dB, smoothing 1x, the response at neutral).");
     }
+    ImGui::Spacing();
+    drawHarmony(port_->engine(), [this](const params::IParameter& p, float value) { // ADR-3398
+        if (const auto id = studio::performerControlFor(p.path())) {
+            (void)controls_.set(*id, static_cast<double>(value));
+        }
+    });
     ImGui::Spacing();
     // F-10: one line about the assistant. No button: it resumes from Create, after Perform.
     const std::string line = studio::performAgentLine(store_->agents);

@@ -257,6 +257,7 @@ TEST_CASE("what a surface shader may not do is refused at its line, with what to
     refused("s.roughness = fwidth(p.uv.x);", "p.pixel");
     refused("s.color = dpdx(p.position);", "p.pixel");
     refused("s.color = textureSample(inputImage, linearSampler, p.uv).rgb;", "already in `base`");
+    refused("s.roughness = textureLoad(audioWaveform, vec2<i32>(0), 0).r;", "'audioWaveform' is not available"); // ADR-3395
     refused("s.roughness = 0.1;", "declared by the engine", "struct Surface { a: f32 }\n");
     refused("s.roughness = 0.1;", "declared by the engine", "fn surfaceBump(a: f32) -> f32 { return a; }\n");
     // The loop limit counts from the function the engine calls.

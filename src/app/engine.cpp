@@ -650,7 +650,9 @@ Engine::Engine(EngineMode mode)
     // First on the bus, and in the one order a seek replay's bus also uses (ADR-870).
     declareFrameSignals(bus_, audioSignals_, timeSignals_, clock_.music, clock_.sonic);
     liveSonic_.declare(bus_); // ADR-1025: the same ids (declaring is idempotent)
+    harmonyKeys_.declare(bus_);
     stateProgressSignal_ = bus_.declare("state.progress");
+    params::HarmonyPalette::declare(bus_); // ADR-3397
     stateIndexSignal_ = bus_.declare("state.index", 0.0f, 64.0f);
     sources_.attach(bus_, params_);
     postParams_ = scene::registerPostParameters(params_, post_);
@@ -791,6 +793,9 @@ void Engine::installController(std::unique_ptr<scene::SceneController> controlle
     sources_.attach(bus_, params_);
     if (!palette_.empty()) {
         palette_.attach(params_); // ADR-1043
+    }
+    if (!harmony_.empty()) {
+        harmony_.attach(params_); // ADR-3397
     }
     if (params_.find("audio/inputGain") == nullptr) {
         inputGain_ = &params_.add(params::ParamDesc<float>{.path = "audio/inputGain",
@@ -1636,6 +1641,7 @@ scene::LivenessInputs Engine::livenessInputs() const {
     in.hasSongCharacter = sonic_ != nullptr && track_ != nullptr && !track_->empty();
     in.contactHits = contactFeeds_;
     in.hasSongNotes = sonic_ != nullptr && !sonic_->notes.notes.empty();
+    in.harmonyHearsKeys = harmonyHearsKeys(); // ADR-3397
     // ADR-916: the tear rule asks whether anything lifts a water's tear amount.
     in.modulator = &modulator_;
     in.timeline = &timeline_;
@@ -1823,6 +1829,7 @@ void Engine::detachSceneParameters() {
     palette_.transitionParam = nullptr;
     palette_.lockParam = nullptr;
     palette_.holdParam = nullptr;
+    harmony_.forgetParameters(); // ADR-3397
     if (auto* comp = composition()) {
         comp->detach();
     }
@@ -3542,6 +3549,7 @@ void Engine::seekSeconds(double seconds) {
             }
         }
     }
+    replayHarmony(seconds); // ADR-3397
     // ADR-912: nothing to scan for a keyed cut across a jump; the renderer drops its history for the
     // jump itself.
     cutScanFrom_ = std::numeric_limits<double>::quiet_NaN();
@@ -4092,7 +4100,7 @@ bool Engine::playingHeard() const {
     if (!performance_.active()) {
         return false;
     }
-    if (performance_.holding()) {
+    if (performance_.holding() || harmonyKeysHeld_) {
         return true;
     }
     for (signals::SignalId id = 0; id < bus_.size(); ++id) {
@@ -4306,6 +4314,31 @@ bool Engine::serviceSeekRequest(double elapsedMs) {
 }
 
 bool Engine::isPlaying() const { return transport_.isPlaying(); }
+
+// ADR-3395
+void Engine::updateWaveform(double renderTime) {
+    if (input_ == nullptr) {
+        if (audioFile_ != nullptr) {
+            waveformReader_.read(*audioFile_, renderTime, waveform_);
+        } else if (!waveform_.silent) {
+            waveform_.clear();
+        }
+        return;
+    }
+    const audio::StereoHistory& history = input_->history();
+    const std::int64_t now = sourceClockNs();
+    if (history.written() != waveformWritten_) {
+        waveformWritten_ = history.written();
+        waveformGrewNs_ = now;
+    }
+    constexpr std::int64_t kStoppedNs = 250'000'000; // a device that delivers nothing for this long is not heard
+    if (waveformWritten_ > 0 && input_->connected() && now - waveformGrewNs_ < kStoppedNs) {
+        waveformReader_.read(history, input_->sampleRate(), waveform_);
+    } else if (!waveform_.silent) {
+        waveform_.clear();
+    }
+    bus_.set(audioSignals_.stereo, waveform_.stereo); // the analysis of a live input is mono
+}
 
 double Engine::positionSeconds() const {
     if (input_) {
@@ -6442,6 +6475,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         liveFrameNs_ = takeRun_ != nullptr ? take::replayHostNs(takeRun_->nanos) : sonic::hostNowNs();
         liveFrameSeconds_ = liveSonic_.seconds(liveFrameNs_);
     }
+    hearHarmonyKeys(); // ADR-3397: likewise
 
     // ADR-186: the frame's detail policy, written before anything reads it. Applied every frame
     // rather than once at the setter, because a controller may replace its scene (a project load,
@@ -6501,6 +6535,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         audioSignals_.publishSilence(bus_);
     }
     watchInputDevice();
+    updateWaveform(time.renderTime);
     if (input_ != nullptr) {
         // ADR-1521: a live input's sources. An offline stem means nothing without its mix playing: inactive, unless a
         // live source of the same key publishes it (its signals are the same names).
@@ -6555,6 +6590,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     stats_.allocsControl = allocsNow() - allocMark;
     allocMark = allocsNow();
     updateTimeSignals(time, newFrame); // and music.*, unconditionally (ADR-073)
+    publishHarmony(time.renderTime);   // ADR-3397: chord.* and harmony.*, from the notes just published
     updateTimelineClock(time);
     applyCues();
     probeStage(probe2::frame().updSignalsMs); // TEMPORARY: phase 2
@@ -6632,6 +6668,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     if (auto* comp = composition()) {
         comp->applyContactPulses(params_, time.renderTime, time.deltaTime > 0.0 ? time.deltaTime : stagingStep_); // ADR-3238
     }
+    stepHarmony(time.renderTime); // ADR-3397: before the palette, whose roles it may colour
     // ADR-1043: the palette, after the timeline and the routes that may move its three parameters, and
     // before anything reads the colours it writes.
     if (!palette_.empty()) {
@@ -6643,6 +6680,10 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
             }
             paletteReported_ = palette_.unresolved().size();
         }
+    }
+    harmony_.apply(params_); // ADR-3397: after the palette, so a colour bound to both follows the chord
+    for (; harmonyReported_ < harmony_.unresolved().size(); ++harmonyReported_) {
+        log::warn("harmony: no parameter '{}' to colour", harmony_.unresolved()[harmonyReported_]);
     }
     if (driversOnly) {
         // ADR-2393: the parameters a particle system reads stand; the rest of the frame is what this pass exists to skip.
@@ -7177,7 +7218,175 @@ Result<void> Engine::applySonicBlock(const nlohmann::json& value, const std::fil
 }
 
 bool Engine::liveSonicMidi(const control::MidiMessage& message) {
-    return liveSonic_.midi(message, liveFrameSeconds_);
+    return liveSonic_.running() ? liveSonic_.midi(message, liveFrameSeconds_) : harmonyKeys_.midi(message, harmonySeconds_);
+}
+
+// ---- ADR-3397: the harmony's colours --------------------------------------------------------------------------------
+
+void Engine::hearHarmonyKeys() {
+    const double before = harmonySeconds_;
+    if (liveSonic_.running() || !harmonyHearsKeys()) {
+        if (harmonyKeys_.running()) {
+            harmonyKeys_.end();
+            harmonyKeys_.frameNotes(liveDefaults_, bus_, 0.0, true); // no note is left on the bus
+        }
+        harmonySeconds_ = liveFrameSeconds_;
+    } else {
+        const std::uint64_t now = takeRun_ != nullptr ? take::replayHostNs(takeRun_->nanos) : sonic::hostNowNs();
+        if (!harmonyKeys_.running() || harmonyTake_ != takeRun_ || harmonyKeys_.seconds(now) < before) {
+            harmonyKeys_.beginAt(takeRun_ != nullptr ? take::kReplayOriginNs : now);
+            harmonyTake_ = takeRun_;
+        }
+        harmonySeconds_ = harmonyKeys_.seconds(now);
+    }
+    const double dt = harmonySeconds_ - before;
+    harmonyDelta_ = dt > 0.0 && dt <= 1.0 ? dt : 0.0;
+}
+
+void Engine::publishHarmony(double renderTime) {
+    if (harmony_.empty()) {
+        return;
+    }
+    const auto since = [](double now, double dt) { return dt > 0.0 && dt <= 0.25 ? now - dt : now; };
+    sonic::HeldNotes keys;
+    if (liveSonic_.running()) {
+        keys = sonic::heldNotesAt(liveSonic_.notes().track(), harmonySeconds_, since(harmonySeconds_, harmonyDelta_));
+    } else if (harmonyKeys_.running()) {
+        const bool song = sonic_ != nullptr && !sonic_->notes.empty();
+        const sonic::NoteTrack& track = harmonyKeys_.notes().at(harmonySeconds_);
+        keys = sonic::heldNotesAt(track, harmonySeconds_, since(harmonySeconds_, harmonyDelta_));
+        // notes.*: the keys' while they are played, else the song's, which are on the bus already.
+        harmonyKeys_.frameNotes(sonic_ != nullptr ? *sonic_ : liveDefaults_, bus_, harmonySeconds_,
+                                !song || keys.any() || harmonyKeysHeld_);
+    }
+    harmonyKeysHeld_ = keys.any();
+    if (keys.any()) {
+        harmonyHeld_ = keys;
+        harmonyFromKeys_ = true;
+    } else {
+        const double dt = renderTime - harmonyRender_;
+        harmonyHeld_ = sonic_ != nullptr ? sonic::heldNotesAt(sonic_->notes, renderTime, since(renderTime, dt))
+                                         : sonic::HeldNotes{};
+        harmonyFromKeys_ = harmonyFromKeys_ && !harmonyHeld_.any();
+    }
+    harmony_.publish(bus_);
+    // ADR-3342: what the keys colour is not what the project holds.
+    performance_.coloured.clear();
+    if (performance_.active() && harmonyFromKeys_) {
+        performance_.coloured = harmony_.targets(palette_);
+    }
+}
+
+void Engine::stepHarmony(double renderTime) {
+    if (harmony_.empty()) {
+        return;
+    }
+    const double dt = harmonyFromKeys_ ? harmonyDelta_ : renderTime - harmonyRender_;
+    harmony_.step(dt > 0.0 && dt <= 1.0 ? dt : 0.0, harmonyHeld_);
+    harmonyRender_ = renderTime;
+    palette_.roleColors = harmony_.roleColors();
+}
+
+void Engine::replayHarmony(double seconds) {
+    if (harmony_.empty()) {
+        return;
+    }
+    if (harmonyKeysHeld_ || (harmonyFromKeys_ && (sonic_ == nullptr || sonic_->notes.empty()))) {
+        harmonyRender_ = std::numeric_limits<double>::quiet_NaN(); // played now, wherever the song is
+        return;
+    }
+    harmony_.reset();
+    harmonyFromKeys_ = false;
+    harmonyRender_ = std::numeric_limits<double>::quiet_NaN();
+    const double fps = renderSettings().fps > 0.0 ? renderSettings().fps : 60.0;
+    // Every frame before the one the seek lands on, which steps itself.
+    const auto frames = static_cast<std::uint64_t>(std::ceil(std::max(seconds, 0.0) * fps - 1e-6));
+    if (sonic_ == nullptr || sonic_->notes.empty() || frames == 0) {
+        return;
+    }
+    std::map<const params::IParameter*, std::vector<const params::Track*>> automation;
+    bool beats = false;
+    for (const params::Track& track : timeline_.tracks()) {
+        if (timeline_.enabled && track.enabled && track.param != nullptr && track.target.starts_with("harmony/")) {
+            automation[track.param].push_back(&track);
+            beats = beats || track.timeBase == params::TimeBase::Beats;
+        }
+    }
+    std::optional<ReplaySignals> probe;
+    if (beats) {
+        probe.emplace(*this);
+        probe->begin(isPlaying(), durationSeconds());
+        probe->withoutRoutes();
+        probe->reset();
+    }
+    params::TimelineClock clock;
+    const params::HarmonyPalette::ReadControl read = [&](const params::Parameter<float>& p) {
+        float value = p.base();
+        if (const auto it = automation.find(&p); it != automation.end()) {
+            for (const params::Track* track : it->second) {
+                value = params::applyTrackMode(track->mode, value, track->evaluate(clock.at(track->timeBase))[0]);
+            }
+        }
+        return value;
+    };
+    const std::uint64_t first = firstReplayed(frames, fps);
+    core::replayBegins(replayControl_, frames - first);
+    for (std::uint64_t k = first; k < frames && core::replayProceeds(replayControl_); ++k) {
+        const double now = static_cast<double>(k) / fps;
+        clock.seconds = now;
+        if (probe) {
+            probe->build(now, k == 0 ? 0.0 : 1.0 / fps);
+            clock.beats = probe->state().haveClockBeats ? meter().beats(probe->state().clockBeats) : 0.0;
+        }
+        const double dt = k == first ? 0.0 : 1.0 / fps;
+        harmony_.step(dt, sonic::heldNotesAt(sonic_->notes, now, now - dt), read);
+        harmonyRender_ = now;
+    }
+}
+
+void Engine::clearHarmony() {
+    if (!harmony_.empty()) {
+        harmony_.detach(params_);
+    }
+    harmony_ = params::HarmonyPalette{};
+    harmony_.publish(bus_); // nothing of it stays on the bus
+    palette_.roleColors.clear();
+    harmonyReported_ = 0;
+    harmonyFromKeys_ = harmonyKeysHeld_ = false;
+    harmonyHeld_ = {};
+    harmonyRender_ = std::numeric_limits<double>::quiet_NaN();
+}
+
+nlohmann::json Engine::harmonyBlockJson() const { return harmony_.empty() ? nlohmann::json() : harmony_.toJson(); }
+
+Result<void> Engine::applyHarmonyBlock(const nlohmann::json& value) {
+    if (value == harmonyBlockJson()) {
+        return {};
+    }
+    params::HarmonyPalette next;
+    if (!value.is_null()) {
+        auto parsed = params::HarmonyPalette::fromJson(value);
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        next = std::move(*parsed);
+        next.continueFrom(harmony_.state());
+    }
+    pinParameterOrigins();
+    if (!harmony_.empty()) {
+        harmony_.detach(params_);
+    }
+    harmony_ = std::move(next);
+    harmonyReported_ = 0;
+    palette_.roleColors.clear();
+    if (!harmony_.empty()) {
+        harmony_.attach(params_);
+        harmony_.publish(bus_);
+    } else {
+        params::HarmonyPalette{}.publish(bus_); // nothing of it stays on the bus
+    }
+    rebind();
+    return {};
 }
 
 void Engine::updateAudioHistory(bool newFrame) {

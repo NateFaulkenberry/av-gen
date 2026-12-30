@@ -32,6 +32,7 @@ struct ShaderFrameContext {
     std::uint32_t height = 0;
     wgpu::TextureView inputImage;    // post stage: the current HDR scene; else null (1x1 black used)
     wgpu::TextureView audioSpectrum; // binCount x 1 RGBA16F; null = 1x1 black
+    wgpu::TextureView audioWaveform; // ADR-3395: 2048 x 1 RGBA16F; null = 1x1 black, which is silence
     // ADR-3330: what a layer with "DEPTH" reads: the scene's depth buffer (whole and no longer written: post and late
     // stages) and the camera it was drawn with. Null: the layer sees sky everywhere (a background layer).
     wgpu::TextureView sceneDepth;
