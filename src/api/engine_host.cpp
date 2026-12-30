@@ -977,7 +977,7 @@ void EngineHost::finishActive() {
         }
     } else if (q.capture) {
         const fs::path staged = q.outputDir / framePath(0, q.format);
-        const auto may = engine_->mayWriteInProject(q.file); // ADR-3414
+        const auto may = engine().mayWriteInProject(q.file); // ADR-3414
         if (!may) {
             a.warnings.push_back(may.error().message);
         }
