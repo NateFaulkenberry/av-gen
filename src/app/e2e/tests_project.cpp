@@ -113,7 +113,12 @@ StepResult makePackage(Driver& d, const std::string& name) {
     std::error_code ec;
     fs::remove_all(folder, ec);
     fs::create_directories(folder, ec);
-    std::ofstream(folder / "Tide.json") << nlohmann::json{{"format", "avgen-project"}, {"version", 1}}.dump();
+    std::ofstream(folder / "Tide.scene.json")
+        << nlohmann::json{{"format", "avgen-scene"}, {"version", 1}, {"name", "Tide"}, {"camera", {{"fov", 50.0}}},
+                          {"nodes", nlohmann::json::array()}}.dump();
+    std::ofstream(folder / "Tide.json")
+        << nlohmann::json{{"format", "avgen-project"}, {"version", 1},
+                          {"assets", {{"scene", {{"kind", "composition"}, {"path", "Tide.scene.json"}}}}}}.dump();
     d.vars["package"] = folder.string();
     return StepResult::done();
 }
@@ -310,16 +315,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .expect("the project in the package opens under the package's name; the same package again leaves the open project "
                     "and its unsaved edit as they are")
             .step("Home", atHome, 20.0)
-            .step("a package renamed in Finder",
-                  [](Driver& d) {
-                      const fs::path folder = projectsFolder() / "Reef.avgen";
-                      std::error_code ec;
-                      fs::remove_all(folder, ec);
-                      fs::create_directories(folder, ec);
-                      std::ofstream(folder / "Tide.json") << nlohmann::json{{"format", "avgen-project"}, {"version", 1}}.dump();
-                      d.vars["package"] = folder.string();
-                      return StepResult::done();
-                  })
+            .step("a package renamed in Finder", [](Driver& d) { return makePackage(d, "Reef"); })
             .step("double click", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
             .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project in the package", 30.0)
             .check("the project inside, by the package's name",
