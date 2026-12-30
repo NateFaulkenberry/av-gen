@@ -255,7 +255,7 @@ void registerDirectorTools(ToolRegistry& registry) {
                     return ToolResult::ok(std::move(*read), std::move(summary));
                 }
                 std::vector<json> leftOut;
-                out = api::firstPart(out, 18'000, "", leftOut);
+                out = api::firstPart(out, 22'500, "", leftOut); // the most that fits one reply, as capability.list has it
                 if (leftOut.empty()) {
                     return ToolResult::ok(out, "the whole registry");
                 }
