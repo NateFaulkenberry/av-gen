@@ -28,7 +28,9 @@
 // moves (the thread, the results, the composer, the waiting messages and the control plane's finished history).
 
 #include "ui/shell/commands.hpp"
+#include "ui/kit/text_flow.hpp"
 #include "ui/workspace/disk_watch.hpp"
+#include "ui/workspace/result_links_logic.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
@@ -155,6 +157,10 @@ public:
     bool captureOpen(const std::string& what);
 
     [[nodiscard]] const CreateModel& model() const { return model_; }
+    // A result named in the chat, clicked: what a click on its card does, and the list is scrolled to it.
+    void showResult(const std::string& job, bool compare = false);
+    // The linked and crossed-out words the thread drew last frame (for the real-input tests).
+    [[nodiscard]] const std::vector<kit::FlowDrawnWord>& drawnLinks() const { return drawnLinks_; }
     // For a test or a benchmark: an `output.list` answer to show instead of asking the session.
     void showOutputs(nlohmann::json outputs) {
         outputs_ = std::move(outputs);
@@ -254,6 +260,23 @@ private:
     void drawThreadRegion();
     void drawThread(float height);
     void drawRow(const ThreadRow& row, float width);
+    // Text an assistant wrote, with the results it names as links. `rich`: headings, lists and code.
+    void assistantText(const std::string& key, const std::string& text, float width, bool rich, bool partial,
+                       const std::string* whole, ImU32 colour);
+    void refreshResultNames();
+    ResultNames resultNames_;
+    std::uint64_t namesFor_ = ~std::uint64_t{0}; // `groupBuilds_` when they were made
+    std::set<std::string> seenFiles_;            // every file a result of this project has had while it was open
+    struct LinkedText {
+        std::size_t text = 0;
+        std::uint64_t names = 0;
+        bool partial = false;
+        bool any = false;
+        std::vector<kit::FlowBlock> blocks;
+    };
+    std::map<std::string, LinkedText> linked_; // by row key
+    std::vector<kit::FlowDrawnWord> drawnLinks_;
+    std::string scrollToJob_; // the card the list goes to when it is next drawn
     void drawHeldCard(const ThreadRow& row, float width);
     void drawDelegationRow(const ThreadRow& row, float width); // ADR-2420
     void nameIterationEdits();

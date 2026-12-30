@@ -21,6 +21,8 @@ struct FlowSpan {
     std::string text;
     bool code = false;
     bool strong = false;
+    std::string link; // what a click on it opens ("" for plain text)
+    bool gone = false; // crossed out and dimmed: it named something that is no longer there
 };
 struct FlowBlock {
     FlowBlockKind kind = FlowBlockKind::Paragraph;
@@ -45,6 +47,8 @@ struct FlowRun {
     float width = 0.0f;
     std::size_t begin = 0;
     std::size_t end = 0;
+    int link = -1;     // index into FlowLayout::links
+    bool gone = false;
 };
 struct FlowBox { // a code block's background
     float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
@@ -56,6 +60,7 @@ struct FlowMark { // a bullet's dot, drawn in the gutter; not part of the text
 struct FlowLayout {
     std::string text;                                       // the plain text: what is copied
     std::vector<FlowRun> runs;                              // in text order
+    std::vector<std::string> links;                         // the runs' link targets
     struct Block {
         std::size_t begin = 0, end = 0; // byte range in `text`
         FlowBlockKind kind = FlowBlockKind::Paragraph;

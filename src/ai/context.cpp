@@ -2,6 +2,7 @@
 
 #include "ai/approval_tools.hpp"
 #include "ai/creative_direction_tools.hpp"
+#include "ai/result_names_rule.hpp"
 #include "ai/sound_rule.hpp"
 #include "app/engine.hpp"
 
@@ -34,6 +35,7 @@ The person talks to you in one ongoing conversation. Not every message is a requ
   few sentences, from what you know now; then carry on with the request, changed as they asked.
 - When you cannot tell, answer and ask whether they want the change made; do not start work on a
   guess.
+- )" AVGEN_RESULT_NAMES_RULE R"(
 
 AV Gen's tools reach you as MCP tools of the "avgen" server: a tool this text calls parameter.set is
 mcp__avgen__parameter_set (the dot becomes an underscore). Each user message ends with a
