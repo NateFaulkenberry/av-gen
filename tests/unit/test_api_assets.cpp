@@ -458,7 +458,9 @@ TEST_CASE("A rolled-back import leaves no file and restores the manifest; a save
 
 TEST_CASE("project.open and project.save_as take a name, a .json path or a folder", "[api][assets][project]") {
     Rig rig("paths");
-    const fs::path project = rig.create("Night");
+    const auto made = rig.s->call("project.create", json{{"path", "Night"}, {"scene", "empty"}});
+    REQUIRE(made.success);
+    const fs::path project = made.result.at("folder").get<std::string>();
     CHECK(project == rig.write / "Night.avgen");
     CHECK(fs::exists(project / "Night.scene.json"));
     REQUIRE(rig.s->call("project.save_as", json{{"path", (rig.write / "Fork").string()}}).success);
