@@ -11,6 +11,9 @@
 //
 // agy gives a message no id in its lines, and reads messages one at a time in the order they were written. So the reader is
 // told each id as it is written (`wrote`) and names them in that order.
+//
+// Claude Code begins every turn with an init line, and the control plane goes by that; agy says init once. So each message
+// read makes an `Init` of its own.
 
 #include "ai/claude_stream.hpp"
 
@@ -42,11 +45,14 @@ private:
     std::string conversation_;
     std::string turnMessage_;      // the message this turn answers
     std::string text_;             // the pieces of the answer so far
+    std::string model_;
+    std::string messageId_;        // the model's last message, which the tool calls after it belong to
+    StreamUsage messageUsage_;
     std::set<std::string> opened_; // tool steps already told
     StreamUsage total_;            // what earlier results counted
 };
 
-// What `init` said that Studio holds a launch to: see checkGeminiInit (gemini_check.hpp).
+// What `init` said that Studio holds a launch to: see checkGeminiInit (gemini_launch.hpp).
 struct GeminiInit {
     std::string conversation;
     std::string model;

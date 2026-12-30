@@ -30,6 +30,7 @@ struct GeminiSandbox {
     std::vector<std::string> closed;            // file_access.hpp's closed places (an `avgen-art-*` entry included)
     std::filesystem::path temp;  // the user's temporary folder, closed but for this run
     std::filesystem::path cache; // the user's cache folder (DARWIN_USER_CACHE_DIR)
+    std::string mark;            // run_processes.hpp: how every process of the run is found again; empty: none
 };
 
 [[nodiscard]] Result<std::string> geminiSandboxProfile(const GeminiSandbox& sandbox);

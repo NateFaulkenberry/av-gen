@@ -102,9 +102,10 @@ std::vector<StreamEvent> GeminiStreamReader::read(std::string_view line) {
             return out;
         }
         conversation_ = str(j, "conversation_id");
+        model_ = str(*body, "model");
         StreamEvent& e = add(StreamKind::Init);
         e.subtype = "init";
-        e.model = str(*body, "model");
+        e.model = model_;
         e.raw = j;
         return out;
     }
@@ -120,6 +121,11 @@ std::vector<StreamEvent> GeminiStreamReader::read(std::string_view line) {
             if (over && !unread_.empty()) {
                 turnMessage_ = std::move(unread_.front());
                 unread_.pop_front();
+                messageId_.clear();
+                messageUsage_ = {};
+                StreamEvent& begins = add(StreamKind::Init);
+                begins.subtype = "init";
+                begins.model = model_;
                 add(StreamKind::UserMessage).uuid = turnMessage_;
             }
             return out;
@@ -129,7 +135,11 @@ std::vector<StreamEvent> GeminiStreamReader::read(std::string_view line) {
             if (over) {
                 StreamEvent& e = add(StreamKind::Assistant);
                 e.text = std::exchange(text_, {});
-                e.messageUsage = usageOf(s);
+                messageId_ = fmt::format("{}:{}", conversation_, s.value("step_index", json(-1)).dump());
+                messageUsage_ = usageOf(s);
+                e.messageId = messageId_;
+                e.messageModel = model_;
+                e.messageUsage = messageUsage_;
                 if (!turnMessage_.empty()) {
                     e.userMessageUuids.push_back(turnMessage_);
                 }
@@ -144,6 +154,9 @@ std::vector<StreamEvent> GeminiStreamReader::read(std::string_view line) {
             if ((over || !parameters.empty()) && opened_.insert(id).second) {
                 StreamEvent& e = add(StreamKind::Assistant);
                 e.toolUses.push_back(StreamToolUse{id, geminiToolName(str(s, "tool_name"), parameters), parameters});
+                e.messageId = messageId_.empty() ? id : messageId_;
+                e.messageModel = model_;
+                e.messageUsage = messageUsage_;
             }
             if (over) {
                 opened_.erase(id);

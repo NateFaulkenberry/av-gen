@@ -46,6 +46,7 @@ struct GeminiLaunchConfig {
     std::vector<std::string> toolsOff;                    // tools of AV Gen's server agy must not offer
     std::string conversation;                             // continue this one; empty: a new one
     std::vector<std::pair<std::string, std::string>> extraEnvironment; // the test harness's
+    std::string mark; // names this launch's processes (run_processes.hpp); empty: a new one
     std::chrono::milliseconds checkTimeout{15000};
 
     [[nodiscard]] Result<void> validate() const;
@@ -62,16 +63,21 @@ struct GeminiExpected {
 };
 
 // The answers agy gives, without a model, to `-p "/permissions"`, `/config` and `/hooks` with `--output-format json`, and
-// its stream's `init` line, held to `expected`. "" when they are what they must be; otherwise what is wrong, for the log. An
-// answer of another shape than the known one is wrong too: a setting nobody has read could be one that opens something.
+// its stream's `init` line, held to `expected`. "" when they are what they must be; otherwise what is wrong: the names of what
+// differs, never a value. An answer of another shape than the known one is wrong too: a setting nobody has read could be one
+// that opens something.
 [[nodiscard]] std::string checkGeminiPermissions(const nlohmann::json& answer, const GeminiExpected& expected);
 [[nodiscard]] std::string checkGeminiConfig(const nlohmann::json& answer, const GeminiExpected& expected);
 [[nodiscard]] std::string checkGeminiHooks(const nlohmann::json& answer, const GeminiExpected& expected);
 [[nodiscard]] std::string checkGeminiInit(const nlohmann::json& line, const GeminiExpected& expected);
 
-// The words a person sees when the check did not pass.
+// The words a person sees when agy did not report what Studio wrote, and when it reported nothing. The failed check follows.
 inline constexpr const char* kGeminiRefused =
-    "Gemini was not started: this version of Antigravity CLI could not be confirmed to keep AV Gen's limits.";
+    "Gemini was not started. This version of Antigravity CLI has not been checked with AV Gen yet. Nothing is wrong with your "
+    "account, and Claude still works.";
+inline constexpr const char* kGeminiNoAnswer =
+    "Gemini was not started. Antigravity CLI did not answer when AV Gen asked it about its limits. Nothing is wrong with your "
+    "account, and Claude still works.";
 
 class GeminiLaunch {
 public:
@@ -89,15 +95,21 @@ public:
     // The first line of its stream, once it comes: "" when it is the launch that was checked.
     [[nodiscard]] std::string checkInit(const nlohmann::json& line) const { return checkGeminiInit(line, expected_); }
 
+    // `agy usage --json`, in the same sandbox: what is left of the person's allowance. No model runs.
+    [[nodiscard]] Result<nlohmann::json> usage() const;
+
     [[nodiscard]] const GeminiExpected& expected() const { return expected_; }
+    [[nodiscard]] const std::string& mark() const { return mark_; }
     [[nodiscard]] const std::vector<std::string>& argv() const { return argv_; } // to look at
     [[nodiscard]] bool resumes() const { return resumes_; }
 
 private:
     GeminiLaunch() = default;
-    [[nodiscard]] Result<nlohmann::json> ask(const std::string& question, std::chrono::milliseconds limit) const;
+    [[nodiscard]] Result<nlohmann::json> ask(std::vector<std::string> argv, std::chrono::milliseconds limit) const;
 
     std::filesystem::path work_;
+    std::string mark_;
+    std::vector<std::string> usage_;
     std::vector<std::string> asking_; // the command line up to what tells a question from a conversation
     std::vector<std::string> argv_;
     std::vector<std::string> environment_;

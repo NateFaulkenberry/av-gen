@@ -1,6 +1,7 @@
 #include "ai/gemini_sandbox.hpp"
 
 #include "ai/file_access.hpp"
+#include "ai/run_processes.hpp"
 #include "take/take_audio.hpp"
 
 #include <fmt/format.h>
@@ -179,6 +180,9 @@ Result<std::string> geminiSandboxProfile(const GeminiSandbox& sandbox) {
         out += literal(f);
     }
     out += ")\n";
+    if (!sandbox.mark.empty()) {
+        out += runMarkRule(sandbox.mark);
+    }
     return out;
 }
 

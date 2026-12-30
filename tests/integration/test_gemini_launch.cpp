@@ -25,7 +25,10 @@ void refused(Rig& r, const std::string& what, const json& script) {
     config.checkTimeout = std::chrono::milliseconds{3000};
     const auto launch = ai::GeminiLaunch::prepare(std::move(config));
     REQUIRE_FALSE(launch.has_value());
-    CHECK(launch.error().message.starts_with(ai::kGeminiRefused));
+    const std::string& said = launch.error().message;
+    CAPTURE(said);
+    CHECK((said.starts_with(ai::kGeminiRefused) || said.starts_with(ai::kGeminiNoAnswer)));
+    CHECK(said.find(": ") != std::string::npos); // which check it was
     for (const json& s : r.records("start")) {
         CHECK_FALSE(s.at("question").get<std::string>().empty());
     }
@@ -140,6 +143,17 @@ TEST_CASE("Gemini is not started unless agy reports exactly what Studio wrote", 
     refused(r, "another company's model", patched("/config", op("replace", config + "/customModelsConfig", json{{"url", "x"}})));
     refused(r, "a setting nobody has read", patched("/config", op("add", config + "/agentReach", "wide")));
     refused(r, "a setting gone", patched("/config", op("remove", config + "/agentMode")));
+    { // everything that differs is named, and no value is
+        r.script(patched("/config", json::array({json{{"op", "add"}, {"path", config + "/agentReach"}, {"value", "a-private-value"}},
+                                                 json{{"op", "add"}, {"path", config + "/zoom"}, {"value", 2}},
+                                                 json{{"op", "remove"}, {"path", config + "/verbosity"}},
+                                                 json{{"op", "replace"}, {"path", config + "/statusLine"}, {"value", "a-private-value"}}})));
+        const auto launch = ai::GeminiLaunch::prepare(r.config());
+        REQUIRE_FALSE(launch.has_value());
+        CHECK(launch.error().message ==
+              std::string(ai::kGeminiRefused) + " (/config: new settings: agentReach, zoom; missing settings: verbosity; settings not as AV Gen "
+                                                "needs them: statusLine)");
+    }
     const std::string hook = "/command/data/hooks";
     refused(r, "no hook", patched("/hooks", op("remove", hook + "/0")));
     refused(r, "a second hook", patched("/hooks", op("add", hook + "/-", json{{"name", "mine"}})));
@@ -231,7 +245,7 @@ TEST_CASE("A Gemini conversation, read as it comes: init, words, tools and the e
         }
     }
     using enum ai::StreamKind;
-    CHECK(kinds == std::vector<ai::StreamKind>{Init, UserMessage, Assistant, ToolResults, Assistant, Result});
+    CHECK(kinds == std::vector<ai::StreamKind>{Init, Init, UserMessage, Assistant, ToolResults, Assistant, Result});
     CHECK(text == "done");
 
     // An init that is not the launch that was checked.

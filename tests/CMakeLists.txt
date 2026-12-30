@@ -349,6 +349,8 @@ if(UNIX)
                                        "${CMAKE_SOURCE_DIR}/src/api/attach_relay.cpp"
                                        "${CMAKE_SOURCE_DIR}/src/ai/read_guard.cpp"
                                        "${CMAKE_SOURCE_DIR}/src/ai/gemini_guard.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/ai/gemini_watch.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/ai/run_processes.cpp"
                                        "${CMAKE_SOURCE_DIR}/src/ai/file_access.cpp")
     target_include_directories(avgen_attach_helper PRIVATE "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(avgen_attach_helper PRIVATE nlohmann_json::nlohmann_json fmt::fmt)

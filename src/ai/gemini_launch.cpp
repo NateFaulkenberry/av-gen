@@ -4,6 +4,7 @@
 #include "ai/file_access.hpp"
 #include "ai/gemini_sandbox.hpp"
 #include "ai/gemini_stream.hpp"
+#include "ai/run_processes.hpp"
 #include "api/attach_endpoint.hpp"
 #include "core/log.hpp"
 
@@ -33,6 +34,8 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 
 namespace {
+
+constexpr const char* kSilent = "agy did not answer in time";
 
 Result<void> writeNew(const fs::path& path, const std::string& text, mode_t mode) {
     const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
@@ -243,34 +246,52 @@ std::string checkGeminiConfig(const json& answer, const GeminiExpected& expected
         "sharedServer",      "showFeedbackSurvey", "showHeadlessSessions",    "showThinking",         "showTips",
         "statusLine",        "terminalTitle",      "title",                   "toolPermission",       "trustedWorkspaces",
         "usageIndicators",   "useG1Credits",       "useTerminalCursor",       "verbosity",            "vimInsertFirst"};
+    // All of them, so that one look at the log says what to read in a new version.
+    std::string added;
+    std::string gone;
+    std::string other;
+    const auto name = [](std::string& list, const std::string& key) {
+        std::string shown;
+        for (const char c : key.substr(0, 60)) {
+            shown += std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '-' || c == '.' ? c : '?';
+        }
+        list += (list.empty() ? "" : ", ") + shown;
+    };
     for (const auto& [key, value] : config->items()) {
         if (!kKnown.contains(key)) {
-            return "/config has a setting AV Gen does not know: " + key.substr(0, 60);
+            name(added, key);
         }
     }
     for (const std::string& key : kKnown) {
         if (!config->contains(key)) {
-            return "/config has no " + key;
+            name(gone, key);
         }
     }
-    const auto is = [&](const char* key, const json& wanted) { return (*config)[key] == wanted; };
-    if (!is("agentMode", "") || !is("allowNonWorkspaceAccess", false) || !is("toolPermission", "request-review")) {
-        return "the mode is not AV Gen's";
-    }
-    if (!is("useG1Credits", false)) {
-        return "paid credits are on";
+    const std::pair<const char*, json> wanted[] = {{"agentMode", ""}, {"allowNonWorkspaceAccess", false}, {"toolPermission", "request-review"},
+                                                   {"useG1Credits", false}, {"sharedServer", "off"}};
+    for (const auto& [key, value] : wanted) {
+        if (config->contains(key) && (*config)[key] != value) {
+            name(other, key);
+        }
     }
     for (const char* key : {"modelProvider", "customModelsConfig", "bots", "orchestrator", "sandboxProxy", "statusLine", "trustedWorkspaces"}) {
-        const json& v = (*config)[key];
+        const json v = config->value(key, json());
         if (!v.is_null() && v != "" && !(v.is_structured() && v.empty())) {
-            return std::string(key) + " is set";
+            name(other, key);
         }
     }
-    if (!is("sharedServer", "off")) {
-        return "agy's shared server is on";
+    if (const json rules = config->value("permissions", json()); config->contains("permissions") &&
+                                                                 !(rules.is_object() && rules.size() == 2 && rulesAre(rules, expected))) {
+        name(other, "permissions");
     }
-    const json& rules = (*config)["permissions"];
-    return rules.is_object() && rules.size() == 2 && rulesAre(rules, expected) ? std::string{} : "the rules are not AV Gen's";
+    std::string out;
+    for (const auto& [what, list] : {std::pair{"new settings: ", &added}, std::pair{"missing settings: ", &gone},
+                                     std::pair{"settings not as AV Gen needs them: ", &other}}) {
+        if (!list->empty()) {
+            out += (out.empty() ? "" : "; ") + std::string(what) + *list;
+        }
+    }
+    return out;
 }
 
 std::string checkGeminiHooks(const json& answer, const GeminiExpected& expected) {
@@ -411,6 +432,8 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
     box.closed = config.closed;
     box.temp = systemTempFolder();
     box.cache = systemCacheFolder();
+    out.mark_ = config.mark.empty() ? newRunMark() : config.mark;
+    box.mark = out.mark_;
     auto profile = geminiSandboxProfile(box);
     if (!profile) {
         return std::unexpected(profile.error());
@@ -451,6 +474,7 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
     out.asking_ = sandboxedArgv(run / "agy.sb", {config.executable.string(), "--no-server", "--settings", (run / "settings.json").string(),
                                                  "--agent", kGeminiAgent, "--model", config.model, "--log-file",
                                                  (run / "log" / "agy.log").string()});
+    out.usage_ = sandboxedArgv(run / "agy.sb", {config.executable.string(), "--log-file", (run / "log" / "usage.log").string(), "usage", "--json"});
     out.argv_ = out.asking_;
     out.argv_.insert(out.argv_.end(), {"--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json"});
     if (out.resumes_) {
@@ -462,26 +486,33 @@ Result<GeminiLaunch> GeminiLaunch::prepare(GeminiLaunchConfig config) {
         {{"/permissions", checkGeminiPermissions}, {"/config", checkGeminiConfig}, {"/hooks", checkGeminiHooks}}};
     std::vector<std::future<Result<json>>> answers;
     for (const auto& q : questions) {
-        answers.push_back(std::async(std::launch::async, [&out, name = std::string(q.first), limit = config.checkTimeout] { return out.ask(name, limit); }));
+        answers.push_back(std::async(std::launch::async, [&out, name = std::string(q.first), limit = config.checkTimeout] { 
+            std::vector<std::string> argv = out.asking_;
+            argv.insert(argv.end(), {"--output-format", "json", "-p", name});
+            return out.ask(std::move(argv), limit);
+        }));
     }
     std::string wrong;
+    bool answered = true;
     for (std::size_t i = 0; i < questions.size(); ++i) {
         const auto answer = answers[i].get();
         const std::string why = answer ? questions[i].second(*answer, want) : answer.error().message;
-        if (!why.empty() && wrong.empty()) {
-            wrong = fmt::format("{}: {}", questions[i].first, why);
+        if (!why.empty()) {
+            wrong += fmt::format("{}{}: {}", wrong.empty() ? "" : "; ", questions[i].first, why);
+            answered = answered && (answer || answer.error().message != kSilent);
         }
     }
     if (!wrong.empty()) {
         log::warn("gemini: not started; {}", wrong);
-        return fail("{} ({})", kGeminiRefused, wrong);
+        (void)stopRunProcesses({out.mark_, false, {}, -1});
+        return fail("{} ({})", answered ? kGeminiRefused : kGeminiNoAnswer, wrong);
     }
     return out;
 }
 
-Result<json> GeminiLaunch::ask(const std::string& question, std::chrono::milliseconds limit) const {
-    std::vector<std::string> argv = asking_;
-    argv.insert(argv.end(), {"--output-format", "json", "-p", question});
+Result<json> GeminiLaunch::usage() const { return ask(usage_, std::chrono::seconds{15}); }
+
+Result<json> GeminiLaunch::ask(std::vector<std::string> argv, std::chrono::milliseconds limit) const {
     Pipe out;
     const int null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null < 0 || !out.open()) {
@@ -524,7 +555,7 @@ Result<json> GeminiLaunch::ask(const std::string& question, std::chrono::millise
         (void)::killpg(pid, SIGKILL);
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
-        return fail("agy did not answer in time");
+        return fail("{}", kSilent);
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         return fail("agy ended with an error");
@@ -539,7 +570,7 @@ Result<json> GeminiLaunch::ask(const std::string& question, std::chrono::millise
 Result<GeminiLaunch::Child> GeminiLaunch::start() const {
     for (const auto& [path, text] : files_) {
         if (readAll(path) != text) {
-            return fail("{} ({} changed)", kGeminiRefused, path.filename().string());
+            return fail("Gemini was not started: {} changed after AV Gen had checked it. Try again.", path.filename().string());
         }
     }
     Pipe in;
