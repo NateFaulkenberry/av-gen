@@ -106,6 +106,9 @@ declares everything else, so declare no resource bindings of your own (no group 
   -1..1, 0 in silence. It starts on a rising zero crossing, so a line drawn from it stands still. For a line of one
   thickness take the distance to its nearest pieces, as the scope example below does; a plain `abs(uv.y - wave)` is thick
   where the wave is flat and breaks up where it is steep.
+- A long that is a choice names its values: `{"NAME": "shape", "TYPE": "long", "VALUES": [0, 1, 2], "LABELS": ["Round",
+  "Square", "Star"], "DEFAULT": 1}`. The person then picks a name from a list, and `shader.list` gives the names as
+  `choices`; the value you set, route or map is still the number.
 - `inputs.<name>` for each INPUT. Types: float, long, bool, color (vec4), point2D (vec2), event (1 for one frame). Give
   each a NAME, TYPE, DEFAULT, and MIN and MAX for numbers. Each becomes the parameter `shader/<layer>/<input>`.
 - PASSES: each pass but the last renders into a named TARGET (a texture the later passes and the next frame read by

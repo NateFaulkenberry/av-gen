@@ -261,6 +261,68 @@ Result<std::vector<float>> readComponents(const json& value, std::size_t count, 
                 key);
 }
 
+// ISF's VALUES and LABELS of a long.
+Result<void> readChoices(const json& entry, InputDesc& input, const std::string& shaderName) {
+    const auto list = [&](const char* key) { const auto it = entry.find(key); return it == entry.end() || it->is_null() ? nullptr : &*it; };
+    const json* values = list("VALUES");
+    const json* labels = list("LABELS");
+    if (values == nullptr && labels == nullptr) {
+        return {};
+    }
+    for (const auto& [key, given] : {std::pair{"VALUES", values}, std::pair{"LABELS", labels}}) {
+        if (given != nullptr && (!given->is_array() || given->empty())) {
+            return fail("shader '{}': input '{}' {} must be a list", shaderName, input.name, key);
+        }
+    }
+    if (values != nullptr && labels != nullptr && values->size() != labels->size()) {
+        return fail("shader '{}': input '{}' has {} VALUES and {} LABELS; they go in pairs", shaderName, input.name, values->size(),
+                    labels->size());
+    }
+    const std::size_t count = values != nullptr ? values->size() : labels->size();
+    for (std::size_t i = 0; i < count; ++i) {
+        params::ParamChoice choice;
+        choice.value = static_cast<int>(input.minValue[0]) + static_cast<int>(i);
+        if (values != nullptr) {
+            const json& v = (*values)[i];
+            const double number = v.is_number() ? v.get<double>() : 0.5;
+            if (number != std::round(number) || std::abs(number) > 1.0e6) {
+                return fail("shader '{}': input '{}' VALUES must be whole numbers", shaderName, input.name);
+            }
+            choice.value = static_cast<int>(number);
+        }
+        if (labels != nullptr) {
+            if (!(*labels)[i].is_string() || (*labels)[i].get<std::string>().empty()) {
+                return fail("shader '{}': input '{}' LABELS must be names", shaderName, input.name);
+            }
+            choice.name = (*labels)[i].get<std::string>();
+        } else {
+            choice.name = std::to_string(choice.value);
+        }
+        for (const params::ParamChoice& other : input.choices) {
+            if (other.value == choice.value) {
+                return fail("shader '{}': input '{}' names the value {} twice", shaderName, input.name, choice.value);
+            }
+        }
+        input.choices.push_back(std::move(choice));
+    }
+    const auto [low, high] = std::minmax_element(input.choices.begin(), input.choices.end(), [](const auto& a, const auto& b) { return a.value < b.value; });
+    const float lowest = static_cast<float>(low->value);
+    const float highest = static_cast<float>(high->value);
+    if (list("MIN") == nullptr) {
+        input.minValue[0] = lowest;
+    }
+    if (list("MAX") == nullptr) {
+        input.maxValue[0] = highest;
+    }
+    if (lowest < input.minValue[0] || highest > input.maxValue[0]) {
+        return fail("shader '{}': input '{}' names a value outside its MIN and MAX", shaderName, input.name);
+    }
+    if (list("DEFAULT") == nullptr) {
+        input.defaultValue[0] = static_cast<float>(input.choices.front().value);
+    }
+    return {};
+}
+
 Result<InputDesc> parseInput(const json& entry, const std::string& shaderName) {
     if (!entry.is_object()) {
         return fail("shader '{}': every INPUTS entry must be an object", shaderName);
@@ -327,6 +389,9 @@ Result<InputDesc> parseInput(const json& entry, const std::string& shaderName) {
     if (input.type == InputType::Long) {
         for (auto* values : {&input.defaultValue, &input.minValue, &input.maxValue}) {
             (*values)[0] = std::round((*values)[0]);
+        }
+        if (auto ok = readChoices(entry, input, shaderName); !ok) {
+            return std::unexpected(ok.error());
         }
     }
     return input;

@@ -76,6 +76,17 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
 }
 )";
 
+constexpr const char* kNamed = R"(/*{
+  "INPUTS": [
+    {"NAME": "shape", "TYPE": "long", "VALUES": [0, 1, 4], "LABELS": ["Round", "Square", "Star"], "DEFAULT": 1},
+    {"NAME": "steps", "TYPE": "long", "DEFAULT": 3, "MIN": 1, "MAX": 8}
+  ]
+}*/
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(vec3<f32>(f32(inputs.shape) / f32(inputs.steps)), 1.0);
+}
+)";
+
 constexpr const char* kTintV2 = R"(/*{
   "INPUTS": [
     {"NAME": "tint", "TYPE": "color", "DEFAULT": [0.2, 0.2, 1.0, 1.0]},
@@ -728,4 +739,23 @@ TEST_CASE("a layer's opacity is listed, set, saved, and comes back with an undon
     REQUIRE(read.loadProject(rig.project).has_value());
     REQUIRE(read.params().find("shader/tint/opacity") != nullptr);
     CHECK(read.params().find("shader/tint/opacity")->baseComponent(0) == Approx(0.4f));
+}
+
+TEST_CASE("an agent reads the names of a choice, and the value stays a number", "[shader-layer-tool][choices]") {
+    Rig rig("choices");
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("named", kNamed)}}).success);
+    const json names = {{{"value", 0}, {"name", "Round"}}, {{"value", 1}, {"name", "Square"}}, {{"value", 4}, {"name", "Star"}}};
+    const auto listed = rig.call("shader.list", json::object());
+    REQUIRE(listed.success);
+    const json inputs = listed.result.at("layers").at(0).at("inputs");
+    CHECK(inputs.at(0).at("choices") == names);
+    CHECK_FALSE(inputs.at(1).contains("choices"));
+    const auto read = rig.call("parameter.get", json{{"paths", {"shader/named/shape", "shader/named/steps"}}});
+    INFO(read.toWire().dump());
+    REQUIRE(read.success);
+    CHECK(read.result.at("parameters").at(0).at("choices") == names);
+    CHECK_FALSE(read.result.at("parameters").at(1).contains("choices"));
+    // Between two of them it is still a value: a route or a pad may leave it there.
+    REQUIRE(rig.call("parameter.set", json{{"path", "shader/named/shape"}, {"value", 3}}).success);
+    CHECK(rig.engine.params().find("shader/named/shape")->baseComponent(0) == 3.0f);
 }

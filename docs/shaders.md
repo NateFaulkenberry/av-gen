@@ -50,6 +50,7 @@ File menu, the Modulation window's Shaders tab, or by dropping the file on the w
     {"NAME": "center","TYPE": "point2D", "DEFAULT": [0.5, 0.5]},
     {"NAME": "invert","TYPE": "bool", "DEFAULT": false},
     {"NAME": "steps", "TYPE": "long", "DEFAULT": 4, "MIN": 1, "MAX": 16},
+    {"NAME": "shape", "TYPE": "long", "VALUES": [0, 1, 2], "LABELS": ["Round", "Square", "Star"], "DEFAULT": 1},
     {"NAME": "flash", "TYPE": "event"}
   ],
   "PASSES": [
@@ -90,6 +91,11 @@ double-buffered so a pass may sample its own previous frame. The last pass must 
 **Inputs are parameters** at `shader/<layer>/<input>`: they appear in the Parameters window,
 can be modulated by any route (e.g. `audio.onset -> shader/plasma/flash`), are saved in projects
 and presets, and keep their values across hot reloads.
+
+A `long` may name its values, as ISF does: `VALUES` and `LABELS` in pairs (`LABELS` alone counts up from `MIN`). The
+Parameters window and the Inspector then show a list of the names, and `shader.list`, `shader.check` and `parameter.get`
+give them as `choices`. The value stays a whole number, so a route or a MIDI control moves it as before; with no `MIN` and
+`MAX` its range is the listed values'.
 
 **Stages.** Background layers draw full-screen inside the scene pass before geometry (depth
 write off, so geometry occludes them). Post layers read the HDR scene and write a ping-pong HDR

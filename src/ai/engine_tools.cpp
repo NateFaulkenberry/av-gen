@@ -308,6 +308,9 @@ json paramJson(const params::IParameter& p, bool full, const params::Performance
         j["softMax"] = p.softMax(0);
         j["modulatable"] = p.flags().modulatable;
         j["components"] = p.componentCount();
+        for (const params::ParamChoice& c : p.choices()) { // present only when its values have names
+            j["choices"].push_back({{"value", c.value}, {"name", c.name}});
+        }
         if (!p.flags().exposed) {
             j["exposed"] = false; // an internal value: present only when false, so a client that never looks is unchanged
         }

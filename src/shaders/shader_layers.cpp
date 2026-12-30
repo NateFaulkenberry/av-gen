@@ -172,6 +172,7 @@ void ShaderLayerSet::registerInputs(ShaderLayer& layer, const std::vector<std::v
             d.defaultValue = static_cast<int>(std::lround(component(input.defaultValue, 0, 0.0f)));
             d.hardMin = static_cast<int>(std::lround(component(input.minValue, 0, 0.0f)));
             d.hardMax = static_cast<int>(std::lround(component(input.maxValue, 0, 10.0f)));
+            d.choices = input.choices;
             param = &params_.add(std::move(d));
             break;
         }

@@ -173,6 +173,39 @@ TEST_CASE("parseShaderSource reads NAME, CREDIT and CATEGORIES", "[shaders]") {
     CHECK(parsed->description.passes[0].target.empty());
 }
 
+TEST_CASE("a long names its values with VALUES and LABELS", "[shaders][choices]") {
+    const auto parse = [](const std::string& extra) {
+        return parseShaderSource("/*{\"INPUTS\": [{\"NAME\": \"shape\", \"TYPE\": \"long\"" + extra +
+                                     "}]}*/\nfn mainImage(uv: vec2<f32>, p: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }\n",
+                                 "named");
+    };
+    const auto input = [&](const std::string& extra) {
+        const auto parsed = parse(extra);
+        REQUIRE(parsed.has_value());
+        return parsed->description.inputs.at(0);
+    };
+    const auto plain = input("");
+    CHECK(plain.choices.empty());
+    CHECK(plain.minValue[0] == 0.0f);
+    CHECK(plain.maxValue[0] == 10.0f);
+
+    const auto named = input(R"(, "VALUES": [2, 0, 5], "LABELS": ["Two", "None", "Five"])");
+    CHECK(named.choices == std::vector<params::ParamChoice>{{2, "Two"}, {0, "None"}, {5, "Five"}});
+    CHECK(named.defaultValue[0] == 2.0f); // ISF: the first, unless it says
+    CHECK(named.minValue[0] == 0.0f);
+    CHECK(named.maxValue[0] == 5.0f);
+    CHECK(input(R"(, "MIN": 1, "MAX": 8, "LABELS": ["One", "Two"], "DEFAULT": 2)").choices == std::vector<params::ParamChoice>{{1, "One"}, {2, "Two"}});
+    CHECK(input(R"(, "VALUES": [1, 4])").choices == std::vector<params::ParamChoice>{{1, "1"}, {4, "4"}});
+
+    for (const char* bad : {R"(, "VALUES": [0, 1], "LABELS": ["One"])", R"(, "VALUES": [0, 0], "LABELS": ["A", "B"])", R"(, "VALUES": [0.5])",
+                            R"(, "VALUES": 3)", R"(, "LABELS": [1])", R"(, "VALUES": [0, 9], "MAX": 4)"}) {
+        const auto refused = parse(bad);
+        INFO(bad);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().message.find("'shape'") != std::string::npos);
+    }
+}
+
 TEST_CASE("parseShaderSource appends an output pass when the last pass has a target", "[shaders]") {
     const auto parsed = parseShaderSource(
         headerWithPasses(R"({"TARGET": "buf", "WIDTH": 256, "HEIGHT": "$HEIGHT * 0.5"})"), "x");

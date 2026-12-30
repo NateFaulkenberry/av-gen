@@ -107,6 +107,9 @@ json inputsJson(const std::string& layer, const shaders::ShaderDescription& d) {
         if (!in.label.empty() && in.label != in.name) {
             j["label"] = in.label;
         }
+        for (const params::ParamChoice& c : in.choices) {
+            j["choices"].push_back({{"value", c.value}, {"name", c.name}});
+        }
         out.push_back(std::move(j));
     }
     return out;
@@ -387,7 +390,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
              {"name", schema::string("The layer")},
              {"stage", schema::string("Its stage")},
              {"replaces", schema::boolean("A layer of this name is in the project and the check is for its replacement")},
-             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?}"), "The layer's inputs")},
+             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?, choices?: [{value, name}]}"), "The layer's inputs")},
              {"workPerPixel", schema::integer("Loop trips per pixel, as the static check counts them")},
              {"depth", schema::boolean("It reads the scene's depth; result.shaderCheck.estimatedDepthMsAt1080p is then roughly "
                                        "what those reads cost")},
@@ -578,7 +581,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
              {"stage", schema::string("Its stage")},
              {"file", schema::string("Its source in the project, relative to the project folder")},
              {"replaced", schema::boolean("It took the place of a layer of the same name")},
-             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?}"), "Its inputs")},
+             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?, choices?: [{value, name}]}"), "Its inputs")},
              {"layers", schema::array(schema::string("name"), "Every layer, in drawing order")},
              {"dryRun", schema::boolean("Nothing was changed")},
              {"changed", schema::boolean("The project was changed")}},
@@ -925,7 +928,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         tool.definition.inputSchema = schema::object(json::object());
         tool.definition.outputSchema = schema::object(
             {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, node?, material?, parts?, inputs: [{name, type, "
-                                               "parameter, value, default, min?, max?}], error?}"),
+                                               "parameter, value, default, min?, max?, choices?: [{value, name}]}], error?}"),
                                       "The layers, in drawing order")}},
             {"layers"}, true);
         ai::ToolAnnotations a;

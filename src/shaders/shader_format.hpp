@@ -17,6 +17,7 @@
 //     {"NAME": "center","TYPE": "point2D", "DEFAULT": [0.5, 0.5]},
 //     {"NAME": "invert","TYPE": "bool", "DEFAULT": false},
 //     {"NAME": "steps", "TYPE": "long", "DEFAULT": 4, "MIN": 1, "MAX": 16},
+//     {"NAME": "shape", "TYPE": "long", "VALUES": [0, 1, 2], "LABELS": ["Round", "Square", "Star"], "DEFAULT": 1},
 //     {"NAME": "flash", "TYPE": "event"}
 //   ],
 //   "PASSES": [
@@ -49,6 +50,7 @@
 // point2D -> vec2<f32>, event -> f32 (1 for one frame). Layout follows WGSL uniform rules.
 
 #include "core/error.hpp"
+#include "params/parameter.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -67,6 +69,9 @@ struct InputDesc {
     std::vector<float> defaultValue;     // component count per type (1, 1, 1, 4, 2, 1)
     std::vector<float> minValue;         // empty = type default (float 0, long 0, point2D 0, color 0)
     std::vector<float> maxValue;         // empty = type default (float 1, long 10, point2D 1, color 1)
+    // A long's named values, from VALUES and LABELS as ISF has them. LABELS alone counts up from MIN; VALUES alone is
+    // named by its numbers. Without MIN and MAX the range is the listed values'.
+    std::vector<params::ParamChoice> choices;
     [[nodiscard]] std::size_t componentCount() const;
     [[nodiscard]] std::size_t byteSize() const;   // WGSL size of the field
     [[nodiscard]] std::size_t alignment() const;  // WGSL alignment of the field
