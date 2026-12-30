@@ -2,6 +2,7 @@
 // load that reads one back (`loadProject`, `newProject`), the unsaved-changes sample, and the asset references and
 // relinking both directions share. Split from engine.cpp (QA pass 2); the members are declared in engine.hpp.
 
+#include "app/project_package.hpp"
 #include "app/autosave.hpp"
 #include "app/engine.hpp"
 #include "app/project_prepare.hpp"
@@ -1958,6 +1959,9 @@ struct Engine::PendingSave {
             discard();
             return;
         }
+        if (auto kept = package::keepRecord(project); !kept) {
+            log::warn("save: {}", kept.error().message);
+        }
         ++guard->writes;
     }
 };
@@ -2104,6 +2108,9 @@ Result<void> Engine::saveProject(const std::filesystem::path& path) {
     // 113 (B): an exclusive temp and a rename -- a link at `path` is replaced, never written through
     if (auto r = api::writeFileAtomic(path, doc.dump(2) + "\n"); !r) {
         return std::unexpected(r.error());
+    }
+    if (auto kept = package::keepRecord(path); !kept) { // the project is written: this only helps to find it
+        log::warn("save: {}", kept.error().message);
     }
     projectPath_ = path;
     // What is now on disk, in the shape the comparison uses. `doc` is the bytes that were just

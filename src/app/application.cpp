@@ -1,3 +1,4 @@
+#include "app/project_package.hpp"
 #include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
 #include "ui/harmony_controls.hpp"
@@ -913,7 +914,9 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
         } else if (arg == "--project") {
             auto v = need(i, "--project");
             if (!v) return std::unexpected(v.error());
-            options.project = *v;
+            auto file = package::projectFileOf(*v); // ADR-3411: a package, or a project's folder
+            if (!file) return std::unexpected(file.error());
+            options.project = *file;
             ++i;
         } else if (arg == "--audit-routes") {
             auto v = need(i, "--audit-routes");
@@ -2345,7 +2348,13 @@ void Application::initShowSetup() {
     };
     h.addFromFile = [this] {
         window_->openFileDialog(platform::Window::DialogKind::Any, [this](std::string path) {
-            if (!path.empty() && setList_.add(path)) {
+            if (path.empty()) {
+                return;
+            }
+            const auto file = package::projectFileOf(path);
+            if (!file) {
+                panel_->setStatus(file.error().message);
+            } else if (setList_.add(*file)) {
                 setListChanged();
             }
         });
@@ -6026,7 +6035,7 @@ void Application::serviceCloseGate() {
     bool answered = false;
     const std::string name = engine_->projectPath().empty()
                                  ? std::string()
-                                 : engine_->projectPath().filename().string();
+                                 : package::shownItem(engine_->projectPath()).filename().string();
     // ADR-2293: the shell's one app-modal policy. The unsaved-changes prompt is the app-modal Studio has today; it holds
     // the slot while it is up, so no other modal opens over it.
     if (closeGate_.state() == ui::UnsavedChangesGate::State::Prompting) {
@@ -6093,7 +6102,7 @@ void Application::refreshWindowTitle() {
     }
     std::string title = "avgen " + std::string(api::kEngineVersion) + " - ";
     title += engine_->projectPath().empty() ? std::string("Untitled")
-                                            : engine_->projectPath().filename().string();
+                                            : package::shownItem(engine_->projectPath()).filename().string();
     titleShowsDirty_ = engine_->revisions().dirty();
     if (titleShowsDirty_) {
         title += " \u2022";
@@ -10595,7 +10604,7 @@ int Application::runQueue(const std::filesystem::path& queueFile) {
         settings.camera = options_.camera; // ADR-2231
         settings.normalisePattern();
         if (settings.outputPath.empty()) {
-            settings.outputPath = project.stem().string() + "_frames";
+            settings.outputPath = package::shownName(project) + "_frames";
         }
         log::info("queue job {}/{}: {} -> {}", index, doc["jobs"].size(), project.filename().string(),
                   settings.outputPath.string());

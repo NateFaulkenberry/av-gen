@@ -1,4 +1,5 @@
 #include "ai/engine_tools.hpp"
+#include "app/project_package.hpp"
 #include "ai/approval_tools.hpp"
 #include "ai/context.hpp"
 #include "ai/creative_direction_tools.hpp"
@@ -1125,7 +1126,8 @@ json anything(std::string description) { return json{{"description", std::move(d
 
 // ADR-2156: the project a `project.*` call names. A bare name (no separator, no `.json`) is
 // `<first write root>/<name>/<name>.json`, what Studio's assistant has always sent; a `.json` path is the
-// project file; any other path is a folder whose file is `<folder>/<folder name>.json`. Everything that is
+// project file; any other path is a folder: the project in it (ADR-3411: a package, `Name.avgen`, or a plain folder), or for
+// one that is still to be made `<folder>/<Name>.json`. Everything that is
 // not a bare name goes through the session's PathPolicy, so it resolves the way every other path does and
 // is held to the same roots.
 struct ProjectTarget {
@@ -1148,6 +1150,29 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
     }
     const bool bare = given.find('/') == std::string::npos && !given.ends_with(".json");
     std::string candidate;
+    // A folder that is there and that the session may see answers for itself.
+    const auto inFolder = [&](const std::filesystem::path& folder) -> std::expected<std::string, ToolError> {
+        namespace package = app::package;
+        const std::string name = package::isPackage(folder) ? package::shownName(folder) : folder.filename().string();
+        const std::string fresh = (folder / (name + ".json")).string();
+        if (forWriting && !package::isPackage(folder)) {
+            return fresh; // another project in a plain folder is never the one that is meant to be written
+        }
+        std::error_code ec;
+        const auto seen = ctx.paths().forRead(folder.string());
+        if (!seen || !std::filesystem::is_directory(*seen, ec)) {
+            return fresh;
+        }
+        const auto found = package::projectFileIn(*seen);
+        if (found) {
+            return (folder / found->filename()).string();
+        }
+        if (forWriting || package::projectsIn(*seen).empty()) {
+            return fresh; // not there: the caller says so in its own words
+        }
+        return std::unexpected(ToolError{ToolErrorCode::InvalidArguments, found.error().message,
+                                         "pass the project's own .json file", json{{"field", "path"}, {"path", folder.string()}}});
+    };
     if (bare) {
         if (!safeProjectName(given)) {
             return std::unexpected(ToolError{ToolErrorCode::InvalidArguments,
@@ -1159,12 +1184,25 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
         if (!root) {
             return std::unexpected(root.error());
         }
-        candidate = (*root / given / (given + ".json")).string();
+        std::filesystem::path folder = *root / given;
+        std::error_code ec;
+        const std::filesystem::path packaged = *root / (given + std::string(app::package::kExtension));
+        if (!std::filesystem::exists(folder, ec) && std::filesystem::exists(packaged, ec)) {
+            folder = packaged; // a package is called by its name, without its ending
+        }
+        auto file = inFolder(folder);
+        if (!file) {
+            return std::unexpected(file.error());
+        }
+        candidate = *file;
     } else if (given.ends_with(".json")) {
         candidate = given;
     } else {
-        const std::filesystem::path folder(given);
-        candidate = (folder / (folder.filename().string() + ".json")).string();
+        auto file = inFolder(given);
+        if (!file) {
+            return std::unexpected(file.error());
+        }
+        candidate = *file;
     }
     const auto resolved = forWriting ? ctx.paths().forWrite(candidate) : ctx.paths().forRead(candidate);
     if (!resolved) {
@@ -1175,7 +1213,7 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
                                          fmt::format("'{}' names no project file", given),
                                          "pass a project name, a .json path or a folder", json{{"field", "path"}}});
     }
-    return ProjectTarget{*resolved, resolved->stem().string()};
+    return ProjectTarget{*resolved, app::package::shownName(*resolved)};
 }
 
 // Loads `file` with a PRIVATE registry on a worker thread (the engine's registry belongs to the host thread
@@ -1984,8 +2022,12 @@ void registerParameterTools(ToolRegistry& registry) {
                     if (!entry.is_directory(ec)) {
                         continue;
                     }
-                    const std::string name = entry.path().filename().string();
-                    const std::filesystem::path file = entry.path() / (name + ".json");
+                    std::string name = entry.path().filename().string();
+                    std::filesystem::path file = entry.path() / (name + ".json");
+                    if (app::package::isPackage(entry.path())) {
+                        name = app::package::shownName(entry.path());
+                        file = app::package::projectFileIn(entry.path()).value_or(std::filesystem::path());
+                    }
                     if (!std::filesystem::is_regular_file(file, ec)) {
                         continue;
                     }

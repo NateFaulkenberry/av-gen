@@ -28,6 +28,7 @@
 // cases the scene's hash is what it was. The call runs in the Session's transaction, implicit or the
 // caller's, whose snapshot already covers the composition (ADR-2153).
 
+#include "app/project_package.hpp"
 #include "api/version.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
@@ -2293,7 +2294,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
             }
             app::Engine& engine = ctx.engine();
             auto scratch = std::make_shared<ScratchDir>();
-            const fs::path stem = engine.projectPath().empty() ? fs::path("session") : engine.projectPath().stem();
+            const fs::path stem = engine.projectPath().empty() ? fs::path("session") : fs::path(app::package::shownName(engine.projectPath()));
             const fs::path copy = scratch->path / (stem.string() + ".json");
             auto document = std::make_shared<app::Engine::AutosaveSnapshot>(engine.recoveryDocument(copy));
             return ctx.look([scratch, copy, document, answer](app::OfflineEnv& env) {
@@ -2348,7 +2349,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
             } else {
                 app::Engine& engine = ctx.engine();
                 scratch = std::make_shared<ScratchDir>();
-                const fs::path stem = engine.projectPath().empty() ? fs::path("session") : engine.projectPath().stem();
+                const fs::path stem = engine.projectPath().empty() ? fs::path("session") : fs::path(app::package::shownName(engine.projectPath()));
                 file = scratch->path / (stem.string() + ".json");
                 if (auto r = engine.writeProjectCopy(file); !r) {
                     return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);

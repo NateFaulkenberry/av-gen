@@ -1,5 +1,6 @@
 #include "ui/studio/project_flows.hpp"
 
+#include "app/project_package.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/studio/project_assets.hpp"
 
@@ -119,8 +120,8 @@ FlowStep outOfTurn(const char* what) {
 }
 
 std::string displayName(const fs::path& file) {
-    const std::string stem = file.stem().string();
-    return stem.empty() ? file.string() : stem;
+    const std::string name = app::package::shownName(file);
+    return name.empty() ? file.string() : name;
 }
 
 ToolError errorOf(const CallOutcome& o) {

@@ -1,5 +1,6 @@
 #include "ui/studio/home_model.hpp"
 
+#include "app/project_package.hpp"
 #include "ui/ui_logic.hpp"
 
 #include <ctime>
@@ -63,22 +64,22 @@ HomeModel buildHome(const std::vector<app::RecentEntry>& recent, const HomeOptio
     // Recent: every entry, the missing ones marked. Two projects with one name are told apart by their folders.
     std::map<std::string, int> names;
     for (const app::RecentEntry& e : recent) {
-        ++names[e.path.stem().string()];
+        ++names[app::package::shownName(e.path)];
     }
     std::vector<fs::path> folders;
     for (const app::RecentEntry& e : recent) {
-        folders.push_back(e.path.parent_path());
+        folders.push_back(app::package::shownFolder(e.path));
     }
     const std::vector<std::string> folderLabels = uniqueFileLabels(folders);
     for (std::size_t i = 0; i < recent.size(); ++i) {
         const app::RecentEntry& e = recent[i];
         RecentCard c;
         c.file = e.path;
-        c.name = e.path.stem().string();
+        c.name = app::package::shownName(e.path);
         if (names[c.name] > 1) {
             c.name += " (" + folderLabels[i] + ")";
         }
-        c.location = displayLocation(e.path.parent_path(), options.home);
+        c.location = displayLocation(app::package::shownFolder(e.path), options.home);
         c.lastOpened = lastOpenedText(e.lastOpened, options.now);
         c.missing = presence(e) == app::RecentPresence::Missing;
         if (c.missing) {

@@ -1749,3 +1749,63 @@ TEST_CASE("parameter.set says which call sets many values at once", "[ai][tools]
     }
     CHECK(found);
 }
+
+TEST_CASE("The project tools take a package by its path and by its name", "[ai][tools][package][adr3411]") {
+    const auto root = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path()) /
+                      ("avgen_ai_package_" + std::to_string(static_cast<long long>(getpid())));
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    Fixture f;
+    f.allow({root}, {root});
+
+    // Made at a package's path: the project inside is named without the ending, and the package says which file it is.
+    const auto made = f.call("project.create", json{{"path", (root / "Tide.avgen").string()}});
+    INFO((made.error ? made.error->message : std::string{}));
+    REQUIRE(made.success);
+    CHECK(made.value["name"] == "Tide");
+    CHECK(made.value["file"] == (root / "Tide.avgen" / "Tide.json").string());
+    CHECK(std::filesystem::exists(root / "Tide.avgen" / ".avgen" / "package.json"));
+
+    // Renamed in Finder.
+    std::filesystem::rename(root / "Tide.avgen", root / "Reef.avgen");
+    const std::string file = (root / "Reef.avgen" / "Tide.json").string();
+    const auto listed = f.call("project.list");
+    REQUIRE(listed.success);
+    CHECK(listed.value["projects"] == json{"Reef"});
+    CHECK(listed.value["files"] == json{file});
+    for (const std::string& path : {std::string("Reef"), std::string("Reef.avgen"), (root / "Reef.avgen").string(),
+                                    (root / "Reef.avgen").string() + "/", file}) {
+        INFO(path);
+        const auto opened = f.call("project.open", json{{"path", path}, {"ifDirty", "discard"}});
+        REQUIRE(opened.success);
+        CHECK(opened.value["name"] == "Reef");
+        CHECK(opened.value["file"] == file);
+    }
+
+    // The name is taken, whichever kind of project holds it.
+    for (const std::string& path : {std::string("Reef"), (root / "Reef.avgen").string()}) {
+        const auto again = f.call("project.create", json{{"path", path}, {"ifDirty", "discard"}});
+        REQUIRE_FALSE(again.success);
+        CHECK(again.error->code == ai::ToolErrorCode::Conflict);
+    }
+
+    // Two projects and nothing that says which: refused, both named.
+    std::filesystem::copy_file(root / "Reef.avgen" / "Tide.json", root / "Reef.avgen" / "Wave.json");
+    std::filesystem::remove_all(root / "Reef.avgen" / ".avgen");
+    const auto two = f.call("project.open", json{{"path", (root / "Reef.avgen").string()}, {"ifDirty", "discard"}});
+    REQUIRE_FALSE(two.success);
+    CHECK(two.error->message.find("Tide.json") != std::string::npos);
+    CHECK(two.error->message.find("Wave.json") != std::string::npos);
+
+    // A plain folder is made and opened as before.
+    REQUIRE(f.call("project.create", json{{"path", (root / "Plain").string()}, {"ifDirty", "discard"}}).success);
+    CHECK(std::filesystem::exists(root / "Plain" / "Plain.json"));
+    CHECK_FALSE(std::filesystem::exists(root / "Plain" / ".avgen" / "package.json"));
+    // Beside another project in a plain folder: a file of its own, and the other is never replaced.
+    std::filesystem::create_directories(root / "Shared");
+    std::ofstream(root / "Shared" / "Other.json") << R"({"format":"avgen-project"})";
+    REQUIRE(f.call("project.create", json{{"path", (root / "Shared").string()}, {"ifExists", "overwrite"}, {"ifDirty", "discard"}}).success);
+    CHECK(std::filesystem::exists(root / "Shared" / "Shared.json"));
+    CHECK(std::filesystem::file_size(root / "Shared" / "Other.json") == std::string_view(R"({"format":"avgen-project"})").size());
+    std::filesystem::remove_all(root);
+}

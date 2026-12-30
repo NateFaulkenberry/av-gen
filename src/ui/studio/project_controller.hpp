@@ -97,7 +97,7 @@ public:
 
     // ---- requests (false: another flow is running, or the action is refused now; see appState()'s gates) ----
     bool newProject(NewProjectRequest request);
-    bool open(const std::filesystem::path& file, bool example = false);
+    bool open(const std::filesystem::path& given, bool example = false); // a project file, a package or a project folder
     bool openRecent(const std::filesystem::path& file);
     // ADR-3351: offers the copy of a project that was never saved, found at start-up.
     bool offerNeverSaved(const std::filesystem::path& copy);
@@ -116,7 +116,7 @@ public:
     // `location` is the folder the person chose; the project becomes <location>/<name>/<name>.json.
     bool saveAs(const std::filesystem::path& location, const std::string& name);
     bool importFiles(ImportRequest request);
-    bool check(const std::filesystem::path& file);
+    bool check(const std::filesystem::path& given);
     // "Check again" on the degraded banner: project.refresh_assets re-reads every reference (ADR-2208). Read-only, so
     // it is allowed while a flow runs; false when one is already in flight or no project is open.
     bool refreshAssets();
@@ -188,6 +188,8 @@ private:
     void landOn(const std::filesystem::path& file, bool created);
     void workspaceChanged(const std::string& file, shell::WorkspaceId id);
     [[nodiscard]] SessionFacts sessionFacts() const;
+    // The project file of what was handed over; none (with the Open-failed sheet set) when there is none in it.
+    [[nodiscard]] std::optional<std::filesystem::path> projectAt(const std::filesystem::path& given);
     // Grants `folder` through hooks_.allowFolder; false (with the failure sheet set) when it is refused.
     bool allow(const std::filesystem::path& folder, const char* what);
     // ADR-2666: grants the folder of a project the person opens (not an example); false (Open-failed sheet) if refused.

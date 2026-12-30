@@ -540,3 +540,39 @@ TEST_CASE("A save asked for as a show ends goes through, and one asked for as a 
     CHECK_FALSE(rig.controller->busy());
     rig.liveShow = std::nullopt;
 }
+
+TEST_CASE("A package the person opens is its project, under the name it has in Finder", "[studio][controller][package][adr3411]") {
+    Rig rig;
+    const fs::path package = rig.projects / "Reef.avgen";
+    fs::create_directories(package);
+    {
+        app::Engine other{app::EngineMode::Offline};
+        REQUIRE(other.saveProject(package / "Tide.json").has_value());
+    }
+    REQUIRE(rig.controller->open(package));
+    REQUIRE(rig.settle());
+    INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
+    REQUIRE_FALSE(rig.controller->failure().has_value());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    CHECK(fs::path(rig.store.session.project.file) == package / "Tide.json");
+    CHECK(rig.controller->appState().name == "Reef");
+    REQUIRE_FALSE(rig.recent.entries().empty());
+    CHECK(rig.recent.entries().front().path == package / "Tide.json");
+    CHECK(rig.controller->suggestedLocation() == rig.projects); // beside the package, never inside it
+
+    // Moved while nobody looked: Locate takes the package too.
+    REQUIRE(rig.controller->close());
+    REQUIRE(rig.settle());
+    fs::rename(package, rig.root / "Far.avgen");
+    CHECK(rig.controller->locate(package / "Tide.json", rig.root / "Far.avgen"));
+    CHECK(rig.recent.entries().front().path == rig.root / "Far.avgen" / "Tide.json");
+
+    // Two projects and nothing that says which.
+    fs::copy_file(rig.root / "Far.avgen" / "Tide.json", rig.root / "Far.avgen" / "Wave.json");
+    fs::remove_all(rig.root / "Far.avgen" / ".avgen");
+    CHECK_FALSE(rig.controller->open(rig.root / "Far.avgen"));
+    REQUIRE(rig.controller->failure().has_value());
+    CHECK(rig.controller->failure()->kind == FailureKind::OpenFailed);
+    CHECK(rig.controller->failure()->title == "Couldn't open Far");
+    CHECK_THAT(rig.controller->failure()->error.message, ContainsSubstring("Wave.json"));
+}

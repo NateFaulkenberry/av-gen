@@ -1,3 +1,4 @@
+#include "app/project_package.hpp"
 #include "ui/live_tempo_row.hpp"
 #include "ui/control_panel.hpp"
 
@@ -499,17 +500,19 @@ void ControlPanel::drawMenuExtension(std::string_view menu, int section) {
     if (ImGui::BeginMenu("Open Recent", !recentProjects.empty())) {
         // Two entries called `night-shift.json` -- one in this checkout, one in a worktree -- are not duplicates; the
         // label says which is which, and only the ambiguous ones grow.
-        const std::vector<std::string> labels = ui::uniqueFileLabels(recentProjects);
+        std::vector<std::filesystem::path> shown;
+        std::ranges::transform(recentProjects, std::back_inserter(shown), &app::package::shownItem);
+        const std::vector<std::string> labels = ui::uniqueFileLabels(shown);
         for (std::size_t i = 0; i < recentProjects.size(); ++i) {
             const std::filesystem::path& recent = recentProjects[i];
             // By index, not by label: an id that repeats is a menu item that answers to the wrong click.
             ImGui::PushID(static_cast<int>(i));
-            const std::string& label = i < labels.size() ? labels[i] : recent.filename().string();
+            const std::string& label = i < labels.size() ? labels[i] : shown[i].filename().string();
             if (ImGui::MenuItem(label.c_str()) && onOpenRecent) {
                 onOpenRecent(recent);
             }
             if (ImGui::IsItemHovered()) {
-                tooltip("%s", recent.string().c_str());
+                tooltip("%s", shown[i].string().c_str());
             }
             ImGui::PopID();
         }

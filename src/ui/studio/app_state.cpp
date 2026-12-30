@@ -1,5 +1,7 @@
 #include "ui/studio/app_state.hpp"
 
+#include "app/project_package.hpp"
+
 #include <cctype>
 #include <algorithm>
 #include <utility>
@@ -156,7 +158,7 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
     if (open) {
         s.file = text(project, "file");
         s.folder = text(project, "folder");
-        s.name = s.file.stem().string();
+        s.name = app::package::shownName(s.file);
         s.hasComposition = flag(project, "hasComposition");
         s.readOnly = member(project, "writable").is_boolean() && !flag(project, "writable");
         s.example = std::ranges::any_of(facts.exampleFiles, [&](const fs::path& e) { return samePath(e, s.file); });

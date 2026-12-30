@@ -1,5 +1,6 @@
 #include "ui/studio/project_controller.hpp"
 
+#include "app/project_package.hpp"
 #include "ai/tool_api.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -32,7 +33,7 @@ Severity severityOf(const FlowFailure& f) {
     return f.kind == FailureKind::InvalidRequest ? Severity::Warning : Severity::Error;
 }
 
-std::string stemOf(const fs::path& p) { return p.stem().string(); }
+std::string nameOf(const fs::path& p) { return app::package::shownName(p); }
 
 } // namespace
 
@@ -52,7 +53,7 @@ public:
         }
         if (c.tool == tool::project_open || c.tool == tool::project_create) {
             const std::string path = c.arguments.value("path", std::string{});
-            owner_->openingName_ = stemOf(path);
+            owner_->openingName_ = nameOf(path);
             // ADR-3072: an open is prepared first; the Opening surface shows meanwhile and Studio keeps drawing.
             if (c.tool == tool::project_open && owner_->hooks_.prepareOpen) {
                 std::weak_ptr<bool> alive = owner_->alive_;
@@ -184,7 +185,7 @@ SessionFacts ProjectController::sessionFacts() const {
     SessionFacts f;
     f.projectOpen = store_->session.projectOpen();
     f.dirty = hooks_.dirtyNow ? f.projectOpen && hooks_.dirtyNow() : store_->session.dirty();
-    f.projectName = stemOf(store_->session.project.file);
+    f.projectName = nameOf(store_->session.project.file);
     f.hasAudio = projectState_.is_object() && projectState_.value("hasAudio", false);
     return f;
 }
@@ -240,10 +241,15 @@ fs::path ProjectController::suggestedLocation() const {
     return {};
 }
 
-bool ProjectController::open(const fs::path& file, bool example) {
-    if (keepForAfterSave([this, file, example] { (void)open(file, example); })) {
+bool ProjectController::open(const fs::path& given, bool example) {
+    if (keepForAfterSave([this, given, example] { (void)open(given, example); })) {
         return true;
     }
+    const std::optional<fs::path> found = projectAt(given); // ADR-3411: a package is opened by its project file
+    if (!found) {
+        return false;
+    }
+    const fs::path& file = *found;
     const bool isEx = example || isExample(file);
     // ADR-2666: a project the person opens (Open..., Recent, a file handed to Studio) may live anywhere, now that there
     // is no projects folder to read from (ADR-2660). Its folder is granted to the person's session, as New Project's
@@ -256,6 +262,23 @@ bool ProjectController::open(const fs::path& file, bool example) {
         return false;
     }
     return start(makeOpenFlow(OpenRequest{file, isEx, copy}, sessionFacts()), "open");
+}
+
+// The project file of what the person chose, a package or a folder. None: the Open-failed sheet says why.
+std::optional<fs::path> ProjectController::projectAt(const fs::path& given) {
+    auto found = app::package::projectFileOf(given);
+    if (found) {
+        return *found;
+    }
+    if (!runner_.busy()) {
+        FlowFailure f;
+        f.kind = FailureKind::OpenFailed;
+        f.title = "Couldn't open " + nameOf(given);
+        f.error = ToolError{"NOT_FOUND", found.error().message, {}, json{{"path", given.string()}}};
+        f.path = given;
+        failure_ = std::move(f);
+    }
+    return std::nullopt;
 }
 
 bool ProjectController::offerNeverSaved(const fs::path& copy) {
@@ -277,7 +300,7 @@ bool ProjectController::allowOpen(const fs::path& file) {
     }
     FlowFailure f;
     f.kind = FailureKind::OpenFailed;
-    f.title = "Couldn't open " + stemOf(file);
+    f.title = "Couldn't open " + nameOf(file);
     f.error = ToolError{"PERMISSION_DENIED", refused, "Open another project", json{{"path", file.string()}}};
     f.path = file;
     failure_ = f;
@@ -288,7 +311,7 @@ bool ProjectController::openRecent(const fs::path& file) {
     if (app::RecentFiles::presence(app::RecentEntry{file, {}}) == app::RecentPresence::Missing) {
         FlowFailure f;
         f.kind = FailureKind::OpenFailed;
-        f.title = "Couldn't find " + stemOf(file);
+        f.title = "Couldn't find " + nameOf(file);
         f.error = ToolError{"NOT_FOUND", "The project is not where it was: the drive or folder may have moved",
                             "Locate it, or remove it from Recent", json{{"path", file.string()}}};
         f.path = file;
@@ -381,7 +404,12 @@ bool ProjectController::importFiles(ImportRequest request) {
     return start(makeImportFlow(std::move(request), sessionFacts()), "import");
 }
 
-bool ProjectController::check(const fs::path& file) {
+bool ProjectController::check(const fs::path& given) {
+    const std::optional<fs::path> found = projectAt(given);
+    if (!found) {
+        return false;
+    }
+    const fs::path& file = *found;
     // ADR-2666: checking a project reads it, so its folder is granted as an open's is.
     if (!isExample(file) && !runner_.busy() && !allowOpen(file)) {
         return false;
@@ -530,7 +558,8 @@ bool ProjectController::writeDirection(json args) {
 }
 
 bool ProjectController::locate(const fs::path& from, const fs::path& to) {
-    if (!recent_->relocate(from, to)) {
+    const std::optional<fs::path> found = projectAt(to);
+    if (!found || !recent_->relocate(from, *found)) {
         return false;
     }
     (void)recent_->save();
@@ -746,7 +775,7 @@ void ProjectController::service() {
             if (hooks_.otherActor) {
                 if (std::string who = hooks_.otherActor(); !who.empty()) {
                     who[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(who[0])));
-                    store_->notify({.severity = Severity::Info, .title = who + " opened " + stemOf(file),
+                    store_->notify({.severity = Severity::Info, .title = who + " opened " + nameOf(file),
                                     .source = "Project"},
                                    Clock::now());
                 }

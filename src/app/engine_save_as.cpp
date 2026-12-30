@@ -10,6 +10,7 @@
 //
 // An exported bundle is the same, and always puts the session back: it is a Save As that nobody moves into.
 
+#include "app/project_package.hpp"
 #include "app/engine.hpp"
 #include "take/take_format.hpp"
 
@@ -1105,6 +1106,9 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (auto r = put(file); !r) return giveUp(r.error().message);
     if (auto r = step("project"); !r) return giveUp(r.error().message);
     swap.finish();
+    if (auto kept = package::keepRecord(file); !kept) {
+        log::warn("save: {}", kept.error().message);
+    }
     if (options.keepSession) {
         restoreSessionFiles(std::move(before), rebuilt);
     } else {
