@@ -774,7 +774,7 @@ void VolumeRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::TextureVi
             pass.SetBindGroup(0, frameBindGroup);
             pass.SetBindGroup(1, im.marchGroup);
             pass.Draw(3);
-        });
+        }, gpu::RowCost::March);
     }
     {
         wgpu::RenderPassColorAttachment attachment{};
@@ -793,7 +793,7 @@ void VolumeRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::TextureVi
             pass.SetBindGroup(0, frameBindGroup);
             pass.SetBindGroup(1, im.compositeGroup);
             pass.Draw(3);
-        });
+        }, gpu::RowCost::Even);
     }
     im.passThisFrame = true;
     stats_.volumeMs = im.lastMs;

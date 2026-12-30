@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 #include <utility>
 
 namespace avgen::rendering {
@@ -354,11 +355,14 @@ void PostProcessor::runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPip
     // "post/motionblur" are separable and the chain's total is the sum of the "post/" prefix.
     pass.timestampWrites = timeline_ != nullptr ? timeline_->mark(stage_) : nullptr;
     pass.label = stage_; // ADR-3274: a cost of its own per stage
+    // ADR-3367: these two take their taps where something is out of focus or moves, and few elsewhere.
+    const std::string_view stage = stage_;
+    const gpu::RowCost cost = stage == "post/dof" || stage == "post/motionblur" ? gpu::RowCost::Uneven : gpu::RowCost::Even;
     gpu::encodePass(timeline_, encoder, pass, target.width, target.height, [&](wgpu::RenderPassEncoder& rp, bool) {
         rp.SetPipeline(pipeline);
         rp.SetBindGroup(0, group, 1, &offset);
         rp.Draw(3);
-    });
+    }, cost);
     ++stats_.passes;
 }
 

@@ -1473,7 +1473,7 @@ void SdfRenderer::encodeRaymarchPass(wgpu::CommandEncoder& encoder, const wgpu::
             pass.SetBindGroup(2, materialBindGroup(scene.sdfs[item.objectIndex].material));
             pass.Draw(6);
         }
-    });
+    }, gpu::RowCost::March);
     if (statsSlot != nullptr) {
         encoder.CopyBufferToBuffer(im.stats, 0, statsSlot->read, 0, Impl::kStatsBytes);
     }

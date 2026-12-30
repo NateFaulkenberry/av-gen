@@ -117,10 +117,11 @@ const wgpu::PassTimestampWrites* FrameTimeline::mark(std::string_view label, Pas
     return &writes_[index];
 }
 
-void FrameTimeline::tagLastMark(std::string_view label, double pixels) {
+void FrameTimeline::tagLastMark(std::string_view label, double pixels, std::uint32_t changes) {
     if (count_ >= 2) {
         tags_[count_ - 1].label.assign(label);
         tags_[count_ - 1].pixels = pixels;
+        tags_[count_ - 1].changes = changes;
     }
 }
 
@@ -137,6 +138,7 @@ void FrameTimeline::resolve(wgpu::CommandEncoder& encoder) {
     encoder.ResolveQuerySet(querySet_, 0, count_, slot.resolve, 0);
     encoder.CopyBufferToBuffer(slot.resolve, 0, slot.read, 0, bytes);
     slot.count = count_;
+    slot.frame = frame_;
     for (std::uint32_t i = 0; i < count_; ++i) {
         slot.labels[i] = labels_[i];
         slot.tags[i] = tags_[i];
@@ -180,7 +182,7 @@ void FrameTimeline::collect() {
                 if (slicer_ != nullptr) {
                     for (std::uint32_t i = 1; i < slot.count && i - 1 < passes_.size(); ++i) {
                         if (!slot.tags[i].label.empty()) {
-                            slicer_->learnWhole(slot.tags[i].label, slot.tags[i].pixels, passes_[i - 1].ms);
+                            slicer_->learnWhole(slot.tags[i].label, slot.tags[i].pixels, passes_[i - 1].ms, slot.tags[i].changes);
                         }
                     }
                 }
@@ -201,6 +203,12 @@ void FrameTimeline::collect() {
                     }
                 }
                 ++completed_;
+                if (slot.frame != 0) {
+                    if (finished_.size() >= 2 * kSlots) {
+                        finished_.erase(finished_.begin());
+                    }
+                    finished_.push_back({slot.frame, frameMs_});
+                }
                 if (rawDump_) {
                     std::string line;
                     for (std::uint32_t i = 0; i < slot.count; ++i) {

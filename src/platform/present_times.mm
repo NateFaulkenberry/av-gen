@@ -14,21 +14,21 @@ namespace avgen::platform {
 struct PresentTimes::State {
     static constexpr std::size_t kMost = 512;
     std::mutex mutex;
-    std::vector<double> times;
+    std::vector<Shown> times;
     Counts counts;
 
-    void give() {
+    std::uint64_t give() {
         const std::lock_guard lock(mutex);
-        ++counts.given;
+        return ++counts.given;
     }
-    void push(double seconds) {
+    void push(std::uint64_t number, double seconds) {
         const std::lock_guard lock(mutex);
         ++counts.reported;
         counts.neverShown += seconds > 0.0 ? 0 : 1;
         if (times.size() >= kMost) {
             times.erase(times.begin());
         }
-        times.push_back(seconds);
+        times.push_back({number, seconds});
     }
 };
 
@@ -41,8 +41,8 @@ const char kStateKey = 0;
 // Holds the shared state on the layer, so a handler that runs after the window has gone still has somewhere to write.
 @interface AVGenPresentState : NSObject {
 @public
-    std::function<void(double)> push;
-    std::function<void()> give;
+    std::function<void(std::uint64_t, double)> push;
+    std::function<std::uint64_t()> give;
 }
 @end
 @implementation AVGenPresentState
@@ -56,10 +56,10 @@ const char kStateKey = 0;
     id<CAMetalDrawable> drawable = [super nextDrawable];
     AVGenPresentState* state = objc_getAssociatedObject(self, &kStateKey);
     if (drawable != nil && state != nil) {
+        const std::uint64_t number = state->give();
         [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
-            state->push(shown.presentedTime);
+            state->push(number, shown.presentedTime);
         }];
-        state->give();
     }
     return drawable;
 }
@@ -78,8 +78,8 @@ std::unique_ptr<PresentTimes> PresentTimes::watch(void* metalLayer) {
     self->state_ = std::make_shared<State>();
     self->layer_ = metalLayer;
     AVGenPresentState* holder = [[AVGenPresentState alloc] init];
-    holder->push = [state = self->state_](double seconds) { state->push(seconds); };
-    holder->give = [state = self->state_] { state->give(); };
+    holder->push = [state = self->state_](std::uint64_t number, double seconds) { state->push(number, seconds); };
+    holder->give = [state = self->state_] { return state->give(); };
     objc_setAssociatedObject(layer, &kStateKey, holder, OBJC_ASSOCIATION_RETAIN);
     object_setClass(layer, [AVGenWatchedMetalLayer class]);
     return self;
@@ -96,8 +96,8 @@ PresentTimes::Counts PresentTimes::counts() const {
     return state_->counts;
 }
 
-std::vector<double> PresentTimes::take() {
-    std::vector<double> out;
+std::vector<PresentTimes::Shown> PresentTimes::take() {
+    std::vector<Shown> out;
     const std::lock_guard lock(state_->mutex);
     out.swap(state_->times);
     return out;
