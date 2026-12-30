@@ -45,9 +45,11 @@ Any other method is `-32601`. A batch (a JSON array) is `-32600`: this revision 
 
 `tools/call` answers a `CallToolResult`:
 
-- `structuredContent` is the envelope every client receives (`docs/api/protocol.md`): `success`, `result`, `summary`, `changes`, `warnings`, `transaction`, `job`, and `error {code, message, recovery, details?}` on failure. It is the same JSON `avgen serve` answers for the same call.
+- `structuredContent` is the envelope every client receives (`docs/api/protocol.md`): `success`, `result`, `summary`, `changes`, `warnings`, `transaction`, `job`, and `error {code, message, recovery, details?}` on failure. It is the same JSON `avgen serve` answers for the same call, but for the two rules below.
 - `isError` is `!success`. A tool failure, including invalid arguments and a refused permission, is a result with `isError: true`, so the model can read the error and retry.
 - `content[0]` is a text block: the summary, a newline, and the envelope as compact JSON, for clients that do not read `structuredContent`.
+- **An answer over 24,000 characters** comes in part, with a warning `ANSWER_TOO_LARGE`: its warnings and error whole, the first part of `result`, and `leftOut`, the places cut short as `{part, shown, of}`. The whole is kept for this connection only (its last 8): `session_read_answer` with the warning's `id` and a `part` reads the rest, a page at a time.
+- **A job answers with a verdict.** `job_wait` and `job_status` put `verdict` in the record (whether it worked, the problems, worst first, the numbers and the files) and shorten its long lists, which `leftOut` names; `session_read_answer` with the job's id reads them. `avgen serve` and `avgen call` get the whole record.
 - **Files are paths.** A capture or render lists its outputs as absolute paths in the job record (`job_wait`'s `result.outputs[].path`, with `sha256` and the frame hashes). No image is inlined.
 - Each tool's `outputSchema` describes the envelope, with the tool's own output schema under `result` (or `{}` for a tool that has none yet).
 
@@ -185,6 +187,7 @@ MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `do
 | `transport_get_policy` | `transport.get_policy` | yes |  | yes |
 | `transport_set_policy` | `transport.set_policy` |  |  | yes |
 | `transport_step` | `transport.step` |  |  |  |
+| `session_read_answer` | `session.read_answer` | yes |  | yes |
 | `render_capture` | `render.capture` |  |  |  |
 | `rehearsal_run` | `rehearsal.run` |  |  |  |
 | `render_start` | `render.start` |  |  |  |

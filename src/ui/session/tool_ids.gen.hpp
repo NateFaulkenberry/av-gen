@@ -134,6 +134,7 @@ inline constexpr ToolId project_diff_saved{.name = "project.diff_saved", .domain
 inline constexpr ToolId transport_get_policy{.name = "transport.get_policy", .domain = "transport", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId transport_set_policy{.name = "transport.set_policy", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId transport_step{.name = "transport.step", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a step moves the show's own clock"};
+inline constexpr ToolId session_read_answer{.name = "session.read_answer", .domain = "session", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId render_capture{.name = "render.capture", .domain = "render", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId rehearsal_run{.name = "rehearsal.run", .domain = "rehearsal", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId render_start{.name = "render.start", .domain = "render", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
@@ -355,6 +356,7 @@ inline constexpr std::array<ToolId, 218> kAll{
     transport_get_policy,
     transport_set_policy,
     transport_step,
+    session_read_answer,
     render_capture,
     rehearsal_run,
     render_start,

@@ -386,11 +386,12 @@ bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistr
     }
     // ADR-3371: a list, not a rule about read-only tools: a tool added later is closed to the reviewer until it is named.
     if (role == kReviewerRole) {
-        constexpr std::array<std::string_view, 20> kReviewerTools{
+        constexpr std::array<std::string_view, 21> kReviewerTools{
             "project.get_state", "scene.get_summary",  "scene.find_nodes",   "scene.get_node",      "camera.get",
             "environment.get",   "lighting.list",      "material.list",      "sequence.get_state",  "sequencer.get_state",
             "render.probe",      "asset.list",         "asset.get",          "document.read",       "output.list",
-            "job.status",        "job.wait",           "render.capture",     "picture.crop",     "footage.look"};
+            "job.status",        "job.wait",           "render.capture",     "picture.crop",     "footage.look",
+            "session.read_answer"}; // ADR-3420: the rest of a long answer it was sent
         return std::ranges::find(kReviewerTools, tool) != kReviewerTools.end() && tools.find(tool) != nullptr;
     }
     // ADR-3371: what the person approved is recorded by the one who talks with them.

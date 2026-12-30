@@ -16,6 +16,7 @@
 
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
+#include "api/answer_parts.hpp"
 #include "api/jobs.hpp"
 #include "api/open_for_write.hpp"
 #include "api/path_policy.hpp"
@@ -1009,12 +1010,19 @@ void registerShaderTools(ai::ToolRegistry& registry) {
             "`opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not "
             "drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. "
             "A surface shader also gives its node, its material and how many parts of the scene wear it; one of the stage over "
-            "gives the layer it reads in `images`.";
-        tool.definition.inputSchema = schema::object(json::object());
+            "gives the layer it reads in `images`. A long list comes as short rows, a page at a time (`nextOffset`): each input as its "
+            "name and value (its parameter is shader/<layer>/<input>). Pass `name` for one layer with everything.";
+        tool.definition.inputSchema = schema::object(
+            {{"name", schema::string("One layer, with every field")},
+             {"offset", schema::integer("Where to go on from: the last page's nextOffset", 0)},
+             {"detail", schema::boolean("true: every field; false: short rows. Absent: every field when it is short enough")}});
         tool.definition.outputSchema = schema::object(
             {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, images?: {input: {id, name}}, node?, material?, parts?, inputs: [{name, type, "
                                                "parameter, value, default, min?, max?, choices?: [{value, name}]}], error?}"),
-                                      "The layers, in drawing order")}},
+                                      "The layers, in drawing order")},
+             {"total", schema::integer("How many layers there are")},
+             {"nextOffset", anything("Pass as offset for the next page; null when these are the last")},
+             {"detail", schema::boolean("Every field is here; false: short rows, whose inputs are {name, value}")}},
             {"layers"}, true);
         ai::ToolAnnotations a;
         a.readOnly = true;
@@ -1022,11 +1030,15 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         a.permissions = {"read"};
         tool.definition.annotations = ai::withLive(a, ai::LiveShow::Safe);
         tool.definition.since = kApiLevel;
-        tool.execute = [](const json&, ai::ToolContext& ctx) -> ToolResult {
+        tool.execute = [](const json& args, ai::ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             const fs::path dir = engine.projectBlockDir();
-            json layers = json::array();
+            const std::string only = args.value("name", std::string{});
+            std::vector<json> layers;
             for (const auto& l : engine.shaderLayers().layers()) {
+                if (!only.empty() && l->name != only) {
+                    continue;
+                }
                 json inputs = inputsJson(l->name, l->parsed.description);
                 for (std::size_t i = 0; i < inputs.size() && i < l->inputParams.size(); ++i) {
                     if (const params::IParameter* p = l->inputParams[i]) {
@@ -1076,8 +1088,31 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                 }
                 layers.push_back(std::move(one));
             }
+            if (!only.empty() && layers.empty()) {
+                return refuse(ToolErrorCode::NotFound, fmt::format("there is no shader layer '{}'", only),
+                              "shader.list with no name gives them all", json{{"field", "name"}});
+            }
+            // ADR-3420: every field when that is short; else short rows, a page at a time.
             const std::size_t n = layers.size();
-            return ToolResult::ok(json{{"layers", std::move(layers)}}, fmt::format("{} shader layer(s)", n));
+            const bool detail = args.value("detail", !only.empty() || jsonCharacters(json(layers)) <= 12'000);
+            if (!detail) {
+                for (json& layer : layers) {
+                    json values = json::array();
+                    for (const json& input : layer["inputs"]) {
+                        values.push_back(json{{"name", input.at("name")}, {"value", input.value("value", json())}});
+                    }
+                    layer["inputs"] = std::move(values);
+                    std::vector<json> ignored;
+                    layer["description"] = firstPart(layer["description"], 160, "", ignored);
+                }
+            }
+            Page page = pageOf(layers, static_cast<std::size_t>(std::max(0.0, args.value("offset", 0.0))), n, 16'000);
+            std::string summary = fmt::format("{} shader layer(s){}", n, page.next ? fmt::format("; the next from offset {}", *page.next) : "");
+            return ToolResult::ok(json{{"layers", std::move(page.items)},
+                                       {"total", engine.shaderLayers().size()},
+                                       {"nextOffset", page.next ? json(*page.next) : json(nullptr)},
+                                       {"detail", detail}},
+                                  std::move(summary));
         };
         registry.add(std::move(tool));
     }

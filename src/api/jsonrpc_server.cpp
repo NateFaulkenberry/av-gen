@@ -2,6 +2,7 @@
 
 #include "ai/tool_context.hpp"
 #include "api/describe.hpp"
+#include "api/job_answer.hpp"
 #include "api/mcp_shaper.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
@@ -743,6 +744,15 @@ private:
         if (auto bad = callArguments(params, args)) {
             return errorResponse(id, kInvalidParams, *bad);
         }
+        // ADR-3420: answered here, whoever runs this connection's other calls: the kept answers are the connection's own.
+        if (*name == kReadAnswerTool && args.contains("id") && args.at("id").is_string() &&
+            args.at("id").get_ref<const std::string&>().starts_with(HeldAnswers::kPrefix)) {
+            const ai::Tool* tool = session_.tools().find(*name);
+            if (auto bad = ai::ToolRegistry::checkArguments(*tool, args)) {
+                return response(id, mcpCallToolResult(CallResult::refused(std::move(*bad)).toWire()));
+            }
+            return response(id, mcpCallToolResult(readHeld(args).toWire()));
+        }
         const json meta = params.contains("_meta") && params.at("_meta").is_object() ? params.at("_meta") : json::object();
         // ADR-2321: over an attached connection the tool runner owns transactions and what a rollback may skip.
         if (!options_.role.empty()) {
@@ -789,12 +799,34 @@ private:
                 mcpProgress(static_cast<double>(progress), message, {});
             };
         }
-        const json envelope = session_.call(*name, args, options).toWire();
+        const json envelope = forAgent(*name, session_.call(*name, args, options).toWire());
         if (tracked) {
             const std::lock_guard lock(progressMutex_);
             progress_ = McpProgress{}; // no progress for this token after its response
         }
-        return response(id, mcpCallToolResult(envelope, inputSchemaOf(*name)));
+        return response(id, mcpCallToolResult(envelope, inputSchemaOf(*name), held()));
+    }
+
+    // ADR-3420: a job's record as an agent reads it; every other answer as it is.
+    static json forAgent(const std::string& tool, json envelope) {
+        return tool == "job.wait" || tool == "job.status" || tool == "job.cancel" ? agentJobAnswer(std::move(envelope)) : envelope;
+    }
+
+    // Where an answer too large to send is kept for this connection; none when it could not be read back.
+    HeldAnswers* held() const { return isOffered(kReadAnswerTool) ? held_.get() : nullptr; }
+
+    // session.read_answer of an answer this connection was sent a part of. Nothing outside it can name one.
+    CallResult readHeld(const json& args) const {
+        CallResult out;
+        const std::string id = args.at("id").get<std::string>();
+        auto part = held_->read(id, args.value("part", std::string{}), static_cast<std::size_t>(std::max(0.0, args.value("offset", 0.0))));
+        if (!part) {
+            return CallResult::refused(ai::ToolError{ai::ToolErrorCode::NotFound, part.error(), "", nullptr});
+        }
+        out.success = true;
+        out.summary = readAnswerSummary(*part);
+        out.result = std::move(*part);
+        return out;
     }
 
     // ADR-2321: hands the call to the hook on the host thread and returns; `reply` answers it, once, from any thread.
@@ -807,7 +839,8 @@ private:
         }
         auto answered = std::make_shared<std::atomic<bool>>(false);
         AttachReply reply = [wire = wire_, inflight = inflight_, id, key, answered, token = call.cancel,
-                             inputSchema = inputSchemaOf(name)](json envelope) {
+                             inputSchema = inputSchemaOf(name), name,
+                             held = isOffered(kReadAnswerTool) ? held_ : nullptr](json envelope) {
             if (answered->exchange(true)) {
                 return;
             }
@@ -819,7 +852,7 @@ private:
             }
             json result;
             try {
-                result = mcpCallToolResult(envelope, inputSchema);
+                result = mcpCallToolResult(forAgent(name, std::move(envelope)), inputSchema, held.get());
             } catch (const std::exception& e) {
                 result = mcpCallToolResult(CallResult::refused(ai::ToolError{ai::ToolErrorCode::Internal,
                                                                              fmt::format("the runner's answer is not an "
@@ -935,6 +968,7 @@ private:
     const McpNameTable names_; // every tool's MCP name, so a filtered one is refused, not "unknown"
     std::shared_ptr<Wire> wire_;
     std::shared_ptr<InFlight> inflight_ = std::make_shared<InFlight>();
+    std::shared_ptr<HeldAnswers> held_ = std::make_shared<HeldAnswers>(); // ADR-3420; a reply may outlive this server
     bool deferred_ = false;    // reader thread only: the call in hand is answered by the hook
     std::mutex progressMutex_; // taken before the wire's mutex, never after
     McpProgress progress_;     // guarded by progressMutex_
