@@ -145,6 +145,9 @@ const std::map<std::string, std::string>& notTheScene() {
         {"shader.add", "shaders"},
         {"shader.set", "shaders"},
         {"shader.remove", "shaders"},
+        {"look_picker.set", "lookPickers"},
+        {"look_picker.remove", "lookPickers"},
+        {"look_picker.save_favourite", "lookPickers"},
     };
     return all;
 }

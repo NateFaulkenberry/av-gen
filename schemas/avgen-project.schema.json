@@ -2134,6 +2134,10 @@
       "description": "ADR-1100: the live block.",
       "x-avgen-untyped": true
     },
+    "lookPickers": {
+      "description": "ADR-3391: pickers that choose looks and do not repeat one while there is another: slots (shader layers, values of a parameter, a number in a range), triggers, seed and favourites. Written only when there is one. Not patchable: look_picker.set and look_picker.remove write it.",
+      "x-avgen-untyped": true
+    },
     "outputs": {
       "x-avgen-untyped": true
     },

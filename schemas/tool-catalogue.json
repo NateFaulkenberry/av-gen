@@ -20313,7 +20313,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
+      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). Every layer also has a fade, the parameter shader/<layer>/opacity (0 to 1, at first 1; layerOpacity if you declare an input called opacity): the engine applies it, so do not write one. INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
@@ -20751,7 +20751,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. A surface shader also gives its node, its material and how many parts of the scene wear it.",
+      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. `opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. A surface shader also gives its node, its material and how many parts of the scene wear it.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
@@ -20766,7 +20766,7 @@
           "layers": {
             "description": "The layers, in drawing order",
             "items": {
-              "description": "{name, stage, enabled, file, description, passes, depth, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?}], error?}"
+              "description": "{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?}], error?}"
             },
             "type": "array"
           }
@@ -20778,6 +20778,547 @@
       },
       "since": 4,
       "title": "List the shader layers"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Make a look picker, or change one: something that changes the show's look by itself and does not repeat itself. Use it when a set should keep evolving for hours, or when the person asks for variety without choosing every look. A look is one choice for each `slot`. A slot of kind `layers` chooses among shader layers and crossfades between them by their opacity (an option with no layer shows none of them; leave the layers switched on). Kind `values` chooses a value for one parameter from a list (a palette's palette/select, a harmony wheel, a blend mode; it is cut unless `blend`). Kind `range` draws a number between `min` and `max`. At each trigger it draws `candidates` looks and takes the one least like the recent ones; a look among the last `noRepeat` is never shown again while there is an unused one. Triggers: `triggers` [{signal, threshold}], any signal of signals.list rising through its threshold (beat.phrasePulse, section.change, a MIDI pad's control signal); `every` seconds; `everyBars`; or keys on the timeline parameter picker/<name>/next. `minHold` is the least seconds between changes, `transition` how long one takes, `startOn` now, beat or bar. Options take `weight` (0: only by hand), `family` (alike ones: seldom twice running) and `energy` 0..1, which `energy` {signal, bias} matches to the music. `start` is the first look. In a song the looks are a function of the seed and the song: a scrub and a render show what the play shows. With live input it remembers earlier shows. To change a picker give its name and only the fields that change; `slots`, `triggers` and `favourites` are replaced whole. One undo step. `dryRun` changes nothing.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "description": "Looks drawn at each change, to choose from (default 12)",
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "dryRun": {
+            "description": "Check only; change nothing",
+            "type": "boolean"
+          },
+          "energy": {
+            "description": "{signal, bias 0..1}: prefer options whose energy is near the signal; null for none"
+          },
+          "every": {
+            "description": "Change after this many seconds (0: no timer)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "everyBars": {
+            "description": "Change after this many bars (0: no)",
+            "maximum": 1024.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "favourites": {
+            "description": "Looks to go to by hand",
+            "items": {
+              "description": "{name, look}"
+            },
+            "type": "array"
+          },
+          "hold": {
+            "description": "Starts held: nothing changes by itself",
+            "type": "boolean"
+          },
+          "keepMemory": {
+            "description": "With live input, remember the looks of earlier shows (default true)",
+            "type": "boolean"
+          },
+          "minHold": {
+            "description": "The least seconds a look stays (default 8)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "name": {
+            "description": "The picker (at most 40 characters)",
+            "type": "string"
+          },
+          "noRepeat": {
+            "description": "A look among the last this many is not shown again (default 24)",
+            "maximum": 256.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "seed": {
+            "description": "Another seed is another evening",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "slots": {
+            "description": "What a look is made of; needed for a new picker",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "blend": {
+                  "description": "Kind values: move to the value over the transition instead of at once",
+                  "type": "boolean"
+                },
+                "kind": {
+                  "description": "What it chooses",
+                  "enum": [
+                    "layers",
+                    "values",
+                    "range"
+                  ],
+                  "type": "string"
+                },
+                "locked": {
+                  "description": "Starts locked: it stays as it is while the others change",
+                  "type": "boolean"
+                },
+                "max": {
+                  "description": "Kind range: the most",
+                  "type": "number"
+                },
+                "min": {
+                  "description": "Kind range: the least",
+                  "type": "number"
+                },
+                "name": {
+                  "description": "The slot's name (at most 40 characters)",
+                  "type": "string"
+                },
+                "options": {
+                  "description": "Kinds layers and values: what there is to choose from",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "energy": {
+                        "description": "The energy of the music it suits, 0 to 1",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      "family": {
+                        "description": "Options of one family are alike",
+                        "type": "string"
+                      },
+                      "layer": {
+                        "description": "Kind layers: the shader layer; left out, none of the slot's layers shows",
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "Its name in the slot (left out: the layer's name, or the value)",
+                        "type": "string"
+                      },
+                      "value": {
+                        "description": "Kind values: a number, or a list of one number per component"
+                      },
+                      "weight": {
+                        "description": "How often it is drawn against the others (default 1; 0: only by hand)",
+                        "minimum": 0.0,
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "parameter": {
+                  "description": "Kinds values and range: the parameter it drives",
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "Kind range: two numbers in one step count as the same (default 8)",
+                  "maximum": 256.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "weight": {
+                  "description": "How much of a look this slot is, when two are compared (default 1)",
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "whole": {
+                  "description": "Kind range: whole numbers only (set by itself for a parameter that takes only those)",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "start": {
+            "description": "The first look, {slot: option or number}; null lets it pick"
+          },
+          "startOn": {
+            "description": "When a change begins (default now)",
+            "enum": [
+              "now",
+              "beat",
+              "bar"
+            ],
+            "type": "string"
+          },
+          "transition": {
+            "description": "Seconds a look takes to come in (default 4)",
+            "maximum": 120.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "triggers": {
+            "description": "Signals that change the look",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "signal": {
+                  "description": "A signal of signals.list",
+                  "type": "string"
+                },
+                "threshold": {
+                  "description": "Default 0.5",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "signal"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "look_picker_set",
+      "name": "look_picker.set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "created": {
+            "description": "It was not there before",
+            "type": "boolean"
+          },
+          "dryRun": {
+            "description": "Nothing was changed",
+            "type": "boolean"
+          },
+          "looks": {
+            "description": "How many different looks it can make",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          },
+          "picker": {
+            "description": "The picker as the project now has it"
+          },
+          "warnings": {
+            "description": "What may not do what you expect",
+            "items": {
+              "description": "in words",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "created",
+          "changed",
+          "dryRun",
+          "picker",
+          "looks",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Make or change a look picker"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The project's look pickers: each one's definition, and in `now` the look that shows, whether it is held, its locked slots, whether a change is waiting for its beat, and whether the looks follow the song (the same at every play) or are live. `parameters` are the ones a MIDI mapping or a timeline key can move: next (a button), hold, favourite, transition, minHold and lock/<slot>. They are the performer's: a save does not keep them.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "look_picker_list",
+      "name": "look_picker.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "pickers": {
+            "description": "The pickers",
+            "items": {
+              "description": "{name, looks, picker, now: {look, hold, locked, waiting, follows, remembered}, parameters, warnings}"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pickers"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "List the look pickers"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Take a look picker out of the project. What it drove goes back to its own values: every layer it chose among shows at its own opacity, so switch off the ones that should not. One undo step.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "look_picker_remove",
+      "name": "look_picker.remove",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Remove a look picker"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Keep a look of a picker under a name in the project, to go back to with look_picker.control or a MIDI pad on picker/<name>/favourite (its number in the list). Without `look` it is the one that shows now. A name that is there is replaced. One undo step.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "favourite": {
+            "description": "The favourite's name (left out: \"Look 1\", \"Look 2\", ...)",
+            "type": "string"
+          },
+          "look": {
+            "description": "{slot: option or number}; a slot left out stays as it is when the favourite is called"
+          },
+          "name": {
+            "description": "The picker (left out: the only one)",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "look_picker_save_favourite",
+      "name": "look_picker.save_favourite",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "favourite": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "look": {
+            "description": "The look"
+          },
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          },
+          "number": {
+            "description": "Its number in the list, from 1",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "favourite",
+          "number",
+          "look"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Save a favourite look"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "session",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "What a performer does with a look picker, now: `next` brings another look, `hold` and `release` stop and restart its own changes, `lock` and `unlock` keep one `slot` as it is, `favourite` goes to a saved look by name or number, `forget` empties its memory of the looks shown. The project is not changed. While a song plays, any of these takes the picker over: it goes on from there by itself until the playhead is moved, and then the song's looks are back.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "What to do",
+            "enum": [
+              "next",
+              "hold",
+              "release",
+              "lock",
+              "unlock",
+              "favourite",
+              "forget"
+            ],
+            "type": "string"
+          },
+          "favourite": {
+            "description": "favourite: its name, or its number from 1"
+          },
+          "name": {
+            "description": "The picker (left out: the only one)",
+            "type": "string"
+          },
+          "slot": {
+            "description": "lock and unlock: the slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "mcpName": "look_picker_control",
+      "name": "look_picker.control",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "description": "What was done; a look begins to come in on the next frame",
+            "type": "string"
+          },
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "action"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Play a look picker"
     },
     {
       "annotations": {

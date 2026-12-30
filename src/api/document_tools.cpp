@@ -1472,6 +1472,7 @@ const char* ownerOf(const std::string& key) {
         {"sonic", "project.set_live_mode (live: true or false)"},
         {"control", "midi.add_mapping, midi.set_mapping, midi.remove_mapping, midi.set_channel and midi.remove_channel "
                     "(OSC settings and devices are the person's)"},
+        {"lookPickers", "look_picker.set and look_picker.remove"},
         {"creativeDirection", "project.set_creative_direction (an agent drafts; the person's own text is never changed by an agent)"},
         {"approved", "project.approve and project.withdraw_approval"},
         {"songAnalysis", "audio.use_analysis (it writes the answers audio.analyze_song found; document.patch cannot)"},

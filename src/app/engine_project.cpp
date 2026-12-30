@@ -1224,6 +1224,9 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     if (!palette_.empty()) {
         doc["palette"] = palette_.toJson(); // ADR-1043
     }
+    if (nlohmann::json pickers = lookPickersBlockJson(); !pickers.is_null()) {
+        doc["lookPickers"] = std::move(pickers); // ADR-3392
+    }
     if (!director_.mappings.empty()) {
         doc["director"] = director_.toJson();
     }
@@ -1457,7 +1460,7 @@ constexpr std::string_view kProjectKeys[] = {
     "staging",       "states",          "palette",       "director",      "worldMacros",    "composition",
     "sequence",      "render",          "pathtrace",     "transport",     "feeds",          "sonic",
     "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects", "editor",
-    "timelineGroups", "creativeDirection", "songAnalysis", "approved",
+    "timelineGroups", "creativeDirection", "songAnalysis", "approved", "lookPickers",
 };
 
 } // namespace
@@ -3160,6 +3163,20 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         palette_ = std::move(*palette);
         palette_.attach(params_);
     }
+    // ADR-3392: the look pickers, whose parameters the timeline's tracks below may name. Another project's hands and
+    // memory do not come along.
+    clearLookPickers();
+    if (const auto block = doc.find("lookPickers"); block != doc.end()) {
+        if (auto pickers = params::lookPickersFromJson(*block); pickers) {
+            lookPickers_.set(std::move(*pickers), params_);
+            if (lookMemory_ != nullptr) {
+                lookPickers_.setKeptMemory(lookMemory_->get(path));
+            }
+        } else {
+            warn(fmt::format("{}; the look pickers are off and the block is kept as it is", pickers.error().message));
+            lookPickersUnread_ = *block;
+        }
+    }
 
     // ADR-2132: the scene is applied and the project's own values are not, yet -- so this is the moment every
     // parameter holds the scene's value. What a save compares against, and what the document itself said.
@@ -3668,6 +3685,7 @@ void Engine::newProject() {
         palette_.detach(params_); // ADR-1043
     }
     palette_ = params::Palette{};
+    clearLookPickers(); // ADR-3392
     loadOrbScene(); // clears the parameter set and routes, re-registers sources/post/shaders
     // Every parameter the engine owns, not only post. `camera/lens`, `camera/exposure` and
     // `camera/focus` sit in the same never-cleared set and used to survive File > New, which made
@@ -3786,7 +3804,8 @@ constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets
 // ADR-3320: the `sonic` block (project.set_live_mode owns it) and the assistant-editable part of the control map (the
 // midi.* tools own it; the OSC settings, the devices, the scene's defaults and the rig are never part of it).
 constexpr std::string_view kSnapshotOnlyBlocks[] = {"sonic", "shaders", "creativeDirection", "songAnalysis",
-                                                   "cameraAimFollow", "cameraContinuousTake", "midiMappings"};
+                                                   "cameraAimFollow", "cameraContinuousTake", "midiMappings",
+                                                   "lookPickers"}; // ADR-3392: look_picker.* own it
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -3897,6 +3916,22 @@ nlohmann::json Engine::sonicBlockJson(const std::filesystem::path& dir) const {
 }
 
 std::span<const std::string_view> Engine::patchableProjectBlocks() { return kPatchableBlocks; }
+nlohmann::json Engine::lookPickersBlockJson() const {
+    return lookPickers_.empty() ? lookPickersUnread_ : params::lookPickersToJson(lookPickers_.specs());
+}
+
+void Engine::keepLookMemory() {
+    if (lookMemory_ != nullptr && !lookPickers_.empty() && !projectPath_.empty()) {
+        lookMemory_->put(projectPath_, lookPickers_.keptMemory());
+    }
+}
+
+void Engine::clearLookPickers() {
+    lookPickers_.unregister(params_);
+    lookPickers_ = LookPickers{};
+    lookPickersUnread_ = nullptr;
+}
+
 std::span<const std::string_view> Engine::snapshotOnlyProjectBlocks() { return kSnapshotOnlyBlocks; }
 
 std::filesystem::path Engine::projectBlockDir() const {
@@ -3958,6 +3993,9 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     }
     if (key == "shaders") {
         return shadersBlockJson(dir); // ADR-3186
+    }
+    if (key == "lookPickers") {
+        return lookPickersBlockJson(); // ADR-3392
     }
     if (key == "sonic") {
         return sonicBlockJson(dir); // ADR-3320
@@ -4100,6 +4138,10 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "shaders") {
         return checkShadersBlock(value, dir); // ADR-3186
+    }
+    if (key == "lookPickers") {
+        auto r = params::lookPickersFromJson(value); // ADR-3392
+        return r ? Result<void>{} : std::unexpected(r.error());
     }
     if (key == "sonic") {
         if (value.is_null()) {
@@ -4291,6 +4333,18 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "shaders") {
         return applyShadersBlock(value, dir); // ADR-3186
+    }
+    if (key == "lookPickers") {
+        if (value == lookPickersBlockJson()) {
+            return {}; // so what a performer holds, and the look that shows, stay
+        }
+        auto parsed = params::lookPickersFromJson(value); // ADR-3392
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        lookPickersUnread_ = nullptr;
+        setLookPickers(std::move(*parsed));
+        return {};
     }
     if (key == "sonic") {
         return applySonicBlock(value, dir); // ADR-3320

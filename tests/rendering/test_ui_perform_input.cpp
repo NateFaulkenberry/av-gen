@@ -3,6 +3,7 @@
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "app/live_mode.hpp"
+#include "core/time.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/performer_controls.hpp"
@@ -12,6 +13,7 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <nlohmann/json.hpp>
 #include <implot.h>
 
 #include <memory>
@@ -88,6 +90,33 @@ struct Page {
                 const ImGuiWindow* over = ctx->HoveredWindow;
                 if (over != nullptr && ctx->HoveredIdPreviousFrame != 0 &&
                     ctx->HoveredIdPreviousFrame == const_cast<ImGuiWindow*>(over)->GetID(id)) {
+                    return ImVec2(x, y);
+                }
+            }
+        }
+        return std::nullopt;
+    }
+    // Where a control beside the picture is, by the ids it is under; the whole page is pointed at.
+    std::optional<ImVec2> findControl(const std::vector<std::string>& under, const char* id) {
+        ImGuiIO& io = ImGui::GetIO();
+        for (float y = 60.0f; y < io.DisplaySize.y; y += 8.0f) {
+            for (float x = io.DisplaySize.x * 0.5f; x < io.DisplaySize.x; x += 14.0f) {
+                io.AddMousePosEvent(x, y);
+                frame();
+                const ImGuiWindow* over = ctx->HoveredWindow;
+                if (over == nullptr || ctx->HoveredIdPreviousFrame == 0) {
+                    continue;
+                }
+                ImGuiID seed = over->ID;
+                for (const std::string& u : under) {
+                    if (u[0] == '#') { // a number
+                        const int n = std::stoi(u.substr(1));
+                        seed = ImHashData(&n, sizeof(n), seed);
+                    } else {
+                        seed = ImHashStr(u.c_str(), 0, seed);
+                    }
+                }
+                if (ctx->HoveredIdPreviousFrame == ImHashStr(id, 0, seed)) {
                     return ImVec2(x, y);
                 }
             }
@@ -171,4 +200,64 @@ TEST_CASE("Perform's Record button starts and stops with a click, and says when 
     page.frame();
     page.click(*button);
     CHECK(presses == 2);
+}
+
+TEST_CASE("Perform's look controls work with a mouse", "[ui][perform][looks][adr3392]") {
+    using nlohmann::json;
+    Page page;
+    app::Engine& engine = page.engine;
+    const json slot{{"name", "sun"},
+                    {"kind", "values"},
+                    {"parameter", "post/bloom/intensity"},
+                    {"options", {{{"value", 0.5}, {"name", "dim"}}, {{"value", 1.0}, {"name", "day"}}, {{"value", 2.0}, {"name", "bright"}}}}};
+    REQUIRE(engine
+                .applyProjectBlocks({{"lookPickers", json::array({json{{"name", "main"}, {"slots", {slot}}, {"transition", 0.0}, {"start", {{"sun", "day"}}}}})}})
+                .has_value());
+    double t = 0.0;
+    const auto run = [&] {
+        for (int i = 0; i < 3; ++i) {
+            t += 1.0 / 60.0;
+            engine.update(FrameTime{t, 1.0 / 60.0, static_cast<std::uint64_t>(t * 60.0)});
+        }
+    };
+    const auto now = [&] { return engine.lookPickers().status().at(0); };
+    const std::vector<std::string> looks{"look.main"};
+    const auto press = [&](const std::vector<std::string>& under, const char* id) {
+        INFO(id);
+        const std::optional<ImVec2> at = page.findControl(under, id);
+        REQUIRE(at.has_value());
+        page.click(*at);
+        run();
+    };
+    run();
+    page.frame();
+    page.frame();
+    CHECK(now().look.at(0).option == 1);
+
+    press(looks, "Save favourite");
+    REQUIRE(engine.lookPickers().spec("main")->favourites.size() == 1);
+    CHECK(engine.lookPickers().spec("main")->favourites[0].look.at(0).option == 1);
+    press(looks, "Save favourite"); // it is one already
+    CHECK(engine.lookPickers().spec("main")->favourites.size() == 1);
+
+    press(looks, "Next");
+    CHECK(now().look.at(0).option != 1);
+    press(looks, "###favourite.0");
+    CHECK(now().look.at(0).option == 1);
+
+    press(looks, "Hold");
+    CHECK(now().hold);
+    press(looks, "Hold");
+    CHECK_FALSE(now().hold);
+
+    press({"look.main", "#0"}, "Lock");
+    CHECK(now().locked.at(0));
+    press(looks, "Next"); // the only slot is locked
+    CHECK(now().look.at(0).option == 1);
+    press({"look.main", "#0"}, "Lock");
+    CHECK_FALSE(now().locked.at(0));
+
+    CHECK(now().remembered > 1);
+    press(looks, "Reset memory");
+    CHECK(now().remembered <= 1);
 }

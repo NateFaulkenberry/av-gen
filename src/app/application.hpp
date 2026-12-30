@@ -1270,6 +1270,11 @@ private:
     // ADR-3351: saving by itself. Only in a window a person is using; a scripted, measured or headless run never writes
     // unless a test sets `autosaveInScripted_`.
     void serviceAutosave();
+    void serviceLookMemory(bool last = false);
+    std::shared_ptr<LookMemoryStore> lookMemory_;
+    bool lookMemoryShow_ = false;
+    double lookMemoryAt_ = 0.0;
+    std::uint64_t lookMemorySerial_ = 0;
     void restoreVersion(const std::string& name);
     std::unique_ptr<Autosaver> autosaver_;
     std::vector<std::filesystem::path> autosaveAppContent_; // projects under these are examples: copies only

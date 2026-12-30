@@ -24,6 +24,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [footage](#footage) (4)
 - [job](#job) (4)
 - [lighting](#lighting) (1)
+- [look_picker](#look_picker) (5)
 - [material](#material) (2)
 - [midi](#midi) (7)
 - [modulation](#modulation) (6)
@@ -1197,6 +1198,87 @@ Every light in the flattened scene, with the parameter paths that control it. A 
 Input: none.
 
 Output schema: `{"additionalProperties":true,"properties":{"lights":{"description":"The lights the scene draws","items":{"description":"{name, type, intensity, color, temperatureK, position, direction, range, castsShadow, parameters?}"},"type":"array"}},"required":["lights"],"type":"object"}`
+
+## look_picker
+
+### `look_picker.set`: Make or change a look picker
+
+MCP name `look_picker_set`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Make a look picker, or change one: something that changes the show's look by itself and does not repeat itself. Use it when a set should keep evolving for hours, or when the person asks for variety without choosing every look. A look is one choice for each `slot`. A slot of kind `layers` chooses among shader layers and crossfades between them by their opacity (an option with no layer shows none of them; leave the layers switched on). Kind `values` chooses a value for one parameter from a list (a palette's palette/select, a harmony wheel, a blend mode; it is cut unless `blend`). Kind `range` draws a number between `min` and `max`. At each trigger it draws `candidates` looks and takes the one least like the recent ones; a look among the last `noRepeat` is never shown again while there is an unused one. Triggers: `triggers` [{signal, threshold}], any signal of signals.list rising through its threshold (beat.phrasePulse, section.change, a MIDI pad's control signal); `every` seconds; `everyBars`; or keys on the timeline parameter picker/<name>/next. `minHold` is the least seconds between changes, `transition` how long one takes, `startOn` now, beat or bar. Options take `weight` (0: only by hand), `family` (alike ones: seldom twice running) and `energy` 0..1, which `energy` {signal, bias} matches to the music. `start` is the first look. In a song the looks are a function of the seed and the song: a scrub and a render show what the play shows. With live input it remembers earlier shows. To change a picker give its name and only the fields that change; `slots`, `triggers` and `favourites` are replaced whole. One undo step. `dryRun` changes nothing.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `candidates` | integer |  | >= 1.0, <= 64.0 | Looks drawn at each change, to choose from (default 12) |
+| `dryRun` | boolean |  |  | Check only; change nothing |
+| `energy` | any |  |  | {signal, bias 0..1}: prefer options whose energy is near the signal; null for none |
+| `every` | number |  | >= 0.0 | Change after this many seconds (0: no timer) |
+| `everyBars` | integer |  | >= 0.0, <= 1024.0 | Change after this many bars (0: no) |
+| `favourites` | array of any |  |  | Looks to go to by hand |
+| `hold` | boolean |  |  | Starts held: nothing changes by itself |
+| `keepMemory` | boolean |  |  | With live input, remember the looks of earlier shows (default true) |
+| `minHold` | number |  | >= 0.0 | The least seconds a look stays (default 8) |
+| `name` | string | yes |  | The picker (at most 40 characters) |
+| `noRepeat` | integer |  | >= 1.0, <= 256.0 | A look among the last this many is not shown again (default 24) |
+| `seed` | integer |  | >= 0.0 | Another seed is another evening |
+| `slots` | array of object |  |  | What a look is made of; needed for a new picker |
+| `start` | any |  |  | The first look, {slot: option or number}; null lets it pick |
+| `startOn` | string, one of `now`, `beat`, `bar` |  |  | When a change begins (default now) |
+| `transition` | number |  | >= 0.0, <= 120.0 | Seconds a look takes to come in (default 4) |
+| `triggers` | array of object |  |  | Signals that change the look |
+
+Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The project was changed","type":"boolean"},"created":{"description":"It was not there before","type":"boolean"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"looks":{"description":"How many different looks it can make","type":"integer"},"name":{"description":"The picker","type":"string"},"picker":{"description":"The picker as the project now has it"},"warnings":{"description":"What may not do what you expect","items":{"description":"in words","type":"string"},"type":"array"}},"required":["name","created","changed","dryRun","picker","looks","warnings"],"type":"object"}`
+
+### `look_picker.list`: List the look pickers
+
+MCP name `look_picker_list`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
+
+The project's look pickers: each one's definition, and in `now` the look that shows, whether it is held, its locked slots, whether a change is waiting for its beat, and whether the looks follow the song (the same at every play) or are live. `parameters` are the ones a MIDI mapping or a timeline key can move: next (a button), hold, favourite, transition, minHold and lock/<slot>. They are the performer's: a save does not keep them.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"pickers":{"description":"The pickers","items":{"description":"{name, looks, picker, now: {look, hold, locked, waiting, follows, remembered}, parameters, warnings}"},"type":"array"}},"required":["pickers"],"type":"object"}`
+
+### `look_picker.remove`: Remove a look picker
+
+MCP name `look_picker_remove`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, destructive, undoable.
+
+Take a look picker out of the project. What it drove goes back to its own values: every layer it chose among shows at its own opacity, so switch off the ones that should not. One undo step.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `name` | string | yes |  | The picker |
+
+Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The project was changed","type":"boolean"},"name":{"description":"The picker","type":"string"}},"required":["name","changed"],"type":"object"}`
+
+### `look_picker.save_favourite`: Save a favourite look
+
+MCP name `look_picker_save_favourite`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Keep a look of a picker under a name in the project, to go back to with look_picker.control or a MIDI pad on picker/<name>/favourite (its number in the list). Without `look` it is the one that shows now. A name that is there is replaced. One undo step.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `favourite` | string |  |  | The favourite's name (left out: "Look 1", "Look 2", ...) |
+| `look` | any |  |  | {slot: option or number}; a slot left out stays as it is when the favourite is called |
+| `name` | string |  |  | The picker (left out: the only one) |
+
+Output schema: `{"additionalProperties":true,"properties":{"favourite":{"description":"Its name","type":"string"},"look":{"description":"The look"},"name":{"description":"The picker","type":"string"},"number":{"description":"Its number in the list, from 1","type":"integer"}},"required":["name","favourite","number","look"],"type":"object"}`
+
+### `look_picker.control`: Play a look picker
+
+MCP name `look_picker_control`. Class `session`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesSession.
+
+What a performer does with a look picker, now: `next` brings another look, `hold` and `release` stop and restart its own changes, `lock` and `unlock` keep one `slot` as it is, `favourite` goes to a saved look by name or number, `forget` empties its memory of the looks shown. The project is not changed. While a song plays, any of these takes the picker over: it goes on from there by itself until the playhead is moved, and then the song's looks are back.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `action` | string, one of `next`, `hold`, `release`, `lock`, `unlock`, `favourite`, `forget` | yes |  | What to do |
+| `favourite` | any |  |  | favourite: its name, or its number from 1 |
+| `name` | string |  |  | The picker (left out: the only one) |
+| `slot` | string |  |  | lock and unlock: the slot |
+
+Output schema: `{"additionalProperties":true,"properties":{"action":{"description":"What was done; a look begins to come in on the next frame","type":"string"},"name":{"description":"The picker","type":"string"}},"required":["name","action"],"type":"object"}`
 
 ## material
 
@@ -2593,7 +2675,7 @@ Output schema: `{"additionalProperties":true,"properties":{"assistant":{"descrip
 
 MCP name `shader_check`. Class `job`. Permissions: `gpu`, `write`. Requires: `composition`. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
 
-Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ "INPUTS": [...], "PASSES": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: "DEPTH": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.
+Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ "INPUTS": [...], "PASSES": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). Every layer also has a fade, the parameter shader/<layer>/opacity (0 to 1, at first 1; layerOpacity if you declare an input called opacity): the engine applies it, so do not write one. INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: "DEPTH": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -2657,11 +2739,11 @@ Output schema: `{"additionalProperties":true,"properties":{"changed":{"descripti
 
 MCP name `shader_list`. Class `read`. Permissions: `read`. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
 
-The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. A surface shader also gives its node, its material and how many parts of the scene wear it.
+The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. `opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. A surface shader also gives its node, its material and how many parts of the scene wear it.
 
 Input: none.
 
-Output schema: `{"additionalProperties":true,"properties":{"layers":{"description":"The layers, in drawing order","items":{"description":"{name, stage, enabled, file, description, passes, depth, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?}], error?}"},"type":"array"}},"required":["layers"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"layers":{"description":"The layers, in drawing order","items":{"description":"{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?}], error?}"},"type":"array"}},"required":["layers"],"type":"object"}`
 
 ## signal
 

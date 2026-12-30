@@ -165,6 +165,13 @@ nlohmann::json TakeRecorder::projectSetup() const {
     setup["control"] = map.toJson();
     setup["liveSonic"] = engine_.liveSonic_.running();
     setup["smoothing"] = engine_.liveSonicSmoothing();
+    if (!engine_.lookPickers_.empty()) { // ADR-3392
+        nlohmann::json looks = nlohmann::json::object();
+        for (const LookPickerStatus& s : engine_.lookPickers_.status()) {
+            looks[s.name] = engine_.lookPickers_.spec(s.name)->lookToJson(s.look);
+        }
+        setup["looks"] = std::move(looks);
+    }
     if (engine_.liveTempo()) { // ADR-3359: the project's own tempo, as it was played
         setup["tempo"] = engine_.tempoOverride_.available ? engine_.tempoOverride_.bpm : 0.0;
     }
@@ -302,6 +309,32 @@ void TakeRecorder::moved(std::string_view path, std::span<const float> values) {
     event(e, options_.now());
 }
 
+void TakeRecorder::looks(std::uint64_t hostNs) {
+    for (const LookPickerStatus& s : engine_.lookPickers_.status()) {
+        const auto [it, first] = looks_.try_emplace(s.name, s.look);
+        if (first || it->second == s.look) {
+            continue; // the setup has the first
+        }
+        it->second = s.look;
+        const params::LookPickerSpec& spec = *engine_.lookPickers_.spec(s.name);
+        for (std::size_t i = 0; i < s.look.size(); ++i) {
+            const params::LookValue& v = s.look[i];
+            take::TakeEvent e;
+            e.kind = take::TakeEventKind::Look;
+            const std::string option = v.option >= 0 ? spec.slots[i].options[static_cast<std::size_t>(v.option)].name : std::string();
+            e.setText(s.name + '\x1f' + spec.slots[i].name + '\x1f' + option);
+            e.args[0] = s.progress < 1.0f ? s.transition : 0.0f;
+            e.args[1] = static_cast<float>(s.look.size() - 1 - i);
+            e.argCount = 2;
+            if (v.number) {
+                e.args[2] = *v.number;
+                e.argCount = 3;
+            }
+            event(e, hostNs);
+        }
+    }
+}
+
 void TakeRecorder::frame() {
     const std::uint64_t now = options_.now();
 
@@ -311,7 +344,9 @@ void TakeRecorder::frame() {
         switched(positionNs_ + 1);
         framed_ = false; // the transport is said again, as it stands in the new project
         switchedAt_ = now;
+        looks_.clear();
     }
+    looks(now);
 
     const TransportSnapshot transport = engine_.transport_.snapshot();
     const auto line = [&](take::TransportAction action) {

@@ -31,7 +31,10 @@ inline constexpr const char* kEventsFile = "events.log";
 inline constexpr const char* kAudioFile = "audio.wav";
 
 // Set: a value a person moved in the app with the mouse or trackpad (a Perform slider), as the value it became.
-enum class TakeEventKind : std::uint8_t { Midi, Osc, Transport, Scene, Device, Clock, Gap, Tempo, BeatMark, Set };
+// Look (ADR-3392): one slot of a look a look picker brought, one line per slot, so that playback shows the looks that were
+// seen instead of choosing again. text is the picker, the slot and the option ('\x1f' between); args are the transition in
+// seconds, the slots of this look still to come, and the number of a range slot.
+enum class TakeEventKind : std::uint8_t { Midi, Osc, Transport, Scene, Device, Clock, Gap, Tempo, BeatMark, Set, Look };
 enum class TransportAction : std::uint8_t { Play, Pause, Stop, Seek, LoopOn, LoopOff };
 
 // One thing that happened. Plain data of a fixed size, so it crosses from the engine thread to the writer without

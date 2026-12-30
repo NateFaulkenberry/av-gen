@@ -208,6 +208,11 @@ inline constexpr ToolId shader_add{.name = "shader.add", .domain = "shader", .ex
 inline constexpr ToolId shader_set{.name = "shader.set", .domain = "shader", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the post chain, which stalls the live frame"};
 inline constexpr ToolId shader_remove{.name = "shader.remove", .domain = "shader", .execClass = ExecClass::Structural, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the post chain, which stalls the live frame"};
 inline constexpr ToolId shader_list{.name = "shader.list", .domain = "shader", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId look_picker_set{.name = "look_picker.set", .domain = "look_picker", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId look_picker_list{.name = "look_picker.list", .domain = "look_picker", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId look_picker_remove{.name = "look_picker.remove", .domain = "look_picker", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId look_picker_save_favourite{.name = "look_picker.save_favourite", .domain = "look_picker", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId look_picker_control{.name = "look_picker.control", .domain = "look_picker", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId project_set_live_mode{.name = "project.set_live_mode", .domain = "project", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 inline constexpr ToolId midi_list_mappings{.name = "midi.list_mappings", .domain = "midi", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId midi_add_mapping{.name = "midi.add_mapping", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
@@ -218,7 +223,7 @@ inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 204> kAll{
+inline constexpr std::array<ToolId, 209> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -415,6 +420,11 @@ inline constexpr std::array<ToolId, 204> kAll{
     shader_set,
     shader_remove,
     shader_list,
+    look_picker_set,
+    look_picker_list,
+    look_picker_remove,
+    look_picker_save_favourite,
+    look_picker_control,
     project_set_live_mode,
     midi_list_mappings,
     midi_add_mapping,

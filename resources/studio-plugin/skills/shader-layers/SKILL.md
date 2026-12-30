@@ -47,6 +47,34 @@ that glow), write a surface shader instead: see "A model's own surface".
    signal (`signal.list`) to that parameter. `shader.set` switches it off and on, changes its stage or its place in the
    order; `shader.remove` takes it out; `shader.list` shows what is there.
 
+## Fading a layer
+
+Every layer has a fade the engine applies: the parameter `shader/<name>/opacity`, 0 to 1, at first 1 (`shader.list` gives
+the path; a shader with an input of its own called `opacity` has it at `layerOpacity`). Do not write a fade of your own.
+
+- At 0 the layer is not drawn and costs nothing, so a project can hold many layers and show one.
+- A `background` layer at 0.4 covers 40% of the background layers before it. To cross from A to B, with B later in the
+  order, leave A at 1, bring B from 0 to 1, then set A to 0. Lowering A at the same time darkens the middle of the fade.
+- A `post` or `late` layer at 0.4 is 40% of its effect over the picture it read.
+- Two layers draw during a crossfade, so both costs count then.
+- A layer with a PERSISTENT target starts over each time it comes back from 0: its trail is empty and `sys.frameIndex`
+  counts from 0, so one that seeds itself on the first frame seeds again. Bring it in a second early if it needs time to
+  fill.
+
+## Looks that change by themselves
+
+`look_picker.set` makes a picker that changes the show's look on a signal, a timer or bars and does not repeat itself. Use it
+rather than keying many opacities by hand.
+
+- One slot of kind `layers` lists the layers to cross between; leave every one of them switched on and at opacity 1. Other
+  slots vary with it: `values` for a list (`palette/select`, a mode), `range` for a number (a layer's twist or scale).
+- More combinations is what makes it last: 6 layers, 5 palettes and a range are hundreds. With fewer looks than `noRepeat`
+  they come round; the answer's `warnings` say so.
+- Give options that resemble each other one `family`, and dark or busy ones an `energy`, with `energy: {signal, bias}`.
+- For a song, trigger on `beat.phrasePulse` or `section.change`, with `minHold` so a busy passage does not flicker, and
+  `startOn: "bar"`. Then `render.capture` two or three moments: a scrub shows what the play shows.
+- For a particular look at a particular moment, key `picker/<name>/favourite` on the timeline (step keys).
+
 ## The contract, in brief
 
 A layer is one WGSL file: an optional JSON header in a block comment, then a body that defines

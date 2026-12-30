@@ -127,6 +127,7 @@ private:
     void askLiveRoom(float columnHeight);
     void drawProjectionButton(float width);
     void drawControls();
+    void drawLooks(); // ADR-3392: the look pickers
     void drawSetList();
     void drawGoLiveSheet();
     void drawQuestion();
