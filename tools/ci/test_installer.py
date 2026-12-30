@@ -344,7 +344,7 @@ class Only(Bench):
         self.assertNotIn("sudo installer", text)
         self.blackhole(b"something else")
         self.put("signature", SIGNED.replace("Q5C99V536K", "AAAAAAAAAA"))
-        _, _, text = self.agent(dict(self.ONLY, blackhole="yes"))
+        _, _, text = self.agent({"add": "blackhole"})
         self.assertIn("not signed by its maker", text)
         self.assertNotIn("sudo installer", text)
 
@@ -615,7 +615,7 @@ class Assistant(Bench):
         asked, rc, text = self.agent(answers)
         self.assertEqual((asked, rc), (["setup", "assistant", "accept_prerelease", "accept_claude", "blackhole"], 0), text)
         self.assertTrue(os.path.exists(self.p("home/.local/bin/claude")))
-        self.assertIn("Settings > Claude > Accounts", text)
+        self.assertIn("choose Claude, then Accounts", text)
         self.assertEqual(self.calls("agy"), [])
         self.assertNotRegex(text, "Gemini|Google|Antigravity")
 
@@ -671,6 +671,9 @@ class Gemini(Bench):
         """What goes to Google is said first. Until the person says yes, nothing of Google's is fetched or started."""
         ways = [("only", self.ONLY, ()), ("everything", self.ALL, ()), ("later", {}, ("assistant",)), ("list", {"add": "gemini"}, ())]
         for name, base, cmd in ways:
+            if name == "everything":  # a Mac without AV Gen again
+                shutil.rmtree(self.p("home/.avgen-install"))
+                shutil.rmtree(self.app())
             extra = ("--set", "setup=" + name) if name in ("only", "everything") else ()
             answers = dict(base, assistant="gemini")
             asked, rc, text = self.agent(answers, *cmd, *extra)
@@ -817,6 +820,7 @@ class Adding(Bench):
         self.untouched()
 
     def test_a_rehearsal_of_it(self):
+        """It said yes to BlackHole and never ended: a step for the person's own hands is only told in a rehearsal."""
         asked, rc, text = self.agent({"add": "blender,blackhole", "blender_open": "no"}, "--rehearse", "setup", "add")
         self.assertEqual((asked, rc), (["add", "blender_open"], 0), text)
         self.untouched()

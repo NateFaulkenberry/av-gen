@@ -3,7 +3,7 @@
 # runs as them. The app is installed by now, so nothing here may make the installation fail.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cd / || exit 0
-WHAT=@WHAT@ # app | everything | blackhole
+WHAT=@WHAT@ # app | everything | add | claude | gemini | both | blackhole
 uid=$(stat -f %u /dev/console) || exit 0
 [ "$uid" -ge 500 ] || exit 0 # nobody is logged in
 user=$(id -un "$uid") || exit 0

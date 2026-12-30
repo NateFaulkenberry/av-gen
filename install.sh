@@ -250,17 +250,18 @@ pause() {
 
 # by_hand KEY "What it is" "command": something only a person can do (a password, a browser sign-in, a system dialog).
 by_hand() {
+    if [ $REHEARSE = 1 ]; then pretend "$3"; return 0; fi
     if [ "$MODE" = agent ]; then
         flush
         printf '@@PERSON %s\nwhat: %s\nThe person runs this in their own Terminal window:\n\n  %s\n\nWhen they say it is done, run: %s\n' "$1" "$2" "$3" "$AGAIN"
         exit 11
     fi
-    if [ $REHEARSE = 1 ]; then pretend "$3"; return 0; fi
     bash -c "$3" <&3
 }
 
 manual() { # KEY "What to do": a step in another app. In agent mode it is asked once.
     if [ "$MODE" = agent ]; then
+        [ $REHEARSE = 0 ] || return 0
         [ -n "$(saved "$1")" ] && return 0
         flush
         printf '@@PERSON %s\nwhat: %s\nWhen they say it is done or skipped, run: %s --set %s=done\n' "$1" "$2" "$AGAIN" "$1"
@@ -347,6 +348,7 @@ find_assistant() { # what was picked last time; before there was a choice it was
     case "$ASSISTANT" in claude | gemini | both | none) return 0 ;; esac
     case "$(saved accept_claude)" in yes) ASSISTANT=claude ;; no) ASSISTANT=none ;; *) ASSISTANT="" ;; esac
 }
+# AV Gen reads answers/assistant when it is first opened, to offer the same one.
 keep_assistant() { save assistant "$ASSISTANT"; [ $REHEARSE = 1 ] || printf '%s\n' "$ASSISTANT" > "$ST/assistant"; }
 uses() { # claude | gemini: was it picked?
     [ "$1" = claude ] || [ $OFFER_GEMINI = 1 ] || return 1
@@ -358,6 +360,7 @@ without() { # claude | gemini was refused after all
     else ASSISTANT=none; fi
     rm -f "$ST/answers/accept_$1"
     keep_assistant
+    [ -z "$(saved add)" ] || save add "$(saved add | tr ',' '\n' | /usr/bin/grep -vx "$1" | tr '\n' ',')none"
 }
 keep_setup() { [ $REHEARSE = 1 ] || printf '%s\n' "$SETUP" > "$ST/setup"; }
 app_has() { # is the app in place made from this commit? It says so itself, however it got there.
@@ -557,9 +560,6 @@ assistant_choice() {
         [ $PICKED_ASSISTANT = 1 ] || choose assistant "Which assistant?" "$def" claude none
     fi
     [ $PICKED_ASSISTANT = 1 ] || ASSISTANT=$REPLY
-    # Picked again after an earlier no: the risks are asked again.
-    uses claude && [ "$(saved accept_claude)" = no ] && rm -f "$ST/answers/accept_claude"
-    uses gemini && [ "$(saved accept_gemini)" = no ] && rm -f "$ST/answers/accept_gemini"
     keep_assistant
     case "$ASSISTANT" in claude) good Claude ;; gemini) good Gemini ;; both) good "Claude and Gemini" ;; *) good "No assistant for now" ;; esac
 }
@@ -779,8 +779,9 @@ cp \"\$t/antigravity\" \"$HOME/.local/bin/.agy.new\"; mv \"$HOME/.local/bin/.agy
 }
 
 # BEFORE OFFER_GEMINI=1: read Google's pages again (antigravity.google/terms, /docs/faq, /docs/plans), and compare every line
-# with the finished app. Still to be written from its tested limits, as in Claude's text: which folders it can read, what
-# its scripts are kept away from, and whether it reads the web.
+# with the finished app. Still to be written from its tested limits, as in Claude's text: which folders it can read (planned:
+# the same as Claude), what its Blender and Houdini scripts are kept away from (planned: the same sandbox), and the web
+# (planned: it can search, not open pages).
 gemini_step() {
     step "Gemini"
     say "You describe a scene and Gemini builds it: the scene, the 3D models, how it follows the music."
@@ -1778,7 +1779,6 @@ add_step() { # returns 1 when everything is to be gone through again
 }
 add_assistant() { # this one too, beside the other if that was picked before
     if uses "$2"; then ASSISTANT=both; else ASSISTANT=$1; fi
-    [ "$(saved "accept_$1")" = no ] && rm -f "$ST/answers/accept_$1"
     keep_assistant
 }
 done_adding() {
@@ -1799,7 +1799,7 @@ change_assistant() { # avgen assistant
     check_assistant
     uses claude && say "Sign in to Claude inside AV Gen: Settings > Claude > Accounts."
     uses claude || uses gemini || say "AV Gen works without an assistant. What was installed for one stays; avgen uninstall removes it."
-    rm -f "$ST/changing" "$ST/answers/assistant"
+    rm -f "$ST/changing"
     done_adding
 }
 
@@ -1876,6 +1876,8 @@ main() {
                 case "$k" in *[!a-z_]* | "") stop "--set needs name=value" ;; esac
                 [ "$k" = update_now ] && SET_UPDATE=${1#*=}
                 save "$k" "${1#*=}"
+                # An assistant picked again after an earlier no: its risks are asked again.
+                case "$k" in assistant | add) for part in claude gemini; do [ "$(saved accept_$part)" != no ] || rm -f "$ST/answers/accept_$part"; done; part="" ;; esac
                 case "$1" in setup=only | setup=everything) CHOSEN=1 SETUP=${1#*=} ;; assistant=*) SET_ASSISTANT=1 ;; esac
                 shift ;;
             -h | --help) usage; exit 0 ;;
