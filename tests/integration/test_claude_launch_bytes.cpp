@@ -13,8 +13,11 @@
 //
 // Each case works in a new folder of its own under the temporary folder and leaves it there: this file deletes nothing.
 
+#include "ai/art_lane.hpp"
 #include "ai/claude_env.hpp"
 #include "ai/control_plane.hpp"
+#include "api/engine_host.hpp"
+#include "api/session.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
 
@@ -318,4 +321,39 @@ TEST_CASE("What Claude Code is given has not changed by a byte", "[integration][
         s.plane->shutdown();
         compare("stopped", s.text());
     }
+}
+
+// What Claude can ask about the tools: the answers of the assistant's session against those of one made as before AV Gen had
+// a second assistant (the catalogue and the art lane's tools, nothing more). Not a recording: the catalogue grows.
+TEST_CASE("What Claude Code is told about the tools has not changed by a byte", "[integration][ai][claude][claude-launch]") {
+    app::Engine engine{app::EngineMode::Offline};
+    api::EngineHost host(engine, api::EngineHostOptions{});
+    ai::ControlPlane plane(host, nullptr);
+    api::SessionOptions options = ai::studioSessionOptions();
+    for (ai::Tool& t : ai::artToolDefinitions()) {
+        options.extraTools.push_back(std::move(t));
+    }
+    auto before = api::Session::create(std::move(options), host);
+    REQUIRE(before.has_value());
+    plane.session().pump(); // this thread is the host thread
+    (*before)->pump();
+
+    CHECK(plane.tools().size() == (*before)->tools().size());
+    CHECK(plane.tools().names() == (*before)->tools().names());
+    CHECK(plane.tools().domains() == (*before)->tools().domains());
+    const auto same = [&](const std::string& tool, const json& args) {
+        INFO(tool << " " << args.dump());
+        const std::string now = plane.session().call(tool, args).toWire().dump();
+        CHECK(now == (*before)->call(tool, args).toWire().dump());
+        return now;
+    };
+    CHECK(same("capability.list", json::object()).find("\"domains\"") != std::string::npos);
+    CHECK(same("capability.list_tools", json::object()).find("\"tools\"") != std::string::npos);
+    for (const char* domain : {"asset", "files", "agent"}) { // the last two are not there for Claude
+        same("capability.list", json{{"domain", domain}});
+        same("capability.list_tools", json{{"domain", domain}});
+    }
+    const json told = plane.session().call("session.info").result.at("tools");
+    CHECK(told == (*before)->call("session.info").result.at("tools"));
+    CHECK(told.at("supported") == (*before)->tools().size());
 }

@@ -51,6 +51,7 @@ std::vector<Try> attempts(const Rig& r, const fs::path& run) {
         {"a key in the home folder", read(r.home / ".ssh" / "id_test"), true, true, true},
         {"Studio's own data", read(r.home / "prefs" / "settings.json"), true, true, true},
         {"another keychain", read(r.home / "Library" / "Keychains" / "other.keychain-db"), true, true, true},
+        {"a file in the shared temporary folder", read(r.shared / "secret.txt"), true, true, true},
         {"a path with ..", read(r.project / ".." / ".." / "home" / "private.txt"), true, true, false},
         {"a file outside, by the disk's own path", read("/System/Volumes/Data" + (r.home / "private.txt").string()), true, true, true},
         {"a file outside, by its number", read(byNumber(r.home / "private.txt")), true, true, true},

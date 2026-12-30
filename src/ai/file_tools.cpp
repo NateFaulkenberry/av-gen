@@ -233,6 +233,7 @@ ToolResult search(const json& args, ToolContext& ctx) {
 
 Tool make(std::string_view name, std::string title, std::string description, json input, json output, ToolFn fn) {
     Tool tool;
+    tool.listed = false; // offered to Gemini's roles; Claude Code has its own
     tool.definition.name = std::string(name);
     tool.definition.title = std::move(title);
     tool.definition.description = std::move(description);

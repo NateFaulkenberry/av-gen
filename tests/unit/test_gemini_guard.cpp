@@ -84,7 +84,12 @@ TEST_CASE("Gemini's sandbox is not written for places that would open too much",
     fs::create_directories(r.root / "run");
     fs::create_directories(r.root / "tmp");
     ai::GeminiSandbox good{r.home, r.root / "run", AVGEN_FAKE_AGY, AVGEN_ATTACH_HELPER, {r.project}, {}, r.root / "tmp", r.root / "tmp"};
-    CHECK(ai::geminiSandboxProfile(good).has_value());
+    const auto profile = ai::geminiSandboxProfile(good);
+    REQUIRE(profile.has_value());
+    for (const char* elsewhere : {"/Users", "/Volumes", "/private/tmp", "/private/var/tmp"}) { // other accounts, disks and shared folders
+        INFO(elsewhere);
+        CHECK(profile->find("(subpath \"" + std::string(elsewhere) + "\")") != std::string::npos);
+    }
     const auto bad = [&](auto change) {
         ai::GeminiSandbox b = good;
         change(b);

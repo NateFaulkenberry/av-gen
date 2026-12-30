@@ -137,5 +137,20 @@ TEST_CASE("Claude's roles are never offered the file and agent tools", "[ai][gem
             CHECK_FALSE(ai::roleMayCall(role, t.definition.name, plane.tools()));
         }
     }
+    // And nothing they can ask names them.
+    plane.session().pump();
+    const std::vector<std::string> names = plane.tools().names();
+    const std::vector<std::string> domains = plane.tools().domains();
+    const std::string capabilities = plane.session().call("capability.list").result.dump();
+    const std::string tools = plane.session().call("capability.list_tools").result.dump();
+    CHECK(plane.session().call("session.info").result.at("tools").at("supported") == names.size());
+    REQUIRE(tools.find("scene.get_summary") != std::string::npos);
+    for (const ai::Tool& t : theirs) {
+        INFO(t.definition.name);
+        CHECK(std::ranges::find(names, t.definition.name) == names.end());
+        CHECK(std::ranges::find(domains, t.definition.domain()) == domains.end());
+        CHECK(tools.find(t.definition.name) == std::string::npos);
+        CHECK(capabilities.find("\"" + t.definition.domain() + "\"") == std::string::npos);
+    }
     CHECK_FALSE(ai::isFileTool("asset.list_importable"));
 }

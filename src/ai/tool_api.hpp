@@ -30,6 +30,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -241,6 +243,9 @@ using ToolFn = std::function<ToolResult(const nlohmann::json& args, ToolContext&
 struct Tool {
     ToolDefinition definition;
     ToolFn execute;
+    // ADR-3400: false for a tool that only the connections it is offered to may know of. It can be found by name and called;
+    // no list, count or capability names it.
+    bool listed = true;
 };
 
 class ToolRegistry {
@@ -251,10 +256,10 @@ public:
     void add(Tool tool);
 
     [[nodiscard]] const Tool* find(std::string_view name) const;
-    [[nodiscard]] std::vector<const Tool*> all() const; // registration order
+    [[nodiscard]] std::vector<const Tool*> all(bool unlistedToo = false) const; // registration order
     [[nodiscard]] std::vector<std::string> names() const;
     [[nodiscard]] std::vector<std::string> domains() const; // sorted, deduplicated
-    [[nodiscard]] std::size_t size() const { return tools_.size(); }
+    [[nodiscard]] std::size_t size() const { return static_cast<std::size_t>(std::ranges::count_if(tools_, &Tool::listed)); }
     [[nodiscard]] bool empty() const { return tools_.empty(); }
 
     // Validates `args` against the tool's input schema, then runs it. An unknown name, a schema

@@ -134,7 +134,9 @@ Result<std::string> geminiSandboxProfile(const GeminiSandbox& sandbox) {
                       ";; AV Gen, for one run of agy (ADR-3400). Written by Studio; never edited by hand. The last rule that fits wins.\n"
                       "(allow default)\n";
     out += ";; Reads.\n";
-    out += "(deny file-read-data" + subpath(p.home) + subpath(p.temp) + ")\n";
+    // Not the person's home folder only: other accounts, other disks and the folders every account shares hold files too.
+    out += "(deny file-read-data" + subpath(p.home) + subpath(p.temp) +
+           " (subpath \"/Users\") (subpath \"/Volumes\") (subpath \"/private/tmp\") (subpath \"/private/var/tmp\"))\n";
     out += "(allow file-read* file-read-data" + literal(p.home) + subpath(agy) + subpath(p.run) + literal(p.executable) + subpath(program);
     for (const fs::path& f : folders) {
         out += subpath(f);

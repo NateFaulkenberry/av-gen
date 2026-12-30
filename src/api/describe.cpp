@@ -201,9 +201,9 @@ std::string mcpToolName(std::string_view name) {
     return out;
 }
 
-json toolCatalogue(const ai::ToolRegistry& registry) {
+json toolCatalogue(const ai::ToolRegistry& registry, bool unlistedToo) {
     json tools = json::array();
-    for (const ai::Tool* tool : registry.all()) {
+    for (const ai::Tool* tool : registry.all(unlistedToo)) {
         const ai::ToolDefinition& d = tool->definition;
         json t{{"name", d.name},
                {"mcpName", mcpToolName(d.name)},

@@ -54,7 +54,9 @@ stays for as long as the process does. The ticket is good for that one role and 
 2. *The hook*, on every tool: `read_file` in the allowed folders, `search_web` and AV Gen's own tools. Anything else, a new
    tool included, is refused. agy ignores a hook that fails, so the hook's shell command answers "deny" when the guard did
    not end well, and the guard ends itself long before agy's time limit.
-3. *A macOS sandbox* Studio writes around the process. It does not depend on agy.
+3. *A macOS sandbox* Studio writes around the process. It does not depend on agy. Of the person's home folder, other accounts,
+   other disks and the shared temporary folders it opens only the project, the listed folders and what agy needs. The system's
+   own folders and programs stay readable.
 
 **What one wall alone does not stop** (`tests/integration/test_gemini_escape.cpp` holds each of these to it):
 
@@ -66,7 +68,8 @@ stays for as long as the process does. The ticket is good for that one role and 
 - A symbolic link put there in the same moment is stopped by the sandbox.
 
 **`files.list` and `files.search`** give a Gemini role the looking around that Claude Code has in Glob and Grep. They follow the
-session's path policy and are given to a Gemini session only, so Claude's tools stay as they were.
+session's path policy and are given to a Gemini session only. They and `agent.*` are unlisted in the registry: no tool list, count
+or capability that Claude can ask for names them, so Claude's tools and answers stay as they were.
 
 **The login keychain file is readable to agy, never writable.** agy keeps its Google sign-in in the login keychain. In the
 sandbox, with that file closed, it reported that it was not signed in; with it readable, the sign-in worked. The file is

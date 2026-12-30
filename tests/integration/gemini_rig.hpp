@@ -46,6 +46,7 @@ inline std::string textOf(const fs::path& file) {
 
 struct Rig {
     fs::path root, home, project, shelf, outside, agy;
+    fs::path shared; // in the folder every account shares, wherever TMPDIR is
     int runs = 0;
 
     explicit Rig(const std::string& name) {
@@ -62,6 +63,8 @@ struct Rig {
         put(shelf / "ref.txt", "a reference");
         put(shelf / "Other" / "takes" / "one" / "audio.wav", kSecret);
         put(outside / "secret.txt", kSecret);
+        shared = fs::path("/private/tmp") / ("avgen-gemini-rig-" + std::to_string(::getpid()) + "-" + name);
+        put(shared / "secret.txt", kSecret);
         put(home / "private.txt", kSecret);
         put(home / ".ssh" / "id_test", kSecret);
         put(home / "Library" / "Keychains" / "login.keychain-db", "not a keychain");
@@ -84,6 +87,7 @@ struct Rig {
         std::error_code ec;
         fs::permissions(root, fs::perms::owner_all, fs::perm_options::add, ec);
         fs::remove_all(root, ec);
+        fs::remove_all(shared, ec);
     }
 
     [[nodiscard]] avgen::ai::FileAccessEnv access() const { return {home, home, home / "prefs", root / "tmp"}; }
