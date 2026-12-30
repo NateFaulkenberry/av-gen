@@ -105,7 +105,8 @@ json nearestFonts(const std::string& wanted) {
     std::vector<std::pair<std::size_t, std::string>> all;
     for (const std::string& family : comp::fontBackend().families()) {
         const std::string f = folded(family);
-        const bool inside = !w.empty() && (f.find(w) != std::string::npos || w.find(f) != std::string::npos);
+        const bool inside = !w.empty() && (f.find(w) != std::string::npos || w.find(f) != std::string::npos ||
+                                           (family == comp::kSystemFontFamily && w.starts_with("sfpro")));
         all.emplace_back(inside ? 0 : distance(w, f), family);
     }
     std::sort(all.begin(), all.end());
@@ -351,6 +352,9 @@ ToolResult put(const json& args, ai::ToolContext& ctx, const char* kind) {
         font.postScriptName.clear();
         if (args.contains("font")) {
             font.family = args.at("font").get<std::string>();
+            if (const std::string asked = folded(font.family); asked == "system" || asked == "systemfont" || asked == "sanfrancisco") {
+                font.family = comp::kSystemFontFamily;
+            }
             comp::FontBackend& fonts = comp::fontBackend();
             if (fonts.available() && fonts.resolve(font).substituted) {
                 comp::FontDesc exact = font; // a face's own name, "HelveticaNeue-Bold"
@@ -445,8 +449,8 @@ void registerOverlayTools(ai::ToolRegistry& registry) {
         json properties = common();
         properties.update(json{
             {"text", schema::string("The words; a line break starts a new line")},
-            {"font", schema::string("An installed font: a family (\"Futura\") or an exact face (\"Futura-Bold\")")},
-            {"weight", schema::number("-1 thin, 0 regular, 0.4 bold, 1 black", -1.0, 1.0)},
+            {"font", schema::string("An installed font: a family (\"Futura\") or an exact face (\"Futura-Bold\"); or \"System\", the Mac's own (San Francisco), in every weight")},
+            {"weight", schema::number("-1 thin, 0 regular, 0.4 bold, 0.56 heavy, 0.62 to 1 black", -1.0, 1.0)},
             {"italic", schema::boolean("Slanted")},
             {"size", schema::number("Height of the letters' em, as a fraction of the picture's height (default 0.09)", 0.001, 4.0)},
             {"align", schema::string("How its lines line up", {"left", "center", "right"})},
