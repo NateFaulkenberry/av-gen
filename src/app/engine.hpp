@@ -47,6 +47,7 @@
 #include "params/approved_list.hpp"
 #include "params/creative_direction.hpp"
 #include "params/modulation.hpp"
+#include "app/look_pickers.hpp"
 #include "params/palette.hpp"
 #include "params/parameter_set.hpp"
 #include "params/performance_layer.hpp"
@@ -1747,6 +1748,15 @@ public:
     // ---- accessors for UI / renderer / tests ----
     [[nodiscard]] const scene::Scene& scene() const { return controller_->scene(); }
     [[nodiscard]] const params::Palette& palette() const { return palette_; } // ADR-1043
+    // ADR-3392: the project's look pickers.
+    [[nodiscard]] LookPickers& lookPickers() { return lookPickers_; }
+    [[nodiscard]] const LookPickers& lookPickers() const { return lookPickers_; }
+    // Where the looks shown live are remembered from one session to the next (null: nowhere, as in a test or a render).
+    void setLookMemoryStore(std::shared_ptr<LookMemoryStore> store) { lookMemory_ = std::move(store); }
+    void keepLookMemory(); // hands the store what this project has shown
+    [[nodiscard]] bool lookSignalInSong(std::string_view signal); // whether a song's looks can hear it
+    bool saveFavouriteLook(std::string_view picker); // the look that shows: an edit of the project
+    void setLookPickers(std::vector<params::LookPickerSpec> specs);
 
     // ---- distance detail policy (ADR-186) ------------------------------------------------------
     //
@@ -2029,6 +2039,15 @@ private:
     // ADR-1043: the project palette (empty unless the project has a "palette" block).
     params::Palette palette_;
     std::size_t paletteReported_ = 0;
+    // ADR-3392
+    LookPickers lookPickers_;
+    std::shared_ptr<LookMemoryStore> lookMemory_;
+    nlohmann::json lookPickersUnread_; // a block this build could not read, saved as it is
+    [[nodiscard]] nlohmann::json lookPickersBlockJson() const;
+    void clearLookPickers();
+    class LookSignals;
+    std::unique_ptr<LookSongSignals> lookSignals_;
+    [[nodiscard]] LookFrame lookFrame(double seconds, double dt, bool step);
     std::vector<WorldMacro> worldMacros_;
     WorldDirector director_;
     std::vector<LookPreset> looks_;

@@ -45,6 +45,12 @@ struct ShaderLayer {
     std::string moduleSource;     // generated WGSL (all passes share it)
     std::string parseError;       // non-empty when the latest file version failed to parse
     std::vector<params::IParameter*> inputParams; // one per input, in order (null while detached)
+    // ADR-3390: how much of the layer shows (0..1): shader/<name>/opacity. Null for a surface shader and while detached.
+    params::IParameter* opacityParam = nullptr;
+    float keptOpacity = 1.0f;     // its base while the parameter is away (a reload, a scene swap)
+    float opacity = 1.0f;         // this frame's; `update` writes it
+    // Whether this frame draws it at all. At opacity 0 no pass of it runs.
+    [[nodiscard]] bool shown() const { return enabled && opacity > 0.0f; }
     std::vector<std::vector<float>> savedValues;   // base values captured by detach()
     std::vector<std::uint8_t> packedInputs;       // this frame's uniform bytes
     StdUniforms std;                              // this frame's standard uniforms (pass fields patched by GPU side)
@@ -60,6 +66,9 @@ public:
     // ADR-3186: points a layer at another file (a new version of its source). Inputs that keep their name and type
     // keep their values; the rest start at their defaults. On a parse failure the layer is unchanged.
     Result<void> repath(std::uint32_t id, const std::filesystem::path& path);
+    // ADR-3390: where a layer's fade is: shader/<name>/opacity, or .../layerOpacity when the shader has an input of its
+    // own called opacity, which keeps its path and its meaning.
+    [[nodiscard]] static std::string opacityPath(const std::string& name, const ShaderDescription& description);
     // ADR-3186: puts the layers in this order (ids not listed keep their place after the listed ones).
     void reorder(const std::vector<std::uint32_t>& ids);
     [[nodiscard]] ShaderLayer* findByName(const std::string& name);

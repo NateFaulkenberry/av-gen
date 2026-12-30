@@ -219,6 +219,14 @@
    "document": "shaders/overview"
   },
   {
+   "id": "subsystem.look-pickers",
+   "kind": "subsystem",
+   "name": "Look pickers",
+   "category": "Shaders",
+   "summary": "Looks that change by themselves and do not repeat: what is chosen, what changes it, hold, locks and favourites.",
+   "document": "shaders/looks"
+  },
+  {
    "id": "subsystem.control",
    "kind": "subsystem",
    "name": "MIDI and OSC",

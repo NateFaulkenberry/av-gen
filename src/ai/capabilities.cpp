@@ -102,6 +102,13 @@ const std::vector<DomainCapability> kDomains = {
      "Not exposed: a surface shader on an animated character, a scatter or a primitive, one that "
      "moves the outline, and compute shaders. A loop must "
      "have a fixed bound; a layer over the frame-time budget is refused."},
+    // ADR-3391: look_picker.set, list, remove, save_favourite and control.
+    {"look_picker", "Looks that change by themselves",
+     "Pickers that choose among shader layers, a parameter's values and ranges of numbers, crossfade between the looks and do "
+     "not show one of the recent ones again while there is an unused one: on a signal, a timer, bars, the timeline or by hand, "
+     "with hold, locks and favourites. In a song a scrub and a render show what the play shows.",
+     true,
+     "Not exposed: choosing among scene nodes or whole scenes."},
     // ADR-3320: the live tools' mappings and channels (project.set_live_mode is in the project domain).
     {"midi", "MIDI mappings and control channels",
      "Mapping controllers, notes, the pitch wheel and pressure to parameters, macro knobs and named control channels, "

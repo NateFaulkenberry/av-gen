@@ -165,6 +165,23 @@ std::vector<Influence> directInfluencesOf(app::Engine& engine, const std::string
         i.detail = b.mode == params::PaletteMode::Multiply ? "multiply" : "replace";
         out.push_back(std::move(i));
     }
+    // ADR-3392: a look picker sets a slot's parameter, and the opacity of the layers it chooses among.
+    for (const params::LookPickerSpec& picker : engine.lookPickers().specs()) {
+        for (const params::LookSlot& slot : picker.slots) {
+            bool drives = !slot.parameter.empty() && slot.parameter == path;
+            for (const params::LookOption& option : slot.options) {
+                const auto* layer = option.layer.empty() ? nullptr : engine.shaderLayers().findByName(option.layer);
+                drives = drives || (layer != nullptr && layer->opacityParam != nullptr && layer->opacityParam->path() == path);
+            }
+            if (drives) {
+                Influence i;
+                i.kind = Influence::Kind::LookPicker;
+                i.source = picker.name;
+                i.detail = slot.name;
+                out.push_back(std::move(i));
+            }
+        }
+    }
     for (const params::Cue& c : engine.timeline().cues()) {
         const params::Preset* preset = c.preset.empty() ? nullptr : engine.presets().find(c.preset);
         if (preset != nullptr && preset->values.count(path) != 0) {
@@ -679,6 +696,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
                 case Influence::Kind::Staging: kind = "staging"; break;
                 case Influence::Kind::Palette: kind = "palette"; break;
                 case Influence::Kind::Crowd: kind = "crowd"; break;
+                case Influence::Kind::LookPicker: kind = "look picker"; break;
                 }
                 // Build the trailing value first: a temporary std::string's c_str() must not
                 // outlive the full expression it was created in.

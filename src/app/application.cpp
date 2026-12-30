@@ -1541,6 +1541,7 @@ Application::~Application() {
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
     saveMidiRig(true); // ADR-1705: an edit made in the last second
+    serviceLookMemory(true);
     if (autosaver_ != nullptr) {
         autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
         autosaver_.reset();   // before the engine it watches
@@ -4102,6 +4103,32 @@ void Application::serviceAutosave() {
     }
 }
 
+// ADR-3392: what the look pickers have shown, written to AV Gen's own folder when no show runs, and never into the project.
+void Application::serviceLookMemory(bool last) {
+    if (lookMemory_ == nullptr || engine_ == nullptr) {
+        return;
+    }
+    if (!last) {
+        const bool show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active ||
+                          (store_ != nullptr && store_->show.performanceMode);
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const bool ended = std::exchange(lookMemoryShow_, show) && !show;
+        if (show || (!ended && now - lookMemoryAt_ < 10.0)) {
+            return;
+        }
+        lookMemoryAt_ = now;
+        const std::uint64_t serial = engine_->lookPickers().keptSerial();
+        if (serial == lookMemorySerial_ && !ended && !lookMemory_->unwritten()) {
+            return;
+        }
+        lookMemorySerial_ = serial;
+    }
+    engine_->keepLookMemory();
+    if (auto r = lookMemory_->write(); !r) {
+        log::warn("look memory: {}", r.error().message);
+    }
+}
+
 void Application::serviceIterationAutosave() {
     if (ai_ == nullptr || projectUi_ == nullptr || store_ == nullptr) {
         return;
@@ -4770,6 +4797,11 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // empty queue check -- ADR-065's rule that an optional subsystem must not degrade normal
         // operation when idle.
         settingsPath_ = AppSettings::pathIn(prefs);
+        if (options_.frames < 0 && options_.uiScript.empty() && !options_.captureUi && options_.uiAb.empty() && !settingsPath_.empty()) {
+            // ADR-3392: before a project is opened, which reads its pickers' memory
+            lookMemory_ = std::make_shared<LookMemoryStore>(settingsPath_.parent_path() / "look-memory");
+            engine_->setLookMemoryStore(lookMemory_);
+        }
         {
             api::SessionOptions session = ai::studioSessionOptions();
             session.policy = api::HostPolicy::Live;
@@ -9343,6 +9375,7 @@ int Application::runLive() {
             serviceIterationAutosave();
         }
         serviceAutosave();
+        serviceLookMemory();
 
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:
         // loading a project rebuilds the composition, and a policy applied once at the click would

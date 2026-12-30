@@ -352,6 +352,15 @@ const std::vector<Case>& cases() {
         c.push_back({"shader.add", passedShader});
         add("shader.set", {{"name", "tint"}, {"enabled", false}}, shader());
         add("shader.remove", {{"name", "tint"}}, shader());
+        {
+            const json looks{{"name", "main"},
+                             {"slots", {{{"name", "sun"}, {"kind", "range"}, {"parameter", "lights/sun/intensity"}, {"min", 0.5}, {"max", 2.0}}}},
+                             {"every", 10.0}};
+            add("look_picker.set", looks);
+            c.push_back({"look_picker.set", just({{"name", "main"}, {"transition", 9.0}}), call("look_picker.set", looks)});
+            c.push_back({"look_picker.save_favourite", just({{"favourite", "dusk"}}), call("look_picker.set", looks)});
+            c.push_back({"look_picker.remove", just({{"name", "main"}}), call("look_picker.set", looks)});
+        }
         add("project.set_creative_direction", {{"world", "A cold shore"}});
         c.push_back({"project.write_creative_direction", just({{"field", "mood"}, {"text", "quiet"}}), {}, {}, api::ClientKind::Studio});
         c.push_back({"project.restore_snapshot", [](Rig& r) {

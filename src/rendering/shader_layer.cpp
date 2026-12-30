@@ -23,6 +23,16 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(mix(vec3<f32>(1.0, 0.0, 1.0), vec3<f32>(0.1, 0.0, 0.1), stripe), 1.0);
 }
 )";
+// ADR-3390: the picture under a fading post or late layer, texel for texel.
+constexpr const char* kInputModule = R"(
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);
+}
+@fragment fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(picture, vec2<i32>(at.xy), 0);
+}
+)";
 }
 
 ShaderLayerGpu::ShaderLayerGpu(gpu::Context& context, gpu::ShaderLibrary& shaders, std::uint32_t id)
@@ -116,6 +126,7 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
     layout_ = newLayout;
     pipelineLayout_ = newPipelineLayout;
     pipelines_.clear();
+    preparing_.clear();
     description_ = layer.parsed.description;
     version_ = layer.version;
     targetsVersion_ = 0; // force target rebuild (pass list may have changed)
@@ -159,14 +170,21 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
     return {};
 }
 
-Result<wgpu::RenderPipeline> ShaderLayerGpu::pipelineFor(wgpu::TextureFormat format, bool withDepth) {
-    const std::uint32_t key = static_cast<std::uint32_t>(format) | (withDepth ? 1u << 16 : 0u);
-    if (auto it = pipelines_.find(key); it != pipelines_.end()) {
-        return it->second;
-    }
+void ShaderLayerGpu::describePipeline(std::uint32_t key,
+                                      const std::function<void(const wgpu::RenderPipelineDescriptor&)>& use) const {
     wgpu::ColorTargetState colorTarget{};
-    colorTarget.format = format;
+    colorTarget.format = static_cast<wgpu::TextureFormat>(key & 0xFFFFu);
     colorTarget.writeMask = wgpu::ColorWriteMask::All;
+    // ADR-3390: mix(what is there, the layer, opacity) in every channel, the opacity being the pass's blend constant.
+    // What the layer writes in alpha never was a coverage and is not made one.
+    wgpu::BlendState blend{};
+    blend.color.operation = wgpu::BlendOperation::Add;
+    blend.color.srcFactor = wgpu::BlendFactor::Constant;
+    blend.color.dstFactor = wgpu::BlendFactor::OneMinusConstant;
+    blend.alpha = blend.color;
+    if ((key & kBlended) != 0) {
+        colorTarget.blend = &blend;
+    }
     wgpu::FragmentState fragment{};
     fragment.module = module_;
     fragment.entryPoint = "fs_main";
@@ -177,19 +195,69 @@ Result<wgpu::RenderPipeline> ShaderLayerGpu::pipelineFor(wgpu::TextureFormat for
     depth.depthWriteEnabled = wgpu::OptionalBool::False;
     depth.depthCompare = wgpu::CompareFunction::Always;
     wgpu::RenderPipelineDescriptor desc{};
-    desc.label = "shader-layer-pipeline";
+    desc.label = (key & kBlended) != 0 ? "shader-layer-fade-pipeline" : "shader-layer-pipeline";
     desc.layout = pipelineLayout_;
     desc.vertex.module = module_;
     desc.vertex.entryPoint = "vs_main";
     desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
     desc.primitive.cullMode = wgpu::CullMode::None;
-    desc.depthStencil = withDepth ? &depth : nullptr;
+    desc.depthStencil = (key & kWithDepth) != 0 ? &depth : nullptr;
     desc.multisample.count = 1;
     desc.multisample.mask = 0xFFFFFFFFu;
     desc.fragment = &fragment;
+    use(desc);
+}
 
+void ShaderLayerGpu::prepare(wgpu::TextureFormat outputFormat) {
+    if (!module_) {
+        return;
+    }
+    std::vector<std::uint32_t> keys{static_cast<std::uint32_t>(outputFormat), static_cast<std::uint32_t>(outputFormat) | kBlended};
+    for (const auto& pass : description_.passes) {
+        if (!pass.target.empty()) {
+            keys.push_back(static_cast<std::uint32_t>(pass.floatFormat ? wgpu::TextureFormat::RGBA16Float
+                                                                       : wgpu::TextureFormat::RGBA8Unorm));
+        }
+    }
+    for (const std::uint32_t key : keys) {
+        if (pipelines_.contains(key) || preparing_.contains(key)) {
+            continue;
+        }
+        auto slot = std::make_shared<gpu::BackgroundPipeline>();
+        preparing_[key] = slot;
+        describePipeline(key, [&](const wgpu::RenderPipelineDescriptor& desc) {
+            gpu::startBackgroundRenderPipeline(context_.device(), &desc, slot);
+        });
+    }
+}
+
+std::size_t ShaderLayerGpu::pipelinesPending() const {
+    std::size_t pending = 0;
+    for (const auto& [key, slot] : preparing_) {
+        pending += slot->done ? 0 : 1;
+    }
+    return pending;
+}
+
+Result<wgpu::RenderPipeline> ShaderLayerGpu::pipelineFor(wgpu::TextureFormat format, bool withDepth, bool blended) {
+    const std::uint32_t key = static_cast<std::uint32_t>(format) | (withDepth ? kWithDepth : 0u) | (blended ? kBlended : 0u);
+    if (auto it = pipelines_.find(key); it != pipelines_.end()) {
+        return it->second;
+    }
+    if (auto it = preparing_.find(key); it != preparing_.end() && it->second->done) {
+        const auto slot = it->second;
+        preparing_.erase(it);
+        if (!slot->failed) {
+            pipelines_[key] = slot->pipeline;
+            return slot->pipeline;
+        }
+        // Made again below, where its error is caught and reported.
+    }
     context_.device().PushErrorScope(wgpu::ErrorFilter::Validation);
-    wgpu::RenderPipeline pipeline = gpu::createRenderPipeline(context_.device(), &desc);
+    wgpu::RenderPipeline pipeline;
+    describePipeline(key, [&](const wgpu::RenderPipelineDescriptor& desc) {
+        pipeline = gpu::createRenderPipeline(context_.device(), &desc);
+    });
     std::string error;
     auto future = context_.device().PopErrorScope(
         wgpu::CallbackMode::WaitAnyOnly, [&](wgpu::PopErrorScopeStatus, wgpu::ErrorType type, wgpu::StringView msg) {
@@ -289,6 +357,7 @@ void ShaderLayerGpu::writeUniforms(std::size_t passIndex, const shaders::ShaderL
                                    const ShaderFrameContext& ctx, std::uint32_t passWidth, std::uint32_t passHeight) {
     shaders::StdUniforms u = layer.std;
     u.passIndex = static_cast<float>(passIndex);
+    u.frameIndex = u.frameIndex >= firstFrame_ ? u.frameIndex - firstFrame_ : u.frameIndex; // ADR-3390 (a clock set back counts as it says)
     u.renderSize[0] = static_cast<float>(ctx.width);
     u.renderSize[1] = static_cast<float>(ctx.height);
     u.passSize[0] = static_cast<float>(passWidth);
@@ -311,12 +380,39 @@ void ShaderLayerGpu::writeSceneCamera(const ShaderFrameContext& ctx) {
     gpu::writeBuffer(context_.queue(), sceneCameraBuffer_, 0, &camera, sizeof(camera));
 }
 
+// ADR-3390: see `noteFadedOut`. `readView` is what the coming frame reads as the frame before it.
+void ShaderLayerGpu::startOver(wgpu::CommandEncoder& encoder, float frameIndex) {
+    bool any = false;
+    for (const Target& target : targets_) {
+        if (!target.persistent) {
+            continue;
+        }
+        any = true;
+        wgpu::RenderPassColorAttachment color{};
+        color.view = target.readView();
+        color.loadOp = wgpu::LoadOp::Clear;
+        color.storeOp = wgpu::StoreOp::Store;
+        wgpu::RenderPassDescriptor desc{};
+        desc.label = "shader-layer-start-over";
+        desc.colorAttachmentCount = 1;
+        desc.colorAttachments = &color;
+        encoder.BeginRenderPass(&desc).End();
+    }
+    if (any) {
+        firstFrame_ = frameIndex;
+    }
+}
+
 void ShaderLayerGpu::renderPasses(wgpu::CommandEncoder& encoder, const shaders::ShaderLayer& layer,
                                   const ShaderFrameContext& ctx) {
     if (!module_ || ctx.width == 0 || ctx.height == 0) {
         return;
     }
     ensureTargets(layer, ctx);
+    if (fadedOut_) {
+        fadedOut_ = false;
+        startOver(encoder, layer.std.frameIndex);
+    }
     std::size_t targetIndex = 0;
     for (std::size_t passIndex = 0; passIndex < description_.passes.size(); ++passIndex) {
         const auto& pass = description_.passes[passIndex];
@@ -359,7 +455,8 @@ void ShaderLayerGpu::drawOutput(wgpu::RenderPassEncoder& pass, wgpu::TextureForm
         return;
     }
     ensureTargets(layer, ctx);
-    auto pipeline = pipelineFor(targetFormat, withDepth);
+    const bool blended = layer.opacity < 1.0f; // ADR-3390
+    auto pipeline = pipelineFor(targetFormat, withDepth, blended);
     if (!pipeline) {
         return;
     }
@@ -373,6 +470,11 @@ void ShaderLayerGpu::drawOutput(wgpu::RenderPassEncoder& pass, wgpu::TextureForm
     }
     wgpu::BindGroup group = makeBindGroup(passIndex, ctx, nullptr);
     pass.SetPipeline(*pipeline);
+    if (blended) {
+        const double o = layer.opacity;
+        const wgpu::Color constant{o, o, o, o};
+        pass.SetBlendConstant(&constant);
+    }
     pass.SetBindGroup(0, group);
     pass.Draw(3);
 }
@@ -382,6 +484,19 @@ void ShaderLayerGpu::drawOutput(wgpu::RenderPassEncoder& pass, wgpu::TextureForm
 ShaderStack::ShaderStack(gpu::Context& context, gpu::ShaderLibrary& shaders) : context_(context), shaders_(shaders) {}
 
 void ShaderStack::sync(const shaders::ShaderLayerSet& layers) {
+    // ADR-3390: a frame after the one that compiled them. Begun in that frame, the pipelines it draws with would wait
+    // behind these.
+    if (prepares_ && !toPrepare_.empty()) {
+        for (const std::uint32_t id : toPrepare_) {
+            if (auto* layer = find(id)) {
+                layer->prepare(outputFormat_);
+            }
+        }
+        if (auto r = ensureInputPipeline(outputFormat_); !r) {
+            log::error("shader layers: {}", r.error().message);
+        }
+    }
+    toPrepare_.clear();
     std::vector<std::uint32_t> present;
     for (const auto& layer : layers.layers()) {
         if (layer->stage == shaders::LayerStage::Surface) {
@@ -396,6 +511,7 @@ void ShaderStack::sync(const shaders::ShaderLayerSet& layers) {
             if (auto r = it->second->compile(*layer); !r) {
                 log::error("shader '{}': {}", layer->name, r.error().message);
             }
+            toPrepare_.push_back(layer->id);
         }
     }
     for (auto it = layers_.begin(); it != layers_.end();) {
@@ -410,6 +526,61 @@ void ShaderStack::sync(const shaders::ShaderLayerSet& layers) {
 ShaderLayerGpu* ShaderStack::find(std::uint32_t id) {
     auto it = layers_.find(id);
     return it == layers_.end() ? nullptr : it->second.get();
+}
+
+std::size_t ShaderStack::pipelinesPending() const {
+    std::size_t pending = 0;
+    for (const auto& [id, layer] : layers_) {
+        pending += layer->pipelinesPending();
+    }
+    return pending;
+}
+
+Result<void> ShaderStack::ensureInputPipeline(wgpu::TextureFormat targetFormat) {
+    if (inputPipeline_ && inputPipelineFormat_ == targetFormat) {
+        return {};
+    }
+    auto module = shaders_.compile(kInputModule, "shader-layer-input");
+    if (!module) {
+        return std::unexpected(module.error());
+    }
+    wgpu::ColorTargetState target{};
+    target.format = targetFormat;
+    wgpu::FragmentState fragment{};
+    fragment.module = *module;
+    fragment.entryPoint = "fs_main";
+    fragment.targetCount = 1;
+    fragment.targets = &target;
+    wgpu::RenderPipelineDescriptor desc{};
+    desc.label = "shader-layer-input";
+    desc.vertex.module = *module;
+    desc.vertex.entryPoint = "vs_main";
+    desc.fragment = &fragment;
+    inputPipeline_ = gpu::createRenderPipeline(context_.device(), &desc);
+    if (!inputPipeline_) {
+        return fail("the shader layers' input pipeline did not build");
+    }
+    inputPipelineFormat_ = targetFormat;
+    return {};
+}
+
+Result<void> ShaderStack::drawInput(wgpu::RenderPassEncoder& pass, wgpu::TextureFormat targetFormat, const wgpu::TextureView& input) {
+    const wgpu::Device& device = context_.device();
+    if (auto r = ensureInputPipeline(targetFormat); !r) {
+        return r;
+    }
+    wgpu::BindGroupEntry entry{};
+    entry.binding = 0;
+    entry.textureView = input;
+    wgpu::BindGroupDescriptor desc{};
+    desc.label = "shader-layer-input";
+    desc.layout = inputPipeline_.GetBindGroupLayout(0);
+    desc.entryCount = 1;
+    desc.entries = &entry;
+    pass.SetPipeline(inputPipeline_);
+    pass.SetBindGroup(0, device.CreateBindGroup(&desc));
+    pass.Draw(3);
+    return {};
 }
 
 std::string ShaderStack::errorFor(std::uint32_t id) const {

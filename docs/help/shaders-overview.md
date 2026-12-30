@@ -74,6 +74,17 @@ unorm. `PERSISTENT` double-buffers it so a pass can read its own previous frame 
 write feedback. `WIDTH` and `HEIGHT` accept `$WIDTH`, `$HEIGHT`, numbers, and one multiplication or
 division.
 
+## Fading a layer
+
+Every background, post and late layer has an **Opacity** parameter at `shader/<layer name>/opacity`, from 0 to 1. Drive
+it with a route, a MIDI knob or the timeline.
+
+- At 1 the layer draws as if there were no fade. At 0 it is not drawn and costs nothing.
+- A background layer covers the background layers before it by that much. To cross from one to the next, leave the lower
+  one at 1 and bring the upper one up.
+- A post or late layer mixes its effect with the picture it read.
+- A layer with a `PERSISTENT` target starts again with an empty trail when it comes back from 0.
+
 ## Hot reload
 
 User shader files are watched, about four times a second, and recompiled when they change. Each

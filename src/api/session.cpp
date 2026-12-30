@@ -295,6 +295,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerMaterialTools(registry);
     registerWaterTools(registry);
     registerShaderTools(registry);
+    registerLookPickerTools(registry);
     registerLiveTools(registry);
 }
 
