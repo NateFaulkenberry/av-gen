@@ -106,6 +106,7 @@ TEST_CASE("Gemini's launch files, command line and environment", "[ai][gemini][a
         const auto named = [&](const char* n) { return std::find(names.begin(), names.end(), n) != names.end(); };
         CHECK(named("AGY_CLI_DISABLE_AUTO_UPDATE"));
         CHECK(named("HOME"));
+        CHECK(named("PWD"));
         CHECK_FALSE(named("GEMINI_API_KEY"));
         CHECK_FALSE(named("AVGEN_TEST_LEAK"));
         CHECK_FALSE(named("AVGEN_ATTACH_TICKET"));

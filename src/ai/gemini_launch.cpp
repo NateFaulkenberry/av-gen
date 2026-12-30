@@ -79,6 +79,7 @@ std::vector<std::string> environmentFor(const GeminiLaunchConfig& config) {
     vars.emplace_back("HOME", config.home.string());
     vars.emplace_back("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
     vars.emplace_back("TMPDIR", (config.runDir / "tmp").string() + "/");
+    vars.emplace_back("PWD", (config.runDir / "work").string()); // the hook's shell cannot look for it: it reads nothing around it
     vars.emplace_back("AGY_CLI_DISABLE_AUTO_UPDATE", "1"); // in the runs Studio starts, never the person's own
     std::vector<std::string> out;
     out.reserve(vars.size());
