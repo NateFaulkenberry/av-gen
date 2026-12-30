@@ -698,3 +698,34 @@ TEST_CASE("during a show the shader edits are held for an outside client and the
     }
     CHECK((*s)->call("shader.list", json::object()).success);
 }
+
+TEST_CASE("a layer's opacity is listed, set, saved, and comes back with an undone removal", "[shader-layer-tool][api][undo][adr3390]") {
+    Rig rig("opacity");
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("tint", kTint)}}).success);
+    REQUIRE(rig.call("parameter.set", json{{"path", "shader/tint/opacity"}, {"value", 0.4}}).success);
+    const auto listed = rig.call("shader.list", json::object());
+    REQUIRE(listed.success);
+    const json fade = listed.result.at("layers").at(0).at("opacity");
+    CHECK(fade.at("parameter") == "shader/tint/opacity");
+    CHECK(fade.at("value").get<float>() == Approx(0.4f));
+    // A route moves it like any other parameter.
+    const auto routed = rig.call("modulation.create", json{{"source", "audio.bass"}, {"target", "shader/tint/opacity"}, {"amount", 0.5}});
+    INFO(code(routed));
+    CHECK(routed.success);
+
+    ui::EditHistory history;
+    app::EditCapture capture;
+    capture.begin(rig.engine);
+    REQUIRE(rig.call("shader.remove", json{{"name", "tint"}}).success);
+    history.push(capture.finish(rig.engine, "Remove layer"));
+    CHECK(rig.engine.params().find("shader/tint/opacity") == nullptr);
+    REQUIRE(history.undo(rig.engine).ok());
+    REQUIRE(rig.engine.params().find("shader/tint/opacity") != nullptr);
+    CHECK(rig.engine.params().find("shader/tint/opacity")->baseComponent(0) == Approx(0.4f));
+
+    REQUIRE(rig.call("project.save", json::object()).success);
+    app::Engine read(app::EngineMode::Offline);
+    REQUIRE(read.loadProject(rig.project).has_value());
+    REQUIRE(read.params().find("shader/tint/opacity") != nullptr);
+    CHECK(read.params().find("shader/tint/opacity")->baseComponent(0) == Approx(0.4f));
+}

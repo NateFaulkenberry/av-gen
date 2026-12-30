@@ -1379,10 +1379,12 @@ void SceneRenderer::setInteractivePipelineDeferral(bool on) {
     if (volumes_) {
         volumes_->setDeferredPipelines(on); // ADR-3383
     }
+    shaderStack_->setPrepares(on, kHdrFormat); // ADR-3390
 }
 
 std::size_t SceneRenderer::onDemandPipelinesPending() const {
-    std::size_t pending = (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0);
+    std::size_t pending = (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0) +
+                          shaderStack_->pipelinesPending();
     for (const auto& slot : entityRefractBuilding_) {
         pending += slot && !slot->done ? 1 : 0;
     }
@@ -4296,7 +4298,12 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         updateSpectrum(shaderInputs->frame);
         shaderCtx.audioSpectrum = spectrum_.view;
         for (const auto& layer : layerSet->layers()) {
-            if (layer->enabled && layer->stage == shaders::LayerStage::Background) {
+            if (layer->enabled && layer->opacity <= 0.0f) { // ADR-3390: nothing of it runs, whatever its stage
+                if (auto* gpuLayer = shaderStack_->find(layer->id)) {
+                    gpuLayer->noteFadedOut();
+                }
+            }
+            if (layer->shown() && layer->stage == shaders::LayerStage::Background) {
                 if (auto* gpuLayer = shaderStack_->find(layer->id)) {
                     gpuLayer->renderPasses(encoder, *layer, shaderCtx);
                 }
@@ -6022,7 +6029,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 return;
             }
             for (const auto& layer : layerSet->layers()) {
-                if (layer->enabled && layer->stage == shaders::LayerStage::Background) {
+                if (layer->shown() && layer->stage == shaders::LayerStage::Background) {
                     if (auto* gpuLayer = shaderStack_->find(layer->id)) {
                         gpuLayer->drawOutput(rp, kHdrFormat, false, *layer, shaderCtx);
                         stats_.drawCalls += first ? 1u : 0u;
@@ -6877,7 +6884,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             return {};
         }
         for (const auto& layer : layerSet->layers()) {
-            if (!layer->enabled || layer->stage != which) {
+            if (!layer->shown() || layer->stage != which) {
                 continue;
             }
             auto* gpuLayer = shaderStack_->find(layer->id);
@@ -6907,9 +6914,18 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             // ADR-3274: a label per layer: one project's layers cost nothing alike
             const std::string cost = fmt::format("{} {}", which == shaders::LayerStage::Late ? "late-layer" : "post-layer", layer->id);
             pass.label = cost.c_str();
+            Result<void> under;
             gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
+                if (layer->opacity < 1.0f) { // ADR-3390: the layer over the picture it read
+                    if (auto r = shaderStack_->drawInput(rp, kHdrFormat, postCtx.inputImage); !r) {
+                        under = r;
+                    }
+                }
                 gpuLayer->drawOutput(rp, kHdrFormat, false, *layer, postCtx);
             });
+            if (!under) {
+                return under;
+            }
             ++stats_.drawCalls;
             finalHdr = post_[ping].colorView();
             hdrOutput_ = post_[ping].colorTexture();
