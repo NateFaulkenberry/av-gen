@@ -46,7 +46,7 @@ void Application::initUpdates() {
         if (!ours) {
             reopen_.clear();
         }
-        startCounts_ = !appFolder_.empty();
+        startCounts_ = updates::readyBuilt() && !appFolder_.empty();
     }
     const std::string heldBack = updates::heldBack(updates::keptFolder());
     updates_ = std::make_unique<updates::Updates>(
@@ -58,6 +58,8 @@ void Application::initUpdates() {
             w.live = (host_ != nullptr ? host_->local().showState() : currentShowState()).active ||
                      (store_ != nullptr && store_->show.performanceMode);
             w.rendering = host_ != nullptr && host_->hasJobs();
+            const std::shared_ptr<ai::AgentTask> task = ai_ != nullptr ? ai_->currentTask() : nullptr;
+            w.assistant = task != nullptr && !task->finished();
             if (!w.live && (othersLookedAt_ > w.now || w.now - othersLookedAt_ >= kLookForOthersEvery)) {
                 othersOpen_ = updates::otherCopiesRun(appFolder_);
                 othersLookedAt_ = w.now;
@@ -131,6 +133,10 @@ void Application::serviceUpdates() {
 }
 
 void Application::restartToUpdate() {
+    othersLookedAt_ = 0.0;
+    if (!updates_->mayRestart()) {
+        return;
+    }
     requestClose(ui::CloseIntent::Quit, [this] {
         othersLookedAt_ = 0.0;
         (void)updates_->restart(engine_->projectPath().string());

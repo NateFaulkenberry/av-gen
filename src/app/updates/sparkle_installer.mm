@@ -333,4 +333,6 @@ std::unique_ptr<Installer> makeInstaller(const std::string& appFolder) { return 
 
 std::string publicUpdateKey() { return text([NSBundle.mainBundle objectForInfoDictionaryKey:@"SUPublicEDKey"]); }
 
+bool readyBuilt() { return true; }
+
 } // namespace avgen::app::updates

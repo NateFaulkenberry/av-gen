@@ -75,6 +75,7 @@ struct World {
     std::string heldBack;   // the version this person went back from (going_back.hpp), or empty
     bool live = false;      // a show
     bool rendering = false;
+    bool assistant = false; // it is working on something
     bool othersOpen = false; // another program from this app's folder is running
     std::uint64_t freeBytes = 0;
 };
@@ -102,7 +103,9 @@ public:
     void checkNow();   // Help > Check for Updates..., Settings > Check now
     void fetch();      // "Download" in the notice, with automatic updates off
     void setAutomatic(bool on);
-    // Restart now, once the person has answered the unsaved-changes question. False, and a notice, when it cannot be.
+    // Asked before the unsaved-changes question. False, and a notice, when a render or the assistant is at work.
+    bool mayRestart();
+    // Restart to Update, once the person has answered the unsaved-changes question. False, and a notice, when it cannot be.
     bool restart(const std::string& project);
     // AV Gen is about to end. After this, true means that the prepared version installs.
     bool quitting();
@@ -153,5 +156,7 @@ private:
 // Null without Sparkle.
 [[nodiscard]] std::unique_ptr<Installer> makeInstaller(const std::string& appFolder);
 [[nodiscard]] std::string publicUpdateKey(); // from Info.plist, or empty
+// Whether this is the ready-built app. An app somebody made of their own build (tools/self_built_app.sh) is not.
+[[nodiscard]] bool readyBuilt();
 
 } // namespace avgen::app::updates

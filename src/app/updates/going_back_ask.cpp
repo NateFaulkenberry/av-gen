@@ -22,8 +22,8 @@ bool offerToGoBack(const std::filesystem::path& executable) {
     const std::string app = appFolderOf(executable.string());
     const std::filesystem::path kept = keptFolder();
     const std::string& version = api::version().engine;
-    if (app.empty() || kept.empty()) {
-        return false; // built here
+    if (!readyBuilt() || app.empty() || kept.empty()) {
+        return false;
     }
     if (noteStart(kept, version) < kFailedStarts) {
         return false;

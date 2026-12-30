@@ -4,4 +4,5 @@
 namespace avgen::app::updates {
 std::unique_ptr<Installer> makeInstaller(const std::string& /*appFolder*/) { return nullptr; }
 std::string publicUpdateKey() { return {}; }
+bool readyBuilt() { return false; }
 } // namespace avgen::app::updates

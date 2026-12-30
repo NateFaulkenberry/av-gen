@@ -290,7 +290,7 @@ void Updates::failed(Trouble t, const std::string& why) {
     }
 }
 
-bool Updates::restart(const std::string& project) {
+bool Updates::mayRestart() {
     if (state_ != State::Ready) {
         return false;
     }
@@ -302,11 +302,24 @@ bool Updates::restart(const std::string& project) {
         drop();
         return false;
     }
+    if (w.rendering || w.assistant) {
+        say({.title = "Not yet",
+             .body = std::string(w.rendering ? "A render is running." : "The assistant is working.") + " Restart to Update when it is done.",
+             .command = {}, .secondCommand = {}, .asked = true});
+        return false;
+    }
+    return true;
+}
+
+bool Updates::restart(const std::string& project) {
+    if (!mayRestart()) {
+        return false;
+    }
     memory_.reopen = project;
     memory_.reopenFor = ready_.version;
     remember_();
     state_ = State::Restarting;
-    restartAt_ = w.now;
+    restartAt_ = world_().now;
     installer_->restart();
     return true;
 }

@@ -372,6 +372,27 @@ TEST_CASE("Open: a project from a newer version warns before anything is opened"
     CHECK(s.call.tool.name == "project.open");
 }
 
+TEST_CASE("Open: the recovered copy is offered after Save too, and only when there is one", "[studio][flows]") {
+    const fs::path file = "/p/tide/tide.json";
+    for (const char* copy : {"/p/tide/recovery.json", ""}) {
+        auto flow = makeOpenFlow(OpenRequest{file, false, copy, {}}, openProject(true));
+        FlowStep s = flow->start();
+        REQUIRE(s.ask.kind == AskKind::UnsavedChanges);
+        s = flow->onAnswer(Answer{Choice::Save, {}});
+        REQUIRE(s.kind == StepKind::Call);
+        REQUIRE(s.call.tool.name == "project.save");
+        s = flow->onCall(CallOutcome::success(json::object()));
+        if (*copy != '\0') {
+            REQUIRE(s.kind == StepKind::Ask);
+            CHECK(s.ask.kind == AskKind::RecoveredCopy);
+            s = flow->onAnswer(Answer{Choice::OpenRecovered, {}});
+        }
+        REQUIRE(s.kind == StepKind::Call); // the project that was open is saved: this opens the other one
+        REQUIRE(s.call.tool.name == "project.open");
+        CHECK(s.call.arguments.at("path") == (*copy != '\0' ? std::string(copy) : file.string()));
+    }
+}
+
 TEST_CASE("Open: a failure is the Open-failed sheet, with what to do", "[studio][flows]") {
     const fs::path file = "/p/broken/broken.json";
     auto flow = makeOpenFlow(OpenRequest{file, false}, openProject(false));

@@ -347,6 +347,20 @@ TEST_CASE("Restart to Update quits when the installer is ready, and keeps the pr
     CHECK(r.fake->waiting);
 }
 
+TEST_CASE("Restart to Update waits for a render and for the assistant", "[updates]") {
+    Rig r;
+    r.prepare();
+    SECTION("a render") { r.world.rendering = true; }
+    SECTION("the assistant") { r.world.assistant = true; }
+    CHECK_FALSE(r.updates->restart("/p/a.json"));
+    CHECK(r.fake->restarts == 0);
+    CHECK(r.memory.reopen.empty());
+    CHECK(r.said.back().title == "Not yet");
+    CHECK(r.updates->state() == Updates::State::Ready); // it still installs at an ordinary quit
+    r.world.rendering = r.world.assistant = false;
+    CHECK(r.updates->restart("/p/a.json"));
+}
+
 TEST_CASE("A restart that does not come is given up", "[updates]") {
     Rig r;
     r.prepare();
