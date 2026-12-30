@@ -1050,7 +1050,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     }
     // ADR-3274: each band is proved before the next is submitted; one that did not run ends the frame's work.
     gpu::WorkSlicer* slicer = f.timeline != nullptr ? f.timeline->slicer() : nullptr;
-    if (slicer != nullptr && slicer->failed()) {
+    if (slicer != nullptr && (slicer->failed() || slicer->paused())) {
         return;
     }
     if (timed && liveTiming_) { // ADR-3064: on an idle queue

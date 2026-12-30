@@ -61,6 +61,13 @@ public:
         }
     }
 
+    // A frame whose picture is thrown away: stop it once it has measured for this long, and go on in the next (0: never stop).
+    // While `paused()`, nothing more of the frame is drawn, and its picture is not a picture.
+    void setMeasureBudget(double ms) { budget_.set(ms); }
+    [[nodiscard]] bool paused() const { return budget_.paused(); }
+    // The passes that may be dear are measured again: what draws them has changed (their programs were still compiling).
+    void doubt() { book_.changed(); }
+
     using Draw = std::function<void(wgpu::RenderPassEncoder&, bool first)>;
     void pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
               std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw,
@@ -105,6 +112,7 @@ private:
     SliceBook book_;
     SliceTuning tuning_ = SliceTuning::render();
     ChangeWatch watch_;
+    MeasureBudget budget_;
     bool besideRender_ = false;
     bool enabled_ = false;
     std::uint32_t forcedRows_ = 0;

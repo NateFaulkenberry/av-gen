@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace avgen::gpu {
 
@@ -220,6 +221,42 @@ double BandWalk::wholeMs() const {
     const double overhead = std::max(fixedMs_, std::min(minMs_, tuning_.waitMs));
     const double drawn = std::max(totalMs_ - overhead * static_cast<double>(bands_ - 1), longestMs_);
     return drawn + rowMs_ * static_cast<double>(height_ - next_);
+}
+
+void MeasureBudget::beginFrame() {
+    spentMs_ = 0.0;
+    resumed_ = false;
+    paused_ = false;
+}
+
+BandWalk MeasureBudget::walk(std::string_view label, std::uint32_t width, std::uint32_t height, std::uint32_t changes,
+                             BandWalk fresh) {
+    resumed_ = false;
+    if (!left_) {
+        return fresh;
+    }
+    const std::optional<Left> left = std::exchange(left_, std::nullopt);
+    if (left->label != label || left->width != width || left->height != height || left->changes != changes) {
+        return fresh; // the frame is another one: what was seen of the pass is not this pass
+    }
+    resumed_ = true;
+    return left->walk;
+}
+
+bool MeasureBudget::stopsAfter(double ms, std::string_view label, std::uint32_t width, std::uint32_t height,
+                               std::uint32_t changes, const BandWalk& walk) {
+    spentMs_ += ms;
+    if (budgetMs_ <= 0.0 || spentMs_ < budgetMs_ || walk.finished() || walk.restIsCheap()) {
+        return false;
+    }
+    left_ = Left{std::string(label), width, height, changes, walk};
+    paused_ = true;
+    return true;
+}
+
+void MeasureBudget::measured() {
+    paused_ = resumed_ || (budgetMs_ > 0.0 && spentMs_ >= budgetMs_);
+    resumed_ = false;
 }
 
 } // namespace avgen::gpu

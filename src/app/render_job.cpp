@@ -43,6 +43,11 @@ namespace avgen::app {
 
 namespace {
 
+// ADR-1805: a yielding job's warm-up frame measures its passes for this long, then lets the window's frame go.
+constexpr double kWarmMeasureMs = 80.0;
+// ... and at most this often: a frame that never ends measuring would never start the render.
+constexpr int kWarmMostPieces = 200;
+
 // ADR-320. Never reused within a process, which is the whole point: an address is.
 std::uint64_t nextJobId() {
     static std::atomic<std::uint64_t> counter{0};
@@ -252,6 +257,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                 break;
             }
             warm_->slicer().adoptBook(*sliceBook_);
+            warm_->slicer().setMeasureBudget(kWarmMeasureMs);
             // The job's tier and supersampling, set as `startRendererSetup` sets them: which material programs a frame
             // asks for (and so which ones this renderer compiles for the job's) depends on the tier.
             {
@@ -293,7 +299,9 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (!warm_->prepareTextures(engine_->scene(), mips_, deadline)) {
                 return false;
             }
-            if (warmFrames_ == 0) {
+            if (warm_->slicer().paused()) {
+                // the same frame again, from where its measuring stopped
+            } else if (warmFrames_ == 0) {
                 warm_->setForeseenLitFeatures(foreseenFeatures());
             } else if (warmFrames_ == 1) {
                 // What the scene may draw later too, so that no frame of the job builds it on this thread.
@@ -317,7 +325,14 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             context_.submit(commands);
             gpuIdle_ = context_.queue().OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly,
                                                             [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
-            ++warmFrames_;
+            // Asked now: they may land before the start next looks.
+            warmWaited_ = warmWaited_ || warm_->compiledMaterialsPending() + warm_->onDemandPipelinesPending() > 0;
+            if (!warm_->slicer().paused()) {
+                ++warmFrames_;
+            } else if (++warmPieces_ == kWarmMostPieces) {
+                log::warn("render: the warm-up frame stopped {} times to measure its passes; the rest is measured in one go", warmPieces_);
+                warm_->slicer().setMeasureBudget(0.0);
+            }
             stage_ = StartStage::WarmWait;
             return false; // the frame is on the GPU: the window's frame goes next
         }
@@ -325,7 +340,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (!gpuIdlePolled()) {
                 return false;
             }
-            if (warmFrames_ < 2) {
+            if (warmFrames_ < (warmMeasured_ ? 3 : 2) || warm_->slicer().paused()) {
                 stage_ = StartStage::WarmSubmit;
                 break;
             }
@@ -339,6 +354,14 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             const bool timedOut = std::chrono::steady_clock::now() - warmCompileBegan_ > std::chrono::minutes(10);
             if (warm_->compiledMaterialsPending() + warm_->onDemandPipelinesPending() > 0 && !timedOut) {
                 return false; // the window's frame goes next
+            }
+            if (warmWaited_ && !warmMeasured_ && !timedOut) {
+                // It drew stand-ins, and left out what had no pipeline yet. Once more with the real ones, so that the job's
+                // own renderer meets no pass that nobody measured.
+                warmMeasured_ = true;
+                warm_->slicer().doubt();
+                stage_ = StartStage::WarmSubmit;
+                break;
             }
             if (timedOut) {
                 log::warn("render: the material programs were not compiled after 10 minutes; the job's renderer "
