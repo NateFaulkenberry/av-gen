@@ -515,11 +515,12 @@ Output schema: `{"additionalProperties":true,"properties":{"endTime":{"descripti
 
 MCP name `capability_list`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every operation described. Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.
+The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every operation described. The list holds what fits one reply: when `nextOffset` is a number, `moreDomains` names the domains not in it; pass it as `offset` for them, or one as `domain`. Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `domain` | string |  |  | Only this domain, with each operation's description, e.g. 'asset' |
+| `offset` | integer |  | >= 0.0 | Skip this many domains (a previous page's nextOffset) |
 
 Output: not yet described (listed in `schemas/tools-without-output-schema.json`).
 

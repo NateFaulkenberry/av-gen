@@ -310,4 +310,36 @@ nlohmann::json capabilityAnswer(const ToolRegistry& registry, const app::Engine&
     return doc;
 }
 
+nlohmann::json capabilityPage(nlohmann::json document, std::size_t offset, std::size_t budget) {
+    const nlohmann::json domains = std::move(document.at("domains"));
+    nlohmann::json page = offset == 0 ? std::move(document) : nlohmann::json::object();
+    page["domains"] = nlohmann::json::array();
+    page["offset"] = offset;
+    page["nextOffset"] = nullptr;
+    std::size_t later = 0; // what naming the domains still to come takes
+    for (std::size_t i = offset; i < domains.size(); ++i) {
+        later += domains[i].at("id").dump().size() + 1;
+    }
+    std::size_t used = page.dump().size() + std::string_view(R"(,"moreDomains":[])").size() + 8;
+    std::size_t i = offset;
+    for (; i < domains.size(); ++i) {
+        const std::size_t size = domains[i].dump().size() + 1;
+        const std::size_t rest = later - (domains[i].at("id").dump().size() + 1);
+        if (i > offset && used + size + rest > budget) {
+            break;
+        }
+        used += size;
+        later = rest;
+        page["domains"].push_back(domains[i]);
+    }
+    if (i < domains.size()) {
+        page["nextOffset"] = i;
+        page["moreDomains"] = nlohmann::json::array();
+        for (; i < domains.size(); ++i) {
+            page["moreDomains"].push_back(domains[i].at("id"));
+        }
+    }
+    return page;
+}
+
 } // namespace avgen::ai
