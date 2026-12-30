@@ -217,7 +217,15 @@ public:
             std::filesystem::create_directories(file.parent_path(), ec);
         }
         auto writer = std::unique_ptr<FfmpegWriter>(new FfmpegWriter(file, settings));
-        if (auto spawned = writer->spawn(exe, ffmpegArguments(file, settings, plan)); !spawned) {
+        // ADR-3414: ffmpeg works in the file's folder and is given only the name: it opens the file a second time when it
+        // finishes, and its working folder goes along when a folder above is renamed.
+        VideoSettings there = settings;
+        if (!there.audio.empty()) {
+            there.audio = std::filesystem::absolute(there.audio);
+        }
+        const std::filesystem::path folder = file.has_parent_path() ? file.parent_path() : std::filesystem::path(".");
+        const std::filesystem::path program = exe.has_parent_path() ? std::filesystem::absolute(exe) : exe;
+        if (auto spawned = writer->spawn(program, ffmpegArguments("." / file.filename(), there, plan), folder); !spawned) {
             return std::unexpected(spawned.error());
         }
         log::info("video: ffmpeg backend ({}), {} {}x{} @ {} fps -> {}", exe.string(), plan.encoder,
@@ -289,7 +297,8 @@ private:
         return std::unexpected(*error_);
     }
 
-    Result<void> spawn(const std::filesystem::path& exe, const std::vector<std::string>& args) {
+    Result<void> spawn(const std::filesystem::path& exe, const std::vector<std::string>& args,
+                       const std::filesystem::path& folder) {
         // stderr goes to a temp log so failures can be explained.
         std::string tmpl = (std::filesystem::temp_directory_path() / "avgen_ffmpeg_XXXXXX").string();
         std::vector<char> nameBuf(tmpl.begin(), tmpl.end());
@@ -329,6 +338,12 @@ private:
         posix_spawn_file_actions_adddup2(&actions, fds[0], STDIN_FILENO); // dup2 clears CLOEXEC
         posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
         posix_spawn_file_actions_adddup2(&actions, logFd, STDERR_FILENO);
+
+#if defined(__APPLE__) && defined(__MAC_OS_X_VERSION_MIN_REQUIRED) && __MAC_OS_X_VERSION_MIN_REQUIRED >= 260000
+        posix_spawn_file_actions_addchdir(&actions, folder.c_str());
+#else
+        posix_spawn_file_actions_addchdir_np(&actions, folder.c_str());
+#endif
 
         std::vector<std::string> argvStore;
         argvStore.reserve(args.size() + 1);

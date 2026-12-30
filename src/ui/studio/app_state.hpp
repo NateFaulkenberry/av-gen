@@ -76,6 +76,7 @@ struct StudioFacts {
     bool scratchRun = false;                 // launched with only --audio: work with no project file
     bool perform = false;                    // Studio is in Perform mode
     bool gone = false;                       // ADR-3414: the open project was renamed, moved or deleted
+    std::string followsWhen;                 // gone, and AV Gen goes on in its new place when this is so ("the render ends")
     int jobsActive = 0;                      // queued or running jobs, every source
     int agentTasksActive = 0;                // agent tasks working or waiting
 };

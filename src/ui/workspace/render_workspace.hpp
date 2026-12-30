@@ -90,6 +90,8 @@ struct RenderHost {
     std::function<ViewportSuspension()> viewportSuspension;
     // The video backends this build has, in words ("native: ..., ffmpeg: ...").
     std::function<std::string()> videoBackends;
+    // ADR-3414: the project is not where it was and AV Gen has yet to follow it: the queue waits.
+    std::function<bool()> projectAway;
 };
 
 class RenderWorkspace {
@@ -105,6 +107,9 @@ public:
 
     // Sets the form up to render a recorded take as a video (ADR-3340).
     void useTake(const std::string& name);
+
+    // ADR-3414: the open project's folder was renamed or moved.
+    void projectMoved(const FolderMove& move);
 
     // Actions (the buttons run these).
     void renderNow();
@@ -129,6 +134,7 @@ private:
     void drawCard(const ResultCard& card);
     void refreshOutputs(studio::Clock::time_point now);
     void refreshRenderers();
+    void readOutputs();
     [[nodiscard]] ProjectRenderFacts facts() const { return host.facts ? host.facts() : ProjectRenderFacts{}; }
     [[nodiscard]] std::string stamp();
     [[nodiscard]] std::filesystem::path videosFolder() const;

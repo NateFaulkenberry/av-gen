@@ -2086,6 +2086,7 @@ void Engine::finishSave() {
 void Engine::setProjectPath(const std::filesystem::path& path) {
     projectPath_ = path;
     projectHome_.follow(projectHome());
+    followsWhen_.clear();
 }
 
 std::filesystem::path Engine::projectHome() const {
@@ -2100,7 +2101,7 @@ bool Engine::projectGone() const { return projectFolderGone(projectHome()); }
 
 std::filesystem::path Engine::projectMovedTo() const { return projectGone() ? projectHome_.where() : std::filesystem::path(); }
 
-std::string Engine::projectGoneMessage() const { return avgen::projectGoneMessage(projectHome(), projectMovedTo()); }
+std::string Engine::projectGoneMessage() const { return avgen::projectGoneMessage(projectHome(), projectMovedTo(), followsWhen_); }
 
 Result<void> Engine::mayWriteInProject(const std::filesystem::path& target) const {
     if (!projectGone()) {

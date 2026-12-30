@@ -61,6 +61,12 @@ struct ProjectHooks {
     std::function<OpenRecord()> currentOpenRecord;
     // ADR-3414: what to say when the open project's folder was renamed, moved or deleted, or "". Optional.
     std::function<std::string()> projectGone;
+    // ADR-3414: goes on with the open project in its new place, when it was renamed or moved and is certainly the same one.
+    struct Followed {
+        std::optional<FolderMove> move; // it does so from now on
+        std::string waits;              // it will, when this is so ("the render ends")
+    };
+    std::function<Followed()> followProject;
     // Seconds since the Unix epoch.
     std::function<std::int64_t()> now;
     // Does a path exist (Studio's own check before a create). Defaults to std::filesystem::exists.
@@ -227,6 +233,9 @@ private:
 
     [[nodiscard]] bool refuseSave(); // during a show or another action: says so, true when refused
     void sayOnce(std::string text);
+    // Whether the project is where it was, and AV Gen's following it when it is not.
+    void lookForProject();
+    std::string followsWhen_;
     bool toldGone_ = false; // that the project's folder is gone, said once
     Clock::time_point askedGone_{};
     bool toldWaiting_ = false; // "saves when the show stops", said once

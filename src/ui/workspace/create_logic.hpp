@@ -446,6 +446,8 @@ public:
     // How many times the store's agents were made again (a test counts them over unchanged frames).
     [[nodiscard]] std::uint64_t agentProjections() const { return projections_; }
     [[nodiscard]] const std::filesystem::path& journalFile() const { return journalFile_; }
+    // ADR-3414: the open project's folder was renamed or moved: the journal and the conversation go on there.
+    void projectMoved(const FolderMove& move);
     // Moves with every record written or to be written (review frames among them).
     [[nodiscard]] std::uint64_t journalWrites() const { return journalWrites_; }
     [[nodiscard]] JournalFacts journalFacts() const;
@@ -460,6 +462,7 @@ public:
 
 private:
     void adoptProject(std::set<std::string> foreign);
+    void setPrimer(); // plane
     [[nodiscard]] const Iteration* runningHere() const; // the plane's running task, when it is this project's
     struct NotesToSend {
         std::vector<std::string> ids;

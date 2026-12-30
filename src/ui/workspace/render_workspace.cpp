@@ -123,7 +123,7 @@ void RenderWorkspace::update(studio::Clock::time_point now) {
     }
     if (!queue_.empty()) {
         QueueFacts qf;
-        qf.submitEnabled = store_->availability.gate(session::tool::render_start).enabled();
+        qf.submitEnabled = store_->availability.gate(session::tool::render_start).enabled() && !(host.projectAway && host.projectAway());
         qf.ownUnfinished = ownUnfinishedRenders(store_->jobs.jobs);
         qf.callInFlight = callInFlight_ || !pendingJob_.empty();
         if (queueDue(queue_, qf)) {
@@ -140,6 +140,21 @@ void RenderWorkspace::update(studio::Clock::time_point now) {
         refreshOutputs(now);
         refreshRenderers();
     }
+}
+
+void RenderWorkspace::readOutputs() {
+    cards_ = parseOutputs(outputsJson_);
+    for (ResultCard& c : cards_) {
+        c.older = standingOf(c) == OutputStanding::Older;
+    }
+}
+
+void RenderWorkspace::projectMoved(const FolderMove& move) {
+    moveForm(form_, move);
+    std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", form_.path.c_str());
+    queue_.projectMoved(move);
+    api::movePaths(outputsJson_, move);
+    readOutputs();
 }
 
 void RenderWorkspace::refreshRenderers() {
@@ -188,19 +203,16 @@ void RenderWorkspace::refreshOutputs(studio::Clock::time_point now) {
     }
     session::CallSpec spec;
     spec.route = session::Route::Deferred; // walks the project's folders: never on the frame
-    spec.onDone = [this, generation](const api::CallResult& r) {
+    spec.onDone = [this, generation, folder = store_->session.project.folder](const api::CallResult& r) {
         outputsPending_ = false;
-        if (store_->session.generation != generation) {
+        if (store_->session.generation != generation || store_->session.project.folder != folder) {
             outputsKnown_ = false;
             return;
         }
         outputsKnown_ = true;
         if (r.success) {
             outputsJson_ = r.result;
-            cards_ = parseOutputs(outputsJson_);
-            for (ResultCard& c : cards_) {
-                c.older = standingOf(c) == OutputStanding::Older;
-            }
+            readOutputs();
             outputsError_.clear();
         } else {
             outputsError_ = r.error ? r.error->message : std::string("output.list failed");

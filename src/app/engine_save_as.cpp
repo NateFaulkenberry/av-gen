@@ -696,12 +696,33 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
 
 std::function<void()> Engine::followMovedProject() {
     const fs::path now = projectMovedTo();
-    if (now.empty()) {
-        return {};
-    }
+    return now.empty() ? std::function<void()>{} : moveSessionTo(now, nullptr);
+}
+
+std::function<void()> Engine::moveSessionTo(const fs::path& now, bool* namesChanged) {
+    bool sceneNamesChanged = false;
     const fs::path given = projectHome();
     const fs::path real = realPath(given);
+    // A name that leads out of the project (`../music/a.wav`) was written from the old place, and is whole from here on
+    // unless it leads to the same file from the new one.
+    const fs::path base = realPath(registry_.resolve("."));
+    fs::path newBase = base;
+    const bool baseMoves = FolderMove{real, now}.apply(newBase);
+    const auto outside = [&](const fs::path& p) -> std::optional<fs::path> {
+        if (!baseMoves || p.empty() || p.is_absolute() || p.generic_string().starts_with("asset://")) {
+            return std::nullopt;
+        }
+        const fs::path was = (base / p).lexically_normal();
+        if (below(was, real) || (newBase / p).lexically_normal() == was) {
+            return std::nullopt;
+        }
+        sceneNamesChanged = true;
+        return was;
+    };
     const auto move = [&](fs::path& p) {
+        if (auto was = outside(p)) {
+            p = *was;
+        }
         if (!p.is_absolute()) {
             return; // named from a folder that is moved below
         }
@@ -716,8 +737,8 @@ std::function<void()> Engine::followMovedProject() {
     };
     const auto moveName = [&](std::string& name) {
         fs::path p(name);
+        move(p);
         if (p.is_absolute()) {
-            move(p);
             name = p.string();
         }
     };
@@ -744,7 +765,88 @@ std::function<void()> Engine::followMovedProject() {
         }
     }
     restoreSessionFiles(std::move(s), false);
+    if (namesChanged != nullptr) {
+        *namesChanged = sceneNamesChanged;
+    }
     return [this, before] { restoreSessionFiles(SessionFiles(*before), false); };
+}
+
+fs::path Engine::renamedTo() const {
+    if (projectPath_.empty()) {
+        return {};
+    }
+    const fs::path now = projectHome_.movedTo();
+    const fs::path home = projectHome();
+    std::error_code ec;
+    // Something has the old name: another item, or this one after a change of capital letters only.
+    if (now.empty() || inTrash(now) || (!projectGone() && !fs::equivalent(home, now, ec))) {
+        return {};
+    }
+    // The folder is the same one (it was held open); the project must still be in it.
+    const fs::path file = now / projectPath_.filename();
+    if (fs::exists(package::recordFile(now), ec)) {
+        const auto recorded = package::projectFileIn(now);
+        return recorded && *recorded == file ? now : fs::path{};
+    }
+    const std::vector<fs::path> projects = package::projectsIn(now);
+    return std::ranges::find(projects, file) != projects.end() ? now : fs::path{};
+}
+
+std::optional<FolderMove> Engine::renamePending() const {
+    const fs::path now = renamedTo();
+    return now.empty() ? std::nullopt : std::optional(FolderMove{projectHome(), now});
+}
+
+std::optional<FolderMove> Engine::followRename() {
+    finishSave();
+    const fs::path now = renamedTo();
+    if (now.empty()) {
+        return std::nullopt;
+    }
+    const FolderMove move{projectHome(), now};
+    const fs::path file = now / projectPath_.filename();
+    // Names that lead out of the project are written from its place, so a project moved elsewhere has to be saved again.
+    const json before = projectBaselineValid_ ? projectDocument(projectPath_) : json();
+    MovedScene was;
+    was.projectGeneration = projectGeneration_;
+    was.base = realPath(registry_.resolve("."));
+    was.folder = compositionPath_.empty() ? was.base : realPath(compositionPath_).parent_path();
+    was.whole = {realPath(move.from), now};
+    // How many of the files the scene names are found, once the project's own are looked for where they are now.
+    const auto found = [&](const FolderMove& whole) {
+        std::size_t n = 0;
+        if (const scene::Composition* comp = composition()) {
+            json document = comp->toJson();
+            const fs::path base = realPath(registry_.resolve("."));
+            const fs::path folder = compositionPath_.empty() ? base : realPath(compositionPath_).parent_path();
+            scene::forEachSceneFile(document, folder, [&](const scene::SceneFileRef& ref) {
+                const std::string written = ref.value.get<std::string>();
+                const bool byRegistry = ref.base == scene::SceneFileRef::Base::Registry || written.starts_with("asset://");
+                fs::path file = (byRegistry ? registry_.resolve(written) : folder / written).lexically_normal();
+                (void)whole.apply(file);
+                n += isFile(file) ? 1 : 0;
+            });
+        }
+        return n;
+    };
+    const std::size_t had = found(was.whole);
+    bool sceneNames = false;
+    const std::function<void()> back = moveSessionTo(now, &sceneNames);
+    if (found({}) < had) { // it names something outside itself in a way that only works from the old place
+        back();
+        return std::nullopt;
+    }
+    movedScenes_.push_back(std::move(was));
+    setProjectPath(file);
+    if (sceneNames && !compositionPath_.empty()) {
+        sceneFileAhead_ = true;
+    }
+    if (projectBaselineValid_ && (sceneNames || before != projectDocument(projectPath_))) {
+        bumpProjectRevision();
+    }
+    followedRenames_.push_back(move);
+    log::info("project: it was renamed or moved while it was open; now working in '{}'", now.string());
+    return move;
 }
 
 std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs(const fs::path& path, const SaveAsOptions& options) {
@@ -1208,7 +1310,8 @@ json Engine::sceneFromHistory(json document) const {
                 source += ".graph.json"; // a graph may be named without its extension
             }
             const auto moved = it->placed.find(source);
-            const fs::path now = moved != it->placed.end() ? moved->second : source;
+            fs::path now = moved != it->placed.end() ? moved->second : source;
+            (void)it->whole.apply(now);
             if (isFile(now)) {
                 ref.value = now.lexically_relative(here).generic_string();
             }

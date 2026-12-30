@@ -41,8 +41,12 @@ file back, or take out what uses it, and export again.
 
 ## The project was renamed or moved while it was open
 
-AV Gen says where the project is now and stops writing to it. Your changes are safe: use **Save As** to
-keep them in a new project, with the files the project uses. Or open the project where it is now: AV Gen
+AV Gen goes on with the project where it is now, and says so. When the assistant, a recording or a show is
+at work in it, AV Gen does that when they have finished; until then Save waits.
+
+AV Gen does not go on with a project that was put in the Trash or deleted, that was moved to another disk, or
+whose old name something else has now. It stops writing to it and says so. Your changes are safe: use **Save As**
+to keep them in a new project, with the files the project uses. Or open the project where it is now: AV Gen
 offers the changes that were not saved.
 
 ## A panel has vanished, or the world fills the whole window

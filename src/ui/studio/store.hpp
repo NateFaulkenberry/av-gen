@@ -23,6 +23,7 @@
 // `ui::Selection`: node, light and camera refs, the last one primary), and `workspace.project.subject` the one
 // `InspectedSubject`. A3 moves the three legacy selection stores onto them in Phase B.
 
+#include "core/project_folder.hpp"
 #include "ui/session/availability.hpp"
 #include "ui/session/job_feed.hpp"
 #include "ui/session/views.hpp"
@@ -240,6 +241,9 @@ public:
     // A new session.info (the poller's). Updates session, show and availability; moves the generation when another
     // project is open, which resets the per-project workspace state. Returns true when the generation moved.
     bool applyInfo(const session::SessionInfoView& info);
+    // ADR-3414: the open project's folder was renamed or moved and the engine works there: the same project, so nothing of
+    // the session is reset.
+    void projectMoved(const FolderMove& move);
     // The engine's own project generation (Engine::projectGeneration), read once a frame by Studio: catches the same
     // file opened again, which session.info cannot. Returns true when the generation moved.
     bool noteEngineGeneration(std::uint64_t engineGeneration);
@@ -293,6 +297,7 @@ private:
     void selectionChanged();
 
     std::uint64_t version_ = 0;
+    std::optional<FolderMove> movedLast_; // until the session's own view has the new place
     std::optional<std::uint64_t> engineGeneration_;
     std::uint64_t seenSelection_ = 0; // the selection's version the subject was last derived from
 };

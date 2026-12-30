@@ -1178,18 +1178,36 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
                           journal.session ? journal.session->claudeSession : std::string{});
         sessionGeneration_ = plane->conversation().generation;
         // OQ6: a conversation whose transcript is lost is briefed afresh from this project's journal, read when needed.
-        plane->setPrimer([file = journalFile_] {
-            if (file.empty()) {
-                return std::string{};
-            }
-            auto read = app::readJournal(file);
-            return read ? app::journalPrimer(*read) : std::string{};
-        });
+        setPrimer();
     }
     review_.load(journal.reviewSet, journal.reviews);
     notes_.reset(std::move(journal.notes));
     log_.reset(std::move(journal), runToken_, std::move(foreign));
     waiting_.clear();
+}
+
+void CreateModel::setPrimer() {
+    plane->setPrimer([file = journalFile_] {
+        if (file.empty()) {
+            return std::string{};
+        }
+        auto read = app::readJournal(file);
+        return read ? app::journalPrimer(*read) : std::string{};
+    });
+}
+
+void CreateModel::projectMoved(const FolderMove& move) {
+    if (!move.apply(journalFile_)) {
+        return;
+    }
+    for (Pending& p : pending_) {
+        move.apply(p.journal);
+    }
+    record(notes_.projectMoved(move));
+    if (plane != nullptr) {
+        plane->projectMoved(move.to);
+        setPrimer();
+    }
 }
 
 void CreateModel::append(const nlohmann::json& record) { write({record}, journalFile_, journalWritable_); }

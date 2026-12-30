@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <cstdlib>
 #include <future>
 #include <map>
@@ -96,6 +97,7 @@ struct EngineHost::Pending {
     // ADR-3354: what the job logged on the thread its start runs on; taken into `warnings` when the start is over.
     std::shared_ptr<std::vector<std::string>> startWarnings = std::make_shared<std::vector<std::string>>();
     std::string startPhase; // the last one told
+    bool loadAgain = false; // the project was renamed while it loaded
     bool starting = false; // the job's start has begun (a yielding job's runs a stage per step)
     [[nodiscard]] const std::string& id() const { return request.jobId; }
 };
@@ -555,6 +557,77 @@ void EngineHost::resumeAfterShow() {
     }
 }
 
+void EngineHost::followProject() {
+    lookedForProject_ = Clock::now();
+    std::vector<FolderMove> moves;
+    const auto& followed = engine().followedRenames();
+    for (; movesSeen_ < followed.size(); ++movesSeen_) {
+        moves.push_back(followed[movesSeen_]);
+    }
+    if (auto pending = engine().renamePending()) {
+        moves.push_back(std::move(*pending));
+    }
+    const auto relocate = [this](const FolderMove& move) {
+        if (move.from == move.to) {
+            return;
+        }
+        const auto one = [&](Pending& p) {
+            if (p.local) {
+                return; // it reads and writes what its own settings say
+            }
+            (void)move.apply(p.request.file);
+            (void)move.apply(p.request.outputDir);
+            (void)move.apply(p.request.takeDir);
+            if (p.job) {
+                return; // it has loaded what it draws
+            }
+            // The copy of the project it will load names files in the folder.
+            std::ifstream in(p.request.project);
+            json copy = json::parse(in, nullptr, false);
+            if (copy.is_discarded()) {
+                return;
+            }
+            json moved = copy;
+            const fs::path folder = p.request.project.parent_path();
+            const std::function<void(json&)> walk = [&](json& v) {
+                if (v.is_structured()) {
+                    for (json& child : v) {
+                        walk(child);
+                    }
+                } else if (v.is_string() && v.get_ref<const std::string&>().find('/') != std::string::npos) {
+                    const fs::path named(v.get_ref<const std::string&>());
+                    if (fs::path whole = named.is_absolute() ? named : folder / named; move.apply(whole)) {
+                        v = whole.string();
+                    }
+                }
+            };
+            walk(moved);
+            if (moved != copy) {
+                if (auto w = writeFileAtomic(p.request.project, moved.dump(2) + "\n"); !w) {
+                    log::warn("jobs: {}: {}", p.id(), w.error().message);
+                }
+                p.loadAgain = p.preparing.valid();
+            }
+        };
+        if (active_) {
+            one(*active_);
+        }
+        for (const auto& p : pending_) {
+            one(*p);
+        }
+    };
+    std::error_code ec;
+    for (const FolderMove& m : moves) {
+        if (m.from == projectWas_) { // renamed more than once before the project was followed
+            relocate({projectNow_, m.to});
+        }
+        relocate(m);
+        relocate({fs::weakly_canonical(m.from.parent_path(), ec) / m.from.filename(), m.to});
+        projectWas_ = m.from;
+        projectNow_ = m.to;
+    }
+}
+
 bool EngineHost::stepJobs() {
     if (inStep_ || !backend_) {
         return active_ != nullptr || !pending_.empty();
@@ -592,6 +665,10 @@ bool EngineHost::stepJobs() {
         if (active_) {
             end(*active_);
         }
+    }
+
+    if ((active_ || !pending_.empty()) && Clock::now() - lookedForProject_ >= std::chrono::seconds(1)) {
+        followProject();
     }
 
     // Jobs cancelled while queued (or held) never start.
@@ -729,6 +806,10 @@ bool EngineHost::stepJobs() {
                         });
                     }
                 }
+                return true;
+            }
+            if (std::exchange(p.loadAgain, false)) {
+                (void)p.preparing.get(); // it may have looked for files where they no longer were
                 return true;
             }
             Result<std::unique_ptr<GpuRenderJob>> made = std::unexpected(Error{"not prepared"});
@@ -958,6 +1039,7 @@ void EngineHost::reportRunning(Pending& a, const GpuJobProgress& g) {
 }
 
 void EngineHost::finishActive() {
+    followProject();
     std::unique_ptr<Pending> owned = std::move(active_);
     Pending& a = *owned;
     const GpuJobOutcome out = a.job->outcome();

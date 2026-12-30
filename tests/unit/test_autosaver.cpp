@@ -4,6 +4,7 @@
 #include "api/session.hpp"
 #include "app/autosaver.hpp"
 #include "app/engine.hpp"
+#include "audio/audio_file.hpp"
 #include "scene/composition.hpp"
 #include "support/log_capture.hpp"
 
@@ -660,4 +661,120 @@ TEST_CASE("a deleted project keeps its changes too", "[autosave][engine][moved]"
     app::Engine reopened(app::EngineMode::Offline);
     REQUIRE(reopened.loadProject(rig.root / "kept" / "kept.json").has_value());
     CHECK(reopened.composition()->toJson().dump().find("still here") != std::string::npos);
+}
+
+// ---- ADR-3414: the open project is followed to its new name
+
+TEST_CASE("an open project that was renamed or moved is worked on where it is now", "[autosave][engine][moved][follow]") {
+    for (const char* name : kFolders) {
+        INFO(name);
+        Rig rig("follow", name);
+        const fs::path old = rig.project().parent_path();
+        rig.edit("before the rename");
+        const json before = rig.engine.composition()->toJson();
+        const fs::path now = rig.root / "elsewhere" / (std::string("renamed") + old.extension().string());
+        fs::create_directories(now.parent_path());
+        fs::rename(old, now);
+        rig.tick(5.0); // a recovery copy, made before the project is followed
+
+        const std::optional<FolderMove> move = rig.engine.followRename();
+        REQUIRE(move.has_value());
+        rig.saver->moved(*move);
+        CHECK(rig.project() == now / "show.json");
+        CHECK(rig.engine.compositionPath() == now / "show.scene.json");
+        CHECK_FALSE(rig.engine.projectGone());
+        CHECK(rig.engine.revisions().dirty()); // what was not saved is still not saved
+        CHECK(rig.engine.composition()->toJson() == before);
+        CHECK_FALSE(rig.engine.followRename().has_value());
+
+        // Autosave and Save write there, and nothing appears under the old name.
+        rig.edit("after the rename");
+        rig.tick(800.0);
+        CHECK(read(now / "show.scene.json").find("after the rename") != std::string::npos);
+        CHECK(rig.engine.revisions().dirty());
+        rig.ok("project.save", json::object());
+        CHECK_FALSE(rig.engine.revisions().dirty());
+        rig.tick(810.0);
+        CHECK(entriesNamed(now, "recovery") == 0);
+        CHECK_FALSE(fs::exists(old));
+        app::Engine reopened(app::EngineMode::Offline);
+        REQUIRE(reopened.loadProject(now / "show.json").has_value());
+        CHECK(reopened.composition()->toJson().dump().find("after the rename") != std::string::npos);
+
+        // Again, and Don't Save puts the last save back there.
+        const fs::path third = rig.root / (std::string("third") + old.extension().string());
+        fs::rename(now, third);
+        const auto again = rig.engine.followRename();
+        REQUIRE(again.has_value());
+        rig.saver->moved(*again);
+        const std::string saved = read(third / "show.scene.json");
+        rig.edit("not wanted");
+        rig.tick(1700.0);
+        CHECK(read(third / "show.scene.json") != saved);
+        rig.ok("project.close", {{"ifDirty", "discard"}});
+        rig.tick(1710.0);
+        CHECK(read(third / "show.scene.json") == saved);
+        CHECK_FALSE(fs::exists(now));
+    }
+}
+
+TEST_CASE("a project that is not certainly the same one, or is in the Trash, is not followed", "[autosave][engine][moved][follow]") {
+    Rig rig("notfollowed", "show.avgen");
+    const fs::path file = rig.project();
+    const fs::path old = file.parent_path();
+    const fs::path now = rig.root / "renamed.avgen";
+    CHECK_FALSE(rig.engine.followRename().has_value()); // where it was
+    SECTION("in the Trash") {
+        fs::create_directories(rig.root / ".Trash");
+        fs::rename(old, rig.root / ".Trash" / "show.avgen");
+        CHECK_FALSE(rig.engine.followRename().has_value());
+    }
+    SECTION("deleted") {
+        fs::remove_all(old);
+        CHECK_FALSE(rig.engine.followRename().has_value());
+    }
+    SECTION("something else has its old name now") {
+        fs::rename(old, now);
+        fs::create_directories(old);
+        CHECK_FALSE(rig.engine.followRename().has_value());
+    }
+    SECTION("the project was taken out of the folder") {
+        fs::rename(old, now);
+        fs::rename(now / "show.json", rig.root / "show.json");
+        CHECK_FALSE(rig.engine.followRename().has_value());
+    }
+    CHECK(rig.project() == file);
+}
+
+TEST_CASE("a project renamed only in its capital letters is followed", "[autosave][engine][moved][follow]") {
+    Rig rig("capitals", "show.avgen");
+    const fs::path old = rig.project().parent_path();
+    const fs::path now = rig.root / "Show.avgen";
+    fs::rename(old, now);
+    if (!fs::exists(old)) {
+        SKIP("this disk tells capital letters apart");
+    }
+    const auto move = rig.engine.followRename();
+    REQUIRE(move.has_value());
+    CHECK(rig.project().parent_path().filename() == "Show.avgen");
+    CHECK_FALSE(rig.engine.followRename().has_value());
+}
+
+TEST_CASE("what a followed project names outside itself is still found", "[autosave][engine][moved][follow]") {
+    Rig rig("outside", "a/show.avgen");
+    const fs::path clip = rig.root / "a" / "song.wav";
+    REQUIRE(audio::AudioFile::fromInterleaved(std::vector<float>(8000, 0.1f), 1, 16000).writeWav(clip).has_value());
+    REQUIRE(rig.engine.loadAudio(clip).has_value());
+    rig.ok("project.save", json::object());
+    const fs::path now = rig.root / "far" / "away" / "show.avgen";
+    fs::create_directories(now.parent_path());
+    fs::rename(rig.project().parent_path(), now);
+    const auto move = rig.engine.followRename();
+    REQUIRE(move.has_value());
+    rig.saver->moved(*move);
+    rig.ok("project.save", json::object());
+    app::Engine reopened(app::EngineMode::Offline);
+    REQUIRE(reopened.loadProject(now / "show.json").has_value());
+    CHECK(reopened.hasAudio());
+    CHECK(fs::equivalent(reopened.audioPath(), clip));
 }

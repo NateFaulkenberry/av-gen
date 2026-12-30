@@ -783,6 +783,15 @@ public:
     // The session's files under the folder's new name, so that they are found. What is returned goes back; it is empty when
     // there was nothing to follow.
     [[nodiscard]] std::function<void()> followMovedProject();
+    // ADR-3414: the open project was renamed or moved, and is certainly the same one: the session works in its new place
+    // from here on. Nothing when it did not move, is in the Trash, or its old name is another item's now.
+    [[nodiscard]] std::optional<FolderMove> followRename();
+    // What followRename would follow now.
+    [[nodiscard]] std::optional<FolderMove> renamePending() const;
+    // Every one followed so far, oldest first.
+    [[nodiscard]] const std::vector<FolderMove>& followedRenames() const { return followedRenames_; }
+    // Why that waits ("the render ends"), for what is said meanwhile; empty when it does not.
+    void setFollowsWhen(std::string when) { followsWhen_ = std::move(when); }
     // Resets everything but the audio: orb scene, no sources/presets/timeline/shaders/environment,
     // default post settings, no project path.
     void newProject();
@@ -2308,6 +2317,11 @@ private:
     std::filesystem::path compositionPath_;
     std::filesystem::path projectPath_;
     FolderWatch projectHome_; // ADR-3414: its folder, wherever it goes
+    std::string followsWhen_;
+    std::vector<FolderMove> followedRenames_;
+    [[nodiscard]] std::filesystem::path renamedTo() const;
+    // The session's files under `now` instead of the project's folder. Returned: how to go back.
+    [[nodiscard]] std::function<void()> moveSessionTo(const std::filesystem::path& now, bool* namesChanged);
     void setProjectPath(const std::filesystem::path& path);
     [[nodiscard]] std::filesystem::path projectHome() const;
     // ADR-440. `projectBaseline_` is the document a save would have written at the moment this
@@ -2405,6 +2419,7 @@ private:
         std::filesystem::path base;
         std::filesystem::path folder;
         std::map<std::filesystem::path, std::filesystem::path> placed;
+        FolderMove whole; // ADR-3414: the project's folder itself was renamed or moved
     };
     std::vector<MovedScene> movedScenes_;
     // ADR-3278: what a Save As that fails late puts back.

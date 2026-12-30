@@ -53,6 +53,21 @@ void Autosaver::adopt() {
     }
 }
 
+void Autosaver::moved(const FolderMove& move) {
+    if (!following_ || !move.apply(project_)) {
+        return;
+    }
+    flush();
+    move.apply(recovery_);
+    if (discardTo_) {
+        move.apply(discardTo_->folder);
+        for (fs::path& file : discardTo_->files) {
+            move.apply(file);
+        }
+    }
+    gone_ = false;
+}
+
 // A project opened, closed or saved since the last look.
 void Autosaver::follow(double now) {
     const std::uint64_t writes = engine_.fileGuard()->writes.load();

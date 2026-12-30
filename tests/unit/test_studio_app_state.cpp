@@ -507,3 +507,19 @@ TEST_CASE("App state: during a show Save is refused like the rest, and each refu
     CHECK(notSavedText(s, "new") == "Not saved: Studio is still creating a project. Try again when it finishes.");
     CHECK(notSavedText(s, "") == "Not saved: Studio is still opening a project. Try again when it finishes.");
 }
+
+TEST_CASE("App state: a renamed project that is still being written says when it goes on", "[studio][app_state][moved][follow]") {
+    StudioFacts facts;
+    facts.gone = true;
+    facts.followsWhen = "the render ends";
+    const AppState s = deriveAppState(infoOpen("/p/x/x.json", false, false), facts);
+    CHECK_FALSE(s.save.enabled);
+    CHECK_THAT(s.save.reason, ContainsSubstring("can be saved when the render ends"));
+    CHECK(s.saveAs.enabled);
+    REQUIRE(hasBanner(s, BannerKind::ReadOnly));
+    for (const Banner& b : s.banners) {
+        if (b.kind == BannerKind::ReadOnly) {
+            CHECK_THAT(b.text, ContainsSubstring("goes on there when the render ends."));
+        }
+    }
+}

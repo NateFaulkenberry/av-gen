@@ -14,6 +14,7 @@
 //
 // ImGui-free: tests/unit/test_render_logic.cpp.
 
+#include "core/project_folder.hpp"
 #include "ui/session/job_feed.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 
@@ -64,6 +65,9 @@ struct RenderForm {
     double takeOffsetMs = 0.0;
 };
 
+// ADR-3414: the project's folder was renamed or moved; a place inside it goes with it.
+void moveForm(RenderForm& form, const FolderMove& move);
+
 struct BuiltRequest {
     std::optional<nlohmann::json> args; // render.start's arguments
     std::string problem;                // when `args` is empty: what to change, in a sentence
@@ -107,6 +111,7 @@ public:
     std::uint64_t add(const RenderForm& form, std::string label);
     void remove(std::uint64_t id);
     void clear();
+    void projectMoved(const FolderMove& move); // ADR-3414: places inside the project's folder go with it
     [[nodiscard]] const std::deque<QueuedRender>& entries() const { return entries_; }
     [[nodiscard]] bool empty() const { return entries_.empty(); }
     // "Run": from now, entries are submitted one at a time. Stops by itself when the queue is empty.

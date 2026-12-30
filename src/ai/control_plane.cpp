@@ -247,11 +247,20 @@ void ControlPlane::setProject(fs::path folder, std::string resumeSession) {
     const std::lock_guard lock(configMutex_);
     if (folder != project_) {
         project_ = std::move(folder);
+        formerFolders_.clear();
         resume_ = std::move(resumeSession);
         return;
     }
     if (!resumeSession.empty()) {
         resume_ = std::move(resumeSession);
+    }
+}
+
+void ControlPlane::projectMoved(fs::path folder) {
+    artLane_->setProject(folder);
+    const std::lock_guard lock(configMutex_);
+    if (!project_.empty() && folder != project_) {
+        formerFolders_.push_back(std::exchange(project_, std::move(folder)));
     }
 }
 
@@ -322,6 +331,7 @@ Result<void> ControlPlane::ensureClaude() {
     ClaudeSessionConfig cfg;
     std::string resume;
     fs::path scratch;
+    std::vector<fs::path> former;
     {
         const std::lock_guard lock(configMutex_);
         if (project_.empty() && scratch_.empty()) {
@@ -355,6 +365,7 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.studioData = studioDataPaths(fileAccessEnv_);
         resume = resume_;
         scratch = scratch_;
+        former = formerFolders_;
     }
     cfg.projectKey = claudeProjectKey(cfg.projectDir);
     cfg.roleText = claudeRoleText() + readableFoldersRoleText(cfg.readableFolders) +
@@ -377,13 +388,14 @@ Result<void> ControlPlane::ensureClaude() {
     std::optional<fs::path> transcript;
     if (claude_) {
         const ClaudeSessionConfig& old = claude_->config();
-        const bool sameProject = old.projectDir == cfg.projectDir;
+        const bool sameProject =
+            old.projectDir == cfg.projectDir || std::ranges::find(former, old.projectDir) != former.end();
         // A conversation begun before any project was open (in the scratch folder) is ADOPTED by the first project
         // that opens: the same Claude session, resumed from its transcript's absolute path -- not a fresh one
         // (114's C0.3 finding: the first request of a New-project flow would otherwise be forgotten). A move from one
         // real project to another still starts afresh (unless the journal names that project's own conversation).
         const bool adopting = !scratch.empty() && old.projectDir == scratch && cfg.projectDir != scratch;
-        const bool same = sameProject && old.executable == cfg.executable && old.configDir == cfg.configDir &&
+        const bool same = old.projectDir == cfg.projectDir && old.executable == cfg.executable && old.configDir == cfg.configDir &&
                           old.transcriptsDir == cfg.transcriptsDir && old.model == cfg.model && old.effort == cfg.effort &&
                           old.relayExecutable == cfg.relayExecutable &&
                           old.relayArguments == cfg.relayArguments && old.extraEnvironment == cfg.extraEnvironment &&
@@ -411,6 +423,18 @@ Result<void> ControlPlane::ensureClaude() {
         }
         claude_->stop();
         claude_.reset();
+    }
+    if (!transcript && existing) { // begun before the project's folder was renamed or moved (ADR-3414)
+        for (const fs::path& folder : former) {
+            const std::string key = claudeProjectKey(folder);
+            const std::string file = conversationId + ".jsonl";
+            for (const fs::path& at : {cfg.transcriptsDir.empty() ? fs::path{} : cfg.transcriptsDir / key / file,
+                                       cfg.configDir / "projects" / key / file}) {
+                if (!at.empty() && fs::is_regular_file(at, ec)) {
+                    transcript = at;
+                }
+            }
+        }
     }
     claude_ = std::make_unique<ClaudeSession>(*session_, runner_->hook(), std::move(cfg));
     claude_->setConversation(conversationId, existing);

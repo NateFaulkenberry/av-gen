@@ -124,6 +124,8 @@ public:
     void registerCommands();
     // Every frame, whichever workspace shows (`CreateModel::update`).
     void update();
+    // ADR-3414: the open project's folder was renamed or moved: what is open stays open.
+    void projectMoved(const FolderMove& move);
     // The workspace body, into the shell's `ws/create` dock node.
     void draw(ImGuiID dockspace, bool rebuildLayout);
 

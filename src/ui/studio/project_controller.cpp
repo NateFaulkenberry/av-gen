@@ -359,6 +359,7 @@ bool ProjectController::close() {
     if (keepForAfterSave([this] { (void)close(); })) {
         return true;
     }
+    lookForProject();
     return start(makeCloseFlow(sessionFacts()), "close");
 }
 
@@ -390,7 +391,12 @@ bool ProjectController::save() {
     if (keepForAfterSave([this] { (void)save(); })) {
         return true;
     }
+    lookForProject();
     if (refuseSave()) {
+        return false;
+    }
+    if (!followsWhen_.empty()) {
+        sayNotSaved();
         return false;
     }
     SaveRequest r;
@@ -404,6 +410,10 @@ ProjectController::Autosave ProjectController::autosave() {
     const SessionSlice& s = store_->session;
     if (!s.known || !s.projectOpen() || s.project.file.empty()) {
         return Autosave::Never;
+    }
+    lookForProject();
+    if (!followsWhen_.empty()) {
+        return Autosave::Later;
     }
     if (const bool example = isExample(s.project.file); example || !s.project.writable) {
         if (s.dirty()) {
@@ -781,15 +791,52 @@ void ProjectController::finished(const FlowStep& step) {
     }
 }
 
-void ProjectController::service() {
-    serviceWriting();
-    if (const auto now = Clock::now(); hooks_.projectGone && now - askedGone_ >= std::chrono::seconds(1)) {
-        askedGone_ = now;
+void ProjectController::lookForProject() {
+    const auto now = Clock::now();
+    askedGone_ = now;
+    followsWhen_.clear();
+    if (hooks_.followProject && !runner_.busy() && writing_.ticket == nullptr) {
+        ProjectHooks::Followed followed = hooks_.followProject();
+        if (followed.move) {
+            const std::string was = store_->session.project.file;
+            store_->projectMoved(*followed.move);
+            const std::string file = store_->session.project.file;
+            for (std::string* known : {&lastFile_, &documentFile_, &savedTo_, &expectedFile_}) {
+                (void)followed.move->apply(*known);
+            }
+            if (lastOpen_) {
+                (void)followed.move->apply(lastOpen_->file);
+            }
+            const std::string name = nameOf(file);
+            const bool renamed = name != nameOf(was);
+            store_->notify({.severity = Severity::Info,
+                            .title = renamed ? "The project is now called " + name : name + " was moved",
+                            .body = "AV Gen goes on with it in " + displayLocation(app::package::shownFolder(file), settings_.home) + ".",
+                            .source = "Project",
+                            .toast = true},
+                           now);
+            toldGone_ = false;
+            return;
+        }
+        followsWhen_ = std::move(followed.waits);
+    }
+    if (hooks_.projectGone) {
         const std::string gone = hooks_.projectGone();
         if (!gone.empty() && !toldGone_) {
-            store_->notify({.severity = Severity::Warning, .title = "The project was renamed, moved or deleted", .body = app::package::composed(gone), .source = "Project"}, now);
+            store_->notify({.severity = Severity::Warning,
+                            .title = followsWhen_.empty() ? "The project was renamed, moved or deleted" : "The project was renamed or moved",
+                            .body = app::package::composed(gone),
+                            .source = "Project"},
+                           now);
         }
         toldGone_ = !gone.empty();
+    }
+}
+
+void ProjectController::service() {
+    serviceWriting();
+    if (Clock::now() - askedGone_ >= (followsWhen_.empty() ? std::chrono::milliseconds(1000) : std::chrono::milliseconds(100))) {
+        lookForProject();
     }
     const SessionSlice& s = store_->session;
     if (!s.known) {
@@ -863,6 +910,7 @@ StudioFacts ProjectController::studioFacts() const {
     f.lastOpen = lastOpen_;
     f.degradedDismissed = degradedDismissed_;
     f.gone = toldGone_;
+    f.followsWhen = followsWhen_;
     f.saving = running_ == "save" || running_ == "saveAs";
     if (failure_ && failure_->kind == FailureKind::SaveFailed) {
         f.saveError = failure_->error;

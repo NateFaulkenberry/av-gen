@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include <unistd.h>
+
 using namespace avgen;
 using Catch::Matchers::WithinAbs;
 
@@ -626,4 +628,37 @@ TEST_CASE("The probe reports an untagged file as untagged", "[video][color][need
     INFO("primaries='" << info->colorPrimaries << "' transfer='" << info->colorTransfer
                        << "' matrix='" << info->colorMatrix << "'");
     CHECK_FALSE(info->colorTagged());
+}
+
+TEST_CASE("video writer: a film goes along when its folder is renamed while it is written", "[assets][video][moved][needs-lock]") {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / ("avgen_video_moved_" + std::to_string(::getpid()));
+    for (const std::string backend : {"native", "ffmpeg"}) {
+        if (backend == "native" ? !assets::hasNativeVideo() : assets::findFfmpeg().empty()) {
+            continue;
+        }
+        DYNAMIC_SECTION(backend) {
+            std::filesystem::remove_all(root);
+            std::filesystem::create_directories(root / "a" / "renders");
+            assets::VideoSettings settings = smallClip("h264");
+            settings.backend = backend;
+            auto writer = assets::openVideoWriter(root / "a" / "renders" / "film.mp4", settings);
+            REQUIRE(writer.has_value());
+            const std::vector<std::uint8_t> frame(static_cast<std::size_t>(kWidth) * kHeight * 4, 90);
+            for (std::uint32_t i = 0; i < kFrames; ++i) {
+                if (i == kFrames / 2) {
+                    std::filesystem::rename(root / "a", root / "b");
+                }
+                REQUIRE((*writer)->writeFrame(frame).has_value());
+            }
+            const auto finished = (*writer)->finish();
+            INFO((finished ? std::string() : finished.error().message));
+            CHECK(finished.has_value());
+            writer->reset();
+            CHECK_FALSE(std::filesystem::exists(root / "a"));
+            const auto info = assets::probeVideo(root / "b" / "renders" / "film.mp4");
+            REQUIRE(info.has_value());
+            CHECK(info->frames == kFrames);
+        }
+    }
+    std::filesystem::remove_all(root);
 }

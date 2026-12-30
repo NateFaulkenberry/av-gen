@@ -215,6 +215,17 @@ std::uint64_t RenderQueue::add(const RenderForm& form, std::string label) {
     return entries_.back().id;
 }
 
+void moveForm(RenderForm& form, const FolderMove& move) {
+    (void)move.apply(form.path);
+    (void)move.apply(form.personPath);
+}
+
+void RenderQueue::projectMoved(const FolderMove& move) {
+    for (QueuedRender& q : entries_) {
+        moveForm(q.form, move);
+    }
+}
+
 void RenderQueue::remove(std::uint64_t id) {
     std::erase_if(entries_, [id](const QueuedRender& q) { return q.id == id; });
     if (entries_.empty()) {

@@ -17,7 +17,16 @@ next autosave, journal record or picture made a second folder of the old name wi
   keeps it in this case, because Save was not possible: opening the project again offers it.
 - Studio says it once, when it notices.
 
+- Studio then goes on with the project in its new place: `Engine::followRename` and `FolderMove`. It is certain that it is the same project, because the folder was held open all the time and its record (or, in a
+  plain folder, the project file itself) is still in it. The document, the undo history, the assistant's conversation and everything on screen stay; the title, Save, autosave, the recovery copy, Recent, the set list,
+  finished and queued renders and the assistant's folder get the new name. It says so once.
+- It is not followed into the Trash, and not when another item has the old name.
+- It waits while something works with files under the old name: the assistant's request, a recording, a show, an export, a change being made. The render queue waits with it. A render that runs or waits does not hold it
+  up: a sequence is written into its own folder, held open, and a render that has not begun gets the new names.
+
 ## Consequences
 
-- Save does not follow the project to its new name by itself. It could, now that the place is known; it would then write to a folder the person moved for a reason Studio does not know.
+- A project that was taken along to a folder with other neighbours names a file outside itself (`../song.wav`) by its whole path from then on, and has to be saved again.
+- Renaming only the project file inside a plain folder is not followed.
+- A program that uses AV Gen without Studio follows nothing by itself; Save says where the project is.
 - A project moved to another disk is a copy and a deletion, so its new place is not known. The changes are kept the same way.

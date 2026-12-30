@@ -1280,6 +1280,9 @@ private:
     // ADR-3351: saving by itself. Only in a window a person is using; a scripted, measured or headless run never writes
     // unless a test sets `autosaveInScripted_`.
     void serviceAutosave();
+    [[nodiscard]] std::string workInProject() const;
+    // ADR-3414: goes on with the open project in its new place, with everything of this run that knows where it was.
+    [[nodiscard]] ui::studio::ProjectHooks::Followed followProject();
     void serviceLookMemory(bool last = false);
     std::shared_ptr<LookMemoryStore> lookMemory_;
     bool lookMemoryShow_ = false;

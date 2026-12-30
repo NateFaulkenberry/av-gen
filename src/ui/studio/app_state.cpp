@@ -251,7 +251,10 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
         s.banners.push_back({BannerKind::Scratch, "Scratch: not saved. Save it as a project to keep it."});
     }
     if (s.readOnly) {
-        s.banners.push_back({BannerKind::ReadOnly, s.gone ? "This project was renamed, moved or deleted while it was open. Save a "
+        s.banners.push_back({BannerKind::ReadOnly, s.gone && !facts.followsWhen.empty()
+                                                       ? "This project was renamed or moved while it was open. AV Gen goes on there when " +
+                                                             facts.followsWhen + "."
+                                                   : s.gone ? "This project was renamed, moved or deleted while it was open. Save a "
                                                             "copy to keep your changes."
                                                           : "Read-only: this project's folder cannot be written. Save a copy "
                                                             "to keep your changes."});
@@ -294,7 +297,9 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
     if (s.scratch) {
         s.save = refused("This work has never been saved: use Save As");
     } else if (s.readOnly) {
-        s.save = refused(s.gone ? "This project is no longer where it was opened: save a copy"
+        s.save = refused(s.gone && !facts.followsWhen.empty()
+                             ? "This project was renamed or moved: it can be saved when " + facts.followsWhen
+                         : s.gone ? "This project is no longer where it was opened: save a copy"
                                 : "This project's folder cannot be written: save a copy");
     }
     if (s.saving) {

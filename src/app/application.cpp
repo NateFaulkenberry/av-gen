@@ -2563,6 +2563,7 @@ void Application::initRenderWorkspace() {
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
     h.videosFolder = [this] { return std::filesystem::path(settings_.studio.videosFolder); };
     h.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
+    h.projectAway = [this] { return engine_->projectGone(); };
     // Choose...: a video is a file and a sequence is a folder full of them, so two different dialogs.
     h.chooseOutput = [this](bool video, std::function<void(std::string)> done) {
         if (window_ == nullptr) {
@@ -3847,6 +3848,7 @@ void Application::initProjectExperience() {
         return {};
     };
     hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
+    hooks.followProject = [this] { return followProject(); };
     hooks.adoptRecovered = [this](const std::filesystem::path& project) { engine_->adoptRecovered(project); };
     hooks.setAside = [](const std::filesystem::path& project, const std::filesystem::path& copy) {
         // Kept with the earlier versions, so passing it over loses nothing.
@@ -4124,6 +4126,92 @@ void Application::restoreVersion(const std::string& name) {
             }
         },
         file);
+}
+
+// Why the open project is not followed to its new name yet: something works with files under the old one. Empty: nothing does.
+std::string Application::workInProject() const {
+    if (watching_ != nullptr) {
+        return "the take has played";
+    }
+    if (takes_ != nullptr && takes_->recording()) {
+        return "the recording ends";
+    }
+    if ((host_ != nullptr ? host_->local().showState() : currentShowState()).active || store_->show.performanceMode) {
+        return "the show stops";
+    }
+    if (ai_ != nullptr && ai_->taskActive()) {
+        return "the assistant's request ends";
+    }
+    if (exporting::Exporter::shared().state().running) {
+        return "the copy has been exported";
+    }
+    if (pendingOpen_ || engine_->savePending() || store_->session.transaction.has_value()) {
+        return "the change being made is finished";
+    }
+    for (const ui::session::JobEntry& e : store_->jobs.jobs) {
+        // The engine host's renders go along by themselves; any other job reads and writes where it was told to.
+        if (!e.job.finished() && !e.job.tool.starts_with("render.") && !e.job.tool.starts_with("shader.") &&
+            !e.job.tool.starts_with("rehearsal.")) {
+            return "the running job ends";
+        }
+    }
+    return {};
+}
+
+ui::studio::ProjectHooks::Followed Application::followProject() {
+    if (!engine_->renamePending()) {
+        engine_->setFollowsWhen({});
+        return {};
+    }
+    if (std::string waits = workInProject(); !waits.empty()) {
+        engine_->setFollowsWhen(waits);
+        return {.move = {}, .waits = std::move(waits)};
+    }
+    engine_->setFollowsWhen({});
+    const std::filesystem::path was = engine_->projectPath();
+    const std::optional<FolderMove> move = engine_->followRename();
+    if (!move) {
+        return {};
+    }
+    const std::filesystem::path file = engine_->projectPath();
+    if (autosaver_ != nullptr) {
+        autosaver_->moved(*move);
+    }
+    (void)allowPersonsFolder(file.parent_path());
+    operator_->session().jobTable()->projectMoved(*move);
+    if (ai_ != nullptr) {
+        ai_->session().jobTable()->projectMoved(*move);
+    }
+    jobFeed_.readAgain();
+    if (recent_.relocate(was, file)) {
+        if (auto r = recent_.save(); !r) {
+            log::warn("recent files: {}", r.error().message);
+        }
+        panel_->recentProjects = recent_.presentPaths();
+    }
+    bool settingsChanged = false;
+    if (setList_.relocate(was, file)) {
+        settings_.live.setList = setList_.toPaths();
+        settingsChanged = true;
+    }
+    if (std::string rung = liveRungProject_; move->apply(rung)) {
+        if (auto kept = settings_.live.lastRung.extract(liveRungProject_); !kept.empty()) {
+            settings_.live.lastRung[rung] = kept.mapped();
+            settingsChanged = true;
+        }
+        liveRungProject_ = std::move(rung);
+    }
+    if (settingsChanged) {
+        saveSettings();
+    }
+    if (create_ != nullptr) {
+        create_->projectMoved(*move);
+    }
+    if (render_ != nullptr) {
+        render_->projectMoved(*move);
+    }
+    refreshWindowTitle();
+    return {.move = move, .waits = {}};
 }
 
 void Application::serviceAutosave() {

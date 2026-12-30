@@ -49,6 +49,8 @@ struct Rig {
     std::optional<bool> liveShow; // the engine's own show state, when a test sets it
     std::int64_t clock = 1764250000;
     int grants = 0;
+    bool follows = false; // the application's half: Rig.follow
+    std::string waits;
 
     explicit Rig(std::vector<fs::path> examples = {}) {
         fs::remove_all(root);
@@ -68,6 +70,17 @@ struct Rig {
         hooks.showActiveNow = [this] { return liveShow.value_or(store.show.active); };
         hooks.now = [this] { return clock; };
         hooks.projectGone = [this] { return engine.projectGone() ? engine.projectGoneMessage() : std::string(); };
+        hooks.followProject = [this]() -> ProjectHooks::Followed {
+            if (!follows || !engine.renamePending()) {
+                return {};
+            }
+            if (!waits.empty()) {
+                engine.setFollowsWhen(waits);
+                return {.move = {}, .waits = waits};
+            }
+            engine.setFollowsWhen({});
+            return {.move = engine.followRename(), .waits = {}};
+        };
         hooks.allowFolder = [this](const fs::path& folder) {
             ++grants;
             const auto r = op->session().grantWriteRoot(folder);
@@ -667,4 +680,64 @@ TEST_CASE("Studio says once that the open project was renamed, and Save As goes 
     CHECK(rig.engine.projectPath().stem() == "Kept");
     CHECK_FALSE(rig.engine.projectGone());
     CHECK_FALSE(fs::exists(old));
+}
+
+TEST_CASE("Studio goes on with a renamed project, says so once, and keeps what is open", "[studio][controller][moved][follow][adr3414]") {
+    Rig rig;
+    rig.follows = true;
+    NewProjectRequest r;
+    r.name = "Tide";
+    r.location = rig.projects;
+    REQUIRE(rig.controller->newProject(r));
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    (void)rig.store.setWorkspace(ui::shell::WorkspaceId::Inspect);
+    const fs::path old = rig.engine.projectPath().parent_path();
+    const fs::path now = rig.projects / "Reef.avgen";
+    const std::uint64_t generation = rig.store.session.generation;
+    const std::uint64_t document = rig.controller->documentId();
+    recordEdit(rig, 0.5f, "scene/brightness");
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    const auto told = [&] {
+        return std::ranges::count_if(rig.store.notifications.history, [](const auto& n) { return n.source == "Project" && n.title.find("Reef") != std::string::npos; });
+    };
+
+    SECTION("within a second") {
+        fs::rename(old, now);
+        REQUIRE(rig.until([&] { return told() > 0; }, 5000));
+        std::this_thread::sleep_for(std::chrono::milliseconds{1100});
+        rig.frame();
+        REQUIRE(rig.controller->save());
+    }
+    SECTION("at once when it is saved") {
+        fs::rename(old, now);
+        REQUIRE(rig.controller->save());
+    }
+    SECTION("later, when something works in it") {
+        rig.waits = "the render ends";
+        fs::rename(old, now);
+        REQUIRE(rig.until([&] { return rig.controller->appState().gone; }, 5000));
+        CHECK(told() == 0);
+        CHECK_FALSE(rig.controller->save());
+        CHECK(rig.store.notifications.history.back().title == "Not saved: this project was renamed or moved: it can be saved when the render ends.");
+        CHECK(rig.controller->autosave() == ProjectController::Autosave::Later);
+        CHECK(rig.engine.projectGoneMessage().find("AV Gen goes on there when the render ends.") != std::string::npos);
+        rig.waits.clear();
+        REQUIRE(rig.until([&] { return told() > 0; }, 5000));
+        REQUIRE(rig.controller->save());
+    }
+    REQUIRE(rig.settle());
+    INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
+    CHECK_FALSE(rig.controller->failure().has_value());
+    REQUIRE(rig.until([&] { return !rig.store.session.dirty(); }));
+    CHECK(told() == 1);
+    CHECK(rig.engine.projectPath() == fs::canonical(now) / "Tide.json");
+    CHECK(rig.controller->appState().name == "Reef");
+    CHECK_FALSE(rig.controller->appState().gone);
+    CHECK(rig.controller->appState().save.enabled);
+    CHECK_FALSE(fs::exists(old));
+    // The same project, not another one: nothing of the session started over.
+    CHECK(rig.store.session.generation == generation);
+    CHECK(rig.store.workspace.current == ui::shell::WorkspaceId::Inspect);
+    CHECK(rig.controller->documentId() == document);
 }

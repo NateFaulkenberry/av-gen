@@ -152,6 +152,10 @@ public:
     // to continue there (the journal's; empty: a new one). A different folder ends the child once no task needs it.
     // Without a folder the plane works in a scratch folder of its own.
     void setProject(std::filesystem::path folder, std::string resumeSession = {});
+    // ADR-3414: the project's folder was renamed or moved: the same project, and the same conversation goes on in it.
+    void projectMoved(std::filesystem::path folder);
+    // A request runs or is paused; one that only waits for an approval does not count.
+    [[nodiscard]] bool taskActive() const;
     // ADR-3082: what changed in the model or effort (the assistant's or an agent's) when a message started a new Claude
     // session with it; each line once, oldest first ("Model: Opus -> Sonnet").
     [[nodiscard]] std::vector<std::string> takeConfigNotices();
@@ -252,7 +256,6 @@ private:
     void endChildIfDue();
     // ADR-2413: DelegationStarted / DelegationFinished activities for what the ledger has learned since the last call.
     void syncDelegations(AgentTask& task, Drive& d);
-    [[nodiscard]] bool taskActive() const;
     [[nodiscard]] std::string primerText();
 
     app::JobSystem* jobs_;
@@ -274,6 +277,7 @@ private:
     std::filesystem::path pluginDir_; // ADR-2452
     std::vector<std::string> relayArguments_{"mcp", "--attach"};
     std::filesystem::path project_;
+    std::vector<std::filesystem::path> formerFolders_; // project_'s, before it was renamed or moved
     std::filesystem::path scratch_;
     std::string resume_;
     std::chrono::milliseconds idleClose_{std::chrono::minutes{10}};
