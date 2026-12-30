@@ -356,6 +356,10 @@ if(UNIX)
     add_executable(avgen_fake_claude "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_claude.cpp")
     target_link_libraries(avgen_fake_claude PRIVATE nlohmann_json::nlohmann_json)
     avgen_test_helper(AVGEN_FAKE_CLAUDE avgen_fake_claude)
+    # ADR-3400: writes down every byte Studio gives `claude`, to compare with a recording.
+    add_executable(avgen_claude_recorder "${CMAKE_CURRENT_SOURCE_DIR}/tools/claude_recorder.cpp")
+    target_link_libraries(avgen_claude_recorder PRIVATE nlohmann_json::nlohmann_json)
+    avgen_test_helper(AVGEN_CLAUDE_RECORDER avgen_claude_recorder)
     # ADR-2419: the stand-in for `blender-mcp` (and for Blender's one-off empty file), run under the art lane's real
     # sandbox profile. It links nothing of AV Gen's.
     add_executable(avgen_fake_blender_mcp "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_blender_mcp.cpp")
