@@ -181,7 +181,7 @@ struct Rig {
         fs::remove_all(root, ec);
     }
     fs::path create(const std::string& name) {
-        const auto r = s->call("project.create", json{{"path", (root / "work" / name).string()}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", (root / "work" / name / "").string()}, {"scene", "empty"}});
         INFO(code(r));
         REQUIRE(r.success);
         return fs::path(r.result.at("folder").get<std::string>());
@@ -651,7 +651,7 @@ TEST_CASE("project.save_as carries references/, web fetches and their notes incl
     spit(project / "references" / "web" / "brick.png", "png bytes");
     spit(project / "references" / "web" / "brick.source.json", "{\"url\":\"https://x.example/brick.png\"}");
     spit(project / "references" / "moodboard.jpg", "jpg bytes");
-    const auto r = rig.s->call("project.save_as", json{{"path", (rig.root / "work" / "Copy").string()}});
+    const auto r = rig.s->call("project.save_as", json{{"path", (rig.root / "work" / "Copy" / "").string()}});
     INFO(code(r));
     REQUIRE(r.success);
     const fs::path copy = rig.root / "work" / "Copy";

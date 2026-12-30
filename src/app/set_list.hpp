@@ -48,6 +48,8 @@ public:
     // Appends; false (nothing changes) for an empty path or one already listed.
     bool add(const std::filesystem::path& project);
     bool remove(std::size_t index);
+    // A listed project was renamed or moved (ADR-3414): its entry keeps its place. False when it is not listed.
+    bool relocate(const std::filesystem::path& from, const std::filesystem::path& to);
     // Moves the entry `delta` places (clamped to the ends); returns its new index, or -1 for a bad index.
     int move(std::size_t index, int delta);
 

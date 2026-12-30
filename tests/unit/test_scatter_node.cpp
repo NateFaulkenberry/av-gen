@@ -81,7 +81,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        const auto r = s->call("project.create", json{{"path", "field"}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", "field/"}, {"scene", "empty"}});
         INFO(code(r));
         REQUIRE(r.success);
         folder = fs::path(r.result.at("folder").get<std::string>());
@@ -172,7 +172,7 @@ TEST_CASE("a scatter is saved inline with the scene, reopens, and survives Save 
     REQUIRE(rig.node()->procedural.distribution.points != nullptr);
     CHECK(rig.node()->procedural.distribution.points->size() == 3);
     const fs::path fork = rig.work / "Fork";
-    const auto saved = rig.s->call("project.save_as", json{{"path", fork.string()}});
+    const auto saved = rig.s->call("project.save_as", json{{"path", fork.string() + "/"}});
     INFO(code(saved));
     REQUIRE(saved.success);
     std::ifstream in(fork / "Fork.scene.json");
@@ -321,7 +321,7 @@ TEST_CASE("a material somebody set on a scatter changes every part's colour, nev
     writeCutoutTree(rig, "scatter_authored_tree");
     REQUIRE(rig.scatter().success);
     const fs::path fork = rig.work / "Fork"; // its scene file holds the node itself
-    REQUIRE(rig.s->call("project.save_as", json{{"path", fork.string()}}).success);
+    REQUIRE(rig.s->call("project.save_as", json{{"path", fork.string() + "/"}}).success);
     const fs::path file = fork / "Fork.scene.json";
     json scene;
     std::ifstream(file) >> scene;
@@ -350,7 +350,7 @@ TEST_CASE("a material somebody set on a scatter changes every part's colour, nev
     editElsewhere(rig);
     check("after an edit elsewhere");
     const fs::path second = rig.work / "Second";
-    REQUIRE(rig.s->call("project.save_as", json{{"path", second.string()}}).success);
+    REQUIRE(rig.s->call("project.save_as", json{{"path", second.string() + "/"}}).success);
     REQUIRE(rig.s->call("project.open", json{{"path", (second / "Second.json").string()}, {"ifDirty", "discard"}}).success);
     check("after a save and a reopen");
     json saved;

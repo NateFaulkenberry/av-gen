@@ -2,6 +2,7 @@
 // load that reads one back (`loadProject`, `newProject`), the unsaved-changes sample, and the asset references and
 // relinking both directions share. Split from engine.cpp (QA pass 2); the members are declared in engine.hpp.
 
+#include "app/project_package.hpp"
 #include "app/autosave.hpp"
 #include "app/engine.hpp"
 #include "app/project_prepare.hpp"
@@ -1582,10 +1583,13 @@ Engine::ProjectPlace Engine::projectPlace() const {
 }
 
 Result<void> Engine::returnTo(const ProjectPlace& place, const std::filesystem::path& copy) {
+    FolderWatch home = std::move(projectHome_); // the project's folder may have moved meanwhile (ADR-3414)
     if (auto r = loadProject(copy); !r) {
+        projectHome_ = std::move(home);
         return std::unexpected(r.error());
     }
     projectPath_ = place.project;
+    projectHome_ = std::move(home);
     compositionPath_ = place.composition;
     sceneEdit_ = place.sceneEdit;
     if (place.editedThisDocument) {
@@ -1842,7 +1846,7 @@ Engine::AutosaveSnapshot Engine::recoveryDocument(const std::filesystem::path& a
 }
 
 void Engine::adoptRecovered(const std::filesystem::path& project) {
-    projectPath_ = project;
+    setProjectPath(project);
     // A copy of a scene that had been edited carries it inline; the project's own scene file takes it at the next save.
     const auto sceneFile = project.parent_path() / (project.stem().string() + ".scene.json");
     std::error_code ec;
@@ -1961,6 +1965,9 @@ struct Engine::PendingSave {
             discard();
             return;
         }
+        if (auto kept = package::keepRecord(project); !kept) {
+            log::warn("save: {}", kept.error().message);
+        }
         ++guard->writes;
     }
 };
@@ -1973,6 +1980,9 @@ std::shared_ptr<const SaveTicket> Engine::pendingSaveTicket() const {
 
 Result<std::shared_ptr<const SaveTicket>> Engine::beginSave(const std::filesystem::path& path) {
     finishSave();
+    if (auto may = mayWriteInProject(path); !may) {
+        return std::unexpected(may.error());
+    }
     const auto sceneFile = sceneFileForSave(path, false);
     if (!sceneFile.empty()) {
         std::error_code ec;
@@ -2067,7 +2077,7 @@ void Engine::finishSave() {
             }
         }
     } else if (save->generation == projectGeneration_) {
-        projectPath_ = save->project;
+        setProjectPath(save->project);
         projectBaseline_ = std::move(save->projectDocument);
         projectBaselineValid_ = true;
         revisions_.savedAt = save->revision; // edits made while it was written are still unsaved
@@ -2076,8 +2086,46 @@ void Engine::finishSave() {
     save->ticket->finished = true;
 }
 
+void Engine::setProjectPath(const std::filesystem::path& path) {
+    projectPath_ = path;
+    projectHome_.follow(projectHome());
+    followsWhen_.clear();
+}
+
+std::filesystem::path Engine::projectHome() const {
+    if (projectPath_.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    return std::filesystem::absolute(projectPath_, ec).lexically_normal().parent_path();
+}
+
+bool Engine::projectGone() const { return projectFolderGone(projectHome()); }
+
+std::filesystem::path Engine::projectMovedTo() const { return projectGone() ? projectHome_.where() : std::filesystem::path(); }
+
+std::string Engine::projectGoneMessage() const { return avgen::projectGoneMessage(projectHome(), projectMovedTo(), followsWhen_); }
+
+Result<void> Engine::mayWriteInProject(const std::filesystem::path& target) const {
+    if (!projectGone()) {
+        return {};
+    }
+    std::error_code ec;
+    const auto real = [&](const std::filesystem::path& p) {
+        return std::filesystem::weakly_canonical(std::filesystem::absolute(p, ec), ec);
+    };
+    const auto rel = real(target).lexically_relative(real(projectHome()));
+    if (rel.empty() || *rel.begin() == "..") {
+        return {};
+    }
+    return fail("{}", projectGoneMessage());
+}
+
 Result<void> Engine::saveProject(const std::filesystem::path& path) {
     finishSave();
+    if (auto may = mayWriteInProject(path); !may) {
+        return may;
+    }
     const std::lock_guard files(fileGuard_->mutex);
     ++fileGuard_->writes;
     if (const auto sceneFile = sceneFileForSave(path, false); !sceneFile.empty()) {
@@ -2108,7 +2156,10 @@ Result<void> Engine::saveProject(const std::filesystem::path& path) {
     if (auto r = api::writeFileAtomic(path, doc.dump(2) + "\n"); !r) {
         return std::unexpected(r.error());
     }
-    projectPath_ = path;
+    if (auto kept = package::keepRecord(path); !kept) { // the project is written: this only helps to find it
+        log::warn("save: {}", kept.error().message);
+    }
+    setProjectPath(path);
     // What is now on disk, in the shape the comparison uses. `doc` is the bytes that were just
     // written, so this cannot disagree with them (ADR-440).
     projectBaseline_ = std::move(doc);
@@ -3688,7 +3739,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                   pinned, parameterBasis_.loaded.size());
     }
     finishTimings();
-    projectPath_ = path;
+    setProjectPath(path);
     // A loaded project is a different piece. The transport stops and parks at its start rather than
     // carrying the previous project's playhead into it -- opening a project while another is playing
     // used to leave the new one running from wherever the old one had got to.
@@ -3794,7 +3845,7 @@ void Engine::newProject() {
     setStems({});
     setFeeds(audio::Feeds{});
     static_cast<void>(installAudio(nullptr)); // with a live input open, this drops a song set aside
-    projectPath_.clear();
+    setProjectPath({});
     projectWarnings_.clear();
     projectSceneError_.clear();
     kept_ = KeptReferences{}; // ADR-2164

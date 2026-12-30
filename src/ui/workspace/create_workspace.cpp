@@ -1020,6 +1020,12 @@ void CreateWorkspace::update() {
     }
 }
 
+void CreateWorkspace::projectMoved(const FolderMove& move) {
+    model_.projectMoved(move);
+    api::movePaths(outputs_, move);
+    ++outputsRevision_;
+}
+
 void CreateWorkspace::nameIterationEdits() {
     if (edits != nullptr) {
         workspace::nameIterationEdits(model_.log(), edits->history(), labelled_);
@@ -1065,10 +1071,10 @@ void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) 
     }
     session::CallSpec spec;
     spec.route = session::Route::Deferred; // walks the project's folders: never on the frame
-    spec.onDone = [this, generation](const api::CallResult& r) {
+    spec.onDone = [this, generation, folder = store->session.project.folder](const api::CallResult& r) {
         outputsPending_ = false;
-        if (store == nullptr || store->session.generation != generation) {
-            outputsKnown_ = false; // another project: ask again
+        if (store == nullptr || store->session.generation != generation || store->session.project.folder != folder) {
+            outputsKnown_ = false; // another project, or its folder has another name: ask again
             return;
         }
         outputsKnown_ = true;

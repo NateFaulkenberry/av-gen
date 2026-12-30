@@ -278,3 +278,20 @@ TEST_CASE("The rung each project last settled at is part of this machine's setti
     CHECK(loaded->live.lastRung == settings.live.lastRung);
     CHECK_FALSE(app::AppSettings{}.toJson().at("live").contains("lastRung"));
 }
+
+TEST_CASE("A renamed project keeps its place in the set list", "[setlist][moved][follow]") {
+    const fs::path root = testsupport::processTempDir() / "setlist-renamed";
+    fs::remove_all(root);
+    const fs::path a = fixture(root, "Alpha");
+    const fs::path b = fixture(root, "Beta");
+    app::SetList list;
+    REQUIRE(list.add(a));
+    REQUIRE(list.add(b));
+    fs::rename(root / "Alpha", root / "Omega");
+    const fs::path now = root / "Omega" / "Alpha.json";
+    CHECK(list.relocate(a, now));
+    REQUIRE(list.size() == 2);
+    CHECK(list.indexOf(now) == 0);
+    CHECK(list.indexOf(a) < 0);
+    CHECK_FALSE(list.relocate(a, now)); // no longer listed under that name
+}

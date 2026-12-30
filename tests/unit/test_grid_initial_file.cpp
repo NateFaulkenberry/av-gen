@@ -136,7 +136,7 @@ TEST_CASE("A volume grid survives save, reopen and Save As, with its file carrie
     REQUIRE(made.has_value());
     auto& s = *made;
     s->pump();
-    const auto created = s->call("project.create", json{{"path", "vol"}, {"scene", "empty"}});
+    const auto created = s->call("project.create", json{{"path", "vol/"}, {"scene", "empty"}});
     REQUIRE(created.success);
     const fs::path folder = created.result.at("folder").get<std::string>();
     const fs::path project = created.result.at("file").get<std::string>();
@@ -157,7 +157,7 @@ TEST_CASE("A volume grid survives save, reopen and Save As, with its file carrie
     REQUIRE(grids().size() == 1);
     CHECK(grids()[0].initial[grids()[0].index(3, 2, 1)] == 123.0f);
     const fs::path fork = work / "Fork";
-    const auto forked = s->call("project.save_as", json{{"path", fork.string()}});
+    const auto forked = s->call("project.save_as", json{{"path", fork.string() + "/"}});
     INFO((forked.error ? forked.error->message : std::string()));
     REQUIRE(forked.success);
     std::ifstream in(fork / "Fork.scene.json");

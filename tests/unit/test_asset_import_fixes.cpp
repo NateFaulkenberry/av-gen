@@ -96,7 +96,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        const auto r = s->call("project.create", json{{"path", "p"}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", "p/"}, {"scene", "empty"}});
         REQUIRE(r.success);
         project = fs::path(r.result.at("folder").get<std::string>());
     }

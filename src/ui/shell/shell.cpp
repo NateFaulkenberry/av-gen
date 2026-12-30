@@ -650,6 +650,12 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         left.push_back(std::move(it));
     }
+    if (!host.exporting.empty()) {
+        Item it{std::string(kit::icon::kExternal) + " " + host.exporting, p.processing, 0, 3};
+        it.tip = "Show the export, or stop it";
+        it.click = host.openExporting;
+        left.push_back(std::move(it));
+    }
     if (!frame.playingLine.empty()) {
         left.push_back({frame.playingLine, p.held, 0, 2}); // ADR-3342
     }
@@ -1012,6 +1018,12 @@ void StudioShell::drawNotificationCentre(ShellHost& host) {
                 ImGui::TextUnformatted(n.body.c_str());
                 ImGui::PopStyleColor();
                 ImGui::PopTextWrapPos();
+            }
+            if (!n.actionCommand.empty()) {
+                if (const Command* c = host.commands->find(n.actionCommand);
+                    c != nullptr && kit::gatedButton(c->displayLabel().c_str(), host.commands->gateOf(*c, host.gates))) {
+                    c->run();
+                }
             }
             ImGui::Separator();
             ImGui::PopID();

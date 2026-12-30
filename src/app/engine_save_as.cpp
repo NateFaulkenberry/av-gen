@@ -10,6 +10,7 @@
 //
 // An exported bundle is the same, and always puts the session back: it is a Save As that nobody moves into.
 
+#include "app/project_package.hpp"
 #include "app/engine.hpp"
 #include "take/take_format.hpp"
 
@@ -128,6 +129,7 @@ struct Plan {
     fs::path from;   // the old project's folder; empty when the session has none, or it is the same folder
     fs::path to;     // the new project's folder
     bool copies = true;  // false: every file stays where it is and only its name in the scene changes
+    bool notes = true; // what is noted about a file goes with it
     std::function<bool(const fs::path&)> canRead;
     const assets::AssetRegistry* registry = nullptr;
 
@@ -205,7 +207,7 @@ struct Plan {
         }
         add(source, dest);
         // What is recorded about a file goes where the file goes.
-        if (const fs::path note = assets::notesFileOf(source); isFile(note) && (!canRead || canRead(note))) {
+        if (const fs::path note = assets::notesFileOf(source); notes && isFile(note) && (!canRead || canRead(note))) {
             add(note, assets::notesFileOf(dest));
         }
         follow(source, dest, body, depth);
@@ -692,8 +694,170 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
     }
 }
 
+std::function<void()> Engine::followMovedProject() {
+    const fs::path now = projectMovedTo();
+    return now.empty() ? std::function<void()>{} : moveSessionTo(now, nullptr);
+}
+
+std::function<void()> Engine::moveSessionTo(const fs::path& now, bool* namesChanged) {
+    bool sceneNamesChanged = false;
+    const fs::path given = projectHome();
+    const fs::path real = realPath(given);
+    // A name that leads out of the project (`../music/a.wav`) was written from the old place, and is whole from here on
+    // unless it leads to the same file from the new one.
+    const fs::path base = realPath(registry_.resolve("."));
+    fs::path newBase = base;
+    const bool baseMoves = FolderMove{real, now}.apply(newBase);
+    const auto outside = [&](const fs::path& p) -> std::optional<fs::path> {
+        if (!baseMoves || p.empty() || p.is_absolute() || p.generic_string().starts_with("asset://")) {
+            return std::nullopt;
+        }
+        const fs::path was = (base / p).lexically_normal();
+        if (below(was, real) || (newBase / p).lexically_normal() == was) {
+            return std::nullopt;
+        }
+        sceneNamesChanged = true;
+        return was;
+    };
+    const auto move = [&](fs::path& p) {
+        if (auto was = outside(p)) {
+            p = *was;
+        }
+        if (!p.is_absolute()) {
+            return; // named from a folder that is moved below
+        }
+        const fs::path normal = p.lexically_normal();
+        if (normal == given || normal == real || realPath(p) == real) {
+            p = now;
+        } else if (const auto a = below(normal, given)) {
+            p = now / *a;
+        } else if (const auto b = below(realPath(p), real)) {
+            p = now / *b;
+        }
+    };
+    const auto moveName = [&](std::string& name) {
+        fs::path p(name);
+        move(p);
+        if (p.is_absolute()) {
+            name = p.string();
+        }
+    };
+    auto before = std::make_shared<SessionFiles>(sessionFiles());
+    SessionFiles s = *before;
+    s.project = now / projectPath_.filename();
+    for (fs::path* p : {&s.composition, &s.model, &s.environment, &s.audio, &s.notes, &s.registryBase, &s.rig, &s.sceneEnvironment,
+                        &s.kept.dir, &s.graphs, &s.graphOwn, &s.fileNames.folder}) {
+        move(*p);
+    }
+    for (std::vector<fs::path>* list : {&s.clips, &s.stems, &s.shaders}) {
+        std::ranges::for_each(*list, move);
+    }
+    for (SessionFiles::NodeNames& node : s.nodes) {
+        move(node.asset);
+        moveName(node.source);
+        std::ranges::for_each(node.layers, moveName);
+    }
+    for (MovedScene& moved : s.moved) {
+        move(moved.base);
+        move(moved.folder);
+        for (auto& [from, to] : moved.placed) {
+            move(to);
+        }
+    }
+    restoreSessionFiles(std::move(s), false);
+    if (namesChanged != nullptr) {
+        *namesChanged = sceneNamesChanged;
+    }
+    return [this, before] { restoreSessionFiles(SessionFiles(*before), false); };
+}
+
+fs::path Engine::renamedTo() const {
+    if (projectPath_.empty()) {
+        return {};
+    }
+    const fs::path now = projectHome_.movedTo();
+    const fs::path home = projectHome();
+    std::error_code ec;
+    // Something has the old name: another item, or this one after a change of capital letters only.
+    if (now.empty() || inTrash(now) || (!projectGone() && !fs::equivalent(home, now, ec))) {
+        return {};
+    }
+    // The folder is the same one (it was held open); the project must still be in it.
+    const fs::path file = now / projectPath_.filename();
+    if (fs::exists(package::recordFile(now), ec)) {
+        const auto recorded = package::projectFileIn(now);
+        return recorded && *recorded == file ? now : fs::path{};
+    }
+    const std::vector<fs::path> projects = package::projectsIn(now);
+    return std::ranges::find(projects, file) != projects.end() ? now : fs::path{};
+}
+
+std::optional<FolderMove> Engine::renamePending() const {
+    const fs::path now = renamedTo();
+    return now.empty() ? std::nullopt : std::optional(FolderMove{projectHome(), now});
+}
+
+std::optional<FolderMove> Engine::followRename() {
+    finishSave();
+    const fs::path now = renamedTo();
+    if (now.empty()) {
+        return std::nullopt;
+    }
+    const FolderMove move{projectHome(), now};
+    const fs::path file = now / projectPath_.filename();
+    // Names that lead out of the project are written from its place, so a project moved elsewhere has to be saved again.
+    const json before = projectBaselineValid_ ? projectDocument(projectPath_) : json();
+    MovedScene was;
+    was.projectGeneration = projectGeneration_;
+    was.base = realPath(registry_.resolve("."));
+    was.folder = compositionPath_.empty() ? was.base : realPath(compositionPath_).parent_path();
+    was.whole = {realPath(move.from), now};
+    // How many of the files the scene names are found, once the project's own are looked for where they are now.
+    const auto found = [&](const FolderMove& whole) {
+        std::size_t n = 0;
+        if (const scene::Composition* comp = composition()) {
+            json document = comp->toJson();
+            const fs::path base = realPath(registry_.resolve("."));
+            const fs::path folder = compositionPath_.empty() ? base : realPath(compositionPath_).parent_path();
+            scene::forEachSceneFile(document, folder, [&](const scene::SceneFileRef& ref) {
+                const std::string written = ref.value.get<std::string>();
+                const bool byRegistry = ref.base == scene::SceneFileRef::Base::Registry || written.starts_with("asset://");
+                fs::path file = (byRegistry ? registry_.resolve(written) : folder / written).lexically_normal();
+                (void)whole.apply(file);
+                n += isFile(file) ? 1 : 0;
+            });
+        }
+        return n;
+    };
+    const std::size_t had = found(was.whole);
+    bool sceneNames = false;
+    const std::function<void()> back = moveSessionTo(now, &sceneNames);
+    if (found({}) < had) { // it names something outside itself in a way that only works from the old place
+        back();
+        return std::nullopt;
+    }
+    movedScenes_.push_back(std::move(was));
+    setProjectPath(file);
+    if (sceneNames && !compositionPath_.empty()) {
+        sceneFileAhead_ = true;
+    }
+    if (projectBaselineValid_ && (sceneNames || before != projectDocument(projectPath_))) {
+        bumpProjectRevision();
+    }
+    followedRenames_.push_back(move);
+    log::info("project: it was renamed or moved while it was open; now working in '{}'", now.string());
+    return move;
+}
+
 std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs(const fs::path& path, const SaveAsOptions& options) {
     finishSave();
+    // ADR-3414: from where the project is now. A refusal leaves the session as it was.
+    struct GoBack {
+        std::function<void()> go;
+        ~GoBack() {
+            if (go) go();
+        }
+    } followed{followMovedProject()};
     const auto refuse = [](std::string message, fs::path at = {}, bool conflict = false) {
         return std::unexpected(SaveAsFailure{std::move(message), std::move(at), conflict});
     };
@@ -707,8 +871,8 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     const std::string stem = file.stem().string();
     const fs::path sceneFile = sceneFileForSave(file, true);
 
-    const std::string notDone = options.keepSession ? "The bundle was not written, and nothing was changed"
-                                                    : "The project was not saved, and nothing was changed";
+    const std::string notDone = options.forSharing ? "The copy was not made, and nothing was changed"
+                                                   : "The project was not saved, and nothing was changed";
 
     // ---- decide
     Plan plan;
@@ -721,6 +885,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     }
     plan.copies = options.copyFiles;
     plan.canRead = options.canRead;
+    plan.notes = !options.forSharing;
     plan.registry = &registry_;
     for (const auto& [from, to] : options.copies) {
         plan.add(realPath(from), plan.to / to);
@@ -737,8 +902,8 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (sonic_) {
         project(sonic_->notesPath, "audio");
     }
-    // ADR-3335: Save As carries the project's takes. A bundle leaves them out: a take's sound may hold a voice.
-    if (options.copyFiles && !options.keepSession && !plan.from.empty()) {
+    // ADR-3335: Save As carries the project's takes. A shared copy has them only when asked: their sound may hold a voice.
+    if (options.copyFiles && options.takes && !plan.from.empty()) {
         std::error_code ec;
         for (fs::directory_iterator take(plan.from / "takes", ec), end; !ec && take != end; take.increment(ec)) {
             // The projects a take switched to are beside its events (`scene-1.json`, ...).
@@ -788,7 +953,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                           plan.to, 0);
         missingInScene.assign(plan.missing.begin() + static_cast<std::ptrdiff_t>(known), plan.missing.end());
     }
-    if (options.keepSession) { // whoever gets it has only what is in it
+    if (options.forSharing) { // whoever gets it has only what is in it
         for (const auto* list : {&plan.missing, &plan.skipped}) {
             for (const fs::path& gone : *list) {
                 if (!plan.modelsLack.contains(gone)) {
@@ -852,7 +1017,11 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     const auto step = [&](const char* name) -> Result<void> { return options.checkpoint ? options.checkpoint(name) : Result<void>{}; };
     Swap swap(plan.to);
     if (auto r = swap.open(stem); !r) return refuse(r.error().message);
-    for (const Plan::File* f : toCopy) {
+    for (std::size_t i = 0; i < toCopy.size(); ++i) {
+        const Plan::File* f = toCopy[i];
+        if (options.copying) {
+            if (auto r = options.copying(i, toCopy.size()); !r) return refuse(r.error().message);
+        }
         if (auto r = f->text ? swap.write(f->to, *f->text) : swap.copy(f->from, f->to); !r) {
             return refuse(fmt::format("{}: '{}' could not be copied: {}", notDone, f->from.string(), r.error().message));
         }
@@ -955,7 +1124,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                 return refuse(fmt::format("{}. The scene uses {} missing: {}. "
                                           "Put {} back, or take out what uses {}, and save again.{}",
                                           notDone, one ? "a file that is" : "files that are", names, one ? "it" : "them", one ? "it" : "them",
-                                          projectPath_.empty() || options.keepSession ? "" : " Save still works, and keeps your changes in the open project."),
+                                          projectPath_.empty() || options.forSharing ? "" : " Save still works, and keeps your changes in the open project."),
                               missingInScene.front());
             }
             std::string why = opened ? fmt::format("it would open without {}", leftOut) : opened.error().message;
@@ -1037,9 +1206,6 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             if (node.contains("asset")) {
                 live->asset = node["asset"].get<std::string>();
             }
-            if (options.keepSession) {
-                continue;
-            }
             // What these built is there already, from the same bytes.
             if (const json* source = at(node, "/procedural/source/asset"); source != nullptr && !live->procedural.source.asset.empty()) {
                 live->procedural.source.asset = source->get<std::string>();
@@ -1062,7 +1228,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             return comp->toJson() == document;
         };
         const fs::path oldFolder = before.composition.empty() ? registryBefore : realPath(before.composition).parent_path();
-        bool same = options.keepSession || agrees(); // a bundle's names are not the session's for long
+        bool same = agrees();
         if (!same) {
             // An entity took in its profile when the scene was read, and nothing opens that file again. So where only those
             // names differ the open scene stays, and with it everything that runs in it. Any other file is opened by its name
@@ -1105,13 +1271,16 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (auto r = put(file); !r) return giveUp(r.error().message);
     if (auto r = step("project"); !r) return giveUp(r.error().message);
     swap.finish();
-    if (options.keepSession) {
-        restoreSessionFiles(std::move(before), rebuilt);
-    } else {
-        projectPath_ = asGiven(file);
-        projectBaseline_ = std::move(doc);
-        projectBaselineValid_ = true;
-        revisions_.savedAt = revisions_.project; // ADR-2154
+    if (auto kept = package::keepRecord(file); !kept) {
+        log::warn("save: {}", kept.error().message);
+    }
+    followed.go = nullptr;
+    setProjectPath(asGiven(file));
+    projectBaseline_ = std::move(doc);
+    projectBaselineValid_ = true;
+    revisions_.savedAt = revisions_.project; // ADR-2154
+    for (const auto& [from, to] : plan.placed) {
+        report.files.emplace_back(from, asGiven(to));
     }
     for (auto* list : {&report.created, &report.overwritten, &report.copied}) {
         std::ranges::transform(*list, list->begin(), asGiven);
@@ -1122,15 +1291,6 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         log::warn("save: '{}' was missing before the save, and still is", gone.string());
     }
     return report;
-}
-
-std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::exportBundle(const fs::path& dir) {
-    const fs::path file = fs::absolute(dir) / "project.json";
-    std::error_code ec;
-    if (!projectPath_.empty() && fs::equivalent(projectPath_, file, ec)) {
-        return std::unexpected(SaveAsFailure{fmt::format("'{}' is the project that is open. Choose another folder for the bundle.", file.string()), file, true});
-    }
-    return saveProjectAs(file, SaveAsOptions{.overwrite = true, .keepSession = true});
 }
 
 json Engine::sceneFromHistory(json document) const {
@@ -1150,7 +1310,8 @@ json Engine::sceneFromHistory(json document) const {
                 source += ".graph.json"; // a graph may be named without its extension
             }
             const auto moved = it->placed.find(source);
-            const fs::path now = moved != it->placed.end() ? moved->second : source;
+            fs::path now = moved != it->placed.end() ? moved->second : source;
+            (void)it->whole.apply(now);
             if (isFile(now)) {
                 ref.value = now.lexically_relative(here).generic_string();
             }

@@ -57,7 +57,7 @@ Nothing carries over between two `avgen call`s except what was saved to disk.
 
 ```sh
 bin/avgen call project.create '{"path":"demo","scene":"empty"}' --root /path/to/work
-bin/avgen call --calls calls.json --project /path/to/work/demo/demo.json --save
+bin/avgen call --calls calls.json --project /path/to/work/demo.avgen/demo.json --save
 ```
 
 `--calls` takes `[{"tool": "...", "arguments": {...}}, ...]` and prints `{"success", "calls": [{"tool",
@@ -127,8 +127,9 @@ arguments, the permissions and availability and runs nothing.
   [avgen-project.schema.json](../schemas/avgen-project.schema.json).
 - A **scene** (composition) is `<name>.scene.json` beside it: nodes (glTF models, groups, procedural geometry),
   lights, environment, post. Schema: [avgen-scene.schema.json](../schemas/avgen-scene.schema.json).
-- `project.create {path: "demo", scene: "empty"}` makes `<first write root>/demo/demo.json` and an empty scene
-  beside it, and opens it. `project.open {path}` opens one; `project.save` writes it; `project.close` drops it
+- `project.create {path: "demo", scene: "empty"}` makes `<first write root>/demo.avgen/demo.json` and an empty scene
+  beside it, and opens it. A name or path without an ending makes such a package, which Finder shows as one item;
+  `demo/` or `demo/demo.json` makes a plain folder, and a folder that is already there stays one. `project.open {path}` opens one; `project.save` writes it; `project.close` drops it
   (the session then holds an empty untitled project). **Nothing is saved for you**: not on shutdown, not after a
   render.
 - **Unsaved work is never discarded unless you say so.** `project.open`, `project.create` and `project.close` on a

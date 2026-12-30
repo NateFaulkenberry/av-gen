@@ -1,5 +1,7 @@
 #include "app/workspace_journal.hpp"
 
+#include "core/project_folder.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -761,6 +763,11 @@ Result<JournalState> readJournal(const std::filesystem::path& file) {
 Result<void> appendJournalRecord(const std::filesystem::path& file, const nlohmann::json& record) {
     if (file.empty()) {
         return fail("no journal path");
+    }
+    if (const auto own = file.parent_path().parent_path(); own.filename() == ".avgen") { // <project>/.avgen/studio
+        if (auto there = projectFolderThere(own.parent_path()); !there) {
+            return there;
+        }
     }
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);

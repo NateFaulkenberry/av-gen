@@ -34,11 +34,20 @@ AV Gen reports this on load: *"N cue preset(s) take over N value(s) the scene se
 paths. Either remove the paths from the preset or stop setting them in the scene. See
 [Presets and macros](help://modulation/presets-and-macros).
 
-## Export Bundle failed
+## Export for Sharing failed
 
-The message names the file, and nothing has been written. The commonest is *"the project uses
-'<path>', which is missing"*: put the file back, or take out what uses it, and export again. Another is
-that the folder holds the project that is open: choose a different folder.
+The message says why, and nothing has been written. The commonest is *"the project uses '<path>', which is missing"*: put the
+file back, or take out what uses it, and export again.
+
+## The project was renamed or moved while it was open
+
+AV Gen goes on with the project where it is now, and says so. When the assistant, a recording or a show is
+at work in it, AV Gen does that when they have finished; until then Save waits.
+
+AV Gen does not go on with a project that was put in the Trash or deleted, that was moved to another disk, or
+whose old name something else has now. It stops writing to it and says so. Your changes are safe: use **Save As**
+to keep them in a new project, with the files the project uses. Or open the project where it is now: AV Gen
+offers the changes that were not saved.
 
 ## A panel has vanished, or the world fills the whole window
 

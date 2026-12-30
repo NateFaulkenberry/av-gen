@@ -1,6 +1,7 @@
 #include "app/autosave.hpp"
 
 #include "api/open_for_write.hpp"
+#include "core/project_folder.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -117,6 +118,9 @@ Stamp stampOf(const fs::path& file) {
 fs::path historyFolder(const fs::path& projectFolder) { return projectFolder / ".avgen" / "history"; }
 
 Result<Version> keepVersion(const fs::path& projectFolder, Kind kind, const std::vector<fs::path>& files) {
+    if (auto there = projectFolderThere(projectFolder); !there) {
+        return std::unexpected(there.error());
+    }
     std::error_code ec;
     const fs::path history = historyFolder(projectFolder);
     fs::create_directories(history, ec);

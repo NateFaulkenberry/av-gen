@@ -365,3 +365,18 @@ TEST_CASE("autosave is on by default, and its switch and interval are kept", "[a
     CHECK_FALSE(loaded->studio.autosave);
     CHECK(loaded->studio.autosaveMinutes == 12);
 }
+
+TEST_CASE("the folder for finished videos is kept, and is inside the project until one is chosen", "[app][settings]") {
+    app::AppSettings settings;
+    CHECK(settings.studio.videosFolder.empty());
+    auto older = settings.toJson();
+    older["studio"].erase("videosFolder");
+    REQUIRE(app::AppSettings::fromJson(older).has_value());
+    settings.studio.videosFolder = "/somewhere/Films";
+    const auto loaded = app::AppSettings::fromJson(settings.toJson());
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->studio.videosFolder == "/somewhere/Films");
+    auto wrong = settings.toJson();
+    wrong["studio"]["videosFolder"] = "Films"; // no folder of its own to start from
+    CHECK(app::AppSettings::fromJson(wrong)->studio.videosFolder.empty());
+}

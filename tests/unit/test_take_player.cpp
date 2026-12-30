@@ -1,6 +1,8 @@
 // Playing a take (ADR-3337..ADR-3339): the replay tests of ADR-3338, on takes written here from synthetic audio and
 // made-up messages. No capture device, no MIDI input, no rig.
 
+#include "export_copy.hpp"
+
 #include "app/engine.hpp"
 #include "app/take_control.hpp"
 #include "app/take_playback.hpp"
@@ -1240,7 +1242,7 @@ TEST_CASE("The Takes list says each take's length and state", "[take][library]")
     CHECK_FALSE(view.rows[4].canPlay);
 }
 
-TEST_CASE("Save As carries the takes, and a bundle leaves them out", "[take][library][saveas]") {
+TEST_CASE("Save As carries the takes, and an export takes them only when asked", "[take][library][saveas]") {
     Rig rig;
     makeTake(rig.dir, "kept", playing());
     const fs::path other = rig.dir / "elsewhere";
@@ -1253,9 +1255,11 @@ TEST_CASE("Save As carries the takes, and a bundle leaves them out", "[take][lib
     CHECK(copied->header.frames == static_cast<std::uint64_t>(kRate * kSeconds));
     CHECK(fs::exists(rig.dir / "takes" / "kept")); // the old project keeps its own
 
-    const fs::path bundle = rig.dir / "bundle";
-    REQUIRE(rig.engine.exportBundle(bundle).has_value());
-    CHECK_FALSE(fs::exists(bundle / "takes"));
+    const fs::path shared = rig.dir / "Shared.avgen"; // beside `elsewhere`, where the session is now
+    REQUIRE(exportCopy(rig.engine, shared).has_value());
+    CHECK_FALSE(fs::exists(shared / "takes"));
+    REQUIRE(exportCopy(rig.engine, shared, {.recordings = true}, true).has_value());
+    CHECK(take::loadTake(shared / "takes" / "kept").has_value());
 }
 
 // The join with the MIDI sync work (ADR-3335, ADR-3359): what was played with a live tempo replays with it.

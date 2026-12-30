@@ -14,6 +14,7 @@
 //
 // ImGui-free: tests/unit/test_render_logic.cpp.
 
+#include "core/project_folder.hpp"
 #include "ui/session/job_feed.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 
@@ -64,6 +65,9 @@ struct RenderForm {
     double takeOffsetMs = 0.0;
 };
 
+// ADR-3414: the project's folder was renamed or moved; a place inside it goes with it.
+void moveForm(RenderForm& form, const FolderMove& move);
+
 struct BuiltRequest {
     std::optional<nlohmann::json> args; // render.start's arguments
     std::string problem;                // when `args` is empty: what to change, in a sentence
@@ -83,6 +87,9 @@ struct OutputPlace {
     std::optional<std::filesystem::path> folder; // the folder to open for the person's session: a video's own, or the frames'
     std::string problem;                         // why it cannot go there, for the person
 };
+// A video with no place of its own goes to the folder in Settings, named after the project. Anything else is unchanged.
+[[nodiscard]] RenderForm inVideosFolder(RenderForm form, const std::filesystem::path& videos, const std::string& project,
+                                        const std::string& stamp);
 // Reads the disk; makes nothing. `home` is what a leading "~/" stands for.
 [[nodiscard]] OutputPlace outputPlace(const RenderForm& form, const std::filesystem::path& projectFolder, const std::filesystem::path& home);
 // What the page says when a render could not be saved to `path`.
@@ -104,6 +111,7 @@ public:
     std::uint64_t add(const RenderForm& form, std::string label);
     void remove(std::uint64_t id);
     void clear();
+    void projectMoved(const FolderMove& move); // ADR-3414: places inside the project's folder go with it
     [[nodiscard]] const std::deque<QueuedRender>& entries() const { return entries_; }
     [[nodiscard]] bool empty() const { return entries_.empty(); }
     // "Run": from now, entries are submitted one at a time. Stops by itself when the queue is empty.

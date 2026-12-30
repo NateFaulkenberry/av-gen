@@ -1,6 +1,8 @@
 // ADR-3278: a model brings every file it names. Two models that name one picture each look for it from their own folder, so
 // a copy of a project has it for both; and a Save As that would leave a model without a file it has now is refused. The same
-// holds for an exported bundle, and for a model that scene.create_node brings into the project.
+// holds for an exported copy, and for a model that scene.create_node brings into the project.
+
+#include "export_copy.hpp"
 
 #include "api/session.hpp"
 #include "app/engine.hpp"
@@ -296,25 +298,25 @@ TEST_CASE("A picture that a model was already without does not stop a Save As, a
     CHECK(whatModelsHave(rig.root / "work" / "copy" / "copy.json") == before);
 }
 
-TEST_CASE("Every model in an exported bundle has every file it had", "[bundle][references][adr3278]") {
-    Rig rig("bundle_every");
+TEST_CASE("Every model in an exported copy has every file it had", "[export][references][adr3278]") {
+    Rig rig("export_every");
     openEveryKind(rig);
     const fs::path own = rig.root / "work" / "piece";
     const auto before = whatModelsHave(own / "piece.json");
-    const fs::path bundle = rig.root / "work" / "bundle";
-    const auto made = rig.engine.exportBundle(bundle);
+    const fs::path copy = rig.root / "work" / "Shared.avgen";
+    const auto made = exportCopy(rig.engine, copy);
     INFO((made ? std::string("ok") : made.error().message));
     REQUIRE(made.has_value());
-    CHECK(whatModelsHave(bundle / "project.json") == before);
+    CHECK(whatModelsHave(copy / "Shared.json") == before);
     // It stands by itself, wherever it is.
     fs::remove_all(rig.root / "library");
     fs::remove_all(own);
-    fs::rename(bundle, rig.root / "elsewhere");
-    CHECK(whatModelsHave(rig.root / "elsewhere" / "project.json") == before);
+    fs::rename(copy, rig.root / "elsewhere");
+    CHECK(whatModelsHave(rig.root / "elsewhere" / "Shared.json") == before);
 }
 
-TEST_CASE("A bundle that would lose a file is refused and leaves nothing behind", "[bundle][references][adr3278]") {
-    Rig rig("bundle_refused");
+TEST_CASE("An export that would lose a file is refused and leaves nothing behind", "[export][references][adr3278]") {
+    Rig rig("export_refused");
     const fs::path lib = rig.root / "library";
     writeModel(lib, {"first.glb", "skin.png", ""});
     picture(lib / "skin.png", 60);
@@ -328,19 +330,20 @@ TEST_CASE("A bundle that would lose a file is refused and leaves nothing behind"
         fs::remove(lib / "first.glb");
         named = "first.glb";
     }
-    const fs::path bundle = rig.root / "work" / "bundle";
-    const auto made = rig.engine.exportBundle(bundle);
+    const fs::path copy = rig.root / "work" / "Shared.avgen";
+    const auto made = exportCopy(rig.engine, copy);
     std::error_code ec;
     fs::permissions(lib / "skin.png", fs::perms::owner_read | fs::perms::owner_write, ec);
     REQUIRE_FALSE(made.has_value());
     INFO(made.error().message);
     CHECK(made.error().message.find(named) != std::string::npos);
-    CHECK(made.error().message.find("bundle") != std::string::npos);
-    CHECK_FALSE(fs::exists(bundle));
+    CHECK(made.error().message.find("copy") != std::string::npos);
+    CHECK_FALSE(fs::exists(copy));
+    CHECK(tree(rig.root / "work").size() == tree(rig.root / "work" / "piece").size() + 1); // no hidden folder either
 }
 
-TEST_CASE("Exporting a bundle takes what is open, unsaved edits included, and leaves the session as it was", "[bundle][adr3278]") {
-    Rig rig("bundle_session");
+TEST_CASE("An export takes what is open, unsaved edits included, and leaves the session as it was", "[export][adr3278]") {
+    Rig rig("export_session");
     const fs::path lib = rig.root / "library";
     writeModel(lib, {"first.glb", "skin.png", ""});
     picture(lib / "skin.png", 60);
@@ -353,39 +356,36 @@ TEST_CASE("Exporting a bundle takes what is open, unsaved edits included, and le
     REQUIRE(unsaved);
     const scene::Composition* open = rig.engine.composition();
     const auto files = tree(rig.root / "work" / "piece");
-    const fs::path bundle = rig.root / "work" / "bundle";
-    REQUIRE(rig.engine.exportBundle(bundle).has_value());
+    const fs::path copy = rig.root / "work" / "Shared.avgen";
+    REQUIRE(exportCopy(rig.engine, copy).has_value());
     CHECK(rig.engine.projectPath() == project);
     CHECK(rig.engine.compositionPath() == scene);
     CHECK(rig.engine.composition() == open);
     CHECK(rig.engine.composition()->toJson() == was);
     CHECK(rig.engine.revisions().dirty() == unsaved);
     CHECK(tree(rig.root / "work" / "piece") == files);
-    CHECK(whatModelsHave(bundle / "project.json").contains("added"));
-    // and again, over the first one
-    REQUIRE(rig.engine.exportBundle(bundle).has_value());
-    CHECK(whatModelsHave(bundle / "project.json").size() == 2);
-    // over the open project it would be a save that the session does not know of
-    fs::rename(project, project.parent_path() / "project.json");
-    REQUIRE(rig.engine.loadProject(project.parent_path() / "project.json").has_value());
-    CHECK_FALSE(rig.engine.exportBundle(project.parent_path()).has_value());
+    CHECK(whatModelsHave(copy / "Shared.json").contains("added"));
+    // and again: over the first one only when that was said
+    CHECK_FALSE(exportCopy(rig.engine, copy).has_value());
+    REQUIRE(exportCopy(rig.engine, copy, {}, true).has_value());
+    CHECK(whatModelsHave(copy / "Shared.json").size() == 2);
 }
 
-TEST_CASE("A bundle of a project that is one model brings the model and its files", "[bundle][references][adr3278]") {
-    Rig rig("bundle_model");
+TEST_CASE("An export of a project that is one model brings the model and its files", "[export][references][adr3278]") {
+    Rig rig("export_model");
     const fs::path lib = rig.root / "library";
     writeModel(lib, {"alone.gltf", "textures/skin.png", "alone.bin"});
     put(lib / "alone.bin", bytesOfTriangle());
     picture(lib / "textures" / "skin.png", 60);
     REQUIRE(rig.engine.loadScene(lib / "alone.gltf").has_value());
-    const fs::path bundle = rig.root / "work" / "bundle";
-    const auto made = rig.engine.exportBundle(bundle);
+    const fs::path copy = rig.root / "work" / "Shared.avgen";
+    const auto made = exportCopy(rig.engine, copy);
     INFO((made ? std::string("ok") : made.error().message));
     REQUIRE(made.has_value());
     CHECK(rig.engine.gltfScene()->path() == lib / "alone.gltf");
     fs::remove_all(lib);
     app::Engine other(app::EngineMode::Offline);
-    REQUIRE(other.loadProject(bundle / "project.json").has_value());
+    REQUIRE(other.loadProject(copy / "Shared.json").has_value());
     REQUIRE(other.gltfScene() != nullptr);
     CHECK(other.gltfScene()->scene().textures.size() == 1);
     CHECK(other.projectWarnings().empty());

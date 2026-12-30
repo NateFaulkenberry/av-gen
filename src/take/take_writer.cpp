@@ -1,5 +1,7 @@
 #include "take/take_writer.hpp"
 
+#include "core/project_folder.hpp"
+
 #include <algorithm>
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -26,6 +28,10 @@ Result<std::unique_ptr<TakeWriter>> TakeWriter::create(TakeWriterOptions options
 }
 
 Result<void> TakeWriter::begin() {
+    if (auto there = projectFolderThere(options_.takesDir.parent_path()); !there) {
+        stopped_ = true;
+        return there;
+    }
     std::error_code ec;
     std::filesystem::create_directories(options_.takesDir, ec);
     dir_ = options_.takesDir / options_.name;

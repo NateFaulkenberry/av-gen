@@ -35,7 +35,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
 - [picture](#picture) (1)
-- [project](#project) (23)
+- [project](#project) (24)
 - [reference](#reference) (4)
 - [rehearsal](#rehearsal) (1)
 - [render](#render) (5)
@@ -2121,13 +2121,13 @@ Output schema: `{"additionalProperties":true,"properties":{"files":{"description
 
 MCP name `project_create`. Class `session`. Permissions: `write`. Requires: nothing. Since API 3. Flags: mutatesSession, destructive.
 
-Start a new project at this path and save it, so it exists on disk before anything is built in it. `path` is a bare name (created as <first write root>/<name>/<name>.json), a project file ending in .json, or a folder (its file is <folder>/<folder name>.json); a relative path resolves against the open project's folder, else the first write root, never the working directory. `scene: "empty"` also starts an empty composition and saves it as <stem>.scene.json beside the project, so nodes can be added at once and asset://project/ ids resolve against the project folder; `"none"` (the default) starts the built-in orb with no composition. The session's project is replaced: with unsaved changes it is refused unless `ifDirty: "discard"`; a project (or, with scene: empty, a scene) already at the path is refused unless `ifExists: "overwrite"`.
+Start a new project at this path and save it, so it exists on disk before anything is built in it. `path` is a name or a path without an ending: the project is made as a package, <name>.avgen, which Finder shows as one item (its file is <name>.avgen/<name>.json). For a plain folder instead, end the path with a slash (<name>/) or give the project file (<name>/<name>.json); a folder that is already there stays one. A bare name goes into the first write root; a relative path resolves against the open project's folder, else the first write root, never the working directory. `scene: "empty"` also starts an empty composition and saves it as <stem>.scene.json beside the project, so nodes can be added at once and asset://project/ ids resolve against the project folder; `"none"` (the default) starts the built-in orb with no composition. The session's project is replaced: with unsaved changes it is refused unless `ifDirty: "discard"`; a project (or, with scene: empty, a scene) already at the path is refused unless `ifExists: "overwrite"`.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `ifDirty` | string, one of `refuse`, `discard` |  |  | What to do when the open project has unsaved changes: refuse (the default) answers FAILED_PRECONDITION with the dirty revisions and changes nothing; discard drops them |
 | `ifExists` | string, one of `refuse`, `overwrite` |  |  | What to do when the project file (or its scene file) already exists: refuse (the default) answers CONFLICT with details.path and writes nothing; overwrite replaces it |
-| `path` | string | yes |  | A bare project name, a project .json path, or a folder |
+| `path` | string | yes |  | A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path |
 | `scene` | string, one of `empty`, `none` |  |  | empty: start an empty composition saved beside the project; none (default): no composition |
 
 Output schema: `{"additionalProperties":true,"properties":{"exists":{"description":"The project file is on disk","type":"boolean"},"file":{"description":"The project file, absolute","type":"string"},"folder":{"description":"The project folder: asset://project/<p> is <folder>/assets/<p>","type":"string"},"name":{"description":"The project's name (the file's stem)","type":"string"},"replaced":{"description":"ifExists: overwrite replaced a file that was there","type":"boolean"},"scene":{"description":"The scene file written beside the project (scene: empty), or null"}},"required":["name","file","folder","scene","exists","replaced"],"type":"object"}`
@@ -2146,12 +2146,12 @@ Output schema: `{"additionalProperties":true,"properties":{"bytes":{"description
 
 MCP name `project_save_as`. Class `session`. Permissions: `write`. Requires: nothing. Since API 3. Flags: mutatesSession, idempotent.
 
-Write the open session to a new project at this path and carry on working in it: name a session that was never saved, or fork one. `path` takes the same forms as project.create's. The new project is self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the folder differs from the old project's, every file the project uses from its old folder (the assets/ tree with its manifest, the art/ folder with every application's sources, the references/ folder, imported audio, stems) is copied to the same place in the new one, so nothing points back at the old project. A file already at any of those paths (the project, its scene, a copy with different bytes) is refused with CONFLICT unless `ifExists: "overwrite"`; the open project's own file is not a conflict. The new scene is opened before anything is replaced: a refused call has changed no file and nothing in the session, and it names the file that is in the way or missing.
+Write the open session to a new project at this path and carry on working in it: name a session that was never saved, or fork one. `path` takes the same forms as project.create's: a name or path without an ending makes a package (<name>.avgen), <name>/ or a .json path a plain folder. The new project is self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the folder differs from the old project's, every file the project uses from its old folder (the assets/ tree with its manifest, the art/ folder with every application's sources, the references/ folder, imported audio, stems) is copied to the same place in the new one, so nothing points back at the old project. A file already at any of those paths (the project, its scene, a copy with different bytes) is refused with CONFLICT unless `ifExists: "overwrite"`; the open project's own file is not a conflict. The new scene is opened before anything is replaced: a refused call has changed no file and nothing in the session, and it names the file that is in the way or missing.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `ifExists` | string, one of `refuse`, `overwrite` |  |  | What to do when a file the save would write already exists: refuse (the default) answers CONFLICT with details.path and writes nothing; overwrite replaces it |
-| `path` | string | yes |  | A bare project name, a project .json path, or a folder |
+| `path` | string | yes |  | A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path |
 
 Output schema: `{"additionalProperties":true,"properties":{"copied":{"description":"Files copied from the old project's folder, absolute","items":{"description":"path","type":"string"},"type":"array"},"exists":{"description":"The project file is on disk","type":"boolean"},"file":{"description":"The project file, absolute","type":"string"},"missing":{"description":"Files the project names that were already missing before the save, where they were looked for; the new project names them still","items":{"description":"path","type":"string"},"type":"array"},"name":{"description":"The project's name (the file's stem)","type":"string"},"notCopied":{"description":"ADR-2208: links left behind -- a link out of the folders this session may read is never copied as content","items":{"description":"path","type":"string"},"type":"array"},"previous":{"description":"The project file the session held before, or null"},"scene":{"description":"The scene file written beside it, or null (no composition)"}},"required":["name","file","exists","copied"],"type":"object"}`
 
@@ -2305,6 +2305,21 @@ Serialise the project and compare it with what was last saved or opened: the exa
 Input: none.
 
 Output schema: `{"additionalProperties":false,"properties":{"cleared":{"description":"The revisions said dirty and nothing differed; now clean","type":"boolean"},"compared":{"description":"False before the first save or open: nothing to compare","type":"boolean"},"differs":{"description":"A save would write a different document","type":"boolean"},"ms":{"description":"What the comparison cost","type":"number"},"pathCount":{"description":"How many paths differ","type":"integer"},"paths":{"description":"The first differing paths","items":{"description":"JSON pointer","type":"string"},"type":"array"},"revisions":{"additionalProperties":false,"properties":{"dirty":{"description":"project != savedAt: changed since the last save","type":"boolean"},"project":{"description":"Bumped by every authored change to the project","type":"integer"},"savedAt":{"description":"`project` at the last save, open or new document","type":"integer"},"scene":{"description":"Bumped by every authored change to the composition","type":"integer"}},"required":["project","scene","savedAt","dirty"],"type":"object"},"unrecorded":{"description":"Something differs that no revision recorded","type":"boolean"}},"required":["compared","differs","cleared","unrecorded","paths","pathCount","ms","revisions"],"type":"object"}`
+
+### `project.export`: Export the project for sharing
+
+MCP name `project_export`. Class `job`. Permissions: `write`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
+
+Make a copy of the open project to give to someone: one item, Name.avgen, with the project, its scene and settings and every file they use, and the credits and licences of those files. Only when the person asks for it, never as a last step of other work. It is the project as it is now, changes that are not saved included; the project itself is not saved or changed. Always left out: chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the project does not use. Three things can be added, and all are off: turn one on ONLY when the person asked for that thing, as a recording can hold a voice and a source file can hold the names of folders on this Mac. Without `path` the copy goes beside the project as "<Name> (shared).avgen". It never replaces anything: a taken place is refused with a free name. One export runs at a time, the person's or yours. A job: job.wait gives {path, bytes, files, leftOut}; job.cancel stops it and leaves nothing. Tell the person where the copy is and what was left out.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `includeRecordings` | boolean |  |  | Add the live recordings, which can hold a voice (default false: only when asked for) |
+| `includeSources` | boolean |  |  | Add the Blender and Houdini files the used models were made in (default false: only when asked for) |
+| `includeVideos` | boolean |  |  | Add the finished videos in renders/ (default false: only when asked for) |
+| `path` | string |  |  | Where the copy goes, a full path ending in .avgen, when the person named a place this session may write to |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"export","type":"string"},"path":{"description":"Where the copy will be","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool","path"],"type":"object"}`
 
 ### `project.validate`: Validate a project
 

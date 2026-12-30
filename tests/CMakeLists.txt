@@ -134,6 +134,7 @@ target_sources(avgen_tests PRIVATE
     # ImGui-free, so the CPU suite checks them without a window.
     "${CMAKE_SOURCE_DIR}/src/ui/studio/app_state.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/project_flows.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/export_model.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/project_assets.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/home_model.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/project_controller.cpp"

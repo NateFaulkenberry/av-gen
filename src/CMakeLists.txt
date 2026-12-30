@@ -17,6 +17,9 @@ list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/cinematic.cpp")
 # engine, and keeping them in the library is what lets the tests direct a song without a device.
 list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/song_plan.cpp"
                                "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp")
+# ADR-3411: which file a project folder's project is, and its name. The tools and the interface ask too.
+list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/project_package.cpp"
+                               "${CMAKE_CURRENT_SOURCE_DIR}/app/project_export.cpp") # ADR-3413
 if(APPLE)
     # Native video export (AVFoundation) is Objective-C++; the portable stub is for other platforms.
     file(GLOB_RECURSE AVGEN_CORE_OBJCXX_SOURCES CONFIGURE_DEPENDS assets/*.mm comp/*.mm music/providers/*.mm footage/*.mm)
@@ -184,6 +187,7 @@ if(AVGEN_PLATFORM_SOURCES AND TARGET avgen_gpu)
     avgen_set_warnings(avgen_platform)
     if(APPLE)
         set_source_files_properties(platform/power.mm platform/present_times.mm platform/trash.mm
+                                    platform/launch_arguments.mm
                                     PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         target_link_libraries(avgen_platform PUBLIC "-framework IOKit" "-framework Foundation"
                               "-framework Metal" "-framework QuartzCore")
@@ -195,7 +199,9 @@ file(GLOB_RECURSE AVGEN_APP_SOURCES CONFIGURE_DEPENDS app/*.cpp)
 # cinematic.cpp is compiled into avgen_core (above); leaving it here too would define it twice.
 list(REMOVE_ITEM AVGEN_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/cinematic.cpp"
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/song_plan.cpp"
-                                   "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp")
+                                   "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp"
+                                   "${CMAKE_CURRENT_SOURCE_DIR}/app/project_package.cpp"
+                                   "${CMAKE_CURRENT_SOURCE_DIR}/app/project_export.cpp")
 
 add_executable(avgen ${AVGEN_APP_SOURCES})
 include(StdTypeinfoCheck)

@@ -1,5 +1,6 @@
 #include "ui/shell/status_logic.hpp"
 
+#include "app/project_package.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
 #include "ui/workspace/create_usage_logic.hpp"
 
@@ -12,7 +13,7 @@ namespace avgen::ui::shell {
 
 std::string projectTitle(const studio::SessionSlice& s, bool scratch) {
     if (s.projectOpen() && !s.project.file.empty()) {
-        return std::filesystem::path(s.project.file).stem().string();
+        return app::package::shownName(s.project.file);
     }
     return scratch ? "Scratch" : "No project";
 }

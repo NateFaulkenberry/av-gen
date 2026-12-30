@@ -146,7 +146,7 @@ struct Rig {
 
     // PoC steps 1-3: a project with an empty scene, a model imported, a node from its id.
     void column() {
-        ok("project.create", json{{"path", "poc"}, {"scene", "empty"}});
+        ok("project.create", json{{"path", "poc/"}, {"scene", "empty"}});
         fs::copy_file(writeColumnGlb("docs_column_" + std::to_string(getpid())), read / "column.glb",
                       fs::copy_options::overwrite_existing);
         const auto imported = ok("asset.import", json{{"file", (read / "column.glb").string()}});
@@ -816,7 +816,7 @@ TEST_CASE("E2: every finding code is published once, with a severity and a meani
 // carries the first 20 of each list and every list's length in `counts`; `detail: true` gives the lists in full.
 TEST_CASE("document.patch answers compactly however many overrides the session holds", "[api][documents][answers]") {
     Rig rig("compact");
-    rig.ok("project.create", json{{"path", "poc"}, {"scene", "empty"}});
+    rig.ok("project.create", json{{"path", "poc/"}, {"scene", "empty"}});
     json nodes = json::array();
     for (int i = 0; i < 150; ++i) {
         json node = kFloor;
@@ -875,7 +875,7 @@ TEST_CASE("document.patch answers compactly however many overrides the session h
 TEST_CASE("project.changes answers one page that names every sort of change, with counts for all",
           "[api][documents][answers]") {
     Rig rig("changes");
-    rig.ok("project.create", json{{"path", "poc"}, {"scene", "empty"}});
+    rig.ok("project.create", json{{"path", "poc/"}, {"scene", "empty"}});
     REQUIRE(rig.patch(json::array({{{"op", "add"}, {"path", "/nodes/-"}, {"value", kFloor}}})).success);
     const auto begun = rig.ok("transaction.begin", json{{"label", "big edit"}});
     api::CallOptions tx;
@@ -978,7 +978,7 @@ TEST_CASE("document.read shortens a long value and says how to go deeper", "[api
 
 TEST_CASE("A patch that leaves no trace in the scene says so, and notes stay allowed", "[api][documents][noeffect]") {
     Rig rig("noeffect");
-    rig.ok("project.create", json{{"path", "poc"}, {"scene", "empty"}});
+    rig.ok("project.create", json{{"path", "poc/"}, {"scene", "empty"}});
     const auto patched = [&](const std::string& path, const json& value) {
         return rig.ok("document.patch", json{{"document", "scene"}, {"patch", json::array({json{{"op", "add"}, {"path", path}, {"value", value}}})}})
             .result;

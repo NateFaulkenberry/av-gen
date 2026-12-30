@@ -49,6 +49,8 @@ struct Rig {
     std::optional<bool> liveShow; // the engine's own show state, when a test sets it
     std::int64_t clock = 1764250000;
     int grants = 0;
+    bool follows = false; // the application's half: Rig.follow
+    std::string waits;
 
     explicit Rig(std::vector<fs::path> examples = {}) {
         fs::remove_all(root);
@@ -67,6 +69,18 @@ struct Rig {
         hooks.otherActor = [this] { return otherActor; };
         hooks.showActiveNow = [this] { return liveShow.value_or(store.show.active); };
         hooks.now = [this] { return clock; };
+        hooks.projectGone = [this] { return engine.projectGone() ? engine.projectGoneMessage() : std::string(); };
+        hooks.followProject = [this]() -> ProjectHooks::Followed {
+            if (!follows || !engine.renamePending()) {
+                return {};
+            }
+            if (!waits.empty()) {
+                engine.setFollowsWhen(waits);
+                return {.move = {}, .waits = waits};
+            }
+            engine.setFollowsWhen({});
+            return {.move = engine.followRename(), .waits = {}};
+        };
         hooks.allowFolder = [this](const fs::path& folder) {
             ++grants;
             const auto r = op->session().grantWriteRoot(folder);
@@ -130,7 +144,7 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
     REQUIRE(rig.settle());
     INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
     REQUIRE_FALSE(rig.controller->failure().has_value());
-    const fs::path file = rig.projects / "Tide Garden" / "Tide Garden.json";
+    const fs::path file = rig.projects / "Tide Garden.avgen" / "Tide Garden.json";
     CHECK(fs::exists(file));
     CHECK(fs::exists(file.parent_path() / "Tide Garden.scene.json"));
     REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
@@ -172,7 +186,7 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
         REQUIRE(rig.controller->saveAs(rig.projects, "Tide Garden Two"));
         REQUIRE(rig.settle());
         REQUIRE_FALSE(rig.controller->failure().has_value());
-        const fs::path copy = rig.projects / "Tide Garden Two" / "Tide Garden Two.json";
+        const fs::path copy = rig.projects / "Tide Garden Two.avgen" / "Tide Garden Two.json";
         REQUIRE(rig.until([&] { return fs::path(rig.store.session.project.file) == copy; }));
         CHECK(rig.controller->documentId() == before);
         r.name = "Another";
@@ -266,8 +280,8 @@ TEST_CASE("A project the person opens from outside every read root is granted an
     const fs::path outside = fs::temp_directory_path() / ("avgen-a1-outside-" + std::to_string(::getpid()));
     fs::remove_all(outside);
     fs::create_directories(outside);
-    fs::copy(rig.projects / "Moved", outside / "Moved", fs::copy_options::recursive);
-    const fs::path file = outside / "Moved" / "Moved.json";
+    fs::copy(rig.projects / "Moved.avgen", outside / "Moved.avgen", fs::copy_options::recursive);
+    const fs::path file = outside / "Moved.avgen" / "Moved.json";
     REQUIRE(fs::exists(file));
     const int grantsBefore = rig.grants;
 
@@ -366,7 +380,7 @@ TEST_CASE("Check again: project.refresh_assets updates the banner without a revi
     CHECK_FALSE(rig.controller->appState().degraded);
 
     // The folder changes behind Studio's back: session.info (as the store last saw it) still says ok.
-    const fs::path assets = rig.projects / "Tide Garden" / "assets";
+    const fs::path assets = rig.projects / "Tide Garden.avgen" / "assets";
     REQUIRE(fs::is_directory(assets));
     fs::remove_all(assets);
     CHECK_FALSE(rig.controller->appState().degraded);
@@ -399,9 +413,8 @@ TEST_CASE("Check again: project.refresh_assets updates the banner without a revi
 namespace {
 
 // A recorded edit, as an agent's request or a person's drag leaves one.
-void recordEdit(Rig& rig, float by) {
+void recordEdit(Rig& rig, float by, const std::string& path = "scene/volumeDensity") {
     ui::EditCommand command("Thicken the fog");
-    const std::string path = "scene/volumeDensity";
     REQUIRE(rig.engine.params().find(path) != nullptr);
     const float v0 = rig.engine.params().find(path)->baseComponent(0);
     rig.engine.params().find(path)->setBaseComponent(0, v0 + by);
@@ -494,7 +507,7 @@ TEST_CASE("A save asked for while another project action runs says why nothing w
           "[studio][controller][save]") {
     Rig rig;
     openNewProject(rig, "Busy");
-    REQUIRE(rig.controller->check(rig.projects / "Busy" / "Busy.json")); // in flight until a frame answers it
+    REQUIRE(rig.controller->check(rig.projects / "Busy.avgen" / "Busy.json")); // in flight until a frame answers it
     CHECK_FALSE(rig.controller->save());
     CHECK(said(rig, "Not saved: Studio is still checking the project. Try again when it finishes."));
     CHECK_FALSE(rig.controller->saveAs(rig.projects, "Busy copy"));
@@ -504,7 +517,7 @@ TEST_CASE("A save asked for while another project action runs says why nothing w
 TEST_CASE("Nothing saves during a show, and each way of asking says so", "[studio][controller][save]") {
     Rig rig;
     openNewProject(rig, "Shown");
-    const fs::path file = rig.projects / "Shown" / "Shown.json";
+    const fs::path file = rig.projects / "Shown.avgen" / "Shown.json";
     recordEdit(rig, 0.5f);
     REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
     const auto written = fs::last_write_time(file);
@@ -539,4 +552,192 @@ TEST_CASE("A save asked for as a show ends goes through, and one asked for as a 
     CHECK(said(rig, "Not saved: stop the show first, then save."));
     CHECK_FALSE(rig.controller->busy());
     rig.liveShow = std::nullopt;
+}
+
+namespace {
+
+// One file or folder by two spellings: the temp folder is /var/... here and /private/var/... once the engine resolves it.
+bool samePlace(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    return !a.empty() && fs::equivalent(a, b, ec);
+}
+
+} // namespace
+
+TEST_CASE("A package the person opens is its project, under the name it has in Finder", "[studio][controller][package][adr3411]") {
+    Rig rig;
+    const fs::path package = rig.projects / "Reef.avgen";
+    fs::create_directories(package);
+    {
+        app::Engine other{app::EngineMode::Offline};
+        REQUIRE(other.saveProject(package / "Tide.json").has_value());
+    }
+    REQUIRE(rig.controller->open(package));
+    REQUIRE(rig.settle());
+    INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
+    REQUIRE_FALSE(rig.controller->failure().has_value());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    CHECK(samePlace(rig.store.session.project.file, package / "Tide.json"));
+    CHECK(rig.controller->appState().name == "Reef");
+    REQUIRE_FALSE(rig.recent.entries().empty());
+    CHECK(samePlace(rig.recent.entries().front().path, package / "Tide.json"));
+    CHECK(samePlace(rig.controller->suggestedLocation(), rig.projects)); // beside the package, never inside it
+
+    // Moved while nobody looked: Locate takes the package too.
+    REQUIRE(rig.controller->close());
+    REQUIRE(rig.settle());
+    const fs::path listed = rig.recent.entries().front().path;
+    fs::rename(package, rig.root / "Far.avgen");
+    CHECK(rig.controller->locate(listed, rig.root / "Far.avgen"));
+    CHECK(samePlace(rig.recent.entries().front().path, rig.root / "Far.avgen" / "Tide.json"));
+
+    // Two projects and nothing that says which.
+    fs::copy_file(rig.root / "Far.avgen" / "Tide.json", rig.root / "Far.avgen" / "Wave.json");
+    fs::remove_all(rig.root / "Far.avgen" / ".avgen");
+    CHECK_FALSE(rig.controller->open(rig.root / "Far.avgen"));
+    REQUIRE(rig.controller->failure().has_value());
+    CHECK(rig.controller->failure()->kind == FailureKind::OpenFailed);
+    CHECK(rig.controller->failure()->title == "Couldn't open Far");
+    CHECK_THAT(rig.controller->failure()->error.message, ContainsSubstring("Wave.json"));
+}
+
+TEST_CASE("A project handed over by Finder goes through Open's gates and says what it would not do", "[studio][controller][package][adr3412]") {
+    using Handed = ProjectController::Handed;
+    Rig rig;
+    const auto make = [&](const char* name) {
+        const fs::path package = rig.projects / (std::string(name) + ".avgen");
+        fs::create_directories(package);
+        app::Engine other{app::EngineMode::Offline};
+        REQUIRE(other.saveProject(package / (std::string(name) + ".json")).has_value());
+        return package;
+    };
+    const fs::path tide = make("Tide");
+    const fs::path reef = make("Reef");
+    const auto lastToast = [&] {
+        return rig.store.notifications.history.empty() ? std::string() : rig.store.notifications.history.back().title;
+    };
+    CHECK(rig.controller->openHanded(tide) == Handed::Opening);
+    // Two chosen in Finder at once: the first is opened, the second says why it was not.
+    CHECK(rig.controller->openHanded(reef) == Handed::Refused);
+    CHECK_THAT(lastToast(), ContainsSubstring("Couldn't open Reef"));
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return samePlace(rig.store.session.project.file, tide / "Tide.json"); }));
+
+    // The same project again: nothing is read, and the work in it stays.
+    recordEdit(rig, 0.5f, "scene/brightness");
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    const std::uint64_t loads = app::Engine::projectLoadsOnThisThread();
+    CHECK(rig.controller->openHanded(tide) == Handed::AlreadyOpen);
+    CHECK(rig.controller->openHanded(tide / "Tide.json") == Handed::AlreadyOpen);
+    CHECK_FALSE(rig.controller->busy());
+    CHECK(app::Engine::projectLoadsOnThisThread() == loads);
+
+    // Another project over unsaved work asks first, as File > Open does.
+    CHECK(rig.controller->openHanded(reef) == Handed::Opening);
+    REQUIRE(rig.settle());
+    REQUIRE(rig.controller->pendingAsk().has_value());
+    CHECK(rig.controller->pendingAsk()->kind == AskKind::UnsavedChanges);
+    rig.controller->answer(Answer{Choice::Cancel, {}});
+    REQUIRE(rig.settle());
+    CHECK(samePlace(rig.store.session.project.file, tide / "Tide.json"));
+
+    // While performing it is refused, and not kept for later.
+    rig.store.show.performanceMode = true;
+    CHECK(rig.controller->openHanded(reef) == Handed::Refused);
+    CHECK_THAT(lastToast(), ContainsSubstring("Couldn't open Reef") && ContainsSubstring("Leave Perform first"));
+    rig.store.show.performanceMode = false;
+    CHECK_FALSE(rig.controller->busy());
+    CHECK(rig.controller->openHanded(reef, "A take is playing: stop it first") == Handed::Refused);
+    CHECK_THAT(lastToast(), ContainsSubstring("A take is playing"));
+    CHECK(app::Engine::projectLoadsOnThisThread() == loads);
+}
+
+TEST_CASE("Studio says once that the open project was renamed, and Save As goes on from there", "[studio][controller][moved][adr3414]") {
+    Rig rig;
+    NewProjectRequest r;
+    r.name = "Tide";
+    r.location = rig.projects;
+    REQUIRE(rig.controller->newProject(r));
+    REQUIRE(rig.settle());
+    REQUIRE_FALSE(rig.controller->failure().has_value());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    const fs::path old = rig.engine.projectPath().parent_path();
+    const fs::path now = rig.projects / "Renamed";
+    fs::rename(old, now);
+    const auto told = [&] {
+        return std::ranges::count_if(rig.store.notifications.history, [](const auto& n) { return n.body.find("Renamed") != std::string::npos; });
+    };
+    REQUIRE(rig.until([&] { return told() > 0; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds{1100});
+    rig.frame();
+    CHECK(told() == 1);
+    CHECK_FALSE(rig.store.session.project.writable);
+    CHECK(rig.controller->appState().gone);
+    REQUIRE(rig.controller->saveAs(rig.projects, "Kept"));
+    REQUIRE(rig.settle());
+    INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
+    CHECK_FALSE(rig.controller->failure().has_value());
+    CHECK(rig.engine.projectPath().stem() == "Kept");
+    CHECK_FALSE(rig.engine.projectGone());
+    CHECK_FALSE(fs::exists(old));
+}
+
+TEST_CASE("Studio goes on with a renamed project, says so once, and keeps what is open", "[studio][controller][moved][follow][adr3414]") {
+    Rig rig;
+    rig.follows = true;
+    NewProjectRequest r;
+    r.name = "Tide";
+    r.location = rig.projects;
+    REQUIRE(rig.controller->newProject(r));
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    (void)rig.store.setWorkspace(ui::shell::WorkspaceId::Inspect);
+    const fs::path old = rig.engine.projectPath().parent_path();
+    const fs::path now = rig.projects / "Reef.avgen";
+    const std::uint64_t generation = rig.store.session.generation;
+    const std::uint64_t document = rig.controller->documentId();
+    recordEdit(rig, 0.5f, "scene/brightness");
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    const auto told = [&] {
+        return std::ranges::count_if(rig.store.notifications.history, [](const auto& n) { return n.source == "Project" && n.title.find("Reef") != std::string::npos; });
+    };
+
+    SECTION("within a second") {
+        fs::rename(old, now);
+        REQUIRE(rig.until([&] { return told() > 0; }, 5000));
+        std::this_thread::sleep_for(std::chrono::milliseconds{1100});
+        rig.frame();
+        REQUIRE(rig.controller->save());
+    }
+    SECTION("at once when it is saved") {
+        fs::rename(old, now);
+        REQUIRE(rig.controller->save());
+    }
+    SECTION("later, when something works in it") {
+        rig.waits = "the render ends";
+        fs::rename(old, now);
+        REQUIRE(rig.until([&] { return rig.controller->appState().gone; }, 5000));
+        CHECK(told() == 0);
+        CHECK_FALSE(rig.controller->save());
+        CHECK(rig.store.notifications.history.back().title == "Not saved: this project was renamed or moved: it can be saved when the render ends.");
+        CHECK(rig.controller->autosave() == ProjectController::Autosave::Later);
+        CHECK(rig.engine.projectGoneMessage().find("AV Gen goes on there when the render ends.") != std::string::npos);
+        rig.waits.clear();
+        REQUIRE(rig.until([&] { return told() > 0; }, 5000));
+        REQUIRE(rig.controller->save());
+    }
+    REQUIRE(rig.settle());
+    INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
+    CHECK_FALSE(rig.controller->failure().has_value());
+    REQUIRE(rig.until([&] { return !rig.store.session.dirty(); }));
+    CHECK(told() == 1);
+    CHECK(rig.engine.projectPath() == fs::canonical(now) / "Tide.json");
+    CHECK(rig.controller->appState().name == "Reef");
+    CHECK_FALSE(rig.controller->appState().gone);
+    CHECK(rig.controller->appState().save.enabled);
+    CHECK_FALSE(fs::exists(old));
+    // The same project, not another one: nothing of the session started over.
+    CHECK(rig.store.session.generation == generation);
+    CHECK(rig.store.workspace.current == ui::shell::WorkspaceId::Inspect);
+    CHECK(rig.controller->documentId() == document);
 }

@@ -1,3 +1,4 @@
+#include "app/project_package.hpp"
 #include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
 #include "ui/harmony_controls.hpp"
@@ -118,13 +119,12 @@ namespace avgen::app {
 constexpr std::uint32_t kRenderPreviewAtlas = 512;
 
 namespace {
-// Shows `file` in Finder with the file selected (macOS `open -R`); a file that is not there, or another platform, opens
-// the folder it would be in.
+// Shows `file` in Finder with the file selected (macOS `open -R`), or the folder it would be in.
 void revealFile(const std::filesystem::path& file) {
-    std::error_code ec;
+    const package::Reveal reveal = package::revealOf(file);
 #ifdef __APPLE__
-    if (std::filesystem::exists(file, ec)) {
-        const std::string path = file.string();
+    if (reveal.select) {
+        const std::string path = reveal.item.string();
         char* const argv[] = {const_cast<char*>("open"), const_cast<char*>("-R"), const_cast<char*>(path.c_str()), nullptr};
         pid_t pid = 0;
         if (posix_spawn(&pid, "/usr/bin/open", nullptr, nullptr, argv, environ) == 0) {
@@ -134,7 +134,7 @@ void revealFile(const std::filesystem::path& file) {
         }
     }
 #endif
-    (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+    (void)SDL_OpenURL(("file://" + (reveal.select ? reveal.item.parent_path() : reveal.item).string()).c_str());
 }
 // "a:b:c" -> {"a","b","c"}. Empty tokens are dropped so a trailing separator is not an arm.
 std::vector<std::string> splitList(std::string_view spec, char sep) {
@@ -207,8 +207,12 @@ std::string usageText() {
            "  --scene <file>      load a glTF/GLB scene (default: built-in orb)\n"
            "  --env <file>        load an equirectangular .hdr environment map\n"
            "  --composition <f>   load a scene composition file (avgen-scene JSON)\n"
-           "  --export-bundle <d> write <d>/project.json with a copy of every file the project uses\n"
-           "                      (headless)\n"
+           "  --export-project <Name.avgen>  with --project: a copy of the project for sharing, with every\n"
+           "                      file it uses and nothing that was only the work on it. Never replaces\n"
+           "                      anything. Headless, no GPU\n"
+           "  --with-sources      with --export-project: also the Blender and Houdini source files\n"
+           "  --with-videos       with --export-project: also the finished videos in renders/\n"
+           "  --with-recordings   with --export-project: also the live recordings\n"
            "  --render <out>      offline render (headless) to a PNG sequence directory or a video file\n"
            "  --pathtrace <out.exr>  CPU path trace (headless, no GPU) of one frame to scene-linear EXR;\n"
            "                      takes its resolution from --size\n"
@@ -890,10 +894,21 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
                 return fail("--quality expects an integer");
             }
             ++i;
-        } else if (arg == "--export-bundle") {
-            auto v = need(i, "--export-bundle");
+        } else if (arg == "--export-project") {
+            auto v = need(i, "--export-project");
             if (!v) return std::unexpected(v.error());
-            options.bundle = *v;
+            options.exportProject = *v;
+            ++i;
+        } else if (arg == "--with-sources") {
+            options.exportBoxes.sources = true;
+        } else if (arg == "--with-videos") {
+            options.exportBoxes.videos = true;
+        } else if (arg == "--with-recordings") {
+            options.exportBoxes.recordings = true;
+        } else if (arg == "--export-order") { // Studio's own, not in the help
+            auto v = need(i, "--export-order");
+            if (!v) return std::unexpected(v.error());
+            options.exportOrder = *v;
             ++i;
         } else if (arg == "--composition") {
             auto v = need(i, "--composition");
@@ -913,7 +928,9 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
         } else if (arg == "--project") {
             auto v = need(i, "--project");
             if (!v) return std::unexpected(v.error());
-            options.project = *v;
+            auto file = package::projectFileOf(*v); // ADR-3411: a package, or a project's folder
+            if (!file) return std::unexpected(file.error());
+            options.project = *file;
             ++i;
         } else if (arg == "--audit-routes") {
             auto v = need(i, "--audit-routes");
@@ -1565,6 +1582,7 @@ Application::~Application() {
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
     viewerImageCache_.reset();
     clipTextures_.reset();
+    exporting::Exporter::shared().stopAndWait(); // ADR-3413: its process ends with this one
     projectUi_.reset(); // ADR-2272: it calls through the operator's client
     gizmoSession_.reset(); // ADR-2423: an open drag is rolled back through the client, before the client goes
     operatorPoller_.reset();
@@ -1956,7 +1974,7 @@ void Application::initStudioShell() {
     // C1 notes (ADR-2277 amendment): a note's node opens in Inspect through D1's `openNote` (ADR-2368); a note's moment moves
     // the transport; the viewport pick answers which node a pin is on without touching the selection.
     create_->reveal = [this](const std::filesystem::path& file) {
-        // The same as Inspect's reveal: the file's folder. A capture or a script only logs it.
+        // The same as Inspect's reveal. A capture or a script only logs it.
         log::info("create: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
             revealFile(file);
@@ -2093,11 +2111,11 @@ void Application::initInspectWorkspace() {
         };
     }
     h.reveal = [this](const std::filesystem::path& file) {
-        // The parent folder, as Show in Finder does. A capture or a script only logs it: a gate must
+        // A capture or a script only logs it: a gate must
         // not open Finder windows on the owner's desktop.
         log::info("inspect: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
-            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+            revealFile(file);
         }
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
@@ -2345,7 +2363,13 @@ void Application::initShowSetup() {
     };
     h.addFromFile = [this] {
         window_->openFileDialog(platform::Window::DialogKind::Any, [this](std::string path) {
-            if (!path.empty() && setList_.add(path)) {
+            if (path.empty()) {
+                return;
+            }
+            const auto file = package::projectFileOf(path);
+            if (!file) {
+                panel_->setStatus(file.error().message);
+            } else if (setList_.add(*file)) {
                 setListChanged();
             }
         });
@@ -2529,7 +2553,7 @@ void Application::initRenderWorkspace() {
     h.reveal = [this](const std::filesystem::path& file) {
         log::info("render: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
-            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+            revealFile(file);
         }
     };
     // What the project's backend can encode here: the same list Advanced offers (ADR-383), never a codec that cannot run.
@@ -2537,7 +2561,9 @@ void Application::initRenderWorkspace() {
         return ui::availableCodecs(assets::nativeCodecs(), !assets::findFfmpeg().empty(), engine_->renderSettings().backend);
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    h.videosFolder = [this] { return std::filesystem::path(settings_.studio.videosFolder); };
     h.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
+    h.projectAway = [this] { return engine_->projectGone(); };
     // Choose...: a video is a file and a sequence is a folder full of them, so two different dialogs.
     h.chooseOutput = [this](bool video, std::function<void(std::string)> done) {
         if (window_ == nullptr) {
@@ -3692,6 +3718,23 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (projectUi_ != nullptr) {
         host.banners = ui::studio::projectBanners(*projectUi_, *store_, projectSurfaces_); // the shell's strip
     }
+    // ADR-3413: an export is an item in the status bar while it runs, and a notification when it has ended.
+    const exporting::State exportState = exporting::Exporter::shared().state();
+    host.exporting = ui::studio::exportStatus(exportState);
+    host.openExporting = [this] { projectSurfaces_.exportWanted = true; };
+    if (!exportState.running && exportState.id != seenExport_) {
+        seenExport_ = exportState.id;
+        if (const ui::studio::ExportEnd end = ui::studio::exportEnd(exportState); !end.title.empty()) {
+            ui::studio::Notification n;
+            n.severity = end.ok ? ui::studio::Severity::Success : ui::studio::Severity::Error;
+            n.title = end.title;
+            n.body = end.body;
+            n.source = "Project";
+            n.actionCommand = end.ok ? "file.show_exported" : "";
+            n.overShow = true;
+            (void)store_->notify(std::move(n), host.now);
+        }
+    }
     // C1, the one-writer guard: while an agent task holds the writer the legacy panels draw disabled and the viewport
     // editor is read-only. No banner: one that came and went with every task moved the whole window (owner,
     // 2026-12-07). The status bar's agent item says Claude is working and opens Create, whose Send button is Stop while it runs, and a
@@ -3804,6 +3847,8 @@ void Application::initProjectExperience() {
         }
         return {};
     };
+    hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
+    hooks.followProject = [this] { return followProject(); };
     hooks.adoptRecovered = [this](const std::filesystem::path& project) { engine_->adoptRecovered(project); };
     hooks.setAside = [](const std::filesystem::path& project, const std::filesystem::path& copy) {
         // Kept with the earlier versions, so passing it over loses nothing.
@@ -3910,6 +3955,32 @@ void Application::initProjectExperience() {
         const std::string name = projectUi_->appState().name;
         ui::studio::openSaveAsSheet(projectSurfaces_, name.empty() ? std::string("Untitled") : name + " copy");
     }, gate(&AppState::saveAs));
+    commands_.rebind(cmd::kExportProject, [this] {
+        ui::studio::openExportSheet(projectSurfaces_, *projectUi_, exporting::usedFiles(*engine_));
+    }, [this, saveAs = gate(&AppState::saveAs)] {
+        if (exporting::Exporter::shared().state().running) {
+            return ui::session::Gate{ui::session::GateState::Disabled, "A copy is being exported", {}};
+        }
+        return saveAs();
+    });
+    ui::shell::Command shown; // what the notification of a finished export offers
+    shown.id = "file.show_exported";
+    shown.label = "Show Exported Copy in Finder";
+    shown.category = "File";
+    shown.help = "the copy the last Export for Sharing made";
+    shown.gate = [] {
+        return exporting::Exporter::shared().state().report
+                   ? ui::session::Gate::ok()
+                   : ui::session::Gate{ui::session::GateState::Disabled, "Nothing has been exported yet", {}};
+    };
+    shown.run = [] {
+        if (const auto done = exporting::Exporter::shared().state(); done.report) {
+            revealFile(done.report->item);
+        }
+    };
+    if (auto r = commands_.add(shown); !r) {
+        log::warn("studio: {}", r.error().message);
+    }
     ui::shell::Command close;
     close.id = "file.close_project";
     close.label = "Close Project";
@@ -3982,10 +4053,20 @@ ui::studio::SurfaceHost Application::projectSurfaceHost() {
     host.pickFolder = [this](const std::filesystem::path& startIn, std::function<void(std::string)> done) {
         window_->chooseFolderDialog(std::move(done), startIn.string());
     };
-    host.revealInFinder = [](const std::filesystem::path& folder) {
-        (void)SDL_OpenURL(("file://" + folder.string()).c_str());
-    };
+    host.revealInFinder = [](const std::filesystem::path& file) { revealFile(file); };
     host.copyText = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    host.exportProject = [this](const std::filesystem::path& target, const exporting::Boxes& boxes, bool replace) -> Result<void> {
+        auto scratch = exporting::Scratch::make();
+        if (!scratch) {
+            return std::unexpected(scratch.error());
+        }
+        storeOutputsToProject();
+        auto order = exporting::prepare(*engine_, target, boxes, replace, (*scratch)->folder());
+        if (!order) {
+            return std::unexpected(order.error());
+        }
+        return exporting::Exporter::shared().start(std::move(*order), std::move(*scratch));
+    };
     host.openSettings = [this] {
         panel_->settings.show(ui::SettingsPanel::Section::General);
         shell_.openSettings();
@@ -4045,6 +4126,92 @@ void Application::restoreVersion(const std::string& name) {
             }
         },
         file);
+}
+
+// Why the open project is not followed to its new name yet: something works with files under the old one. Empty: nothing does.
+std::string Application::workInProject() const {
+    if (watching_ != nullptr) {
+        return "the take has played";
+    }
+    if (takes_ != nullptr && takes_->recording()) {
+        return "the recording ends";
+    }
+    if ((host_ != nullptr ? host_->local().showState() : currentShowState()).active || store_->show.performanceMode) {
+        return "the show stops";
+    }
+    if (ai_ != nullptr && ai_->taskActive()) {
+        return "the assistant's request ends";
+    }
+    if (exporting::Exporter::shared().state().running) {
+        return "the copy has been exported";
+    }
+    if (pendingOpen_ || engine_->savePending() || store_->session.transaction.has_value()) {
+        return "the change being made is finished";
+    }
+    for (const ui::session::JobEntry& e : store_->jobs.jobs) {
+        // The engine host's renders go along by themselves; any other job reads and writes where it was told to.
+        if (!e.job.finished() && !e.job.tool.starts_with("render.") && !e.job.tool.starts_with("shader.") &&
+            !e.job.tool.starts_with("rehearsal.")) {
+            return "the running job ends";
+        }
+    }
+    return {};
+}
+
+ui::studio::ProjectHooks::Followed Application::followProject() {
+    if (!engine_->renamePending()) {
+        engine_->setFollowsWhen({});
+        return {};
+    }
+    if (std::string waits = workInProject(); !waits.empty()) {
+        engine_->setFollowsWhen(waits);
+        return {.move = {}, .waits = std::move(waits)};
+    }
+    engine_->setFollowsWhen({});
+    const std::filesystem::path was = engine_->projectPath();
+    const std::optional<FolderMove> move = engine_->followRename();
+    if (!move) {
+        return {};
+    }
+    const std::filesystem::path file = engine_->projectPath();
+    if (autosaver_ != nullptr) {
+        autosaver_->moved(*move);
+    }
+    (void)allowPersonsFolder(file.parent_path());
+    operator_->session().jobTable()->projectMoved(*move);
+    if (ai_ != nullptr) {
+        ai_->session().jobTable()->projectMoved(*move);
+    }
+    jobFeed_.readAgain();
+    if (recent_.relocate(was, file)) {
+        if (auto r = recent_.save(); !r) {
+            log::warn("recent files: {}", r.error().message);
+        }
+        panel_->recentProjects = recent_.presentPaths();
+    }
+    bool settingsChanged = false;
+    if (setList_.relocate(was, file)) {
+        settings_.live.setList = setList_.toPaths();
+        settingsChanged = true;
+    }
+    if (std::string rung = liveRungProject_; move->apply(rung)) {
+        if (auto kept = settings_.live.lastRung.extract(liveRungProject_); !kept.empty()) {
+            settings_.live.lastRung[rung] = kept.mapped();
+            settingsChanged = true;
+        }
+        liveRungProject_ = std::move(rung);
+    }
+    if (settingsChanged) {
+        saveSettings();
+    }
+    if (create_ != nullptr) {
+        create_->projectMoved(*move);
+    }
+    if (render_ != nullptr) {
+        render_->projectMoved(*move);
+    }
+    refreshWindowTitle();
+    return {.move = move, .waits = {}};
 }
 
 void Application::serviceAutosave() {
@@ -5184,29 +5351,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->onAddGltfNode = addAssetNode(scene::NodeKind::Gltf, platform::Window::DialogKind::Scene);
         panel_->onAddSceneNode = addAssetNode(scene::NodeKind::Scene, platform::Window::DialogKind::Any);
         // ADR-2272: File > Save Project and Save Project As are the project flows (initProjectExperience).
-        panel_->onExportBundle = [this] {
-            window_->saveFileDialog(platform::Window::SaveKind::Project, [this](std::string path) {
-                if (path.empty()) {
-                    return;
-                }
-                // The dialog picks a file name; the bundle is the folder of that name.
-                std::filesystem::path dir(path);
-                if (dir.extension() == ".json") {
-                    dir.replace_extension();
-                }
-                if (auto r = engine_->exportBundle(dir); !r) {
-                    log::error("bundle: {}", r.error().message);
-                    panel_->setStatus(r.error().message);
-                } else if (!r->missing.empty()) {
-                    panel_->setStatus(fmt::format("bundle exported to {}; {} file(s) that its models name were missing already",
-                                                  dir.filename().string(), r->missing.size()));
-                } else {
-                    // ADR-2270: an export is not an open. The bundle is not the project being worked on, so it is
-                    // not a recent project either.
-                    panel_->setStatus("bundle exported to " + dir.filename().string());
-                }
-            });
-        };
         // ADR-2270: missing entries stay in the list (Home marks them, with Locate and Remove); the legacy menu, which
         // has neither, shows the present ones.
         panel_->recentProjects = recent_.presentPaths();
@@ -5722,6 +5866,29 @@ bool Application::attachDropped(const std::string& path) {
     return create_->attachFiles({path});
 }
 
+void Application::takeHanded(const std::string& path) {
+    std::error_code ec;
+    const bool recipe = world::isRecipeFile(path);
+    if (projectUi_ != nullptr && !recipe &&
+        (package::isPackage(path) || std::filesystem::is_directory(path, ec) || opensADifferentProject(path))) {
+        const std::string refused = watching_ != nullptr ? "A take is playing: stop it first" : "";
+        if (projectUi_->openHanded(path, refused) == ui::studio::ProjectController::Handed::AlreadyOpen) {
+            window_->bringToFront();
+        }
+        return;
+    }
+    if (watching_ != nullptr) {
+        return; // the take is what is on screen; nothing is added to the project under it
+    }
+    // A recipe makes a project of its own, so it is held to the same gate.
+    if (recipe && projectUi_ != nullptr && !projectUi_->mayOpen(path)) {
+        return;
+    }
+    if (!attachDropped(path)) {
+        loadAny(path);
+    }
+}
+
 void Application::loadAny(const std::filesystem::path& path) {
     if (panel_ == nullptr) {
         performOpen(path);
@@ -6029,7 +6196,7 @@ void Application::serviceCloseGate() {
     bool answered = false;
     const std::string name = engine_->projectPath().empty()
                                  ? std::string()
-                                 : engine_->projectPath().filename().string();
+                                 : package::shownItem(engine_->projectPath()).filename().string();
     // ADR-2293: the shell's one app-modal policy. The unsaved-changes prompt is the app-modal Studio has today; it holds
     // the slot while it is up, so no other modal opens over it.
     if (closeGate_.state() == ui::UnsavedChangesGate::State::Prompting) {
@@ -6080,7 +6247,23 @@ void Application::saveProjectAsForGate() {
             closeGate_.saveFinished(false);
             return;
         }
-        saveProjectTo(std::filesystem::path(chosen));
+        // A first save makes a package, as New Project does (ADR-3411).
+        const std::filesystem::path given(chosen);
+        const std::string name = package::isPackage(given) || given.extension() == ".json" ? given.stem().string()
+                                                                                             : given.filename().string();
+        const std::filesystem::path file = ui::studio::projectFileFor(given.parent_path(), name);
+        std::error_code ec;
+        if (std::filesystem::symlink_status(file.parent_path(), ec).type() != std::filesystem::file_type::not_found) {
+            store_->notify({.severity = ui::studio::Severity::Error,
+                            .title = "Not saved: " + file.parent_path().filename().string() + " is already there. Choose another name.",
+                            .source = "Project",
+                            .toast = true,
+                            .overShow = true},
+                           std::chrono::steady_clock::now());
+            closeGate_.saveFinished(false);
+            return;
+        }
+        saveProjectTo(file);
         closeGate_.saveFinished(!engine_->revisions().dirty());
     });
 }
@@ -6096,7 +6279,7 @@ void Application::refreshWindowTitle() {
     }
     std::string title = "avgen " + std::string(api::kEngineVersion) + " - ";
     title += engine_->projectPath().empty() ? std::string("Untitled")
-                                            : engine_->projectPath().filename().string();
+                                            : package::shownItem(engine_->projectPath()).filename().string();
     titleShowsDirty_ = engine_->revisions().dirty();
     if (titleShowsDirty_) {
         title += " \u2022";
@@ -8535,12 +8718,6 @@ int Application::run() {
         }
         log::info("scene saved to {}", options_.saveScene->string());
     }
-    if (options_.bundle) {
-        if (auto r = engine_->exportBundle(*options_.bundle); !r) {
-            log::error("bundle: {}", r.error().message);
-            return code == 0 ? 6 : code;
-        }
-    }
     return code;
 }
 
@@ -8851,13 +9028,12 @@ int Application::runLive() {
         if (quitting_) {
             break;
         }
-        if (watching_ != nullptr) {
-            events.droppedFiles.clear();
+        if (!handedAtStart_.empty() && (store_ == nullptr || store_->session.known)) {
+            events.droppedFiles.insert(events.droppedFiles.begin(), handedAtStart_.begin(), handedAtStart_.end());
+            handedAtStart_.clear();
         }
         for (const auto& dropped : events.droppedFiles) {
-            if (!attachDropped(dropped)) {
-                loadAny(dropped);
-            }
+            takeHanded(dropped);
         }
         if (window_->minimised()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -9198,9 +9374,7 @@ int Application::runLive() {
             // resize that arrives now is next frame's business.
             pendingResize_ = pendingResize_ || late.resized;
             for (const std::string& dropped : late.droppedFiles) {
-                if (!attachDropped(dropped)) {
-                    loadAny(dropped);
-                }
+                takeHanded(dropped);
             }
             prof.add(kPhEvents,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lateStart).count());
@@ -10598,7 +10772,7 @@ int Application::runQueue(const std::filesystem::path& queueFile) {
         settings.camera = options_.camera; // ADR-2231
         settings.normalisePattern();
         if (settings.outputPath.empty()) {
-            settings.outputPath = project.stem().string() + "_frames";
+            settings.outputPath = package::shownName(project) + "_frames";
         }
         log::info("queue job {}/{}: {} -> {}", index, doc["jobs"].size(), project.filename().string(),
                   settings.outputPath.string());
@@ -12227,6 +12401,7 @@ void Application::drawCompilingScreen(const gpu::PipelineCompileProgress& progre
     if (events.quit || events.closeRequested) {
         bootQuitRequested_ = true; // honoured when init can stop: it cannot abandon a compile half-way
     }
+    handedAtStart_.insert(handedAtStart_.end(), events.droppedFiles.begin(), events.droppedFiles.end());
     if (events.resized) {
         context_->configureSurface(window_->pixelWidth(), window_->pixelHeight());
     }

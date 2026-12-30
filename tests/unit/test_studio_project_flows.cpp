@@ -37,7 +37,7 @@ SessionFacts openProject(bool dirty = false) {
 }
 
 const fs::path kLocation = "/home/someone/Desktop/Shows"; // wherever the person chose
-const fs::path kTideFile = kLocation / "Tide Garden" / "Tide Garden.json";
+const fs::path kTideFile = kLocation / "Tide Garden.avgen" / "Tide Garden.json";
 
 } // namespace
 
@@ -431,7 +431,7 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
         CHECK(makeSaveFlow(SaveRequest{true, false}, nothingExists())->start().kind == StepKind::Ask);
     }
     SECTION("an example: save a copy") {
-        const fs::path copy = kLocation / "Mine" / "Mine.json";
+        const fs::path copy = kLocation / "Mine.avgen" / "Mine.json";
         auto flow = makeSaveFlow(SaveRequest{true, false}, nothingExists());
         (void)flow->start();
         FlowStep s = flow->onAnswer(Answer{Choice::SaveACopy, copy});
@@ -442,7 +442,7 @@ TEST_CASE("Save: an example's first save asks; read-only offers a copy", "[studi
         CHECK(s.done.file == copy);
     }
     SECTION("a copy onto an existing project is refused before the call") {
-        const fs::path copy = kLocation / "Mine" / "Mine.json";
+        const fs::path copy = kLocation / "Mine.avgen" / "Mine.json";
         auto flow = makeSaveFlow(SaveRequest{true, false}, existing({copy, copy.parent_path()}));
         (void)flow->start();
         FlowStep s = flow->onAnswer(Answer{Choice::SaveACopy, copy});
@@ -570,6 +570,7 @@ TEST_CASE("Import copies into the project and never opens", "[studio][flows][imp
     CHECK(importKindOf("t.jpeg") == ImportKind::Texture);
     CHECK(importKindOf("song.wav") == ImportKind::Audio);
     CHECK(importKindOf("p.json") == ImportKind::Project);
+    CHECK(importKindOf("Tide.avgen") == ImportKind::Project);
     CHECK(importKindOf("clip.ogg") == ImportKind::Unsupported); // plan Q10: dropped
     CHECK(stemKeyFor("Kick Drum (dry).wav") == "kick_drum_dry");
     CHECK(stemKeyFor("---.wav") == "stem");

@@ -183,6 +183,8 @@ struct AppSettings {
         // ADR-3351: Studio saves a project that has unsaved changes every few minutes.
         bool autosave = true;
         int autosaveMinutes = 5;
+        // Where a video goes that the person gave no place of its own. Empty: `renders/` in the project.
+        std::string videosFolder;
     } studio;
 
     // ---- claude (ADR-2298; U-20, ADR-2322) ----

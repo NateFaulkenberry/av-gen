@@ -123,7 +123,7 @@ struct Rig {
     [[nodiscard]] fs::path folder() const { return root / "piece"; }
 
     void build() {
-        ok("project.create", {{"path", "piece"}, {"scene", "empty"}});
+        ok("project.create", {{"path", "piece/"}, {"scene", "empty"}});
         std::vector<testsupport::GlbMesh> meshes(1);
         meshes[0].node = "Body";
         meshes[0].material = "Stone";

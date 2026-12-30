@@ -9,6 +9,7 @@
 #include "directing/evaluation.hpp"
 #include "directing/plan.hpp"
 #include "analysis/analysis_runner.hpp"
+#include "core/project_folder.hpp"
 #include "core/hash.hpp"
 #include "app/camera_director.hpp"
 #include "app/control_hub.hpp"
@@ -438,7 +439,10 @@ public:
         // False for an ordinary save that has to write the scene into another folder than its own: the files the scene
         // names stay where they are and are named from there.
         bool copyFiles = true;
-        bool keepSession = false; // the session stays with the project it has; and a file that is missing is an error
+        bool forSharing = false; // ADR-3413: a file that is missing is an error, and notes about files stay behind
+        bool takes = true;       // the project's recordings
+        // Before each file is copied: how many are done, of how many. An error stops the save.
+        std::function<Result<void>(std::size_t, std::size_t)> copying;
         std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies; // further files -> relative place
         std::function<bool(const std::filesystem::path&)> canRead;  // a file it refuses stays where it is
         std::function<std::string(const std::filesystem::path&)> refusesWrite; // why a place may not be written; empty: it may
@@ -452,6 +456,7 @@ public:
         std::vector<std::filesystem::path> copied;      // those of both that are not the project or its scene
         std::vector<std::filesystem::path> skipped;     // files `canRead` refused
         std::vector<std::filesystem::path> missing;     // files the project names that were not there before the save either
+        std::vector<std::pair<std::filesystem::path, std::filesystem::path>> files; // every file it uses, from where to where
     };
     struct SaveAsFailure {
         std::string message;
@@ -766,18 +771,33 @@ public:
     // cues, empty when nothing is contested. Not a load fault -- a cue is *meant* to take a value
     // over -- but the thing an author needs told when a scene-file edit appears to do nothing.
     [[nodiscard]] const std::vector<std::string>& cuePresetOverrides() const { return cuePresetOverrides_; }
-    void clearProjectPath() { projectPath_.clear(); }
+    void clearProjectPath() { setProjectPath({}); }
+    // ADR-3414: whether the open project's folder was renamed, moved or deleted since it was opened. Nothing may then be
+    // written under its old name.
+    [[nodiscard]] bool projectGone() const;
+    // Where that folder is now; empty when it is not gone, or was deleted.
+    [[nodiscard]] std::filesystem::path projectMovedTo() const;
+    [[nodiscard]] std::string projectGoneMessage() const;
+    // Refused when `target` is in the project's folder and that folder is gone.
+    [[nodiscard]] Result<void> mayWriteInProject(const std::filesystem::path& target) const;
+    // The session's files under the folder's new name, so that they are found. What is returned goes back; it is empty when
+    // there was nothing to follow.
+    [[nodiscard]] std::function<void()> followMovedProject();
+    // ADR-3414: the open project was renamed or moved, and is certainly the same one: the session works in its new place
+    // from here on. Nothing when it did not move, is in the Trash, or its old name is another item's now.
+    [[nodiscard]] std::optional<FolderMove> followRename();
+    // What followRename would follow now.
+    [[nodiscard]] std::optional<FolderMove> renamePending() const;
+    // Every one followed so far, oldest first.
+    [[nodiscard]] const std::vector<FolderMove>& followedRenames() const { return followedRenames_; }
+    // Why that waits ("the render ends"), for what is said meanwhile; empty when it does not.
+    void setFollowsWhen(std::string when) { followsWhen_ = std::move(when); }
     // Resets everything but the audio: orb scene, no sources/presets/timeline/shaders/environment,
     // default post settings, no project path.
     void newProject();
     // Every file the current session references (audio, environment, scene files and their
     // assets recursively, shader layers), absolute, without duplicates.
     [[nodiscard]] std::vector<std::filesystem::path> referencedFiles() const;
-    // ADR-3278: writes <dir>/project.json with its scene and a copy of every file they use, the way Save As does, and leaves
-    // this session where it is. Refused, with nothing written, when a file is missing or would be left behind. A bundle
-    // that is there already is replaced.
-    [[nodiscard]] std::expected<SaveAsReport, SaveAsFailure> exportBundle(const std::filesystem::path& dir);
-
     // ---- the 2D composition (ADR-083) ----
     // The layer stack drawn over the finished 3D frame. Every layer property is a parameter in
     // params(), registered before the timeline binds, so layers keyframe on the *same* timeline as
@@ -2302,6 +2322,14 @@ private:
     std::filesystem::path environmentPath_;
     std::filesystem::path compositionPath_;
     std::filesystem::path projectPath_;
+    FolderWatch projectHome_; // ADR-3414: its folder, wherever it goes
+    std::string followsWhen_;
+    std::vector<FolderMove> followedRenames_;
+    [[nodiscard]] std::filesystem::path renamedTo() const;
+    // The session's files under `now` instead of the project's folder. Returned: how to go back.
+    [[nodiscard]] std::function<void()> moveSessionTo(const std::filesystem::path& now, bool* namesChanged);
+    void setProjectPath(const std::filesystem::path& path);
+    [[nodiscard]] std::filesystem::path projectHome() const;
     // ADR-440. `projectBaseline_` is the document a save would have written at the moment this
     // project last agreed with the disk; `projectBaselineValid_` is false only before the first
     // load or save, when there is nothing to compare against and nothing to lose.
@@ -2397,6 +2425,7 @@ private:
         std::filesystem::path base;
         std::filesystem::path folder;
         std::map<std::filesystem::path, std::filesystem::path> placed;
+        FolderMove whole; // ADR-3414: the project's folder itself was renamed or moved
     };
     std::vector<MovedScene> movedScenes_;
     // ADR-3278: what a Save As that fails late puts back.

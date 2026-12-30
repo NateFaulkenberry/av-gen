@@ -39,6 +39,7 @@
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
 #include "app/project_prepare.hpp"
+#include "app/project_export.hpp"
 #include "app/projection.hpp"
 #include "app/render_settings.hpp"
 #include "app/render_state.hpp"
@@ -133,7 +134,6 @@ struct AppOptions {
     std::optional<std::filesystem::path> scene;
     std::optional<std::filesystem::path> environment;
     std::optional<std::filesystem::path> composition; // scene file (avgen-scene JSON)
-    std::optional<std::filesystem::path> bundle;      // --export-bundle <dir>
     std::vector<std::pair<std::filesystem::path, bool>> shaders; // (file, isPost)
     std::optional<std::filesystem::path> project;      // load at start-up
     // ADR-066: compose a world from a recipe at start-up. The same path the World Builder
@@ -426,6 +426,11 @@ struct AppOptions {
     // ADR-902: `--audit-routes <out.json>` loads --project headless (no window, no GPU), writes the
     // route/track/effect liveness report to the file ("-" = stdout) and exits.
     std::optional<std::filesystem::path> auditRoutes;
+    // ADR-3413: `--export-project <Name.avgen>`, with --project: a copy for sharing, headless with no GPU
+    // (app/project_export_cli.hpp). `exportOrder` is Studio's own export in a second process.
+    std::optional<std::filesystem::path> exportProject;
+    exporting::Boxes exportBoxes;
+    std::optional<std::filesystem::path> exportOrder;
     // ADR-927: `--propose-reactivity <out>`, with --project: the Director's default reactivity
     // proposal as a document a generator can read, edit and install; headless, no GPU.
     std::optional<std::filesystem::path> proposeReactivity;
@@ -516,6 +521,9 @@ private:
     // A file dropped on the window while Create shows an open project: it is an attachment for the next message, not
     // something to open. False when it is not (another workspace, no project folder, or a project file).
     bool attachDropped(const std::string& path);
+    // ADR-3412: a file handed to the app, by a drop on the window or by Finder. A project goes the way File > Open goes.
+    void takeHanded(const std::string& path);
+    std::vector<std::string> handedAtStart_; // arrived before Studio could open anything
     void servicePendingOpen();
     // The blocking half of `loadAny`.
     void performOpen(const std::filesystem::path& path);
@@ -1004,6 +1012,7 @@ private:
     // Opens a lab's fixture with its overlay profile (`--open-sequence lab:`).
     std::function<void(const labs::LabDescriptor&)> openLab_;
     ui::studio::SurfaceState projectSurfaces_;
+    std::uint64_t seenExport_ = 0; // ADR-3413: the last export whose end was told
     std::unique_ptr<ui::ControlPanel> panel_;
 
     // ---- viewport interaction (ADR-068) --------------------------------------------------------
@@ -1271,6 +1280,9 @@ private:
     // ADR-3351: saving by itself. Only in a window a person is using; a scripted, measured or headless run never writes
     // unless a test sets `autosaveInScripted_`.
     void serviceAutosave();
+    [[nodiscard]] std::string workInProject() const;
+    // ADR-3414: goes on with the open project in its new place, with everything of this run that knows where it was.
+    [[nodiscard]] ui::studio::ProjectHooks::Followed followProject();
     void serviceLookMemory(bool last = false);
     std::shared_ptr<LookMemoryStore> lookMemory_;
     bool lookMemoryShow_ = false;

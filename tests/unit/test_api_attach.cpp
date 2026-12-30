@@ -650,6 +650,7 @@ TEST_CASE("tools/list over attach never offers transactions, the project lifecyc
     CHECK_FALSE(api::attachOffersTool("project.close"));
     CHECK_FALSE(api::attachOffersTool("project.save"));
     CHECK_FALSE(api::attachOffersTool("project.save_as"));
+    CHECK_FALSE(api::attachOffersTool("project.export"));
     CHECK_FALSE(api::attachOffersTool(api::kPerformanceModeSetter));
     CHECK(api::attachOffersTool("project.validate"));
     CHECK(api::attachOffersTool("session.info"));
@@ -671,7 +672,7 @@ TEST_CASE("tools/list over attach never offers transactions, the project lifecyc
     for (const ai::Tool* t : rig.session->tools().all()) {
         hidden += api::attachOffersTool(t->definition.name) ? 0 : 1;
     }
-    CHECK(hidden >= 9); // four transaction tools and five lifecycle tools
+    CHECK(hidden >= 10); // four transaction tools, five lifecycle tools and the export
     CHECK(tools.size() == catalogue - hidden);
     bool sawInfo = false;
     for (const json& t : tools) {
@@ -682,6 +683,7 @@ TEST_CASE("tools/list over attach never offers transactions, the project lifecyc
         CHECK(name != "project.close");
         CHECK(name != "project.save");
         CHECK(name != "project.save_as");
+        CHECK(name != "project.export");
         CHECK(name != std::string(api::kPerformanceModeSetter));
         sawInfo = sawInfo || name == "session.info";
     }
@@ -708,12 +710,12 @@ TEST_CASE("tools/list over attach never offers transactions, the project lifecyc
     ::close(s.readFd);
 }
 
-TEST_CASE("The role policy may offer project.save, and only it, of the project lifecycle", "[api][attach][adr3157]") {
-    // The orchestrator is offered project.save; the engine agent is not; nobody is offered Save As, open, create or close.
+TEST_CASE("The role policy may offer project.save and project.export, and nothing else, of the project's lifecycle", "[api][attach][adr3157]") {
+    // The orchestrator is offered the two; the engine agent is not; nobody is offered Save As, open, create or close.
     const auto listed = [](const std::string& role) {
         Rig rig;
         auto ep = rig.endpoint({}, [](std::string_view who, std::string_view tool) {
-            return tool != "project.save" || who == "avgen"; // the policy: save is the orchestrator's alone
+            return (tool != "project.save" && tool != "project.export") || who == "avgen"; // the orchestrator's alone
         });
         const std::string ticket = *ep->issueTicket(role);
         registerSelf(*ep);
@@ -735,6 +737,8 @@ TEST_CASE("The role policy may offer project.save, and only it, of the project l
     const std::set<std::string> engine = listed("engine");
     CHECK(orchestrator.contains("project.save"));
     CHECK_FALSE(engine.contains("project.save"));
+    CHECK(orchestrator.contains("project.export"));
+    CHECK_FALSE(engine.contains("project.export"));
     for (const std::set<std::string>* names : {&orchestrator, &engine}) {
         CHECK_FALSE(names->contains("project.save_as"));
         CHECK_FALSE(names->contains("project.open"));
