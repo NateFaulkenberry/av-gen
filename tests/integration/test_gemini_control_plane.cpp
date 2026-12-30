@@ -294,6 +294,7 @@ TEST_CASE("A conversation agy no longer has starts again with a summary", "[inte
     Studio s("plane_forgets");
     json script = turns({turn("hello again")});
     script["forgets"] = true;
+    script["versionMs"] = 1500; // asking its version must not keep the wrong one alive
     s.rig.script(script);
     s.plane.setProject(s.rig.project, {}, "00000000-0000-4000-8000-0000000000bb");
     s.plane.setPrimer([] { return std::string("- request: paint it blue\n"); });

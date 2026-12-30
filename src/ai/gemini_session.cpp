@@ -154,6 +154,7 @@ struct GeminiSession::Process {
     std::atomic<pid_t> pid{-1};
     std::atomic<bool> over{false};      // it has ended and nothing of it is left
     std::atomic<bool> admitted{false};  // its first line was the checked launch's
+    bool refused = false;               // it was not; the thread that reads it only
     std::atomic<bool> stopped{false};   // ended by the person, the orchestrator or Studio
     std::atomic<long long> endAt{std::numeric_limits<long long>::max()};
     int exitStatus = 0;
@@ -405,6 +406,9 @@ Result<void> GeminiSession::send(const std::string& text, const std::string& uui
         fresh->thread = std::thread([this, fresh, launch] {
             Process& m = *fresh;
             serve(m, [&](std::string_view line) { readMain(m, line); });
+            if (m.refused && !m.stopped.load()) {
+                m.failure = m.launch->refusal(); // it is gone: now its version can be asked
+            }
             {
                 const std::lock_guard lock(agentsMutex_);
                 accepting_ = false;
@@ -760,9 +764,11 @@ void GeminiSession::readMain(Process& p, std::string_view line) {
     if (!p.admitted.load()) {
         if (const std::string why = firstLine(*p.launch, p.wanted, line); !why.empty()) {
             log::warn("gemini: stopped at its first line; {}", why);
+            // This thread also ends it, so nothing that takes time is done here.
+            p.failure = geminiSaid(kGeminiRefused, config_.claudeToo);
+            p.refused = true;
             p.shutInput();
             p.end(milliseconds{0});
-            p.failure = p.launch->refusal();
             return;
         }
         p.admitted.store(true);

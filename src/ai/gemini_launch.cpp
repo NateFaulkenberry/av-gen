@@ -684,7 +684,7 @@ bool GeminiLaunch::signedOut() const {
 }
 
 std::string GeminiLaunch::refusal() const {
-    const auto said = run(version_, std::chrono::seconds{10}); // "1.6.5" or "agy version 1.6.5"
+    const auto said = run(version_, std::chrono::seconds{5}); // "1.6.5" or "agy version 1.6.5"
     std::string version;
     if (said) {
         const std::size_t at = said->find_first_of("0123456789");

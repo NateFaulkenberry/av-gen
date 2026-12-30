@@ -27,7 +27,7 @@
 //   "forgets": true                                 a conversation it is asked to continue is a new one
 //   "roles": { "engine": {...} }                    another script for the agent whose role text says so ("orchestrator", "engine", "art", "reviewer")
 //   "signedOut": true                               `login --status` says so; with no turns it ends before its first line
-//   "version": "1.6.7"                              what `--version` answers
+//   "version": "1.6.7"                              what `--version` answers, after "versionMs"
 //   "usage": { ... }                                what `usage --json` answers
 //   in a turn: "fail": { "error_code": 8, ... }     the turn ends in an error with that AGY_ERROR line; "die": 3 the process ends
 //              "ignoreInterrupt": true              it goes on whatever it is sent
@@ -476,6 +476,7 @@ int main(int argc, char** argv) {
         }
         if (a == "--version") {
             const json script = json::parse(slurp(env("AVGEN_FAKE_AGY_SCRIPT")), nullptr, false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(script.is_object() ? script.value("versionMs", 0) : 0));
             std::cout << (script.is_object() ? script.value("version", "1.6.5") : "1.6.5") << std::endl;
             return 0;
         }
