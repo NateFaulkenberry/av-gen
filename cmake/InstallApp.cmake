@@ -13,6 +13,7 @@
 #                                            holds that it names
 #       models/beat_this/                    the Beat This! beat model and its licence, when it has been fetched
 #                                            (Install.cmake and BeatThisModel.cmake)
+#       Assets.car, AVGen.icns                the app icon (resources/app-icon)
 #       LICENSE, THIRD-PARTY.md, VERSION.json
 #       install.sh, docs/install.md          the installer and its instructions, when the repository has them
 #
@@ -46,6 +47,8 @@ _avgen_install_tracked(resources/studio-plugin "${AVGEN_APP_RESOURCES}/studio-pl
 _avgen_install_tracked(resources/looks "${AVGEN_APP_RESOURCES}/looks")
 _avgen_install_tracked(assets/kenney "${AVGEN_APP_RESOURCES}/assets/kenney")
 _avgen_install_tracked(assets/quaternius "${AVGEN_APP_RESOURCES}/assets/quaternius")
+install(FILES "${CMAKE_SOURCE_DIR}/resources/app-icon/Assets.car" "${CMAKE_SOURCE_DIR}/resources/app-icon/AVGen.icns"
+        DESTINATION "${AVGEN_APP_RESOURCES}")
 install(FILES "${CMAKE_SOURCE_DIR}/assets/manifest.json" DESTINATION "${AVGEN_APP_RESOURCES}/assets")
 install(FILES "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION "${AVGEN_APP_RESOURCES}")
 _avgen_tracked(_installer install.sh)
