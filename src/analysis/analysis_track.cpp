@@ -338,6 +338,8 @@ double overlayTrackFields(AnalysisFrame& live, const AnalysisTrack& track, doubl
     live.beatPhase = here.beatPhase;
     live.onsetRate = here.onsetRate;
     live.energy = here.energy;
+    live.width = here.width; // the live analyzer hears one channel
+    live.stereo = here.stereo;
     live.beat = false;
     constexpr double kMaxStepSeconds = 0.25;
     const bool continuous = now > previousSeconds && now - previousSeconds <= kMaxStepSeconds;

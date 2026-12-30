@@ -114,6 +114,10 @@ struct PaletteSelectorState {
     double lastPrimary = -1.0e9;
 };
 
+// Writes a linear colour into a target's final: a vec3 or the rgb of a vec4 (or one `component` of it); a scalar takes
+// one channel, or the luminance when none is named.
+void writePaletteColor(IParameter& target, const glm::vec3& color, int component, PaletteMode mode);
+
 class Palette {
 public:
     std::vector<PaletteState> states;
@@ -122,6 +126,8 @@ public:
     float saturation = 1.0f;
     float value = 1.0f;
     PaletteSelector selector; // ADR-1420
+    // ADR-3397: roles whose colour comes from elsewhere this frame (linear); it replaces the states' colour.
+    std::map<std::string, glm::vec3> roleColors;
 
     [[nodiscard]] bool empty() const { return states.empty(); }
     [[nodiscard]] nlohmann::json toJson() const;

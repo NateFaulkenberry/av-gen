@@ -83,6 +83,7 @@ void RehearsalInput::advance(Engine& engine, double seconds) {
         if (engine.liveSonic_.running()) {
             engine.liveSonic_.beginAt(take::kReplayOriginNs);
         }
+        engine.harmony_.reset(); // ADR-3397: nothing has been played yet
     } else if (seconds - last_ > 0.15) {
         return; // a look ahead, not playing: the renderer asks what a later instant needs
     }
@@ -497,6 +498,7 @@ struct Output {
     int target = -1;
     double full = 0.0; // 0: not comparable
     std::string source, path;
+    int component = -1; // of the target, when it is one the target itself does not name
 };
 
 struct Target {
@@ -526,6 +528,7 @@ struct Trace {
     std::vector<std::pair<float, float>> other;
     // Every value a route or a key drives, by frame: what the motion check reads.
     std::vector<std::pair<std::string, std::vector<float>>> driven;
+    json chords = json::array(); // ADR-3398: what the harmony made of the playing: each chord as it was taken up
     double cut = 0.0; // the run stopped here for lack of time; 0: it played it all
 };
 
@@ -534,7 +537,8 @@ bool beatRoute(const std::string& source) {
 }
 
 bool played(const std::string& source) {
-    return source.starts_with("macro.") || source.starts_with("control.") || source.starts_with("notes.");
+    return source.starts_with("macro.") || source.starts_with("control.") || source.starts_with("notes.") ||
+           source.starts_with("chord.") || source.starts_with("harmony.");
 }
 
 bool isNote(const control::MidiBinding& b) {
@@ -564,6 +568,20 @@ double fullOf(const params::ModRoute& route) {
     return best;
 }
 
+// A chord as the harmony took it up, with the colours it goes to (linear).
+json chordJson(const params::HarmonyState& h, double at) {
+    const auto two = [](double x) { return std::round(x * 100.0) / 100.0; };
+    json colors = json::object();
+    for (std::size_t i = 0; i < h.to.size(); ++i) {
+        const glm::vec3 c = glm::max(params::Palette::fromOklab(h.to[i]), glm::vec3(0.0f));
+        colors[params::kHarmonyColorNames[i]] = json::array({two(c.r), two(c.g), two(c.b)});
+    }
+    return json{{"at", two(at)},
+                {"chord", fmt::format("{} {}", sonic::pitchClassName(h.chord.root), h.chord.minor() ? "minor" : "major")},
+                {"confidence", two(h.chord.confidence)},
+                {"colors", std::move(colors)}};
+}
+
 Watch watchOf(Engine& engine) {
     Watch watch;
     const auto& routes = engine.modulator().routes();
@@ -584,6 +602,13 @@ Watch watchOf(Engine& engine) {
         if (!seen) {
             watch.outputs.push_back({-1, watch.target(path, b->target.component),
                                      std::abs(static_cast<double>(b->target.max - b->target.min)), "midi", path});
+        }
+    }
+    for (std::size_t i = 0; !engine.harmony().empty() && i < params::kHarmonyColorNames.size(); ++i) {
+        const std::string path = std::string("harmony/") + params::kHarmonyColorNames[i];
+        const int target = watch.target(path, -1);
+        for (int c = 0; c < 3; ++c) {
+            watch.outputs.push_back({-1, target, 0.0, "harmony", path, c});
         }
     }
     return watch;
@@ -732,6 +757,9 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
             break;
         }
         engine->update(engine->tick(clock));
+        if (const params::HarmonyState& h = engine->harmony().state(); h.changed && !events.empty()) {
+            trace.chords.push_back(chordJson(h, static_cast<double>(f) / kFps - kLeadSeconds));
+        }
         const auto& routes = engine->modulator().routes();
         trace.other.resize(routes.size(), {1e30f, -1e30f});
         for (std::size_t r = 0; r < routes.size(); ++r) {
@@ -749,7 +777,7 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
             } else {
                 const Target& t = watch.targets[static_cast<std::size_t>(out.target)];
                 trace.outputs[o][f] = targets[static_cast<std::size_t>(out.target)]->finalComponent(
-                    static_cast<std::size_t>(std::max(t.component, 0)));
+                    static_cast<std::size_t>(std::max({t.component, out.component, 0})));
             }
         }
         for (std::size_t i = 0; i < drivenBy.size(); ++i) {
@@ -1367,6 +1395,7 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
     // What moved with no key down, and what was not judged.
     std::size_t notJudged = 0, onBeat = 0, moving = 0;
     const bool live = engine->projectIsLive();
+    const bool harmony = !engine->harmony().empty();
     for (std::size_t r = 0; r < engine->modulator().routes().size(); ++r) {
         const params::ModRoute& route = engine->modulator().routes()[r];
         if (!route.enabled || played(route.source)) {
@@ -1402,6 +1431,10 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
                                                       : "not a live project: a made-up sound is not heard"},
                                  {"movingWithoutKeys", moving},
                                  {"routesFromSoundOrOtherSignals", notJudged + onBeat}}}};
+
+    if (harmony) {
+        report["harmony"] = json{{"changes", with->chords.size()}, {"chords", listed(with->chords.get<std::vector<json>>())}};
+    }
 
     // Each note.
     std::vector<NoteResult> results;

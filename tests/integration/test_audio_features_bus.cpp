@@ -84,7 +84,7 @@ TEST_CASE("The flat-master features are on the bus under their own names; no aud
           "[integration][signals][flatmaster]") {
     app::Engine engine(app::EngineMode::Offline);
     for (const char* name : {"audio.bassLevel", "audio.lowMidLevel", "audio.midLevel", "audio.highMidLevel",
-                             "audio.trebleLevel", "audio.energy", "audio.onsetRate", "audio.width"}) {
+                             "audio.trebleLevel", "audio.energy", "audio.onsetRate", "audio.width", "audio.stereo"}) {
         INFO(name);
         REQUIRE(engine.signals().find(name).has_value());
     }

@@ -1,5 +1,6 @@
 #include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
+#include "ui/harmony_controls.hpp"
 #include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
@@ -2888,6 +2889,9 @@ void Application::initInspectEditor() {
     edit_->edits = &edits_;
     inspect_->editor = edit_.get();
     ui::workspace::EditHost& h = edit_->host;
+    h.harmonyWheel = [this](const std::function<void(const std::string&, float)>& choose) { // ADR-3398
+        ui::drawHarmonyWheel(*engine_, [&](const params::IParameter& p, float value) { choose(p.path(), value); });
+    };
     h.transport = [this] {
         const TransportSnapshot s = engine_->transport().snapshot();
         ui::edit::TransportFacts f;
@@ -6766,7 +6770,7 @@ Result<void> Application::captureFrame(const FrameTime& time, const std::filesys
     const std::uint32_t h = window_ ? window_->pixelHeight() : 720;
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                    engine_->barPhase()};
+                                                    engine_->barPhase(), &engine_->waveform()};
     auto image = renderer_->renderToImage(engine_->scene(), time, w, h, &shaderInputs);
     if (!image) {
         return std::unexpected(image.error());
@@ -9602,7 +9606,7 @@ int Application::runLive() {
         }
         const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                         engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                        engine_->barPhase()};
+                                                        engine_->barPhase(), &engine_->waveform()};
         // ADR-364. `drawUi` is deliberately not consulted here: the interface is drawn
         // unconditionally a few lines below, and the field exists so that invariant is written down
         // rather than being true by accident. What this skips is the world -- the scene pass, the
@@ -10924,7 +10928,7 @@ int Application::runHeadless() {
             }
             const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                             engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                            engine_->barPhase()};
+                                                            engine_->barPhase(), &engine_->waveform()};
             // Pixels are only pulled back on the frames something reads them: the captured frame, or
             // every frame when debug logging wants a determinism hash. The rest render and submit and
             // stop there, as the live path does.
@@ -12193,7 +12197,7 @@ void Application::captureLiveFrame(const FrameTime& time) {
     const std::uint64_t ns = engine_->liveSonicFrameNs();
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                    engine_->barPhase()};
+                                                    engine_->barPhase(), &engine_->waveform()};
     auto image = renderer_->renderToImage(engine_->scene(), time, options_.liveCaptureWidth,
                                           options_.liveCaptureHeight, &shaderInputs);
     if (!image) {

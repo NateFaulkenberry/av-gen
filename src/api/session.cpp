@@ -297,6 +297,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerShaderTools(registry);
     registerLookPickerTools(registry);
     registerLiveTools(registry);
+    registerHarmonyTools(registry);
 }
 
 // ---- life cycle --------------------------------------------------------------------------------------

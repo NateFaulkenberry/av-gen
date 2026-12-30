@@ -47,7 +47,7 @@ constexpr std::string_view kCapturedBlocks[] = {"live",      "feeds",           
                                                 "transport", "render",          "pathtrace",    "cameraShotSpans", "parkedDirector", "autoDirector",
                                                 "timelineGroups", "shaders", "creativeDirection", "songAnalysis",
                                                 "cameraAimFollow", "cameraContinuousTake", "sonic", "midiMappings",
-                                                "lookPickers"};
+                                                "lookPickers", "harmony"};
 
 // The scene file's keys another record holds.
 constexpr std::string_view kRecordedKeys[] = {"format", "version", "nodes", "lights", "effects", "cameraDirection", "staging", "contacts"};

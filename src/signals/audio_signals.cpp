@@ -46,6 +46,8 @@ AudioSignals AudioSignals::declare(SignalBus& bus) {
     bus.setLabel(s.onsetRate, "density (onsets per second)");
     s.width = bus.declare("audio.width", 0.0f, 2.0f);
     bus.setLabel(s.width, "stereo width");
+    s.stereo = bus.declare("audio.stereo");
+    bus.setLabel(s.stereo, "stereo width from 0 (mono) to 1, live input too");
     return s;
 }
 
@@ -72,11 +74,12 @@ void AudioSignals::publish(SignalBus& bus, const analysis::AnalysisFrame& frame)
     bus.set(energy, frame.energy);
     bus.set(onsetRate, frame.onsetRate);
     bus.set(width, frame.stereo ? frame.width : 0.0f);
+    bus.set(stereo, frame.stereo ? frame.width / (1.0f + frame.width) : 0.0f);
 }
 
 void AudioSignals::publishSilence(SignalBus& bus) const {
     for (const SignalId id : {rms, peak, bass, lowMid, mid, highMid, treble, centroid, flux, onsetStrength,
-                              tempo, tempoConfidence, beatPhase, beatCount, energy, onsetRate, width}) {
+                              tempo, tempoConfidence, beatPhase, beatCount, energy, onsetRate, width, stereo}) {
         bus.set(id, 0.0f);
     }
     for (const SignalId id : bandLevels) {

@@ -410,6 +410,26 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
 - **Put the knobs you set by hand back to 0 before saving.** A key held during a save is no trouble: the file keeps
   the value from before the key. A tap too quick to span a frame still shows for one frame.
 
+### Colours that follow the chord
+
+When the person plays, or the project has a MIDI file, `harmony.set` colours the scene by the chord: one colour for each
+of the twelve notes on a wheel, and the chord's root, third and fifth pick three of them.
+
+- `harmony.get` lists the wheels that come with AV Gen, what is there now and the chord. `harmony.set` with `bind`, a list
+  of `{color, target}`, puts `root`, `third` or `fifth` on a light, a material, the fog or a shader layer's colour input
+  (`shader/<layer>/<input>`). It needs no routes.
+- Give the root the largest thing (the key light or the fog), the third and fifth the accents. Leave most of the scene
+  its own colour: if everything follows the chord, nothing stands out.
+- For a look of its own write a wheel: twelve `colors` from C up, a semitone apart. Neighbouring notes may be close in
+  colour; notes a fifth apart sound together often, so choose those to look well together. Several wheels in one
+  project are looks the person switches between with `harmony/wheel`.
+- `transition` is how long a change takes, `hold` the least time between two. Start at 0.8 and 0.5; for fast playing
+  raise `hold` to a bar. Colours that change many times a second are flashing.
+- Then `rehearsal.run` with a few chords as `notes` (each held for a second or more): `harmony` in the answer lists every
+  chord with its colours. If two chords the piece uses look alike, move those colours apart.
+- Chords are found in notes only, never in sound. For a song without a MIDI file say so, and offer sections or energy
+  instead.
+
 ## Files you can read
 
 - The project folder: list it (Glob), search it (Grep) and Read any file in it. The person's attachments are in

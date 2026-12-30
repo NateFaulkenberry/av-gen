@@ -55,6 +55,7 @@ reads full scale again within seconds. For levels that stay where the music puts
 | `audio.energy` | 0 – 1 | | how much is happening, independent of loudness: high-band share, brightness, flux, onset density (a loaded file) and stereo width, smoothed over 1 s |
 | `audio.onsetRate` | 0 – 20 | | density: onsets per second over a 2 s window (live `audio.onset`; a loaded file the whole-track onsets `response.onset` fires on) |
 | `audio.width` | 0 – 2 | | stereo width, side over mid; 0 for mono |
+| `audio.stereo` | 0 – 1 | | stereo width again, 0 for mono and 1 for all side; also measured on a live input |
 
 On these scales 6 dB is 0.1. A heavily limited master barely moves `audio.rms`, but its arrangement
 moves `audio.energy` and the band levels.

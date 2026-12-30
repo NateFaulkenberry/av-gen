@@ -381,6 +381,25 @@ TEST_CASE("A seek to a frame is the take played up to it", "[take][player]") {
     }
 }
 
+TEST_CASE("A take draws the sound it recorded, the same after a seek", "[take][player][waveform][adr3395]") {
+    Rig rig;
+    const fs::path take = makeTake(rig.dir, "drawn", playing());
+    rig.open(take);
+    rig.seek(0);
+    CHECK(rig.engine.waveform().silent);
+    rig.seek(45);
+    const audio::WaveformWindow played = rig.engine.waveform();
+    REQUIRE_FALSE(played.silent);
+    CHECK(*std::ranges::max_element(played.left) > 0.25f);
+    CHECK(played.left == played.right); // one signal in both
+    CHECK(played.stereo == 0.0f);
+    rig.seek(16); // over a burst of noise; the note alone stands still
+    CHECK(rig.engine.waveform().left != played.left);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the machine's time is not the take's
+    rig.seek(45);
+    CHECK(rig.engine.waveform().left == played.left);
+}
+
 TEST_CASE("Edits made during playback are still there after a seek back, and are saved", "[take][player]") {
     Rig rig;
     const std::vector<std::string> floats = floatParameters(rig.engine);

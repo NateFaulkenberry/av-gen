@@ -420,6 +420,7 @@ TEST_CASE("generateModuleSource emits the binding contract in order", "[shaders]
         "@group(0) @binding(3) var inputImage: texture_2d<f32>;",
         "@group(0) @binding(4) var audioSpectrum: texture_2d<f32>;",
         "@group(0) @binding(5) var feedback: texture_2d<f32>;",
+        "@group(0) @binding(6) var audioWaveform: texture_2d<f32>;",
         "// ---- user body ----",
         "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {",
         "@vertex fn vs_main(@builtin(vertex_index) i: u32) -> VsOut",
@@ -434,7 +435,7 @@ TEST_CASE("generateModuleSource emits the binding contract in order", "[shaders]
         cursor = at + needle.size();
     }
     CHECK(module.find("_pad0") == std::string::npos);
-    CHECK(module.find("@binding(6)") == std::string::npos);
+    CHECK(module.find("@binding(7)") == std::string::npos);
     CHECK_THAT(module, ContainsSubstring("1.0 - (p.y * 0.5 + 0.5)")); // uv y flipped
 
     // The prologue comment states the body's first line, and the marker sits on the line before.
@@ -445,8 +446,8 @@ TEST_CASE("generateModuleSource emits the binding contract in order", "[shaders]
     const std::size_t prologueLines = countLines(module.substr(0, marker)) + 1;
     CHECK_THAT(firstLine, ContainsSubstring(std::to_string(prologueLines) + " prologue lines"));
     CHECK_THAT(firstLine, ContainsSubstring("body starts at line " + std::to_string(prologueLines + 1)));
-    // 1 comment + 12 (Std) + 1 + 8 (Inputs) + 1 + 4 bindings + 1 target + marker = 28.
-    CHECK(prologueLines == 28);
+    // 1 comment + 12 (Std) + 1 + 8 (Inputs) + 1 + 4 bindings + 1 target + the waveform + marker = 29.
+    CHECK(prologueLines == 29);
     // The body begins immediately after the marker line, verbatim.
     CHECK(module.compare(marker + std::strlen("// ---- user body ----\n"), parsed->body.size(),
                          parsed->body) == 0);
@@ -460,7 +461,8 @@ TEST_CASE("generateModuleSource pads an empty Inputs struct and numbers targets"
         d, "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }");
     CHECK_THAT(module, ContainsSubstring("struct Inputs {\n    _pad0: vec4<f32>,\n};"));
     CHECK_THAT(module, ContainsSubstring("@group(0) @binding(5) var a: texture_2d<f32>;\n@group(0) "
-                                         "@binding(6) var b: texture_2d<f32>;\n// ---- user body ----\n"));
+                                         "@binding(6) var b: texture_2d<f32>;\n@group(0) "
+                                         "@binding(7) var audioWaveform: texture_2d<f32>;\n// ---- user body ----\n"));
     // A body without a trailing newline still gets the entry points on their own lines.
     CHECK_THAT(module, ContainsSubstring("return vec4<f32>(1.0); }\n// ---- entry points ----\n"));
 }

@@ -1,5 +1,6 @@
 #include "rendering/scene_renderer.hpp"
 
+#include "audio/waveform_window.hpp"
 #include "core/mip_prep.hpp"
 #include "rendering/face_culling.hpp"
 #include "rendering/lit_features.hpp"
@@ -3144,6 +3145,38 @@ void SceneRenderer::updateSpectrum(const analysis::AnalysisFrame* frame) {
     context_.queue().WriteTexture(&dst, spectrumStaging_.data(), spectrumStaging_.size() * 2, &layout, &extent);
 }
 
+void SceneRenderer::updateWaveform(const audio::WaveformWindow* window) {
+    constexpr std::size_t kSamples = audio::WaveformWindow::kSamples;
+    if (!waveform_.valid()) {
+        wgpu::TextureDescriptor desc{};
+        desc.label = "audio-waveform";
+        desc.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst;
+        desc.dimension = wgpu::TextureDimension::e2D;
+        desc.size = {static_cast<std::uint32_t>(kSamples), 1, 1};
+        desc.format = wgpu::TextureFormat::RGBA16Float;
+        waveform_.texture = context_.device().CreateTexture(&desc);
+        waveform_.view = waveform_.texture.CreateView();
+        waveform_.width = static_cast<std::uint32_t>(kSamples);
+        waveform_.height = 1;
+        waveform_.format = desc.format;
+        waveformStaging_.resize(kSamples * 4);
+    }
+    const std::uint16_t one = gpu::floatToHalf(1.0f);
+    for (std::size_t i = 0; i < kSamples; ++i) {
+        waveformStaging_[i * 4 + 0] = gpu::floatToHalf(window != nullptr ? window->left[i] : 0.0f);
+        waveformStaging_[i * 4 + 1] = gpu::floatToHalf(window != nullptr ? window->right[i] : 0.0f);
+        waveformStaging_[i * 4 + 2] = gpu::floatToHalf(window != nullptr ? window->mono[i] : 0.0f);
+        waveformStaging_[i * 4 + 3] = one;
+    }
+    wgpu::TexelCopyTextureInfo dst{};
+    dst.texture = waveform_.texture;
+    wgpu::TexelCopyBufferLayout layout{};
+    layout.bytesPerRow = static_cast<std::uint32_t>(kSamples * 8);
+    layout.rowsPerImage = 1;
+    wgpu::Extent3D extent{static_cast<std::uint32_t>(kSamples), 1, 1};
+    context_.queue().WriteTexture(&dst, waveformStaging_.data(), waveformStaging_.size() * 2, &layout, &extent);
+}
+
 Result<void> SceneRenderer::ensurePostTargets(std::uint32_t width, std::uint32_t height) {
     for (auto& t : post_) {
         if (t.valid() && t.width() == width && t.height() == height) {
@@ -4297,6 +4330,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         shaderStack_->sync(*layerSet);
         updateSpectrum(shaderInputs->frame);
         shaderCtx.audioSpectrum = spectrum_.view;
+        if (!layerSet->layers().empty()) {
+            updateWaveform(shaderInputs->waveform);
+            shaderCtx.audioWaveform = waveform_.view;
+        }
         for (const auto& layer : layerSet->layers()) {
             if (layer->enabled && layer->opacity <= 0.0f) { // ADR-3390: nothing of it runs, whatever its stage
                 if (auto* gpuLayer = shaderStack_->find(layer->id)) {

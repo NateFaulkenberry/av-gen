@@ -58,7 +58,7 @@ void rootEntries(std::vector<TypingEntry>& e) {
                           "drop"),
                   "ADR-330: the node edits a project makes to the scene file it names by path."));
     add(e, "/lights", untyped("The session's authored lights, when they differ from the scene file's."));
-    for (const char* key : {"cameraDirection", "staging", "states", "palette", "director", "worldMacros",
+    for (const char* key : {"cameraDirection", "staging", "states", "palette", "harmony", "director", "worldMacros",
                             "composition"}) {
         add(e, std::string("/") + key, untyped());
     }

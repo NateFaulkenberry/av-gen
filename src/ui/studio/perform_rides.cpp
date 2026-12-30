@@ -13,7 +13,7 @@ bool performerControlInProject(PerformerControl id) { return id != PerformerCont
 
 void ShowRides::begin(const PerformerPort& port) {
     start_.clear();
-    for (std::size_t i = 0; i < kPerformerControls; ++i) {
+    for (std::size_t i = 0; i < kRiddenControls; ++i) {
         const PerformerControl id = performerControlAt(i);
         if (!performerControlInProject(id)) {
             continue;

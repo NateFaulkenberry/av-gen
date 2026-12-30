@@ -50,6 +50,8 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"midi.remove_mapping", LiveShow::Never},
     {"midi.set_channel", LiveShow::Never},
     {"midi.remove_channel", LiveShow::Never},
+    {"harmony.set", LiveShow::Never}, // ADR-3398
+    {"harmony.remove", LiveShow::Never},
     {"modulation.set_route", LiveShow::Paused}, // ADR-2429
     {"modulation.remove", LiveShow::Paused},
     {"signal.create_source", LiveShow::Paused},

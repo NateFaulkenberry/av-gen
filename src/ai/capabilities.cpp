@@ -95,7 +95,7 @@ const std::vector<DomainCapability> kDomains = {
     {"shader", "Custom shader layers",
      "Full-frame WGSL shader layers written for a look the engine's settings cannot make: over the scene before tone "
      "mapping (post), after the trails (late) or behind it (background), with time, audio bands, onsets, beat and bar "
-     "phase, the audio spectrum, the scene image, the scene's depth (post and late) and feedback targets to read. A layer is checked on the GPU (compiled, "
+     "phase, the audio spectrum and waveform, the scene image, the scene's depth (post and late) and feedback targets to read. A layer is checked on the GPU (compiled, "
      "timed, previewed) before it joins; its inputs are parameters, so routes and keys drive them. A shader can also draw a "
      "model's surface (stage surface): colour, roughness, metalness, emission, opacity and fine relief, lit by the engine.",
      true,
@@ -109,6 +109,12 @@ const std::vector<DomainCapability> kDomains = {
      "with hold, locks and favourites. In a song a scrub and a render show what the play shows.",
      true,
      "Not exposed: choosing among scene nodes or whole scenes."},
+    // ADR-3398
+    {"harmony", "Colours that follow the chord",
+     "Wheels of twelve colours, one for each note, and what in the scene the root, third and fifth of the chord being "
+     "played colour. The notes are the person's keyboard or the project's MIDI file.",
+     true,
+     "Not exposed: chords found in sound."},
     // ADR-3320: the live tools' mappings and channels (project.set_live_mode is in the project domain).
     {"midi", "MIDI mappings and control channels",
      "Mapping controllers, notes, the pitch wheel and pressure to parameters, macro knobs and named control channels, "
