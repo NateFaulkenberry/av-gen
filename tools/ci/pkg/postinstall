@@ -9,7 +9,7 @@ uid=$(stat -f %u /dev/console) || exit 0
 user=$(id -un "$uid") || exit 0
 # An administrator's own app, so that AV Gen can replace itself without a password (ADR-3417). For anyone else it stays root's.
 if [ "$WHAT" = app ] && id -Gn "$user" | tr ' ' '\n' | grep -qx admin; then
-    chown -R "$uid" "/Applications/AV Gen.app"
+    chown -RhP "$uid" "/Applications/AV Gen.app" # the app only, and no link is followed
 fi
 said=()
 [ -n "${COMMAND_LINE_INSTALL:-}" ] || said=(agreed) # Installer's windows ask for the agreement; the installer command does not
