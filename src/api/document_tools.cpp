@@ -1474,7 +1474,7 @@ const char* ownerOf(const std::string& key) {
                     "(OSC settings and devices are the person's)"},
         {"lookPickers", "look_picker.set and look_picker.remove"},
         {"harmony", "harmony.set and harmony.remove"},
-        {"composition", "text.set, text.shape and text.remove"},
+        {"composition", "overlay.text, overlay.shape and overlay.remove"},
         {"creativeDirection", "project.set_creative_direction (an agent drafts; the person's own text is never changed by an agent)"},
         {"approved", "project.approve and project.withdraw_approval"},
         {"songAnalysis", "audio.use_analysis (it writes the answers audio.analyze_song found; document.patch cannot)"},

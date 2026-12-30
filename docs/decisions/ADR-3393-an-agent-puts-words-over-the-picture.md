@@ -8,13 +8,13 @@ ADR-083 draws text and shape layers over the finished frame, and only the app's 
 
 ## Decision
 
-Four tools: `text.set`, `text.shape`, `text.list`, `text.remove`. The first two make a layer or change the fields given.
+Four tools: `overlay.text`, `overlay.shape`, `overlay.list`, `overlay.remove`. The first two make a layer or change the fields given.
 
 **The `composition` project block** is a snapshot block, as `shaders` is (ADR-3186): the layers a save writes, with every value their parameters hold. Putting one back is a sync by id, so a layer that stays keeps its parameters and what drives them.
 
-**Whose layer it is.** A layer made by a tool says `madeBy: assistant` in the project. A name finds only those. A layer the person made is reached by its id, which only `text.list` gives; a new layer that would take a person's name is refused. A layer of the sequence is listed and never edited here: its overlay owns it. A duplicate made in the app is the person's.
+**Whose layer it is.** A layer made by a tool says `madeBy: assistant` in the project. A name finds only those. A layer the person made is reached by its id, which only `overlay.list` gives; a new layer that would take a person's name is refused. A layer of the sequence is listed and never edited here: its overlay owns it. A duplicate made in the app is the person's.
 
-**A font that is not installed is refused**, with the nearest names. A project from another machine still opens with the substitute, and `text.list` says so.
+**A font that is not installed is refused**, with the nearest names. A project from another machine still opens with the substitute, and `overlay.list` says so.
 
 ## Consequences
 

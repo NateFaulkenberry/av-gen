@@ -261,7 +261,7 @@ std::optional<ToolResult> refuseBackgroundDepth(const std::string& name, shaders
 
 constexpr const char* kOverContract =
     " AN EFFECT ON WORDS or on a shape: a layer that declares one input {\"NAME\": \"words\", \"TYPE\": \"image\"} has the stage over "
-    "and redraws one layer of text.list, which `images` names: {\"words\": \"title\"}. The texture `words` holds that layer "
+    "and redraws one layer of overlay.list, which `images` names: {\"words\": \"title\"}. The texture `words` holds that layer "
     "alone over the whole frame, sharp at the output's size, in display colours (0 to 1, not linear, no bloom) multiplied by "
     "their alpha, and 0 where it is empty; mainImage returns the same kind of value, drawn where the layer was in place of it. "
     "Move, repeat or cut it by reading at another uv; scale all four numbers to fade a part; add rgb with little alpha for a glow. "
@@ -347,7 +347,7 @@ std::optional<ToolResult> readImage(const app::Engine& engine, const json& given
     for (const auto& l : engine.layers().layers()) {
         layers += fmt::format("{}'{}' (id {})", layers.empty() ? "" : ", ", l->name, l->id);
     }
-    layers = layers.empty() ? std::string("there are none yet: text.set makes one") : "the layers over the picture: " + layers;
+    layers = layers.empty() ? std::string("there are none yet: overlay.text makes one") : "the layers over the picture: " + layers;
     if (!given.is_object() || !given.contains(input) || given.size() != 1) {
         return refuse(ToolErrorCode::InvalidArguments, fmt::format("the shader reads the image '{}': say which layer that is, and no other", input),
                       fmt::format("images: {{\"{}\": \"a layer's name\"}}; {}", input, layers), json{{"field", "images"}});
@@ -414,7 +414,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
              {"stage", schema::string("post (default), late or background; surface for a source that defines fn surface "
                                       "(the default for one)",
                                       {"post", "late", "background", "surface", "over"})},
-             {"images", anything("A shader with an input of TYPE image: {that input: the name or id of the layer it reads, from text.list}")},
+             {"images", anything("A shader with an input of TYPE image: {that input: the name or id of the layer it reads, from overlay.list}")},
              {"node", schema::string("A surface shader's model: the node's name")},
              {"material", schema::string("The one material of that model it draws, by name (left out: all of it)")},
              {"inputs", anything("Input values for the preview, by input name: a number, true/false or an array")},

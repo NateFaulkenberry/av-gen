@@ -3601,8 +3601,8 @@ void registerParameterTools(ToolRegistry& registry) {
     add(registry, "sequence.add_overlay", "Add a text overlay",
         "Put timed text over the frame -- a title, a lyric line, a placeholder to fill in later. "
         "This is the 2D composition layer system (ADR-083) reached through the sequence, so the "
-        "text is an overlay cue that becomes a real layer on install, editable afterwards like any "
-        "other.",
+        "text is an overlay cue that becomes a real layer on install. document.patch {document: project} "
+        "changes it afterwards, under /sequence/overlays (its words are `content`); overlay.text changes only words that are not in the sequence.",
         schema::object({{"text", schema::string("The line to show")},
                         {"start", schema::number("Seconds from the start of the piece")},
                         {"end", schema::number("Seconds; must be after start")},

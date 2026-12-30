@@ -296,7 +296,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerWaterTools(registry);
     registerShaderTools(registry);
     registerLookPickerTools(registry);
-    registerTextTools(registry); // ADR-3393
+    registerOverlayTools(registry); // ADR-3393
     registerLiveTools(registry);
     registerHarmonyTools(registry);
 }

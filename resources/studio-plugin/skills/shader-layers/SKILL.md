@@ -77,11 +77,11 @@ rather than keying many opacities by hand.
 
 ## Words
 
-Do not draw letters in a shader. `text.set` puts real type over the finished picture, in the fonts of this Mac, and
-`text.shape` a rectangle, ellipse or line. They come after the tone mapping, so a `background`, `post` or `late`
+Do not draw letters in a shader. `overlay.text` puts real type over the finished picture, in the fonts of this Mac, and
+`overlay.shape` a rectangle, ellipse or line. They come after the tone mapping, so a `background`, `post` or `late`
 layer never changes them; one written for them does (below).
 
-- `text.list` first: a layer of the person's stays as it is unless they ask for it. Its `box` is the place on the picture
+- `overlay.list` first: a layer of the person's stays as it is unless they ask for it. Its `box` is the place on the picture
   (0 to 1 from the top left, as `uv` is), so a layer can put a glow or an ornament behind the words.
 - Every value is a parameter (`layers/<id>/opacity`, `/scale`, `/glow`): route a signal to it, key it, or name it in a look
   picker's `values`.

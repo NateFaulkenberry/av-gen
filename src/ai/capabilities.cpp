@@ -115,8 +115,8 @@ const std::vector<DomainCapability> kDomains = {
      "played colour. The notes are the person's keyboard or the project's MIDI file.",
      true,
      "Not exposed: chords found in sound."},
-    // ADR-3393: text.set, text.shape, text.list, text.remove.
-    {"text", "Words over the picture",
+    // ADR-3393: overlay.text, overlay.shape, overlay.list, overlay.remove.
+    {"overlay", "Words and shapes over the picture",
      "Words and simple shapes over the finished picture: an artist's name, a title, a frame. Font, size, place, colour, outline, glow, "
      "blend and times; every value is a parameter a route, a MIDI mapping, a key or a look picker can move. Shown live, on the "
      "projection and in renders.",

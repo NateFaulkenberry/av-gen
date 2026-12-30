@@ -334,7 +334,7 @@ TEST_CASE("the skill's examples compile and draw", "[gpu][shader-layer-tool][ski
         }
         json more = json::object();
         if (source.find("\"TYPE\": \"image\"") != std::string::npos) { // ADR-3394: an effect on words, so there are some
-            const auto words = rig.session->call("text.set", json{{"name", "title"}, {"text", "NIGHT DRIVE"}, {"size", 0.2}});
+            const auto words = rig.session->call("overlay.text", json{{"name", "title"}, {"text", "NIGHT DRIVE"}, {"size", 0.2}});
             REQUIRE(words.success);
             more["images"] = {{"words", "title"}};
         }
@@ -361,8 +361,8 @@ TEST_CASE("shader.check of an effect on words asks which words", "[gpu][shader-l
         REQUIRE_FALSE(r.success);
         CHECK(r.toWire().dump().find(word) != std::string::npos);
     };
-    refused(shift, {{"images", {{"words", "title"}}}}, "text.set"); // there are no words yet
-    REQUIRE(rig.session->call("text.set", json{{"name", "title"}, {"text", "NIGHT"}}).success);
+    refused(shift, {{"images", {{"words", "title"}}}}, "overlay.text"); // there are no words yet
+    REQUIRE(rig.session->call("overlay.text", json{{"name", "title"}, {"text", "NIGHT"}}).success);
     refused(shift, json::object(), "images");
     refused(shift, {{"images", {{"words", "tittle"}}}}, "'title'"); // says which there are
     refused(shift, {{"images", {{"words", "title"}}}, {"stage", "late"}}, "over");

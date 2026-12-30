@@ -767,7 +767,7 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
 }
 )";
     Rig rig("over");
-    const auto title = rig.call("text.set", json{{"name", "title"}, {"text", "NIGHT"}});
+    const auto title = rig.call("overlay.text", json{{"name", "title"}, {"text", "NIGHT"}});
     REQUIRE(title.success);
     const auto id = title.result.at("id").get<std::uint32_t>();
     const std::string checked = rig.passedCheck("shift", kShift, "over");
@@ -787,13 +787,13 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
     REQUIRE(again.shaderLayers().findByName("shift") != nullptr);
     CHECK(again.shaderLayers().findByName("shift")->source == id);
     const json before = rig.engine.projectBlock("composition");
-    REQUIRE(rig.call("text.remove", json{{"id", id}}).success);
+    REQUIRE(rig.call("overlay.remove", json{{"id", id}}).success);
     CHECK(listed().contains("error"));
     REQUIRE(rig.engine.applyProjectBlocks({{"composition", before}}).has_value());
     CHECK_FALSE(listed().contains("error"));
 
     // Another layer; and it has no other stage.
-    const auto plate = rig.call("text.shape", json{{"name", "plate"}, {"shape", "rectangle"}});
+    const auto plate = rig.call("overlay.shape", json{{"name", "plate"}, {"shape", "rectangle"}});
     REQUIRE(plate.success);
     REQUIRE(rig.call("shader.set", json{{"name", "shift"}, {"images", {{"words", "plate"}}}}).success);
     CHECK(listed().at("images").at("words").at("id") == plate.result.at("id"));
@@ -805,7 +805,7 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
 
 TEST_CASE("a look picker crosses between effects on the same words", "[looks][adr3394]") {
     Rig rig("pickover");
-    const auto title = rig.call("text.set", json{{"name", "title"}, {"text", "NIGHT"}});
+    const auto title = rig.call("overlay.text", json{{"name", "title"}, {"text", "NIGHT"}});
     REQUIRE(title.success);
     json layers = json::array();
     for (const char* name : {"one", "two"}) {

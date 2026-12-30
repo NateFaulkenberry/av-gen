@@ -1,9 +1,9 @@
 // Words and simple shapes over the picture (ADR-3393, over ADR-083's layers).
 //
-//   text.set     puts words over the picture, or changes the fields given of one (undoable)
-//   text.shape   the same for a rectangle, an ellipse or a line: a frame, a rule, a plate behind words (undoable)
-//   text.list    every such layer: whose it is, its values, its parameters, the font it is really drawn with
-//   text.remove  takes one out (undoable)
+//   overlay.text     puts words over the picture, or changes the fields given of one (undoable)
+//   overlay.shape   the same for a rectangle, an ellipse or a line: a frame, a rule, a plate behind words (undoable)
+//   overlay.list    every such layer: whose it is, its values, its parameters, the font it is really drawn with
+//   overlay.remove  takes one out (undoable)
 //
 // A name finds only the layers these tools made. One the person made in the app, whatever its name, is reached by its
 // id, so nobody's title is changed because two things were called the same.
@@ -184,7 +184,7 @@ ToolResult install(ai::ToolContext& ctx, const json& block, const std::string& n
 
 ToolResult sequences(const comp::Layer& layer) {
     return refuse(ToolErrorCode::Conflict, fmt::format("'{}' belongs to the sequence", layer.name),
-                  "change its overlay in the sequence", json{{"field", "id"}});
+                  "document.patch {document: project} changes it, under /sequence/overlays, where its words are `content`", json{{"field", "id"}, {"tool", "document.patch"}});
 }
 
 // Words wider or taller than the picture, or with nothing to draw them by.
@@ -219,7 +219,7 @@ json warningsFor(app::Engine& engine, const json& layer) {
     return out;
 }
 
-// text.set and text.shape: make the layer, or change the fields given.
+// overlay.text and overlay.shape: make the layer, or change the fields given.
 ToolResult put(const json& args, ai::ToolContext& ctx, const char* kind) {
     app::Engine& engine = ctx.engine();
     const bool dryRun = args.value("dryRun", false);
@@ -237,7 +237,7 @@ ToolResult put(const json& args, ai::ToolContext& ctx, const char* kind) {
         return sequences(*there);
     }
     if (byId && there == nullptr) {
-        return refuse(ToolErrorCode::NotFound, fmt::format("no layer has the id {}", args["id"].dump()), "text.list gives the ids", json{{"field", "id"}});
+        return refuse(ToolErrorCode::NotFound, fmt::format("no layer has the id {}", args["id"].dump()), "overlay.list gives the ids", json{{"field", "id"}});
     }
     if (there == nullptr) {
         if (const comp::Layer* theirs = another(engine, name)) {
@@ -245,12 +245,12 @@ ToolResult put(const json& args, ai::ToolContext& ctx, const char* kind) {
                           fmt::format("choose another name, or give id {} to change theirs", theirs->id), json{{"field", "name"}, {"id", theirs->id}});
         }
         if (engine.layers().size() >= kMaxLayers) {
-            return refuse(ToolErrorCode::InvalidArguments, fmt::format("there are {} layers already", kMaxLayers), "remove some with text.remove");
+            return refuse(ToolErrorCode::InvalidArguments, fmt::format("there are {} layers already", kMaxLayers), "remove some with overlay.remove");
         }
     } else if (std::string_view(comp::layerKindName(there->kind())) != kind) {
         return refuse(ToolErrorCode::InvalidArguments,
                       fmt::format("'{}' is a {} layer", there->name, comp::layerKindName(there->kind())),
-                      there->kind() == comp::LayerKind::Text ? "text.set changes it" : "text.shape changes it");
+                      there->kind() == comp::LayerKind::Text ? "overlay.text changes it" : "overlay.shape changes it");
     }
     const bool words = std::string_view(kind) == "text";
     if (there == nullptr && words && args.value("text", std::string{}).empty()) {
@@ -300,7 +300,7 @@ ToolResult put(const json& args, ai::ToolContext& ctx, const char* kind) {
                 const comp::FontResolution r = fonts.resolve(exact);
                 if (r.substituted) {
                     return refuse(ToolErrorCode::NotFound, fmt::format("no font named '{}' is installed", font.family),
-                                  "use one of details.nearest, or look for one with text.list {fonts: \"part of a name\"}",
+                                  "use one of details.nearest, or look for one with overlay.list {fonts: \"part of a name\"}",
                                   json{{"field", "font"}, {"nearest", nearestFonts(font.family)}});
                 }
                 font = exact;
@@ -342,7 +342,7 @@ ToolResult put(const json& args, ai::ToolContext& ctx, const char* kind) {
 // The fields both kinds have.
 json common() {
     return {{"name", schema::string("Its name: a new name makes a new one, a name made before changes it")},
-            {"id", schema::integer("Instead of the name: any layer of text.list, the person's too when they ask for it", 1)},
+            {"id", schema::integer("Instead of the name: any layer of overlay.list, the person's too when they ask for it", 1)},
             {"position", pair("[x, y] in the picture, 0 to 1, from the bottom left; [0.5, 0.5] is the middle")},
             {"anchor", pair("Which point of the layer sits at the position: [0, 0] its bottom left, [0.5, 0.5] its middle, [1, 1] its top right")},
             {"scale", pair("[x, y] times its size")},
@@ -364,25 +364,26 @@ json putOutput() {
                            {"created", schema::boolean("It was not there before")},
                            {"changed", schema::boolean("The project was changed")},
                            {"dryRun", schema::boolean("Nothing was changed")},
-                           {"layer", anything("The layer as text.list gives it")},
+                           {"layer", anything("The layer as overlay.list gives it")},
                            {"warnings", schema::array(schema::string("in words"), "What may not do what you expect")}},
                           {"id", "name", "created", "changed", "dryRun", "warnings"}, true);
 }
 
 } // namespace
 
-void registerTextTools(ai::ToolRegistry& registry) {
-    // ---- text.set -------------------------------------------------------------------------------------------------
+void registerOverlayTools(ai::ToolRegistry& registry) {
+    // ---- overlay.text -------------------------------------------------------------------------------------------------
     {
         ai::Tool tool;
-        tool.definition.name = "text.set";
+        tool.definition.name = "overlay.text";
         tool.definition.title = "Put words over the picture";
         tool.definition.description =
             "Put words over the finished picture (an artist's name, a title, a wordmark), or change some already there: give its name and only "
             "the fields that change. It draws over any scene, in Perform, on the projection and in renders. Sizes are fractions of the "
             "picture's height, so it looks the same at any resolution. Every value is a parameter, layers/<id>/<field>, given in the answer: a "
             "route, a MIDI mapping, a timeline key or a look picker moves it, so it can pulse with the bass or fade. A font that is not "
-            "installed is refused, with the nearest names. One undo step. `dryRun` changes nothing.";
+            "installed is refused, with the nearest names. Words that sequence.add_overlay made belong to the sequence: document.patch "
+            "{document: project} changes those, under /sequence/overlays, not this. One undo step. `dryRun` changes nothing.";
         json properties = common();
         properties.update(json{
             {"text", schema::string("The words; a line break starts a new line")},
@@ -406,15 +407,15 @@ void registerTextTools(ai::ToolRegistry& registry) {
         registry.add(std::move(tool));
     }
 
-    // ---- text.shape -----------------------------------------------------------------------------------------------
+    // ---- overlay.shape -----------------------------------------------------------------------------------------------
     {
         ai::Tool tool;
-        tool.definition.name = "text.shape";
+        tool.definition.name = "overlay.shape";
         tool.definition.title = "Put a shape over the picture";
         tool.definition.description =
             "Put a rectangle, an ellipse or a line over the finished picture, to go with words: a frame (a rectangle whose `color` has "
             "alpha 0, with a stroke), a rule under a title, a plate behind it (order \"bottom\"). Brackets are three thin lines each. Works as "
-            "text.set does: a new name makes one, a name made before changes it, and its values are parameters. One undo step.";
+            "overlay.text does: a new name makes one, a name made before changes it, and its values are parameters. One undo step.";
         json properties = common();
         properties.update(json{{"shape", schema::string("What it is", {"rectangle", "ellipse", "line"})},
                                {"size", pair("[width, height] as fractions of the picture's height; a 16:9 picture is 1.78 wide")},
@@ -430,10 +431,10 @@ void registerTextTools(ai::ToolRegistry& registry) {
         registry.add(std::move(tool));
     }
 
-    // ---- text.list ------------------------------------------------------------------------------------------------
+    // ---- overlay.list ------------------------------------------------------------------------------------------------
     {
         ai::Tool tool;
-        tool.definition.name = "text.list";
+        tool.definition.name = "overlay.list";
         tool.definition.title = "List the words and shapes";
         tool.definition.description =
             "The words and shapes over the picture, from the back to the front: each one's id, name, values, the parameter that drives each, "
@@ -476,16 +477,16 @@ void registerTextTools(ai::ToolRegistry& registry) {
         registry.add(std::move(tool));
     }
 
-    // ---- text.remove ----------------------------------------------------------------------------------------------
+    // ---- overlay.remove ----------------------------------------------------------------------------------------------
     {
         ai::Tool tool;
-        tool.definition.name = "text.remove";
+        tool.definition.name = "overlay.remove";
         tool.definition.title = "Remove words or a shape";
         tool.definition.description =
             "Take words or a shape out of the picture, by its name if it was made with these tools, or by its id. What moved its parameters has "
             "nothing to move until an undo brings it back. One undo step.";
         tool.definition.inputSchema =
-            schema::object({{"name", schema::string("Its name, for one made with these tools")}, {"id", schema::integer("Any layer of text.list", 1)}});
+            schema::object({{"name", schema::string("Its name, for one made with these tools")}, {"id", schema::integer("Any layer of overlay.list", 1)}});
         tool.definition.outputSchema = schema::object({{"id", schema::integer("The layer that was removed")},
                                                        {"name", schema::string("Its name")},
                                                        {"changed", schema::boolean("The project was changed")}},
@@ -497,7 +498,7 @@ void registerTextTools(ai::ToolRegistry& registry) {
             app::Engine& engine = ctx.engine();
             const comp::Layer* layer = find(engine, args);
             if (layer == nullptr) {
-                return refuse(ToolErrorCode::NotFound, "no such layer", "text.list gives the names and ids; one the person made goes by its id");
+                return refuse(ToolErrorCode::NotFound, "no such layer", "overlay.list gives the names and ids; one the person made goes by its id");
             }
             if (seq::CompositionLayerSink::ownedName(layer->name)) {
                 return sequences(*layer);
