@@ -137,7 +137,8 @@ target_link_libraries(avgen_atmos_presets PRIVATE avgen_core)
 # ADR-3385: what the automatic project clean-up would do to a project. It only reads.
 add_executable(avgen_cleanup_plan cleanup_plan.cpp "${CMAKE_SOURCE_DIR}/src/app/project_cleanup.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/project_cleanup_scan.cpp" "${CMAKE_SOURCE_DIR}/src/app/workspace_journal.cpp"
-    "${CMAKE_SOURCE_DIR}/src/assets/blend_links.cpp" "${CMAKE_SOURCE_DIR}/src/assets/small_copies.cpp" "${CMAKE_SOURCE_DIR}/src/core/hash.cpp")
+    "${CMAKE_SOURCE_DIR}/src/assets/blend_links.cpp" "${CMAKE_SOURCE_DIR}/src/assets/small_copies.cpp" "${CMAKE_SOURCE_DIR}/src/core/hash.cpp"
+    "${CMAKE_SOURCE_DIR}/src/core/project_folder.cpp")
 target_include_directories(avgen_cleanup_plan PRIVATE "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(avgen_cleanup_plan PRIVATE fmt::fmt nlohmann_json::nlohmann_json tinyexr)
 
