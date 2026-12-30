@@ -23,7 +23,8 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.environ.get("INSTALL_SH", os.path.join(ROOT, "install.sh"))
 A, B, BAD = "a" * 40, "b" * 40, "c" * 40
-OTHER_TOOLS = ("brew", "claude", "git", "gh", "xcode-select", "xcrun", "uv", "blender-mcp")
+OTHER_TOOLS = ("brew", "git", "gh", "xcode-select", "xcrun", "uv", "claude", "agy")  # the last three: only when a check puts them there
+SECRET = "somebody@example.com"  # what `agy login --status` prints: it must never be shown or kept
 
 STUB_C = """
 #include <stdio.h>
@@ -48,6 +49,9 @@ case "$url" in
   https://github.com) exit 0 ;;
   */cask/blackhole-2ch.json) cat "$BENCH/blackhole.json" > "$out" ;;
   https://maker.example/BlackHole.pkg) cat "$BENCH/BlackHole.pkg" > "$out" ;;
+  https://claude.ai/install.sh) echo 'mkdir -p "$HOME/.local/bin"; cp "$BENCH/fake-claude" "$HOME/.local/bin/claude"' ;;
+  */manifests/darwin_arm64.json) cat "$BENCH/agy.json" > "$out" ;;
+  https://google.example/agy.tar.gz) cat "$BENCH/agy.tar.gz" > "$out" ;;
   *) echo "no such page in the test: $url" >&2; exit 22 ;;
 esac''',
     "sw_vers": 'cat "$BENCH/os"',
@@ -71,6 +75,11 @@ esac''',
     "open": 'echo "open $*" >> "$BENCH/calls"; [ ! -e "$BENCH/no-terminal" ]',
     "osascript": 'echo "osascript $*" >> "$BENCH/calls"',
     "mktemp": 'exec /usr/bin/mktemp -d "$BENCH/tmp/XXXXXX"',
+    "codesign": r'''
+case "$*" in
+  *antigravity) echo "codesign $*" >> "$BENCH/calls"; case "$1" in -dvv) echo "TeamIdentifier=$(cat "$BENCH/agy-team")" >&2 ;; esac ;;
+  *) exec /usr/bin/codesign "$@" ;;
+esac''',
     "pbcopy": "cat > /dev/null",
     "nohup": 'exec "$@"',
     "trash": 'mkdir -p "$BENCH/trash"; echo "trash $1" >> "$BENCH/calls"; mv "$1" "$BENCH/trash/$(basename "$1") $$"',
@@ -107,6 +116,7 @@ def make_app(where, commit, bad=0):
 
 class Bench(unittest.TestCase):
     maxDiff = None
+    GEMINI = 0
 
     @classmethod
     def setUpClass(cls):
@@ -136,7 +146,7 @@ class Bench(unittest.TestCase):
             os.makedirs(self.p(sub))
         for name, body in SHIMS.items():
             self.program("bin/" + name, body)
-        for name in OTHER_TOOLS:
+        for name in OTHER_TOOLS[:5]:
             self.program("bin/" + name, 'echo "%s $*" >> "$BENCH/calls"; exit 1' % name)
         self.put("os", "26.2\n")
         self.put("memory", "68719476736\n")
@@ -145,6 +155,9 @@ class Bench(unittest.TestCase):
         self.put("signature", SIGNED)
         self.put("signature-rc", "0\n")
         self.blackhole(b"the maker's package")
+        self.program("fake-claude", 'echo "claude $*" >> "$BENCH/calls"; [ "$1" = --version ] && echo "2.1.400 (Claude Code)"')
+        self.google("1.6.5")
+        self.put("agy-team", "EQHXZ8M8AV\n")
         self.release = A
         with open(SCRIPT) as f:
             text = f.read()
@@ -155,7 +168,8 @@ class Bench(unittest.TestCase):
                          ("/usr/bin/caffeinate -i ", "")):
             self.assertIn(old, text)
             text = text.replace(old, new)
-        self.put("install.sh", text)
+        self.assertIn("\nOFFER_GEMINI=0 ", text)
+        self.put("install.sh", text.replace("\nOFFER_GEMINI=0 ", "\nOFFER_GEMINI=%d " % self.GEMINI))
 
     # ---- the bench
 
@@ -179,6 +193,35 @@ class Bench(unittest.TestCase):
         self.put("BlackHole.pkg", data)
         self.put("blackhole.json", json.dumps({"url": "https://maker.example/BlackHole.pkg",
                                                "sha256": sha or hashlib.sha256(data).hexdigest()}))
+
+    def fake_agy(self, where, version):
+        self.program(where, """echo "agy $*" >> "$BENCH/calls"
+case "$*" in
+  --version) echo %s ;;
+  "login --status") echo "Signed in as %s"; [ -e "$BENCH/google-signed-in" ] ;;
+esac""" % (version, SECRET))
+
+    def google(self, version):
+        self.fake_agy("google/antigravity", version)
+        subprocess.run(["tar", "-czf", self.p("agy.tar.gz"), "-C", self.p("google"), "antigravity"], check=True)
+        with open(self.p("agy.tar.gz"), "rb") as f:
+            sha = hashlib.sha512(f.read()).hexdigest()
+        self.put("agy.json", json.dumps({"version": version, "url": "https://google.example/agy.tar.gz", "sha512": sha}))
+
+    def tools_for_blender(self):
+        self.program("homebrew/bin/brew", """echo "brew $*" >> "$BENCH/calls"
+case "$*" in
+  *"install --cask blender"*) mkdir -p "$BENCH/Applications/Blender.app/Contents/MacOS"
+    printf '#!/bin/bash\\n' > "$BENCH/Applications/Blender.app/Contents/MacOS/Blender"; chmod +x "$BENCH/Applications/Blender.app/Contents/MacOS/Blender" ;;
+  shellenv) ;;
+  *) exit 1 ;;
+esac""")
+        self.program("bin/uv", """echo "uv $*" >> "$BENCH/calls"
+for a in "$@"; do last=$a; done
+case "$*" in
+  *clone*) mkdir -p "$last/mcp" ;;
+  "tool install"*) printf '#!/x/python\\n' > "$HOME/.local/bin/blender-mcp"; chmod +x "$HOME/.local/bin/blender-mcp" ;;
+esac""")
 
     def argv(self, args):
         profile = ('(version 1)(allow default)(deny file-write* (subpath "/"))(allow file-write* (subpath "%s")(subpath "/dev"))'
@@ -262,18 +305,19 @@ class Bench(unittest.TestCase):
     def downloads(self):
         return [c for c in self.calls("curl") if c.endswith(".zip")]
 
-    ONLY = {"setup": "only", "accept_prerelease": "yes", "blackhole": "no"}
-    ALL = {"setup": "everything", "accept_prerelease": "yes", "build_self": "no", "accept_claude": "no", "app_blender": "no",
+    ONLY = {"setup": "only", "assistant": "none", "accept_prerelease": "yes", "blackhole": "no"}
+    ALL = {"setup": "everything", "assistant": "none", "accept_prerelease": "yes", "build_self": "no", "app_blender": "no",
            "app_houdini": "no", "blackhole": "no", "adobe_page": "no"}
 
 
 class Only(Bench):
     def test_asks_three_things_and_touches_no_other_tool(self):
         asked, rc, text = self.agent(self.ONLY)
-        self.assertEqual((asked, rc), (["setup", "accept_prerelease", "blackhole"], 0), text)
+        self.assertEqual((asked, rc), (["setup", "assistant", "accept_prerelease", "blackhole"], 0), text)
         self.assertTrue(self.installed())
         self.assertIn("@@DONE", text)
         self.assertIn("needs Claude Code", text)
+        self.assertNotIn("Gemini", text)
         self.assertIn("avgen setup", text)
         self.assertNotIn("Multi-Output", text)
         self.assert_no_other_tools(text.split("@@ASK accept_prerelease")[1])
@@ -290,7 +334,7 @@ class Only(Bench):
         os.makedirs(self.p("HAL/BlackHole2ch.driver"))
         self.put("audio", "BlackHole 2ch\n")
         asked, rc, text = self.agent(self.ONLY)
-        self.assertEqual((asked, rc), (["setup", "accept_prerelease"], 0), text)
+        self.assertEqual((asked, rc), (["setup", "assistant", "accept_prerelease"], 0), text)
         self.assertIn("Multi-Output", text)
 
     def test_a_damaged_or_wrongly_signed_blackhole_is_refused(self):
@@ -304,16 +348,10 @@ class Only(Bench):
         self.assertIn("not signed by its maker", text)
         self.assertNotIn("sudo installer", text)
 
-    def test_running_it_again_asks_and_downloads_nothing(self):
-        self.agent(self.ONLY)
-        asked, rc, text = self.agent({})
-        self.assertEqual((asked, rc), ([], 0), text)
-        self.assertEqual(len(self.downloads()), 1)
-
     def test_little_space_is_enough(self):
         self.put("free", "9000000\n")
         asked, rc, _ = self.agent(self.ONLY)
-        self.assertEqual((asked, rc), (["setup", "accept_prerelease", "blackhole"], 0))
+        self.assertEqual((asked, rc), (["setup", "assistant", "accept_prerelease", "blackhole"], 0))
 
     def test_a_copy_built_earlier_stays_and_the_ready_app_is_used(self):
         self.put("home/.avgen-install/way", "build\n")
@@ -325,23 +363,29 @@ class Only(Bench):
         self.assert_no_other_tools()
 
     def test_a_person_in_terminal(self):
-        rc, text = self.person([("1 or 2", "3"), ("1 or 2", "1"), ("continue", "yes"), ("BlackHole 2ch", "no"), ("Open AV Gen now", "no")])
+        rc, text = self.person([("1 to 2", "3"), ("1 to 2", "1"), ("Which assistant", "2"), ("continue", "yes"), ("BlackHole 2ch", "no"), ("Open AV Gen now", "no")])
         self.assertEqual(rc, 0, text)
         self.assertLess(text.index("Checking your Mac"), text.index("What to install"))
         self.assertLess(text.index("What to install"), text.index("pre-release software"))
         self.assertIn("5/5", text)
         self.assertTrue(self.installed())
         self.assert_no_other_tools(text.split("Before we start")[1])
-        # Return now means what was chosen before.
-        rc, text = self.person([("1 or 2", ""), ("continue", "yes"), ("BlackHole 2ch", ""), ("Open AV Gen now", "no")])
+        # Going through it all again, Return means what was chosen before.
+        rc, text = self.person([("Type numbers", "6"), ("Type numbers", ""), ("1 to 2", ""), ("Which assistant", ""), ("continue", "yes"),
+                                ("BlackHole 2ch", ""), ("Open AV Gen now", "no")])
         self.assertEqual(rc, 0, text)
         self.assertEqual(self.get("home/.avgen-install/setup").strip(), "only")
+
+    def test_an_installation_that_was_stopped_carries_on(self):
+        self.agent(dict(self.ONLY, blackhole="yes"))
+        asked, rc, text = self.agent({}, "--set", "blackhole=no")
+        self.assertEqual((asked, rc), ([], 0), text)
 
 
 class Everything(Bench):
     def test_asks_what_it_always_asked(self):
         asked, rc, text = self.agent(self.ALL)
-        self.assertEqual((asked, rc), (["setup", "accept_prerelease", "build_self", "accept_claude", "app_blender", "app_houdini",
+        self.assertEqual((asked, rc), (["setup", "assistant", "accept_prerelease", "build_self", "app_blender", "app_houdini",
                                         "blackhole", "adobe_page"], 0), text)
         self.assertTrue(self.installed())
 
@@ -349,16 +393,19 @@ class Everything(Bench):
         self.agent(self.ONLY)
         os.utime(self.app() + "/Contents/MacOS/avgen", (1000, 1000))
         asked, rc, text = self.agent(self.ALL, "--set", "setup=everything")
-        self.assertEqual((asked, rc), (["build_self", "accept_claude", "app_blender", "app_houdini", "adobe_page"], 0), text)
+        self.assertEqual((asked, rc), (["build_self", "app_blender", "app_houdini", "adobe_page"], 0), text)
         self.assertEqual(len(self.downloads()), 1)
         self.assertEqual(os.stat(self.app() + "/Contents/MacOS/avgen").st_mtime, 1000)
         self.assertEqual(self.get("home/.avgen-install/setup").strip(), "everything")
 
     def test_somebody_from_before_the_choice_gets_everything_suggested(self):
         self.put("home/.avgen-install/way", "app\n")
+        self.put("home/.avgen-install/answers/accept_claude", "yes")
         asked, _, text = self.agent({})
         self.assertEqual(asked, ["setup"])
         self.assertIn("suggested: everything", text)
+        _, _, text = self.agent({"setup": "everything"})
+        self.assertIn("suggested: claude", text)
 
     def test_little_space_is_said(self):
         self.put("free", "9000000\n")
@@ -377,7 +424,8 @@ class Refusals(Bench):
 
     def test_no_to_the_terms_stops_and_is_asked_again(self):
         for setup in ("only", "everything"):
-            asked, rc, text = self.agent({"accept_prerelease": "no"}, "--set", "setup=" + setup)
+            asked, rc, text = self.agent({"assistant": "none", "accept_prerelease": "no"}, "--set", "setup=" + setup)
+            asked = [a for a in asked if a != "assistant"]
             self.assertEqual((asked, rc), (["accept_prerelease"], 1), text)
             self.nothing_changed()
 
@@ -485,8 +533,8 @@ class Rehearsal(Bench):
             asked, rc, text = self.agent(answers, "--rehearse")
             self.assertEqual(rc, 0, text)
             self.assertEqual(self.tree(), before)
-            self.assertEqual(asked, ["setup", "accept_prerelease", "blackhole"] if setup == "only" else
-                             ["setup", "accept_prerelease", "build_self", "accept_claude", "app_blender", "app_houdini",
+            self.assertEqual(asked, ["setup", "assistant", "accept_prerelease", "blackhole"] if setup == "only" else
+                             ["setup", "assistant", "accept_prerelease", "build_self", "app_blender", "app_houdini",
                               "blackhole", "adobe_page"])
             if setup == "only":
                 self.assert_no_other_tools(text.split("@@ASK accept_prerelease")[1])
@@ -522,7 +570,7 @@ class FromPackage(Bench):
         self.assertEqual(len(opened), 1)
         self.assertIn("-a Terminal", opened[0])
         self.assertIn("setup everything agreed", self.get("home/.avgen-install/AV Gen setup.command"))
-        rc, text = self.person([("build AV Gen from its code", "no"), ("Do you accept", "no"), ("Install Blender", "no"),
+        rc, text = self.person([("Which assistant", "2"), ("build AV Gen from its code", "no"), ("Install Blender", "no"),
                                 ("Houdini", "no"), ("BlackHole", "no"), ("Adobe", "no"), ("Open AV Gen now", "no")],
                                "setup", "everything", "agreed")
         self.assertEqual(rc, 0, text)
@@ -536,7 +584,7 @@ class FromPackage(Bench):
         self.assertIn("avgen setup", self.calls("osascript")[0])
 
     def test_without_the_agreement_the_terms_are_asked(self):
-        asked, _, _ = self.agent({}, "setup", "everything")
+        asked, _, _ = self.agent({}, "setup", "everything", "--set", "assistant=none")
         self.assertEqual(asked, ["accept_prerelease"])
 
     def test_blackhole_opens_the_very_file_that_was_checked(self):
@@ -556,6 +604,222 @@ class FromPackage(Bench):
         self.assertEqual(len(self.calls("osascript")), 1)
         self.assertFalse(os.path.exists(self.p("home/.avgen-install/installed/blackhole")))
         self.assertTrue(self.installed())
+
+
+class Assistant(Bench):
+    """The assistant is a choice of its own on both paths. One that was not picked is not mentioned, looked for or installed."""
+
+    def test_claude_with_av_gen_only(self):
+        self.fake_agy("home/.local/bin/agy", "1.6.5")
+        answers = dict(self.ONLY, assistant="claude", accept_claude="yes")
+        asked, rc, text = self.agent(answers)
+        self.assertEqual((asked, rc), (["setup", "assistant", "accept_prerelease", "accept_claude", "blackhole"], 0), text)
+        self.assertTrue(os.path.exists(self.p("home/.local/bin/claude")))
+        self.assertIn("Settings > Claude > Accounts", text)
+        self.assertEqual(self.calls("agy"), [])
+        self.assertNotRegex(text, "Gemini|Google|Antigravity")
+
+    def test_no_to_the_risks_means_no_assistant(self):
+        asked, rc, _ = self.agent(dict(self.ONLY, assistant="claude", accept_claude="no"))
+        self.assertEqual((asked[-1], rc), ("blackhole", 0))
+        self.assertFalse(os.path.exists(self.p("home/.local/bin/claude")))
+        self.assertEqual(self.get("home/.avgen-install/assistant").strip(), "none")
+
+    def test_gemini_is_not_offered_yet(self):
+        asked, rc, text = self.agent({}, "--set", "setup=only", "--set", "assistant=gemini")
+        self.assertEqual((asked, rc), (["assistant"], 10))
+        self.assertIn("answers: claude | none", text)
+        self.assertNotIn("Gemini", text)
+        self.assertEqual(self.once("assistant", "gemini")[0], 1)
+
+    def test_changing_it_later_touches_nothing_else(self):
+        self.agent(self.ONLY)
+        asked, rc, text = self.agent({"assistant": "claude", "accept_claude": "yes"}, "assistant")
+        self.assertEqual((asked, rc), (["assistant", "accept_claude"], 0), text)
+        self.assertEqual(self.get("home/.avgen-install/assistant").strip(), "claude")
+        self.assertEqual(len(self.downloads()), 1)
+        asked, rc, _ = self.agent({"assistant": "none"}, "assistant")
+        self.assertEqual((asked, rc), (["assistant"], 0))
+        self.assertEqual(self.get("home/.avgen-install/assistant").strip(), "none")
+
+
+class Gemini(Bench):
+    GEMINI = 1
+
+    def no_secret(self, text):
+        self.assertNotIn(SECRET, text)
+        for where, _, names in os.walk(self.p("home")):
+            for n in names:
+                with open(os.path.join(where, n), "rb") as f:
+                    self.assertTrue(n in ("agy", "claude") or SECRET.encode() not in f.read(), n)
+        self.assertFalse([c for c in self.calls("agy") if c not in ("agy --version", "agy login --status")])
+
+    def test_gemini_only_never_mentions_claude(self):
+        self.program("home/.local/bin/claude", 'echo "claude $*" >> "$BENCH/calls"')
+        self.put("google-signed-in", "")
+        for setup, base in (("only", self.ONLY), ("everything", self.ALL)):
+            asked, rc, text = self.agent(dict(base, assistant="gemini", accept_gemini="yes"), "--set", "setup=" + setup)
+            self.assertEqual(rc, 0, text)
+            self.assertNotIn("accept_claude", asked)
+            self.assertNotIn("Claude Code", text.split("@@STEP Checking the result")[-1])
+            self.assertEqual(self.calls("claude"), [])
+            self.no_secret(text)
+        self.assertTrue(os.access(self.p("home/.local/bin/agy"), os.X_OK))
+        self.assertFalse(os.path.exists(self.p("home/.zshrc")))
+
+    def test_no_agreement_no_install(self):
+        """What goes to Google is said first. Until the person says yes, nothing of Google's is fetched or started."""
+        ways = [("only", self.ONLY, ()), ("everything", self.ALL, ()), ("later", {}, ("assistant",)), ("list", {"add": "gemini"}, ())]
+        for name, base, cmd in ways:
+            extra = ("--set", "setup=" + name) if name in ("only", "everything") else ()
+            answers = dict(base, assistant="gemini")
+            asked, rc, text = self.agent(answers, *cmd, *extra)
+            self.assertEqual((asked[-1], rc), ("accept_gemini", 10), text)
+            before = text.split("@@ASK accept_gemini")[0]
+            for said in ("are sent to Google", "staff and contractors may view it", "Enable Telemetry", "anything confidential"):
+                self.assertIn(said, before)
+            self.assertIn("@@ASK accept_gemini (accept)", text)
+            self.assertNotIn("suggested", text.split("@@ASK accept_gemini")[1])
+            asked, rc, text = self.agent(dict(answers, accept_gemini="no"), *cmd)
+            self.assertEqual(rc, 0, text)
+            self.assertFalse(os.path.exists(self.p("home/.local/bin/agy")))
+            self.assertEqual([c for c in self.calls("curl") if "agy" in c or "antigravity" in c], [])
+            self.assertEqual(self.get("home/.avgen-install/assistant").strip(), "none")
+
+    def test_the_person_signs_in_themselves(self):
+        _, rc, text = self.agent(dict(self.ONLY, assistant="gemini", accept_gemini="yes", gemini_login="yes"))
+        self.assertEqual(rc, 11, text)
+        self.assertIn('agy" login', text)
+        self.no_secret(text)
+
+    def test_both_are_agreed_to_one_by_one(self):
+        self.put("google-signed-in", "")
+        asked, rc, text = self.agent(dict(self.ONLY, assistant="both", accept_claude="yes", accept_gemini="no"))
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(asked[3:5], ["accept_claude", "accept_gemini"])
+        self.assertEqual(self.get("home/.avgen-install/assistant").strip(), "claude")
+
+    def test_an_old_one_is_replaced_and_a_wrong_one_refused(self):
+        self.put("google-signed-in", "")
+        self.fake_agy("home/.local/bin/agy", "1.5.0")
+        self.put("agy-team", "AAAAAAAAAA\n")
+        _, rc, text = self.agent(dict(self.ONLY, assistant="gemini", accept_gemini="yes"))
+        self.assertIn("not signed by Google", text)
+        self.assertIn("1.5.0", self.get("home/.local/bin/agy"))
+        self.put("agy-team", "EQHXZ8M8AV\n")
+        _, rc, text = self.agent({"add": "gemini"})
+        self.assertEqual(rc, 0, text)
+        self.assertIn("1.6.5", self.get("home/.local/bin/agy"))
+
+    def test_uninstall_knows_it(self):
+        self.put("google-signed-in", "")
+        self.agent(dict(self.ONLY, assistant="gemini", accept_gemini="yes"))
+        _, rc, text = self.agent({"remove": "gemini", "remove_sure": "yes"}, "uninstall")
+        self.assertEqual(rc, 0, text)
+        self.assertFalse(os.path.exists(self.p("home/.local/bin/agy")))
+        self.assertTrue(self.installed())
+
+
+class Adding(Bench):
+    """AV Gen is here: the installer shows what there is, and adds only what is ticked."""
+
+    def setUp(self):
+        super().setUp()
+        self.agent(self.ONLY)
+        self.put("calls", "")
+        os.utime(self.app() + "/Contents/MacOS/avgen", (1000, 1000))
+
+    def untouched(self):
+        self.assertEqual(self.downloads(), [])
+        self.assertEqual(os.stat(self.app() + "/Contents/MacOS/avgen").st_mtime, 1000)
+
+    def ids(self, text):
+        return re.findall(r"^  \[.\] ([\w-]+):", text, re.M)
+
+    def test_the_list(self):
+        asked, rc, text = self.agent({})
+        self.assertEqual((asked, rc), (["add"], 10), text)
+        self.assertEqual(self.ids(text), ["claude", "blender", "houdini", "blackhole", "adobe", "again"])
+        self.assertIn("AV Gen 0.0.1 (aaaaaaaaa)", text)
+        asked, rc, text = self.agent({"add": "none"})
+        self.assertEqual((asked, rc), (["add"], 0), text)
+        self.untouched()
+
+    def test_only_blackhole(self):
+        _, rc, text = self.agent({"add": "blackhole"})
+        self.assertEqual(rc, 11, text)
+        self.assertIn("@@PERSON blackhole", text)
+        os.makedirs(self.p("HAL/BlackHole2ch.driver"))
+        asked, rc, text = self.agent({})
+        self.assertEqual((asked, rc), ([], 0), text)
+        self.assertIn("Multi-Output", text)
+        self.assertNotRegex(text, "Blender|Houdini|Adobe")
+        self.untouched()
+
+    def test_only_blender(self):
+        self.tools_for_blender()
+        asked, rc, text = self.agent({"add": "blender", "blender_open": "no"})
+        self.assertEqual((asked, rc), (["add", "blender_open"], 0), text)
+        self.assertTrue(os.path.exists(self.p("Applications/Blender.app")))
+        self.assertTrue(os.path.exists(self.p("home/.local/bin/blender-mcp")))
+        self.assertNotRegex(text.split("@@ASK blender_open")[1], "Houdini|Adobe|BlackHole")
+        self.untouched()
+        _, _, text = self.agent({})
+        self.assertNotIn("blender", self.ids(text))
+
+    def test_blender_without_its_connection_needs_attention(self):
+        os.makedirs(self.p("Applications/Blender.app"))
+        _, _, text = self.agent({})
+        self.assertIn("needs attention", text)
+        self.assertIn("blender", self.ids(text))
+
+    def everything_there(self):
+        for sub in ("Applications/Blender.app", "HAL/BlackHole2ch.driver", "Applications/Adobe Substance 3D Painter.app"):
+            os.makedirs(self.p(sub))
+        self.put("audio", "BlackHole 2ch\n")
+        self.program("Applications/Houdini/Current/Frameworks/Houdini.framework/Versions/Current/Resources/bin/hython", "")
+        self.program("home/.local/bin/claude", "echo 2.1.400")
+        self.put("home/.local/bin/blender-mcp", "#!/x/python\n")
+
+    def test_nothing_missing(self):
+        self.everything_there()
+        asked, rc, text = self.agent({})
+        self.assertEqual(asked, ["add"])
+        self.assertIn("Nothing is missing", text)
+        self.assertEqual(self.ids(text), ["again"])
+
+    def test_the_update_only_when_ticked(self):
+        self.release = B
+        asked, rc, text = self.agent({"add": "none"})
+        self.assertIn("update", self.ids(text))
+        self.untouched()
+        _, rc, text = self.agent({"add": "update"})
+        self.assertEqual(rc, 0, text)
+        self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
+
+    def test_everything_again(self):
+        asked, _, _ = self.agent(dict(self.ONLY, add="again"))
+        self.assertEqual(asked, ["add", "setup", "assistant", "accept_prerelease", "blackhole"])
+
+    def test_offline_and_from_the_package(self):
+        self.put("offline", "")
+        self.release = "nowhere"
+        self.once("from-package", "add")
+        self.assertIn("setup add", self.get("home/.avgen-install/AV Gen setup.command"))
+        asked, _, text = self.agent({"add": "none"})
+        self.assertEqual(asked, ["add"])
+        self.assertIn("could not be looked up", text)
+
+    def test_a_person_ticks_blackhole(self):
+        rc, text = self.person([("Type numbers", "4"), ("Type numbers", "")])
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(len(self.calls("sudo")), 1)
+        self.untouched()
+
+    def test_a_rehearsal_of_it(self):
+        asked, rc, text = self.agent({"add": "blender,blackhole", "blender_open": "no"}, "--rehearse", "setup", "add")
+        self.assertEqual((asked, rc), (["add", "blender_open"], 0), text)
+        self.untouched()
 
 
 if __name__ == "__main__":

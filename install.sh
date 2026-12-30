@@ -1,8 +1,10 @@
 #!/bin/bash
 # AV Gen pre-release installer for testers and developers (Apple silicon, macOS 26 or newer).
 #
-#   bash install.sh              the guided installation: AV Gen only, or AV Gen and everything that goes with it
-#   bash install.sh setup [only|everything]   the same, with that choice already made (also: avgen setup)
+#   bash install.sh              the guided installation: AV Gen only, or AV Gen and everything that goes with it.
+#                                When AV Gen is here already: a list of what is there, to add to (also: avgen setup)
+#   bash install.sh setup [only|everything|add]   the same, with that choice already made
+#   bash install.sh assistant    change which assistant AV Gen can use
 #   bash install.sh --rehearse   walk through every screen as if nothing were installed; changes nothing
 #   bash install.sh check        check an installation
 #   bash install.sh update       fetch the newest version if there is one
@@ -14,6 +16,7 @@
 # Everything is inside functions and main runs on the last line, so a download that was cut off does nothing.
 
 set -u
+OFFER_GEMINI=0 # 1 once AV Gen can work with Gemini. The .pkg reads this line too (tools/ci/build-pkg.sh).
 export LC_CTYPE=en_US.UTF-8
 
 REPO_URL="https://github.com/NateFaulkenberry/av-gen.git"
@@ -29,6 +32,9 @@ MIN_CLT=26
 TEAM_ID="QS3SZF6HDB" # the Developer ID team that signs the ready-built app
 BLACKHOLE_TEAM_ID="Q5C99V536K" # Existential Audio Inc., who make and sign BlackHole
 MIN_CLAUDE="2.1.318" # src/app/claude_accounts.hpp, kMinimumVersion
+MIN_AGY="1.6.5" # Antigravity CLI, Google's command-line tool for Gemini
+AGY_TEAM_ID="EQHXZ8M8AV" # Google
+AGY_MANIFEST="https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json"
 NEED_FREE_GB=25
 NEED_FREE_ONLY_GB=5
 ADOBE_PAGE=https://www.adobe.com/products/substance3d/free-trial-download.html
@@ -38,7 +44,9 @@ ST="$HOME/.avgen-install"
 DIR="${AVGEN_DIR:-$HOME/Developer/av-gen}"
 APP="${AVGEN_APP:-/Applications/AV Gen.app}"
 if [ -z "${AVGEN_APP:-}" ] && [ ! -e "$APP" ] && { [ -d "$HOME/Applications/AV Gen.app" ] || [ ! -w /Applications ]; }; then APP="$HOME/Applications/AV Gen.app"; fi
-SETUP="" # only: AV Gen, with BlackHole if wanted | everything: Claude, Blender and the rest too
+SETUP="" # only: AV Gen, with an assistant and BlackHole if wanted | everything: Blender and the rest too
+ASSISTANT="" # claude | gemini | both | none
+TICKED="" # questions already answered with yes by a tick in the list of what to add
 AGREED=0 # 1: the person agreed to the pre-release terms in AV Gen Installer (the .pkg)
 WAY=app # app: the ready-built download | build: the code, built on this Mac
 PROJECTS="$HOME/Documents/AV Gen"
@@ -162,6 +170,7 @@ read_line() { IFS= read -r REPLY <&3 || { printf '\n'; stop "The input ended. Ru
 # yes_no KEY "Question" default(yes|no) [accept]: 0 for yes. "accept" marks a question only the person may answer, with no default.
 yes_no() {
     local key=$1 q=$2 def=$3 kind=${4:-choice} a
+    [ "$kind" = accept ] || case " $TICKED " in *" $key "*) return 0 ;; esac
     if [ "$MODE" = agent ]; then
         a=$(saved "$key")
         case "$a" in yes) return 0 ;; no) return 1 ;; esac
@@ -191,27 +200,30 @@ yes_no() {
     done
 }
 
-# choose KEY "Question" default first second -> REPLY, one of the two words. The text above it names them 1 and 2.
+# choose KEY "Question" default word... -> REPLY, one of the words. The text above it numbers them from 1.
 choose() {
-    local n=1
+    local key=$1 q=$2 def=$3 w n=1 i all="" others=""
+    shift 3
+    for w in "$@"; do
+        all="$all${all:+ | }$w"
+        [ "$w" = "$1" ] || others="$others${others:+, }=$w"
+    done
     if [ "$MODE" = agent ]; then
-        REPLY=$(saved "$1")
-        case "$REPLY" in "$4" | "$5") return 0 ;; esac
+        REPLY=$(saved "$key")
+        for w in "$@"; do [ "$REPLY" = "$w" ] && return 0; done
         flush
-        printf '@@ASK %s (choice)\nquestion: %s\nanswers: %s | %s\nsuggested: %s\nthen run: %s --set %s=%s   (or =%s)\n' "$1" "$2" "$4" "$5" "$3" "$AGAIN" "$1" "$4" "$5"
+        printf '@@ASK %s (choice)\nquestion: %s\nanswers: %s\nsuggested: %s\nthen run: %s --set %s=%s   (or %s)\n' "$key" "$q" "$all" "$def" "$AGAIN" "$key" "$1" "$others"
         exit 10
     fi
-    [ "$3" = "$5" ] && n=2
+    i=1
+    for w in "$@"; do [ "$w" = "$def" ] && n=$i; i=$((i + 1)); done
     while :; do
-        printf '  %s?%s %s 1 or 2 %s[%s]%s ' "$C1" "$R" "$2" "$D" $n "$R"
+        printf '  %s?%s %s 1 to %s %s[%s]%s ' "$C1" "$R" "$q" $# "$D" $n "$R"
         read_line
-        case "${REPLY:-$n}" in
-            1) REPLY=$4 ;;
-            2) REPLY=$5 ;;
-            *) say "Please type 1 or 2."; continue ;;
+        case "${REPLY:=$n}" in
+            [1-9]) if [ "$REPLY" -le $# ]; then REPLY=${!REPLY}; save "$key" "$REPLY"; return 0; fi ;;
         esac
-        save "$1" "$REPLY"
-        return 0
+        say "Please type a number from 1 to $#."
     done
 }
 
@@ -325,9 +337,27 @@ find_way() { # what is installed here
 }
 
 find_setup() { # what was chosen last time; an installation from before the choice had everything
+    find_assistant
     [ $REHEARSE = 0 ] || return 0
     SETUP=$(cat "$ST/setup" 2>/dev/null)
     case "$SETUP" in only | everything) ;; *) SETUP=""; [ -f "$ST/way" ] && SETUP=everything ;; esac
+}
+find_assistant() { # what was picked last time; before there was a choice it was Claude, or not
+    ASSISTANT=$(cat "$ST/assistant" 2>/dev/null)
+    case "$ASSISTANT" in claude | gemini | both | none) return 0 ;; esac
+    case "$(saved accept_claude)" in yes) ASSISTANT=claude ;; no) ASSISTANT=none ;; *) ASSISTANT="" ;; esac
+}
+keep_assistant() { save assistant "$ASSISTANT"; [ $REHEARSE = 1 ] || printf '%s\n' "$ASSISTANT" > "$ST/assistant"; }
+uses() { # claude | gemini: was it picked?
+    [ "$1" = claude ] || [ $OFFER_GEMINI = 1 ] || return 1
+    [ "$ASSISTANT" = "$1" ] || [ "$ASSISTANT" = both ]
+}
+without() { # claude | gemini was refused after all
+    if [ "$ASSISTANT" = both ]; then
+        if [ "$1" = claude ]; then ASSISTANT=gemini; else ASSISTANT=claude; fi
+    else ASSISTANT=none; fi
+    rm -f "$ST/answers/accept_$1"
+    keep_assistant
 }
 keep_setup() { [ $REHEARSE = 1 ] || printf '%s\n' "$SETUP" > "$ST/setup"; }
 app_has() { # is the app in place made from this commit? It says so itself, however it got there.
@@ -384,7 +414,7 @@ at_least() { # version >= wanted, by numbers
 terms() {
     step "Before we start"
     say "AV Gen makes real-time visuals that follow music, live sound and MIDI. You can build a"
-    say "scene by hand, or describe it to Claude inside the app."
+    say "scene by hand, or describe it to an assistant inside the app."
     gap
     say "${B}This is pre-release software.${R}"
     say "• It can be slow, stutter, crash or lose work. Save often and keep copies."
@@ -398,7 +428,7 @@ terms() {
     say "Control-C and run it again later: it carries on from what is already there."
     gap
     if [ $AGREED = 1 ]; then good "You agreed to this in AV Gen Installer."; return 0; fi
-    yes_no accept_prerelease "Do you understand this and want to continue?" no accept || { rm -f "$ST/answers/accept_prerelease"; stop "Nothing was installed."; }
+    yes_no accept_prerelease "Do you understand this and want to continue?" no accept || { rm -f "$ST/answers/accept_prerelease" "$ST/going"; stop "Nothing was installed."; }
 }
 
 # ---- the Mac -----------------------------------------------------------------------------------------------------
@@ -473,14 +503,13 @@ machine() {
 choice_step() {
     step "What to install"
     say "${B}1  AV Gen only${R}"
-    say "   The app, and nothing else. BlackHole, which lets AV Gen hear other apps, is an optional extra."
-    say "   The assistant inside AV Gen needs Claude Code, which this choice does not set up."
+    say "   The app. An assistant, and BlackHole, which lets AV Gen hear other apps, are optional extras."
     gap
     say "${B}2  AV Gen and everything else${R}"
-    say "   Also Claude Code for the assistant, and the free 3D apps it works with. Each one is"
-    say "   explained first, and you can say no to any of them."
+    say "   Also the free 3D apps the assistant works with. Each one is explained first, and you can say"
+    say "   no to any of them."
     gap
-    say "You can start with the first and add the rest later: run this installer again."
+    say "You can start with the first and add to it later: run this installer again."
     gap
     if [ $CHOSEN = 0 ]; then choose setup "Which one?" "${SETUP:-only}" only everything; SETUP=$REPLY; fi
     keep_setup
@@ -489,14 +518,50 @@ choice_step() {
         STEPS=5 WAY=app
         [ $REHEARSE = 1 ] || echo $WAY > "$ST/way"
         paths
-        return 0
+    else
+        good "AV Gen and everything else"
+        STEPS=9
+        if [ -z "$BELOW" ] && [ "$FREE" -lt $NEED_FREE_GB ]; then
+            say "This Mac has $FREE GB free, and everything together needs about $NEED_FREE_GB GB."
+            yes_no below_minimum "Go on anyway, at your own risk?" no accept || { rm -f "$ST/answers/below_minimum"; stop "Nothing was installed."; }
+        fi
     fi
-    good "AV Gen and everything else"
-    STEPS=10
-    if [ -z "$BELOW" ] && [ "$FREE" -lt $NEED_FREE_GB ]; then
-        say "This Mac has $FREE GB free, and everything together needs about $NEED_FREE_GB GB."
-        yes_no below_minimum "Go on anyway, at your own risk?" no accept || { rm -f "$ST/answers/below_minimum"; stop "Nothing was installed."; }
+    local n=$STEPS
+    STEPS=0
+    assistant_choice
+    STEPS=$n
+    uses claude && STEPS=$((STEPS + 1))
+    uses gemini && STEPS=$((STEPS + 1))
+    return 0
+}
+
+assistant_choice() {
+    local def=$ASSISTANT
+    step "The assistant"
+    say "In AV Gen you can describe a scene, and an assistant builds it. Everything you do by hand works"
+    say "without one, and you can change this later: ${B}avgen assistant${R}"
+    if [ -z "$def" ]; then if [ "$SETUP" = everything ]; then def=claude; else def=none; fi; fi
+    gap
+    if [ $OFFER_GEMINI = 1 ]; then
+        say "1  ${B}Claude${R}, from Anthropic. It needs a paid Claude plan or an Anthropic Console account."
+        say "2  ${B}Gemini${R}, from Google. It needs a Google account; a Google plan has a weekly limit."
+        say "3  ${B}Both${R}"
+        say "4  ${B}None for now${R}"
+        gap
+        [ $PICKED_ASSISTANT = 1 ] || choose assistant "Which assistant?" "$def" claude gemini both none
+    else
+        say "1  ${B}Claude${R}, from Anthropic. It needs a paid Claude plan or an Anthropic Console account."
+        say "2  ${B}None for now${R}"
+        gap
+        case "$def" in gemini) def=none ;; both) def=claude ;; esac
+        [ $PICKED_ASSISTANT = 1 ] || choose assistant "Which assistant?" "$def" claude none
     fi
+    [ $PICKED_ASSISTANT = 1 ] || ASSISTANT=$REPLY
+    # Picked again after an earlier no: the risks are asked again.
+    uses claude && [ "$(saved accept_claude)" = no ] && rm -f "$ST/answers/accept_claude"
+    uses gemini && [ "$(saved accept_gemini)" = no ] && rm -f "$ST/answers/accept_gemini"
+    keep_assistant
+    case "$ASSISTANT" in claude) good Claude ;; gemini) good Gemini ;; both) good "Claude and Gemini" ;; *) good "No assistant for now" ;; esac
 }
 
 # ---- ready-built or from the code ---------------------------------------------------------------------------------------
@@ -644,9 +709,8 @@ claude_bin() {
 }
 
 claude_step() {
-    step "Claude (optional, recommended)"
-    say "In AV Gen you can describe a scene and Claude builds it: the scene, the 3D models, how it"
-    say "follows the music. Without Claude, everything you do by hand still works."
+    step "Claude"
+    say "You describe a scene and Claude builds it: the scene, the 3D models, how it follows the music."
     say "It needs a paid Claude plan (Pro, Max, Ultra, Team or Enterprise) or an Anthropic Console"
     say "account. The free plan does not include it. Large scenes can use a lot of your allowance."
     gap
@@ -666,7 +730,8 @@ claude_step() {
     say "• It makes mistakes, and it can work for a long time and use your allowance while you are away."
     gap
     if ! yes_no accept_claude "Do you accept these risks and want to use Claude in AV Gen?" no accept; then
-        say "Fine. AV Gen works without it. Run this installer again if you change your mind."
+        say "Fine. AV Gen works without it. If you change your mind: avgen assistant"
+        without claude
         return
     fi
     if [ -z "$(claude_bin)" ]; then
@@ -680,19 +745,89 @@ claude_step() {
         if ! at_least "${v:-0}" $MIN_CLAUDE; then job claude-up "a newer Claude Code (AV Gen needs $MIN_CLAUDE)" "\"$c\" update"; fi
         good "Claude Code ${v:-}"
     fi
-    if [ $REHEARSE = 0 ] && "$c" auth status >/dev/null 2>&1; then good "Claude Code is signed in"
+    if [ "$SETUP" != everything ] || [ $CMD != install ] || [ -n "$TICKED" ]; then :; # the sign-in that counts is the one in the app
+    elif [ $REHEARSE = 0 ] && "$c" auth status >/dev/null 2>&1; then good "Claude Code is signed in"
     elif yes_no claude_login "Sign in to Claude Code now? Your browser opens." yes; then
         by_hand claude_login "Sign in to Claude in the browser." "\"${c:-claude}\" auth login"
     fi
-    warn "AV Gen keeps its own sign-in, separate from the one in Terminal. You sign in once more inside"
-    say "  the app: Settings > Claude > Accounts."
+    warn "AV Gen keeps its own sign-in, separate from the one in Terminal. You sign in inside the app:"
+    say "  Settings > Claude > Accounts."
+}
+
+# ---- Gemini -------------------------------------------------------------------------------------------------------------
+
+agy_bin() {
+    [ $REHEARSE = 1 ] && return 1
+    if [ -x "$HOME/.local/bin/agy" ]; then echo "$HOME/.local/bin/agy"; else command -v agy 2>/dev/null; fi
+}
+agy_version() { "$(agy_bin)" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
+agy_signed_in() { "$(agy_bin)" login --status >/dev/null 2>&1; } # it prints the person's e-mail address: never show or keep it
+# Google's own script does the same, and then changes your shell's settings. This leaves those alone.
+get_agy() {
+    job agy "$1" "set -e
+t=\$(mktemp -d); trap 'rm -rf \"\$t\"' EXIT
+curl -fsSL --retry 3 '$AGY_MANIFEST' -o \"\$t/m.json\"
+u=\$(plutil -extract url raw -o - \"\$t/m.json\"); s=\$(plutil -extract sha512 raw -o - \"\$t/m.json\")
+case \"\$u\" in https://*) ;; *) echo 'The address of the download is not a safe one.'; exit 1 ;; esac
+curl -fL --retry 3 \"\$u\" -o \"\$t/a.tar.gz\"
+[ \"\$(shasum -a 512 < \"\$t/a.tar.gz\" | cut -d' ' -f1)\" = \"\$s\" ] || { echo 'The download is damaged: its checksum is wrong.'; exit 1; }
+tar -xzf \"\$t/a.tar.gz\" -C \"\$t\" antigravity
+codesign --verify --strict \"\$t/antigravity\"
+codesign -dvv \"\$t/antigravity\" 2>&1 | grep -qx 'TeamIdentifier=$AGY_TEAM_ID' || { echo 'It is not signed by Google.'; exit 1; }
+mkdir -p \"$HOME/.local/bin\"; chmod 755 \"\$t/antigravity\"
+cp \"\$t/antigravity\" \"$HOME/.local/bin/.agy.new\"; mv \"$HOME/.local/bin/.agy.new\" \"$HOME/.local/bin/agy\""
+}
+
+# BEFORE OFFER_GEMINI=1: read Google's pages again (antigravity.google/terms, /docs/faq, /docs/plans), and compare every line
+# with the finished app. Still to be written from its tested limits, as in Claude's text: which folders it can read, what
+# its scripts are kept away from, and whether it reads the web.
+gemini_step() {
+    step "Gemini"
+    say "You describe a scene and Gemini builds it: the scene, the 3D models, how it follows the music."
+    say "It works through Antigravity CLI (agy), Google's command-line tool, with your Google account. You"
+    say "must be 18 or older, in a country where Google offers it. Personal plans have usage limits, and"
+    say "large scenes can use a lot of them."
+    gap
+    say "${B}What Gemini can see and do inside AV Gen${R}"
+    say "• ${B}Leaves your Mac:${R} your messages, notes and attached files, pictures of your scene, and"
+    say "  any file Gemini reads are sent to Google, under the terms of your Google account."
+    say "• ${B}What Google may do with it:${R} on personal plans, Google says it uses this to improve its"
+    say "  products and AI, and that its staff and contractors may view it. Google asks you not to submit"
+    say "  anything confidential."
+    say "• ${B}Turning that off:${R} run ${B}agy${R} in Terminal, type /config and switch off Enable Telemetry. Google"
+    say "  still uses your data to run the service, handle feedback and keep it safe. Google doesn't say"
+    say "  whether people can still view it."
+    say "• ${B}Changes it makes:${R} it edits the open project. Undo works, but keep copies."
+    say "• It makes mistakes, and it can work for a long time and use your allowance while you are away."
+    gap
+    if ! yes_no accept_gemini "Do you accept these risks and want to use Gemini in AV Gen?" no accept; then
+        say "Fine. AV Gen works without it. If you change your mind: avgen assistant"
+        without gemini
+        return
+    fi
+    if [ -z "$(agy_bin)" ]; then
+        get_agy "Antigravity CLI" || { warn "Go on without it for now. Try again later: avgen assistant"; [ "$MODE" = agent ] && flush; return; }
+        record gemini
+    elif ! at_least "$(agy_version)" $MIN_AGY; then
+        get_agy "a newer Antigravity CLI (AV Gen needs $MIN_AGY)" || { warn "The older one stays for now."; [ "$MODE" = agent ] && flush; }
+    fi
+    [ $REHEARSE = 1 ] || good "Antigravity CLI $(agy_version)"
+    if [ $REHEARSE = 0 ] && agy_signed_in; then good "Signed in to Google"
+    elif yes_no gemini_login "Sign in to Google for Gemini now? Your browser opens." yes; then
+        by_hand gemini_login "Sign in to Google in the browser." "\"$(agy_bin || echo agy)\" login"
+        if [ $REHEARSE = 1 ] || agy_signed_in; then good "Signed in to Google"; else warn "Not signed in yet. Later: agy login"; fi
+    else say "Later: agy login"; fi
+}
+assistant_steps() {
+    if uses claude; then claude_step; fi
+    if uses gemini; then gemini_step; fi
 }
 
 # ---- Blender -------------------------------------------------------------------------------------------------------
 
 blender_step() {
     step "Blender (optional, recommended, free)"
-    say "Claude uses Blender to make 3D models for your scenes. Without it, scenes use AV Gen's own"
+    say "The assistant uses Blender to make 3D models for your scenes. Without it, scenes use AV Gen's own"
     say "shapes and models you already have. About 1 GB."
     gap
     if app Blender; then good "Blender"
@@ -709,7 +844,7 @@ blender_step() {
         fi
     fi
     gap
-    say "${B}Blender MCP${R} is the connector Claude uses to talk to Blender, made by Blender Lab."
+    say "${B}Blender MCP${R} is the connector the assistant uses to talk to Blender, made by Blender Lab."
     say "AV Gen's agents need it; people don't. It runs only while an agent is working."
     if have blender-mcp || { [ $REHEARSE = 0 ] && [ -x "$HOME/.local/bin/blender-mcp" ]; }; then good "Blender MCP"
     elif yes_no blender_mcp "Install the Blender connector?" yes; then
@@ -722,6 +857,7 @@ cd \"\$t/c\"; \"\$u\" \$g checkout $BLENDER_MCP_COMMIT
 \"\$u\" tool install --force --python 3.12 ./mcp" && record blender-mcp
         dim "AV Gen finds it by itself. Nothing has to be set in Blender."
     fi
+    uses claude || return 0
     dim "Only if you also want Claude to control a Blender window you have open (outside AV Gen):"
     dim "Blender > Settings > Get Extensions > Repositories, add https://lab.blender.org/, install MCP."
 }
@@ -730,13 +866,14 @@ cd \"\$t/c\"; \"\$u\" \$g checkout $BLENDER_MCP_COMMIT
 
 houdini_step() {
     step "Houdini Apprentice (optional, free)"
-    say "Claude can use Houdini for complex shapes: crystals, broken stone, simulations."
+    say "The assistant can use Houdini for complex shapes: crystals, broken stone, simulations."
     say "Apprentice is SideFX's free edition. It is for ${B}non-commercial work only${R} and needs a free"
     say "SideFX account. Its licence renews every month, online. It takes several GB."
     gap
     if [ $REHEARSE = 0 ] && [ -x "$HYTHON" ]; then good "Houdini"
     elif yes_no app_houdini "Set up Houdini Apprentice? SideFX's site opens; it only downloads after you sign in." no; then
         open_page "https://www.sidefx.com/download/"
+        record houdini
         say "1. Create a free SideFX account, or sign in, and download the ${B}Houdini Launcher${R} for macOS."
         say "2. Open the Launcher and sign in. Install the current production build."
         say "   Keep the suggested folder (/Applications/Houdini), so AV Gen can find it."
@@ -930,7 +1067,7 @@ make_command() { # the avgen command
 #!/bin/bash
 # AV Gen launcher, written by install.sh
 export PATH="\$HOME/.local/bin:/opt/homebrew/bin:\$PATH"
-case "\${1:-}" in setup | update | check | guide | uninstall) exec bash "$SELF" "\$@" ;; esac
+case "\${1:-}" in setup | assistant | update | check | guide | uninstall) exec bash "$SELF" "\$@" ;; esac
 $start
 exec "$BIN" "\$@"
 EOF
@@ -977,6 +1114,7 @@ probe() { # required(1|0) "name" "fix" command...
     if "$@" >/dev/null 2>&1; then good "$name"; return 0; fi
     if [ "$need" = 1 ]; then bad "$name: $fix"; PROBLEMS=$((PROBLEMS + 1)); else warn "$name: $fix"; fi
 }
+agy_new_enough() { at_least "$(agy_version)" $MIN_AGY; }
 claude_new_enough() { at_least "$("$(claude_bin)" --version 2>/dev/null | awk '{print $1}')" $MIN_CLAUDE; }
 # AV Gen's sandbox reads the connector's Python from its first line, so that has to name it.
 connector_ok() { head -1 "$HOME/.local/bin/blender-mcp" | /usr/bin/grep -q '^#!/.*python'; }
@@ -996,15 +1134,25 @@ check_all() {
     fi
     probe 1 "The avgen command" "run bash install.sh again" test -x "$LAUNCHER"
     [ $WAY = build ] || probe 1 "Everything the app needs is inside it" "run bash install.sh again" "$BIN" --check-install
-    [ "$SETUP" != only ] || return 0
-    if [ "$(saved accept_claude)" = yes ] || [ $REHEARSE = 1 ]; then
-        probe 0 "Claude Code is new enough" "run: claude update" claude_new_enough
+    check_assistant
+    check_apps
+}
+
+wanted() { [ "$SETUP" != only ] || ours "$1"; } # after "AV Gen only", tools we never added are not looked for
+check_assistant() {
+    if uses claude; then probe 0 "Claude Code is new enough" "run: claude update" claude_new_enough; fi
+    if uses gemini; then
+        probe 0 "Antigravity CLI is new enough" "run: avgen assistant" agy_new_enough
+        probe 0 "Signed in to Google" "run: agy login" agy_signed_in
     fi
-    if app Blender || [ $REHEARSE = 1 ]; then
+}
+check_apps() {
+    if [ $REHEARSE = 1 ] && [ "$SETUP" = only ] && [ -z "$TICKED" ]; then return 0; fi
+    if { wanted blender || wanted blender-mcp; } && { app Blender || [ $REHEARSE = 1 ]; }; then
         probe 0 "Blender runs for the agents" "open Blender once, then run this check again" /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --version
         probe 0 "The Blender connector" "run bash install.sh again and say yes to it" connector_ok
     fi
-    if [ $REHEARSE = 0 ] && [ -x "$HYTHON" ]; then
+    if wanted houdini && [ $REHEARSE = 0 ] && [ -x "$HYTHON" ]; then
         probe 0 "Houdini has a licence" "open Houdini once and install the Apprentice licence" "$HYTHON" -c 'import hou; hou.licenseCategory()'
     fi
 }
@@ -1019,12 +1167,12 @@ check_step() {
 
 adobe_step() {
     step "Adobe Substance 3D (optional, paid)"
-    say "Nothing is installed here, and AV Gen works fully without these. If you have them, Claude can use:"
+    say "Nothing is installed here, and AV Gen works fully without these. If you have them, the assistant can use:"
     say "• ${B}Substance 3D Designer${R}: repeating materials such as stone, wood or worn metal, and Adobe's"
     say "  ready-made ones."
     say "• ${B}Substance 3D Painter${R}: wear, dirt and paint that follow the shape of one particular model."
     say "• ${B}Substance 3D Sampler${R}: turns your photo of a real surface into a material."
-    say "${B}Why you might want them:${R} richer, more realistic surfaces on close-up models. Without them Claude"
+    say "${B}Why you might want them:${R} richer, more realistic surfaces on close-up models. Without them it"
     say "makes materials in Blender or in AV Gen itself."
     say "They have their own Substance 3D plan: a normal Creative Cloud plan does not include them. Adobe"
     say "offers a free trial that becomes a paid plan if you don't cancel. Read the terms on their page."
@@ -1047,6 +1195,7 @@ only_first_run() {
     say "1. ${B}Microphone:${R} macOS asks when AV Gen first listens. Choose Allow, even for BlackHole or an"
     say "   interface. Missed it? System Settings > Privacy & Security > Microphone, turn AV Gen on, restart it."
     say "2. ${B}The first minutes are slow.${R} Each new scene stutters while its graphics code is prepared."
+    if uses claude; then say "3. ${B}Claude:${R} press Cmd+, for Settings, choose Claude, then Accounts, add an account and sign in."; fi
     if [ -d "$BLACKHOLE" ] || { [ $REHEARSE = 1 ] && [ "$(saved blackhole)" = yes ]; }; then
         gap
         say "${B}Hearing other apps through BlackHole${R}"
@@ -1054,8 +1203,9 @@ only_first_run() {
     fi
     gap
     say "${B}Adding the rest later${R}"
-    say "The assistant in AV Gen needs Claude Code, which is not set up. To add it, and the free 3D apps it"
-    say "works with, type ${B}avgen setup${R} in a new Terminal window and choose 2. AV Gen itself stays as it is."
+    say "Type ${B}avgen setup${R} in a new Terminal window, or open AV Gen Installer again: you see what is here and"
+    say "tick what to add. AV Gen itself stays as it is."
+    uses claude || uses gemini || say "The assistant in AV Gen needs Claude Code, which is not set up yet. That is in the same list."
 }
 
 blackhole_routing() {
@@ -1077,23 +1227,25 @@ first_run() {
     [ $WAY = app ] || dim "Keep the Terminal window open while AV Gen runs: closing it closes the app."
     gap
     say "${B}The first time you open it${R}"
+    if uses claude; then
     say "1. ${B}Claude:${R} press Cmd+, for Settings, choose Claude, then Accounts, add an account and sign in."
     say "2. ${B}Readable folders,${R} on the same page: Claude can read Documents/AV Gen. Add a folder if you"
     say "   want it to use your songs or pictures from there."
-    say "3. ${B}Microphone:${R} macOS asks when AV Gen first listens. Choose Allow, even for BlackHole or an"
+    fi
+    say "• ${B}Microphone:${R} macOS asks when AV Gen first listens. Choose Allow, even for BlackHole or an"
     if [ $WAY = app ]; then
         say "   interface. Missed it? System Settings > Privacy & Security > Microphone, turn AV Gen on, restart it."
     else
         say "   interface. The question names ${B}Terminal${R}, because Terminal started AV Gen."
         say "   Missed it? System Settings > Privacy & Security > Microphone, turn Terminal on, restart AV Gen."
     fi
-    say "4. ${B}The first minutes are slow.${R} Each new scene stutters while its graphics code is prepared."
+    say "• ${B}The first minutes are slow.${R} Each new scene stutters while its graphics code is prepared."
 }
 
 guide() {
     out ""
     out "  ${B}${C1}Your first scene${R}"
-    if [ "$SETUP" = only ]; then
+    if ! uses claude && ! uses gemini; then
         say "File > New Project > An empty world. Then open View > World Builder, choose a recipe and press"
         say "${B}Generate World${R}. The Help menu explains how to connect parts of it to sound."
     else
@@ -1125,7 +1277,7 @@ guide() {
     page
     out ""
     out "  ${B}${C1}Playing live${R}"
-    if [ "$SETUP" = only ]; then say "1. Save the project (Cmd+S)."; else say "1. Save the project (Cmd+S). Let any Claude work finish first."; fi
+    if uses claude || uses gemini; then say "1. Save the project (Cmd+S). Let the assistant finish its work first."; else say "1. Save the project (Cmd+S)."; fi
     say "2. In ${B}Show setup${R}: check that sound and MIDI arrive, and under Projection choose the Display your"
     say "   projector or second screen is on. Tick Fullscreen for the whole screen."
     say "3. Press ${B}Perform${R} (Cmd+Shift+L) and confirm ${B}Go live${R}. You get your set list, controls and levels."
@@ -1137,7 +1289,7 @@ guide() {
     page
     out ""
     out "  ${B}${C1}Tips${R}"
-    if [ "$SETUP" != only ]; then
+    if uses claude || uses gemini; then
         say "• Say what you want to feel and see, then what each sound or key should move. Ask for one thing"
         say "  at a time, look at the result, and mark on the picture what should change."
     fi
@@ -1146,7 +1298,7 @@ guide() {
     say "• Before a show: plug in power, close other apps, and turn on a Focus so no notifications appear."
     say "• Found a problem? https://github.com/NateFaulkenberry/av-gen/issues. Say what you did, what"
     say "  happened, your Mac, and what \`avgen --version\` prints."
-    [ "$SETUP" != only ] || return 0
+    uses claude || return 0
     out ""
     out "  ${B}${C1}Letting Claude keep AV Gen up to date${R}"
     say "In Terminal, type ${B}claude${R} and tell it what you want:"
@@ -1191,6 +1343,7 @@ EOF
 }
 
 finish() {
+    [ $REHEARSE = 1 ] || rm -f "$ST/going"
     first_run
     if [ $SETUP = only ]; then
         gap
@@ -1203,7 +1356,7 @@ finish() {
     if [ "$MODE" = agent ]; then
         flush
         echo "@@DONE Show the person the text above. Ask whether to start AV Gen; they start it themselves, the way the text says."
-        [ $SETUP = everything ] || echo "To add the rest later, when the person asks for it: $AGAIN --set setup=everything"
+        [ $SETUP = everything ] || echo "To add more later, when the person asks for it: run $AGAIN again. It lists what is here."
         return
     fi
     if yes_no run_now "Open AV Gen now?" yes; then
@@ -1328,9 +1481,12 @@ find_items() {
     fi
     tool_item blackhole "BlackHole (asks for your password)" cask blackhole-2ch "$BLACKHOLE"
     tool_item blender "Blender" cask blender /Applications/Blender.app
-    [ "$SETUP" != only ] && [ -d /Applications/Houdini ] && item houdini 0 "Houdini" "its own Launcher removes it; I show you how"
+    wanted houdini && [ -d /Applications/Houdini ] && item houdini 0 "Houdini" "its own Launcher removes it; I show you how"
     tool_item github "GitHub Desktop" cask github
     tool_item visual-studio-code "Visual Studio Code" cask visual-studio-code
+    if [ -x "$HOME/.local/bin/agy" ] && ! not_ours gemini; then
+        if ours gemini; then item gemini 1 "Antigravity CLI, for Gemini" "its settings in ~/.gemini stay"; else item gemini 0 "Antigravity CLI, for Gemini" "was here before AV Gen"; fi
+    fi
     if [ -L "$HOME/.local/bin/claude" ] && ! not_ours claude; then
         if ours claude; then item claude 1 "Claude Code" "your chats in ~/.claude stay"; else item claude 0 "Claude Code" "was here before AV Gen"; fi
     fi
@@ -1361,12 +1517,12 @@ show_items() {
     done
 }
 
-choose_items() {
-    local i n picks
+choose_items() { # KEY "question" "what [x] and [ ] mean": ticks from the list
+    local i n picks key=$1
     if [ "$MODE" = agent ]; then
-        picks=$(saved remove)
+        picks=$(saved "$key")
         if [ -z "$picks" ]; then
-            say "Found on this Mac. [x] = suggested, because AV Gen's installer added it."
+            say "$3"
             local ids=""
             for ((i = 0; i < ${#IDS[@]}; i++)); do
                 n="[ ]"
@@ -1374,7 +1530,7 @@ choose_items() {
                 out "  $n ${IDS[$i]}: ${NAMES[$i]}${NOTES[$i]:+ (${NOTES[$i]})}"
             done
             flush
-            printf '@@ASK remove (text)\nquestion: Which of these should be removed?\nsuggested: %s\nthen run: %s --set remove=id,id\n' "${ids#,}" "$AGAIN"
+            printf '@@ASK %s (text)\nquestion: %s\nsuggested: %s\nthen run: %s --set %s=id,id\n' "$key" "$2" "${ids:-,none}" "$AGAIN" "$key" | sed 's/^suggested: ,/suggested: /'
             exit 10
         fi
         for ((i = 0; i < ${#IDS[@]}; i++)); do
@@ -1421,7 +1577,7 @@ uninstall() {
     [ "$SETUP" = only ] || brew_env
     find_items
     [ ${#IDS[@]} -gt 0 ] || { good "Nothing of AV Gen's was found."; flush; return 0; }
-    choose_items
+    choose_items remove "Which of these should be removed?" "Found on this Mac. [x] = suggested, because AV Gen's installer added it."
     for ((i = 0; i < ${#IDS[@]}; i++)); do
         [ "${TICKS[$i]}" = 1 ] && any=1 && list="${list}• ${NAMES[$i]}"$'\n'
     done
@@ -1456,6 +1612,10 @@ EOF
         drop "Claude Code" "$HOME/.local/bin/claude" "$HOME/.local/share/claude"
         [ $REHEARSE = 1 ] || rm -f "$ST/installed/claude"
     fi
+    if chosen gemini; then
+        drop "Antigravity CLI" "$HOME/.local/bin/agy"
+        [ $REHEARSE = 1 ] || rm -f "$ST/installed/gemini"
+    fi
     if chosen blackhole; then
         if [ "$MODE" = agent ] && [ ! -d "$BLACKHOLE" ]; then good "Removed: BlackHole"; else
             if brewed --cask blackhole-2ch; then by_hand remove_blackhole "Remove BlackHole (it asks for the Mac password)." "/opt/homebrew/bin/brew uninstall --cask blackhole-2ch"
@@ -1480,7 +1640,7 @@ EOF
         [ $REHEARSE = 1 ] || brewed --formula uv || to_trash "$HOME/.local/bin/uvx"
         brew_remove uv uv formula uv "$HOME/.local/bin/uv"
     fi
-    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/commit" "$ST/setup" "$ST/answers/setup"; }
+    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/commit" "$ST/setup" "$ST/going" "$ST/answers/setup" "$ST/assistant" "$ST/answers/assistant"; }
     chosen app && drop "AV Gen's code" "$DIR"
     chosen projects && drop "your projects" "$PROJECTS"
     if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && [ ! -e "$LAUNCHER" ]; then
@@ -1526,14 +1686,138 @@ find_left() { # when nothing we installed is left, our notes go too
     return 0
 }
 
+# ---- AV Gen is here: what to add --------------------------------------------------------------------------------------
+
+here() { good "$1"; }
+lacks() { # id "Name" "what is wrong with it, when it is there": something to tick
+    if [ -n "${3:-}" ]; then warn "$2: needs attention, $3"; item "$1" 0 "$2" "$3"; else dim "·  $2: not here"; item "$1" 0 "$2" "${4:-}"; fi
+}
+find_missing() {
+    local v c f
+    if [ $REHEARSE = 1 ]; then here "AV Gen"
+    else
+        v=$("$BIN" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+        c=$(plutil -extract revision raw -o - "$APP/Contents/Resources/VERSION.json" 2>/dev/null)
+        [ $WAY = build ] && c=$(git -C "$DIR" rev-parse HEAD 2>/dev/null)
+        here "AV Gen ${v:-}${c:+ (${c:0:9})}"
+        if [ $WAY = build ]; then item update 0 "Look for a newer AV Gen and build it" ""
+        elif ! newest; then dim "·  Whether there is a newer one could not be looked up."
+        elif ! app_has "$N_COMMIT"; then item update 0 "Update AV Gen" "from $N_DATE, $((N_SIZE / 1000000)) MB"; fi
+    fi
+    MISSING=0
+    v=$(claude_bin)
+    if [ -z "$v" ]; then lacks claude "Claude, the assistant"
+    elif claude_new_enough; then here "Claude Code"
+    else lacks claude "Claude, the assistant" "too old for AV Gen"; fi
+    if [ $OFFER_GEMINI = 1 ]; then
+        v=$(agy_bin)
+        if [ -z "$v" ]; then lacks gemini "Gemini, the assistant"
+        elif ! agy_new_enough; then lacks gemini "Gemini, the assistant" "too old for AV Gen"
+        elif ! agy_signed_in; then lacks gemini "Gemini, the assistant" "not signed in"
+        else here "Antigravity CLI, for Gemini"; fi
+    fi
+    if ! app Blender; then lacks blender "Blender and its connection" "" "free, about 1 GB"
+    elif connector_ok 2>/dev/null; then here "Blender and its connection"
+    else lacks blender "Blender and its connection" "Blender is here, its connection to AV Gen is not"; fi
+    if [ $REHEARSE = 0 ] && [ -x "$HYTHON" ]; then here "Houdini"; else lacks houdini "Houdini Apprentice" "" "free, for non-commercial work"; fi
+    if [ $REHEARSE = 0 ] && [ -d "$BLACKHOLE" ]; then
+        if blackhole_waits; then here "BlackHole 2ch (restart the Mac to use it)"; else here "BlackHole 2ch"; fi
+    else lacks blackhole "BlackHole 2ch, for sound from other apps" "" "free"; fi
+    MISSING=${#IDS[@]}
+    [ $MISSING = 1 ] && [ "${IDS[0]}" = update ] && MISSING=0
+    if [ $REHEARSE = 0 ] && ls -d /Applications/Adobe\ Substance\ 3D* >/dev/null 2>&1; then here "Adobe Substance 3D"
+    else item adobe 0 "About Adobe Substance 3D" "optional, paid; opens Adobe's page"; fi
+    item again 0 "Go through everything again" ""
+}
+picked() { case ",$PICKED," in *",$1,"*) return 0 ;; esac; return 1; }
+
+add_step() { # returns 1 when everything is to be gone through again
+    local i
+    step "What is on this Mac"
+    IDS=() NAMES=() NOTES=() TICKS=()
+    find_missing
+    gap
+    if [ $MISSING = 0 ]; then good "Nothing is missing."; gap; fi
+    choose_items add "Which of these should be added?" "What can be added. Only what the person picks is touched; AV Gen itself stays unless they pick update."
+    PICKED=$(saved add)
+    if [ "$MODE" = person ]; then
+        PICKED=""
+        for ((i = 0; i < ${#IDS[@]}; i++)); do [ "${TICKS[$i]}" = 1 ] && PICKED="$PICKED,${IDS[$i]}"; done
+    fi
+    if picked again; then
+        [ $REHEARSE = 1 ] || rm -rf "$ST/answers"
+        return 1
+    fi
+    STEPS=0
+    for i in claude gemini blender houdini blackhole adobe update; do picked $i && STEPS=$((STEPS + 1)); done
+    if [ $STEPS = 0 ]; then say "Nothing was changed."; done_adding; return 0; fi
+    picked blender && TICKED="$TICKED app_blender blender_mcp"
+    picked houdini && TICKED="$TICKED app_houdini"
+    picked blackhole && TICKED="$TICKED blackhole"
+    picked adobe && TICKED="$TICKED adobe_page"
+    picked update && TICKED="$TICKED update_now"
+    TICKED="$TICKED ."
+    if picked claude; then add_assistant claude gemini; claude_step; fi
+    if picked gemini; then add_assistant gemini claude; gemini_step; fi
+    picked blender && blender_step
+    picked houdini && houdini_step
+    if picked blackhole; then step "Sound from other apps"; blackhole_ask yes; fi
+    picked adobe && adobe_step
+    if picked update; then step "Update AV Gen"; if [ $REHEARSE = 1 ]; then pretend "download the newest AV Gen, check it, and put it in $APP"; else update; fi; fi
+
+    STEPS=0
+    step "Checking what was added"
+    PROBLEMS=0
+    if picked claude || picked gemini; then check_assistant; fi
+    if picked blender || picked houdini; then check_apps; fi
+    if picked blackhole; then probe 0 "BlackHole 2ch" "it is not there yet. Run avgen setup again" test -d "$BLACKHOLE"; fi
+    if blackhole_waits; then warn "Restart your Mac before you use BlackHole for sound."; fi
+    if picked claude && uses claude; then say "Sign in to Claude inside AV Gen: Settings > Claude > Accounts."; fi
+    if picked blackhole; then gap; say "${B}Hearing other apps through BlackHole${R}"; blackhole_routing; fi
+    done_adding
+}
+add_assistant() { # this one too, beside the other if that was picked before
+    if uses "$2"; then ASSISTANT=both; else ASSISTANT=$1; fi
+    [ "$(saved "accept_$1")" = no ] && rm -f "$ST/answers/accept_$1"
+    keep_assistant
+}
+done_adding() {
+    rm -f "$ST/answers/add"
+    gap
+    if [ "$MODE" = agent ]; then flush; echo "@@DONE Tell the person what was added and what still needs them, from the text above."; else good "Done."; gap; fi
+}
+
+change_assistant() { # avgen assistant
+    [ $REHEARSE = 1 ] || [ -x "$BIN" ] || stop "AV Gen is not here yet. Run the installer first."
+    [ "$MODE" = agent ] && [ $PICKED_ASSISTANT = 0 ] && [ $SET_ASSISTANT = 0 ] && [ ! -f "$ST/changing" ] && rm -f "$ST/answers/assistant"
+    touch "$ST/changing"
+    assistant_choice
+    case "$ASSISTANT" in none) STEPS=0 ;; both) STEPS=2 ;; *) STEPS=1 ;; esac
+    assistant_steps
+    STEPS=0 PROBLEMS=0
+    step "Checking the assistant"
+    check_assistant
+    uses claude && say "Sign in to Claude inside AV Gen: Settings > Claude > Accounts."
+    uses claude || uses gemini || say "AV Gen works without an assistant. What was installed for one stays; avgen uninstall removes it."
+    rm -f "$ST/changing" "$ST/answers/assistant"
+    done_adding
+}
+
 # ---- from AV Gen Installer (the .pkg) ---------------------------------------------------------------------------------
 
 # Its scripts run this as the logged-in person, never as root, once the app is in Applications. Nobody sees what it prints.
 tell() { # a window with one button
     osascript -e 'on run a' -e 'display dialog (item 1 of a) with title "AV Gen" buttons {"OK"} default button 1' -e 'end run' "$1" >/dev/null 2>&1
 }
-from_package() { # app | everything | blackhole
-    local f="$ST/AV Gen setup.command" said=""
+in_terminal() { # words for install.sh, run in a Terminal window of the person's own
+    local f="$ST/AV Gen setup.command"
+    printf '#!/bin/bash\nclear\nexec bash "%s" %s\n' "$SELF" "$1" > "$f"
+    chmod 700 "$f"
+    open -a Terminal "$f" || tell "AV Gen is installed. The rest could not be started by itself: open Terminal, type avgen $2 and press Return."
+}
+from_package() { # app | everything | add | claude | gemini | both | blackhole
+    local said=""
+    [ $AGREED = 1 ] && said=" agreed"
     [ "$(id -u)" != 0 ] || stop "Not as root."
     APP="${AVGEN_APP:-/Applications/AV Gen.app}" WAY=app
     paths
@@ -1542,15 +1826,14 @@ from_package() { # app | everything | blackhole
         app) # an earlier choice of everything stays
             [ -n "$SETUP" ] || { SETUP=only; keep_setup; }
             echo app > "$ST/way"
+            rm -f "$ST/going"
             make_command ;;
         everything)
             SETUP=everything
             keep_setup
-            save setup everything
-            [ $AGREED = 1 ] && said=" agreed"
-            printf '#!/bin/bash\nclear\nexec bash "%s" setup everything%s\n' "$SELF" "$said" > "$f"
-            chmod 700 "$f"
-            open -a Terminal "$f" || tell "AV Gen is installed. The rest could not be started by itself: open Terminal, type avgen setup and press Return." ;;
+            in_terminal "setup everything$said" setup ;;
+        add) in_terminal "setup add" setup ;;
+        claude | gemini | both) in_terminal "assistant $1" assistant ;;
         blackhole)
             [ -d "$BLACKHOLE" ] && return 0
             if get_blackhole && open "$ST/BlackHole2ch.pkg"; then record blackhole
@@ -1558,11 +1841,11 @@ from_package() { # app | everything | blackhole
     esac
 }
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
 
 main() {
     local a k part=""
-    CHOSEN=0
+    CHOSEN=0 ADD=0 PICKED_ASSISTANT=0 SET_ASSISTANT=0 WANT_ASSISTANT=""
     AGAIN="bash \"$0\" --agent"
     for a in "$@"; do
         # A rehearsal keeps its answers apart from a real installation's.
@@ -1575,11 +1858,15 @@ main() {
         shift
         case "$a" in
             install | check | update | guide | uninstall) CMD=$a ;;
-            setup) case "${1:-}" in only | everything) CHOSEN=1 SETUP=$1; save setup "$1"; shift ;; esac ;;
+            setup) case "${1:-}" in only | everything) CHOSEN=1 SETUP=$1; save setup "$1"; shift ;; add) ADD=1; shift ;; esac ;;
             agreed) AGREED=1 ;;
             from-package)
                 CMD=$a part=${1:-}
-                case "$part" in app | everything | blackhole) shift ;; *) stop "from-package needs app, everything or blackhole" ;; esac ;;
+                case "$part" in app | everything | add | claude | gemini | both | blackhole) shift ;; *) stop "from-package: unknown part" ;; esac ;;
+            assistant)
+                CMD=$a
+                case "${1:-}" in claude | none) PICKED_ASSISTANT=1 ;; gemini | both) [ $OFFER_GEMINI = 1 ] || stop "AV Gen cannot use Gemini yet."; PICKED_ASSISTANT=1 ;; esac
+                [ $PICKED_ASSISTANT = 0 ] || { WANT_ASSISTANT=$1; shift; } ;;
             --agent) MODE=agent ;;
             --rehearse) REHEARSE=1 ;;
             --no-motion) MOTION=0 ;;
@@ -1589,12 +1876,14 @@ main() {
                 case "$k" in *[!a-z_]* | "") stop "--set needs name=value" ;; esac
                 [ "$k" = update_now ] && SET_UPDATE=${1#*=}
                 save "$k" "${1#*=}"
+                case "$1" in setup=only | setup=everything) CHOSEN=1 SETUP=${1#*=} ;; assistant=*) SET_ASSISTANT=1 ;; esac
                 shift ;;
             -h | --help) usage; exit 0 ;;
             *) echo "Unknown option: $a"; usage; exit 2 ;;
         esac
     done
     [ $CMD = install ] || AGAIN="$AGAIN $CMD"
+    [ $ADD = 0 ] || AGAIN="$AGAIN setup add"
     colours
     if [ "$MODE" = person ]; then
         # The questions are read from the keyboard even when the script itself arrives through a pipe.
@@ -1602,19 +1891,32 @@ main() {
         trap 'printf "\033[?25h\033[0m\n"; exit 130' INT TERM
     fi
     mkdir -p "$ST/log"
-    [ $CHOSEN = 1 ] || find_setup
+    if [ $CHOSEN = 1 ]; then find_assistant; else find_setup; fi
+    [ $PICKED_ASSISTANT = 0 ] || ASSISTANT=$WANT_ASSISTANT
     case $CMD in
         from-package) from_package "$part"; exit 0 ;;
         check) find_way; [ "$SETUP" = only ] || brew_env; check_all; flush; [ $PROBLEMS = 0 ]; exit $? ;;
         update) update; exit 0 ;;
         guide) find_way; first_run; guide; flush; exit 0 ;;
         uninstall) uninstall; exit 0 ;;
+        assistant) find_way; logo; change_assistant; exit 0 ;;
     esac
     logo
+    # AV Gen is here and no installation is half done: show what there is, and add only what is ticked.
+    if [ $CHOSEN = 0 ]; then
+        [ $REHEARSE = 1 ] || find_way
+        if [ $ADD = 1 ] || { [ $REHEARSE = 0 ] && [ ! -f "$ST/going" ] && [ -x "$BIN" ]; }; then
+            [ "$(id -u)" != 0 ] || stop "Please run this as yourself, without sudo."
+            [ $WAY = build ] && brew_env
+            if add_step; then exit 0; fi
+        fi
+    fi
+    [ $REHEARSE = 1 ] || touch "$ST/going"
     machine
     choice_step
     terms
     if [ $SETUP = only ]; then
+        assistant_steps
         only_extras
         download_step
         setup_step
@@ -1625,7 +1927,7 @@ main() {
     way_step
     [ $WAY = build ] && { tools; github; }
     brew_env
-    claude_step
+    assistant_steps
     blender_step
     houdini_step
     extras
