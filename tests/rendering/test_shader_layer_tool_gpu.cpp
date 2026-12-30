@@ -337,6 +337,7 @@ TEST_CASE("the skill's examples compile and draw", "[gpu][shader-layer-tool][ski
             const auto words = rig.session->call("overlay.text", json{{"name", "title"}, {"text", "NIGHT DRIVE"}, {"size", 0.2}});
             REQUIRE(words.success);
             more["images"] = {{"words", "title"}};
+            more["inputs"] = {{"strength", 1.0}}; // at its default the words are whole
         }
         const json checked = rig.check(fmt::format("example{}", n), source, more);
         INFO("example " << n << ": " << checked.dump().substr(0, 3000));
@@ -371,5 +372,5 @@ TEST_CASE("shader.check of an effect on words asks which words", "[gpu][shader-l
     const json checked = rig.check("shift", shift, {{"images", {{"words", "title"}}}});
     INFO(checked.dump().substr(0, 2000));
     REQUIRE(checked.at("state") == "succeeded");
-    REQUIRE(rig.session->call("shader.add", json{{"check", checked.at("job")}}).success);
+    REQUIRE(rig.session->call("shader.add", json{{"check", checked.at("id")}}).success);
 }

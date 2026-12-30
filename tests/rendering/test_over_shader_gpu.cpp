@@ -288,6 +288,7 @@ TEST_CASE("a render has the redrawn words that the show has", "[gpu][composition
 
 TEST_CASE("what redrawing words costs at 4K", "[.perf][adr3394]") {
     Rig rig;
+    rig.compositor->setTimeline(&rig.renderer->timeline());
     comp::TextLayer& t = words(rig);
     rig.add("same", kAsItIs, t.id);
     double with = 0.0;
