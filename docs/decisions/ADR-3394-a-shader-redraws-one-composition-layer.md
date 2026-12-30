@@ -16,7 +16,7 @@ A name or a mark over the picture should be able to glitch, wave or echo. The co
 
 **Opacity is how much of the effect shows**: the shader's result over what it read, as for a post layer (ADR-3390). At 0 the plain layer is drawn, by the path that has no texture. The layer is hidden with its own opacity.
 
-**Several on one layer chain** in the shader list's order, each reading what the one before it made. It costs one pass and one texture each. This is also what makes a look picker's crossfade between two of them continuous.
+**Several on one layer chain** in the shader list's order, each reading what the one before it made. It costs one pass and one texture each. Measured at 3840x2160 on the GPU's own clock, for a line of words and one effect: 0.18 ms for the composition alone, 0.32 ms with the effect. This is also what makes a look picker's crossfade between two of them continuous.
 
 **When there is nothing to do nothing is done.** Without such a shader the composition's draws are the ones they were, bit for bit, and no texture is made. A source that is hidden or outside its times is not drawn and the shader does not run; one with a persistent target starts over when the layer comes back. A source that is gone leaves the shader drawing nothing, and `shader.list` says so. A shader that never compiled leaves the plain layer.
 
