@@ -18,6 +18,7 @@
 
 #include "comp/glyph_atlas.hpp"
 #include "comp/layer.hpp"
+#include "comp/picture_layer.hpp"
 #include "comp/shape_layer.hpp"
 #include "comp/text_layer.hpp"
 
@@ -35,6 +36,7 @@ struct CompositionDraw {
     std::uint32_t vertexCount = 0;
     BlendMode blend = BlendMode::Normal;
     std::uint32_t apart = 0; // ADR-3394: the id of the layer it is, when `build` was asked for that layer by itself
+    std::shared_ptr<const Picture> picture; // ADR-3410: what it is drawn from, for a picture layer; it is a draw of its own
 };
 
 struct CompositionFrame {
@@ -71,6 +73,8 @@ public:
     Layer& add(std::unique_ptr<Layer> layer);
     TextLayer& addText(std::string text, double startSeconds = 0.0, double endSeconds = 0.0);
     ShapeLayer& addShape(ShapeKind shape);
+    // Reads the file of every picture layer that has not read its own (ADR-3410).
+    void loadPictures();
     bool remove(std::uint32_t id);
     Layer* duplicate(std::uint32_t id);
     // Moves a layer to a new index, clamped. Returns false for an unknown id.

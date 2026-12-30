@@ -1,5 +1,6 @@
 #include "comp/layer.hpp"
 
+#include "comp/picture_layer.hpp"
 #include "comp/shape_layer.hpp"
 #include "comp/text_layer.hpp"
 #include "core/log.hpp"
@@ -18,6 +19,8 @@ const char* layerKindName(LayerKind kind) {
         return "text";
     case LayerKind::Shape:
         return "shape";
+    case LayerKind::Picture:
+        return "picture";
     }
     return "text";
 }
@@ -29,7 +32,10 @@ Result<LayerKind> layerKindFromName(std::string_view name) {
     if (name == "shape") {
         return LayerKind::Shape;
     }
-    return fail("unknown layer kind '{}' (text|shape)", name);
+    if (name == "picture") {
+        return LayerKind::Picture;
+    }
+    return fail("unknown layer kind '{}' (text|shape|picture)", name);
 }
 
 const char* blendModeName(BlendMode mode) {
@@ -295,6 +301,9 @@ Result<std::unique_ptr<Layer>> Layer::fromJson(const nlohmann::json& j) {
         break;
     case LayerKind::Shape:
         layer = std::make_unique<ShapeLayer>();
+        break;
+    case LayerKind::Picture:
+        layer = std::make_unique<PictureLayer>();
         break;
     }
     layer->id = j.value("id", 0u);

@@ -145,13 +145,13 @@ json assetRootReportSchema() {
     const auto anyRef = [] {
         return schema::object({{"pointer", schema::string("JSON pointer into the project document")},
                                {"path", schema::string("Where the file is")},
-                               {"kind", schema::string("audio, audioClip, stem, environment or shader")},
+                               {"kind", schema::string("audio, audioClip, stem, environment, picture or shader")},
                                {"bytes", typing::anyOf({json{{"type", "null"}}, schema::integer("size")}, "Its size")}},
                               {}, true);
     };
     json item = schema::object({{"pointer", schema::string("JSON pointer into the project document")},
                                 {"path", schema::string("The reference as the document has it")},
-                                {"kind", schema::string("scene, audio, audioClip, stem, environment or shader")},
+                                {"kind", schema::string("scene, audio, audioClip, stem, environment, picture or shader")},
                                 {"reason", schema::string("Why it did not resolve", {"missing", "undecodable", "refused"})},
                                 {"message", schema::string("The loader's own words")}},
                                {}, true);

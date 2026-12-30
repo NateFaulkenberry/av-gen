@@ -441,7 +441,9 @@ void Window::openFileDialog(DialogKind kind, std::function<void(std::string)> on
     static const SDL_DialogFileFilter envFilters[] = {{"HDR environments", "hdr"}, {"All files", "*"}};
     static const SDL_DialogFileFilter shaderFilters[] = {{"WGSL shaders", "wgsl;isf"}, {"All files", "*"}};
     static const SDL_DialogFileFilter anyFilters[] = {{"Supported files", "wav;flac;mp3;ogg;glb;gltf;hdr;json;wgsl"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter pictureFilters[] = {{"Pictures", "png;jpg;jpeg"}, {"All files", "*"}};
     const SDL_DialogFileFilter* filters = kind == DialogKind::Audio ? audioFilters
+                                          : kind == DialogKind::Picture ? pictureFilters
                                           : kind == DialogKind::Scene ? sceneFilters
                                           : kind == DialogKind::Environment ? envFilters
                                           : kind == DialogKind::Shader ? shaderFilters : anyFilters;

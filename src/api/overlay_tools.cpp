@@ -2,12 +2,14 @@
 //
 //   overlay.text     puts words over the picture, or changes the fields given of one (undoable)
 //   overlay.shape   the same for a rectangle, an ellipse or a line: a frame, a rule, a plate behind words (undoable)
+//   overlay.picture the same for a PNG or JPEG of the project: a logo, a wordmark (undoable, ADR-3410)
 //   overlay.list    every such layer: whose it is, its values, its parameters, the font it is really drawn with
 //   overlay.remove  takes one out (undoable)
 //
 // A name finds only the layers these tools made. One the person made in the app, whatever its name, is reached by its
 // id, so nobody's title is changed because two things were called the same.
 
+#include "api/asset_root.hpp"
 #include "api/session.hpp"
 #include "api/version.hpp"
 
@@ -22,6 +24,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 
 namespace avgen::api {
 
@@ -146,6 +149,16 @@ json layerJson(app::Engine& engine, const comp::Layer& layer) {
     if (const auto* text = dynamic_cast<const comp::TextLayer*>(&layer)) {
         values["font"] = fontJson(text->font());
     }
+    if (const auto* picture = dynamic_cast<const comp::PictureLayer*>(&layer)) {
+        if (const auto drawn = picture->picture()) {
+            values["pixels"] = {drawn->fileWidth, drawn->fileHeight};
+            if (!drawn->notes.empty()) {
+                values["notes"] = drawn->notes;
+            }
+        } else {
+            values["problem"] = picture->problem();
+        }
+    }
     return values;
 }
 
@@ -192,6 +205,20 @@ json warningsFor(app::Engine& engine, const json& layer) {
     json out = json::array();
     if (layer.value("opacity", 1.0) <= 0.0) {
         out.push_back("its opacity is 0, so it does not show until something raises it");
+    }
+    if (layer.value("kind", std::string{}) == "picture") {
+        if (const auto picture = comp::loadPicture(layer.value("file", std::string{}))) {
+            for (const std::string& note : (*picture)->notes) {
+                out.push_back(note);
+            }
+            const float tall = layer.value("size", 0.3f) * layer.at("scale").at(1).get<float>();
+            if (tall * 1080.0f > static_cast<float>((*picture)->fileHeight) * 1.5f) {
+                out.push_back(fmt::format("the file is {} pixels tall and is drawn larger than that: it will look soft", (*picture)->fileHeight));
+            }
+        } else {
+            out.push_back(fmt::format("it draws nothing: {}", picture.error().message));
+        }
+        return out;
     }
     if (layer.value("kind", std::string{}) != "text") {
         return out;
@@ -250,7 +277,35 @@ ToolResult put(const json& args, ai::ToolContext& ctx, const char* kind) {
     } else if (std::string_view(comp::layerKindName(there->kind())) != kind) {
         return refuse(ToolErrorCode::InvalidArguments,
                       fmt::format("'{}' is a {} layer", there->name, comp::layerKindName(there->kind())),
-                      there->kind() == comp::LayerKind::Text ? "overlay.text changes it" : "overlay.shape changes it");
+                      fmt::format("overlay.{} changes it", comp::layerKindName(there->kind())));
+    }
+    std::string file; // ADR-3410
+    if (std::string_view(kind) == "picture") {
+        if (there == nullptr && !args.contains("file")) {
+            return refuse(ToolErrorCode::InvalidArguments, "a new picture needs `file`", "name a PNG or JPEG of the project", json{{"field", "file"}});
+        }
+        if (args.contains("file")) {
+            const std::string given = args.at("file").get<std::string>();
+            const auto resolved = ctx.paths().forRead(given);
+            if (!resolved) {
+                return ToolResult::failure(resolved.error());
+            }
+            std::error_code ec;
+            const std::filesystem::path folder = ctx.paths().projectFolder();
+            if (folder.empty() || !ctx.paths().namedInside(*resolved) ||
+                classifyReference(folder, *resolved).scope == ReferenceScope::External) {
+                return refuse(ToolErrorCode::PermissionDenied, fmt::format("'{}' is outside the project; a picture layer takes the project's own files", given),
+                              "put it in the project first (asset.import copies one into assets/textures), then name it", json{{"field", "file"}, {"path", given}});
+            }
+            if (!std::filesystem::is_regular_file(*resolved, ec)) {
+                return refuse(ToolErrorCode::NotFound, fmt::format("'{}' is not a file", given), "name a PNG or JPEG of the project", json{{"field", "file"}, {"path", given}});
+            }
+            if (auto read = comp::loadPicture(*resolved); !read) {
+                return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' cannot be used: {}", given, read.error().message),
+                              "export it as a PNG with transparency", json{{"field", "file"}, {"path", given}});
+            }
+            file = resolved->generic_string();
+        }
     }
     const bool words = std::string_view(kind) == "text";
     if (there == nullptr && words && args.value("text", std::string{}).empty()) {
@@ -272,7 +327,7 @@ ToolResult put(const json& args, ai::ToolContext& ctx, const char* kind) {
             }
         }
     } else {
-        layer = words ? comp::TextLayer().toJson() : comp::ShapeLayer().toJson();
+        layer = words ? comp::TextLayer().toJson() : std::string_view(kind) == "shape" ? comp::ShapeLayer().toJson() : comp::PictureLayer().toJson();
         std::uint32_t id = 0;
         for (const auto& l : engine.layers().layers()) {
             id = std::max(id, l->id);
@@ -284,6 +339,9 @@ ToolResult put(const json& args, ai::ToolContext& ctx, const char* kind) {
         if (key != "id" && key != "dryRun" && key != "order" && key != "font" && key != "weight" && key != "italic") {
             layer[key] = value;
         }
+    }
+    if (!file.empty()) {
+        layer["file"] = file;
     }
     if (words && (args.contains("font") || args.contains("weight") || args.contains("italic"))) {
         auto parsed = comp::FontDesc::fromJson(layer.at("font"));
@@ -431,20 +489,43 @@ void registerOverlayTools(ai::ToolRegistry& registry) {
         registry.add(std::move(tool));
     }
 
+    // ---- overlay.picture ---------------------------------------------------------------------------------------------
+    {
+        ai::Tool tool;
+        tool.definition.name = "overlay.picture";
+        tool.definition.title = "Put a logo or picture file over the picture";
+        tool.definition.description =
+            "Put a PNG with transparency (or a JPEG) over the finished picture: a logo, a wordmark, a badge. Its colours reach the screen as they "
+            "are in the file. `size` is its height as a fraction of the picture's; its width follows the file's shape. `file` is one of the "
+            "project's own files, by path or asset://project/ id: asset.import brings one in. `color` tints it, white leaving it alone. Works as overlay.text does: a "
+            "new name makes one, a name made before changes it, its values are parameters, and a shader of the stage over can redraw it. "
+            "One undo step.";
+        json properties = common();
+        properties.erase("glowColor");
+        properties.update(json{{"file", schema::string("The PNG or JPEG, in the project")},
+                               {"size", schema::number("Its height as a fraction of the picture's height (default 0.3)", 0.0, 8.0)}});
+        tool.definition.inputSchema = schema::object(std::move(properties));
+        tool.definition.outputSchema = putOutput();
+        tool.definition.annotations = editAnnotations();
+        tool.definition.since = kApiLevel;
+        tool.execute = [](const json& args, ai::ToolContext& ctx) { return put(args, ctx, "picture"); };
+        registry.add(std::move(tool));
+    }
+
     // ---- overlay.list ------------------------------------------------------------------------------------------------
     {
         ai::Tool tool;
         tool.definition.name = "overlay.list";
-        tool.definition.title = "List the words and shapes";
+        tool.definition.title = "List the words, shapes and pictures";
         tool.definition.description =
-            "The words and shapes over the picture, from the back to the front: each one's id, name, values, the parameter that drives each, "
+            "The words, shapes and picture files over the picture, from the back to the front: each one's id, name, values, the parameter that drives each, "
             "whether it shows now, and `owner`: assistant (made with these tools), person (made in the app: leave it alone unless they ask) or "
             "sequence (made by an overlay of the sequence, changed there). `box` is where it is now, {left, top, right, bottom} from 0 to 1 "
             "with 0, 0 at the top left, as a shader's `uv`, for a picture of the project's shape: aim a shader layer with it. `font` says which face is really drawn; `substituted` means the "
-            "one asked for is not on this machine. `fonts` looks for installed fonts by part of a name.";
+            "one asked for is not on this machine. A picture file has its size in `pixels`, or a `problem` when it cannot be drawn. `fonts` looks for installed fonts by part of a name.";
         tool.definition.inputSchema = schema::object({{"fonts", schema::string("Part of a font's name")}});
         tool.definition.outputSchema = schema::object(
-            {{"layers", schema::array(anything("{id, name, kind, owner, showing, box, parameters, font?: {asked, drawn, substituted}, and its values}"), "Back to front")},
+            {{"layers", schema::array(anything("{id, name, kind, owner, showing, box, parameters, font?: {asked, drawn, substituted}, pixels?, notes?, problem?, and its values}"), "Back to front")},
              {"fonts", schema::array(schema::string("family"), "Installed families with that in their name, at most 60")}},
             {"layers"}, true);
         ai::ToolAnnotations a;
@@ -481,9 +562,9 @@ void registerOverlayTools(ai::ToolRegistry& registry) {
     {
         ai::Tool tool;
         tool.definition.name = "overlay.remove";
-        tool.definition.title = "Remove words or a shape";
+        tool.definition.title = "Remove words, a shape or a picture";
         tool.definition.description =
-            "Take words or a shape out of the picture, by its name if it was made with these tools, or by its id. What moved its parameters has "
+            "Take words, a shape or a picture file out of the picture, by its name if it was made with these tools, or by its id. What moved its parameters has "
             "nothing to move until an undo brings it back. One undo step.";
         tool.definition.inputSchema =
             schema::object({{"name", schema::string("Its name, for one made with these tools")}, {"id", schema::integer("Any layer of overlay.list", 1)}});

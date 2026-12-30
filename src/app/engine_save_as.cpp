@@ -732,7 +732,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         }
     };
     for (const FileReference& r : fileReferences()) {
-        project(r.file, r.kind == "environment" ? "assets/environments" : r.kind == "shader" ? "shaders" : "audio");
+        project(r.file, r.kind == "environment" ? "assets/environments" : r.kind == "picture" ? "assets/textures" : r.kind == "shader" ? "shaders" : "audio");
     }
     if (sonic_) {
         project(sonic_->notesPath, "audio");

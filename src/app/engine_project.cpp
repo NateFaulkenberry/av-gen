@@ -1262,6 +1262,9 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
                 const std::string name = layer.value("name", std::string{});
                 if (!seq::CompositionLayerSink::ownedName(name)) {
                     authored.push_back(layer);
+                    if (layer.contains("file") && layer["file"].is_string() && !layer["file"].get<std::string>().empty()) { // ADR-3410
+                        authored.back()["file"] = keptFileRef(layer["file"].get<std::string>(), dir);
+                    }
                 }
             }
             composition["layers"] = std::move(authored);
@@ -2128,6 +2131,13 @@ void Engine::rewriteProjectFiles(const std::function<std::optional<std::filesyst
         move(stem.source.file);
     }
     move(environmentPath_);
+    for (const auto& layer : layers_.layers()) {
+        if (auto* picture = dynamic_cast<comp::PictureLayer*>(layer.get()); picture != nullptr && !picture->file().empty()) { // ADR-3410
+            if (auto m = moved(picture->file())) {
+                picture->moveFile(*m);
+            }
+        }
+    }
     if (sonic_) {
         move(sonic_->notesPath);
     }
@@ -2429,6 +2439,16 @@ std::vector<Engine::FileReference> Engine::fileReferences() const {
     if (!environmentPath_.empty()) {
         out.push_back({"environment", "/assets/environment", environmentPath_});
     }
+    std::size_t at = 0; // ADR-3410: its place among the layers a save writes
+    for (const auto& layer : layers_.layers()) {
+        if (seq::CompositionLayerSink::ownedName(layer->name)) {
+            continue;
+        }
+        if (const auto* picture = dynamic_cast<const comp::PictureLayer*>(layer.get()); picture != nullptr && !picture->file().empty()) {
+            out.push_back({"picture", fmt::format("/composition/layers/{}/file", at), picture->file()});
+        }
+        ++at;
+    }
     const auto& layers = shaderLayers_.layers();
     for (std::size_t i = 0; i < layers.size(); ++i) {
         if (layers[i] != nullptr && !layers[i]->path.empty()) {
@@ -2469,6 +2489,13 @@ std::vector<Engine::UnresolvedReference> Engine::unresolvedReferences() const {
                     return assetRefPath(f.second) == r.path && listed(f.first, clip);
                 });
             }
+        } else if (r.kind == "picture") { // ADR-3410
+            inForce = std::any_of(layers_.layers().begin(), layers_.layers().end(), [&](const auto& l) {
+                const auto* picture = dynamic_cast<const comp::PictureLayer*>(l.get());
+                const auto it = picture == nullptr ? kept_.files.end() : kept_.files.find(normalKey(picture->file()));
+                std::error_code ec;
+                return it != kept_.files.end() && assetRefPath(it->second) == r.path && !std::filesystem::exists(picture->file(), ec);
+            });
         } else if (r.kind == "shader") {
             inForce = true;
             for (std::size_t k = 0; k < kept_.shaders.size(); ++k) {
@@ -3147,9 +3174,29 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     // project written before this feature existed simply has no "composition" key.
     removeLayerParameters();
     if (const auto composition = doc.find("composition"); composition != doc.end()) {
-        if (auto r = layers_.fromJson(*composition); !r) {
+        nlohmann::json layers = *composition;
+        if (layers.is_object() && layers.contains("layers") && layers["layers"].is_array()) { // ADR-3410
+            for (std::size_t i = 0; i < layers["layers"].size(); ++i) {
+                nlohmann::json& layer = layers["layers"][i];
+                if (!layer.is_object() || !layer.contains("file")) {
+                    continue;
+                }
+                const auto file = resolveAsset(layer["file"], "picture");
+                if (!file || assetRefPath(layer["file"]).empty()) {
+                    continue;
+                }
+                if (missing(*file)) {
+                    warn(fmt::format("the picture of layer '{}' is missing: {}", layer.value("name", std::string{}), assetRefPath(layer["file"])));
+                    kept_.files[normalKey(*file)] = layer["file"];
+                    unresolved("picture", fmt::format("/composition/layers/{}/file", i), layer["file"], "file not found");
+                }
+                layer["file"] = file->generic_string();
+            }
+        }
+        if (auto r = layers_.fromJson(layers); !r) {
             return r;
         }
+        layers_.loadPictures();
     } else {
         layers_.clear();
     }
@@ -3795,6 +3842,11 @@ std::vector<std::filesystem::path> Engine::referencedFiles() const {
                     visitSceneFileAssets(asset, [&](const auto& p, bool) { add(p); });
                 }
             }
+        }
+    }
+    for (const FileReference& r : fileReferences()) {
+        if (r.kind == "picture") { // ADR-3410
+            add(r.file);
         }
     }
     for (const auto& layer : shaderLayers_.layers()) {

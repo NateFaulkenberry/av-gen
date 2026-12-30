@@ -461,7 +461,7 @@ public:
     };
     [[nodiscard]] std::expected<SaveAsReport, SaveAsFailure> saveProjectAs(const std::filesystem::path& path,
                                                                            const SaveAsOptions& options);
-    // Every in-memory file reference (audio, clips, stems, environment, sonic notes, shader layers, node assets, the
+    // Every in-memory file reference (audio, clips, stems, environment, picture layers, sonic notes, shader layers, node assets, the
     // light rig) that `moved` answers for is pointed at the answer. Nothing is reloaded: the caller promises the bytes
     // are the same.
     void rewriteProjectFiles(const std::function<std::optional<std::filesystem::path>(const std::filesystem::path&)>& moved);
@@ -789,6 +789,11 @@ public:
     // have to enter and leave the parameter set with it, and the timeline has to re-bind.
     comp::TextLayer& addTextLayer(std::string text, double startSeconds = 0.0, double endSeconds = 0.0);
     comp::ShapeLayer& addShapeLayer(comp::ShapeKind shape);
+    // ADR-3410: a PNG or JPEG as a layer. A file from outside the project is copied into it (assets/textures) first; while
+    // the project has no folder it is used where it is, and Save As brings it along. Refused when it does not decode.
+    Result<comp::PictureLayer*> addPictureLayer(const std::filesystem::path& file);
+    // The same for a layer that is there: everything else about it stays.
+    Result<void> setLayerPicture(std::uint32_t id, const std::filesystem::path& file);
     bool removeLayer(std::uint32_t id);
     comp::Layer* duplicateLayer(std::uint32_t id);
     // Re-registers every layer's parameters (after an edit that changed which exist) and re-binds.
@@ -2117,6 +2122,7 @@ private:
     std::set<std::size_t> directedEvents_;
     void installDirectives();
     void postCharacterEvents(); // ADR-828
+    [[nodiscard]] Result<std::filesystem::path> pictureInProject(const std::filesystem::path& file) const; // ADR-3410
     void removeLayerParameters(); // drops "layers/*" from params_ (before a reload or a delete)
     scene::PostSettings post_;
     // ADR-702. `effects_` is the live set (authored + modulated) of every owner's effects;

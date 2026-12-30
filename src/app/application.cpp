@@ -5144,6 +5144,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->onOpenEnvironment = dialog(platform::Window::DialogKind::Environment);
         panel_->onOrbScene = [this] { engine_->loadOrbScene(); };
         panel_->onOpenShader = dialog(platform::Window::DialogKind::Shader);
+        panel_->composition.choosePicture = [this](std::function<void(std::string)> chosen) { // ADR-3410
+            window_->openFileDialog(platform::Window::DialogKind::Picture, std::move(chosen));
+        };
         panel_->onOpenPostShader = [this] {
             window_->openFileDialog(platform::Window::DialogKind::Shader, [this](std::string path) {
                 if (path.empty()) {

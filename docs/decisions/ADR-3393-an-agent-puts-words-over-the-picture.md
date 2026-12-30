@@ -20,4 +20,4 @@ Four tools: `overlay.text`, `overlay.shape`, `overlay.list`, `overlay.remove`. T
 
 - The panel's name and words fields follow a change made elsewhere while they are not being typed in. They used to keep the old text of the selected layer, and one key press put it back.
 - A background, post or late shader layer runs before the words are drawn and cannot act on them.
-- Picture files are not layers yet. The compositor draws every layer from one glyph texture; a picture needs its own.
+- Picture files are layers since ADR-3410.

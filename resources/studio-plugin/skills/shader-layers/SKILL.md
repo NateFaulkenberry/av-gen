@@ -78,7 +78,8 @@ rather than keying many opacities by hand.
 ## Words
 
 Do not draw letters in a shader. `overlay.text` puts real type over the finished picture, in the fonts of this Mac, and
-`overlay.shape` a rectangle, ellipse or line. They come after the tone mapping, so a `background`, `post` or `late`
+`overlay.shape` a rectangle, ellipse or line. A logo or wordmark that is a file goes there with `overlay.picture`: a PNG with
+transparency that is in the project (`asset.import` brings it in), with its own colours. They come after the tone mapping, so a `background`, `post` or `late`
 layer never changes them; one written for them does (below).
 
 - `overlay.list` first: a layer of the person's stays as it is unless they ask for it. Its `box` is the place on the picture
@@ -89,7 +90,7 @@ layer never changes them; one written for them does (below).
 
 ### An effect on the words
 
-A shader that declares one input of TYPE `image` redraws one of those layers, words or a shape, and nothing else:
+A shader that declares one input of TYPE `image` redraws one of those layers, words, a shape or a picture file, and nothing else:
 `shader.check {name, source, images: {"words": "title"}}`. Its stage is `over`; leave `stage` out.
 
 - The texture has that layer alone over the whole frame, sharp at the output's size, and 0 around it. Its colours are what

@@ -126,7 +126,7 @@ public:
     // Windows currently alive in this process.
     static std::size_t liveCount();
 
-    enum class DialogKind { Audio, Scene, Environment, Shader, Any };
+    enum class DialogKind { Audio, Scene, Environment, Shader, Picture, Any };
     // Opens a native file-open dialog asynchronously; `onChosen` runs on the main thread from
     // pollEvents() with the selected path (empty string on cancel).
     void openFileDialog(DialogKind kind, std::function<void(std::string)> onChosen);

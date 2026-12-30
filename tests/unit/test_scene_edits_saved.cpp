@@ -149,6 +149,7 @@ const std::map<std::string, std::string>& notTheScene() {
         {"shader.remove", "shaders"},
         {"overlay.text", "composition"},
         {"overlay.shape", "composition"},
+        {"overlay.picture", "composition"},
         {"overlay.remove", "composition"},
         {"look_picker.set", "lookPickers"},
         {"look_picker.remove", "lookPickers"},

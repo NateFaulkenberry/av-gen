@@ -50,7 +50,7 @@ namespace avgen::comp {
 // Layer::madeBy of a layer the assistant's tools made (ADR-3393). Empty: a person's.
 inline constexpr std::string_view kMadeByAssistant = "assistant";
 
-enum class LayerKind : std::uint8_t { Text, Shape };
+enum class LayerKind : std::uint8_t { Text, Shape, Picture }; // Picture: ADR-3410
 [[nodiscard]] const char* layerKindName(LayerKind kind);
 [[nodiscard]] Result<LayerKind> layerKindFromName(std::string_view name);
 
@@ -118,6 +118,7 @@ struct LayerRun {
 };
 
 class GlyphAtlas;
+struct Picture;
 
 // Small JSON helpers the layer kinds share, so the vector conventions are stated once.
 [[nodiscard]] Result<glm::vec2> layerReadVec2(const nlohmann::json& j, const char* what);
@@ -185,6 +186,8 @@ public:
     [[nodiscard]] virtual float unitScale(const Frame& frame) const = 0;
     // The layer's box in local units; the anchor is a fraction of this.
     [[nodiscard]] virtual glm::vec2 boxLocal() const = 0;
+    // The image it is drawn from, for a layer that is (ADR-3410); null for one that has none, or none yet.
+    [[nodiscard]] virtual std::shared_ptr<const Picture> picture() const { return nullptr; }
     // Bumped whenever something that invalidates cached geometry changes.
     [[nodiscard]] std::uint64_t geometryVersion() const { return geometryVersion_; }
     void markGeometryDirty() { ++geometryVersion_; }

@@ -19,6 +19,16 @@ Ask the assistant, for example: *"Put NIGHT DRIVE at the bottom in Futura, small
 the bass."* It can set the font, size, place, colour, opacity, outline, glow, shadow and blend, and the
 times between which the words show. Rectangles, ellipses and lines make frames, rules and plates.
 
+## A logo or picture file
+
+Choose Picture... under + Add Layer in the Composition panel, or ask the assistant to put a file of the project over the
+picture. A PNG keeps its transparency and a JPEG has none. Its shape stays that of the file; size, place, rotation,
+opacity, tint and blend are set as for words. The file is copied into the project, so it goes along with Save As and when the
+project folder is zipped. If it goes missing, the panel says so, and Change... takes another file for the same layer.
+
+Colours are read as sRGB. A file in another colour space, such as Display P3, can look less saturated than in other
+apps, and the panel says when that is so: export it as sRGB for exact colours.
+
 ## Making them move
 
 Every value is a parameter under `layers/` in the parameter list. Map one to a signal, a MIDI knob or
@@ -26,7 +36,7 @@ a timeline key as you would any other, or let a look picker fade the words in an
 
 ## Effects on the words
 
-The assistant can write an effect for one layer of words or shapes: slices that jump on the beat, a wave, an echo, a
+The assistant can write an effect for one layer of words, a shape or a picture file: slices that jump on the beat, a wave, an echo, a
 glow that breathes. It changes only that layer, and stays sharp at every size. Its opacity is how much of the effect
 shows: at 0 the words are plain. With several effects on the same words, a look picker can move from one to the next.
 
@@ -38,5 +48,4 @@ belong to the sequence are changed there.
 ## Fonts
 
 AV Gen uses the fonts installed on the Mac. If a project asks for one that this Mac does not have, the
-words are drawn with another and the assistant can tell you which. Pictures, such as a logo in a PNG
-file, cannot be put over the picture yet.
+words are drawn with another and the assistant can tell you which.

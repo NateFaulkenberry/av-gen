@@ -98,9 +98,13 @@ private:
     };
     static constexpr std::uint32_t kItemStride = sizeof(comp::LayerItem);
 
-    Result<wgpu::RenderPipeline> pipelineFor(wgpu::TextureFormat format, comp::BlendMode blend);
+    Result<wgpu::RenderPipeline> pipelineFor(wgpu::TextureFormat format, comp::BlendMode blend, bool image = false);
     // ADR-3394: lays a texture the size of the target over it, texel for texel, with a layer's blend.
     Result<wgpu::RenderPipeline> picturePipelineFor(wgpu::TextureFormat format, comp::BlendMode blend);
+    // ADR-3410: a picture layer's image on the GPU, uploaded once. Null when it cannot be made.
+    wgpu::BindGroup imageFor(const std::shared_ptr<const comp::Picture>& picture);
+    // Draws one entry of the list with the pipeline and the image it needs.
+    bool drawOne(wgpu::RenderPassEncoder& rp, const comp::CompositionDraw& draw, wgpu::TextureFormat format, comp::BlendMode blend);
     void ensureAtlas();
     void ensureVertices();
     void ensureItems(std::uint32_t count);
@@ -116,6 +120,15 @@ private:
     wgpu::ShaderModule module_;
     wgpu::BindGroupLayout layout_;
     wgpu::PipelineLayout pipelineLayout_;
+    struct Image {
+        std::weak_ptr<const comp::Picture> of; // the texture goes when nobody holds it any more
+        wgpu::Texture texture;
+        wgpu::BindGroup group;
+    };
+    std::unordered_map<const comp::Picture*, Image> images_;
+    wgpu::BindGroupLayout imageLayout_;
+    wgpu::PipelineLayout imagePipelineLayout_;
+    wgpu::Sampler imageSampler_;
     std::unordered_map<std::uint64_t, wgpu::RenderPipeline> pipelines_;
     wgpu::ShaderModule pictureModule_; // made when first needed
     std::unordered_map<std::uint64_t, wgpu::RenderPipeline> picturePipelines_;

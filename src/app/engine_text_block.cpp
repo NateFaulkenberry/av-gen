@@ -130,6 +130,7 @@ Result<void> Engine::applyCompositionBlock(const json& value) {
         }
         order.push_back(layer->id);
     }
+    layers_.loadPictures(); // ADR-3410
     std::size_t next = 0;
     for (std::size_t i = 0; i < layers_.size() && next < order.size(); ++i) {
         if (!sequences(*layers_.at(i))) {

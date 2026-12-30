@@ -15,7 +15,10 @@
 #include "rendering/composition_renderer.hpp"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
+#include <utility>
 
 namespace avgen::ui {
 
@@ -23,6 +26,9 @@ class CompositionPanel {
 public:
     // Live statistics from the compositor, for the line along the foot. Optional.
     const rendering::CompositionStats* stats = nullptr;
+
+    // Asks the person for a picture file and hands over the one they choose. Set by the application.
+    std::function<void(std::function<void(std::string)>)> choosePicture;
 
     void draw(app::Engine& engine);
 
@@ -35,9 +41,16 @@ private:
     void drawInspector(app::Engine& engine, comp::Layer& layer);
     void drawTextInspector(app::Engine& engine, comp::TextLayer& text);
     void drawShapeInspector(app::Engine& engine, comp::ShapeLayer& shape);
+    void drawPictureInspector(app::Engine& engine, comp::PictureLayer& picture);
     void drawFontPicker(comp::TextLayer& text);
     // The key dot for one parameter path. Returns true when it recorded a key this frame.
     bool keyDot(app::Engine& engine, const std::string& path);
+
+    // A file the person chose, waiting for the next frame: 0 makes a layer, else the layer that takes it.
+    std::shared_ptr<std::pair<std::uint32_t, std::string>> chosen_;
+    void ask(std::uint32_t layer);
+    void takeChosen(app::Engine& engine);
+    std::string pictureError_;
 
     std::uint32_t selected_ = 0;
     std::uint32_t bufferOwner_ = 0; // which layer textBuffer_ currently holds

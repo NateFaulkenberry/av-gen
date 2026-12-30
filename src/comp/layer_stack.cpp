@@ -148,6 +148,14 @@ void LayerStack::detach() {
     attached_ = false;
 }
 
+void LayerStack::loadPictures() {
+    for (auto& layer : layers_) {
+        if (auto* picture = dynamic_cast<PictureLayer*>(layer.get())) {
+            picture->load();
+        }
+    }
+}
+
 void LayerStack::pullAuthored() {
     for (auto& layer : layers_) {
         layer->pullAuthored();
@@ -248,6 +256,7 @@ const CompositionFrame& LayerStack::build(const Frame& frame, double seconds, co
             continue;
         }
         bool drew = false;
+        const std::shared_ptr<const Picture> picture = layer.picture();
         const std::uint32_t own = apart && apart(layer.id) ? layer.id : 0;
         for (std::uint32_t r = 0; r < slot.runCount; ++r) {
             const LayerRun& run = runs_[slot.firstRun + r];
@@ -260,13 +269,13 @@ const CompositionFrame& LayerStack::build(const Frame& frame, double seconds, co
             }
             if (!frame_.draws.empty()) {
                 CompositionDraw& last = frame_.draws.back();
-                if (last.blend == layer.blend && last.apart == own && last.firstVertex + last.vertexCount == run.firstVertex) {
+                if (last.blend == layer.blend && last.apart == own && last.picture == nullptr && picture == nullptr && last.firstVertex + last.vertexCount == run.firstVertex) {
                     last.vertexCount += run.vertexCount;
                     drew = true;
                     continue;
                 }
             }
-            frame_.draws.push_back({run.firstVertex, run.vertexCount, layer.blend, own});
+            frame_.draws.push_back({run.firstVertex, run.vertexCount, layer.blend, own, picture});
             drew = true;
         }
         if (drew) {

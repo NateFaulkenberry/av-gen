@@ -134,6 +134,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"shader.remove", LiveShow::Never},
     {"overlay.text", LiveShow::Never},
     {"overlay.shape", LiveShow::Never},
+    {"overlay.picture", LiveShow::Never},
     {"overlay.remove", LiveShow::Never},
     {"look_picker.set", LiveShow::Never},
     {"look_picker.remove", LiveShow::Never},

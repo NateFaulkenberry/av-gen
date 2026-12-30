@@ -66,8 +66,8 @@ constexpr const char* kPictureModule = R"(
 }
 )";
 
-std::uint64_t pipelineKey(wgpu::TextureFormat format, comp::BlendMode blend) {
-    return (static_cast<std::uint64_t>(format) << 8) | static_cast<std::uint64_t>(blend);
+std::uint64_t pipelineKey(wgpu::TextureFormat format, comp::BlendMode blend, bool image = false) {
+    return (static_cast<std::uint64_t>(format) << 9) | (image ? 256u : 0u) | static_cast<std::uint64_t>(blend);
 }
 
 } // namespace
@@ -113,6 +113,35 @@ Result<void> CompositionRenderer::init() {
         desc.bindGroupLayoutCount = 1;
         desc.bindGroupLayouts = &layout_;
         pipelineLayout_ = context_.device().CreatePipelineLayout(&desc);
+    }
+    {
+        std::array<wgpu::BindGroupLayoutEntry, 2> image{};
+        image[0].binding = 0;
+        image[0].visibility = wgpu::ShaderStage::Fragment;
+        image[0].texture.sampleType = wgpu::TextureSampleType::Float;
+        image[0].texture.viewDimension = wgpu::TextureViewDimension::e2D;
+        image[1].binding = 1;
+        image[1].visibility = wgpu::ShaderStage::Fragment;
+        image[1].sampler.type = wgpu::SamplerBindingType::Filtering;
+        wgpu::BindGroupLayoutDescriptor desc{};
+        desc.label = "composite-image-layout";
+        desc.entryCount = image.size();
+        desc.entries = image.data();
+        imageLayout_ = context_.device().CreateBindGroupLayout(&desc);
+        const std::array<wgpu::BindGroupLayout, 2> both{layout_, imageLayout_};
+        wgpu::PipelineLayoutDescriptor pipeline{};
+        pipeline.label = "composite-image-pipeline-layout";
+        pipeline.bindGroupLayoutCount = both.size();
+        pipeline.bindGroupLayouts = both.data();
+        imagePipelineLayout_ = context_.device().CreatePipelineLayout(&pipeline);
+        wgpu::SamplerDescriptor sampler{};
+        sampler.label = "composite-image-sampler";
+        sampler.addressModeU = wgpu::AddressMode::ClampToEdge;
+        sampler.addressModeV = wgpu::AddressMode::ClampToEdge;
+        sampler.magFilter = wgpu::FilterMode::Linear;
+        sampler.minFilter = wgpu::FilterMode::Linear;
+        sampler.mipmapFilter = wgpu::MipmapFilterMode::Linear;
+        imageSampler_ = context_.device().CreateSampler(&sampler);
     }
     {
         wgpu::BufferDescriptor desc{};
@@ -163,8 +192,8 @@ Result<void> CompositionRenderer::reload() {
     return {};
 }
 
-Result<wgpu::RenderPipeline> CompositionRenderer::pipelineFor(wgpu::TextureFormat format, comp::BlendMode blend) {
-    const std::uint64_t key = pipelineKey(format, blend);
+Result<wgpu::RenderPipeline> CompositionRenderer::pipelineFor(wgpu::TextureFormat format, comp::BlendMode blend, bool image) {
+    const std::uint64_t key = pipelineKey(format, blend, image);
     if (const auto it = pipelines_.find(key); it != pipelines_.end()) {
         return it->second;
     }
@@ -191,13 +220,13 @@ Result<wgpu::RenderPipeline> CompositionRenderer::pipelineFor(wgpu::TextureForma
     target.writeMask = wgpu::ColorWriteMask::All;
     wgpu::FragmentState fragment{};
     fragment.module = module_;
-    fragment.entryPoint = "fs_main";
+    fragment.entryPoint = image ? "fs_picture" : "fs_main";
     fragment.targetCount = 1;
     fragment.targets = &target;
 
     wgpu::RenderPipelineDescriptor desc{};
     desc.label = "composite-pipeline";
-    desc.layout = pipelineLayout_;
+    desc.layout = image ? imagePipelineLayout_ : pipelineLayout_;
     desc.vertex.module = module_;
     desc.vertex.entryPoint = "vs_main";
     desc.vertex.bufferCount = 1;
@@ -246,6 +275,69 @@ Result<wgpu::RenderPipeline> CompositionRenderer::picturePipelineFor(wgpu::Textu
     }
     picturePipelines_[key] = pipeline;
     return pipeline;
+}
+
+wgpu::BindGroup CompositionRenderer::imageFor(const std::shared_ptr<const comp::Picture>& picture) {
+    std::erase_if(images_, [](const auto& i) { return i.second.of.expired(); });
+    if (const auto it = images_.find(picture.get()); it != images_.end()) {
+        return it->second.group;
+    }
+    Image made;
+    made.of = picture;
+    wgpu::TextureDescriptor desc{};
+    desc.label = "composite-image";
+    desc.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst;
+    desc.dimension = wgpu::TextureDimension::e2D;
+    desc.size = {picture->width, picture->height, 1};
+    desc.mipLevelCount = static_cast<std::uint32_t>(picture->levels.size());
+    desc.format = wgpu::TextureFormat::RGBA8Unorm; // display colours, as everything drawn here
+    made.texture = context_.device().CreateTexture(&desc);
+    if (made.texture == nullptr) {
+        log::error("composition: cannot make a texture of {} by {} for a picture", picture->width, picture->height);
+        return nullptr;
+    }
+    for (std::size_t i = 0; i < picture->levels.size(); ++i) {
+        wgpu::TexelCopyTextureInfo to{};
+        to.texture = made.texture;
+        to.mipLevel = static_cast<std::uint32_t>(i);
+        wgpu::TexelCopyBufferLayout from{};
+        from.bytesPerRow = picture->levelWidth(i) * 4;
+        from.rowsPerImage = picture->levelHeight(i);
+        const wgpu::Extent3D extent{picture->levelWidth(i), picture->levelHeight(i), 1};
+        context_.queue().WriteTexture(&to, picture->levels[i].data(), picture->levels[i].size(), &from, &extent);
+    }
+    std::array<wgpu::BindGroupEntry, 2> entries{};
+    entries[0].binding = 0;
+    entries[0].textureView = made.texture.CreateView();
+    entries[1].binding = 1;
+    entries[1].sampler = imageSampler_;
+    wgpu::BindGroupDescriptor group{};
+    group.label = "composite-image";
+    group.layout = imageLayout_;
+    group.entryCount = entries.size();
+    group.entries = entries.data();
+    made.group = context_.device().CreateBindGroup(&group);
+    return images_.emplace(picture.get(), std::move(made)).first->second.group;
+}
+
+bool CompositionRenderer::drawOne(wgpu::RenderPassEncoder& rp, const comp::CompositionDraw& draw, wgpu::TextureFormat format,
+                                  comp::BlendMode blend) {
+    auto pipeline = pipelineFor(format, blend, draw.picture != nullptr);
+    if (!pipeline) {
+        log::error("composition: {}", pipeline.error().message);
+        return false;
+    }
+    if (draw.picture != nullptr) {
+        const wgpu::BindGroup image = imageFor(draw.picture);
+        if (image == nullptr) {
+            return false;
+        }
+        rp.SetBindGroup(1, image);
+    }
+    rp.SetPipeline(*pipeline);
+    rp.Draw(draw.vertexCount, 1, draw.firstVertex, 0);
+    ++stats_.draws;
+    return true;
 }
 
 void CompositionRenderer::ensureVertices() {
@@ -388,11 +480,6 @@ void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu
         if (id == 0 || (!apart.empty() && apart.back().first == id)) {
             continue;
         }
-        auto pipeline = pipelineFor(kApartFormat, comp::BlendMode::Normal);
-        if (!pipeline) {
-            log::error("composition: {}", pipeline.error().message);
-            break;
-        }
         gpu::TransientTexture alone = effects->pool().acquire(target.width, target.height, kApartFormat);
         wgpu::RenderPassColorAttachment empty{};
         empty.view = alone.view;
@@ -407,12 +494,10 @@ void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu
             desc.timestampWrites = timeline_->mark("composition", gpu::FrameTimeline::PassKind::Render);
         }
         wgpu::RenderPassEncoder one = encoder.BeginRenderPass(&desc);
-        one.SetPipeline(*pipeline);
         one.SetBindGroup(0, bindGroup_);
         one.SetVertexBuffer(0, vertices_);
         for (std::size_t d = i; d < built.draws.size() && built.draws[d].apart == id; ++d) {
-            one.Draw(built.draws[d].vertexCount, 1, built.draws[d].firstVertex, 0);
-            ++stats_.draws;
+            static_cast<void>(drawOne(one, built.draws[d], kApartFormat, comp::BlendMode::Normal));
         }
         one.End();
         apart.emplace_back(id, effects->run(encoder, id, alone));
@@ -461,6 +546,11 @@ void CompositionRenderer::encodeOverlay(wgpu::CommandEncoder& encoder, const gpu
             rp.SetBindGroup(0, bindGroup_);
             havePipeline = false;
             ++stats_.draws;
+            continue;
+        }
+        if (draw.picture != nullptr) { // ADR-3410
+            static_cast<void>(drawOne(rp, draw, target.format, draw.blend));
+            havePipeline = false;
             continue;
         }
         if (!havePipeline || draw.blend != current) {
