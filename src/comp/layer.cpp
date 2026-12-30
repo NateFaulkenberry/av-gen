@@ -193,9 +193,23 @@ void Layer::fillTransform(const Frame& frame, LayerItem& item) const {
     item.xform1.w = 0.5f;
 }
 
+Layer::Bounds Layer::onPicture(const Frame& frame) const {
+    LayerItem item;
+    fillTransform(frame, item);
+    const glm::vec2 box = boxLocal();
+    Bounds out{1.0e9f, 1.0e9f, -1.0e9f, -1.0e9f};
+    for (const glm::vec2 corner : {glm::vec2(0.0f), glm::vec2(box.x, 0.0f), glm::vec2(0.0f, box.y), box}) {
+        const float x = (item.xform0.x * corner.x + item.xform0.y * corner.y + item.xform1.x) / static_cast<float>(std::max(1u, frame.width));
+        const float y = (item.xform0.z * corner.x + item.xform0.w * corner.y + item.xform1.y) / static_cast<float>(std::max(1u, frame.height));
+        out = {std::min(out.left, x), std::min(out.top, y), std::max(out.right, x), std::max(out.bottom, y)};
+    }
+    return out;
+}
+
 void Layer::copyCommonTo(Layer& other) const {
     other.id = id;
     other.name = name;
+    other.madeBy = madeBy;
     other.enabled = enabled;
     other.blend = blend;
     other.startTime = startTime;
@@ -248,6 +262,9 @@ nlohmann::json Layer::toJson() const {
     j["id"] = id;
     j["kind"] = layerKindName(kind());
     j["name"] = name;
+    if (!madeBy.empty()) {
+        j["madeBy"] = madeBy;
+    }
     j["enabled"] = enabled;
     j["blend"] = blendModeName(blend);
     j["start"] = startTime;
@@ -282,6 +299,7 @@ Result<std::unique_ptr<Layer>> Layer::fromJson(const nlohmann::json& j) {
     }
     layer->id = j.value("id", 0u);
     layer->name = j.value("name", std::string(layerKindName(*kind)));
+    layer->madeBy = j.value("madeBy", std::string{});
     layer->enabled = j.value("enabled", true);
     if (j.contains("blend")) {
         auto blend = blendModeFromName(j["blend"].get<std::string>());
@@ -327,6 +345,25 @@ Result<std::unique_ptr<Layer>> Layer::fromJson(const nlohmann::json& j) {
     }
     layer->markGeometryDirty();
     return layer;
+}
+
+Result<void> Layer::assign(const nlohmann::json& j) {
+    auto read = fromJson(j);
+    if (!read) {
+        return std::unexpected(read.error());
+    }
+    if ((*read)->kind() != kind()) {
+        return fail("layer '{}' is not of kind '{}'", name, layerKindName((*read)->kind()));
+    }
+    const std::uint32_t keep = id;
+    (*read)->copyCommonTo(*this);
+    id = keep;
+    if (auto r = readJson(j); !r) {
+        return r;
+    }
+    pushAuthored();
+    markGeometryDirty();
+    return {};
 }
 
 } // namespace avgen::comp

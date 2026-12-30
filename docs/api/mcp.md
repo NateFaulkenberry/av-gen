@@ -259,6 +259,10 @@ MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `do
 | `shader_set` | `shader.set` |  |  | yes |
 | `shader_remove` | `shader.remove` |  | yes |  |
 | `shader_list` | `shader.list` | yes |  | yes |
+| `text_set` | `text.set` |  |  |  |
+| `text_shape` | `text.shape` |  |  |  |
+| `text_list` | `text.list` | yes |  | yes |
+| `text_remove` | `text.remove` |  | yes |  |
 | `look_picker_set` | `look_picker.set` |  |  |  |
 | `look_picker_list` | `look_picker.list` | yes |  | yes |
 | `look_picker_remove` | `look_picker.remove` |  | yes |  |

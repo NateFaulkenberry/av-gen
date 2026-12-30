@@ -132,6 +132,9 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"shader.add", LiveShow::Never},    // compiles a new pipeline for the layer
     {"shader.set", LiveShow::Never},
     {"shader.remove", LiveShow::Never},
+    {"text.set", LiveShow::Never},
+    {"text.shape", LiveShow::Never},
+    {"text.remove", LiveShow::Never},
     {"look_picker.set", LiveShow::Never},
     {"look_picker.remove", LiveShow::Never},
     {"look_picker.save_favourite", LiveShow::Never},

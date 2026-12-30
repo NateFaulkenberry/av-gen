@@ -20,6 +20,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/autosaver.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
     "${CMAKE_SOURCE_DIR}/src/app/look_pickers.cpp" # ADR-3392: the look pickers
+    "${CMAKE_SOURCE_DIR}/src/app/engine_text_block.cpp" # ADR-3393: words over the picture
     # ADR-902: `avgen --audit-routes` -- an offline engine and a report, no GPU, so it is checked here.
     "${CMAKE_SOURCE_DIR}/src/app/route_audit_cli.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/sonic_trace_cli.cpp"
@@ -432,6 +433,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/autosave.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
         "${CMAKE_SOURCE_DIR}/src/app/look_pickers.cpp" # ADR-3392: the look pickers
+        "${CMAKE_SOURCE_DIR}/src/app/engine_text_block.cpp" # ADR-3393: words over the picture
         "${CMAKE_SOURCE_DIR}/src/app/transport.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/recent_files.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_settings.cpp"

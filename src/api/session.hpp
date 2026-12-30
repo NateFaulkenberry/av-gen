@@ -610,6 +610,8 @@ void registerWaterTools(ai::ToolRegistry& registry);
 void registerShaderTools(ai::ToolRegistry& registry);
 // ADR-3391: look_picker.* (src/api/look_picker_tools.cpp).
 void registerLookPickerTools(ai::ToolRegistry& registry);
+// ADR-3393: text.* (src/api/text_tools.cpp).
+void registerTextTools(ai::ToolRegistry& registry);
 // project.set_live_mode and the midi.* tools (api/live_tools.cpp, ADR-3320).
 void registerLiveTools(ai::ToolRegistry& registry);
 // harmony.get, harmony.set and harmony.remove (api/harmony_tools.cpp, ADR-3398).

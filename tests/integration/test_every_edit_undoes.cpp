@@ -363,6 +363,11 @@ const std::vector<Case>& cases() {
                              {"slots", {{{"name", "sun"}, {"kind", "range"}, {"parameter", "lights/sun/intensity"}, {"min", 0.5}, {"max", 2.0}}}},
                              {"every", 10.0}};
             add("look_picker.set", looks);
+            const json words{{"name", "title"}, {"text", "NIGHT"}};
+            add("text.set", words);
+            c.push_back({"text.set", just({{"name", "title"}, {"text", "DAY"}}), call("text.set", words)});
+            add("text.shape", {{"name", "frame"}, {"shape", "rectangle"}});
+            c.push_back({"text.remove", just({{"name", "title"}}), call("text.set", words)});
             c.push_back({"look_picker.set", just({{"name", "main"}, {"transition", 9.0}}), call("look_picker.set", looks)});
             c.push_back({"look_picker.save_favourite", just({{"favourite", "dusk"}}), call("look_picker.set", looks)});
             c.push_back({"look_picker.remove", just({{"name", "main"}}), call("look_picker.set", looks)});

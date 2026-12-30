@@ -2577,6 +2577,9 @@ private:
     // ADR-3186: the "shaders" block (app/engine_shader_block.cpp): the layers in order, each {name, path, stage,
     // enabled, values}, `values` its inputs' base values so an undo of a removal brings them back. Installed in place:
     // a layer that stays keeps its parameters (and the routes on them).
+    [[nodiscard]] nlohmann::json compositionBlockJson() const; // ADR-3393: src/app/engine_text_block.cpp
+    [[nodiscard]] Result<void> checkCompositionBlock(const nlohmann::json& value) const;
+    [[nodiscard]] Result<void> applyCompositionBlock(const nlohmann::json& value);
     [[nodiscard]] nlohmann::json shadersBlockJson(const std::filesystem::path& dir) const;
     [[nodiscard]] Result<void> checkShadersBlock(const nlohmann::json& value, const std::filesystem::path& dir) const;
     [[nodiscard]] Result<void> applyShadersBlock(const nlohmann::json& value, const std::filesystem::path& dir);

@@ -92,6 +92,7 @@ Layer* LayerStack::duplicate(std::uint32_t id) {
     auto copy = source->clone();
     copy->id = 0;
     copy->name = source->name + " copy";
+    copy->madeBy.clear(); // the person's now
     copy->detach();
     const int index = indexOf(id);
     Layer& added = add(std::move(copy));

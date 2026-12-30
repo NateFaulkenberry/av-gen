@@ -241,6 +241,8 @@ void CompositionPanel::drawInspector(app::Engine& engine, comp::Layer& layer) {
     rowLabel("name");
     if (ImGui::InputText("##name", nameBuffer_, sizeof(nameBuffer_))) {
         layer.name = nameBuffer_;
+    } else if (!ImGui::IsItemActive() && layer.name != nameBuffer_) {
+        copyInto(nameBuffer_, sizeof(nameBuffer_), layer.name); // ADR-3393: an agent or an undo renamed it
     }
 
     if (auto* text = dynamic_cast<comp::TextLayer*>(&layer)) {
@@ -313,6 +315,8 @@ void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& t
         if (ImGui::InputTextMultiline("##text", textBuffer_, sizeof(textBuffer_),
                                       ImVec2(-1.0f, ImGui::GetTextLineHeight() * 3.2f))) {
             text.setText(textBuffer_);
+        } else if (!ImGui::IsItemActive() && text.text() != textBuffer_) {
+            copyInto(textBuffer_, sizeof(textBuffer_), text.text()); // ADR-3393: or changed its words
         }
         drawFontPicker(text);
         const comp::FontResolution& resolved = text.resolvedFont();

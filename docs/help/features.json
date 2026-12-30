@@ -219,6 +219,14 @@
    "document": "shaders/overview"
   },
   {
+   "id": "subsystem.words",
+   "kind": "subsystem",
+   "name": "Words over the picture",
+   "category": "Shaders",
+   "summary": "A name, a title or a frame over any scene, live and in renders.",
+   "document": "shaders/words"
+  },
+  {
    "id": "subsystem.look-pickers",
    "kind": "subsystem",
    "name": "Look pickers",

@@ -3823,6 +3823,7 @@ constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets
 // midi.* tools own it; the OSC settings, the devices, the scene's defaults and the rig are never part of it).
 constexpr std::string_view kSnapshotOnlyBlocks[] = {"sonic", "shaders", "creativeDirection", "songAnalysis",
                                                    "cameraAimFollow", "cameraContinuousTake", "midiMappings",
+                                                   "composition", // ADR-3393: text.* own it; before the pickers, which may drive a layer
                                                    "lookPickers", // ADR-3392: look_picker.* own it
                                                    "harmony"}; // ADR-3397: harmony.* own it
 
@@ -4016,6 +4017,9 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     if (key == "lookPickers") {
         return lookPickersBlockJson(); // ADR-3392
     }
+    if (key == "composition") {
+        return compositionBlockJson(); // ADR-3393
+    }
     if (key == "sonic") {
         return sonicBlockJson(dir); // ADR-3320
     }
@@ -4168,6 +4172,9 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "shaders") {
         return checkShadersBlock(value, dir); // ADR-3186
+    }
+    if (key == "composition") {
+        return checkCompositionBlock(value); // ADR-3393
     }
     if (key == "lookPickers") {
         auto r = params::lookPickersFromJson(value); // ADR-3392
@@ -4363,6 +4370,9 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "shaders") {
         return applyShadersBlock(value, dir); // ADR-3186
+    }
+    if (key == "composition") {
+        return applyCompositionBlock(value); // ADR-3393
     }
     if (key == "lookPickers") {
         if (value == lookPickersBlockJson()) {

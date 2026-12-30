@@ -75,6 +75,17 @@ rather than keying many opacities by hand.
   `startOn: "bar"`. Then `render.capture` two or three moments: a scrub shows what the play shows.
 - For a particular look at a particular moment, key `picker/<name>/favourite` on the timeline (step keys).
 
+## Words
+
+Do not draw letters in a shader. `text.set` puts real type over the finished picture, in the fonts of this Mac, and
+`text.shape` a rectangle, ellipse or line. They come after the tone mapping, so no layer, a `late` one included, changes them.
+
+- `text.list` first: a layer of the person's stays as it is unless they ask for it. Its `box` is the place on the picture
+  (0 to 1 from the top left, as `uv` is), so a layer can put a glow or an ornament behind the words.
+- Every value is a parameter (`layers/<id>/opacity`, `/scale`, `/glow`): route a signal to it, key it, or name it in a look
+  picker's `values`.
+- Look at the frame after: words over a bright part need an outline, a shadow or a plate.
+
 ## The contract, in brief
 
 A layer is one WGSL file: an optional JSON header in a block comment, then a body that defines
