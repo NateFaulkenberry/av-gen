@@ -25,6 +25,7 @@ inline constexpr const char* kNewProject = "file.new_project";
 inline constexpr const char* kOpenProject = "file.open_project";
 inline constexpr const char* kSaveProject = "file.save_project";
 inline constexpr const char* kSaveProjectAs = "file.save_project_as";
+inline constexpr const char* kExportProject = "file.export_project";
 inline constexpr const char* kUndo = "edit.undo";
 inline constexpr const char* kRedo = "edit.redo";
 inline constexpr const char* kGoTo = "view.go_to";

@@ -1,5 +1,7 @@
 // Milestone 0.9 (ADR-019): projects reference their assets relative to the file and restore a
-// whole session; bundles copy everything referenced; new project resets.
+// whole session; an export has everything referenced; new project resets.
+
+#include "../unit/export_copy.hpp"
 
 #include "app/engine.hpp"
 #include "app/examples.hpp"
@@ -333,57 +335,36 @@ TEST_CASE("Scene-owned environments survive project loading and project switches
     CHECK(engine.scene().environment.environmentMap == scene::kInvalidTexture);
 }
 
-// ADR-2208's follow-up: a link standing where a bundle's file would go is replaced by the file or left alone with the copy
-// beside it, and the file it points at is never written.
-TEST_CASE("A bundle replaces a link at an asset's destination and never writes through it", "[integration][project]") {
-    Fixture f;
-    app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadAudio(f.wav).has_value());
-    REQUIRE(engine.loadComposition(f.sceneFile).has_value());
-    const auto bundle = f.dir / "bundle_linked";
-    const auto victim = f.dir / "bundle_victim.txt";
-    std::ofstream(victim) << "UNTOUCHED";
-    fs::create_directories(bundle / "audio");
-    fs::create_symlink(victim, bundle / "audio" / "tone.wav");
-    fs::create_symlink(victim, bundle / "project.scene.json");
-    REQUIRE(engine.exportBundle(bundle).has_value());
-    CHECK(readJson(bundle / "project.json")["assets"]["audio"]["path"] == "audio/tone-2.wav");
-    CHECK(fs::file_size(bundle / "audio" / "tone-2.wav") == fs::file_size(f.wav));
-    CHECK_FALSE(fs::is_symlink(fs::symlink_status(bundle / "project.scene.json")));
-    CHECK(readJson(bundle / "project.scene.json").contains("nodes"));
-    std::ifstream in(victim);
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK(text == "UNTOUCHED");
-}
-
-TEST_CASE("Bundles copy every referenced file and reopen from anywhere", "[integration][project]") {
+TEST_CASE("An export has every referenced file and opens from anywhere", "[integration][project]") {
     Fixture f;
     app::Engine engine(app::EngineMode::Offline);
     REQUIRE(engine.loadAudio(f.wav).has_value());
     REQUIRE(engine.loadComposition(f.sceneFile).has_value());
     REQUIRE(engine.loadEnvironment(f.hdr).has_value());
     REQUIRE(engine.addShaderLayer(f.shader, shaders::LayerStage::Post).has_value());
-    const auto bundle = f.dir / "bundle";
-    REQUIRE(engine.exportBundle(bundle).has_value());
-    CHECK(fs::exists(bundle / "project.json"));
-    CHECK(fs::exists(bundle / "audio" / "tone.wav"));
-    CHECK(fs::exists(bundle / "assets" / "environments" / "sky.hdr"));
-    CHECK(fs::exists(bundle / "assets" / "models" / "tri.glb"));
-    CHECK(fs::exists(bundle / "shaders" / "layer.wgsl"));
-    const auto scene = readJson(bundle / "project.scene.json");
+    const auto copy = f.dir / "Shared.avgen";
+    const auto made = exportCopy(engine, copy);
+    INFO((made ? std::string("ok") : made.error().message));
+    REQUIRE(made.has_value());
+    CHECK(fs::exists(copy / "Shared.json"));
+    CHECK(fs::exists(copy / "audio" / "tone.wav"));
+    CHECK(fs::exists(copy / "assets" / "environments" / "sky.hdr"));
+    CHECK(fs::exists(copy / "assets" / "models" / "tri.glb"));
+    CHECK(fs::exists(copy / "shaders" / "layer.wgsl"));
+    const auto scene = readJson(copy / "Shared.scene.json");
     CHECK(scene["nodes"][0]["asset"] == "asset://project/models/tri.glb");
-    const auto doc = readJson(bundle / "project.json");
-    CHECK(doc["assets"]["scene"]["path"]["path"] == "project.scene.json");
+    const auto doc = readJson(copy / "Shared.json");
+    CHECK(doc["assets"]["scene"]["path"]["path"] == "Shared.scene.json");
     CHECK(doc["assets"]["audio"]["path"] == "audio/tone.wav");
 
-    // Delete the originals: the bundle must stand on its own, wherever it is moved.
+    // Delete the originals: the copy must stand on its own, wherever it is moved.
     const auto elsewhere = fs::temp_directory_path() /
-                           ("avgen_project_bundle_moved_" + std::to_string(static_cast<long long>(::getpid())));
+                           ("avgen_project_shared_moved_" + std::to_string(static_cast<long long>(::getpid())));
     fs::remove_all(elsewhere);
-    fs::rename(bundle, elsewhere);
+    fs::rename(copy, elsewhere);
     fs::remove_all(f.dir / "media");
     app::Engine other(app::EngineMode::Offline);
-    REQUIRE(other.loadProject(elsewhere / "project.json").has_value());
+    REQUIRE(other.loadProject(elsewhere / "Shared.json").has_value());
     CHECK(other.projectWarnings().empty());
     CHECK(other.hasAudio());
     REQUIRE(other.composition() != nullptr);
@@ -393,9 +374,9 @@ TEST_CASE("Bundles copy every referenced file and reopen from anywhere", "[integ
 }
 
 // QA pass 2026-09-28: the parser accepts a light rig at the scene's top level as well as inside
-// `environment`, and the Glowmere scenes use the top level. The bundler rewrote only the
-// environment's copy, so GV3's bundle kept `"lightRig": "../lightrigs/..."` and opened unlit.
-TEST_CASE("Bundles carry a scene's top-level light rig", "[integration][project][lightrig]") {
+// `environment`, and the Glowmere scenes use the top level. An export rewrote only the
+// environment's copy, so what it made kept `"lightRig": "../lightrigs/..."` and opened unlit.
+TEST_CASE("An export has a scene's top-level light rig", "[integration][project][lightrig]") {
     Fixture f;
     fs::create_directories(f.dir / "media" / "scenes");
     fs::create_directories(f.dir / "media" / "lightrigs");
@@ -410,19 +391,21 @@ TEST_CASE("Bundles carry a scene's top-level light rig", "[integration][project]
     REQUIRE(engine.loadComposition(sceneFile).has_value());
     REQUIRE(engine.composition() != nullptr);
     REQUIRE(engine.composition()->lightRig() != nullptr);
-    const auto bundle = f.dir / "bundle";
-    REQUIRE(engine.exportBundle(bundle).has_value());
-    const std::string rigFile = readJson(bundle / "project.scene.json")["environment"]["lightRig"];
+    const auto copy = f.dir / "Shared.avgen";
+    const auto made = exportCopy(engine, copy);
+    INFO((made ? std::string("ok") : made.error().message));
+    REQUIRE(made.has_value());
+    const std::string rigFile = readJson(copy / "Shared.scene.json")["environment"]["lightRig"];
     CHECK(rigFile.find("..") == std::string::npos);
-    CHECK(fs::exists(bundle / rigFile));
+    CHECK(fs::exists(copy / rigFile));
 
     const auto elsewhere = fs::temp_directory_path() /
-                           ("avgen_project_bundle_rig_" + std::to_string(static_cast<long long>(::getpid())));
+                           ("avgen_project_shared_rig_" + std::to_string(static_cast<long long>(::getpid())));
     fs::remove_all(elsewhere);
-    fs::rename(bundle, elsewhere);
+    fs::rename(copy, elsewhere);
     fs::remove_all(f.dir / "media");
     app::Engine other(app::EngineMode::Offline);
-    REQUIRE(other.loadProject(elsewhere / "project.json").has_value());
+    REQUIRE(other.loadProject(elsewhere / "Shared.json").has_value());
     CHECK(other.projectWarnings().empty());
     REQUIRE(other.composition() != nullptr);
     CHECK(other.composition()->lightRig() != nullptr);

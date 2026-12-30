@@ -285,6 +285,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerReferenceTools(registry);
     registerPictureTools(registry); // ADR-3371
     registerFootageTools(registry);
+    registerExportTool(registry);
     registerViewTools(registry);
     registerNavTools(registry);
     registerCrowdTools(registry);

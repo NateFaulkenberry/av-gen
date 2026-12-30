@@ -4,10 +4,10 @@ title: Projects and Files
 category: Getting Started
 summary: What a project holds, what it does not, and every file type AV Gen can open.
 order: 14
-tags: project, save, load, files, assets, bundle, live
+tags: project, save, load, files, assets, share, export, live
 keywords: how do i save my work; what is in a project file; where did my file go; can i move a project to another machine; what files can i open
 related: audio/song-analysis, start/interface, rendering/offline-render, troubleshooting/projects-and-assets
-features: command.file.save-project, command.file.export-bundle
+features: command.file.save-project, command.file.export-for-sharing
 ---
 
 # Projects and Files
@@ -59,24 +59,33 @@ name, those of matching size first, and — when a hash was stored — only a ca
 match. A successful relink is reported as a warning, naming both paths. A file that cannot be found
 is reported as missing and **the rest of the project still loads**.
 
-## Export Bundle
+## Export for Sharing
 
-**File ▸ Export Bundle...** produces a self-contained folder:
+**File ▸ Export for Sharing...** makes a copy of the project to give to someone: one item, `Name.avgen`. Choose its name and
+place. It holds what is open now, unsaved changes included; the project you have open stays open and is not changed.
 
-1. `project.json` and its scene, `project.scene.json`, at the top. They hold what is open now, unsaved
-   changes included.
-2. A copy of every file the project uses. A file from the project's own folder keeps its place; one
-   from anywhere else goes into `audio/`, `shaders/` or `assets/`. Two different files with one name
-   are kept apart: the second is suffixed `-2`, and so on.
-3. Every model brings the pictures and data files it names, in the folders it names them in.
-4. Scene files are rewritten so their own references point inside the bundle, nested scenes included.
+**In the copy:** the project, its scene and settings, your MIDI mappings and creative direction, and every model, picture,
+sound and shader it uses. `credits.txt` and the `licences` folder say where those files came from.
 
-The new scene is opened once before the bundle is put in place. If a file is missing or cannot be
-copied, nothing is written and the message names it. A picture that one of your models was already
-without does not stop the export; the status line says how many there are.
+**Never in it:** chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the
+project does not use. AV Gen also takes the names of your folders out of everything it writes.
 
-The project you have open stays open, and stays unsaved if it was. This is what to hand to someone
-else, or to archive.
+**Also include** adds three things. They are off each time:
+
+| Box | What it adds |
+|---|---|
+| Blender and Houdini source files | the files the used models were made in, as they are. They can hold the names of folders on your Mac |
+| Finished videos | the videos in the project's `renders` folder |
+| Live recordings | the project's recorded takes. Their sound can hold a voice |
+
+The sheet shows what goes in and how large it is. When a model's source file is not found, it says which.
+
+The copy is made in the background: the status bar shows how far it is. Click there to see more or to stop it. AV Gen opens the
+copy once to check it before it gets its name. If something goes wrong, or you stop it, nothing is left behind and what was there
+before stays.
+
+You can also ask the assistant for a copy to share. It goes beside the project as `Name (shared).avgen`, with the three boxes off
+unless you ask for one.
 
 ## What AV Gen can open
 

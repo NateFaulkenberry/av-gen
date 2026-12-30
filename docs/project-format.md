@@ -922,13 +922,14 @@ the editor. The record reaches the root scene only; a nested scene file is anoth
 own authorship.
 
 `added` entries are nodes in the scene format (see **Scene composition files** above). Their `asset`
-paths are resolved against the *scene* file's folder, like any authored node's. A bundle writes the
-scene as it is open, so it has the added nodes and their files.
+paths are resolved against the *scene* file's folder, like any authored node's. An export for sharing
+writes the scene as it is open, so it has the added nodes and their files.
 
-`avgen --export-bundle <dir>` (or File > Export Bundle) writes `<dir>/project.json`,
-`<dir>/project.scene.json` and a copy of every file they use, laid out as Save As does it (ADR-3278): each
-model has the files it names at the paths it names them by. The new scene is opened before anything is
-put in place; a missing file is an error, and nothing is written.
+`avgen --project <project> --export-project <Name.avgen>` (or File > Export for Sharing, ADR-3413) writes a package with
+`<Name>.json`, `<Name>.scene.json` and a copy of every file they use, laid out as Save As does it (ADR-3278): each
+model has the files it names at the paths it names them by. `credits.txt` and `licences/` say where the files came from.
+`approved`, `directingEvaluations` and `editor.draft` stay behind, `render.path` is empty, and no string holds a full path.
+The copy is opened before it is put in place; a missing file is an error, and nothing is written.
 
 
 ## Render block (milestone 1.0, ADR-020)

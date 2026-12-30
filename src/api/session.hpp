@@ -579,6 +579,8 @@ void registerAssetTools(ai::ToolRegistry& registry);
 void registerReferenceTools(ai::ToolRegistry& registry);
 // ADR-3296: footage.look, footage.split, footage.read (api/footage_tools.cpp).
 void registerFootageTools(ai::ToolRegistry& registry);
+// ADR-3413: project.export (api/export_tool.cpp).
+void registerExportTool(ai::ToolRegistry& registry);
 // ADR-2204: view.get_state, view.set_mode (api/view_tools.cpp).
 void registerViewTools(ai::ToolRegistry& registry);
 void registerNavTools(ai::ToolRegistry& registry);   // ADR-2225 piece E

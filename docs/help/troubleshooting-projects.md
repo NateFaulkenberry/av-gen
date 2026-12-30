@@ -34,11 +34,10 @@ AV Gen reports this on load: *"N cue preset(s) take over N value(s) the scene se
 paths. Either remove the paths from the preset or stop setting them in the scene. See
 [Presets and macros](help://modulation/presets-and-macros).
 
-## Export Bundle failed
+## Export for Sharing failed
 
-The message names the file, and nothing has been written. The commonest is *"the project uses
-'<path>', which is missing"*: put the file back, or take out what uses it, and export again. Another is
-that the folder holds the project that is open: choose a different folder.
+The message says why, and nothing has been written. The commonest is *"the project uses '<path>', which is missing"*: put the
+file back, or take out what uses it, and export again.
 
 ## The project was renamed or moved while it was open
 

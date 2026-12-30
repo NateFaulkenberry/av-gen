@@ -18,7 +18,8 @@ list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/cinematic.cpp")
 list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/song_plan.cpp"
                                "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp")
 # ADR-3411: which file a project folder's project is, and its name. The tools and the interface ask too.
-list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/project_package.cpp")
+list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/project_package.cpp"
+                               "${CMAKE_CURRENT_SOURCE_DIR}/app/project_export.cpp") # ADR-3413
 if(APPLE)
     # Native video export (AVFoundation) is Objective-C++; the portable stub is for other platforms.
     file(GLOB_RECURSE AVGEN_CORE_OBJCXX_SOURCES CONFIGURE_DEPENDS assets/*.mm comp/*.mm music/providers/*.mm footage/*.mm)
@@ -199,7 +200,8 @@ file(GLOB_RECURSE AVGEN_APP_SOURCES CONFIGURE_DEPENDS app/*.cpp)
 list(REMOVE_ITEM AVGEN_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/cinematic.cpp"
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/song_plan.cpp"
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp"
-                                   "${CMAKE_CURRENT_SOURCE_DIR}/app/project_package.cpp")
+                                   "${CMAKE_CURRENT_SOURCE_DIR}/app/project_package.cpp"
+                                   "${CMAKE_CURRENT_SOURCE_DIR}/app/project_export.cpp")
 
 add_executable(avgen ${AVGEN_APP_SOURCES})
 include(StdTypeinfoCheck)

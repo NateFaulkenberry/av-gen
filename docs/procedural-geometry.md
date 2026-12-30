@@ -206,7 +206,7 @@ Keep amounts modest and let the deformers' own `speed` provide motion when the m
 
 Store a preset (Presets tab) to snapshot every procedural parameter; morphing between presets
 morphs the world continuously because every field is a parameter. Save the project to keep the
-scene file, routes, presets and timeline together; `--export-bundle` packages it.
+scene file, routes, presets and timeline together; `--export-project` makes a copy to share.
 
 ## Rendering offline
 

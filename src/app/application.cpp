@@ -207,8 +207,12 @@ std::string usageText() {
            "  --scene <file>      load a glTF/GLB scene (default: built-in orb)\n"
            "  --env <file>        load an equirectangular .hdr environment map\n"
            "  --composition <f>   load a scene composition file (avgen-scene JSON)\n"
-           "  --export-bundle <d> write <d>/project.json with a copy of every file the project uses\n"
-           "                      (headless)\n"
+           "  --export-project <Name.avgen>  with --project: a copy of the project for sharing, with every\n"
+           "                      file it uses and nothing that was only the work on it. Never replaces\n"
+           "                      anything. Headless, no GPU\n"
+           "  --with-sources      with --export-project: also the Blender and Houdini source files\n"
+           "  --with-videos       with --export-project: also the finished videos in renders/\n"
+           "  --with-recordings   with --export-project: also the live recordings\n"
            "  --render <out>      offline render (headless) to a PNG sequence directory or a video file\n"
            "  --pathtrace <out.exr>  CPU path trace (headless, no GPU) of one frame to scene-linear EXR;\n"
            "                      takes its resolution from --size\n"
@@ -890,10 +894,21 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
                 return fail("--quality expects an integer");
             }
             ++i;
-        } else if (arg == "--export-bundle") {
-            auto v = need(i, "--export-bundle");
+        } else if (arg == "--export-project") {
+            auto v = need(i, "--export-project");
             if (!v) return std::unexpected(v.error());
-            options.bundle = *v;
+            options.exportProject = *v;
+            ++i;
+        } else if (arg == "--with-sources") {
+            options.exportBoxes.sources = true;
+        } else if (arg == "--with-videos") {
+            options.exportBoxes.videos = true;
+        } else if (arg == "--with-recordings") {
+            options.exportBoxes.recordings = true;
+        } else if (arg == "--export-order") { // Studio's own, not in the help
+            auto v = need(i, "--export-order");
+            if (!v) return std::unexpected(v.error());
+            options.exportOrder = *v;
             ++i;
         } else if (arg == "--composition") {
             auto v = need(i, "--composition");
@@ -1567,6 +1582,7 @@ Application::~Application() {
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
     viewerImageCache_.reset();
     clipTextures_.reset();
+    exporting::Exporter::shared().stopAndWait(); // ADR-3413: its process ends with this one
     projectUi_.reset(); // ADR-2272: it calls through the operator's client
     gizmoSession_.reset(); // ADR-2423: an open drag is rolled back through the client, before the client goes
     operatorPoller_.reset();
@@ -3701,6 +3717,23 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (projectUi_ != nullptr) {
         host.banners = ui::studio::projectBanners(*projectUi_, *store_, projectSurfaces_); // the shell's strip
     }
+    // ADR-3413: an export is an item in the status bar while it runs, and a notification when it has ended.
+    const exporting::State exportState = exporting::Exporter::shared().state();
+    host.exporting = ui::studio::exportStatus(exportState);
+    host.openExporting = [this] { projectSurfaces_.exportWanted = true; };
+    if (!exportState.running && exportState.id != seenExport_) {
+        seenExport_ = exportState.id;
+        if (const ui::studio::ExportEnd end = ui::studio::exportEnd(exportState); !end.title.empty()) {
+            ui::studio::Notification n;
+            n.severity = end.ok ? ui::studio::Severity::Success : ui::studio::Severity::Error;
+            n.title = end.title;
+            n.body = end.body;
+            n.source = "Project";
+            n.actionCommand = end.ok ? "file.show_exported" : "";
+            n.overShow = true;
+            (void)store_->notify(std::move(n), host.now);
+        }
+    }
     // C1, the one-writer guard: while an agent task holds the writer the legacy panels draw disabled and the viewport
     // editor is read-only. No banner: one that came and went with every task moved the whole window (owner,
     // 2026-12-07). The status bar's agent item says Claude is working and opens Create, whose Send button is Stop while it runs, and a
@@ -3920,6 +3953,32 @@ void Application::initProjectExperience() {
         const std::string name = projectUi_->appState().name;
         ui::studio::openSaveAsSheet(projectSurfaces_, name.empty() ? std::string("Untitled") : name + " copy");
     }, gate(&AppState::saveAs));
+    commands_.rebind(cmd::kExportProject, [this] {
+        ui::studio::openExportSheet(projectSurfaces_, *projectUi_, exporting::usedFiles(*engine_));
+    }, [this, saveAs = gate(&AppState::saveAs)] {
+        if (exporting::Exporter::shared().state().running) {
+            return ui::session::Gate{ui::session::GateState::Disabled, "A copy is being exported", {}};
+        }
+        return saveAs();
+    });
+    ui::shell::Command shown; // what the notification of a finished export offers
+    shown.id = "file.show_exported";
+    shown.label = "Show Exported Copy in Finder";
+    shown.category = "File";
+    shown.help = "the copy the last Export for Sharing made";
+    shown.gate = [] {
+        return exporting::Exporter::shared().state().report
+                   ? ui::session::Gate::ok()
+                   : ui::session::Gate{ui::session::GateState::Disabled, "Nothing has been exported yet", {}};
+    };
+    shown.run = [] {
+        if (const auto done = exporting::Exporter::shared().state(); done.report) {
+            revealFile(done.report->item);
+        }
+    };
+    if (auto r = commands_.add(shown); !r) {
+        log::warn("studio: {}", r.error().message);
+    }
     ui::shell::Command close;
     close.id = "file.close_project";
     close.label = "Close Project";
@@ -3994,6 +4053,18 @@ ui::studio::SurfaceHost Application::projectSurfaceHost() {
     };
     host.revealInFinder = [](const std::filesystem::path& file) { revealFile(file); };
     host.copyText = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    host.exportProject = [this](const std::filesystem::path& target, const exporting::Boxes& boxes, bool replace) -> Result<void> {
+        auto scratch = exporting::Scratch::make();
+        if (!scratch) {
+            return std::unexpected(scratch.error());
+        }
+        storeOutputsToProject();
+        auto order = exporting::prepare(*engine_, target, boxes, replace, (*scratch)->folder());
+        if (!order) {
+            return std::unexpected(order.error());
+        }
+        return exporting::Exporter::shared().start(std::move(*order), std::move(*scratch));
+    };
     host.openSettings = [this] {
         panel_->settings.show(ui::SettingsPanel::Section::General);
         shell_.openSettings();
@@ -5189,29 +5260,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->onAddGltfNode = addAssetNode(scene::NodeKind::Gltf, platform::Window::DialogKind::Scene);
         panel_->onAddSceneNode = addAssetNode(scene::NodeKind::Scene, platform::Window::DialogKind::Any);
         // ADR-2272: File > Save Project and Save Project As are the project flows (initProjectExperience).
-        panel_->onExportBundle = [this] {
-            window_->saveFileDialog(platform::Window::SaveKind::Project, [this](std::string path) {
-                if (path.empty()) {
-                    return;
-                }
-                // The dialog picks a file name; the bundle is the folder of that name.
-                std::filesystem::path dir(path);
-                if (dir.extension() == ".json") {
-                    dir.replace_extension();
-                }
-                if (auto r = engine_->exportBundle(dir); !r) {
-                    log::error("bundle: {}", r.error().message);
-                    panel_->setStatus(r.error().message);
-                } else if (!r->missing.empty()) {
-                    panel_->setStatus(fmt::format("bundle exported to {}; {} file(s) that its models name were missing already",
-                                                  dir.filename().string(), r->missing.size()));
-                } else {
-                    // ADR-2270: an export is not an open. The bundle is not the project being worked on, so it is
-                    // not a recent project either.
-                    panel_->setStatus("bundle exported to " + dir.filename().string());
-                }
-            });
-        };
         // ADR-2270: missing entries stay in the list (Home marks them, with Locate and Remove); the legacy menu, which
         // has neither, shows the present ones.
         panel_->recentProjects = recent_.presentPaths();
@@ -8562,12 +8610,6 @@ int Application::run() {
             return code == 0 ? 6 : code;
         }
         log::info("scene saved to {}", options_.saveScene->string());
-    }
-    if (options_.bundle) {
-        if (auto r = engine_->exportBundle(*options_.bundle); !r) {
-            log::error("bundle: {}", r.error().message);
-            return code == 0 ? 6 : code;
-        }
     }
     return code;
 }

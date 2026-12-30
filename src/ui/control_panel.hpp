@@ -143,7 +143,6 @@ public:
     std::function<void()> onSaveProject;      // Save As
     std::function<void()> onSaveProjectHere;  // Save to the current project path
     std::function<void()> onNewProject;
-    std::function<void()> onExportBundle;
     std::function<void(const std::filesystem::path&)> onOpenRecent;
     std::vector<std::filesystem::path> recentProjects; // shown in File > Open Recent
     // ADR-3351: the open project's earlier versions, newest first, by name; choosing one puts it back.

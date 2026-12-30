@@ -1,4 +1,4 @@
-// QA pass 2026-09-28: `--export-bundle` without `--headless` opened the live windowed app, and on
+// QA pass 2026-09-28: an export without `--headless` opened the live windowed app, and on
 // exit that app wrote the person's recent-files list and editor layout. A batch flag must imply
 // `--headless`; parseArgs asks app::flagImpliesHeadless for every argument.
 
@@ -8,8 +8,8 @@
 
 using avgen::app::flagImpliesHeadless;
 
-TEST_CASE("Every batch flag implies --headless, --export-bundle included", "[app][cli]") {
-    CHECK(flagImpliesHeadless("--export-bundle"));
+TEST_CASE("Every batch flag implies --headless, --export-project included", "[app][cli]") {
+    CHECK(flagImpliesHeadless("--export-project"));
     CHECK(flagImpliesHeadless("--render"));
     CHECK(flagImpliesHeadless("--pathtrace"));
     CHECK(flagImpliesHeadless("--hybrid")); // ADR-2256

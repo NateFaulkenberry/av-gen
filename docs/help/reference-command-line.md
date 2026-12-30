@@ -113,9 +113,13 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 Every other run (`--headless`, `--render`, `--capture`, `--capture-ui`, `--ui-script`, `--ai-script`,
 the audits) opens neither unless `--osc-port`/`--osc-bind` or `--midi` asks.
 
-`--save-project <f>` writes the project on exit; `--export-bundle <d>` writes a bundle. With
+`--save-project <f>` writes the project on exit. With
 `--drop-pinned-overrides` the save leaves out values that only repeat the scene's (what a save before
 ADR-2132 wrote), so scene-file edits reach them again.
+
+`--project <project> --export-project <Name.avgen>` makes a copy for sharing and ends: no window, no GPU, and it never
+replaces anything. Add `--with-sources`, `--with-videos` or `--with-recordings` for what is otherwise left out. See
+[Projects and files](help://start/projects).
 
 ## Shows and the GPU
 
@@ -306,7 +310,7 @@ build may ask whether `codesign` can use the key in your keychain; choose Always
 | 3 | the GPU device was lost |
 | 4 | `--capture` could not write its file |
 | 5 | the run finished but reported GPU errors |
-| 6 | `--save-project` or `--export-bundle` failed on exit |
+| 6 | `--save-project` failed on exit |
 
 > [!NOTE]
 > `--format` reports its own error as *"--output expects png, exr or video"*, naming the wrong flag.

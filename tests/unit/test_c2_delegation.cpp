@@ -239,6 +239,12 @@ TEST_CASE("Role allowlists: the art agent has no engine writes; nobody is offere
     CHECK(ai::roleMayCall("avgen", "project.save", tools));
     CHECK_FALSE(ai::roleMayCall("engine", "project.save", tools));
     CHECK_FALSE(ai::roleMayCall("art", "project.save", tools));
+    // So is a copy for sharing (ADR-3413).
+    REQUIRE(tools.find("project.export") != nullptr);
+    CHECK(ai::roleMayCall("avgen", "project.export", tools));
+    CHECK_FALSE(ai::roleMayCall("engine", "project.export", tools));
+    CHECK_FALSE(ai::roleMayCall("art", "project.export", tools));
+    CHECK_FALSE(ai::roleMayCall("reviewer", "project.export", tools));
     CHECK_FALSE(ai::roleMayCall("somebody", "parameter.get", tools));
     CHECK_FALSE(ai::roleMayCall("", "parameter.get", tools));
 }

@@ -98,6 +98,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"project.create", LiveShow::Never},
     {"project.save", LiveShow::Never},
     {"project.save_as", LiveShow::Never},
+    {"project.export", LiveShow::Never}, // ADR-3413: a CPU job that copies the project
     {"project.open", LiveShow::Never},
     {"project.close", LiveShow::Never},
     {"world.generate", LiveShow::Never},

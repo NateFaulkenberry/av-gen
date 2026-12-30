@@ -650,6 +650,12 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         left.push_back(std::move(it));
     }
+    if (!host.exporting.empty()) {
+        Item it{std::string(kit::icon::kExternal) + " " + host.exporting, p.processing, 0, 3};
+        it.tip = "Show the export, or stop it";
+        it.click = host.openExporting;
+        left.push_back(std::move(it));
+    }
     if (!frame.playingLine.empty()) {
         left.push_back({frame.playingLine, p.held, 0, 2}); // ADR-3342
     }

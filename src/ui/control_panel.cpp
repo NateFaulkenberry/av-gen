@@ -309,7 +309,6 @@ void ControlPanel::contributeCommands(shell::CommandRegistry& registry, app::Eng
         }
     });
     bindCallback(shell::cmd::kSaveProjectAs, &onSaveProject);
-    bindCallback("file.export_bundle", &onExportBundle);
     bindCallback("file.open_audio", &onOpenAudio);
     bindCallback("file.open_scene", &onOpenScene);
     bindCallback("file.open_environment", &onOpenEnvironment);

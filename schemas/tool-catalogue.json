@@ -14710,6 +14710,92 @@
       "annotations": {
         "destructive": false,
         "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "copying a whole project competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Make a copy of the open project to give to someone: one item, Name.avgen, with the project, its scene and settings and every file they use, and the credits and licences of those files. Only when the person asks for it, never as a last step of other work. It is the project as it is now, changes that are not saved included; the project itself is not saved or changed. Always left out: chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the project does not use. Three things can be added, and all are off: turn one on ONLY when the person asked for that thing, as a recording can hold a voice and a source file can hold the names of folders on this Mac. Without `path` the copy goes beside the project as \"<Name> (shared).avgen\". It never replaces anything: a taken place is refused with a free name. One export runs at a time, the person's or yours. A job: job.wait gives {path, bytes, files, leftOut}; job.cancel stops it and leaves nothing. Tell the person where the copy is and what was left out.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "includeRecordings": {
+            "description": "Add the live recordings, which can hold a voice (default false: only when asked for)",
+            "type": "boolean"
+          },
+          "includeSources": {
+            "description": "Add the Blender and Houdini files the used models were made in (default false: only when asked for)",
+            "type": "boolean"
+          },
+          "includeVideos": {
+            "description": "Add the finished videos in renders/ (default false: only when asked for)",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Where the copy goes, a full path ending in .avgen, when the person named a place this session may write to",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "project_export",
+      "name": "project.export",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "export",
+            "type": "string"
+          },
+          "path": {
+            "description": "Where the copy will be",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool",
+          "path"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Export the project for sharing"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
         "executionClass": "read",
         "expensive": false,
         "idempotent": true,

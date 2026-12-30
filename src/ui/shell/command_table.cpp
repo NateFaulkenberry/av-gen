@@ -49,7 +49,7 @@ std::vector<Command> studioCommands() {
     add({cmd::kSaveProject, "Save Project", "File", 1, {"Cmd+S"}, false,
          "save to the project's file; Save As when it has none"});
     add({cmd::kSaveProjectAs, "Save Project As...", "File", 1, {"Cmd+Shift+S"}, false, "save a copy at a new path"});
-    add({"file.export_bundle", "Export Bundle...", "File", 1, {}, false, "a folder holding the project and its files"});
+    add({cmd::kExportProject, "Export for Sharing...", "File", 1, {}, false, "a copy of the project with the files it uses"});
     add({"file.open_audio", "Open Audio...", "File", 2, {}, false, "load a music file into this project"});
     add({"file.open_scene", "Open Scene (glTF)...", "File", 2, {}, false, "open a glTF scene"});
     add({"file.open_environment", "Open Environment (HDR)...", "File", 2, {}, false, "an HDR environment map"});

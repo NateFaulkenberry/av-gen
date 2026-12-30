@@ -129,6 +129,7 @@ struct Plan {
     fs::path from;   // the old project's folder; empty when the session has none, or it is the same folder
     fs::path to;     // the new project's folder
     bool copies = true;  // false: every file stays where it is and only its name in the scene changes
+    bool notes = true; // what is noted about a file goes with it
     std::function<bool(const fs::path&)> canRead;
     const assets::AssetRegistry* registry = nullptr;
 
@@ -206,7 +207,7 @@ struct Plan {
         }
         add(source, dest);
         // What is recorded about a file goes where the file goes.
-        if (const fs::path note = assets::notesFileOf(source); isFile(note) && (!canRead || canRead(note))) {
+        if (const fs::path note = assets::notesFileOf(source); notes && isFile(note) && (!canRead || canRead(note))) {
             add(note, assets::notesFileOf(dest));
         }
         follow(source, dest, body, depth);
@@ -768,8 +769,8 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     const std::string stem = file.stem().string();
     const fs::path sceneFile = sceneFileForSave(file, true);
 
-    const std::string notDone = options.keepSession ? "The bundle was not written, and nothing was changed"
-                                                    : "The project was not saved, and nothing was changed";
+    const std::string notDone = options.forSharing ? "The copy was not made, and nothing was changed"
+                                                   : "The project was not saved, and nothing was changed";
 
     // ---- decide
     Plan plan;
@@ -782,6 +783,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     }
     plan.copies = options.copyFiles;
     plan.canRead = options.canRead;
+    plan.notes = !options.forSharing;
     plan.registry = &registry_;
     for (const auto& [from, to] : options.copies) {
         plan.add(realPath(from), plan.to / to);
@@ -798,8 +800,8 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (sonic_) {
         project(sonic_->notesPath, "audio");
     }
-    // ADR-3335: Save As carries the project's takes. A bundle leaves them out: a take's sound may hold a voice.
-    if (options.copyFiles && !options.keepSession && !plan.from.empty()) {
+    // ADR-3335: Save As carries the project's takes. A shared copy has them only when asked: their sound may hold a voice.
+    if (options.copyFiles && options.takes && !plan.from.empty()) {
         std::error_code ec;
         for (fs::directory_iterator take(plan.from / "takes", ec), end; !ec && take != end; take.increment(ec)) {
             // The projects a take switched to are beside its events (`scene-1.json`, ...).
@@ -849,7 +851,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                           plan.to, 0);
         missingInScene.assign(plan.missing.begin() + static_cast<std::ptrdiff_t>(known), plan.missing.end());
     }
-    if (options.keepSession) { // whoever gets it has only what is in it
+    if (options.forSharing) { // whoever gets it has only what is in it
         for (const auto* list : {&plan.missing, &plan.skipped}) {
             for (const fs::path& gone : *list) {
                 if (!plan.modelsLack.contains(gone)) {
@@ -913,7 +915,11 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     const auto step = [&](const char* name) -> Result<void> { return options.checkpoint ? options.checkpoint(name) : Result<void>{}; };
     Swap swap(plan.to);
     if (auto r = swap.open(stem); !r) return refuse(r.error().message);
-    for (const Plan::File* f : toCopy) {
+    for (std::size_t i = 0; i < toCopy.size(); ++i) {
+        const Plan::File* f = toCopy[i];
+        if (options.copying) {
+            if (auto r = options.copying(i, toCopy.size()); !r) return refuse(r.error().message);
+        }
         if (auto r = f->text ? swap.write(f->to, *f->text) : swap.copy(f->from, f->to); !r) {
             return refuse(fmt::format("{}: '{}' could not be copied: {}", notDone, f->from.string(), r.error().message));
         }
@@ -1016,7 +1022,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                 return refuse(fmt::format("{}. The scene uses {} missing: {}. "
                                           "Put {} back, or take out what uses {}, and save again.{}",
                                           notDone, one ? "a file that is" : "files that are", names, one ? "it" : "them", one ? "it" : "them",
-                                          projectPath_.empty() || options.keepSession ? "" : " Save still works, and keeps your changes in the open project."),
+                                          projectPath_.empty() || options.forSharing ? "" : " Save still works, and keeps your changes in the open project."),
                               missingInScene.front());
             }
             std::string why = opened ? fmt::format("it would open without {}", leftOut) : opened.error().message;
@@ -1098,9 +1104,6 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             if (node.contains("asset")) {
                 live->asset = node["asset"].get<std::string>();
             }
-            if (options.keepSession) {
-                continue;
-            }
             // What these built is there already, from the same bytes.
             if (const json* source = at(node, "/procedural/source/asset"); source != nullptr && !live->procedural.source.asset.empty()) {
                 live->procedural.source.asset = source->get<std::string>();
@@ -1123,7 +1126,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             return comp->toJson() == document;
         };
         const fs::path oldFolder = before.composition.empty() ? registryBefore : realPath(before.composition).parent_path();
-        bool same = options.keepSession || agrees(); // a bundle's names are not the session's for long
+        bool same = agrees();
         if (!same) {
             // An entity took in its profile when the scene was read, and nothing opens that file again. So where only those
             // names differ the open scene stays, and with it everything that runs in it. Any other file is opened by its name
@@ -1169,14 +1172,13 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (auto kept = package::keepRecord(file); !kept) {
         log::warn("save: {}", kept.error().message);
     }
-    if (options.keepSession) {
-        restoreSessionFiles(std::move(before), rebuilt);
-    } else {
-        followed.go = nullptr;
-        setProjectPath(asGiven(file));
-        projectBaseline_ = std::move(doc);
-        projectBaselineValid_ = true;
-        revisions_.savedAt = revisions_.project; // ADR-2154
+    followed.go = nullptr;
+    setProjectPath(asGiven(file));
+    projectBaseline_ = std::move(doc);
+    projectBaselineValid_ = true;
+    revisions_.savedAt = revisions_.project; // ADR-2154
+    for (const auto& [from, to] : plan.placed) {
+        report.files.emplace_back(from, asGiven(to));
     }
     for (auto* list : {&report.created, &report.overwritten, &report.copied}) {
         std::ranges::transform(*list, list->begin(), asGiven);
@@ -1187,15 +1189,6 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         log::warn("save: '{}' was missing before the save, and still is", gone.string());
     }
     return report;
-}
-
-std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::exportBundle(const fs::path& dir) {
-    const fs::path file = fs::absolute(dir) / "project.json";
-    std::error_code ec;
-    if (!projectPath_.empty() && fs::equivalent(projectPath_, file, ec)) {
-        return std::unexpected(SaveAsFailure{fmt::format("'{}' is the project that is open. Choose another folder for the bundle.", file.string()), file, true});
-    }
-    return saveProjectAs(file, SaveAsOptions{.overwrite = true, .keepSession = true});
 }
 
 json Engine::sceneFromHistory(json document) const {

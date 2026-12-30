@@ -1573,6 +1573,110 @@ void addProjectTests(std::vector<TestDef>& out) {
         backHome(t);
         out.push_back(t.take());
     }
+    {
+        // ADR-3413: the sheet, the second process and the notification, by real clicks. The fault this looks for: a copy that has
+        // the work around the project in it, or a session that changed by making one.
+        constexpr const char* kExport = "Export for Sharing##studio";
+        const auto copyAt = [] { return projectsFolder() / "Shore to share.avgen"; };
+        T t("project.export-for-sharing", "project",
+            "Export for Sharing makes a copy with the edit that is not saved and without the work files, and the project stays open");
+        t.home()
+            .screen("Home, Export for Sharing")
+            .component("File > Export for Sharing")
+            .expect("the boxes are off; the copy has the edit, not the chat; Studio still has the project open and edited; the same name again "
+                    "asks before it replaces")
+            .step("Home", atHome, 20.0)
+            .step("a project with work files around it",
+                  [copyAt](Driver& d) {
+                      const fs::path dir = projectsFolder() / "Shore";
+                      std::error_code ec;
+                      fs::remove_all(dir, ec);
+                      fs::remove_all(copyAt(), ec);
+                      fs::create_directories(dir / "art" / "tmp", ec);
+                      fs::create_directories(dir / "renders", ec);
+                      std::ofstream(dir / "art" / "tmp" / "work.txt") << "work";
+                      std::ofstream(dir / "renders" / "shore.mp4") << "a video";
+                      using nlohmann::json;
+                      std::ofstream(dir / "Shore.scene.json")
+                          << json{{"format", "avgen-scene"}, {"version", 1}, {"nodes", json::array({json{{"name", "rock"}, {"kind", "group"}}})}}.dump();
+                      std::ofstream(dir / "Shore.json")
+                          << json{{"format", "avgen-project"}, {"version", 1},
+                                  {"assets", {{"scene", {{"kind", "composition"}, {"path", "Shore.scene.json"}}}}}}
+                                 .dump();
+                      d.answerNextDialog((dir / "Shore.json").string());
+                      return StepResult::done();
+                  })
+            .click("Open...", exactly(kHome, "Open..."))
+            .waitFor("open", [](Driver& d) { return d.projectOpen(); }, "the project to open", 30.0)
+            .step("an edit that is not saved",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 43.75}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the project to say it is edited", 5.0);
+        const auto openSheet = [&] {
+            t.click("File", exactly(kMenuBar, "File"))
+                .click("Export for Sharing...", in("##Menu_", "Export for Sharing..."))
+                .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kExport); }, "Export for Sharing", 3.0)
+                .type("name", byId(kExport, "##export-name"), "Shore to share")
+                .step("the folder (the OS dialog's answer)",
+                      [](Driver& d) {
+                          d.answerNextDialog(projectsFolder().string());
+                          return StepResult::done();
+                      })
+                .click("Choose... (location)", byId(kExport, "Choose...##location"))
+                .frames("the answer arrives", 30)
+                .capture("project-export-for-sharing");
+        };
+        const auto ended = [&] {
+            t.waitFor("the notification", [](Driver& d) {
+                 const auto& notes = d.store().notifications.history;
+                 return !notes.empty() && notes.back().title == "Exported Shore to share" && !notes.back().read;
+             }, "Studio to say that the copy is there", 60.0);
+        };
+        openSheet();
+        t.click("Export", exactly(kExport, "Export"))
+            .waitFor("the sheet closes", [](Driver& d) { return !d.windowOpen(kExport); }, "the sheet to close", 5.0);
+        ended();
+        t.check("the copy has the edit and no work files, and the project is as it was", [copyAt](Driver& d) -> std::optional<std::string> {
+             std::error_code ec;
+             if (auto missing = fileHas(copyAt() / "Shore to share.json", "43.75")) {
+                 return missing;
+             }
+             for (const char* not_ : {"art", "renders", "takes"}) {
+                 if (fs::exists(copyAt() / not_, ec)) {
+                     return std::string("the copy has ") + not_;
+                 }
+             }
+             if (d.projectFile().filename() != "Shore.json" || !d.store().session.dirty()) {
+                 return std::string("the open project changed");
+             }
+             std::ofstream(copyAt() / "marker.txt") << "the first copy";
+             return std::nullopt;
+         });
+        openSheet();
+        t.click("Finished videos", exactly(kExport, "Finished videos"))
+            .click("Export", exactly(kExport, "Export"))
+            .frames("it asks", 4)
+            .check("nothing was replaced yet", [copyAt](Driver& d) -> std::optional<std::string> {
+                std::error_code ec;
+                return d.windowOpen(kExport) && fs::exists(copyAt() / "marker.txt", ec) ? std::nullopt
+                                                                                       : std::optional<std::string>("it did not ask first");
+            })
+            .capture("project-export-replace")
+            .click("Replace", exactly(kExport, "Replace"))
+            .waitFor("the new copy", [copyAt](Driver&) {
+                std::error_code ec;
+                return fs::exists(copyAt() / "renders" / "shore.mp4", ec) && !fs::exists(copyAt() / "marker.txt", ec);
+            }, "the second copy in the first one's place", 60.0)
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saved", [](Driver& d) { return !d.store().session.dirty(); }, "Save to finish", 10.0)
+            .step("close", closeProject)
+            .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
+        backHome(t);
+        out.push_back(t.take());
+    }
 
     {
         // Self-contained: it opens a project of its own (a copy of the Audio Response Lab example in this test's own

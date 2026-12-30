@@ -155,6 +155,7 @@ inline constexpr ToolId footage_look{.name = "footage.look", .domain = "footage"
 inline constexpr ToolId footage_split{.name = "footage.split", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
 inline constexpr ToolId footage_read{.name = "footage.read", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
 inline constexpr ToolId footage_compare{.name = "footage.compare", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
+inline constexpr ToolId project_export{.name = "project.export", .domain = "project", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "copying a whole project competes with the live frame for the machine"};
 inline constexpr ToolId view_get_state{.name = "view.get_state", .domain = "view", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId view_set_mode{.name = "view.set_mode", .domain = "view", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId nav_get_state{.name = "nav.get_state", .domain = "nav", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
@@ -226,7 +227,7 @@ inline constexpr ToolId harmony_set{.name = "harmony.set", .domain = "harmony", 
 inline constexpr ToolId harmony_remove{.name = "harmony.remove", .domain = "harmony", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 212> kAll{
+inline constexpr std::array<ToolId, 213> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -370,6 +371,7 @@ inline constexpr std::array<ToolId, 212> kAll{
     footage_split,
     footage_read,
     footage_compare,
+    project_export,
     view_get_state,
     view_set_mode,
     nav_get_state,

@@ -439,7 +439,10 @@ public:
         // False for an ordinary save that has to write the scene into another folder than its own: the files the scene
         // names stay where they are and are named from there.
         bool copyFiles = true;
-        bool keepSession = false; // the session stays with the project it has; and a file that is missing is an error
+        bool forSharing = false; // ADR-3413: a file that is missing is an error, and notes about files stay behind
+        bool takes = true;       // the project's recordings
+        // Before each file is copied: how many are done, of how many. An error stops the save.
+        std::function<Result<void>(std::size_t, std::size_t)> copying;
         std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies; // further files -> relative place
         std::function<bool(const std::filesystem::path&)> canRead;  // a file it refuses stays where it is
         std::function<std::string(const std::filesystem::path&)> refusesWrite; // why a place may not be written; empty: it may
@@ -453,6 +456,7 @@ public:
         std::vector<std::filesystem::path> copied;      // those of both that are not the project or its scene
         std::vector<std::filesystem::path> skipped;     // files `canRead` refused
         std::vector<std::filesystem::path> missing;     // files the project names that were not there before the save either
+        std::vector<std::pair<std::filesystem::path, std::filesystem::path>> files; // every file it uses, from where to where
     };
     struct SaveAsFailure {
         std::string message;
@@ -785,11 +789,6 @@ public:
     // Every file the current session references (audio, environment, scene files and their
     // assets recursively, shader layers), absolute, without duplicates.
     [[nodiscard]] std::vector<std::filesystem::path> referencedFiles() const;
-    // ADR-3278: writes <dir>/project.json with its scene and a copy of every file they use, the way Save As does, and leaves
-    // this session where it is. Refused, with nothing written, when a file is missing or would be left behind. A bundle
-    // that is there already is replaced.
-    [[nodiscard]] std::expected<SaveAsReport, SaveAsFailure> exportBundle(const std::filesystem::path& dir);
-
     // ---- the 2D composition (ADR-083) ----
     // The layer stack drawn over the finished 3D frame. Every layer property is a parameter in
     // params(), registered before the timeline binds, so layers keyframe on the *same* timeline as

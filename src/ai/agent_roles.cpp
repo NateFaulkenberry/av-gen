@@ -391,7 +391,8 @@ bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistr
     }
     // ADR-3157: the orchestrator may save the project when the person asks; the agents work inside its request and
     // never do. (Save As is the person's choice of a path, and no role has it.)
-    if (tool == "project.save") {
+    // ADR-3413: a copy for sharing is the person's request too.
+    if (tool == "project.save" || tool == "project.export") {
         return role == "avgen";
     }
     if (role == "avgen" || role == "engine") {
