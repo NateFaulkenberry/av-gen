@@ -52,6 +52,11 @@ light, including the types that get no map at all. It is a short screen-space ma
 the small occlusions a 2048-pixel cascade cannot resolve — the join where an object meets the
 ground.
 
+In a render or a still the march also leaves out two kinds of false shadow. On a coarse mesh with smooth normals it is not
+used where a triangle is turned away from the light, which gave dark teeth along the edge of the lit side. And it ignores
+whatever does not stand above the surface it starts from, which gave dots on far flat ground. The live view still has both,
+because the tests cost too much there.
+
 Contact shadows do not survive being computed at reduced resolution. They are exactly the signal
 that does not, which is why the shadow mask covers the map term and leaves the contact march at
 full resolution.

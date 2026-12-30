@@ -24,6 +24,7 @@
 #include "core/error.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/readback_ring.hpp"
+#include "gpu/shader_library.hpp"
 #include "rendering/composition_renderer.hpp"
 #include "rendering/scene_renderer.hpp"
 
@@ -412,7 +413,7 @@ private:
 
     const std::uint64_t id_;
     gpu::Context& context_;
-    gpu::ShaderLibrary& shaders_;
+    gpu::ShaderLibrary shaders_; // forRenders() of the one given
     std::unique_ptr<Engine> engine_;
     std::unique_ptr<TakeRender> take_; // after engine_, which it plays into
     RenderSettings settings_;

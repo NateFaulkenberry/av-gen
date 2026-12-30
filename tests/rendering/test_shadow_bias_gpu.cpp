@@ -25,6 +25,7 @@
 #include <catch2/generators/catch_generators_range.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -496,24 +497,32 @@ TEST_CASE("one pass takes the second look at the cascades: the mask, or a pass o
     CHECK(widthAt(QualityTier::High, 4) == 0u);      // and High keeps the lookup it had
 }
 
+namespace {
+
+// A folder with a shadows.wgsl in which each `first` is replaced with its `second`. The caller removes it.
+std::filesystem::path spoiledShadows(const char* name, const std::vector<std::pair<std::string, std::string>>& swaps) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / name;
+    std::filesystem::create_directories(folder);
+    std::ifstream in(std::filesystem::path(AVGEN_SHADER_SOURCE_DIR) / "shadows.wgsl", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    for (const auto& [was, becomes] : swaps) {
+        const auto at = text.find(was);
+        REQUIRE(at != std::string::npos);
+        text.replace(at, was.size(), becomes);
+    }
+    std::ofstream(folder / "shadows.wgsl", std::ios::binary) << text;
+    return folder;
+}
+
+} // namespace
+
 TEST_CASE("High takes nothing of the smaller bias and the second look", "[gpu][shadows][adr3376]") {
     // The shaders with both spoiled: a push of a hundred texels, and a second look that finds a caster everywhere. High's
     // picture is the same to the byte, because it never comes to them. Offline's is not, so the spoiled shaders were read.
     const std::filesystem::path source(AVGEN_SHADER_SOURCE_DIR);
-    const std::filesystem::path spoiled = std::filesystem::temp_directory_path() / "avgen-adr3376-spoiled";
-    std::filesystem::create_directories(spoiled);
-    {
-        std::ifstream in(source / "shadows.wgsl", std::ios::binary);
-        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        const auto swap = [&](const std::string& from, const std::string& to) {
-            const auto at = text.find(from);
-            REQUIRE(at != std::string::npos);
-            text.replace(at, from.size(), to);
-        };
-        swap("return clamp(missing, CASCADE_PUSH_FLOOR, most);", "return 100.0;");
-        swap("return 1.0 - clamp(cover * 2.0 - 1.0, 0.0, 1.0);", "return 0.0;");
-        std::ofstream(spoiled / "shadows.wgsl", std::ios::binary) << text;
-    }
+    const std::filesystem::path spoiled = spoiledShadows(
+        "avgen-adr3376-spoiled", {{"return clamp(missing, CASCADE_PUSH_FLOOR, most);", "return 100.0;"},
+                                  {"return 1.0 - clamp(cover * 2.0 - 1.0, 0.0, 1.0);", "return 0.0;"}});
     auto ctx = makeContext();
     const auto picture = [&](std::vector<std::filesystem::path> from, rendering::QualityTier tier) {
         gpu::ShaderLibrary shaders(*ctx, std::move(from));
@@ -530,5 +539,271 @@ TEST_CASE("High takes nothing of the smaller bias and the second look", "[gpu][s
     using rendering::QualityTier;
     CHECK(picture({source}, QualityTier::High) == picture({spoiled, source}, QualityTier::High));
     CHECK(picture({source}, QualityTier::Offline) != picture({spoiled, source}, QualityTier::Offline));
+    std::filesystem::remove_all(spoiled);
+}
+
+// ---- ADR-3377: the contact march meets the surface it starts on ----
+
+namespace {
+
+// Towards a sun ahead of the camera and to its left. The march then goes away from the eye, behind what the depth buffer
+// shows, which is where a surface can meet itself. With the sun behind the camera it cannot.
+glm::vec3 lightAhead(float elevationDegrees, float leftDegrees) {
+    const float e = glm::radians(elevationDegrees);
+    const float a = glm::radians(leftDegrees);
+    return {-std::cos(e) * std::sin(a), std::sin(e), -std::cos(e) * std::cos(a)};
+}
+
+struct ContactPair {
+    gpu::ImageF off; // with the light off, so what is left is the scene's own
+    gpu::ImageF without;
+    gpu::ImageF with;
+    // The share of the light that is left where there was any, for the pixels `counts` says to count.
+    template <class F> [[nodiscard]] Tally lit(F&& counts) const {
+        Tally out;
+        for (std::uint32_t y = 0; y < kHeight; ++y) {
+            for (std::uint32_t x = 0; x < kWidth; ++x) {
+                const float rest = off.pixel(x, y)[1];
+                const float before = without.pixel(x, y)[1] - rest;
+                if (before > 1e-2f && counts(x, y)) {
+                    out.add((with.pixel(x, y)[1] - rest) / before);
+                }
+            }
+        }
+        return out;
+    }
+};
+
+ContactPair renderContact(gpu::Context& ctx, gpu::ShaderLibrary& shaders, scene::Scene s, std::uint32_t steps) {
+    s.lights[0].contactShadow = true;
+    s.lights[0].castsShadow = false; // no map, so the march is the only shadow
+    s.post.bloomEnabled = false; // it would light what is dark
+    ContactPair out;
+    for (gpu::ImageF* into : {&out.without, &out.with, &out.off}) {
+        if (into == &out.off) {
+            s.lights[0].intensity = 0.0f;
+        }
+        rendering::SceneRenderer renderer(ctx, shaders);
+        REQUIRE(renderer.init().has_value());
+        rendering::QualitySettings q = rendering::QualitySettings::forTier(rendering::QualityTier::Realtime);
+        q.ambientOcclusion = false;
+        q.contactShadows = into == &out.with;
+        q.contactSteps = steps;
+        renderer.setQualitySettings(q);
+        FrameTime time;
+        time.deltaTime = 1.0 / 60.0;
+        auto image = renderer.renderToImageFloat(s, time, kWidth, kHeight);
+        REQUIRE(image.has_value());
+        *into = std::move(*image);
+    }
+    return out;
+}
+
+gpu::ShaderLibrary rendersShaders(gpu::Context& ctx) {
+    return gpu::ShaderLibrary(ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)}).forRenders();
+}
+
+} // namespace
+
+TEST_CASE("a coarse mesh with smooth normals gets no contact shadow from its own facets", "[gpu][shadows][adr3377]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders = rendersShaders(*ctx);
+    const std::uint32_t steps = GENERATE(12u, 24u); // more steps made it worse
+    const bool point = GENERATE(false, true);
+    scene::Scene s = baseScene(35.0f, false);
+    s.lights[0].direction = -lightAhead(20.0f, 45.0f);
+    if (point) {
+        s.lights[0].type = scene::PunctualLight::Type::Point;
+        s.lights[0].position = {-12.0f, 7.0f, -22.0f};
+        s.lights[0].range = 60.0f;
+        s.lights[0].intensity = 400.0f;
+    }
+    // Nothing else is in the picture, and a ball is convex, so every contact shadow in it is false.
+    const auto ball = s.addMesh(ballMesh(1.6f, 9, 6));
+    for (const glm::vec3 c : {glm::vec3{-2.4f, 1.5f, -7.0f}, glm::vec3{2.2f, 1.2f, -9.0f}, glm::vec3{-1.0f, 0.5f, -14.0f}}) {
+        auto& e = s.addEntity("boulder", ball);
+        e.transform.position = c;
+        matte(e);
+    }
+    const Tally lit = renderContact(*ctx, shaders, s, steps).lit([](auto, auto) { return true; });
+    INFO(steps << " steps, point " << point << ": " << lit.count << " lit, " << lit.mean() << " left, dim " << lit.dimShare());
+    CHECK(lit.count > 4000u);
+    CHECK(lit.mean() > 0.99);
+    CHECK(lit.dimShare() < 0.01);
+}
+
+namespace {
+
+// A lumpy stone of flat facets with smooth normals: not convex, so one facet can stand above the plane of the next.
+scene::MeshData lumpMesh(float radius, int around, int down, float lumps, float phase) {
+    scene::MeshData m = ballMesh(radius, around, down);
+    std::vector<glm::vec3> sum(m.vertices.size(), glm::vec3(0.0f));
+    const auto at = [&](std::uint32_t v) { // the pole and the seam are one vertex each
+        const std::uint32_t row = static_cast<std::uint32_t>(around) + 1;
+        const std::uint32_t j = v / row;
+        const std::uint32_t i = v % row;
+        return j == 0 || j == static_cast<std::uint32_t>(down) ? j * row : j * row + i % static_cast<std::uint32_t>(around);
+    };
+    for (std::uint32_t v = 0; v < m.vertices.size(); ++v) {
+        const std::uint32_t row = static_cast<std::uint32_t>(around) + 1;
+        const auto j = static_cast<float>(v / row);
+        if (at(v) % row != 0 || (v / row != 0 && v / row != static_cast<std::uint32_t>(down))) {
+            const float turn = 6.28318531f * static_cast<float>(at(v) % row) / static_cast<float>(around);
+            m.vertices[v].position *= 1.0f + lumps * std::sin(2.4f * j + phase) * std::cos(3.0f * turn + 1.7f * j);
+        }
+    }
+    for (std::size_t k = 0; k + 2 < m.indices.size(); k += 3) {
+        const glm::vec3 p = m.vertices[m.indices[k]].position;
+        glm::vec3 n = glm::cross(m.vertices[m.indices[k + 1]].position - p, m.vertices[m.indices[k + 2]].position - p);
+        n = glm::dot(n, p) < 0.0f ? -n : n;
+        for (std::size_t c = 0; c < 3; ++c) {
+            sum[at(m.indices[k + c])] += n;
+        }
+    }
+    for (std::uint32_t v = 0; v < m.vertices.size(); ++v) {
+        m.vertices[v].normal = glm::normalize(sum[at(v)]);
+    }
+    return m;
+}
+
+} // namespace
+
+TEST_CASE("a facet turned away from the light gets no contact shadow from the stone it is part of", "[gpu][shadows][adr3377]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders = rendersShaders(*ctx);
+    const std::uint32_t steps = GENERATE(12u, 24u);
+    const glm::vec3 sun = lightAhead(35.0f, 90.0f);
+    scene::Scene s = baseScene(35.0f, false);
+    s.lights[0].direction = -sun;
+    s.camera.position = {0.0f, 1.8f, 0.0f};
+    s.camera.target = {0.0f, 0.4f, -5.5f};
+    std::vector<std::array<glm::vec3, 3>> facets;
+    float phase = 0.0f;
+    for (const float z : {-4.5f, -6.5f}) {
+        for (const float x : {-2.4f, -0.8f, 0.8f, 2.4f}) {
+            const scene::MeshData mesh = lumpMesh(0.6f, 12, 8, 0.3f, phase);
+            phase += 1.0f;
+            const glm::vec3 at(x, 0.4f, z);
+            for (std::size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
+                facets.push_back({mesh.vertices[mesh.indices[k]].position + at, mesh.vertices[mesh.indices[k + 1]].position + at,
+                                  mesh.vertices[mesh.indices[k + 2]].position + at});
+            }
+            auto& e = s.addEntity("stone", s.addMesh(mesh));
+            e.transform.position = at;
+            matte(e);
+        }
+    }
+    const Eye eye(s);
+    // Whether the nearest facet on this pixel's ray is turned away from the sun.
+    const auto turnedAway = [&](std::uint32_t x, std::uint32_t y) {
+        const glm::vec3 ray = eye.ray(x, y);
+        float nearest = 1e9f;
+        bool away = false;
+        for (const auto& [a, b, c] : facets) {
+            const glm::vec3 e1 = b - a;
+            const glm::vec3 e2 = c - a;
+            const glm::vec3 h = glm::cross(ray, e2);
+            const float det = glm::dot(e1, h);
+            if (std::abs(det) < 1e-9f) {
+                continue;
+            }
+            const glm::vec3 from = eye.position - a;
+            const float u = glm::dot(from, h) / det;
+            const glm::vec3 q = glm::cross(from, e1);
+            const float v = glm::dot(ray, q) / det;
+            const float t = glm::dot(e2, q) / det;
+            if (u >= 0.0f && v >= 0.0f && u + v <= 1.0f && t > 0.05f && t < nearest) {
+                nearest = t;
+                const glm::vec3 n = glm::cross(e1, e2);
+                away = glm::dot(n, sun) * -glm::dot(n, ray) <= 0.0f;
+            }
+        }
+        return away;
+    };
+    const Tally lit = renderContact(*ctx, shaders, s, steps).lit(turnedAway);
+    INFO(steps << " steps: " << lit.count << " lit by the smooth normal alone, " << lit.mean() << " left");
+    CHECK(lit.count > 1500u);
+    CHECK(lit.mean() > 0.97);
+}
+
+TEST_CASE("far flat ground gets no contact shadow from itself", "[gpu][shadows][adr3377]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders = rendersShaders(*ctx);
+    const std::uint32_t steps = GENERATE(12u, 24u);
+    const float elevation = GENERATE(6.0f, 25.0f);
+    // Nothing stands on it, so every contact shadow in the picture is false.
+    scene::Scene s = floorScene(elevation, false, {});
+    s.lights[0].direction = -lightAhead(elevation, 45.0f);
+    s.camera.position = {0.0f, 1.25f, 0.0f};
+    s.camera.target = {0.0f, 0.6f, -6.0f};
+    const Tally lit = renderContact(*ctx, shaders, s, steps).lit([](auto, auto) { return true; });
+    INFO(steps << " steps, sun at " << elevation << ": " << lit.count << " lit, " << lit.dim << " dim");
+    CHECK(lit.count > 10000u);
+    CHECK(lit.dim == 0u);
+}
+
+TEST_CASE("thin things keep their contact shadow on the ground, under a low light as well", "[gpu][shadows][adr3377]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders = rendersShaders(*ctx);
+    const std::uint32_t steps = GENERATE(12u, 24u);
+    const float elevation = GENERATE(10.0f, 25.0f, 50.0f);
+    std::vector<Box> posts;
+    for (const float z : {-2.4f, -3.2f, -4.0f}) {
+        for (const float x : {-1.2f, -0.4f, 0.4f, 1.2f}) {
+            posts.push_back({{x, 0.25f, z}, {0.03f, 0.45f, 0.06f}});
+        }
+    }
+    const glm::vec3 sun = lightAhead(elevation, 60.0f);
+    scene::Scene s = floorScene(elevation, false, posts);
+    s.lights[0].direction = -sun;
+    s.camera.position = {0.0f, 1.2f, 0.0f};
+    s.camera.target = {0.0f, 0.0f, -3.0f};
+    const Eye eye(s);
+    const Tally foot = renderContact(*ctx, shaders, s, steps).lit([&](std::uint32_t x, std::uint32_t y) {
+        const glm::vec3 ray = eye.ray(x, y);
+        if (ray.y >= -1e-3f) {
+            return false;
+        }
+        const float depth = -eye.position.y / ray.y;
+        const glm::vec3 p = eye.position + ray * depth;
+        // Within the first third of the ray, before the march fades (shaders/shadows.wgsl, contactShadow).
+        const float reach = 0.6f * std::max(depth * 0.05f, 0.25f) * 0.33f;
+        bool near = false;
+        for (const Box& b : posts) {
+            if (meets(p, -ray, b, 0.01f)) { // it stands between the eye and the ground
+                return false;
+            }
+            const Box within{b.centre, b.half - glm::vec3(0.012f)};
+            near = near || (meets(p, sun, within, 0.0f) && meets(p + sun * reach, -sun, within, 0.0f));
+        }
+        return near;
+    });
+    INFO(steps << " steps, sun at " << elevation << ": " << foot.count << " pixels, " << foot.mean() << " left");
+    CHECK(foot.count > 12u); // under the high light most of it is hidden behind the posts
+    CHECK(foot.mean() < 0.05);
+}
+
+TEST_CASE("the live view takes nothing of what a render's contact march does", "[gpu][shadows][adr3377]") {
+    // Both rules spoiled, so that the march never finds anything. The live view's picture is the same to the byte.
+    const std::filesystem::path source(AVGEN_SHADER_SOURCE_DIR);
+    const std::filesystem::path spoiled = spoiledShadows(
+        "avgen-adr3377-spoiled",
+        {{"return smoothstep(0.0, 0.5, dot(facet, toLight) / max(dot(normal, toLight), 1e-3));", "return 0.0;"},
+         {"return dot(frame.cameraPos.xyz + along * sampled - worldPos, plane);", "return -1.0;"}});
+    auto ctx = makeContext();
+    const auto picture = [&](std::vector<std::filesystem::path> dirs, bool render) {
+        const gpu::ShaderLibrary live(*ctx, std::move(dirs));
+        gpu::ShaderLibrary shaders = render ? live.forRenders() : live;
+        rendering::SceneRenderer renderer(*ctx, shaders);
+        REQUIRE(renderer.init().has_value());
+        renderer.setQuality(rendering::QualityTier::High);
+        scene::Scene s = floorScene(35.0f, true, shrines());
+        s.lights[0].contactShadow = true;
+        auto image = renderer.renderToImage(s, FrameTime{}, kWidth, kHeight);
+        REQUIRE(image.has_value());
+        return gpu::hashImage(*image);
+    };
+    CHECK(picture({source}, false) == picture({spoiled, source}, false));
+    CHECK(picture({source}, true) != picture({spoiled, source}, true)); // and the spoiled shaders were read
     std::filesystem::remove_all(spoiled);
 }

@@ -110,7 +110,7 @@ nlohmann::ordered_json materialManifest(const scene::Scene& scene) {
 
 RenderJob::RenderJob(gpu::Context& context, gpu::ShaderLibrary& shaders, std::unique_ptr<Engine> engine,
                      RenderSettings settings, std::filesystem::path baseDir)
-    : id_(nextJobId()), context_(context), shaders_(shaders), engine_(std::move(engine)), settings_(std::move(settings)),
+    : id_(nextJobId()), context_(context), shaders_(shaders.forRenders()), engine_(std::move(engine)), settings_(std::move(settings)),
       baseDir_(std::move(baseDir)) {}
 
 RenderJob::~RenderJob() {

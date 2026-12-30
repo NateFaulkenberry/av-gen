@@ -491,6 +491,36 @@ fn closeCasterFactor(light: GpuLight, worldPos: vec3<f32>, normal: vec3<f32>, to
 
 // ---- screen-space contact shadows ------------------------------------------------------------------
 
+// ADR-3377: `true` in a render and in a still, which `gpu::ShaderLibrary::forRenders` compiles; `false` in the live view.
+// What it guards costs the lit pass more than a millisecond at 1080p wherever it stands in the shader, taken or not.
+const kForRender: bool = false;
+
+// The normal of the triangle the fragment is on, towards the eye. Zero where there is none: a surface that is marched.
+var<private> triangleNormal: vec3<f32>;
+
+// How much of the contact march to believe on this triangle, 0..1. A coarse mesh with smooth normals is lit on triangles
+// that are turned away from the light. From there the march goes into the triangle's own body and meets it at once, so the
+// lit side ends in dark teeth along the mesh's edges. The triangle is measured against the normal it is lit by, not alone:
+// on flat ground the two are the same, and a low light keeps its contact shadows there.
+fn contactFacing(facet: vec3<f32>, normal: vec3<f32>, toLight: vec3<f32>) -> f32 {
+    if (dot(facet, facet) < 0.5) {
+        return 1.0;
+    }
+    return smoothstep(0.0, 0.5, dot(facet, toLight) / max(dot(normal, toLight), 1e-3));
+}
+
+// How high the surface that the depth buffer holds at `texel` stands above the plane of this fragment's own triangle. The
+// buffer has one depth for a whole pixel, so the height is taken at that pixel's centre and not where the march is.
+fn heightOverOwnPlane(texel: vec2<i32>, sampled: f32, worldPos: vec3<f32>, normal: vec3<f32>, screenUv: vec2<f32>,
+                      viewDepth: f32) -> f32 {
+    let plane = select(normal, triangleNormal, dot(triangleNormal, triangleNormal) > 0.5);
+    let apart = (vec2<f32>(texel) + vec2<f32>(0.5)) * frame.targetSize.zw - screenUv;
+    let along = (worldPos - frame.cameraPos.xyz) / viewDepth +
+                frame.cameraRight.xyz * (2.0 * apart.x * frame.cameraRight.w) -
+                frame.cameraUp.xyz * (2.0 * apart.y * frame.cameraUp.w);
+    return dot(frame.cameraPos.xyz + along * sampled - worldPos, plane);
+}
+
 // A short march through the depth buffer towards the light. This is what makes small parts sit
 // against each other, which a cascade fitted to the whole frustum always misses.
 fn contactShadow(worldPos: vec3<f32>, normal: vec3<f32>, toLight: vec3<f32>, screenUv: vec2<f32>,
@@ -526,6 +556,9 @@ fn contactShadow(worldPos: vec3<f32>, normal: vec3<f32>, toLight: vec3<f32>, scr
         let rayDepth = dot(p - frame.cameraPos.xyz, frame.cameraForward.xyz);
         let delta = rayDepth - sampled;
         if (delta > minDelta && delta < thickness) {
+            if (kForRender && heightOverOwnPlane(texel, sampled, worldPos, normal, screenUv, viewDepth) < minDelta) {
+                continue; // the surface itself
+            }
             // Fade the last steps so the shadow ends in a gradient, not an edge.
             occlusion = clamp(2.0 - 2.0 * f32(i) / f32(steps), 0.0, 1.0);
             break;

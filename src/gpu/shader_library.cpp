@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 namespace avgen::gpu {
 
@@ -130,7 +131,14 @@ Result<std::string> ShaderLibrary::loadSource(const std::string& fileName) const
     }
     std::stringstream buffer;
     buffer << file.rdbuf();
-    return resolveIncludes(buffer.str(), *path, 0);
+    auto source = resolveIncludes(buffer.str(), *path, 0);
+    if (source && forRender_) {
+        static constexpr std::string_view kLive = "const kForRender: bool = false;";
+        if (const auto at = source->find(kLive); at != std::string::npos) {
+            source->replace(at, kLive.size(), "const kForRender: bool = true;");
+        }
+    }
+    return source;
 }
 
 Result<wgpu::ShaderModule> ShaderLibrary::load(const std::string& fileName) const {
