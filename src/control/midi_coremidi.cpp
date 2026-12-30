@@ -533,8 +533,9 @@ public:
 
     // Called from the client host's run-loop thread. Both the notification and reconcile() may report one source.
     void onSourceAdded(MIDIEndpointRef endpoint) {
-        if (open_ && !isConnected(endpoint) && connectIfMatching(endpoint)) {
-            log::info("MIDI source connected: '{}'", endpointName(endpoint));
+        const std::string name = endpointName(endpoint);
+        if (detail::midiTakesLateSource(open_, isConnected(endpoint), filter_, name) && connectIfMatching(endpoint)) {
+            log::info("MIDI source connected: '{}'", name);
         }
     }
     void onSourceRemoved(MIDIEndpointRef endpoint) {

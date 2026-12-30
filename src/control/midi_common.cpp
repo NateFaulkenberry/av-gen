@@ -417,6 +417,10 @@ bool midiFilterMatches(const std::string& filter, const std::string& name) {
     return n.find(f) != std::string::npos;
 }
 
+bool midiTakesLateSource(bool open, bool alreadyConnected, const std::string& filter, const std::string& name) {
+    return open && !alreadyConnected && midiFilterMatches(filter, name);
+}
+
 namespace {
 std::atomic<MidiOpenGuard> gOpenGuard{nullptr};
 

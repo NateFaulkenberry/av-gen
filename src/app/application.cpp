@@ -1,6 +1,7 @@
 #include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
 #include "ui/harmony_controls.hpp"
+#include "ui/midi_input_setting.hpp"
 #include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
@@ -5311,11 +5312,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 }
             }
         };
-        panel_->onLiveMidiInput = [this](const std::string& filter) {
-            // The panel has already put the filter into the hub's map and reopened MIDI; this remembers it.
-            settings_.live.midiInput = filter.empty() ? "*" : filter;
-            saveSettings();
-        };
+        ui::keepMidiInput(*panel_, settings_, [this] { saveSettings(); }); // ADR-3419
         // ADR-1704: MIDI devices switched off in the MIDI panel are this machine's choice, kept with its other settings.
         engine_->control().setDisabledDevices(settings_.live.midiDisabled);
         ui::keepClockDevice(*engine_, panel_->midi, settings_, [this] { saveSettings(); }); // ADR-3359
@@ -5332,7 +5329,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             engine_->control().setRig(std::move(rig->mappings));
         }
         midiRigSaved_ = engine_->control().rigRevision();
-        panel_->midi.onInputChanged = panel_->onLiveMidiInput; // ADR-3419
         panel_->midi.onDisabledDevicesChanged = [this](const std::vector<std::string>& ids) {
             settings_.live.midiDisabled = ids;
             saveSettings();

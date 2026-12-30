@@ -3,6 +3,7 @@
 
 #include "app/control_hub.hpp"
 #include "app/engine.hpp"
+#include "control/midi_backend.hpp"
 #include "control/midi_source_choice.hpp"
 #include "core/time.hpp"
 #include "support/fake_midi_backend.hpp"
@@ -184,4 +185,13 @@ TEST_CASE("The hub says what it hears from the chosen device with live input off
     const std::string saved = kPads;
     CHECK(hub.chosenMidiFilter(false, &saved) == kPads);
     CHECK(hub.chosenMidiFilter(true, &saved) == "*");
+}
+
+TEST_CASE("An open input takes a matching source that appears later", "[control][midi][adr3419]") {
+    using control::detail::midiTakesLateSource;
+    CHECK(midiTakesLateSource(true, false, "*", "Made Up Keys Port 2"));
+    CHECK(midiTakesLateSource(true, false, "made up keys", "Made Up Keys Port 2")); // the second port, under a name
+    CHECK_FALSE(midiTakesLateSource(true, false, "Made Up Keys", "Invented Pads"));
+    CHECK_FALSE(midiTakesLateSource(true, true, "*", "Made Up Keys Port 1"));
+    CHECK_FALSE(midiTakesLateSource(false, false, "*", "Made Up Keys Port 1"));
 }

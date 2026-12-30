@@ -6,8 +6,10 @@
 #include "app/settings.hpp"
 #include "core/time.hpp"
 #include "support/fake_midi_backend.hpp"
+#include "support/temp_dir.hpp"
 #include "ui/control_panel.hpp"
 #include "ui/kit/fonts.hpp"
+#include "ui/midi_input_setting.hpp"
 #include "ui/midi_panel.hpp"
 #include "ui/studio/store.hpp"
 
@@ -16,6 +18,7 @@
 #include <imgui.h>
 #include <implot.h>
 
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -38,6 +41,12 @@ struct Ui {
     ImPlotContext* plots = nullptr;
     std::string text;
     int saves = 0;
+    std::filesystem::path file = testsupport::processTempDir() / "midi-input-choice" / "settings.json";
+    // What the next start of the app reads.
+    [[nodiscard]] std::string saved() const {
+        const auto loaded = app::AppSettings::load(file);
+        return loaded.has_value() ? loaded->live.midiInput : std::string("(no file)");
+    }
     ImVec2 start{};
 
     explicit Ui(bool live = true) {
@@ -61,12 +70,12 @@ struct Ui {
             }
             return out;
         };
-        // As Application wires them.
-        panel.onLiveMidiInput = [this](const std::string& filter) {
-            settings.live.midiInput = filter;
+        // As Application does it, saving to a file of the test's own.
+        std::filesystem::create_directories(file.parent_path());
+        ui::keepMidiInput(panel, settings, [this] {
             ++saves;
-        };
-        panel.midi.onInputChanged = panel.onLiveMidiInput;
+            REQUIRE(settings.save(file).has_value());
+        });
         context = ImGui::CreateContext();
         plots = ImPlot::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
@@ -139,7 +148,7 @@ TEST_CASE("The input box names a saved device that is off, and All MIDI inputs c
     CHECK(ui.shows("is listening to all MIDI inputs until it is back"));
     ui.choose(draw, 0);
     CHECK(ui.saves == 1);
-    CHECK(ui.settings.live.midiInput == "*");
+    CHECK(ui.saved() == "*");
     CHECK(ui.engine.control().map().midiFilter == "*");
     CHECK_FALSE(ui.shows("not connected"));
 }
@@ -151,7 +160,7 @@ TEST_CASE("A connected device can be chosen over one that is off", "[ui][midi][s
         ui.frame(draw);
     }
     ui.choose(draw, 1);
-    CHECK(ui.settings.live.midiInput == kKeys);
+    CHECK(ui.saved() == kKeys);
     CHECK(ui.engine.control().map().midiFilter == kKeys);
 }
 
@@ -169,7 +178,7 @@ TEST_CASE("Listen to all inputs in the MIDI panel is saved", "[ui][midi][setting
     REQUIRE(button.maxX > button.minX);
     ui.click(draw, (button.minX + button.maxX) * 0.5f, (button.minY + button.maxY) * 0.5f);
     CHECK(ui.engine.control().map().midiFilter == "*");
-    CHECK(ui.settings.live.midiInput == "*");
+    CHECK(ui.saved() == "*");
     CHECK(ui.saves == 1);
 }
 
