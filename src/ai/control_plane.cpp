@@ -663,7 +663,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         task.append(std::move(a));
         task.finish(d.outcome);
     };
-    ClaudeSession* claude = nullptr;
+    AssistantSession* claude = nullptr; // what this request runs on
     const auto rollBackAndFail = [&](std::string message, const std::string& why) {
         task.setState(TaskState::RollingBack);
         // ADR-2413: no agent outlives its iteration. ADR-3272: left alone, an agent works on after the main thread has
@@ -727,7 +727,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         const bool signIn = why == TaskPause::Reason::SignIn;
         const bool limit = why == TaskPause::Reason::UsageLimit;
         p.reason = why;
-        p.account = claude != nullptr ? claude->config().account : this->claude().account; // the one it ran on
+        p.account = claude != nullptr ? claude->account() : this->claude().account; // the one it ran on
         p.message = !words.empty() ? words
                     : signIn       ? std::string("Claude Code is not signed in on this account")
                     : limit        ? std::string("the Claude account reached its usage limit")
@@ -756,7 +756,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
             const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{2};
             while (std::chrono::steady_clock::now() < until) {
                 if (auto e = claude->nextEvent(kPoll); e && e->child == launch) {
-                    if (e->kind == ClaudeSessionEvent::Kind::Exited) {
+                    if (e->kind == AssistantEvent::Kind::Exited) {
                         break;
                     }
                     d.flow.observe(e->stream, std::chrono::steady_clock::now());
@@ -840,14 +840,10 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     d.flow.sent(d.messageId, std::chrono::steady_clock::now());
     task.setTurnRunning(true);
     launch = claude->launches();
-    const auto argvHas = [&](const char* flag) {
-        const auto argv = claude->lastArgv();
-        return std::find(argv.begin(), argv.end(), flag) != argv.end();
-    };
-    bool resumedLaunch = argvHas("--resume");
+    bool resumedLaunch = claude->lastLaunchResumed();
     bool sawInit = false;
     bool retried = false;
-    const std::string account = claude->config().account;
+    const std::string account = claude->account();
     {
         const std::lock_guard lock(taskMutex_);
         if (conversation_.claudeSession != claude->conversation() || conversation_.account != account) {
@@ -881,8 +877,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         bool turnEnded = false;
         while (!exited && std::chrono::steady_clock::now() < deadline) {
             if (auto e = claude->nextEvent(kPoll); e && e->child == launch) {
-                exited = e->kind == ClaudeSessionEvent::Kind::Exited;
-                if (!turnEnded && e->kind == ClaudeSessionEvent::Kind::Stream && e->stream.kind == StreamKind::Result) {
+                exited = e->kind == AssistantEvent::Kind::Exited;
+                if (!turnEnded && e->kind == AssistantEvent::Kind::Stream && e->stream.kind == StreamKind::Result) {
                     turnEnded = true;
                     deadline = std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds{1500});
                 }
@@ -977,7 +973,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         if (!event || event->child != launch) {
             continue;
         }
-        if (event->kind == ClaudeSessionEvent::Kind::Exited) {
+        if (event->kind == AssistantEvent::Kind::Exited) {
             if (!sawInit && resumedLaunch && !retried && !pending) {
                 // Claude Code refused the resume before it started (a transcript it cannot read, "No conversation
                 // found"): once, a new session briefed from the journal.
@@ -1002,7 +998,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                     }
                 }
                 launch = claude->launches();
-                resumedLaunch = argvHas("--resume");
+                resumedLaunch = claude->lastLaunchResumed();
                 const std::lock_guard lock(taskMutex_);
                 conversation_.claudeSession = claude->conversation();
                 ++conversation_.generation;
