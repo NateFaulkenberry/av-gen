@@ -118,8 +118,10 @@ Google's pages again before Gemini is offered.
 
 - **Leaves your Mac:** your messages, notes and attached files, pictures of your scene, and any file Gemini reads are sent
   to Google, under the terms of your Google account.
-- **What Google may do with it:** on personal plans, Google says it uses this to improve its products and AI, and that its
-  staff and contractors may view it. Google asks you not to submit anything confidential.
+- **What Google may do with it:** on personal plans, free or paid, Google says it uses this to improve its products and
+  AI, and that its staff and contractors may view it. On Workspace and Team plans, Google says it doesn't use it to train its
+  AI unless that has been changed. Google keeps this until you ask it to delete it (its terms give
+  antigravity-support@google.com for that). Google asks you not to submit anything confidential.
 - **Turning that off:** run `agy` in Terminal, type `/config` and switch off Enable Telemetry. Google still uses your data to
   run the service, handle feedback and keep it safe. Google doesn't say whether people can still view it.
 - **What it can read:** the open project and `Documents/AV Gen`, and folders you add in Settings > Gemini > Readable folders.

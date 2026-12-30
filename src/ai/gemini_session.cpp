@@ -410,7 +410,7 @@ Result<void> GeminiSession::send(const std::string& text, const std::string& uui
                 accepting_ = false;
             }
             endAgents();
-            if (m.turnsOpen > 0 && !m.stopped.load() && m.admitted.load()) {
+            if (!m.stopped.load() && (m.admitted.load() ? m.turnsOpen > 0 : m.failure.empty())) {
                 // It went without a word. When it was a limit or a sign-in, that is what the person is told.
                 const Interruption why = whyFailed(m);
                 if (why != Interruption::None) {
@@ -730,7 +730,8 @@ Interruption GeminiSession::whyFailed(Process& p) {
             }
         }
     }
-    return why;
+    // agy's words for a sign-in that ran out have not been seen, so it is asked.
+    return why == Interruption::None && p.launch->signedOut() ? Interruption::SignIn : why;
 }
 
 void GeminiSession::askUsage(const Process& p, bool failed) {

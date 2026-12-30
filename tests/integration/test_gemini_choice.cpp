@@ -235,7 +235,8 @@ TEST_CASE("What goes to Google is said in full, and claims nothing Google doesn'
     for (const auto& [heading, words] : gm::noticeText()) {
         all += heading + ": " + words + "\n";
     }
-    for (const char* part : {"are sent to Google", "improve its products and AI", "staff and contractors may view it", "confidential", "Enable Telemetry",
+    for (const char* part : {"are sent to Google", "improve its products and AI", "staff and contractors may view it", "On personal plans, free or paid",
+                             "On Workspace and Team plans", "Google keeps this until you ask it to delete it.", "confidential", "Enable Telemetry",
                              "Google doesn't say whether people can still view it", "18 or older", "usage limits", ".gemini", "Readable folders"}) {
         INFO(part);
         CHECK(has(all, part));

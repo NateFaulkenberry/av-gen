@@ -405,6 +405,40 @@ TEST_CASE("Why Gemini stopped is told in words a person can act on", "[integrati
     CHECK(s.until([&] { return s.living() == 0; }, 10.0));
 }
 
+TEST_CASE("A Google sign-in that ran out says what to do, whenever agy notices", "[integration][ai][gemini][gemini-plane]") {
+    Studio s("signed_out");
+    // Before anything runs: agy answers none of the questions.
+    json script{{"signedOut", true}, {"exit", {{"/permissions", 1}, {"/config", 1}, {"/hooks", 1}}}, {"turns", json::array()}};
+    s.rig.script(script);
+    auto task = s.plane.submit("a");
+    REQUIRE(s.ends(task, ai::TaskState::Failed));
+    CHECK(has(task->outcome().error, ai::kGeminiSignedOut));
+    CHECK_FALSE(has(task->outcome().error, "Nothing is wrong with your account"));
+
+    // In a turn, with words nobody has seen.
+    script = turns({turn("", json::array({set(74.0)}), json{{"fail", {{"code_kind", "grpc"}, {"error_code", 99}, {"short_error", "something else"}}}})});
+    script["signedOut"] = true;
+    s.rig.script(script);
+    task = s.plane.submit("c");
+    REQUIRE(s.ends(task, ai::TaskState::Paused));
+    CHECK(task->pause()->reason == ai::TaskPause::Reason::SignIn);
+    REQUIRE(s.plane.stopCurrentTask(false));
+    CHECK(s.until([&] { return s.living() == 0; }, 10.0));
+
+    // It answers them and ends before its first line. The request waits, and goes on after the sign-in.
+    script = json{{"signedOut", true}, {"turns", json::array()}};
+    s.rig.script(script);
+    task = s.plane.submit("b");
+    REQUIRE(s.ends(task, ai::TaskState::Paused));
+    CHECK(task->pause()->reason == ai::TaskPause::Reason::SignIn);
+    s.rig.script(turns({turn("There.")}));
+    REQUIRE(s.plane.resumeCurrentTask());
+    REQUIRE(s.ends(task, ai::TaskState::Completed));
+
+    // Nothing of the account agy names goes further.
+    CHECK_FALSE(has(task->outcome().error, "@example.com"));
+}
+
 TEST_CASE("An agy whose first line is another launch's gets no message answered and no tool", "[integration][ai][gemini][gemini-plane][security]") {
     Studio s("plane_init");
     for (const auto& [key, value] : {std::pair<const char*, const char*>{"permission_mode", "always-proceed"}, {"agent", "default"}, {"model", "gemini-helium-high"}}) {

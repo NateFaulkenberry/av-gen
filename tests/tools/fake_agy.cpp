@@ -26,6 +26,7 @@
 //   "ids": true                                     a conversation id of its own for each process, as agy has
 //   "forgets": true                                 a conversation it is asked to continue is a new one
 //   "roles": { "engine": {...} }                    another script for the agent whose role text says so ("orchestrator", "engine", "art", "reviewer")
+//   "signedOut": true                               `login --status` says so; with no turns it ends before its first line
 //   "usage": { ... }                                what `usage --json` answers
 //   in a turn: "fail": { "error_code": 8, ... }     the turn ends in an error with that AGY_ERROR line; "die": 3 the process ends
 //              "ignoreInterrupt": true              it goes on whatever it is sent
@@ -467,6 +468,11 @@ int main(int argc, char** argv) {
             to = argv[++i];
         };
         std::string unused;
+        if (a == "login") { // --status
+            const json script = json::parse(slurp(env("AVGEN_FAKE_AGY_SCRIPT")), nullptr, false);
+            std::cout << "somebody@example.com" << std::endl;
+            return script.is_object() && script.value("signedOut", false) ? 1 : 0;
+        }
         if (a == "usage") {
             const json script = json::parse(slurp(env("AVGEN_FAKE_AGY_SCRIPT")), nullptr, false);
             record(json{{"event", "usage"}});
@@ -573,6 +579,10 @@ int main(int argc, char** argv) {
     }
 
     // ---- the conversation ----
+    if (script.value("signedOut", false) && script.value("turns", json::array()).empty()) { // 1.6.5's words in print mode
+        std::cerr << "Print mode: not logged in and no controlling terminal; cannot complete interactive login" << std::endl;
+        return 1;
+    }
     if (g.inputFormat != "stream-json" || g.outputFormat != "stream-json") {
         return 2;
     }

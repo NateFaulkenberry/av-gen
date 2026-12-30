@@ -1,7 +1,7 @@
 # ADR-3400: Gemini runs through the person's own Antigravity CLI, behind three walls
 
-Status: accepted; built and tested against a stand-in for agy. The installer does not offer Gemini until one check against
-the real agy has been made
+Status: accepted; built and tested against a stand-in for agy, and one message was answered by the real one. The installer
+does not offer Gemini yet
 
 ## Context
 
@@ -106,6 +106,14 @@ sandbox, with that file closed, it reported that it was not signed in; with it r
 encrypted. No AV Gen process opens it, and its path and contents go into no log, report or crash file. If agy ever needs
 to write it, the rule is not widened: the work stops and the owner decides.
 
+**agy's own token file stays closed.** In the one real run agy tried four times to make a new file,
+`antigravity-oauth-token-unified.tmp-...`, in its folder. By its name that is a renewed Google sign-in. The sandbox refused it, the run
+went on, and agy was still signed in afterwards. It stays refused: a run in Studio must not be able to replace the person's
+sign-in, nor leave a token on disk. The price is that a sign-in agy renews in Studio is not kept, so a person may have to
+sign in again sooner. When a request can't go on because of that, Studio asks agy (`login --status`, its exit code only) and
+says so: it pauses with "Sign in again" when agy had started, and otherwise says to sign in under Settings > Gemini and send the
+message again.
+
 **The person chooses, and agrees first.** One assistant is in use, chosen in Settings or in Create; Claude unless the person
 says otherwise. It cannot change while a request runs or is paused. Each assistant keeps its own conversation in the project's
 journal (`session` for Claude, as before; `geminiSession` for Gemini), and an iteration's record says `"assistant": "gemini"`
@@ -121,10 +129,32 @@ page of Settings is open. "Sign in" opens Terminal with `agy login`.
 **agy does not update itself in the runs Studio starts** (`AGY_CLI_DISABLE_AUTO_UPDATE=1`). The person's own use of it is
 not touched. Only Gemini models are offered, and paid credits are off (`"useG1Credits": false`).
 
+## The one real run
+
+On 2026-12-30, agy 1.6.5, Gemini Helium Low, an empty scratch project, one question about the scene. A temporary test case
+drove the real control plane, session and relay, because only Create can record the agreement for a project.
+
+It proved that:
+
+- agy starts and answers under the full sandbox profile, with its sign-in, network and temporary folder as limited as they are;
+- the three questions of the launch check and the first line have the shape Studio expects, so the settings it wrote were in force;
+- the relay attaches, agy completes the MCP handshake with AV Gen's server and writes down the tools in that server's folder;
+- the answer, the tokens (10,672 in, 203 out, none cached) and the end of the turn are read correctly, and no agy process
+  stays behind. That is far below the 65,000 tokens of every tool in full.
+
+It did not prove any of this, because the model called no tool (Studio sends a short summary of the project, which it seems to have used):
+
+- a call of an AV Gen tool, and its answer coming back;
+- the hook allowing or refusing something, and the rules doing so;
+- a file or picture read, a web search, an agent, a second message, or going on with a conversation.
+
+The sandbox also refused agy reading the person's plugins and MCP file, `/usr/sbin/scutil`, the syslog socket and a lock file
+beside the keychain. None of these stopped it.
+
 ## Not proved against the real agy
 
-The owner limits real runs to one basic check at the end. The tests use a stand-in, which shows that Studio's side is
-right, not that agy behaves as the stand-in does. These eight are accepted as known gaps:
+The owner limits real runs. The tests use a stand-in, which shows that Studio's side is right, not that agy behaves as the
+stand-in does. These eight are accepted as known gaps:
 
 - A broken hook (crash, time-out, garbage) really falls through to the rules, as documented.
 - Rules in the person's own `~/.gemini` that allow everything: whether `--settings` replaces or joins them. The launch
@@ -134,23 +164,20 @@ right, not that agy behaves as the stand-in does. These eight are accepted as kn
 - File writing beyond `write_file`, notebooks, browser tools, the marketplace, workflows and memory. The model did not list
   them among its tools; none was tried.
 - A usage limit in the middle of a turn, and an expired sign-in: their exact words.
-- A sign-in refreshed inside the sandbox, which may need the keychain written.
+- A sign-in that really runs out during a run in Studio. agy tried to save something then (above) and it is refused.
 - Skills given through a role's file.
 - A hard link swapped in between the hook's look and agy's read, which gets through (above).
 
-Added while building, for the one real check to show:
+Added while building. The run above went well with the first four on 1.6.5; the rest is open:
 
-- The sandbox here is tighter than the one agy ran in: its temporary folder is the run's own, the user's temporary folder is
-  closed, and opening an application or leaving a job behind is refused.
 - agy may write less than it could there: not `builtin`, `updater`, its settings or `config`, which it wrote when it was first
   started. A new version that has to renew them may fail until the person has run it once themselves.
 - Its network is limited to the ports above, it can make no hard links or clones, and of the person's cache folder only the
   keychain service's index is open.
 - agy gets a short list of environment variables, and the ticket for AV Gen's tools through `env` in `mcp_config.json`.
 - The exact values of a few `/config` settings that were seen only as text (`statusLine`, `trustedWorkspaces`, `sandboxProxy`).
-
 - Going on with a conversation from the run folder, after agy was started again.
 - `agy usage --json` inside the sandbox, for the usage meter. Without an answer the meter says that nothing was reported.
-- `agy login` started by the Sign in button.
+- `agy login` started by the Sign in button, and `agy login --status` inside the sandbox.
 
 The sandbox tests are not in this list: they run real programs under the real profile.
