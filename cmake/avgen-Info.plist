@@ -23,8 +23,11 @@
     <string>@AVGEN_APP_VERSION@</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
-    <!-- The app icon goes here once there is one: add <key>CFBundleIconFile</key><string>AVGen</string> and install a
-         tracked AVGen.icns into Contents/Resources (cmake/InstallApp.cmake). -->
+    <!-- resources/app-icon: the name is looked up in Assets.car, the file is AVGen.icns. -->
+    <key>CFBundleIconName</key>
+    <string>AVGen</string>
+    <key>CFBundleIconFile</key>
+    <string>AVGen</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
