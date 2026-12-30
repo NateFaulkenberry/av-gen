@@ -385,10 +385,10 @@ fetch_cask() { # TOKEN: shell lines that leave the checked download at $t/f
 set -e
 t=\$(mktemp -d)
 trap 'hdiutil detach "\$t/m" >/dev/null 2>&1 || true; rm -rf "\$t"' EXIT
-curl -fsSL --retry 3 https://formulae.brew.sh/api/cask/$1.json -o "\$t/c.json"
+curl -fsSL --connect-timeout 10 -m 60 --retry 2 https://formulae.brew.sh/api/cask/$1.json -o "\$t/c.json"
 u=\$(plutil -extract url raw -o - "\$t/c.json")
 s=\$(plutil -extract sha256 raw -o - "\$t/c.json")
-curl -fL --retry 3 "\$u" -o "\$t/f"
+curl -fL --connect-timeout 10 --retry 2 "\$u" -o "\$t/f"
 [ "\$(shasum -a 256 < "\$t/f" | cut -d' ' -f1)" = "\$s" ] || { echo "The download is damaged: its checksum is wrong."; exit 1; }
 EOF
 }
@@ -766,10 +766,10 @@ agy_signed_in() { "$(agy_bin)" login --status >/dev/null 2>&1; } # it prints the
 get_agy() {
     job agy "$1" "set -e
 t=\$(mktemp -d); trap 'rm -rf \"\$t\"' EXIT
-curl -fsSL --retry 3 '$AGY_MANIFEST' -o \"\$t/m.json\"
+curl -fsSL --connect-timeout 10 -m 60 --retry 2 '$AGY_MANIFEST' -o \"\$t/m.json\"
 u=\$(plutil -extract url raw -o - \"\$t/m.json\"); s=\$(plutil -extract sha512 raw -o - \"\$t/m.json\")
 case \"\$u\" in https://*) ;; *) echo 'The address of the download is not a safe one.'; exit 1 ;; esac
-curl -fL --retry 3 \"\$u\" -o \"\$t/a.tar.gz\"
+curl -fL --connect-timeout 10 --retry 2 \"\$u\" -o \"\$t/a.tar.gz\"
 [ \"\$(shasum -a 512 < \"\$t/a.tar.gz\" | cut -d' ' -f1)\" = \"\$s\" ] || { echo 'The download is damaged: its checksum is wrong.'; exit 1; }
 tar -xzf \"\$t/a.tar.gz\" -C \"\$t\" antigravity
 codesign --verify --strict \"\$t/antigravity\"
@@ -1013,7 +1013,7 @@ build_step() {
 newest() { # reads it into N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
     local m="$ST/preview.json" k
     rm -f "$m"
-    curl -fsSL --retry 3 -m 60 "$RELEASE_URL/preview.json" -o "$m" 2>/dev/null || return 1
+    curl -fsSL --connect-timeout 10 --retry 2 -m 60 "$RELEASE_URL/preview.json" -o "$m" 2>/dev/null || return 1
     [ -s "$m" ] || return 1
     for k in file sha256 commit date size minMacOS; do plutil -extract $k raw -o - "$m" >/dev/null 2>&1 || return 1; done
     N_FILE=$(plutil -extract file raw -o - "$m") N_SHA=$(plutil -extract sha256 raw -o - "$m") N_COMMIT=$(plutil -extract commit raw -o - "$m")
@@ -1141,8 +1141,10 @@ check_all() {
 
 wanted() { [ "$SETUP" != only ] || ours "$1"; } # after "AV Gen only", tools we never added are not looked for
 check_assistant() {
-    if uses claude; then probe 0 "Claude Code is new enough" "run: claude update" claude_new_enough; fi
+    if uses claude && [ $REHEARSE = 0 ] && [ -z "$(claude_bin)" ]; then warn "Claude Code is not here yet. Run: avgen assistant"
+    elif uses claude; then probe 0 "Claude Code is new enough" "run: claude update" claude_new_enough; fi
     if uses gemini; then
+        if [ $REHEARSE = 0 ] && [ -z "$(agy_bin)" ]; then warn "Antigravity CLI is not here yet. Run: avgen assistant"; return 0; fi
         probe 0 "Antigravity CLI is new enough" "run: avgen assistant" agy_new_enough
         probe 0 "Signed in to Google" "run: agy login" agy_signed_in
     fi
@@ -1641,7 +1643,7 @@ EOF
         [ $REHEARSE = 1 ] || brewed --formula uv || to_trash "$HOME/.local/bin/uvx"
         brew_remove uv uv formula uv "$HOME/.local/bin/uv"
     fi
-    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/commit" "$ST/setup" "$ST/going" "$ST/answers/setup" "$ST/assistant" "$ST/answers/assistant"; }
+    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/commit" "$ST/way" "$ST/setup" "$ST/going" "$ST/answers/setup" "$ST/assistant" "$ST/answers/assistant"; }
     chosen app && drop "AV Gen's code" "$DIR"
     chosen projects && drop "your projects" "$PROJECTS"
     if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && [ ! -e "$LAUNCHER" ]; then

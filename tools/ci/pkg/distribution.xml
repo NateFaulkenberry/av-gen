@@ -87,8 +87,8 @@
         <pkg-ref id="com.avgen.installer.app"/><pkg-ref id="com.avgen.installer.here"/>
     </choice>
     <choice id="everything" visible="offered('everything')" start_selected="false" selected="pick('everything')"
-            title="2. AV Gen and everything else (Blender, Houdini and more)"
-            description="After the app is installed, Terminal opens and guides you through the rest: an assistant, the free 3D apps it works with, and BlackHole. Each one is explained first, and you can say no to any of them.">
+            title="2. AV Gen, Blender, Houdini and more"
+            description="AV Gen and everything else. After the app is installed, Terminal opens and guides you through the rest: an assistant, the free 3D apps it works with, and BlackHole. Each one is explained first, and you can say no to any of them.">
         <pkg-ref id="com.avgen.installer.app"/><pkg-ref id="com.avgen.installer.here"/><pkg-ref id="com.avgen.installer.everything"/>
     </choice>
 
@@ -119,7 +119,7 @@
             description="Describe a scene and Claude builds it. It needs a paid Claude plan or an Anthropic Console account. Terminal opens for one short step: it says what Claude can see and do and what is sent to Anthropic, and installs Claude Code only after your yes."/>
     <choice id="gemini" start_selected="false" enabled="alone()" selected="extra()" title="Add to 1: Gemini, the assistant" description="Describe a scene and Gemini builds it. It needs a Google account. Terminal opens for one short step: it says what Gemini can see and do and what is sent to Google, and installs Google's Antigravity CLI only after your yes."/><!--gemini-->
     <choice id="blackhole" start_selected="false" enabled="alone()" selected="extra()"
-            title="Add to 1: BlackHole 2ch, for sound from other apps"
+            title="Add to 1: BlackHole 2ch (app sound)"
             description="Free, from Existential Audio. It lets AV Gen hear what other apps on this Mac play, such as Logic, Spotify or a browser. It is downloaded from its maker, and its own installer opens after this one.">
         <pkg-ref id="com.avgen.installer.blackhole"/>
     </choice>
