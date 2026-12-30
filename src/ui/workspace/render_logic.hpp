@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -46,6 +47,8 @@ struct RenderForm {
     double fps = 0.0;
     RenderOutputKind output = RenderOutputKind::Png;
     std::string path; // relative to the project folder; empty: a name made from the time
+    // `path` as the person picked or typed it on the page. A path that anything else filled in opens no folder.
+    std::string personPath;
     RendererChoice renderer = RendererChoice::Raster;
     // Hybrid's trace settings; 0 means "the project's" (render.renderers' defaults), not sent.
     int samples = 0;
@@ -73,6 +76,17 @@ struct BuiltRequest {
 // A path the Choose... dialog returned, as the form holds it: relative to the project folder when it is inside it (so the
 // render goes with the project), otherwise as chosen. `folder` empty: unchanged.
 [[nodiscard]] std::string pathForForm(const std::string& chosen, const std::string& folder);
+
+// Where a render of `form` goes, for a path the person named themselves outside the project.
+struct OutputPlace {
+    std::string path;                            // what is sent: absolute when it leaves the project, else as the form holds it
+    std::optional<std::filesystem::path> folder; // the folder to open for the person's session: a video's own, or the frames'
+    std::string problem;                         // why it cannot go there, for the person
+};
+// Reads the disk; makes nothing. `home` is what a leading "~/" stands for.
+[[nodiscard]] OutputPlace outputPlace(const RenderForm& form, const std::filesystem::path& projectFolder, const std::filesystem::path& home);
+// What the page says when a render could not be saved to `path`.
+[[nodiscard]] std::string cannotSaveTo(const std::string& path);
 
 // "m:ss" for a time in seconds.
 [[nodiscard]] std::string clockLabel(double seconds);

@@ -101,7 +101,7 @@
 #include <optional>
 #include "directing/compiler.hpp"
 #include "app/director_stills.hpp"
-#include "ui/workspace/takes_logic.hpp"
+#include "ui/workspace/takes_list.hpp"
 #include <map>
 #include <string>
 #include <utility>
@@ -749,12 +749,10 @@ private:
     void serviceLiveQuality();
     Projection projection_;
     SetList setList_;                               // ADR-2425: the performer's own projects, in play order
-    std::vector<take::TakeSummary> takesFound_;     // what the last reading of the takes folder held
-    std::filesystem::path takesReadFolder_;
+    ui::workspace::TakesShelf takesShelf_;
     std::unique_ptr<TakePlayback> watching_;        // a take being played in Studio
     bool watchingClosedInput_ = false;              // live input was on, and comes back at Stop
     std::string watchProblem_;
-    std::chrono::steady_clock::time_point takesRead_{};
     WarmLedger warmLedger_;                         // ADR-2425: the loads this machine has done (cold or warm)
     std::int64_t exeStamp_ = 0;                     // the executable's modification time, one half of a warm stamp
     std::optional<ResponseCarry> carryResponse_;    // ADR-1063: the performer's response, across a switch
@@ -767,7 +765,9 @@ private:
     void noteWarmProject();     // the open project is in the list and loaded: this machine has compiled it now
     [[nodiscard]] ui::studio::SetListView setListView() const;
     [[nodiscard]] std::filesystem::path takesFolder() const;
-    [[nodiscard]] ui::workspace::TakesView takesList(); // Show setup's list of the project's takes
+    [[nodiscard]] ui::workspace::TakesView takesList(); // the project's takes, for Show setup and Perform
+    [[nodiscard]] ui::workspace::TakesHost takesHost();
+    [[nodiscard]] std::string takePlayRefusal() const;
     // Watching a take (ADR-3337). `playTake` returns why it cannot, or nothing.
     [[nodiscard]] std::string playTake(const std::string& name);
     void serviceTakePlayback();
@@ -899,6 +899,7 @@ private:
     [[nodiscard]] bool holdSceneFrame(double renderTime);
     // ADR-2398 (E-11): the Render workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::workspace::RenderWorkspace> render_;
+    [[nodiscard]] std::string allowPersonsFolder(const std::filesystem::path& folder);
     void initRenderWorkspace();
     // ADR-2416 (F-3): the Perform workspace: the controller is the only caller of setPerformanceMode, the port the
     // performer's controls write through (quiet during a show). Reset before the client the workspace calls through.
@@ -1293,6 +1294,11 @@ private:
     // ADR-3385: the automatic clean-up of the project's old files. Only in a window a person is using, or while
     // a test sets `cleanupQuietForTest_`.
     void serviceCleanup();
+    void serviceLookMemory(bool last = false);
+    std::shared_ptr<LookMemoryStore> lookMemory_;
+    bool lookMemoryShow_ = false;
+    double lookMemoryAt_ = 0.0;
+    std::uint64_t lookMemorySerial_ = 0;
     void restoreVersion(const std::string& name);
     std::unique_ptr<Autosaver> autosaver_;
     std::unique_ptr<cleanup::CleanupHost> cleanup_;

@@ -35,6 +35,7 @@
 #include "ui/studio/performer_controls.hpp"
 #include "ui/studio/set_list_view.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/workspace/takes_list.hpp"
 
 #include <imgui.h>
 
@@ -59,6 +60,10 @@ struct RecordFacts {
 struct PerformHost {
     std::function<RecordFacts()> recordFacts;
     std::function<void()> toggleRecord;
+    // The Takes button's list. Play and Render... run once Perform is left and its question answered.
+    TakesHost takes;
+    std::function<std::string()> playRefusal;       // why no take can be played now, asked before Perform is left
+    std::function<void(const std::string&)> say;    // why a take did not play, once Perform is gone
     // ControlPlane::stopCurrentTask(keepChanges); false when nothing stopped.
     std::function<bool(bool keepChanges)> stopTask;
     // The frame's numbers, from what the editor already measures.
@@ -123,10 +128,13 @@ private:
     void ended();      // it went off
     void drawHeader();
     void drawRecord();
+    void drawTakes(bool recording);
+    void closeTakes();
     void drawMonitor(float columnHeight);
     void askLiveRoom(float columnHeight);
     void drawProjectionButton(float width);
     void drawControls();
+    void drawLooks(); // ADR-3392: the look pickers
     void drawSetList();
     void drawGoLiveSheet();
     void drawQuestion();
@@ -143,6 +151,9 @@ private:
     studio::HeldChord chord_;
     studio::MonitorView view_;
     std::optional<studio::RideQuestion> question_;
+    TakesList takes_;
+    ImGuiID takesPopup_ = 0;
+    std::function<void()> afterShow_; // what was pressed in the takes list, once the show is over
     bool live_ = false;
     bool sheetWanted_ = false;
     bool strayHandled_ = false;

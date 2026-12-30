@@ -225,8 +225,12 @@ constexpr const char* kContract =
     "sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, "
     "onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; "
     "inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum "
-    "(binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT "
-    "one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with "
+    "(binCount x 1, r = log magnitude 0..1); audioWaveform (2048 x 1, the sound itself, about the last 43 ms, oldest "
+    "first, -1..1: r = left, g = right, b = their mean; it starts on a rising zero crossing, so a drawn line stands "
+    "still; 0 in silence); and each named pass target as a texture by its TARGET name (a PERSISTENT "
+    "one holds the previous frame, for feedback). Every layer also has a fade, the parameter shader/<layer>/opacity (0 to 1, "
+    "at first 1; layerOpacity if you declare an input called opacity): the engine applies it, so do not write one. "
+    "INPUT types: float, long, bool, color, point2D, event, each with "
     "NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no "
     "loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 "
     "times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger "
@@ -915,10 +919,12 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         tool.definition.description =
             "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its "
             "description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. "
+            "`opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not "
+            "drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. "
             "A surface shader also gives its node, its material and how many parts of the scene wear it.";
         tool.definition.inputSchema = schema::object(json::object());
         tool.definition.outputSchema = schema::object(
-            {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, depth, node?, material?, parts?, inputs: [{name, type, "
+            {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, node?, material?, parts?, inputs: [{name, type, "
                                                "parameter, value, default, min?, max?}], error?}"),
                                       "The layers, in drawing order")}},
             {"layers"}, true);
@@ -952,6 +958,9 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                          {"passes", l->parsed.description.passes.size()},
                          {"depth", l->parsed.description.depth},
                          {"inputs", std::move(inputs)}};
+                if (const params::IParameter* p = l->opacityParam) { // ADR-3390
+                    one["opacity"] = json{{"parameter", p->path()}, {"value", p->baseComponent(0)}};
+                }
                 if (l->stage == shaders::LayerStage::Surface) { // ADR-3345
                     one["node"] = l->node;
                     if (!l->material.empty()) {

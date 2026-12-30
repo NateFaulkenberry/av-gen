@@ -93,6 +93,9 @@
 #include <unordered_set>
 #include <vector>
 
+namespace avgen::audio {
+struct WaveformWindow;
+}
 namespace avgen::gpu {
 struct BackgroundPipeline;
 }
@@ -117,6 +120,7 @@ struct ShaderFrameInputs {
     // the `frame.beat.w` a material program reads. Not derived from the analysis frame's beat
     // count here, which counted the first tracked beat as beat 1 and put every bar on beat 4.
     float barPhase = 0.0f;
+    const audio::WaveformWindow* waveform = nullptr; // ADR-3395: for `audioWaveform`; null is silence
 };
 
 struct RenderStats {
@@ -1324,6 +1328,7 @@ private:
     }
     void updateEnvironment(const scene::Scene& scene);
     void updateSpectrum(const analysis::AnalysisFrame* frame);
+    void updateWaveform(const audio::WaveformWindow* window);
     Result<void> ensurePostTargets(std::uint32_t width, std::uint32_t height);
     wgpu::BindGroup tonemapBindGroupFor(const wgpu::TextureView& view);
     void ensureTonemapBindGroup();
@@ -1465,6 +1470,8 @@ private:
     gpu::GpuTexture spectrum_;       // binCount x 1 RGBA16F audio spectrum for user shaders
     std::size_t spectrumBins_ = 0;
     std::vector<std::uint16_t> spectrumStaging_;
+    gpu::GpuTexture waveform_;       // ADR-3395: 2048 x 1 RGBA16F, made for the first frame with a layer
+    std::vector<std::uint16_t> waveformStaging_;
     std::uint32_t engineReloads_ = 0;
     scene::TextureId environmentTexture_ = scene::kInvalidTexture;
     const scene::Scene* environmentScene_ = nullptr;

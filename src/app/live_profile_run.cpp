@@ -475,7 +475,7 @@ int Application::runLiveProfileHeadless() {
         }
         const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
                                                   engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                  engine_->barPhase()};
+                                                  engine_->barPhase(), &engine_->waveform()};
         if (image != nullptr) {
             auto rendered = renderer_->renderToImage(engine_->scene(), time, w, h, &inputs);
             if (!rendered) {

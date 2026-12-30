@@ -1,6 +1,7 @@
 #include "app/song_providers.hpp"
 #include "gpu/work_slicer.hpp"
 #include "app/live_audio_policy.hpp"
+#include "ui/harmony_controls.hpp"
 #include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
@@ -1551,6 +1552,7 @@ Application::~Application() {
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     cleanup_.reset(); // ADR-3385: stops between two files
+    serviceLookMemory(true);
     if (autosaver_ != nullptr) {
         autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
         autosaver_.reset();   // before the engine it watches
@@ -2241,6 +2243,9 @@ void Application::initPerformWorkspace() {
     h.startProjection = [this] { startProjection(); };
     h.toggleRecord = [this] { toggleRecording(); };
     h.recordFacts = [this] { return recordFacts(); };
+    h.takes = takesHost();
+    h.playRefusal = [this] { return takePlayRefusal(); };
+    h.say = [this](const std::string& why) { panel_->setStatus(why); };
     commands_.rebind(
         ui::shell::cmd::kRecord, [this] { toggleRecording(); },
         [this] {
@@ -2295,6 +2300,28 @@ ui::workspace::SetupFacts Application::showSetupFacts() const {
     return f;
 }
 
+ui::workspace::TakesHost Application::takesHost() {
+    ui::workspace::TakesHost h;
+    h.takes = [this] { return takesList(); };
+    h.renameTake = [this](const std::string& name, const std::string& to) {
+        const auto r = take::renameTake(takesFolder() / name, to);
+        takesShelf_.changed();
+        return r ? std::string() : r.error().message;
+    };
+    h.trashTake = [this](const std::string& name) {
+        const auto r = take::trashTake(takesFolder() / name, platform::moveToTrash);
+        takesShelf_.changed();
+        return r ? std::string() : r.error().message;
+    };
+    h.playTake = [this](const std::string& name) { return playTake(name); };
+    h.renderTake = [this](const std::string& name) {
+        if (render_ != nullptr && store_->setWorkspace(ui::shell::WorkspaceId::Render)) {
+            render_->useTake(name);
+        }
+    };
+    return h;
+}
+
 void Application::initShowSetup() {
     if (store_ == nullptr || panel_ == nullptr || engine_ == nullptr || perform_ == nullptr) {
         return;
@@ -2333,23 +2360,7 @@ void Application::initShowSetup() {
             }
         });
     };
-    h.takes = [this] { return takesList(); };
-    h.renameTake = [this](const std::string& name, const std::string& to) {
-        const auto r = take::renameTake(takesFolder() / name, to);
-        takesRead_ = {};
-        return r ? std::string() : r.error().message;
-    };
-    h.trashTake = [this](const std::string& name) {
-        const auto r = take::trashTake(takesFolder() / name, platform::moveToTrash);
-        takesRead_ = {};
-        return r ? std::string() : r.error().message;
-    };
-    h.playTake = [this](const std::string& name) { return playTake(name); };
-    h.renderTake = [this](const std::string& name) {
-        if (render_ != nullptr && store_->setWorkspace(ui::shell::WorkspaceId::Render)) {
-            render_->useTake(name);
-        }
-    };
+    static_cast<ui::workspace::TakesHost&>(h) = takesHost();
     h.goLive = [this] { perform_->requestGoLive(); };
     h.setCompact = [this](bool compact) { panel_->liveCompact = compact; };
     commands_.rebind(
@@ -2540,6 +2551,19 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
 
 // ---- the Render workspace (ADR-2398; plan E-11) ----------------------------------------------------------------------
 
+// ADR-2662: a folder the person named becomes writable for the person's session, and only theirs. Empty, or why not.
+std::string Application::allowPersonsFolder(const std::filesystem::path& folder) {
+    if (operator_ == nullptr) {
+        return "Studio has no session to write with";
+    }
+    std::error_code ec;
+    const std::filesystem::path absolute = std::filesystem::absolute(folder, ec).lexically_normal();
+    if (auto r = operator_->session().grantWriteRoot(absolute); !r) {
+        return r.error().message;
+    }
+    return {};
+}
+
 void Application::initRenderWorkspace() {
     if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr) {
         return;
@@ -2584,6 +2608,7 @@ void Application::initRenderWorkspace() {
         return ui::availableCodecs(assets::nativeCodecs(), !assets::findFfmpeg().empty(), engine_->renderSettings().backend);
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    h.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
     // Choose...: a video is a file and a sequence is a folder full of them, so two different dialogs.
     h.chooseOutput = [this](bool video, std::function<void(std::string)> done) {
         if (window_ == nullptr) {
@@ -2935,6 +2960,9 @@ void Application::initInspectEditor() {
     edit_->edits = &edits_;
     inspect_->editor = edit_.get();
     ui::workspace::EditHost& h = edit_->host;
+    h.harmonyWheel = [this](const std::function<void(const std::string&, float)>& choose) { // ADR-3398
+        ui::drawHarmonyWheel(*engine_, [&](const params::IParameter& p, float value) { choose(p.path(), value); });
+    };
     h.transport = [this] {
         const TransportSnapshot s = engine_->transport().snapshot();
         ui::edit::TransportFacts f;
@@ -3860,17 +3888,7 @@ void Application::initProjectExperience() {
     };
     // ADR-2662: the folder the person chose in New Project's (or Save As's) native chooser becomes writable for the
     // person's session, and only theirs.
-    hooks.allowFolder = [this](const std::filesystem::path& folder) -> std::string {
-        if (operator_ == nullptr) {
-            return "Studio has no session to write with";
-        }
-        std::error_code ec;
-        const std::filesystem::path absolute = std::filesystem::absolute(folder, ec).lexically_normal();
-        if (auto r = operator_->session().grantWriteRoot(absolute); !r) {
-            return r.error().message;
-        }
-        return {};
-    };
+    hooks.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
     hooks.currentOpenRecord = [this] {
         ui::studio::OpenRecord rec;
         rec.warnings = engine_->projectWarnings();
@@ -4210,6 +4228,32 @@ void Application::serviceCleanup() {
     }
     if (panel_ != nullptr) {
         panel_->settings.cleanupPaused = cleanup_->cleaner().paused();
+    }
+}
+
+// ADR-3392: what the look pickers have shown, written to AV Gen's own folder when no show runs, and never into the project.
+void Application::serviceLookMemory(bool last) {
+    if (lookMemory_ == nullptr || engine_ == nullptr) {
+        return;
+    }
+    if (!last) {
+        const bool show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active ||
+                          (store_ != nullptr && store_->show.performanceMode);
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const bool ended = std::exchange(lookMemoryShow_, show) && !show;
+        if (show || (!ended && now - lookMemoryAt_ < 10.0)) {
+            return;
+        }
+        lookMemoryAt_ = now;
+        const std::uint64_t serial = engine_->lookPickers().keptSerial();
+        if (serial == lookMemorySerial_ && !ended && !lookMemory_->unwritten()) {
+            return;
+        }
+        lookMemorySerial_ = serial;
+    }
+    engine_->keepLookMemory();
+    if (auto r = lookMemory_->write(); !r) {
+        log::warn("look memory: {}", r.error().message);
     }
 }
 
@@ -4881,6 +4925,11 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // empty queue check -- ADR-065's rule that an optional subsystem must not degrade normal
         // operation when idle.
         settingsPath_ = AppSettings::pathIn(prefs);
+        if (options_.frames < 0 && options_.uiScript.empty() && !options_.captureUi && options_.uiAb.empty() && !settingsPath_.empty()) {
+            // ADR-3392: before a project is opened, which reads its pickers' memory
+            lookMemory_ = std::make_shared<LookMemoryStore>(settingsPath_.parent_path() / "look-memory");
+            engine_->setLookMemoryStore(lookMemory_);
+        }
         {
             api::SessionOptions session = ai::studioSessionOptions();
             session.policy = api::HostPolicy::Live;
@@ -6845,7 +6894,7 @@ Result<void> Application::captureFrame(const FrameTime& time, const std::filesys
     const std::uint32_t h = window_ ? window_->pixelHeight() : 720;
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                    engine_->barPhase()};
+                                                    engine_->barPhase(), &engine_->waveform()};
     auto image = renderer_->renderToImage(engine_->scene(), time, w, h, &shaderInputs);
     if (!image) {
         return std::unexpected(image.error());
@@ -9475,6 +9524,7 @@ int Application::runLive() {
         }
         serviceAutosave();
         serviceCleanup();
+        serviceLookMemory();
 
         laps_.lap("project and autosave");
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:
@@ -9703,7 +9753,7 @@ int Application::runLive() {
         }
         const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                         engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                        engine_->barPhase()};
+                                                        engine_->barPhase(), &engine_->waveform()};
         // ADR-364. `drawUi` is deliberately not consulted here: the interface is drawn
         // unconditionally a few lines below, and the field exists so that invariant is written down
         // rather than being true by accident. What this skips is the world -- the scene pass, the
@@ -11049,7 +11099,7 @@ int Application::runHeadless() {
             }
             const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                             engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                            engine_->barPhase()};
+                                                            engine_->barPhase(), &engine_->waveform()};
             // Pixels are only pulled back on the frames something reads them: the captured frame, or
             // every frame when debug logging wants a determinism hash. The rest render and submit and
             // stop there, as the live path does.
@@ -11619,29 +11669,14 @@ ui::workspace::TakesView Application::takesList() {
     const std::string busy = takes_ != nullptr && takes_->recording() && takes_->directory().parent_path() == folder
                                  ? takes_->directory().filename().string()
                                  : std::string();
-    const auto now = std::chrono::steady_clock::now();
-    // The folder is read once a second, not once a frame. Opening the list finishes a take a crash cut short.
-    if (folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(1)) {
-        const bool opened = folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(3);
-        takesReadFolder_ = folder;
-        takesRead_ = now;
-        takesFound_.clear();
-        if (!folder.empty()) {
-            if (opened) {
-                take::recoverCutTakes(folder);
-            }
-            takesFound_ = take::listTakes(folder);
-        }
-    }
-    return ui::workspace::takesView(takesFound_, busy);
+    // Beside a show nothing is mended: a cut take can be hours of sound to read.
+    return takesShelf_.view(folder, busy, std::chrono::steady_clock::now(), !showInProgress());
 }
 
-std::string Application::playTake(const std::string& name) {
+// Why no take can be played now, whether or not a show is on.
+std::string Application::takePlayRefusal() const {
     if (engine_ == nullptr || store_ == nullptr || watching_ != nullptr) {
         return "A take is already playing";
-    }
-    if (showInProgress() && store_->show.performanceMode) {
-        return "Leave Perform first";
     }
     if (takes_ != nullptr && takes_->recording()) {
         return "Stop recording first";
@@ -11651,6 +11686,16 @@ std::string Application::playTake(const std::string& name) {
     }
     if (pendingOpen_ || engine_->savePending()) {
         return "Wait for the project to finish opening or saving";
+    }
+    return {};
+}
+
+std::string Application::playTake(const std::string& name) {
+    if (const std::string why = takePlayRefusal(); !why.empty()) {
+        return why;
+    }
+    if (store_->show.performanceMode) {
+        return "Leave Perform first";
     }
     const std::filesystem::path takeDir = takesFolder() / name;
     watchingClosedInput_ = engine_->hasLiveInput();
@@ -12325,7 +12370,7 @@ void Application::captureLiveFrame(const FrameTime& time) {
     const std::uint64_t ns = engine_->liveSonicFrameNs();
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                    engine_->barPhase()};
+                                                    engine_->barPhase(), &engine_->waveform()};
     auto image = renderer_->renderToImage(engine_->scene(), time, options_.liveCaptureWidth,
                                           options_.liveCaptureHeight, &shaderInputs);
     if (!image) {

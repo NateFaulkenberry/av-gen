@@ -381,6 +381,25 @@ TEST_CASE("A seek to a frame is the take played up to it", "[take][player]") {
     }
 }
 
+TEST_CASE("A take draws the sound it recorded, the same after a seek", "[take][player][waveform][adr3395]") {
+    Rig rig;
+    const fs::path take = makeTake(rig.dir, "drawn", playing());
+    rig.open(take);
+    rig.seek(0);
+    CHECK(rig.engine.waveform().silent);
+    rig.seek(45);
+    const audio::WaveformWindow played = rig.engine.waveform();
+    REQUIRE_FALSE(played.silent);
+    CHECK(*std::ranges::max_element(played.left) > 0.25f);
+    CHECK(played.left == played.right); // one signal in both
+    CHECK(played.stereo == 0.0f);
+    rig.seek(16); // over a burst of noise; the note alone stands still
+    CHECK(rig.engine.waveform().left != played.left);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the machine's time is not the take's
+    rig.seek(45);
+    CHECK(rig.engine.waveform().left == played.left);
+}
+
 TEST_CASE("Edits made during playback are still there after a seek back, and are saved", "[take][player]") {
     Rig rig;
     const std::vector<std::string> floats = floatParameters(rig.engine);
@@ -1145,6 +1164,29 @@ TEST_CASE("Takes are listed, finished after a crash, and renamed without overwri
     CHECK((*recorder)->recording());
     REQUIRE((*recorder)->stop().has_value());
     CHECK_FALSE(take::takeBeingRecorded(takes / "live"));
+}
+
+TEST_CASE("The takes list has a new take the moment recording ends, and repairs nothing during a show", "[take][library][takes]") {
+    Rig rig;
+    const fs::path takes = rig.dir / "takes";
+    makeTake(rig.dir, "first", playing());
+    ui::workspace::TakesShelf shelf;
+    const auto start = std::chrono::steady_clock::now();
+    const auto ms = [&](int n) { return start + std::chrono::milliseconds(n); };
+    CHECK(shelf.view(takes, "live", ms(0), false).rows.size() == 1);
+    const fs::path live = makeTake(rig.dir, "live", playing());
+    CHECK(shelf.view(takes, "live", ms(10), false).rows.size() == 1); // read once a second
+    CHECK(shelf.view(takes, "", ms(20), false).rows.size() == 2);     // Stop: at once
+
+    auto header = nlohmann::json::parse(std::ifstream(live / take::kHeaderFile));
+    header["state"] = "recording";
+    std::ofstream(live / take::kHeaderFile) << header.dump();
+    CHECK_FALSE(shelf.view(takes, "", ms(9000), false).rows.at(1).canPlay);
+    CHECK_FALSE(take::loadTake(live).has_value()); // a damaged take is not mended beside a show
+    CHECK(shelf.view(takes, "", ms(9100), true).rows.at(1).canPlay); // Show setup mends it, straight after
+    REQUIRE(take::renameTake(live, "encore").has_value());
+    shelf.changed();
+    CHECK(shelf.view(takes, "", ms(9110), true).rows.at(0).name == "encore");
 }
 
 TEST_CASE("Deleting a take hands its folder to the Trash, and never a take being recorded", "[take][library]") {

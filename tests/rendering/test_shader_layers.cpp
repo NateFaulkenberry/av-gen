@@ -1,4 +1,5 @@
 // User shader layers on the GPU: background, post, persistent feedback, error fallback, reload.
+#include "audio/waveform_window.hpp"
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/readback.hpp"
@@ -262,4 +263,56 @@ TEST_CASE("Engine shaders reload from disk and keep working", "[gpu][shaders]") 
     auto image = renderer.renderToImage(empty, time, 8, 8);
     REQUIRE(image.has_value());
     CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("A layer reads the sound, left and right, oldest first; without one it reads silence", "[gpu][shaders][waveform][adr3395]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    params::ParameterSet params;
+    shaders::ShaderLayerSet layers(params, 0.0);
+    // Red where the left is above 0.25, green where the right is, blue where the mean is. A named pass, so that the
+    // sound's binding is not the first after the fixed ones.
+    const auto path = writeShader("waveform", R"(/*{ "PASSES": [{"TARGET": "first"}, {}] }*/
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+    if (sys.passIndex > 0.5) { return textureSampleLevel(first, linearSampler, uv, 0.0); }
+    let s = textureSampleLevel(audioWaveform, linearSampler, vec2<f32>(uv.x, 0.5), 0.0);
+    return vec4<f32>(step(vec3<f32>(0.25), s.rgb), 1.0);
+}
+)");
+    REQUIRE(layers.add(path, shaders::LayerStage::Background).has_value());
+    scene::Scene empty;
+    empty.environment.backgroundColor = {0.0f, 0.0f, 0.0f};
+    FrameTime time{};
+    layers.update(time, shaders::StdUniforms{});
+    audio::WaveformWindow window;
+    window.silent = false;
+    for (std::size_t i = 0; i < window.left.size(); ++i) {
+        window.left[i] = i >= 1024 ? 0.5f : -0.5f;       // the newer half
+        window.right[i] = i % 1024 < 512 ? 0.5f : -0.5f; // quarters 1 and 3
+        window.mono[i] = 0.5f * (window.left[i] + window.right[i]);
+    }
+    rendering::ShaderFrameInputs inputs{&layers, nullptr, 0.0f, &window};
+    auto image = renderer.renderToImage(empty, time, 32, 32, &inputs);
+    REQUIRE(image.has_value());
+    CHECK(ctx->errorCount() == 0);
+    const auto lit = [&](int x, int channel) { return image->pixel(static_cast<std::uint32_t>(x), 16)[channel] > 100; };
+    CHECK_FALSE(lit(4, 0));
+    CHECK(lit(4, 1));
+    CHECK_FALSE(lit(12, 1));
+    CHECK(lit(20, 0));
+    CHECK(lit(20, 1));
+    CHECK(lit(20, 2));
+    CHECK(lit(28, 0));
+    CHECK_FALSE(lit(28, 1));
+    CHECK_FALSE(lit(28, 2));
+
+    inputs.waveform = nullptr; // and nothing of the last one is left
+    image = renderer.renderToImage(empty, time, 32, 32, &inputs);
+    REQUIRE(image.has_value());
+    CHECK(ctx->errorCount() == 0);
+    CHECK_FALSE(lit(20, 0));
+    CHECK_FALSE(lit(20, 1));
+    std::filesystem::remove(path);
 }

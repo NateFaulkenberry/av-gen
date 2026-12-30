@@ -87,6 +87,9 @@ json Engine::shadersBlockJson(const fs::path& dir) const {
                    {"stage", shaders::layerStageName(layer->stage)},
                    {"enabled", layer->enabled},
                    {"values", std::move(values)}};
+        if (layer->opacityParam != nullptr && layer->opacityParam->baseComponent(0) != 1.0f) { // ADR-3390
+            entry["opacity"] = layer->opacityParam->baseComponent(0);
+        }
         if (layer->stage == shaders::LayerStage::Surface) { // ADR-3345
             entry["node"] = layer->node;
             entry["material"] = layer->material;
@@ -150,6 +153,7 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
         bool enabled = true;
         std::string node; // ADR-3345
         std::string material;
+        float opacity = 1.0f; // ADR-3390
         json values;
     };
     std::vector<Wanted> wanted;
@@ -166,6 +170,9 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
             w.stage = *stage;
             w.enabled = e.value("enabled", true);
             w.values = e.value("values", json());
+            if (e.contains("opacity") && e["opacity"].is_number()) {
+                w.opacity = e["opacity"].get<float>();
+            }
             if (w.stage == shaders::LayerStage::Surface) {
                 w.node = e.value("node", std::string{});
                 w.material = e.value("material", std::string{});
@@ -206,6 +213,9 @@ Result<void> Engine::applyShadersBlock(const json& value, const fs::path& dir) {
         layer->enabled = w.enabled;
         layer->node = w.node;
         layer->material = w.material;
+        if (layer->opacityParam != nullptr) {
+            layer->opacityParam->setBaseComponent(0, w.opacity);
+        }
         if (w.values.is_object()) {
             const auto& inputs = layer->parsed.description.inputs;
             for (std::size_t i = 0; i < layer->inputParams.size() && i < inputs.size(); ++i) {

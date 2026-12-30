@@ -64,6 +64,9 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
 }
 ```
 
+Every layer but a surface shader also has `shader/<layer>/opacity` (ADR-3390), a fade the engine applies: at 1 the layer
+draws with the pipeline it always had, at 0 none of its passes run.
+
 What the engine provides to the body:
 
 | Name | Type | Meaning |

@@ -117,3 +117,79 @@ TEST_CASE("Shader layers round-trip through the engine's project file", "[integr
     std::filesystem::remove(project);
     std::filesystem::remove(shader);
 }
+
+// ---- ADR-3390: a layer's fade ------------------------------------------------------------------------------------------
+
+namespace {
+const char* kOwnOpacity = R"(/*{ "INPUTS": [{"NAME": "opacity", "TYPE": "float", "DEFAULT": 0.3, "MIN": 0.0, "MAX": 2.0}] }*/
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(inputs.opacity); }
+)";
+} // namespace
+
+TEST_CASE("every picture layer has an opacity that starts at 1 and decides whether it is shown", "[shaders][layers][adr3390]") {
+    params::ParameterSet params;
+    shaders::ShaderLayerSet set(params, 0.0);
+    const auto path = writeShader("fade", kShader);
+    for (const auto stage : {shaders::LayerStage::Background, shaders::LayerStage::Post, shaders::LayerStage::Late}) {
+        const auto id = set.add(path, stage, "fade");
+        REQUIRE(id.has_value());
+        auto* layer = set.find(*id);
+        auto* opacity = params.find("shader/fade/opacity");
+        REQUIRE(opacity != nullptr);
+        CHECK(opacity->baseComponent(0) == 1.0f);
+        CHECK(opacity->hardMin(0) == 0.0f);
+        CHECK(opacity->hardMax(0) == 1.0f);
+        CHECK(layer->inputParams.size() == 4); // not one of the shader's inputs
+        const FrameTime time{};
+        set.update(time, {});
+        CHECK(layer->opacity == 1.0f);
+        CHECK(layer->shown());
+        opacity->setFinalComponent(0, 0.5f);
+        set.update(time, {});
+        CHECK(layer->opacity == 0.5f);
+        opacity->setFinalComponent(0, 0.00005f); // a smoothed fade never quite arrives
+        set.update(time, {});
+        CHECK(layer->opacity == 0.0f);
+        CHECK_FALSE(layer->shown());
+        CHECK(set.remove(*id));
+        CHECK(params.find("shader/fade/opacity") == nullptr);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("a shader's own input called opacity keeps its path and the fade takes another", "[shaders][layers][adr3390]") {
+    params::ParameterSet params;
+    shaders::ShaderLayerSet set(params, 0.0);
+    const auto path = writeShader("own", kOwnOpacity);
+    const auto id = set.add(path, shaders::LayerStage::Post, "own");
+    REQUIRE(id.has_value());
+    CHECK(params.find("shader/own/opacity")->baseComponent(0) == 0.3f);
+    REQUIRE(params.find("shader/own/layerOpacity") != nullptr);
+    params.find("shader/own/layerOpacity")->setFinalComponent(0, 0.0f);
+    set.update(FrameTime{}, {});
+    CHECK_FALSE(set.find(*id)->shown());
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("a layer's opacity outlives a reload, a new file and a scene swap", "[shaders][layers][adr3390]") {
+    params::ParameterSet params;
+    shaders::ShaderLayerSet set(params, 0.0);
+    const auto path = writeShader("keep", kShader);
+    const auto other = writeShader("keep2", kOwnOpacity);
+    const auto id = set.add(path, shaders::LayerStage::Post, "keep");
+    REQUIRE(id.has_value());
+    params.find("shader/keep/opacity")->setBaseComponent(0, 0.25f);
+    REQUIRE(set.reload(*id).has_value());
+    CHECK(params.find("shader/keep/opacity")->baseComponent(0) == 0.25f);
+    set.detach();
+    params.clear();
+    set.reattach();
+    REQUIRE(params.find("shader/keep/opacity") != nullptr);
+    CHECK(params.find("shader/keep/opacity")->baseComponent(0) == 0.25f);
+    CHECK(params.find("shader/keep/opacity")->finalComponent(0) == 0.25f);
+    REQUIRE(set.repath(*id, other).has_value());
+    CHECK(params.find("shader/keep/opacity")->baseComponent(0) == 0.3f); // the new shader's own input
+    CHECK(params.find("shader/keep/layerOpacity")->baseComponent(0) == 0.25f);
+    std::filesystem::remove(path);
+    std::filesystem::remove(other);
+}

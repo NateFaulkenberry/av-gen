@@ -6,7 +6,7 @@ summary: Exactly what is bound, what each uniform field holds, and what is not a
 order: 61
 audience: expert
 tags: shader, uniforms, bindings, audio, reference, wgsl
-keywords: what uniforms do i get; shader audio input; sys.time; audiospectrum; shader bindings; what is in sys
+keywords: what uniforms do i get; shader audio input; sys.time; audiospectrum; audiowaveform; oscilloscope; scope line; draw the waveform; shader bindings; what is in sys
 related: shaders/overview, shaders/troubleshooting, audio/signals
 features: subsystem.shaders
 ---
@@ -27,6 +27,7 @@ All in group 0.
 | 3 | `var inputImage: texture_2d<f32>` | the scene for a post layer; 1×1 black for a background layer |
 | 4 | `var audioSpectrum: texture_2d<f32>` | one row, one texel per FFT bin |
 | 5+ | `var <TARGET>: texture_2d<f32>` | one per named pass target, in declared order |
+| last | `var audioWaveform: texture_2d<f32>` | the sound itself: left, right and mono samples |
 
 ## The `Std` struct
 
@@ -78,6 +79,56 @@ Every audio lane reads **0** when there is no analysis frame.
 
 It falls back to a 1×1 black texture when there is no analysis. Sample it with `linearSampler` at
 `v = 0.5`.
+
+## The waveform texture
+
+`audioWaveform` is the sound itself, for drawing a scope. It is 2048 texels wide and one high, about 43 ms, with the
+oldest sample on the left and the newest on the right:
+
+- `r` — the left channel, -1 to 1
+- `g` — the right channel
+- `b` — the average of the two
+- `a` — 1
+
+The window always starts where the sound rises through zero, so a line drawn from it stands still on a steady note. To do
+that it may end up to 21 ms before the newest sample. A mono sound has the same signal in all three.
+
+It holds the song at its position, a live input, or a recorded take being played, and draws the same in a render as on
+screen. With no sound every sample is 0, so the line is flat. Above 48 kHz neighbouring samples are averaged.
+
+This post layer draws it as a line of one thickness, however steep the wave. The loop looks at the pieces of the line
+near the pixel and takes the distance to the nearest:
+
+```wgsl
+/*{ "INPUTS": [
+    { "NAME": "thickness", "TYPE": "float", "DEFAULT": 3.0, "MIN": 1.0, "MAX": 6.0 },
+    { "NAME": "height", "TYPE": "float", "DEFAULT": 0.3, "MIN": 0.0, "MAX": 0.5 },
+    { "NAME": "tint", "TYPE": "color", "DEFAULT": [0.4, 1.6, 1.2, 1.0] } ] }*/
+
+fn lineY(x: f32) -> f32 {
+    let s = textureSampleLevel(audioWaveform, linearSampler, vec2<f32>(x / sys.passSize.x, 0.5), 0.0).b;
+    return sys.passSize.y * (0.5 - clamp(s, -1.0, 1.0) * inputs.height);
+}
+
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+    var nearest = 1.0e6;
+    var a = vec2<f32>(fragCoord.x - 8.0, lineY(fragCoord.x - 8.0));
+    for (var i = 1; i <= 16; i++) {
+        let x = fragCoord.x - 8.0 + f32(i);
+        let b = vec2<f32>(x, lineY(x));
+        let along = clamp(dot(fragCoord - a, b - a) / dot(b - a, b - a), 0.0, 1.0);
+        nearest = min(nearest, distance(fragCoord, mix(a, b, along)));
+        a = b;
+    }
+    let radius = 0.5 * inputs.thickness * sys.passSize.y / 1080.0;
+    let line = 1.0 - smoothstep(radius - 0.5, radius + 0.5, nearest);
+    let scene = textureSampleLevel(inputImage, linearSampler, uv, 0.0).rgb;
+    return vec4<f32>(scene + inputs.tint.rgb * line, 1.0);
+}
+```
+
+For a stereo scope read `.r` and `.g`; plotted against each other they show the width of the sound, which is also the
+signal `audio.stereo` (0 mono, 1 wide).
 
 ## Pipeline state
 

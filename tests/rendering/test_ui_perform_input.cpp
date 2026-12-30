@@ -3,19 +3,24 @@
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "app/live_mode.hpp"
+#include "core/time.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/performer_controls.hpp"
 #include "ui/workspace/perform_workspace.hpp"
+#include "ui/world_panel.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <nlohmann/json.hpp>
 #include <implot.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 using namespace avgen;
@@ -88,6 +93,33 @@ struct Page {
                 const ImGuiWindow* over = ctx->HoveredWindow;
                 if (over != nullptr && ctx->HoveredIdPreviousFrame != 0 &&
                     ctx->HoveredIdPreviousFrame == const_cast<ImGuiWindow*>(over)->GetID(id)) {
+                    return ImVec2(x, y);
+                }
+            }
+        }
+        return std::nullopt;
+    }
+    // Where a control beside the picture is, by the ids it is under; the whole page is pointed at.
+    std::optional<ImVec2> findControl(const std::vector<std::string>& under, const char* id) {
+        ImGuiIO& io = ImGui::GetIO();
+        for (float y = 60.0f; y < io.DisplaySize.y; y += 8.0f) {
+            for (float x = io.DisplaySize.x * 0.5f; x < io.DisplaySize.x; x += 14.0f) {
+                io.AddMousePosEvent(x, y);
+                frame();
+                const ImGuiWindow* over = ctx->HoveredWindow;
+                if (over == nullptr || ctx->HoveredIdPreviousFrame == 0) {
+                    continue;
+                }
+                ImGuiID seed = over->ID;
+                for (const std::string& u : under) {
+                    if (u[0] == '#') { // a number
+                        const int n = std::stoi(u.substr(1));
+                        seed = ImHashData(&n, sizeof(n), seed);
+                    } else {
+                        seed = ImHashStr(u.c_str(), 0, seed);
+                    }
+                }
+                if (ctx->HoveredIdPreviousFrame == ImHashStr(id, 0, seed)) {
                     return ImVec2(x, y);
                 }
             }
@@ -171,4 +203,286 @@ TEST_CASE("Perform's Record button starts and stops with a click, and says when 
     page.frame();
     page.click(*button);
     CHECK(presses == 2);
+}
+
+// ---- the Takes button ------------------------------------------------------------------------------------------------
+
+namespace {
+
+// Perform during a show, with a list of takes and everything around it counted.
+struct ShowPage : Page {
+    ui::workspace::RecordFacts facts;
+    ui::workspace::TakesView list;
+    int records = 0;
+    int projection = 0; // starts and stops
+    std::string refusal;
+    std::string said;
+    std::vector<std::string> done; // what the list was used for, in order
+
+    ShowPage() {
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; // as Studio runs it
+        store.session.project.state = "open";
+        (void)store.setWorkspace(ui::shell::WorkspaceId::Setup);
+        list.rows = {{"first", "4:12", "", false, false, true}};
+        auto& h = perform->host;
+        h.recordFacts = [this] { return facts; };
+        h.toggleRecord = [this] {
+            ++records;
+            facts.recording = !facts.recording;
+        };
+        h.projecting = [] { return true; };
+        h.startProjection = h.stopProjection = [this] { ++projection; };
+        h.land = [](const ui::shell::LandingContext&) { return ui::shell::WorkspaceId::Setup; };
+        h.takes.takes = [this] { return list; };
+        h.takes.renameTake = [this](const std::string& name, const std::string& to) {
+            done.push_back("rename " + name + " " + to);
+            return std::string();
+        };
+        h.takes.trashTake = [this](const std::string& name) {
+            done.push_back("delete " + name);
+            return std::string();
+        };
+        h.takes.playTake = [this](const std::string& name) {
+            done.push_back((controller.active() ? "play in the show " : "play ") + name);
+            return std::string();
+        };
+        h.takes.renderTake = [this](const std::string& name) {
+            done.push_back((controller.active() ? "render in the show " : "render ") + name);
+        };
+        h.playRefusal = [this] { return refusal; };
+        h.say = [this](const std::string& why) { said = why; };
+        (void)controller.enter();
+        REQUIRE(store.setWorkspace(ui::shell::WorkspaceId::Perform));
+        for (int i = 0; i < 4; ++i) {
+            frame();
+        }
+        REQUIRE(showing());
+    }
+    bool showing() const {
+        return controller.active() && perform->live() && store.workspace.current == ui::shell::WorkspaceId::Perform;
+    }
+    bool open() const { return !ctx->OpenPopupStack.empty(); }
+    // Anywhere in the window, by pointing across it: a list has no fixed place.
+    std::optional<ImVec2> look(const std::string& id) {
+        ImGuiIO& io = ImGui::GetIO();
+        for (float y = 4.0f; y < io.DisplaySize.y; y += 9.0f) {
+            for (float x = 4.0f; x < io.DisplaySize.x; x += 14.0f) {
+                io.AddMousePosEvent(x, y);
+                frame();
+                ImGuiWindow* over = ctx->HoveredWindow;
+                if (over != nullptr && ctx->HoveredIdPreviousFrame != 0 &&
+                    ctx->HoveredIdPreviousFrame == over->GetID(id.c_str())) {
+                    return ImVec2(x, y);
+                }
+            }
+        }
+        return std::nullopt;
+    }
+    void press(const std::string& id) {
+        INFO(id);
+        const auto at = look(id);
+        REQUIRE(at.has_value());
+        click(*at);
+        frame();
+        frame();
+    }
+    void key(ImGuiKey k) {
+        ImGui::GetIO().AddKeyEvent(k, true);
+        frame();
+        ImGui::GetIO().AddKeyEvent(k, false);
+        frame();
+        frame();
+    }
+};
+
+} // namespace
+
+TEST_CASE("Opening and closing the takes during a show changes nothing", "[ui][perform][takes][real-input]") {
+    ShowPage page;
+    REQUIRE(page.engine.play().has_value());
+    page.frame();
+    const bool playing = page.engine.isPlaying();
+    const std::optional<ImVec2> leave = page.find("Leave Perform");
+    const std::optional<ImVec2> button = page.find("Takes###perform.takes");
+    REQUIRE(leave.has_value());
+    REQUIRE(button.has_value());
+
+    page.click(*button);
+    CHECK(page.open());
+    CHECK(page.look("Play###take.play.first").has_value());
+    SECTION("Escape") { page.key(ImGuiKey_Escape); }
+    SECTION("a click outside presses nothing there") { page.click(*leave); }
+    SECTION("the button again") { page.click(*button); }
+    page.frame();
+    CHECK_FALSE(page.open());
+
+    CHECK(page.showing());
+    CHECK(page.engine.isPlaying() == playing);
+    CHECK(page.records == 0);
+    CHECK(page.projection == 0);
+    CHECK(page.done.empty());
+    CHECK_FALSE(page.perform->questionOpen());
+}
+
+TEST_CASE("The takes cannot be opened while one is recorded, and an open list closes", "[ui][perform][takes][real-input]") {
+    ShowPage page;
+    const std::optional<ImVec2> button = page.look("Takes###perform.takes");
+    REQUIRE(button.has_value());
+    SECTION("already recording") {
+        page.facts.recording = true;
+        page.frame();
+        page.click(*button);
+    }
+    SECTION("recording starts with the list open, from the keyboard or a pad") {
+        page.click(*button);
+        REQUIRE(page.open());
+        page.facts.recording = true;
+        page.frame();
+    }
+    page.frame();
+    CHECK_FALSE(page.open());
+    CHECK(page.facts.recording);
+    CHECK(page.records == 0);
+
+    page.facts.recording = false; // and back, in the same place
+    page.frame();
+    page.click(*button);
+    CHECK(page.open());
+}
+
+TEST_CASE("Play and Render leave Perform first", "[ui][perform][takes][real-input]") {
+    ShowPage page;
+    page.press("Takes###perform.takes");
+    SECTION("Play") {
+        page.press("Play###take.play.first");
+        CHECK(page.done == std::vector<std::string>{"play first"});
+    }
+    SECTION("Render") {
+        page.press("Render...###take.render.first");
+        CHECK(page.done == std::vector<std::string>{"render first"});
+    }
+    CHECK_FALSE(page.controller.active());
+    CHECK_FALSE(page.open());
+}
+
+TEST_CASE("Play waits for the show's own question", "[ui][perform][takes][real-input]") {
+    ShowPage page;
+    st::PerformerControls controls(page.port);
+    REQUIRE(controls.setNormalized(st::PerformerControl::Gain, 0.9)); // a ride: leaving asks what to do with it
+    page.press("Takes###perform.takes");
+    page.press("Play###take.play.first");
+    CHECK_FALSE(page.controller.active());
+    REQUIRE(page.perform->questionOpen());
+    CHECK(page.done.empty());
+    page.perform->putRidesBack();
+    page.frame();
+    CHECK(page.done == std::vector<std::string>{"play first"});
+}
+
+TEST_CASE("A take that cannot be played now does not cost the show", "[ui][perform][takes][real-input]") {
+    ShowPage page;
+    page.refusal = "Wait for the request to finish";
+    page.press("Takes###perform.takes");
+    page.press("Play###take.play.first");
+    CHECK(page.showing());
+    CHECK(page.open());
+    CHECK(page.done.empty());
+}
+
+TEST_CASE("Rename and Delete work over Perform", "[ui][perform][takes][real-input]") {
+    ShowPage page;
+    page.press("Takes###perform.takes");
+    SECTION("Rename; Escape while typing leaves the name and the list") {
+        page.press("Rename###take.rename.first");
+        ImGui::GetIO().AddInputCharactersUTF8("no");
+        page.frame();
+        page.key(ImGuiKey_Escape);
+        CHECK(page.open());
+        CHECK(page.done.empty());
+        page.press("Rename###take.rename.first");
+        ImGui::GetIO().AddInputCharactersUTF8("opening");
+        page.frame();
+        page.key(ImGuiKey_Enter);
+        CHECK(page.done == std::vector<std::string>{"rename first opening"});
+        CHECK(page.showing());
+    }
+    SECTION("Delete asks first") {
+        page.press("Delete###take.delete.first");
+        CHECK(page.done.empty());
+        page.press("Move to Trash###take.trash.yes");
+        CHECK(page.done == std::vector<std::string>{"delete first"});
+        CHECK(page.showing());
+    }
+    SECTION("a show left with the question up leaves nothing behind") {
+        page.press("Delete###take.delete.first");
+        page.perform->leave();
+        page.frame();
+        CHECK_FALSE(page.open());
+        CHECK(page.done.empty());
+    }
+}
+
+TEST_CASE("Perform's look controls work with a mouse", "[ui][perform][looks][adr3392]") {
+    using nlohmann::json;
+    Page page;
+    app::Engine& engine = page.engine;
+    const json slot{{"name", "sun"},
+                    {"kind", "values"},
+                    {"parameter", "post/bloom/intensity"},
+                    {"options", {{{"value", 0.5}, {"name", "dim"}}, {{"value", 1.0}, {"name", "day"}}, {{"value", 2.0}, {"name", "bright"}}}}};
+    REQUIRE(engine
+                .applyProjectBlocks({{"lookPickers", json::array({json{{"name", "main"}, {"slots", {slot}}, {"transition", 0.0}, {"start", {{"sun", "day"}}}}})}})
+                .has_value());
+    double t = 0.0;
+    const auto run = [&] {
+        for (int i = 0; i < 3; ++i) {
+            t += 1.0 / 60.0;
+            engine.update(FrameTime{t, 1.0 / 60.0, static_cast<std::uint64_t>(t * 60.0)});
+        }
+    };
+    const auto now = [&] { return engine.lookPickers().status().at(0); };
+    const std::vector<std::string> looks{"look.main"};
+    const auto press = [&](const std::vector<std::string>& under, const char* id) {
+        INFO(id);
+        const std::optional<ImVec2> at = page.findControl(under, id);
+        REQUIRE(at.has_value());
+        page.click(*at);
+        run();
+    };
+    run();
+    page.frame();
+    page.frame();
+    CHECK(now().look.at(0).option == 1);
+    // The Inspector says what moves the value.
+    const std::vector<ui::Influence> why = ui::influencesOf(engine, "post/bloom/intensity");
+    CHECK(std::any_of(why.begin(), why.end(), [](const ui::Influence& i) {
+        return i.kind == ui::Influence::Kind::LookPicker && i.source == "main" && i.detail == "sun";
+    }));
+
+    press(looks, "Save favourite");
+    REQUIRE(engine.lookPickers().spec("main")->favourites.size() == 1);
+    CHECK(engine.lookPickers().spec("main")->favourites[0].look.at(0).option == 1);
+    press(looks, "Save favourite"); // it is one already
+    CHECK(engine.lookPickers().spec("main")->favourites.size() == 1);
+
+    press(looks, "Next");
+    CHECK(now().look.at(0).option != 1);
+    press(looks, "###favourite.0");
+    CHECK(now().look.at(0).option == 1);
+
+    press(looks, "Hold");
+    CHECK(now().hold);
+    press(looks, "Hold");
+    CHECK_FALSE(now().hold);
+
+    press({"look.main", "#0"}, "Lock");
+    CHECK(now().locked.at(0));
+    press(looks, "Next"); // the only slot is locked
+    CHECK(now().look.at(0).option == 1);
+    press({"look.main", "#0"}, "Lock");
+    CHECK_FALSE(now().locked.at(0));
+
+    CHECK(now().remembered > 1);
+    press(looks, "Reset memory");
+    CHECK(now().remembered <= 1);
 }

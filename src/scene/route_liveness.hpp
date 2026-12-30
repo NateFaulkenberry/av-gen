@@ -77,6 +77,7 @@ struct LivenessInputs {
     bool hasSongCharacter = false; // a `sonic` block and an analysed track
     std::array<std::string, 2> contactHits; // ADR-3256: the contact signals that drive response.low and response.onset; empty: none
     bool hasSongNotes = false;     // a `sonic` block with notes
+    bool harmonyHearsKeys = false; // ADR-3397: notes.* follows the keyboard with live input off
     // The project's routes and tracks, for the rules that ask whether anything drives a parameter a
     // target depends on (ADR-916: a tear setting is read only while the water's tear amount can be
     // above 0). Null = unknown, and those rules then say nothing rather than guess.

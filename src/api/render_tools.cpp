@@ -1153,7 +1153,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped "
         "key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the "
         "same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to "
-        "play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
+        "play a phrase; where the project's colours follow the chord, `harmony` lists each chord it heard and the colours it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
         "without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the "
         "project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, "
         "and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would "

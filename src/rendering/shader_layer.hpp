@@ -6,6 +6,7 @@
 // stay in use, or an error shader (magenta stripes) if there were none.
 
 #include "core/error.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/texture.hpp"
 #include "shaders/shader_format.hpp"
 #include "shaders/shader_layers.hpp"
@@ -13,6 +14,7 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -32,6 +34,7 @@ struct ShaderFrameContext {
     std::uint32_t height = 0;
     wgpu::TextureView inputImage;    // post stage: the current HDR scene; else null (1x1 black used)
     wgpu::TextureView audioSpectrum; // binCount x 1 RGBA16F; null = 1x1 black
+    wgpu::TextureView audioWaveform; // ADR-3395: 2048 x 1 RGBA16F; null = 1x1 black, which is silence
     // ADR-3330: what a layer with "DEPTH" reads: the scene's depth buffer (whole and no longer written: post and late
     // stages) and the camera it was drawn with. Null: the layer sees sky everywhere (a background layer).
     wgpu::TextureView sceneDepth;
@@ -55,11 +58,21 @@ public:
 
     // Runs every non-output pass into its target (own render passes on the encoder).
     void renderPasses(wgpu::CommandEncoder& encoder, const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx);
-    // Draws the output pass into the caller's render pass (fullscreen triangle).
+    // Draws the output pass into the caller's render pass (fullscreen triangle). ADR-3390: at the layer's opacity, over
+    // what the pass already holds; at 1 it replaces it, with the pipeline it always had.
     void drawOutput(wgpu::RenderPassEncoder& pass, wgpu::TextureFormat targetFormat, bool withDepth,
                     const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx);
+    // ADR-3390: this frame does not draw the layer because its opacity is 0. A layer with a persistent target starts over
+    // when it is drawn again: its history is black and its sys.frameIndex counts from 0, so one that seeds itself on its
+    // first frame seeds again, and what it shows does not depend on how long it was away.
+    void noteFadedOut() { fadedOut_ = true; }
+    // ADR-3390: begins compiling, on Dawn's workers, every pipeline a frame of this layer can need, so that a layer that
+    // starts at 0, or fades for the first time, is not compiled in the frame that shows it.
+    void prepare(wgpu::TextureFormat outputFormat);
+    [[nodiscard]] std::size_t pipelinesPending() const;
 
 private:
+    enum PipelineFlags : std::uint32_t { kWithDepth = 1u << 16, kBlended = 1u << 17 };
     struct Target {
         std::string name;
         bool persistent = false;
@@ -74,7 +87,10 @@ private:
         [[nodiscard]] const wgpu::TextureView& writeView() const { return persistent ? views[current] : views[0]; }
     };
 
-    Result<wgpu::RenderPipeline> pipelineFor(wgpu::TextureFormat format, bool withDepth);
+    Result<wgpu::RenderPipeline> pipelineFor(wgpu::TextureFormat format, bool withDepth, bool blended = false);
+    // Calls `use` with the descriptor of the pipeline `key` (format | flags) names.
+    void describePipeline(std::uint32_t key, const std::function<void(const wgpu::RenderPipelineDescriptor&)>& use) const;
+    void startOver(wgpu::CommandEncoder& encoder, float frameIndex);
     void ensureTargets(const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx);
     // `writing` is the target the pass draws into, null for the output pass.
     wgpu::BindGroup makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx, const Target* writing);
@@ -92,7 +108,10 @@ private:
     wgpu::ShaderModule module_;
     wgpu::BindGroupLayout layout_;
     wgpu::PipelineLayout pipelineLayout_;
-    std::map<std::uint32_t, wgpu::RenderPipeline> pipelines_; // key: format | depth << 16
+    std::map<std::uint32_t, wgpu::RenderPipeline> pipelines_; // key: format | PipelineFlags
+    std::map<std::uint32_t, std::shared_ptr<gpu::BackgroundPipeline>> preparing_; // the same keys, on their way
+    bool fadedOut_ = false;
+    float firstFrame_ = 0.0f; // the sys.frameIndex it last started over at
     std::vector<wgpu::Buffer> stdBuffers_;                    // one per pass
     wgpu::Buffer inputsBuffer_;
     std::size_t inputsBufferSize_ = 0;
@@ -111,6 +130,15 @@ public:
     ShaderStack(gpu::Context& context, gpu::ShaderLibrary& shaders);
     // Creates/recompiles GPU layers to match the set; drops removed ones.
     void sync(const shaders::ShaderLayerSet& layers);
+    // ADR-3390: with it on (the live editor), the pipelines of a layer are begun in the background one `sync` after it
+    // compiled.
+    void setPrepares(bool on, wgpu::TextureFormat outputFormat) {
+        prepares_ = on;
+        outputFormat_ = outputFormat;
+    }
+    [[nodiscard]] std::size_t pipelinesPending() const;
+    // ADR-3390: draws `input` into the pass as it is, for a post or late layer that is then drawn over it at its opacity.
+    Result<void> drawInput(wgpu::RenderPassEncoder& pass, wgpu::TextureFormat targetFormat, const wgpu::TextureView& input);
     [[nodiscard]] ShaderLayerGpu* find(std::uint32_t id);
     [[nodiscard]] std::string errorFor(std::uint32_t id) const;
     [[nodiscard]] std::size_t size() const { return layers_.size(); }
@@ -119,6 +147,12 @@ private:
     gpu::Context& context_;
     gpu::ShaderLibrary& shaders_;
     std::map<std::uint32_t, std::unique_ptr<ShaderLayerGpu>> layers_;
+    Result<void> ensureInputPipeline(wgpu::TextureFormat targetFormat);
+    std::vector<std::uint32_t> toPrepare_; // compiled in the last sync
+    bool prepares_ = false;
+    wgpu::TextureFormat outputFormat_ = wgpu::TextureFormat::RGBA16Float;
+    wgpu::RenderPipeline inputPipeline_;
+    wgpu::TextureFormat inputPipelineFormat_ = wgpu::TextureFormat::Undefined;
 };
 
 } // namespace avgen::rendering

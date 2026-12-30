@@ -460,7 +460,7 @@ TEST_CASE("the example projects draw the same in bands", "[gpu][renderer][slices
         const FrameTime t = engine.tick(clock);
         engine.update(t);
         const rendering::ShaderFrameInputs inputs{&engine.shaderLayers(),
-                                                  engine.hasFrame() ? &engine.latestFrame() : nullptr, engine.barPhase()};
+                                                  engine.hasFrame() ? &engine.latestFrame() : nullptr, engine.barPhase(), &engine.waveform()};
         auto a = whole.renderToImage(engine.scene(), t, W, H, &inputs);
         auto b = banded.renderToImage(engine.scene(), t, W, H, &inputs);
         REQUIRE(a.has_value());

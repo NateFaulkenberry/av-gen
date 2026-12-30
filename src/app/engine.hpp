@@ -36,6 +36,7 @@
 #include "analysis/audio_history_builder.hpp"
 #include "analysis/analyzer.hpp"
 #include "audio/audio_file.hpp"
+#include "audio/waveform_window.hpp"
 #include "audio/arrangement.hpp"
 #include "audio/audio_player.hpp"
 #include "audio/tempo_metadata.hpp"
@@ -48,6 +49,8 @@
 #include "params/approved_list.hpp"
 #include "params/creative_direction.hpp"
 #include "params/modulation.hpp"
+#include "app/look_pickers.hpp"
+#include "params/harmony_palette.hpp"
 #include "params/palette.hpp"
 #include "params/parameter_set.hpp"
 #include "params/performance_layer.hpp"
@@ -1748,6 +1751,23 @@ public:
     // ---- accessors for UI / renderer / tests ----
     [[nodiscard]] const scene::Scene& scene() const { return controller_->scene(); }
     [[nodiscard]] const params::Palette& palette() const { return palette_; } // ADR-1043
+    // ADR-3392: the project's look pickers.
+    [[nodiscard]] LookPickers& lookPickers() { return lookPickers_; }
+    [[nodiscard]] const LookPickers& lookPickers() const { return lookPickers_; }
+    // Where the looks shown live are remembered from one session to the next (null: nowhere, as in a test or a render).
+    void setLookMemoryStore(std::shared_ptr<LookMemoryStore> store) { lookMemory_ = std::move(store); }
+    void keepLookMemory(); // hands the store what this project has shown
+    [[nodiscard]] bool lookSignalInSong(std::string_view signal); // whether a song's looks can hear it
+    bool saveFavouriteLook(std::string_view picker); // the look that shows: an edit of the project
+    void setLookPickers(std::vector<params::LookPickerSpec> specs);
+    [[nodiscard]] const params::HarmonyPalette& harmony() const { return harmony_; } // ADR-3397
+    // The project hears the keyboard for its harmony though live input is off. No device is opened for it: these are the
+    // messages of the ports that are open anyway.
+    [[nodiscard]] bool harmonyHearsKeys() const {
+        return !harmony_.empty() && !liveSonic_.running() && (mode_ == EngineMode::Live || takeRun_ != nullptr);
+    }
+    // The colours there are were played on the keys, and are nothing the project holds.
+    [[nodiscard]] bool harmonyPlayed() const { return harmonyFromKeys_; }
 
     // ---- distance detail policy (ADR-186) ------------------------------------------------------
     //
@@ -1817,6 +1837,9 @@ public:
     // derived from the track is cached under a key built on this one.
     [[nodiscard]] const Hash128& trackKey() const { return trackKey_; }
     [[nodiscard]] const analysis::AnalysisFrame& latestFrame() const { return clock_.latest; }
+    // ADR-3395: the sound at this frame's instant, for `audioWaveform`: the song's at the song position, a live input's
+    // or a take's newest. Silence with neither.
+    [[nodiscard]] const audio::WaveformWindow& waveform() const { return waveform_; }
     // ADR-1116: the audio history Spectrum and Onset fields read (null when there is no audio). The
     // whole analysed track when there is one -- offline, and live playback of a file -- else the live
     // input's rolling history.
@@ -2000,6 +2023,11 @@ private:
     std::vector<std::int64_t> inputLastFrame_; // sourceClockNs when each source last had a hop
     [[nodiscard]] std::int64_t sourceClockNs() const; // ADR-3338: the take's time while one plays
     TakeRun* takeRun_ = nullptr;
+    void updateWaveform(double renderTime);
+    audio::WaveformReader waveformReader_;
+    audio::WaveformWindow waveform_;
+    std::uint64_t waveformWritten_ = 0;    // the live history's length when it last grew...
+    std::int64_t waveformGrewNs_ = 0;      // ...and when that was (sourceClockNs)
     std::function<void(double)> beforeFrame_; // ADR-3360: the rehearsal's notes for the frame at these seconds
     std::vector<std::uint8_t> inputActive_;
     std::vector<double> inputLatencyMs_;                 // a ring of the most recent onset latencies
@@ -2029,7 +2057,36 @@ private:
     StateMachine states_;
     // ADR-1043: the project palette (empty unless the project has a "palette" block).
     params::Palette palette_;
+    // ADR-3397: the colours that follow the chord played (empty unless the project has a "harmony" block). The notes are
+    // the live keys while any is held, else the project's notes file. With live input off the keys are heard by
+    // `harmonyKeys_`, a session without sound on its own clock.
+    params::HarmonyPalette harmony_;
+    std::size_t harmonyReported_ = 0;
+    sonic::LiveSonic harmonyKeys_;
+    const TakeRun* harmonyTake_ = nullptr;
+    double harmonySeconds_ = 0.0;  // of the keys' clock, whichever session hears them
+    double harmonyDelta_ = 0.0;    // since the frame before, on it
+    double harmonyRender_ = std::numeric_limits<double>::quiet_NaN(); // the song's instant of the last step
+    sonic::HeldNotes harmonyHeld_;
+    bool harmonyFromKeys_ = false; // the colours there are came from the live keys, not from the song
+    bool harmonyKeysHeld_ = false;
+    void hearHarmonyKeys();                 // before this frame's MIDI is drained
+    void publishHarmony(double renderTime); // after notes.*, before the routes
+    void stepHarmony(double renderTime);    // after the routes
+    void replayHarmony(double seconds);     // a seek
+    void clearHarmony();
+    [[nodiscard]] nlohmann::json harmonyBlockJson() const;
+    [[nodiscard]] Result<void> applyHarmonyBlock(const nlohmann::json& value);
     std::size_t paletteReported_ = 0;
+    // ADR-3392
+    LookPickers lookPickers_;
+    std::shared_ptr<LookMemoryStore> lookMemory_;
+    nlohmann::json lookPickersUnread_; // a block this build could not read, saved as it is
+    [[nodiscard]] nlohmann::json lookPickersBlockJson() const;
+    void clearLookPickers();
+    class LookSignals;
+    std::unique_ptr<LookSongSignals> lookSignals_;
+    [[nodiscard]] LookFrame lookFrame(double seconds, double dt, bool step);
     std::vector<WorldMacro> worldMacros_;
     WorldDirector director_;
     std::vector<LookPreset> looks_;

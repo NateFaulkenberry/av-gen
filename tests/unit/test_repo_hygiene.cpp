@@ -163,11 +163,13 @@ TEST_CASE("every writer of a parameter final is a kind the Inspector can name", 
     //   params/parameter_set.cpp -> resets finals; it establishes the base rather than modulating
     //   ui/edit_history.cpp    -> an undo. A user action, not an influence on a running scene.
     //   params/palette.cpp     -> Kind::Palette (ADR-1043, the project palette's bindings)
+    //   params/harmony_palette.cpp -> Kind::Harmony (ADR-3397, the chord's colours)
     //   app/engine.cpp         -> the seek's control replay (ADR-1573) puts back the source knobs' finals as the
     //                             routes left them on the frame before the landing. The writer is still the
     //                             routes (Kind::Route); the replay only restores what they wrote.
     //   scene/composition_contact.cpp -> holds the finals back while the contact world is set up from the authored
     //                             values, and puts them back as they were (ADR-3231). It influences nothing.
+    //   app/look_pickers.cpp   -> Kind::LookPicker (ADR-3392: a slot's parameter, a layer's opacity)
     // World macros do not appear because a macro writes through routes.
     //   stage/staging.cpp      -> Kind::Entity *and* Kind::Staging. A scenario (ADR-210) drives a
     //                             body through `entity::DirectorMotion`, which the entity branch
@@ -181,7 +183,8 @@ TEST_CASE("every writer of a parameter final is a kind the Inspector can name", 
     const std::set<std::string> known{
         "params/modulation.cpp", "params/timeline.cpp", "entity/entity.cpp",
         "params/parameter_set.cpp", "ui/edit_history.cpp", "stage/staging.cpp", "params/palette.cpp",
-        "app/engine.cpp", "scene/composition_contact.cpp", "scene/composition.cpp", // ADR-2223: the navigated crowd's members (Influence::Kind::Crowd)
+        "params/harmony_palette.cpp",
+        "app/engine.cpp", "app/look_pickers.cpp", "scene/composition_contact.cpp", "scene/composition.cpp", // ADR-2223: the navigated crowd's members (Influence::Kind::Crowd)
     };
     std::vector<std::string> unexpected;
     std::set_difference(writers.begin(), writers.end(), known.begin(), known.end(),

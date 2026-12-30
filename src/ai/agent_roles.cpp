@@ -94,7 +94,8 @@ AgentRole engineRole() {
         "breath), then modulation.create from its signal to the parameter. For a look the look, post, grade and environment "
         "settings cannot make (a painterly or watercolour treatment, a glow pattern of your own, a music-driven effect over "
         "the frame, or a model's own surface that ripples or shifts), write a shader: shader.check, read its preview, then "
-        "shader.add (the shader-layers skill has the contract). " kApprovedThings " " kOlderChecks " " kEngineFiles " " kWebResearch,
+        "shader.add (the shader-layers skill has the contract). For a show whose look should keep changing by itself without "
+        "repeating, look_picker.set chooses among such layers and a parameter's values. " kApprovedThings " " kOlderChecks " " kEngineFiles " " kWebResearch,
         "sonnet", "medium"};
 }
 

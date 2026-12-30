@@ -423,6 +423,18 @@ void SonicRuntime::publish(const SonicSetup& setupRef, const NoteTrack& notes, s
     bus.set(ids_.rawTransient, features_[static_cast<std::size_t>(Feature::Transient)]);
     bus.set(ids_.levelSlope, slopeDb_);
 
+    const NoteStep n = publishNotes(setupRef, notes, bus, seconds);
+    response_.publish(bus, notes, seconds, n.noteOn, n.onVelocity, n.midiMelodic, n.midiPitch, controls_, setup->response);
+}
+
+SonicRuntime::NoteStep SonicRuntime::publishNotes(const SonicSetup& setupRef, const NoteTrack& notes,
+                                                  signals::SignalBus& bus, double seconds) {
+    NoteStep step;
+    if (ids_.noteOn == signals::kInvalidSignal) {
+        return step;
+    }
+    const SonicSetup* setup = &setupRef;
+    zeroed_ = false;
     const ContextScale& k = setup->scale;
     context_ = contextAt(notes, seconds, setup->context);
     const MusicalContext& c = context_;
@@ -457,13 +469,13 @@ void SonicRuntime::publish(const SonicSetup& setupRef, const NoteTrack& notes, s
     bus.setEvent(ids_.noteOff, e.noteOff, 1.0f);
     bus.setEvent(ids_.phraseStart, e.phraseStart, e.onVelocity);
 
-    // ADR-1062: the per-note facts and the response model.
-    float midiMelodic = 0.0f;
-    float midiPitch = -1.0f;
-    publishNoteFacts(*setup, notes, bus, seconds, from, seconds > from && seconds - from <= 0.25, midiMelodic,
-                     midiPitch);
-    response_.publish(bus, notes, seconds, e.noteOn, e.onVelocity, midiMelodic, midiPitch, controls_, setup->response);
+    // ADR-1062: the per-note facts, and what the response model takes from them.
+    step.noteOn = e.noteOn;
+    step.onVelocity = e.onVelocity;
+    publishNoteFacts(*setup, notes, bus, seconds, from, seconds > from && seconds - from <= 0.25, step.midiMelodic,
+                     step.midiPitch);
     lastPublish_ = seconds;
+    return step;
 }
 
 void SonicRuntime::restoreResponseIds(const ResponseSignals& ids) {

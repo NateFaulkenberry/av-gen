@@ -1590,9 +1590,12 @@ json signalEntrySchema() {
 }
 
 // Whether a signal answers what is being played: the MIDI and OSC channels, and in a live project everything the live
-// input drives.
-bool fromLiveInput(std::string_view name, bool live) {
+// input drives. ADR-3397: the notes and the harmony's colours when a keyboard plays them.
+bool fromLiveInput(std::string_view name, bool live, bool harmonyKeys) {
     if (name.starts_with("control.")) {
+        return true;
+    }
+    if (harmonyKeys && (name.starts_with("notes.") || name.starts_with("chord.") || name.starts_with("harmony."))) {
         return true;
     }
     for (const std::string_view prefix : {"notes.", "response.", "sonic.", "timbre.", "audio.", "music."}) {
@@ -6279,7 +6282,7 @@ void registerAudioTools(ToolRegistry& registry) {
                             entry = signalJson(seen.signals(), *other);
                         }
                     }
-                    if (engine.playingApart() && !engine.personReading() && fromLiveInput(info.name, engine.liveSonic())) {
+                    if (engine.playingApart() && !engine.personReading() && fromLiveInput(info.name, engine.liveSonic(), engine.harmonyPlayed())) {
                         entry["value"] = kHeldBack; // ADR-3342
                         entry.erase("fired");
                     }

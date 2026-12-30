@@ -47,6 +47,34 @@ that glow), write a surface shader instead: see "A model's own surface".
    signal (`signal.list`) to that parameter. `shader.set` switches it off and on, changes its stage or its place in the
    order; `shader.remove` takes it out; `shader.list` shows what is there.
 
+## Fading a layer
+
+Every layer has a fade the engine applies: the parameter `shader/<name>/opacity`, 0 to 1, at first 1 (`shader.list` gives
+the path; a shader with an input of its own called `opacity` has it at `layerOpacity`). Do not write a fade of your own.
+
+- At 0 the layer is not drawn and costs nothing, so a project can hold many layers and show one.
+- A `background` layer at 0.4 covers 40% of the background layers before it. To cross from A to B, with B later in the
+  order, leave A at 1, bring B from 0 to 1, then set A to 0. Lowering A at the same time darkens the middle of the fade.
+- A `post` or `late` layer at 0.4 is 40% of its effect over the picture it read.
+- Two layers draw during a crossfade, so both costs count then.
+- A layer with a PERSISTENT target starts over each time it comes back from 0: its trail is empty and `sys.frameIndex`
+  counts from 0, so one that seeds itself on the first frame seeds again. Bring it in a second early if it needs time to
+  fill.
+
+## Looks that change by themselves
+
+`look_picker.set` makes a picker that changes the show's look on a signal, a timer or bars and does not repeat itself. Use it
+rather than keying many opacities by hand.
+
+- One slot of kind `layers` lists the layers to cross between; leave every one of them switched on and at opacity 1. Other
+  slots vary with it: `values` for a list (`palette/select`, a mode), `range` for a number (a layer's twist or scale).
+- More combinations is what makes it last: 6 layers, 5 palettes and a range are hundreds. With fewer looks than `noRepeat`
+  they come round; the answer's `warnings` say so.
+- Give options that resemble each other one `family`, and dark or busy ones an `energy`, with `energy: {signal, bias}`.
+- For a song, trigger on `beat.phrasePulse` or `section.change`, with `minHold` so a busy passage does not flicker, and
+  `startOn: "bar"`. Then `render.capture` two or three moments: a scrub shows what the play shows.
+- For a particular look at a particular moment, key `picker/<name>/favourite` on the timeline (step keys).
+
 ## The contract, in brief
 
 A layer is one WGSL file: an optional JSON header in a block comment, then a body that defines
@@ -63,6 +91,10 @@ declares everything else, so declare no resource bindings of your own (no group 
   `background` layer, which draws only where the scene has nothing. Sample with `linearSampler`; prefer
   `textureSampleLevel(tex, linearSampler, uv, 0.0)`, which is valid anywhere, loops and branches included.
 - `audioSpectrum`: binCount x 1, `.r` the log magnitude 0..1 (sample it at x = frequency position).
+- `audioWaveform`: 2048 x 1, the sound itself (about the last 43 ms, oldest left): `.r` left, `.g` right, `.b` their mean,
+  -1..1, 0 in silence. It starts on a rising zero crossing, so a line drawn from it stands still. For a line of one
+  thickness take the distance to its nearest pieces, as the scope example below does; a plain `abs(uv.y - wave)` is thick
+  where the wave is flat and breaks up where it is steep.
 - `inputs.<name>` for each INPUT. Types: float, long, bool, color (vec4), point2D (vec2), event (1 for one frame). Give
   each a NAME, TYPE, DEFAULT, and MIN and MAX for numbers. Each becomes the parameter `shader/<layer>/<input>`.
 - PASSES: each pass but the last renders into a named TARGET (a texture the later passes and the next frame read by
@@ -302,6 +334,38 @@ fn surface(p: SurfacePoint, base: Surface) -> Surface {
 
 `ringMetres`, `speed` and the point suit the model's own size: check them in the preview. Changing `speed` or `ringMetres`
 while it plays makes the rings jump; drive `steepness` and `glow` with the music, and leave those two alone.
+
+The sound as an oscilloscope line, equally thick where it is steep (post or late); route `audio.stereo` to `height`, or a
+colour that follows the chord (`harmony.set`) to `tint`:
+
+```wgsl
+/*{ "DESCRIPTION": "The sound as a line of one thickness",
+  "INPUTS": [
+    { "NAME": "thickness", "TYPE": "float", "DEFAULT": 3.0, "MIN": 1.0, "MAX": 6.0 },
+    { "NAME": "height", "TYPE": "float", "DEFAULT": 0.3, "MIN": 0.0, "MAX": 0.5 },
+    { "NAME": "tint", "TYPE": "color", "DEFAULT": [0.4, 1.6, 1.2, 1.0] } ] }*/
+
+fn lineY(x: f32) -> f32 {
+    let s = textureSampleLevel(audioWaveform, linearSampler, vec2<f32>(x / sys.passSize.x, 0.5), 0.0).b;
+    return sys.passSize.y * (0.5 - clamp(s, -1.0, 1.0) * inputs.height);
+}
+
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+    var nearest = 1.0e6;
+    var a = vec2<f32>(fragCoord.x - 8.0, lineY(fragCoord.x - 8.0));
+    for (var i = 1; i <= 16; i++) {
+        let x = fragCoord.x - 8.0 + f32(i);
+        let b = vec2<f32>(x, lineY(x));
+        let along = clamp(dot(fragCoord - a, b - a) / dot(b - a, b - a), 0.0, 1.0);
+        nearest = min(nearest, distance(fragCoord, mix(a, b, along)));
+        a = b;
+    }
+    let radius = 0.5 * inputs.thickness * sys.passSize.y / 1080.0;
+    let line = 1.0 - smoothstep(radius - 0.5, radius + 0.5, nearest);
+    let scene = textureSampleLevel(inputImage, linearSampler, uv, 0.0).rgb;
+    return vec4<f32>(scene + inputs.tint.rgb * line, 1.0);
+}
+```
 
 ## Do not
 

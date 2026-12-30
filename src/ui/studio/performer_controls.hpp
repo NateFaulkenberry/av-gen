@@ -21,6 +21,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::app {
@@ -31,8 +32,12 @@ namespace avgen::ui::studio {
 
 inline constexpr const char* kNotUndoneLabel = "live input: not undone";
 
-enum class PerformerControl : std::uint8_t { Gain, Sensitivity, Attack, Release, Smoothing, Transients, Sustain };
-inline constexpr std::size_t kPerformerControls = 7;
+enum class PerformerControl : std::uint8_t {
+    Gain, Sensitivity, Attack, Release, Smoothing, Transients, Sustain,
+    HarmonyWheel, HarmonyTransition, HarmonyHold, HarmonyWheelTransition, HarmonyLock,
+};
+inline constexpr std::size_t kPerformerControls = 7; // the ones drawn as sliders
+inline constexpr std::size_t kRiddenControls = 12;   // with the harmony's (ADR-3398), drawn by ui/harmony_controls.hpp
 
 enum class PerformerScale : std::uint8_t {
     Linear,
@@ -43,7 +48,7 @@ struct PerformerSpec {
     PerformerControl id = PerformerControl::Gain;
     const char* label = "";
     const char* path = "";  // the parameter; "" for smoothing (the live Sonic runtime's)
-    const char* unit = "";  // "dB", "x", ""
+    const char* unit = "";  // "dB", "x", "s", "wheel" (counted from 1), "switch", ""
     double lo = 0.0, hi = 1.0, def = 0.0; // in the control's own unit (gain in dB)
     PerformerScale scale = PerformerScale::Linear;
     const char* hint = "";
@@ -51,6 +56,8 @@ struct PerformerSpec {
 
 [[nodiscard]] const PerformerSpec& performerSpec(PerformerControl id);
 [[nodiscard]] PerformerControl performerControlAt(std::size_t index);
+// The control a parameter is ridden by, if any.
+[[nodiscard]] std::optional<PerformerControl> performerControlFor(std::string_view path);
 
 // The unit-free slider position, 0..1, and back. Out-of-range values clamp.
 [[nodiscard]] double performerNormalized(const PerformerSpec& spec, double value);

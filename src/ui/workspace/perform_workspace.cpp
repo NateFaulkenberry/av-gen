@@ -1,5 +1,6 @@
 #include "ui/workspace/perform_workspace.hpp"
 
+#include "ui/harmony_controls.hpp"
 #include "ui/live_tempo_row.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace avgen::ui::workspace {
 
@@ -25,6 +27,7 @@ constexpr float kGraphHeight = 190.0f; // the frame graph at its smallest
 constexpr const char* kBodyWindow = "Perform###perform.body";
 constexpr const char* kGoLiveSheet = "Go live###perform.golive";
 constexpr const char* kQuestionSheet = "The show has ended###perform.rides";
+constexpr const char* kTakesPopup = "###perform.takes.list";
 constexpr const char* kGoLiveModal = "perform.golive";
 constexpr const char* kQuestionModal = "perform.rides";
 
@@ -137,6 +140,7 @@ void PerformWorkspace::begin() {
         return;
     }
     live_ = true;
+    afterShow_ = {};
     rides_.begin(*port_);
     port_->quiet = true; // rides do not mark the project unsaved
     const studio::MonitorInputs in = host.monitorInputs ? host.monitorInputs() : studio::MonitorInputs{};
@@ -149,6 +153,7 @@ void PerformWorkspace::ended() {
     }
     live_ = false;
     port_->quiet = false;
+    closeTakes();
     if (store_->workspace.current == shell::WorkspaceId::Perform) {
         shell::LandingContext ctx;
         ctx.event = shell::LandingEvent::ReturnedFromPerform;
@@ -235,6 +240,9 @@ void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSecond
                 (void)store_->setWorkspace(shell::WorkspaceId::Advanced);
             }
         }
+    }
+    if (afterShow_ && !live_ && !question_) {
+        std::exchange(afterShow_, {})(); // the take pressed over Perform, now that the show is over
     }
     if (live_ && host.monitorInputs) {
         monitor_.update(host.monitorInputs(), now_);
@@ -330,6 +338,7 @@ void PerformWorkspace::drawRecord() {
         host.toggleRecord();
     }
     ImGui::EndDisabled();
+    drawTakes(f.recording);
     ImGui::SameLine();
     if (f.recording) {
         ImGui::PushStyleColor(ImGuiCol_Text, p.live);
@@ -353,6 +362,80 @@ void PerformWorkspace::drawRecord() {
         muted(f.notice, false);
     } else if (f.noSound) {
         muted("No audio input: no sound", false);
+    }
+}
+
+// Show setup's list, over Perform. Looking at it, renaming and deleting touch nothing of the show; Play and Render...
+// leave Perform the way its own button does, and run once the question that asks is answered.
+void PerformWorkspace::drawTakes(bool recording) {
+    ImGui::SameLine();
+    ImGui::BeginDisabled(recording);
+    if (ImGui::Button("Takes###perform.takes")) {
+        takes_.reset();
+        ImGui::OpenPopup(kTakesPopup);
+    }
+    ImGui::EndDisabled();
+    if (recording && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Stop recording to open the takes.");
+    }
+    if (recording) {
+        closeTakes();
+        return;
+    }
+    const ImVec2 corner(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 4.0f);
+    const ImGuiViewport* view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(corner, ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(view->WorkSize.x, view->WorkSize.y * 0.6f));
+    if (!ImGui::BeginPopup(kTakesPopup)) {
+        return;
+    }
+    takesPopup_ = ImGui::GetCurrentWindow()->PopupId;
+    bool leaving = false;
+    TakesHost list = host.takes;
+    list.playTake = [this, &leaving](const std::string& name) {
+        const std::string why = host.playRefusal ? host.playRefusal() : std::string();
+        if (why.empty()) {
+            afterShow_ = [this, name] {
+                const std::string problem = host.takes.playTake ? host.takes.playTake(name) : std::string();
+                if (!problem.empty() && host.say) {
+                    host.say(problem);
+                }
+            };
+            leaving = true;
+        }
+        return why;
+    };
+    list.renderTake = [this, &leaving](const std::string& name) {
+        afterShow_ = [this, name] {
+            if (host.takes.renderTake) {
+                host.takes.renderTake(name);
+            }
+        };
+        leaving = true;
+    };
+    takes_.draw(list);
+    if (leaving) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    if (leaving) {
+        leave();
+    }
+}
+
+// With the question it may be asking. Perform is not drawn once it is left, so nothing else would close them.
+void PerformWorkspace::closeTakes() {
+    takes_.reset();
+    const ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    for (int i = 0; i < ctx->OpenPopupStack.Size; ++i) {
+        const ImGuiWindow* window = ctx->OpenPopupStack[i].Window;
+        if (window != nullptr && window->PopupId == takesPopup_ && takesPopup_ != 0) {
+            ImGui::ClosePopupToLevel(i, false);
+            return;
+        }
     }
 }
 
@@ -546,6 +629,13 @@ void PerformWorkspace::drawControls() {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
         ImGui::SetTooltip("Every control above back to its default (gain 0 dB, smoothing 1x, the response at neutral).");
     }
+    drawLooks();
+    ImGui::Spacing();
+    drawHarmony(port_->engine(), [this](const params::IParameter& p, float value) { // ADR-3398
+        if (const auto id = studio::performerControlFor(p.path())) {
+            (void)controls_.set(*id, static_cast<double>(value));
+        }
+    });
     ImGui::Spacing();
     // F-10: one line about the assistant. No button: it resumes from Create, after Perform.
     const std::string line = studio::performAgentLine(store_->agents);
@@ -559,6 +649,71 @@ void PerformWorkspace::drawControls() {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", studio::kAgentResumeHint);
         }
+    }
+}
+
+// The look pickers (ADR-3392). Next, Hold, the locks and a favourite are the performance's: they leave the project saved.
+// Save favourite is an edit of it.
+void PerformWorkspace::drawLooks() {
+    app::Engine& engine = port_->engine();
+    app::LookPickers& pickers = engine.lookPickers();
+    const std::vector<app::LookPickerStatus> all = pickers.status();
+    for (const app::LookPickerStatus& s : all) {
+        const params::LookPickerSpec spec = *pickers.spec(s.name);
+        ImGui::PushID(("look." + s.name).c_str());
+        ImGui::Spacing();
+        heading(all.size() == 1 ? "Looks" : fmt::format("Looks: {}", s.name).c_str());
+        if (ImGui::Button("Next")) {
+            (void)pickers.next(s.name);
+        }
+        ImGui::SameLine();
+        bool hold = s.hold;
+        if (ImGui::Checkbox("Hold", &hold)) {
+            (void)pickers.setHold(s.name, hold);
+        }
+        ImGui::SameLine();
+        const bool saved = std::any_of(spec.favourites.begin(), spec.favourites.end(),
+                                       [&](const params::LookFavourite& f) { return params::sameLook(spec, f.look, s.look); });
+        ImGui::BeginDisabled(saved || spec.favourites.size() >= params::kMaxLookFavourites);
+        if (ImGui::Button("Save favourite")) {
+            (void)engine.saveFavouriteLook(s.name);
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(s.remembered < 2);
+        if (ImGui::Button("Reset memory")) {
+            (void)pickers.forget(s.name);
+        }
+        ImGui::EndDisabled();
+        for (std::size_t i = 0; i < spec.slots.size() && i < s.look.size() && i < s.locked.size(); ++i) {
+            const params::LookSlot& slot = spec.slots[i];
+            const params::LookValue& v = s.look[i];
+            ImGui::PushID(static_cast<int>(i));
+            bool lock = s.locked[i];
+            if (ImGui::Checkbox("Lock", &lock)) {
+                (void)pickers.setLocked(s.name, slot.name, lock);
+            }
+            ImGui::SameLine();
+            muted(slot.name, false);
+            ImGui::SameLine();
+            ImGui::TextUnformatted((v.option >= 0 ? slot.options[static_cast<std::size_t>(v.option)].name
+                                    : v.number    ? fmt::format("{:.3g}", *v.number)
+                                                  : std::string())
+                                       .c_str());
+            ImGui::PopID();
+        }
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        for (std::size_t i = 0; i < spec.favourites.size(); ++i) {
+            const params::LookFavourite& f = spec.favourites[i];
+            const float width = ImGui::CalcTextSize(f.name.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            if (i > 0 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width < right) {
+                ImGui::SameLine();
+            }
+            if (ImGui::Button(fmt::format("{}###favourite.{}", f.name, i).c_str())) {
+                (void)pickers.go(s.name, f.look);
+            }
+        }
+        ImGui::PopID();
     }
 }
 

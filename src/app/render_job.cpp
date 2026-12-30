@@ -179,7 +179,7 @@ Result<void> RenderJob::start() {
         warm.setForeseenLitFeatures(foreseenFeatures());
         const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
                                                   engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                  engine_->barPhase()};
+                                                  engine_->barPhase(), &engine_->waveform()};
         for (int i = 0; i < 2; ++i) {
             if (auto img = warm.renderToImage(engine_->scene(), t, settings_.width, settings_.height, &inputs); !img) {
                 if (auto r = frameWentThrough(warm); !r) {
@@ -303,7 +303,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             // its readback: the frame is thrown away, and only the pipelines it ran matter.
             const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
                                                       engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                      engine_->barPhase()};
+                                                      engine_->barPhase(), &engine_->waveform()};
             const gpu::TargetView target{warmTarget_.CreateView(), wgpu::TextureFormat::RGBA8Unorm, settings_.width,
                                          settings_.height};
             wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
@@ -1781,7 +1781,7 @@ Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
     const FrameTime time = *advanced;
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                    engine_->barPhase()};
+                                                    engine_->barPhase(), &engine_->waveform()};
     wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
     const gpu::TargetView target{ldrView_, wgpu::TextureFormat::RGBA8Unorm, settings_.width, settings_.height};
     renderer_->setSimulateOnly(simulateOnly); // ADR-2235: the particle-only pre-roll frames draw nothing
@@ -1878,7 +1878,7 @@ Result<bool> RenderJob::renderOne() {
     }
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                  engine_->barPhase()};
+                                                  engine_->barPhase(), &engine_->waveform()};
     // The debug overlays, if `--debug-draw` asked for any. Built from the scene the frame is about
     // to be drawn from, so the lines are the same frame's as the pixels. An empty option set builds
     // nothing and costs a handful of branches, which is what a deliverable render pays.

@@ -199,8 +199,11 @@ public:
         lastPulse_ = pulse;
         lastBpm_ = in.bpm;
         lastBuilt_ = now;
+        if (replaysRoutes_ || samplesSources_) {
+            sampleSources(time, in.bpm, pulse);
+        }
         if (replaysRoutes_) {
-            advanceRoutes(time, in.bpm, pulse);
+            engine_.modulator_.advanceChains(sampling_, time.deltaTime, pick());
         }
     }
 
@@ -288,12 +291,35 @@ public:
     // ADR-1168: the control replay applies every route itself; its signal replay must not also advance the
     // pure-in-time ones (they would integrate twice).
     void withoutRoutes() { replaysRoutes_ = false; }
+    // ADR-3392: the sources and stems sampled at every step (`sampling`), with no route advanced.
+    void sourcesAlone() {
+        replaysRoutes_ = false;
+        samplesSources_ = true;
+        sampling_ = engine_.bus_;
+    }
     // ADR-1168: the last built step's beat pulse and tempo, for a control replay's source context.
     [[nodiscard]] bool lastPulse() const { return lastPulse_; }
     [[nodiscard]] double lastBpm() const { return lastBpm_; }
 
     // ADR-901: whether this seek replays any of the project's routes (tests and the log ask).
     [[nodiscard]] bool replaysRoutes() const { return replaysRoutes_; }
+    // ADR-3392: whether the pipeline alone, or a source or stem sampled on it, publishes `id` (not a set piece's or a
+    // contact's, whose events only the world's own replay has).
+    [[nodiscard]] bool rebuildsAlone(signals::SignalId id) const {
+        if (id < bus_.size()) {
+            return true;
+        }
+        const auto has = [id](const std::vector<signals::SignalId>& ids) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+        if (std::any_of(engine_.stemSignals_.begin(), engine_.stemSignals_.end(), [&](const auto& stem) { return has(stem.ids()); }) ||
+            std::any_of(engine_.roleSignals_.begin(), engine_.roleSignals_.end(), [&](const auto& role) { return role && has(role->ids()); })) {
+            return true;
+        }
+        const std::string& name = engine_.bus_.info(id).name;
+        return std::any_of(engine_.sources_.sources().begin(), engine_.sources_.sources().end(), [&](const auto& source) {
+            const auto outputs = source->outputs();
+            return source->pureInTime() && std::find(outputs.begin(), outputs.end(), name) != outputs.end();
+        });
+    }
     // ADR-1998: whether this replay advances `r`'s chain (its source is rebuilt at every step), the engine-shaped bus
     // the last step's routes read (a depth signal's value), and the musical position the step stood at.
     [[nodiscard]] bool replays(const params::ModRoute& r) const { return replaysRoutes_ && replayed(r); }
@@ -417,9 +443,8 @@ private:
     }
 
     // One replayed instant for the routes: the pipeline's bus copied onto the engine-shaped scratch
-    // bus, the pure sources sampled at the instant (with the beat clock this step left), and every
-    // replayed chain advanced on it.
-    void advanceRoutes(const FrameTime& time, double bpm, bool pulse) {
+    // bus and the pure sources sampled at the instant (with the beat clock this step left).
+    void sampleSources(const FrameTime& time, double bpm, bool pulse) {
         sampling_.clearEvents();
         for (std::size_t i = 0; i < bus_.size() && i < sampling_.size(); ++i) {
             const auto id = static_cast<signals::SignalId>(i);
@@ -451,7 +476,6 @@ private:
         for (const auto& [id, strength] : engine_.contactEventsBefore(time.renderTime, time.deltaTime)) {
             sampling_.setEvent(id, true, strength);
         }
-        engine_.modulator_.advanceChains(sampling_, time.deltaTime, pick());
     }
 
     Engine& engine_;
@@ -470,7 +494,88 @@ private:
     std::vector<std::uint8_t> samplable_;
     signals::SignalBus sampling_;
     bool replaysRoutes_ = false;
+    bool samplesSources_ = false; // ADR-3392
     std::uint64_t routesKey_ = 0;
+};
+
+// ADR-3392: the song's signals for the look pickers, one 60 Hz step after another, on a replay of their own that lives as
+// long as the record it feeds.
+class Engine::LookSignals final : public LookSongSignals {
+public:
+    explicit LookSignals(Engine& engine) : engine_(engine) {}
+
+    void restart(bool withSources) override {
+        withSources_ = withSources;
+        replay_ = std::make_unique<ReplaySignals>(engine_);
+        const Finals kept(engine_, true); // `begin` puts the sources' settings on their bases
+        replay_->begin(true, engine_.durationSeconds());
+        if (withSources) {
+            replay_->sourcesAlone();
+        } else {
+            replay_->withoutRoutes();
+        }
+        replay_->reset();
+    }
+
+    const signals::SignalBus& step(std::uint64_t k) override {
+        // The sources read their settings' finals, which are this frame's; the record is every frame's, so it reads the
+        // bases.
+        const Finals kept(engine_, withSources_);
+        replay_->build(static_cast<double>(k) / kLookRate, k == 0 ? 0.0 : 1.0 / kLookRate);
+        return withSources_ ? replay_->sampling() : replay_->bus();
+    }
+
+    double beats() const override { return replay_->musicalBeats(); }
+
+    bool rebuilds(std::string_view signal) const override {
+        const auto id = engine_.bus_.find(std::string(signal));
+        if (!id) {
+            return false;
+        }
+        if (signal.starts_with("response.") &&
+            std::any_of(engine_.contactFeeds_.begin(), engine_.contactFeeds_.end(), [](const std::string& f) { return !f.empty(); })) {
+            return false; // what the world touches drives it, and the world is not rebuilt here
+        }
+        return ReplaySignals(engine_).rebuildsAlone(*id);
+    }
+
+private:
+    // The finals of the sources' settings, put on their bases and back.
+    class Finals {
+    public:
+        Finals(Engine& engine, bool on) {
+            if (!on) {
+                return;
+            }
+            for (params::IParameter* p : engine.params_.ordered()) {
+                if (p->path().starts_with("sources/") || p->path().starts_with("macros/")) {
+                    for (std::size_t c = 0; c < p->componentCount(); ++c) {
+                        values_.push_back(p->finalComponent(c));
+                    }
+                    params_.push_back(p);
+                    p->resetFinal();
+                }
+            }
+        }
+        ~Finals() {
+            std::size_t i = 0;
+            for (params::IParameter* p : params_) {
+                for (std::size_t c = 0; c < p->componentCount(); ++c) {
+                    p->setFinalComponent(c, values_[i++]);
+                }
+            }
+        }
+        Finals(const Finals&) = delete;
+        Finals& operator=(const Finals&) = delete;
+
+    private:
+        std::vector<params::IParameter*> params_;
+        std::vector<float> values_;
+    };
+
+    Engine& engine_;
+    std::unique_ptr<ReplaySignals> replay_;
+    bool withSources_ = false;
 };
 
 bool Engine::seekReplaysSignals() const {
@@ -650,7 +755,9 @@ Engine::Engine(EngineMode mode)
     // First on the bus, and in the one order a seek replay's bus also uses (ADR-870).
     declareFrameSignals(bus_, audioSignals_, timeSignals_, clock_.music, clock_.sonic);
     liveSonic_.declare(bus_); // ADR-1025: the same ids (declaring is idempotent)
+    harmonyKeys_.declare(bus_);
     stateProgressSignal_ = bus_.declare("state.progress");
+    params::HarmonyPalette::declare(bus_); // ADR-3397
     stateIndexSignal_ = bus_.declare("state.index", 0.0f, 64.0f);
     sources_.attach(bus_, params_);
     postParams_ = scene::registerPostParameters(params_, post_);
@@ -792,6 +899,10 @@ void Engine::installController(std::unique_ptr<scene::SceneController> controlle
     if (!palette_.empty()) {
         palette_.attach(params_); // ADR-1043
     }
+    if (!harmony_.empty()) {
+        harmony_.attach(params_); // ADR-3397
+    }
+    lookPickers_.attach(params_); // ADR-3392
     if (params_.find("audio/inputGain") == nullptr) {
         inputGain_ = &params_.add(params::ParamDesc<float>{.path = "audio/inputGain",
                                                             .defaultValue = 1.0f,
@@ -1636,6 +1747,7 @@ scene::LivenessInputs Engine::livenessInputs() const {
     in.hasSongCharacter = sonic_ != nullptr && track_ != nullptr && !track_->empty();
     in.contactHits = contactFeeds_;
     in.hasSongNotes = sonic_ != nullptr && !sonic_->notes.notes.empty();
+    in.harmonyHearsKeys = harmonyHearsKeys(); // ADR-3397
     // ADR-916: the tear rule asks whether anything lifts a water's tear amount.
     in.modulator = &modulator_;
     in.timeline = &timeline_;
@@ -1823,6 +1935,8 @@ void Engine::detachSceneParameters() {
     palette_.transitionParam = nullptr;
     palette_.lockParam = nullptr;
     palette_.holdParam = nullptr;
+    lookPickers_.detach(); // ADR-3392
+    harmony_.forgetParameters(); // ADR-3397
     if (auto* comp = composition()) {
         comp->detach();
     }
@@ -3518,13 +3632,16 @@ void Engine::seekSeconds(double seconds) {
     // analysed track and an advance signal the replay rebuilds, its steps from zero are replayed on the play's frame
     // grid, so a render started mid-track lands on the palette and blend a play from zero shows. Otherwise it
     // restarts at the selected state on the landing frame.
+    lookPickers_.seeked(); // ADR-3392
     if (palette_.selector.enabled) {
         palette_.resetSelector();
+        // ADR-3392: a palette that a look picker selects is a function of the song too, whatever advances it.
+        const bool pickedPalette = lookPickers_.writes("palette/") && lookFrame(seconds, 0.0, false).song;
         ReplaySignals probe(*this);
         // ADR-1421: a change trigger's signals must be rebuilt by the replay too
         const auto& changeSignals = palette_.changeSignals();
-        const bool replayable = seekReplaysSignals() && !palette_.advanceSignal().empty() &&
-                                probe.bus().find(palette_.advanceSignal()).has_value() &&
+        const bool replayable = (pickedPalette || (seekReplaysSignals() && !palette_.advanceSignal().empty())) &&
+                                (palette_.advanceSignal().empty() || probe.bus().find(palette_.advanceSignal()).has_value()) &&
                                 std::all_of(changeSignals.begin(), changeSignals.end(), [&](const std::string& n) {
                                     return probe.bus().find(n).has_value();
                                 });
@@ -3538,11 +3655,23 @@ void Engine::seekSeconds(double seconds) {
             core::replayBegins(replayControl_, frames + 1 - first);
             for (std::uint64_t k = first; k <= frames && core::replayProceeds(replayControl_); ++k) {
                 const double now = static_cast<double>(k) / fps;
-                probe.build(now, k == 0 ? 0.0 : 1.0 / fps);
-                palette_.step(now, probe.bus(), true);
+                if (!palette_.advanceSignal().empty() || !changeSignals.empty()) {
+                    probe.build(now, k == 0 ? 0.0 : 1.0 / fps);
+                }
+                if (pickedPalette) {
+                    for (params::IParameter* p : {palette_.selectParam, palette_.transitionParam, palette_.lockParam, palette_.holdParam}) {
+                        if (p != nullptr) {
+                            p->resetFinal();
+                        }
+                    }
+                    lookPickers_.showSongAt(lookFrame(now, 0.0, false));
+                    lookPickers_.apply(params_, shaderLayers_, "palette/");
+                }
+                palette_.step(now, probe.bus(), !pickedPalette);
             }
         }
     }
+    replayHarmony(seconds); // ADR-3397
     // ADR-912: nothing to scan for a keyed cut across a jump; the renderer drops its history for the
     // jump itself.
     cutScanFrom_ = std::numeric_limits<double>::quiet_NaN();
@@ -4066,6 +4195,59 @@ void Engine::replayControl(double target) {
     ++stats_.controlReplays;
 }
 
+// ---- the look pickers (ADR-3392) --------------------------------------------------------------
+
+LookFrame Engine::lookFrame(double seconds, double dt, bool step) {
+    if (lookSignals_ == nullptr) {
+        lookSignals_ = std::make_unique<LookSignals>(*this);
+    }
+    LookFrame frame;
+    frame.seconds = seconds;
+    frame.dt = dt;
+    frame.step = step;
+    // A live input, a clock somebody else keeps, a live scene with no song in it, and a take: none is a function of song
+    // time. An offline render of a live scene plays its own transport, which is.
+    frame.song = input_ == nullptr && !liveSonic_.running() && takeRun_ == nullptr && !midiClockActive_ &&
+                 !(mode_ == EngineMode::Live && liveTempo());
+    frame.take = takeRun_ != nullptr;
+    if (frame.song) {
+        std::uint64_t key = replaySignalKey(true);
+        // The settings of the sources a trigger may hear.
+        for (const auto& source : sources_.sources()) {
+            const auto outputs = source->outputs();
+            if (source->pureInTime() &&
+                std::any_of(outputs.begin(), outputs.end(), [&](const std::string& s) { return lookPickers_.listensTo(s); })) {
+                key ^= std::hash<std::string>{}(source->name() + "/" + source->settingsToJson().dump()) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
+            }
+        }
+        frame.songKey = key ^ bus_.size();
+    }
+    frame.bus = &bus_;
+    frame.signals = lookSignals_.get();
+    frame.timeline = &timeline_;
+    return frame;
+}
+
+bool Engine::lookSignalInSong(std::string_view signal) {
+    if (lookSignals_ == nullptr) {
+        lookSignals_ = std::make_unique<LookSignals>(*this);
+    }
+    return lookSignals_->rebuilds(signal);
+}
+
+bool Engine::saveFavouriteLook(std::string_view picker) {
+    if (!lookPickers_.saveFavourite(picker)) {
+        return false;
+    }
+    noteAuthoredWriteWithoutUndo();
+    return true;
+}
+
+void Engine::setLookPickers(std::vector<params::LookPickerSpec> specs) {
+    lookPickers_.set(std::move(specs), params_);
+    rebind(); // the timeline's tracks on the pickers' parameters
+}
+
 // ---- playing while an agent works (ADR-3342) --------------------------------------------------
 
 void Engine::setAgentWriter(bool held) {
@@ -4093,7 +4275,7 @@ bool Engine::playingHeard() const {
     if (!performance_.active()) {
         return false;
     }
-    if (performance_.holding()) {
+    if (performance_.holding() || harmonyKeysHeld_) {
         return true;
     }
     for (signals::SignalId id = 0; id < bus_.size(); ++id) {
@@ -4307,6 +4489,31 @@ bool Engine::serviceSeekRequest(double elapsedMs) {
 }
 
 bool Engine::isPlaying() const { return transport_.isPlaying(); }
+
+// ADR-3395
+void Engine::updateWaveform(double renderTime) {
+    if (input_ == nullptr) {
+        if (audioFile_ != nullptr) {
+            waveformReader_.read(*audioFile_, renderTime, waveform_);
+        } else if (!waveform_.silent) {
+            waveform_.clear();
+        }
+        return;
+    }
+    const audio::StereoHistory& history = input_->history();
+    const std::int64_t now = sourceClockNs();
+    if (history.written() != waveformWritten_) {
+        waveformWritten_ = history.written();
+        waveformGrewNs_ = now;
+    }
+    constexpr std::int64_t kStoppedNs = 250'000'000; // a device that delivers nothing for this long is not heard
+    if (waveformWritten_ > 0 && input_->connected() && now - waveformGrewNs_ < kStoppedNs) {
+        waveformReader_.read(history, input_->sampleRate(), waveform_);
+    } else if (!waveform_.silent) {
+        waveform_.clear();
+    }
+    bus_.set(audioSignals_.stereo, waveform_.stereo); // the analysis of a live input is mono
+}
 
 double Engine::positionSeconds() const {
     if (input_) {
@@ -6443,6 +6650,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         liveFrameNs_ = takeRun_ != nullptr ? take::replayHostNs(takeRun_->nanos) : sonic::hostNowNs();
         liveFrameSeconds_ = liveSonic_.seconds(liveFrameNs_);
     }
+    hearHarmonyKeys(); // ADR-3397: likewise
 
     // ADR-186: the frame's detail policy, written before anything reads it. Applied every frame
     // rather than once at the setter, because a controller may replace its scene (a project load,
@@ -6502,6 +6710,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         audioSignals_.publishSilence(bus_);
     }
     watchInputDevice();
+    updateWaveform(time.renderTime);
     if (input_ != nullptr) {
         // ADR-1521: a live input's sources. An offline stem means nothing without its mix playing: inactive, unless a
         // live source of the same key publishes it (its signals are the same names).
@@ -6556,6 +6765,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     stats_.allocsControl = allocsNow() - allocMark;
     allocMark = allocsNow();
     updateTimeSignals(time, newFrame); // and music.*, unconditionally (ADR-073)
+    publishHarmony(time.renderTime);   // ADR-3397: chord.* and harmony.*, from the notes just published
     updateTimelineClock(time);
     applyCues();
     probeStage(probe2::frame().updSignalsMs); // TEMPORARY: phase 2
@@ -6615,6 +6825,10 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     params_.resetFinals();
     performance_.apply(params_); // ADR-3342: what is played while an agent works, over the bases
     timeline_.apply(timelineClock_); // automation: the first modulation layer (ADR-018)
+    if (!lookPickers_.empty()) { // ADR-3392: over the timeline and under the routes, which still move what a look set
+        lookPickers_.update(lookFrame(timelineClock_.seconds, time.deltaTime, !driversOnly));
+        lookPickers_.apply(params_, shaderLayers_);
+    }
     // Spatial reactivity, between automation and the routes (ADR-097). After timeline_.apply so a
     // field that follows a baked actor reads the position that actor has *at this instant* --
     // which is what makes such a field a pure function of time, and so scrub-safe and
@@ -6633,6 +6847,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     if (auto* comp = composition()) {
         comp->applyContactPulses(params_, time.renderTime, time.deltaTime > 0.0 ? time.deltaTime : stagingStep_); // ADR-3238
     }
+    stepHarmony(time.renderTime); // ADR-3397: before the palette, whose roles it may colour
     // ADR-1043: the palette, after the timeline and the routes that may move its three parameters, and
     // before anything reads the colours it writes.
     if (!palette_.empty()) {
@@ -6644,6 +6859,10 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
             }
             paletteReported_ = palette_.unresolved().size();
         }
+    }
+    harmony_.apply(params_); // ADR-3397: after the palette, so a colour bound to both follows the chord
+    for (; harmonyReported_ < harmony_.unresolved().size(); ++harmonyReported_) {
+        log::warn("harmony: no parameter '{}' to colour", harmony_.unresolved()[harmonyReported_]);
     }
     if (driversOnly) {
         // ADR-2393: the parameters a particle system reads stand; the rest of the frame is what this pass exists to skip.
@@ -7178,7 +7397,184 @@ Result<void> Engine::applySonicBlock(const nlohmann::json& value, const std::fil
 }
 
 bool Engine::liveSonicMidi(const control::MidiMessage& message) {
-    return liveSonic_.midi(message, liveFrameSeconds_);
+    return liveSonic_.running() ? liveSonic_.midi(message, liveFrameSeconds_) : harmonyKeys_.midi(message, harmonySeconds_);
+}
+
+// ---- ADR-3397: the harmony's colours --------------------------------------------------------------------------------
+
+void Engine::hearHarmonyKeys() {
+    const double before = harmonySeconds_;
+    if (liveSonic_.running() || !harmonyHearsKeys()) {
+        if (harmonyKeys_.running()) {
+            harmonyKeys_.end();
+            harmonyKeys_.frameNotes(liveDefaults_, bus_, 0.0, true); // no note is left on the bus
+        }
+        harmonySeconds_ = liveFrameSeconds_;
+    } else {
+        const std::uint64_t now = takeRun_ != nullptr ? take::replayHostNs(takeRun_->nanos) : sonic::hostNowNs();
+        if (!harmonyKeys_.running() || harmonyTake_ != takeRun_ || harmonyKeys_.seconds(now) < before) {
+            harmonyKeys_.beginAt(takeRun_ != nullptr ? take::kReplayOriginNs : now);
+            harmonyTake_ = takeRun_;
+        }
+        harmonySeconds_ = harmonyKeys_.seconds(now);
+    }
+    const double dt = harmonySeconds_ - before;
+    harmonyDelta_ = dt > 0.0 && dt <= 1.0 ? dt : 0.0;
+}
+
+void Engine::publishHarmony(double renderTime) {
+    if (harmony_.empty()) {
+        return;
+    }
+    const auto since = [](double now, double dt) { return dt > 0.0 && dt <= 0.25 ? now - dt : now; };
+    sonic::HeldNotes keys;
+    if (liveSonic_.running()) {
+        keys = sonic::heldNotesAt(liveSonic_.notes().track(), harmonySeconds_, since(harmonySeconds_, harmonyDelta_));
+    } else if (harmonyKeys_.running()) {
+        const bool song = sonic_ != nullptr && !sonic_->notes.empty();
+        const sonic::NoteTrack& track = harmonyKeys_.notes().at(harmonySeconds_);
+        keys = sonic::heldNotesAt(track, harmonySeconds_, since(harmonySeconds_, harmonyDelta_));
+        // notes.*: the keys' while they are played, else the song's, which are on the bus already.
+        harmonyKeys_.frameNotes(sonic_ != nullptr ? *sonic_ : liveDefaults_, bus_, harmonySeconds_,
+                                !song || keys.any() || harmonyKeysHeld_);
+    }
+    harmonyKeysHeld_ = keys.any();
+    if (keys.any()) {
+        harmonyHeld_ = keys;
+        harmonyFromKeys_ = true;
+    } else {
+        const double dt = renderTime - harmonyRender_;
+        harmonyHeld_ = sonic_ != nullptr ? sonic::heldNotesAt(sonic_->notes, renderTime, since(renderTime, dt))
+                                         : sonic::HeldNotes{};
+        harmonyFromKeys_ = harmonyFromKeys_ && !harmonyHeld_.any();
+    }
+    harmony_.publish(bus_);
+    // ADR-3342: what the keys colour is not what the project holds.
+    performance_.coloured.clear();
+    if (performance_.active() && harmonyFromKeys_) {
+        performance_.coloured = harmony_.targets(palette_);
+    }
+}
+
+void Engine::stepHarmony(double renderTime) {
+    if (harmony_.empty()) {
+        return;
+    }
+    const double dt = harmonyFromKeys_ ? harmonyDelta_ : renderTime - harmonyRender_;
+    harmony_.step(dt > 0.0 && dt <= 1.0 ? dt : 0.0, harmonyHeld_);
+    harmonyRender_ = renderTime;
+    palette_.roleColors = harmony_.roleColors();
+}
+
+void Engine::replayHarmony(double seconds) {
+    if (harmony_.empty()) {
+        return;
+    }
+    if (harmonyKeysHeld_ || (harmonyFromKeys_ && (sonic_ == nullptr || sonic_->notes.empty()))) {
+        harmonyRender_ = std::numeric_limits<double>::quiet_NaN(); // played now, wherever the song is
+        return;
+    }
+    harmony_.reset();
+    harmonyFromKeys_ = false;
+    harmonyRender_ = std::numeric_limits<double>::quiet_NaN();
+    const double fps = renderSettings().fps > 0.0 ? renderSettings().fps : 60.0;
+    // Every frame before the one the seek lands on, which steps itself.
+    const auto frames = static_cast<std::uint64_t>(std::ceil(std::max(seconds, 0.0) * fps - 1e-6));
+    if (sonic_ == nullptr || sonic_->notes.empty() || frames == 0) {
+        return;
+    }
+    std::map<const params::IParameter*, std::vector<const params::Track*>> automation;
+    bool beats = false;
+    for (const params::Track& track : timeline_.tracks()) {
+        if (timeline_.enabled && track.enabled && track.param != nullptr && track.target.starts_with("harmony/")) {
+            automation[track.param].push_back(&track);
+            beats = beats || track.timeBase == params::TimeBase::Beats;
+        }
+    }
+    std::optional<ReplaySignals> probe;
+    if (beats) {
+        probe.emplace(*this);
+        probe->begin(isPlaying(), durationSeconds());
+        probe->withoutRoutes();
+        probe->reset();
+    }
+    params::TimelineClock clock;
+    // ADR-3392: a control that a look picker chooses is a function of the song too, and wins over the timeline.
+    const bool picked = lookPickers_.writes("harmony/") && lookFrame(seconds, 0.0, false).song;
+    const params::HarmonyPalette::ReadControl read = [&](const params::Parameter<float>& p) {
+        if (picked && lookPickers_.writes(p.path())) {
+            return p.value();
+        }
+        float value = p.base();
+        if (const auto it = automation.find(&p); it != automation.end()) {
+            for (const params::Track* track : it->second) {
+                value = params::applyTrackMode(track->mode, value, track->evaluate(clock.at(track->timeBase))[0]);
+            }
+        }
+        return value;
+    };
+    const std::uint64_t first = firstReplayed(frames, fps);
+    core::replayBegins(replayControl_, frames - first);
+    for (std::uint64_t k = first; k < frames && core::replayProceeds(replayControl_); ++k) {
+        const double now = static_cast<double>(k) / fps;
+        clock.seconds = now;
+        if (probe) {
+            probe->build(now, k == 0 ? 0.0 : 1.0 / fps);
+            clock.beats = probe->state().haveClockBeats ? meter().beats(probe->state().clockBeats) : 0.0;
+        }
+        if (picked) {
+            lookPickers_.showSongAt(lookFrame(now, 0.0, false));
+            lookPickers_.apply(params_, shaderLayers_, "harmony/");
+        }
+        const double dt = k == first ? 0.0 : 1.0 / fps;
+        harmony_.step(dt, sonic::heldNotesAt(sonic_->notes, now, now - dt), read);
+        harmonyRender_ = now;
+    }
+}
+
+void Engine::clearHarmony() {
+    if (!harmony_.empty()) {
+        harmony_.detach(params_);
+    }
+    harmony_ = params::HarmonyPalette{};
+    harmony_.publish(bus_); // nothing of it stays on the bus
+    palette_.roleColors.clear();
+    harmonyReported_ = 0;
+    harmonyFromKeys_ = harmonyKeysHeld_ = false;
+    harmonyHeld_ = {};
+    harmonyRender_ = std::numeric_limits<double>::quiet_NaN();
+}
+
+nlohmann::json Engine::harmonyBlockJson() const { return harmony_.empty() ? nlohmann::json() : harmony_.toJson(); }
+
+Result<void> Engine::applyHarmonyBlock(const nlohmann::json& value) {
+    if (value == harmonyBlockJson()) {
+        return {};
+    }
+    params::HarmonyPalette next;
+    if (!value.is_null()) {
+        auto parsed = params::HarmonyPalette::fromJson(value);
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        next = std::move(*parsed);
+        next.continueFrom(harmony_.state());
+    }
+    pinParameterOrigins();
+    if (!harmony_.empty()) {
+        harmony_.detach(params_);
+    }
+    harmony_ = std::move(next);
+    harmonyReported_ = 0;
+    palette_.roleColors.clear();
+    if (!harmony_.empty()) {
+        harmony_.attach(params_);
+        harmony_.publish(bus_);
+    } else {
+        params::HarmonyPalette{}.publish(bus_); // nothing of it stays on the bus
+    }
+    rebind();
+    return {};
 }
 
 void Engine::updateAudioHistory(bool newFrame) {

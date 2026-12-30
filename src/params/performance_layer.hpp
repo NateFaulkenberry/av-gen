@@ -253,7 +253,13 @@ public:
         }
     }
 
+    // ADR-3397: parameters whose colour follows the chord played, written by the harmony and not kept here.
+    std::vector<std::string> coloured;
+
     [[nodiscard]] bool holds(const std::string& path) const {
+        if (std::find(coloured.begin(), coloured.end(), path) != coloured.end()) {
+            return true;
+        }
         const auto it = entries_.find(path);
         return it != entries_.end() && std::any_of(it->second.components.begin(), it->second.components.end(),
                                                    [](const Component& c) { return c.key || c.knob; });
