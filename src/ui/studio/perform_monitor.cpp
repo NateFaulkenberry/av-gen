@@ -188,6 +188,9 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
         } else {
             v.midi = {L.midiReceiving ? Tone::Good : Tone::Normal, fmt::format("MIDI {}{}", name, lastText(midi_.age(now_)))};
         }
+        if (L.liveInputOff) {
+            v.midi.text += " (live input off: the scene does not react)";
+        }
     }
     // OSC
     if (!L.oscOpen) {

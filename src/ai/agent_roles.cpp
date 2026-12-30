@@ -2,6 +2,7 @@
 
 #include "ai/approval_tools.hpp"
 #include "ai/art_lane.hpp"
+#include "ai/result_names_rule.hpp"
 #include "ai/sound_rule.hpp"
 #include "ai/studio_plugin.hpp"
 #include "api/attach_endpoint.hpp"
@@ -89,7 +90,7 @@ AgentRole engineRole() {
         "settings cannot make (a painterly or watercolour treatment, a glow pattern of your own, a music-driven effect over "
         "the frame, or a model's own surface that ripples or shifts), write a shader: shader.check, read its preview, then "
         "shader.add (the shader-layers skill has the contract). For a show whose look should keep changing by itself without "
-        "repeating, look_picker.set chooses among such layers and a parameter's values. " kApprovedThings " " kEngineFiles " " kWebResearch,
+        "repeating, look_picker.set chooses among such layers and a parameter's values. " AVGEN_RESULT_NAMES_RULE " " kApprovedThings " " kEngineFiles " " kWebResearch,
         "sonnet", "medium"};
 }
 
@@ -113,7 +114,7 @@ AgentRole artRole(const ArtApps& apps) {
             "frame to check it.",
             "You are AV Gen's art agent. You may import an asset into the project, inspect assets and the scene, and "
             "capture a frame to check your work. You change nothing else: structural edits are the engine agent's. Finish "
-            "with one short paragraph: what you imported or made, its name, and anything you could not do. " kApprovedThings " " kArtFiles
+            "with one short paragraph: what you imported or made, its name, and anything you could not do. " AVGEN_RESULT_NAMES_RULE " " kApprovedThings " " kArtFiles
             " " kWebResearch,
             "opus", "high"};
     }
@@ -244,6 +245,7 @@ AgentRole artRole(const ArtApps& apps) {
         "- Then bring the GLB into the project with asset.import (that is the change the person sees and can undo) and "
         "check it with asset.get or render.capture. You change nothing else in the scene: structural edits are the "
         "engine agent's.\n"
+        "- " AVGEN_RESULT_NAMES_RULE "\n"
         "- " kApprovedThings "\n"
         "- " kArtFiles "\n"
         "- " kWebResearch "\n"
@@ -326,7 +328,7 @@ AgentRole reviewerRole() {
         "is gone, that the fixes broke nothing, and that nothing severe was missed. Where there is a clip, check the motion "
         "(6) of the parts the fixes touched. Do not hunt for new faults.\n"
         "\n"
-        kReviewerReport,
+        kReviewerReport "\n" AVGEN_RESULT_NAMES_RULE,
         "opus", "high"};
 }
 

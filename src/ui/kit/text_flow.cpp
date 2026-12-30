@@ -7,6 +7,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <unordered_map>
 
@@ -54,7 +55,8 @@ std::size_t hashBlocks(const std::vector<FlowBlock>& blocks) {
         h = h * 131 + static_cast<std::size_t>(b.kind);
         for (const FlowSpan& s : b.spans) {
             h = h * 1000003u ^ hs(s.text);
-            h = h * 31 + (s.code ? 1u : 0u) + (s.strong ? 2u : 0u);
+            h = h * 31 + (s.code ? 1u : 0u) + (s.strong ? 2u : 0u) + (s.gone ? 4u : 0u);
+            h = h * 1000003u ^ hs(s.link);
         }
     }
     return h;
@@ -112,6 +114,48 @@ std::vector<FlowBlock> paragraph(const std::string& text) {
     return {b};
 }
 
+// A linked word (the accent colour, underlined) or a crossed-out one (dimmed, a line through the middle of its
+// lower-case letters).
+void drawMarked(const FlowLayout& L, std::size_t index, const ImVec2& at, const char* s, const char* e,
+                std::vector<FlowDrawnWord>* drawn) {
+    const FlowRun& r = L.runs[index];
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const Palette& p = palette();
+    const auto draw = [&] {
+        const float size = ImGui::GetFontSize();
+        const ImU32 ink = r.gone ? p.textMuted : p.accent;
+        if (r.code) {
+            const float w = ImGui::CalcTextSize(s, e).x;
+            dl->AddRectFilled(ImVec2(at.x - 2.0f, at.y - 1.0f), ImVec2(at.x + w + 2.0f, at.y + L.lineHeight + 1.0f),
+                              p.raised, 3.0f);
+        }
+        dl->AddText(at, ink, s, e);
+        // The line runs on over the spaces to the next word of the same name on this row.
+        const bool more = index + 1 < L.runs.size() && L.runs[index + 1].y == r.y && L.runs[index + 1].link == r.link &&
+                          L.runs[index + 1].gone == r.gone;
+        const float x1 = at.x + (more ? r.width : ImGui::CalcTextSize(s, e).x);
+        const float thick = std::max(1.0f, std::floor(size / 13.0f + 0.5f));
+        ImFontBaked* baked = ImGui::GetFontBaked();
+        const ImFontGlyph* x = baked->FindGlyph('x');
+        const float strikeY = std::floor(at.y + (x != nullptr ? (x->Y0 + x->Y1) * 0.5f : size * 0.55f));
+        const float lineY = r.gone ? strikeY : std::floor(at.y + baked->Ascent + thick + 1.0f);
+        dl->AddRectFilled(ImVec2(at.x, lineY), ImVec2(x1, lineY + thick), ink);
+        if (drawn != nullptr) {
+            drawn->push_back({r.link >= 0 ? L.links[static_cast<std::size_t>(r.link)] : std::string(), r.gone, at.x, at.y,
+                              at.x + ImGui::CalcTextSize(s, e).x, at.y + L.lineHeight, r.gone ? strikeY : 0.0f});
+        }
+    };
+    if (r.face == FlowFace::Mono) {
+        MonoScope mono;
+        draw();
+    } else if (r.face == FlowFace::Strong) {
+        StrongScope strong;
+        draw();
+    } else {
+        draw();
+    }
+}
+
 } // namespace
 
 bool textFlowHasSelection() { return !selection().empty(); }
@@ -125,10 +169,11 @@ void textFlow(const std::string& id, const std::string& text, float width, ImU32
     textFlow(id, paragraph(text), width, colour, whole);
 }
 
-void textFlow(const std::string& id, const std::vector<FlowBlock>& blocks, float width, ImU32 colour,
-              const std::string* whole) {
+std::string textFlow(const std::string& id, const std::vector<FlowBlock>& blocks, float width, ImU32 colour,
+                     const std::string* whole, std::vector<FlowDrawnWord>* drawn) {
+    std::string clicked;
     if (blocks.empty()) {
-        return;
+        return clicked;
     }
     const FlowLayout& L = layoutFor(id, blocks, width);
     const Palette& p = palette();
@@ -140,8 +185,20 @@ void textFlow(const std::string& id, const std::vector<FlowBlock>& blocks, float
     ImGui::PushID(id.c_str());
     ImGui::InvisibleButton("##flow", ImVec2(std::max(1.0f, width), h), ImGuiButtonFlags_MouseButtonLeft);
     const bool hovered = ImGui::IsItemHovered();
+    // The link under a point, if any.
+    const auto linkAt = [&](const ImVec2& at) {
+        for (const FlowRun& r : L.runs) {
+            const float x = at.x - origin.x;
+            const float y = at.y - origin.y;
+            if (r.link >= 0 && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + L.lineHeight) {
+                return r.link;
+            }
+        }
+        return -1;
+    };
+    const int over = hovered ? linkAt(ImGui::GetMousePos()) : -1;
     if (hovered) {
-        ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+        ImGui::SetMouseCursor(over >= 0 ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_TextInput);
     }
     Selection& sel = selection();
     const ImGuiIO& io = ImGui::GetIO();
@@ -174,6 +231,14 @@ void textFlow(const std::string& id, const std::vector<FlowBlock>& blocks, float
             ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - 12.0f));
         } else if (my > bottom - 8.0f) {
             ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), ImGui::GetScrollY() + 12.0f));
+        }
+    }
+    // A click on a link: released where it was pressed, without a drag (a drag selects, as anywhere in the text).
+    if (hovered && over >= 0 && ImGui::IsItemDeactivated()) {
+        const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
+        if (io.MouseClickedCount[ImGuiMouseButton_Left] <= 1 && std::abs(drag.x) < 4.0f && std::abs(drag.y) < 4.0f &&
+            linkAt(io.MouseClickedPos[ImGuiMouseButton_Left]) == over) {
+            clicked = L.links[static_cast<std::size_t>(over)];
         }
     }
     // A press anywhere else clears this flow's selection (another flow's press replaces it anyway).
@@ -216,7 +281,8 @@ void textFlow(const std::string& id, const std::vector<FlowBlock>& blocks, float
     for (const FlowMark& m : L.bullets) {
         dl->AddText(ImVec2(origin.x + m.x + 2.0f, origin.y + m.y), p.textMuted, "\xe2\x80\xa2");
     }
-    for (const FlowRun& r : L.runs) {
+    for (std::size_t ri = 0; ri < L.runs.size(); ++ri) {
+        const FlowRun& r = L.runs[ri];
         const char* s = L.text.data() + r.begin;
         const char* e = L.text.data() + r.end;
         while (e > s && e[-1] == ' ') {
@@ -226,6 +292,10 @@ void textFlow(const std::string& id, const std::vector<FlowBlock>& blocks, float
             continue;
         }
         const ImVec2 at(origin.x + r.x, origin.y + r.y);
+        if (r.link >= 0 || r.gone) {
+            drawMarked(L, ri, at, s, e, drawn);
+            continue;
+        }
         if (r.face == FlowFace::Mono) {
             MonoScope mono;
             if (r.code) {
@@ -249,7 +319,8 @@ void textFlow(const std::string& id, const std::vector<FlowBlock>& blocks, float
     if (ImGui::BeginPopup("##flowmenu")) {
         const bool any = sel.id == id && !sel.empty();
         if (ImGui::MenuItem("Copy")) {
-            ImGui::SetClipboardText(any ? sel.text.c_str() : whole != nullptr ? whole->c_str() : L.text.c_str());
+            const std::string all = rangeText(L, 0, L.text.size());
+            ImGui::SetClipboardText(any ? sel.text.c_str() : whole != nullptr ? whole->c_str() : all.c_str());
         }
         if (ImGui::MenuItem("Select All")) {
             sel = {id, 0, L.text.size(), {}};
@@ -257,6 +328,7 @@ void textFlow(const std::string& id, const std::vector<FlowBlock>& blocks, float
         ImGui::EndPopup();
     }
     ImGui::PopID();
+    return clicked;
 }
 
 } // namespace avgen::ui::kit

@@ -253,6 +253,8 @@ public:
     void drawLiveQuality(app::Engine& engine);
     void drawLiveAudio(app::Engine& engine);
     void drawLiveMidi(app::Engine& engine);
+    // ADR-3419: the MIDI devices the input box lists; a test puts a stand-in here.
+    std::function<std::vector<control::MidiDeviceInfo>()> listMidiDevices = [] { return control::listMidiInputs(); };
     void drawLiveFeel(app::Engine& engine);
     void drawLiveOsc(app::Engine& engine);       // the OSC receiver: on, port, what it is listening on
     void drawOutputs(app::Engine& engine) { drawOutputsTab(engine); } // output windows and the Syphon / NDI share
@@ -604,6 +606,7 @@ private:
     void drawLiveInputs(app::Engine& engine);
     std::vector<control::MidiDeviceInfo> liveMidiDevices_;
     double liveLastScan_ = -1e9;
+    double midiLastScan_ = -1e9;
     std::vector<app::ProjectionDisplay> liveDisplays_; // ADR-1026, rescanned with the devices
     int newOutputDisplay_ = 0;
     bool newOutputFullscreen_ = true;
