@@ -68,6 +68,7 @@
 #include "ui/studio/set_list_view.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/studio/write_guard.hpp"
+#include "ui/shell/about.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
@@ -858,6 +859,7 @@ private:
     // ---- the Studio shell (ADR-2293/2294): menus, bars, workspaces, palette, and the command registry they bind ----
     ui::shell::CommandRegistry commands_;
     ui::shell::StudioShell shell_;
+    ui::shell::AboutDialog about_; // ADR-3415
     // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
     std::unique_ptr<ui::kit::ImageCache> imageCache_;
     std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures

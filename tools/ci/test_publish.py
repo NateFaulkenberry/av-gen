@@ -45,8 +45,8 @@ class Publish(unittest.TestCase):
         path = os.path.join(self.dir, name)
         with zipfile.ZipFile(path, "w") as z:
             z.writestr("AV Gen.app/Contents/Resources/install.sh", "x")
-        self.manifest = dict(version="0.3.0", commit=NEW, date="1 Jan 2026", file=name, size=os.path.getsize(path),
-                             sha256=self.sha(path), minMacOS="26.0", teamId=TEAM, build="20260101.120000")
+        self.manifest = dict(version="0.3.142", commit=NEW, date="1 Jan 2026", file=name, size=os.path.getsize(path),
+                             sha256=self.sha(path), minMacOS="26.0", teamId=TEAM, build="0.3.142")
         if pkg:
             path = os.path.join(self.dir, "AV-Gen-Installer.pkg")
             with open(path, "w") as f:
@@ -90,7 +90,7 @@ class Publish(unittest.TestCase):
         with open(os.path.join(self.fake, "notes.md")) as f:
             notes = f.read()
         self.assertIn("download AV-Gen-Installer.pkg, double-click it", notes)
-        self.assertIn("AV-Gen-Installer.pkg (version 0.3.0, commit bbbbbbbbb): " + self.manifest["pkgSha256"], notes)
+        self.assertIn("AV-Gen-Installer.pkg (version 0.3.142, commit bbbbbbbbb): " + self.manifest["pkgSha256"], notes)
 
     def test_without_the_certificate_the_app_goes_alone(self):
         self.package(pkg=False)
@@ -129,10 +129,15 @@ class Publish(unittest.TestCase):
             f.write("x")
         self.refused("does not name")
 
+    def test_a_number_that_is_not_a_published_one(self):
+        for version in ("0.3.142+local", "0.3.0+shallow", "0.3.0+nogit"):
+            self.package(version=version)
+            self.refused("is not a published kind")
+
     def test_the_build_number_must_rise(self):
         self.package()
-        for was, good in (("20260101.120000", False), ("20260101.130000", False), ("20260102.000000", False), ("20260101.093000", True),
-                          ("20251231.235959", True)):
+        for was, good in (("0.3.142", False), ("0.3.143", False), ("0.3.1000", False), ("0.4.1", False), ("1.0.0", False),
+                          ("0.3.141", True), ("0.3.99", True), ("0.2.900", True)):
             self.mark("preview.json", json.dumps({"commit": OLD, "build": was}))
             if good:
                 self.assertEqual(self.run_it()[0], 0, was)

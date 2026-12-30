@@ -22,7 +22,11 @@
                 var there = '/Applications/AV Gen.app';
                 var app = system.files.fileExistsAtPath(there) ? system.files.bundleAtPath(there) : null;
                 if (!app) state = 'none';
-                else state = system.compareVersions(String(app.CFBundleVersion || '0'), '@BUILD@') < 0 ? 'older' : 'current';
+                else {
+                    var has = String(app.CFBundleVersion || '0');
+                    // Test copies made before ADR-3415 have a date there (20261228.093000): older than any version.
+                    state = /^20\d{6}\./.test(has) || system.compareVersions(has, '@BUILD@') < 0 ? 'older' : 'current';
+                }
             }
             return state;
         }

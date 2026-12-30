@@ -19,7 +19,7 @@ Result<std::filesystem::path> ensureFolder(const std::filesystem::path& folder) 
 
 api::SessionOptions operatorSessionOptions(const OperatorRoots& roots) {
     api::SessionOptions o;
-    o.client = api::ClientInfo{api::ClientKind::Studio, std::string(kOperatorClientName), api::kEngineVersion};
+    o.client = api::ClientInfo{api::ClientKind::Studio, std::string(kOperatorClientName), api::version().engine};
     o.policy = api::HostPolicy::Live;
     o.permissions.openProjectFolder = true;
     o.permissions.readRoots = roots.readRoots;

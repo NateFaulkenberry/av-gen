@@ -3,6 +3,7 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "api/version.hpp"
 #include "ui/shell/shell.hpp"
 #include "ui/studio/store.hpp"
 
@@ -325,6 +326,32 @@ void addDialogTests(std::vector<TestDef>& out) {
                                 return d.clickAt(c.x, c.y);
                             })
                       .waitFor("hidden", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 3.0)
+                      .take());
+
+    out.push_back(T("dialogs.about", "dialogs", "Help names the version; About shows it and copies it")
+                      .screen("Help > About AV Gen")
+                      .component("Help menu, About dialog")
+                      .expect("the Help menu's About row ends in the version; clicking it opens a dialog that fits; Copy Details "
+                              "puts the version on the clipboard; Close closes it")
+                      .tag("smoke")
+                      .step("project", needProject, 20.0)
+                      .step("Help > About AV Gen <version>",
+                            [](Driver& d) { return openMenuItem(d, "Help", "About AV Gen " + api::version().engine); })
+                      .waitFor("About is shown", [](Driver& d) { return d.windowOpen("About AV Gen##about"); }, "About", 3.0)
+                      .check("it fits", [](Driver& d) { return insideWindow(d, ImGui::FindWindowByName("About AV Gen##about"), "About"); })
+                      .capture("dialogs-about")
+                      .click("Copy Details", exactly("About AV Gen##about", "Copy Details"))
+                      .check("the clipboard holds the version",
+                             [](Driver&) -> std::optional<std::string> {
+                                 const char* text = ImGui::GetClipboardText();
+                                 const std::string want = "AV Gen " + api::version().engine + "\n";
+                                 if (text == nullptr || !std::string(text).starts_with(want)) {
+                                     return "the clipboard holds \"" + std::string(text != nullptr ? text : "") + "\"";
+                                 }
+                                 return std::nullopt;
+                             })
+                      .click("Close", exactly("About AV Gen##about", "Close"))
+                      .waitFor("closed", [](Driver& d) { return !d.windowOpen("About AV Gen##about"); }, "About to close", 3.0)
                       .take());
 
     out.push_back(T("dialogs.exit-asks", "dialogs", "File > Exit with unsaved work asks first; Cancel keeps AV Gen open")

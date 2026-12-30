@@ -104,6 +104,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check how versions are counted
+        run: python3 tools/ci/test_version.py
       - uses: ./.github/actions/cmake-preset
         with:
           preset: release
@@ -411,6 +413,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0    # the version counts commits (cmake/GitRevision.cmake); without the old files' contents
+          filter: blob:none
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: beat-model

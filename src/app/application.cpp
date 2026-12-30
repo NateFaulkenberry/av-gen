@@ -49,6 +49,9 @@
 #include "assets/video_writer.hpp"
 
 #include <spawn.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <sys/wait.h>
 #include <nlohmann/json.hpp>
 
@@ -61,6 +64,7 @@
 #include "core/rng.hpp"
 #include "scene/procedural.hpp"
 #include "core/time.hpp"
+#include "core/build_info.hpp"
 #include <cstdlib>
 
 #include "core/interaction_latency.hpp"
@@ -90,9 +94,6 @@
 extern char** environ; // NOLINT(readability-redundant-declaration): ADR-2298, the Claude accounts' children
 #include <glm/gtx/quaternion.hpp>
 #include <imgui.h>
-
-// Generated at every build (src/CMakeLists.txt): the engine revision a benchmark record carries.
-#include "avgen_build_info.hpp"
 
 #include <unistd.h> // getpid, for the per-process benchmark session id
 
@@ -2015,6 +2016,7 @@ void Application::initStudioShell() {
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
     commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
+    commands_.rebind(ui::shell::cmd::kAbout, [this] { about_.open(); });
     commands_.rebind(ui::shell::cmd::kExit,
                      [this] { requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; }); });
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
@@ -3508,6 +3510,25 @@ ui::shell::ShellHost Application::shellHost() {
     return host;
 }
 
+namespace {
+const ui::shell::AboutFacts& aboutFacts() {
+    static const ui::shell::AboutFacts facts = [] {
+        const api::VersionInfo& v = api::version();
+        ui::shell::AboutFacts f{v.engine, v.revision, build::date(), v.buildType, {}};
+#ifdef __APPLE__
+        const auto ask = [](const char* name) {
+            char text[128] = {};
+            std::size_t size = sizeof text - 1;
+            return ::sysctlbyname(name, text, &size, nullptr, 0) == 0 ? std::string(text) : std::string("?");
+        };
+        f.system = "macOS " + ask("kern.osproductversion") + ", " + ask("machdep.cpu.brand_string");
+#endif
+        return f;
+    }();
+    return facts;
+}
+} // namespace
+
 void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (store_ == nullptr || panel_ == nullptr || operator_ == nullptr) {
         return;
@@ -3753,6 +3774,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     playingLineShown_ = facts.playingLine;
     facts.saving = engine_->savePending();
     shell_.draw(host, facts);
+    about_.draw(shell_.modals(), aboutFacts());
     drawTakePlayback();
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
@@ -4727,7 +4749,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
 
     if (!options.headless) {
         platform::WindowDesc wdesc;
-        wdesc.title = "avgen " + std::string(api::kEngineVersion);
+        wdesc.title = "avgen " + api::version().engine;
         wdesc.width = options.width;
         wdesc.height = options.height;
         // ADR-2293: Studio's minimum window (the kit's metrics), so the region plan always has room for the canvas.
@@ -4788,7 +4810,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         const std::filesystem::path prefs = platform::preferencesDirectory();
         gpu::setPipelineWaitHook([](const gpu::PipelineCompileProgress&) { platform::Window::pumpSystemEvents(); });
         context_->setPieceHook([] { platform::Window::pumpSystemEvents(); }); // ADR-3274: a render's frame, piece by piece
-        window_->setTitle("avgen " + std::string(api::kEngineVersion)); // the compiling screen's title (ADR-1562) back to the window's own
+        window_->setTitle("avgen " + api::version().engine); // the compiling screen's title (ADR-1562) back to the window's own
         if (bootQuitRequested_) {
             return fail("quit while the shaders were compiling");
         }
@@ -5668,7 +5690,7 @@ void Application::loadAudio(const std::filesystem::path& path) {
         panel_->setStatus({});
     }
     if (window_) {
-        window_->setTitle("avgen " + std::string(api::kEngineVersion) + " - " + path.filename().string());
+        window_->setTitle("avgen " + api::version().engine + " - " + path.filename().string());
     }
 }
 
@@ -6091,7 +6113,7 @@ void Application::refreshWindowTitle() {
     if (window_ == nullptr) {
         return;
     }
-    std::string title = "avgen " + std::string(api::kEngineVersion) + " - ";
+    std::string title = "avgen " + api::version().engine + " - ";
     title += engine_->projectPath().empty() ? std::string("Untitled")
                                             : engine_->projectPath().filename().string();
     titleShowsDirty_ = engine_->revisions().dirty();
@@ -10796,9 +10818,9 @@ int Application::runHeadless() {
     shared.width = w;
     shared.height = h;
     shared.qualityTier = options_.qualityTier.empty() ? "default" : options_.qualityTier;
-    shared.gitRevision = AVGEN_GIT_REVISION;
-    shared.gitDirty = AVGEN_GIT_DIRTY != 0;
-    shared.buildType = AVGEN_BUILD_TYPE;
+    shared.gitRevision = api::version().revision;
+    shared.gitDirty = api::version().dirty;
+    shared.buildType = api::version().buildType;
     shared.backend = context_->capabilities().backendName;
     // The GPU the numbers were taken on. Two adapters are two machines as far as a frame time is
     // concerned, whatever else the conditions say.
@@ -12232,7 +12254,7 @@ void Application::drawCompilingScreen(const gpu::PipelineCompileProgress& progre
         bootScreenStart_ = now;
     }
     const double seconds = std::chrono::duration<double>(now - bootScreenStart_).count();
-    window_->setTitle(fmt::format("avgen {} -- compiling shaders ({} compiled)", api::kEngineVersion, progress.landed));
+    window_->setTitle(fmt::format("avgen {} -- compiling shaders ({} compiled)", api::version().engine, progress.landed));
     auto view = context_->acquireSurfaceView();
     if (!view) {
         return;

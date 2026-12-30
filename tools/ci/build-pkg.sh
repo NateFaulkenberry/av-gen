@@ -14,12 +14,12 @@ ROOT="$(cd "$HERE/../.." && pwd -P)"
 ID=com.avgen.installer
 die() { echo "build-pkg: FAIL: $*" >&2; exit 1; }
 field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$META" "$1"; }
-version="$(field version)" commit="$(field commit)" date="$(field date)" min="$(field minMacOS)"
-[[ "$version" =~ ^[0-9.]+$ && "$commit" =~ ^[0-9a-f]{40}$ && "$min" =~ ^[0-9.]+$ && "$date" =~ ^[0-9A-Za-z\ ]+$ ]] || die "unexpected meta.json"
+version="$(field version)"; version="${version%%+*}" commit="$(field commit)" date="$(field date)" min="$(field minMacOS)"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ && "$min" =~ ^[0-9.]+$ && "$date" =~ ^[0-9A-Za-z\ ]+$ ]] || die "unexpected meta.json"
 codesign --verify --deep --strict "$APP" || die "the app is not signed (ad-hoc is enough for a rehearsal)"
 grep -q '^from_package()' "$APP/Contents/Resources/install.sh" || die "the app carries no install.sh that knows this package"
 build="$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")"
-[[ "$build" =~ ^20[0-9]{6}\.[0-9]{1,6}$ ]] || die "CFBundleVersion is '$build', not the commit's date and time (tools/package_app.sh): an older package could replace a newer app"
+[ "$build" = "$version" ] || die "CFBundleVersion is '$build', not the version $version (tools/package_app.sh): an older package could replace a newer app"
 gemini="$(sed -n 's/^OFFER_GEMINI=\([01]\) .*/\1/p' "$APP/Contents/Resources/install.sh")"
 [[ "$gemini" =~ ^[01]$ ]] || die "no OFFER_GEMINI in the app's install.sh"
 

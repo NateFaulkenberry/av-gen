@@ -74,7 +74,7 @@ list(APPEND AVGEN_CORE_SOURCES "${AVGEN_FILM_PY}")
 
 add_library(avgen_core STATIC ${AVGEN_CORE_SOURCES})
 # ADR-2150: the engine's one version identity (src/api/version.cpp) reads the revision, so the library
-# that holds it sees the generated header too.
+# that holds it sees the generated header too. Only src/core/build_info.cpp includes it (ADR-3415).
 add_dependencies(avgen_core avgen_build_info)
 target_include_directories(avgen_core PRIVATE "${AVGEN_BUILD_INFO_DIR}")
 target_include_directories(avgen_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -208,14 +208,17 @@ if(APPLE)
     # ADR-2109: that cache is shared by every worktree's avgen and macOS holds it near 1.1 GB, evicting the least
     # recently used shaders; a worktree can take a cache of its own with -DAVGEN_BUNDLE_ID=com.avgen.avgen.<name>.
     set(AVGEN_BUNDLE_ID "com.avgen.avgen" CACHE STRING "avgen's bundle identifier: names its Metal shader cache (ADR-1560/2109)")
-    file(STRINGS "${CMAKE_SOURCE_DIR}/src/api/version.hpp" _avgen_version_line REGEX "kEngineVersion =")
-    string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" AVGEN_APP_VERSION "${_avgen_version_line}")
+    # MAJOR.MINOR.0 in the binary, so that a commit does not make a new plist; the app package writes the whole number
+    # into the bundle's own copy (tools/package_app.sh, ADR-3415).
+    file(STRINGS "${CMAKE_SOURCE_DIR}/src/api/engine_version.hpp" _avgen_version_line REGEX "kEngineMajorMinor =")
+    string(REGEX MATCH "[0-9]+\\.[0-9]+" AVGEN_APP_VERSION "${_avgen_version_line}")
+    string(APPEND AVGEN_APP_VERSION ".0")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/api/engine_version.hpp")
     set(AVGEN_BUILD_INFO_DIR_FOR_INSTALL "${AVGEN_BUILD_INFO_DIR}" CACHE INTERNAL "where avgen-Info.plist is written")
     configure_file("${CMAKE_SOURCE_DIR}/cmake/avgen-Info.plist" "${AVGEN_BUILD_INFO_DIR}/avgen-Info.plist" @ONLY)
     target_link_options(avgen PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${AVGEN_BUILD_INFO_DIR}/avgen-Info.plist")
     set_property(TARGET avgen APPEND PROPERTY LINK_DEPENDS "${AVGEN_BUILD_INFO_DIR}/avgen-Info.plist")
 endif()
-target_include_directories(avgen PRIVATE "${AVGEN_BUILD_INFO_DIR}")
 target_link_libraries(avgen PRIVATE avgen_core)
 if(TARGET avgen_platform)
     target_link_libraries(avgen PRIVATE avgen_platform)

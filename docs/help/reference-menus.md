@@ -73,4 +73,5 @@ a feature that does not exist, and one that fails on click looks like a bug.
 ## Help
 
 Help Contents, How AV Gen Works, The Interface, Keyboard Shortcuts, Modulation Recipes, Troubleshooting and the
-Performance Guide, each opening this documentation on its topic.
+Performance Guide, each opening this documentation on its topic. About AV Gen shows the version, which the menu itself
+already names, and Copy Details puts it on the clipboard for a report.
