@@ -396,6 +396,7 @@ bool ProjectController::save() {
     SaveRequest r;
     r.example = isExample(store_->session.project.file);
     r.readOnly = store_->session.projectOpen() && !store_->session.project.writable;
+    r.gone = toldGone_;
     return start(makeSaveFlow(r, hooks_.exists), "save");
 }
 
@@ -407,6 +408,7 @@ ProjectController::Autosave ProjectController::autosave() {
     if (const bool example = isExample(s.project.file); example || !s.project.writable) {
         if (s.dirty()) {
             sayOnce(example ? "Not saved: this is an example. Use Save As to keep your changes."
+                    : toldGone_ ? "Not saved: this project was renamed, moved or deleted while it was open. Save a copy to keep your changes."
                             : "Not saved: this project's folder cannot be written. Save a copy to keep your changes.");
         }
         return Autosave::Never;
@@ -785,7 +787,7 @@ void ProjectController::service() {
         askedGone_ = now;
         const std::string gone = hooks_.projectGone();
         if (!gone.empty() && !toldGone_) {
-            store_->notify({.severity = Severity::Warning, .title = gone, .source = "Project"}, now);
+            store_->notify({.severity = Severity::Warning, .title = "The project was renamed, moved or deleted", .body = app::package::composed(gone), .source = "Project"}, now);
         }
         toldGone_ = !gone.empty();
     }
@@ -860,6 +862,7 @@ StudioFacts ProjectController::studioFacts() const {
     }
     f.lastOpen = lastOpen_;
     f.degradedDismissed = degradedDismissed_;
+    f.gone = toldGone_;
     f.saving = running_ == "save" || running_ == "saveAs";
     if (failure_ && failure_->kind == FailureKind::SaveFailed) {
         f.saveError = failure_->error;

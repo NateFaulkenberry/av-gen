@@ -49,10 +49,10 @@ std::string displayLocation(const fs::path& folder, const fs::path& home) {
     if (!home.empty()) {
         const fs::path rel = folder.lexically_normal().lexically_relative(home.lexically_normal());
         if (!rel.empty() && *rel.begin() != "..") {
-            return rel == "." ? std::string("~") : "~/" + rel.generic_string();
+            return rel == "." ? std::string("~") : "~/" + app::package::composed(rel.generic_string());
         }
     }
-    return folder.generic_string();
+    return app::package::composed(folder.generic_string());
 }
 
 HomeModel buildHome(const std::vector<app::RecentEntry>& recent, const HomeOptions& options) {

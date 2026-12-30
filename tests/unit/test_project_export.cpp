@@ -347,9 +347,27 @@ TEST_CASE("Only an export's own leftover is cleared, and only when its program i
     // One that ended with the item it was replacing in its hands.
     put(work / (prefix + "held") / exporting::kMarkFile, dead.dump());
     put(work / (prefix + "held") / "replaced" / "Old.avgen" / "Old.json", "old");
-    CHECK(exporting::clearLeftovers(work) == 2);
+    // One that ended after its copy was in place: the item it replaced is not put back.
+    put(work / (prefix + "done") / exporting::kMarkFile, dead.dump());
+    put(work / (prefix + "done") / "old" / "Gone.avgen" / "Gone.json", "gone");
+    CHECK(exporting::clearLeftovers(work) == 3);
     CHECK(rig.beside() == std::set<std::string>{"Tide", prefix + "live", prefix + "unmarked", prefix + "strange", "Other", "Old.avgen"});
     CHECK(text(work / "Old.avgen" / "Old.json") == "old");
+}
+
+TEST_CASE("A leftover that will not go keeps its mark, and goes the next time", "[export]") {
+    Rig rig("stubborn");
+    const fs::path hidden = rig.root / "work" / (std::string(exporting::kHiddenPrefix) + "stuck");
+    json dead = exporting::markFor(::getpid());
+    dead["started"] = "1.000001";
+    put(hidden / exporting::kMarkFile, dead.dump());
+    put(hidden / "old" / "locked" / "a.json", "a");
+    fs::permissions(hidden / "old" / "locked", fs::perms::owner_read | fs::perms::owner_exec);
+    exporting::clearLeftovers(rig.root / "work");
+    CHECK(fs::exists(hidden / exporting::kMarkFile));
+    fs::permissions(hidden / "old" / "locked", fs::perms::owner_all);
+    exporting::clearLeftovers(rig.root / "work");
+    CHECK_FALSE(fs::exists(hidden));
 }
 
 TEST_CASE("Where a copy cannot go is said before anything is made", "[export]") {
@@ -450,6 +468,21 @@ TEST_CASE("The sheet starts with every box off, looks for sources only when aske
     sheet.open(exporting::usedFiles(rig.engine), {});
     CHECK(sheet.boxes() == exporting::Boxes{});
     CHECK(sheet.asksToReplace());
+}
+
+TEST_CASE("A project renamed while it is open: the sheet counts the files where they are now", "[export][studio][moved]") {
+    Rig rig("sheet-moved");
+    const auto before = exporting::usedFiles(rig.engine);
+    const auto thereBefore = std::ranges::count_if(before.files, [](const fs::path& f) { return fs::exists(f); });
+    const fs::path old = rig.engine.projectPath().parent_path();
+    const fs::path now = old.parent_path() / "Low Tide.avgen";
+    fs::rename(old, now);
+    const auto after = exporting::usedFiles(rig.engine);
+    CHECK(after.project.parent_path() == now);
+    const auto there = [](const exporting::Used& used) { return std::ranges::count_if(used.files, [](const fs::path& f) { return fs::exists(f); }); };
+    CHECK(there(after) == thereBefore);
+    CHECK(thereBefore >= 2); // the scene and its model
+    CHECK(rig.engine.projectPath().parent_path() == old);
 }
 
 // ---- project.export ---------------------------------------------------------------------------------------------------

@@ -42,6 +42,8 @@ cp "$ROOT/resources/app-icon/Assets.car" "$ROOT/resources/app-icon/AVGen.icns" "
 # Beside its place and then into it: a copy cut off half-way is never the program.
 cp "$BIN" "$APP/Contents/MacOS/.avgen.new"
 mv -f "$APP/Contents/MacOS/.avgen.new" "$APP/Contents/MacOS/avgen"
+# Signed as a whole and only on this Mac (no certificate): the program alone was signed, and the app around it was not.
+codesign --force --sign - --identifier "$(plutil -extract CFBundleIdentifier raw "$PLIST")" "$APP"
 "$LSREGISTER" -f "$APP"
 echo "Made $APP from $BIN."
 echo "Double-click a .avgen project to open it there. Run this again after each build."

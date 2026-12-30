@@ -290,6 +290,19 @@ TEST_CASE("App state: read-only from project.writable; Save refused, Save As off
     CHECK(s.saveAs.enabled);
 }
 
+TEST_CASE("App state: a project that was moved while it was open says so, and not that it is read-only", "[studio][app_state][moved]") {
+    StudioFacts facts;
+    facts.gone = true;
+    const AppState s = deriveAppState(infoOpen("/p/x/x.json", false, false), facts);
+    CHECK_FALSE(s.save.enabled);
+    CHECK_THAT(s.save.reason, ContainsSubstring("no longer where it was opened"));
+    CHECK(s.saveAs.enabled);
+    REQUIRE(hasBanner(s, BannerKind::ReadOnly));
+    for (const Banner& b : s.banners) {
+        CHECK(b.text.find("Read-only") == std::string::npos);
+    }
+}
+
 TEST_CASE("App state: a failed open is a sheet over what was there", "[studio][app_state]") {
     StudioFacts facts;
     OpenRecord failed;

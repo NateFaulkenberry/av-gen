@@ -652,13 +652,14 @@ TEST_CASE("Studio says once that the open project was renamed, and Save As goes 
     const fs::path now = rig.projects / "Renamed";
     fs::rename(old, now);
     const auto told = [&] {
-        return std::ranges::count_if(rig.store.notifications.history, [](const auto& n) { return n.title.find("Renamed") != std::string::npos; });
+        return std::ranges::count_if(rig.store.notifications.history, [](const auto& n) { return n.body.find("Renamed") != std::string::npos; });
     };
     REQUIRE(rig.until([&] { return told() > 0; }));
     std::this_thread::sleep_for(std::chrono::milliseconds{1100});
     rig.frame();
     CHECK(told() == 1);
     CHECK_FALSE(rig.store.session.project.writable);
+    CHECK(rig.controller->studioFacts().gone);
     REQUIRE(rig.controller->saveAs(rig.projects, "Kept"));
     REQUIRE(rig.settle());
     INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));

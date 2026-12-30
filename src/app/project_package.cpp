@@ -5,6 +5,10 @@
 
 #include <nlohmann/json.hpp>
 
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -86,12 +90,36 @@ fs::path packageOf(const fs::path& projectFile) {
     return isPackage(folder) ? folder : fs::path();
 }
 
+std::string composed(const std::string& text) {
+#ifdef __APPLE__
+    if (std::ranges::all_of(text, [](unsigned char c) { return c < 0x80; })) {
+        return text;
+    }
+    const auto length = static_cast<CFIndex>(text.size());
+    CFMutableStringRef made = nullptr;
+    if (CFStringRef given = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(text.data()), length, kCFStringEncodingUTF8, 0)) {
+        made = CFStringCreateMutableCopy(nullptr, 0, given);
+        CFRelease(given);
+    }
+    if (made == nullptr) {
+        return text; // not UTF-8
+    }
+    CFStringNormalize(made, kCFStringNormalizationFormC);
+    std::string out(static_cast<std::size_t>(CFStringGetMaximumSizeForEncoding(CFStringGetLength(made), kCFStringEncodingUTF8)) + 1, '\0');
+    const bool ok = CFStringGetCString(made, out.data(), static_cast<CFIndex>(out.size()), kCFStringEncodingUTF8) != 0;
+    CFRelease(made);
+    return ok ? std::string(out.c_str()) : text;
+#else
+    return text;
+#endif
+}
+
 std::string shownName(const fs::path& project) {
     if (isPackage(project)) {
-        return named(project).stem().string();
+        return composed(named(project).stem().string());
     }
     const fs::path package = packageOf(project);
-    return package.empty() ? project.stem().string() : package.stem().string();
+    return composed(package.empty() ? project.stem().string() : package.stem().string());
 }
 
 fs::path shownItem(const fs::path& projectFile) {

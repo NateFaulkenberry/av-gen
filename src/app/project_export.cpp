@@ -161,13 +161,56 @@ std::string startOf(long pid) {
 #endif
 }
 
+std::vector<std::string> namesIn(const fs::path& folder) {
+    std::error_code ec;
+    std::vector<std::string> names;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        names.push_back(it->path().filename().string());
+    }
+    return names;
+}
+
+// Takes away what is in a folder, but not what is called `keep`. fs::remove_all is not enough on ExFAT: macOS lists an
+// accented name decomposed there, and finds an item made a moment ago only by the spelling it was made with, so what is
+// listed "is not there" and stays.
+void removeInside(const fs::path& folder, const std::string& keep = {}) {
+    std::error_code ec;
+    for (const std::string& name : namesIn(folder)) {
+        if (name == keep) {
+            continue;
+        }
+        for (const std::string& spelled : {name, package::composed(name)}) {
+            const fs::path item = folder / spelled;
+            if (fs::symlink_status(item, ec).type() == fs::file_type::directory) {
+                removeInside(item);
+            }
+            fs::remove(item, ec);
+        }
+    }
+}
+
+// Takes a hidden folder away, its mark last: what is left of one that would not go is still known as an export's.
+void removeHidden(const fs::path& folder) {
+    std::error_code ec;
+    for (int tries = 0; tries < 5 && there(folder); ++tries) {
+        if (tries > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50)); // something may be looking at it
+        }
+        removeInside(folder, kMarkFile);
+        if (std::ranges::all_of(namesIn(folder), [](const std::string& name) {
+                return name == kMarkFile || name == std::string("._") + kMarkFile;
+            })) {
+            fs::remove_all(folder, ec);
+        }
+    }
+}
+
 // The hidden folder of one export, gone with the object.
 class Hidden {
 public:
     ~Hidden() {
-        std::error_code ec;
         if (!folder_.empty()) {
-            fs::remove_all(folder_, ec);
+            removeHidden(folder_);
         }
     }
     Result<void> make(const fs::path& beside) {
@@ -650,15 +693,19 @@ Scratch::~Scratch() {
     fs::remove_all(folder_, ec);
 }
 
+namespace {
+struct GoBack {
+    std::function<void()> go;
+    ~GoBack() {
+        if (go) go();
+    }
+};
+} // namespace
+
 Result<Order> prepare(Engine& engine, const fs::path& target, const Boxes& boxes, bool replace, const fs::path& scratch) {
     engine.finishSave();
     // ADR-3414: a project that was renamed while it is open is exported from where it is.
-    struct GoBack {
-        std::function<void()> go;
-        ~GoBack() {
-            if (go) go();
-        }
-    } followed{engine.followMovedProject()};
+    const GoBack followed{engine.followMovedProject()};
     std::error_code ec;
     const std::string name = engine.projectPath().empty() ? "project" : engine.projectPath().stem().string();
     Order order;
@@ -710,7 +757,7 @@ std::size_t clearLeftovers(const fs::path& folder) {
         old.push_back(it->path());
     }
     for (const fs::path& gone : old) {
-        fs::remove_all(gone, ec);
+        removeHidden(gone);
     }
     return old.size();
 }
@@ -971,6 +1018,9 @@ Result<Report> run(const Order& order, const Hooks& hooks) {
         }
         return fail("The copy could not be put in place: {}.", placed.error().message);
     }
+    if (replacing) { // the old item is no longer one to put back
+        fs::rename(aside.parent_path(), hidden.folder() / "old", ec);
+    }
     say(1.0, "Done");
     return report;
 }
@@ -980,9 +1030,9 @@ Result<Report> run(const Order& order, const Hooks& hooks) {
 Used usedFiles(Engine& engine) {
     Used used;
     std::error_code ec;
+    const GoBack followed{engine.followMovedProject()}; // ADR-3414: its files are where it is now
     if (!engine.projectPath().empty()) {
-        const fs::path moved = engine.projectMovedTo();
-        used.project = moved.empty() ? fs::absolute(engine.projectPath(), ec).lexically_normal() : moved / engine.projectPath().filename();
+        used.project = fs::absolute(engine.projectPath(), ec).lexically_normal();
     }
     const auto add = [&](const fs::path& p) {
         const fs::path at = p.empty() ? p : fs::absolute(p, ec).lexically_normal();

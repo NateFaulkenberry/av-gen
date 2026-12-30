@@ -1019,6 +1019,12 @@ void StudioShell::drawNotificationCentre(ShellHost& host) {
                 ImGui::PopStyleColor();
                 ImGui::PopTextWrapPos();
             }
+            if (!n.actionCommand.empty()) {
+                if (const Command* c = host.commands->find(n.actionCommand);
+                    c != nullptr && kit::gatedButton(c->displayLabel().c_str(), host.commands->gateOf(*c, host.gates))) {
+                    c->run();
+                }
+            }
             ImGui::Separator();
             ImGui::PopID();
         }

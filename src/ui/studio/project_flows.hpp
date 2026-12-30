@@ -213,6 +213,7 @@ struct SaveRequest {
     // never remembered (coordinator ruling on the ExampleInPlace grant, 2026-11-27).
     bool example = false;
     bool readOnly = false;          // session.info.project.writable == false
+    bool gone = false;              // ADR-3414: it is no longer where it was opened
 };
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeSaveFlow(SaveRequest request, ExistsProbe exists);
 // Save As into a new project folder <location>/<Name>/ (the same naming as New project).

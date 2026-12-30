@@ -160,7 +160,8 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
         s.folder = text(project, "folder");
         s.name = app::package::shownName(s.file);
         s.hasComposition = flag(project, "hasComposition");
-        s.readOnly = member(project, "writable").is_boolean() && !flag(project, "writable");
+        s.gone = facts.gone;
+        s.readOnly = s.gone || (member(project, "writable").is_boolean() && !flag(project, "writable"));
         s.example = std::ranges::any_of(facts.exampleFiles, [&](const fs::path& e) { return samePath(e, s.file); });
         s.unresolvedCount = count(project, "unresolvedCount");
         if (const std::string rootState = text(project, "assetRootState"); !rootState.empty()) {
@@ -250,8 +251,10 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
         s.banners.push_back({BannerKind::Scratch, "Scratch: not saved. Save it as a project to keep it."});
     }
     if (s.readOnly) {
-        s.banners.push_back({BannerKind::ReadOnly, "Read-only: this project's folder cannot be written. Save a copy "
-                                                   "to keep your changes."});
+        s.banners.push_back({BannerKind::ReadOnly, s.gone ? "This project was renamed, moved or deleted while it was open. Save a "
+                                                            "copy to keep your changes."
+                                                          : "Read-only: this project's folder cannot be written. Save a copy "
+                                                            "to keep your changes."});
     }
     if (s.example) {
         s.banners.push_back({BannerKind::Example, "Example: you are working in the example itself. Save a copy to "
@@ -291,7 +294,8 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
     if (s.scratch) {
         s.save = refused("This work has never been saved: use Save As");
     } else if (s.readOnly) {
-        s.save = refused("This project's folder cannot be written: save a copy");
+        s.save = refused(s.gone ? "This project is no longer where it was opened: save a copy"
+                                : "This project's folder cannot be written: save a copy");
     }
     if (s.saving) {
         s.save = s.saveAs = refused("Saving...");

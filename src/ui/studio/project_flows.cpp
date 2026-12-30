@@ -401,12 +401,13 @@ public:
     SaveFlow(SaveRequest request, ExistsProbe exists) : request_(request), exists_(std::move(exists)) {}
 
     FlowStep start() override {
-        if (request_.readOnly) {
+        if (request_.readOnly || request_.gone) {
             stage_ = Stage::AskingReadOnly;
             Ask ask;
             ask.kind = AskKind::ReadOnlySave;
-            ask.title = "This project's folder cannot be written";
-            ask.body = "Save a copy somewhere you can write, and keep working in the copy.";
+            ask.title = request_.gone ? "This project was renamed, moved or deleted" : "This project's folder cannot be written";
+            ask.body = request_.gone ? "Save a copy, and keep working in the copy."
+                                     : "Save a copy somewhere you can write, and keep working in the copy.";
             ask.choices = {Choice::SaveACopy, Choice::Cancel};
             return askStep(std::move(ask));
         }

@@ -26,6 +26,10 @@ inline constexpr int kRecordVersion = 1;
 // The package a project file sits directly in; empty for a file in a plain folder.
 [[nodiscard]] std::filesystem::path packageOf(const std::filesystem::path& projectFile);
 
+// The text with each accent joined to its letter. Finder hands names over with them apart, and Studio's fonts draw those as
+// two characters.
+[[nodiscard]] std::string composed(const std::string& text);
+
 // What a person calls the project: the package's name, or the file's in a plain folder. Also takes the package itself.
 [[nodiscard]] std::string shownName(const std::filesystem::path& project);
 // The one item Finder shows for it: the package, or the project file in a plain folder.

@@ -75,6 +75,7 @@ struct StudioFacts {
     std::vector<std::filesystem::path> exampleFiles; // the examples index's project files (absolute)
     bool scratchRun = false;                 // launched with only --audio: work with no project file
     bool perform = false;                    // Studio is in Perform mode
+    bool gone = false;                       // ADR-3414: the open project was renamed, moved or deleted
     int jobsActive = 0;                      // queued or running jobs, every source
     int agentTasksActive = 0;                // agent tasks working or waiting
 };
@@ -109,6 +110,7 @@ struct AppState {
     bool hasComposition = false;
     bool dirty = false;
     bool readOnly = false;
+    bool gone = false;                // no longer where it was opened (readOnly too: nothing is written there)
     bool example = false;
     bool scratch = false;
     bool degraded = false;

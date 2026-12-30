@@ -55,7 +55,7 @@ struct ApprovedRow {
 struct OverviewModel {
     std::string title;           // the project's name
     std::string location;        // its file, ~ for home
-    std::string saveState;       // "Saved" | "Unsaved changes" | "Saving..." | "Read-only"
+    std::string saveState;       // "Saved" | "Unsaved changes" | "Saving..." | "Moved" | "Read-only"
     std::vector<std::string> facts;     // "154 nodes", "67 routes", "No music yet", ...
     std::vector<std::string> attention; // the degraded issues, then the project's own warnings
     std::vector<OverviewFix> attentionFix; // one per attention line

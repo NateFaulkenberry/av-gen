@@ -73,6 +73,7 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
     m.title = state.name;
     m.location = state.file.empty() ? std::string{} : displayLocation(state.file, home);
     m.saveState = state.saving     ? "Saving..."
+                  : state.gone     ? "Moved"
                   : state.readOnly ? "Read-only"
                   : state.dirty    ? "Unsaved changes"
                                    : "Saved";

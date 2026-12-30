@@ -206,3 +206,15 @@ TEST_CASE("Show in Finder selects a package and never opens it", "[package]") {
     CHECK(of(root / "plain" / "gone" / "a.json") == std::pair(root / "plain", false));
     fs::remove_all(root);
 }
+
+#ifdef __APPLE__
+TEST_CASE("A name Finder hands over with its accents apart is shown with them joined", "[package][adr3411]") {
+    const std::string apart = "E\xCC\x81te\xCC\x81 a\xCC\x80 la Mer";
+    const std::string joined = "\xC3\x89t\xC3\xA9 \xC3\xA0 la Mer";
+    CHECK(package::composed(apart) == joined);
+    CHECK(package::composed(joined) == joined);
+    CHECK(package::composed("Tide") == "Tide");
+    CHECK(package::composed("bad \xFF") == "bad \xFF");
+    CHECK(package::shownName(fs::path("/p") / (apart + ".avgen") / "Tide.json") == joined);
+}
+#endif
