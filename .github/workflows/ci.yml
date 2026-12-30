@@ -422,6 +422,11 @@ jobs:
             exit 1
           fi
           brew install ccache >/dev/null
+      # Both choices, adding to an installation, updating and removing, with stand-ins: nothing is installed or fetched.
+      - name: Check the installer script
+        run: |
+          python3 tools/ci/test_installer.py
+          python3 tools/ci/test_publish.py
       - name: Restore dependency cache (CPM)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -452,6 +457,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tools/ci/sign-app.sh "$RUNNER_TEMP/package/handoff" "$RUNNER_TEMP/rehearsal"
+          tools/ci/sign-pkg.sh "$RUNNER_TEMP/package/handoff" "$RUNNER_TEMP/rehearsal"
           tools/ci/publish-preview.sh --dry-run "$RUNNER_TEMP/rehearsal"
       # Passed on apart from the files, so the jobs that take them can tell they are the ones built here.
       - name: Checksum of the hand-off
@@ -507,10 +513,11 @@ jobs:
     needs: [build, cpu-tests, package, app-floor]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90 # Apple is asked twice, up to 30 minutes each
     environment: release
     outputs:
       signed: ${{ steps.secrets.outputs.present }}
+      installer: ${{ steps.installer.outputs.present }}
     steps:
       - name: Are the signing secrets there?
         id: secrets
@@ -535,6 +542,26 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning title=NOTHING PUBLISHED::signing secrets are missing:$missing"
             echo "### NOTHING was published: signing secrets are missing:$missing" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # The double-click installer needs a certificate of its own. Without it the app is signed all the same.
+      - name: Is the installer certificate there?
+        id: installer
+        if: steps.secrets.outputs.present == 'true'
+        env:
+          HAVE_P12: ${{ secrets.MACOS_INSTALLER_P12 != '' }}
+          HAVE_P12_PASSWORD: ${{ secrets.MACOS_INSTALLER_P12_PASSWORD != '' }}
+          HAVE_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY != '' }}
+        run: |
+          missing=""
+          [ "$HAVE_P12" = true ] || missing="$missing MACOS_INSTALLER_P12"
+          [ "$HAVE_P12_PASSWORD" = true ] || missing="$missing MACOS_INSTALLER_P12_PASSWORD"
+          [ "$HAVE_IDENTITY" = true ] || missing="$missing MACOS_INSTALLER_IDENTITY"
+          if [ -z "$missing" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=NO DOUBLE-CLICK INSTALLER::the app is signed, AV-Gen-Installer.pkg is not made: secrets are missing:$missing"
+            echo "### No AV-Gen-Installer.pkg: secrets are missing:$missing. The app itself is signed." >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.secrets.outputs.present == 'true'
@@ -566,6 +593,17 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: tools/ci/sign-app.sh "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/signed"
+      # Around the app just signed, so it is made here; nothing is compiled.
+      - name: Make, sign, notarize and staple the installer package
+        if: steps.installer.outputs.present == 'true'
+        env:
+          MACOS_INSTALLER_P12: ${{ secrets.MACOS_INSTALLER_P12 }}
+          MACOS_INSTALLER_P12_PASSWORD: ${{ secrets.MACOS_INSTALLER_P12_PASSWORD }}
+          MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: tools/ci/sign-pkg.sh "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/signed"
       # The script deletes its keychain when it ends; this catches a step that was killed before it could.
       - name: Remove the signing keychain
         if: always()
@@ -638,6 +676,7 @@ jobs:
           R_MODEL: "${{ needs.beat-model.result == 'skipped' && 'not run: main pushes and dispatch only' || needs.beat-model.result }}"
           R_FLOOR: "${{ needs.app-floor.result == 'skipped' && 'not run: needs the app package' || needs.app-floor.result }}"
           R_SIGN: "${{ needs.sign.result == 'skipped' && 'not run: main push only, after build and CPU tests pass' || needs.sign.outputs.signed == 'false' && 'NOT SIGNED: signing secrets are missing' || needs.sign.result }}"
+          R_PKG: "${{ needs.sign.result == 'skipped' && 'not run: main push only' || needs.sign.outputs.installer == 'true' && needs.sign.result || needs.sign.outputs.installer == 'false' && 'NOT MADE: the installer certificate secrets are missing' || 'not made' }}"
           R_PUBLISH: "${{ needs.publish.result == 'skipped' && (vars.PUBLISH_PREVIEW == 'true' && 'not run: nothing was published' || 'held back: the variable PUBLISH_PREVIEW is not true') || needs.publish.result }}"
           R_GPU_HOSTED: "${{ needs.gpu-hosted.result == 'skipped' && 'not run: pushes skip it (runs nightly and on dispatch; hosted GPU is not authoritative)' || needs.gpu-hosted.result }}"
           R_ASSETS: "${{ needs.cpu-assets.result == 'skipped' && (vars.AVGEN_TEST_ASSETS == 'true' && 'not run: nightly and dispatch only' || 'not enabled: the private test assets are not set up (docs/development/gpu-ci-private-assets.md)') || needs.cpu-assets.result }}"
@@ -652,6 +691,7 @@ jobs:
               "App package": os.environ["R_PACKAGE"],
               "App on macOS 26": os.environ["R_FLOOR"],
               "Sign and notarize": os.environ["R_SIGN"],
+              "Double-click installer (.pkg)": os.environ["R_PKG"],
               "Publish the preview build": os.environ["R_PUBLISH"],
               "GPU tests (hosted, informational, not gating)": os.environ["R_GPU_HOSTED"],
               "CPU tests with private assets": os.environ["R_ASSETS"],

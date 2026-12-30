@@ -100,13 +100,15 @@ mkdir -p "$OUT"
 # After stapling, so a copy unzipped by a person carries its ticket. Built aside, then moved over any earlier one.
 (cd "$WORK/app" && ditto -c -k --keepParent "AV Gen.app" "$WORK/$ARCHIVE")
 mv -f "$WORK/$ARCHIVE" "$OUT/$ARCHIVE"
-python3 - "$HANDOFF/meta.json" "$OUT/preview.json" "$OUT/$ARCHIVE" "$TEAM" <<'PY'
+python3 - "$HANDOFF/meta.json" "$OUT/preview.json" "$OUT/$ARCHIVE" "$TEAM" \
+    "$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")" <<'PY'
 import hashlib, json, os, sys
-meta_file, out, archive, team = sys.argv[1:]
+meta_file, out, archive, team, build = sys.argv[1:]
 meta = json.load(open(meta_file))
 digest = hashlib.sha256(open(archive, "rb").read()).hexdigest()
 manifest = {"version": meta["version"], "commit": meta["commit"], "date": meta["date"], "file": os.path.basename(archive),
-            "size": os.path.getsize(archive), "sha256": digest, "minMacOS": meta["minMacOS"], "teamId": team}
+            "size": os.path.getsize(archive), "sha256": digest, "minMacOS": meta["minMacOS"], "teamId": team,
+            "build": build}
 with open(out, "w") as f:
     json.dump(manifest, f, indent=2)
     f.write("\n")

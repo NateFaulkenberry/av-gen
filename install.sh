@@ -573,6 +573,13 @@ way_step() {
     say "tools, Homebrew, git, CMake and Ninja, and the first build can take an hour or more."
     say "You can start with the first and switch later by running this installer again."
     gap
+    if [ $AGREED = 1 ]; then
+        good "Ready-built: AV Gen Installer has put the app in place."
+        WAY=app
+        [ $REHEARSE = 1 ] || echo $WAY > "$ST/way"
+        paths
+        return 0
+    fi
     local d=no
     find_way
     [ $WAY = build ] && [ $REHEARSE = 0 ] && d=yes
@@ -1839,7 +1846,7 @@ from_package() { # app | everything | add | claude | gemini | both | blackhole
         blackhole)
             [ -d "$BLACKHOLE" ] && return 0
             if get_blackhole && open "$ST/BlackHole2ch.pkg"; then record blackhole
-            else tell "AV Gen is installed. BlackHole could not be downloaded and checked. When you are online, open Terminal, type avgen setup, press Return and say yes to BlackHole. Or get it from existential.audio/blackhole."; fi ;;
+            else tell "AV Gen is installed. BlackHole could not be downloaded and checked. When you are online, open Terminal, type avgen setup, press Return and tick BlackHole. Or get it from existential.audio/blackhole."; fi ;;
     esac
 }
 

@@ -28,4 +28,16 @@ assessment="$(spctl -a -vv -t exec "$APP" 2>&1)" || die "Gatekeeper refuses it: 
 grep -F 'source=Notarized Developer ID' <<< "$assessment" >/dev/null || die "not notarized: $assessment"
 xcrun stapler validate "$APP" || die "no stapled ticket"
 "$APP/Contents/MacOS/avgen" --version || die "avgen --version failed"
-echo "verify-download: ok: $file"
+pkg="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("pkgFile", ""))' "$work/preview.json")"
+if [ -z "$pkg" ]; then
+    echo "verify-download: note: this build has no double-click installer"
+else
+    [ "$pkg" = AV-Gen-Installer.pkg ] || die "unexpected package name '$pkg'"
+    fetch "$base/$pkg" "$work/$pkg"
+    [ "$(shasum -a 256 "$work/$pkg" | awk '{print $1}')" = "$(field pkgSha256)" ] || die "$pkg: sha256 differs from preview.json"
+    "$(cd "$(dirname "$0")" && pwd -P)/check-pkg.sh" "$work/$pkg" "$(field teamId)" || die "$pkg did not pass its check"
+    # The same app is inside.
+    pkgutil --expand-full "$work/$pkg" "$work/pkg"
+    diff -r "$APP" "$work/pkg/app.pkg/Payload/AV Gen.app" >/dev/null || die "the app in $pkg is not the published one"
+fi
+echo "verify-download: ok: $file${pkg:+ and $pkg}"

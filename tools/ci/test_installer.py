@@ -518,6 +518,7 @@ class Later(Bench):
         self.assertEqual(rc, 0, text)
         self.assertFalse(self.installed())
         self.assertFalse(os.path.exists(self.p("home/.local/bin/avgen")))
+        self.assertFalse(os.path.exists(self.p("home/.avgen-install/way")))
         asked, _, _ = self.agent({})
         self.assertEqual(asked, ["setup"])
 
@@ -570,10 +571,12 @@ class FromPackage(Bench):
         self.assertEqual(len(opened), 1)
         self.assertIn("-a Terminal", opened[0])
         self.assertIn("setup everything agreed", self.get("home/.avgen-install/AV Gen setup.command"))
-        rc, text = self.person([("Which assistant", "2"), ("build AV Gen from its code", "no"), ("Install Blender", "no"),
+        rc, text = self.person([("Which assistant", "2"), ("Install Blender", "no"),
                                 ("Houdini", "no"), ("BlackHole", "no"), ("Adobe", "no"), ("Open AV Gen now", "no")],
                                "setup", "everything", "agreed")
         self.assertEqual(rc, 0, text)
+        self.assertIn("AV Gen Installer has put the app in place", text)
+        self.assertNotIn("build AV Gen from its code", text)
         self.assertEqual(self.downloads(), [])
 
     def test_everything_without_a_terminal_leaves_the_app_and_a_note(self):
