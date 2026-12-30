@@ -83,7 +83,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        const auto r = s->call("project.create", json{{"path", "tide"}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", "tide/"}, {"scene", "empty"}});
         INFO(code(r));
         REQUIRE(r.success);
         folder = fs::path(r.result.at("folder").get<std::string>());
@@ -383,7 +383,7 @@ TEST_CASE("Save As copies a procedural source's mesh into the project and writes
     REQUIRE(rig.engine.setCompositionJson(doc).has_value());
 
     const fs::path fork = rig.work / "Fork";
-    const auto r = rig.s->call("project.save_as", json{{"path", fork.string()}});
+    const auto r = rig.s->call("project.save_as", json{{"path", fork.string() + "/"}});
     INFO(code(r));
     REQUIRE(r.success);
     CHECK(fs::exists(fork / "assets" / "models" / "tri" / "tri.gltf"));

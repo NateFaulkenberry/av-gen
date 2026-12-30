@@ -222,7 +222,7 @@ struct Rig {
 
     // A saved project whose scene is a file of its own, with something in it for each edit to act on.
     void build() {
-        ok({"project.create", {{"path", "piece"}, {"scene", "empty"}}});
+        ok({"project.create", {{"path", "piece/"}, {"scene", "empty"}}});
         std::vector<testsupport::GlbMesh> meshes(1);
         meshes[0].node = "Body";
         meshes[0].material = "Stone";

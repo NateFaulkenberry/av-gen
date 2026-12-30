@@ -78,7 +78,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        ok("project.create", json{{"path", "pp"}, {"scene", "empty"}});
+        ok("project.create", json{{"path", "pp/"}, {"scene", "empty"}});
         // A patch names files the project holds (ADR-2790: one that names a file outside is refused), so the fixtures
         // live in the project's audio/ folder.
         const fs::path inside = write / "pp" / "audio";

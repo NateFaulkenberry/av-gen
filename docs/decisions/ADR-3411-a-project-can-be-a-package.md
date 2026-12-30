@@ -20,7 +20,8 @@ write single files of an open project.
   whatever refers to them, at a moment AV Gen may not be running.
 - **Which one item Finder shows for it**, for a list of recent projects, a location and "Show in Finder".
 
-New Project, Save As and a first save make a package. A tool that is given a path (`project.create`, `project.save_as`) makes what the path says.
+New Project, Save As and a first save make a package. So do `project.create` and `project.save_as` for a name or a path without an ending. They make a plain folder when it is asked for
+(`Name/`, `Name/Name.json`) or is there already.
 
 A path a person or a program hands over may be the package, a plain project folder, or the project's own file. Plain project folders keep working where they are.
 

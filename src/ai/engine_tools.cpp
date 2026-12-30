@@ -1124,10 +1124,10 @@ void addContract(ToolRegistry& r, std::string name, std::string title, std::stri
 // An output field of any type (an object, or null), described.
 json anything(std::string description) { return json{{"description", std::move(description)}}; }
 
-// ADR-2156: the project a `project.*` call names. A bare name (no separator, no `.json`) is
-// `<first write root>/<name>/<name>.json`, what Studio's assistant has always sent; a `.json` path is the
-// project file; any other path is a folder: the project in it (ADR-3411: a package, `Name.avgen`, or a plain folder), or for
-// one that is still to be made `<folder>/<Name>.json`. Everything that is
+// ADR-2156: the project a `project.*` call names. A bare name (no separator, no `.json`) is a project in the first write
+// root; a `.json` path is the project file; any other path is the project in that folder (ADR-3411: a package, `Name.avgen`,
+// or a plain folder). A new project is made as a package, as Studio's New Project does it: `<path>.avgen/<Name>.json`. It is
+// a plain folder when the folder is there already, or was asked for (`Name/`, `Name/Name.json`). Everything that is
 // not a bare name goes through the session's PathPolicy, so it resolves the way every other path does and
 // is held to the same roots.
 struct ProjectTarget {
@@ -1145,9 +1145,19 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
                                          fmt::format("'{}' is an asset id, not a project", given),
                                          "pass a project name, a .json path or a folder", json{{"field", "path"}}});
     }
+    const bool plainFolder = given.back() == '/';
     while (given.size() > 1 && (given.back() == '/' || given.back() == '\\')) {
         given.pop_back();
     }
+    const auto folderFor = [&](const std::filesystem::path& folder) {
+        if (!forWriting || plainFolder || app::package::isPackage(folder)) {
+            return folder;
+        }
+        std::error_code ec;
+        const auto seen = ctx.paths().forRead(folder.string());
+        return seen && std::filesystem::is_directory(*seen, ec) ? folder
+                                                                : std::filesystem::path(folder.string() + std::string(app::package::kExtension));
+    };
     const bool bare = given.find('/') == std::string::npos && !given.ends_with(".json");
     std::string candidate;
     // A folder that is there and that the session may see answers for itself.
@@ -1190,7 +1200,7 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
         if (!std::filesystem::exists(folder, ec) && std::filesystem::exists(packaged, ec)) {
             folder = packaged; // a package is called by its name, without its ending
         }
-        auto file = inFolder(folder);
+        auto file = inFolder(folderFor(folder));
         if (!file) {
             return std::unexpected(file.error());
         }
@@ -1198,7 +1208,7 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
     } else if (given.ends_with(".json")) {
         candidate = given;
     } else {
-        auto file = inFolder(given);
+        auto file = inFolder(folderFor(given));
         if (!file) {
             return std::unexpected(file.error());
         }
@@ -2074,15 +2084,17 @@ void registerParameterTools(ToolRegistry& registry) {
 
     addContract(registry, "project.create", "Create a project",
         "Start a new project at this path and save it, so it exists on disk before anything is built in it. "
-        "`path` is a bare name (created as <first write root>/<name>/<name>.json), a project file ending in "
-        ".json, or a folder (its file is <folder>/<folder name>.json); a relative path resolves against the "
+        "`path` is a name or a path without an ending: the project is made as a package, <name>.avgen, which Finder shows "
+        "as one item (its file is <name>.avgen/<name>.json). For a plain folder instead, end the path with a slash "
+        "(<name>/) or give the project file (<name>/<name>.json); a folder that is already there stays one. A bare name "
+        "goes into the first write root; a relative path resolves against the "
         "open project's folder, else the first write root, never the working directory. `scene: \"empty\"` "
         "also starts an empty composition and saves it as <stem>.scene.json beside the project, so nodes can "
         "be added at once and asset://project/ ids resolve against the project folder; `\"none\"` (the "
         "default) starts the built-in orb with no composition. The session's project is replaced: with unsaved "
         "changes it is refused unless `ifDirty: \"discard\"`; a project (or, with scene: empty, a scene) already at "
         "the path is refused unless `ifExists: \"overwrite\"`.",
-        schema::object({{"path", schema::string("A bare project name, a project .json path, or a folder")},
+        schema::object({{"path", schema::string("A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path")},
                         {"scene", schema::string("empty: start an empty composition saved beside the project; "
                                                  "none (default): no composition",
                                                  {"empty", "none"})},
@@ -2250,7 +2262,8 @@ void registerParameterTools(ToolRegistry& registry) {
 
     addContract(registry, "project.save_as", "Save the project under a path",
         "Write the open session to a new project at this path and carry on working in it: name a session that was "
-        "never saved, or fork one. `path` takes the same forms as project.create's. The new project is "
+        "never saved, or fork one. `path` takes the same forms as project.create's: a name or path without an ending "
+        "makes a package (<name>.avgen), <name>/ or a .json path a plain folder. The new project is "
         "self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the "
         "folder differs from the old project's, every file the project uses from its old folder (the assets/ tree "
         "with its manifest, the art/ folder with every application's sources, the references/ folder, imported "
@@ -2259,7 +2272,7 @@ void registerParameterTools(ToolRegistry& registry) {
         "different bytes) is refused with CONFLICT unless `ifExists: \"overwrite\"`; the open project's own file "
         "is not a conflict. The new scene is opened before anything is replaced: a refused call has changed no file and "
         "nothing in the session, and it names the file that is in the way or missing.",
-        schema::object({{"path", schema::string("A bare project name, a project .json path, or a folder")},
+        schema::object({{"path", schema::string("A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path")},
                         {"ifExists", ifExistsInput("a file the save would write")}},
                        {"path"}),
         needs(sessionWrite(), {"write"}),

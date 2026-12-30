@@ -330,7 +330,7 @@ TEST_CASE("Unsaved work is the person's to settle: the call waits for save, disc
           "[integration][ai][claude][u4]") {
     Rig r("dirty");
     r.plane.setAgentMayChangeProject(true);
-    r.setup("project.create", json{{"path", "a"}, {"scene", "empty"}});
+    r.setup("project.create", json{{"path", "a/"}, {"scene", "empty"}});
     r.setup("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 1.5}});
     REQUIRE(r.engine.revisions().dirty());
     const fs::path file = r.engine.projectPath();
@@ -454,11 +454,11 @@ TEST_CASE("By default the assistant has no project lifecycle tools, so there is 
 TEST_CASE("A file that exists is a yes or no: replace it, or leave it", "[integration][ai][claude][u4]") {
     Rig r("exists");
     r.plane.setAgentMayChangeProject(true);
-    r.setup("project.create", json{{"path", "b"}, {"scene", "empty"}});
+    r.setup("project.create", json{{"path", "b/"}, {"scene", "empty"}});
     const fs::path file = r.engine.projectPath();
     r.setup("project.close", json::object());
     // `b` exists on disk: creating it again is the question.
-    r.rig.script({fake::Turn{"Making b.", {fake::Call{"c1", "project.create", json{{"path", "b"}, {"scene", "empty"}}}}},
+    r.rig.script({fake::Turn{"Making b.", {fake::Call{"c1", "project.create", json{{"path", "b/"}, {"scene", "empty"}}}}},
                   fake::Turn{"Dealt with."}});
     auto task = r.plane.submit("make b");
     REQUIRE(r.runUntil(task, ai::TaskState::Held));
@@ -516,7 +516,7 @@ TEST_CASE("Stop works while a decision is open: nothing is applied, and the deci
           "[integration][ai][claude][u4]") {
     Rig r("decisionstop");
     r.plane.setAgentMayChangeProject(true);
-    r.setup("project.create", json{{"path", "a"}, {"scene", "empty"}});
+    r.setup("project.create", json{{"path", "a/"}, {"scene", "empty"}});
     r.setup("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 1.5}});
     const fs::path file = r.engine.projectPath();
     r.rig.script({fake::Turn{"Closing it.", {fake::Call{"c1", "project.close", json::object()}}}, fake::Turn{"Done."}});
@@ -538,7 +538,7 @@ TEST_CASE("Stop works while a decision is open: nothing is applied, and the deci
 TEST_CASE("A show that opens while a decision waits does not let the answer write", "[integration][ai][claude][u4]") {
     Rig r("decisionshow");
     r.plane.setAgentMayChangeProject(true);
-    r.setup("project.create", json{{"path", "a"}, {"scene", "empty"}});
+    r.setup("project.create", json{{"path", "a/"}, {"scene", "empty"}});
     r.setup("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 1.5}});
     const fs::path file = r.engine.projectPath();
     r.rig.script({fake::Turn{"Closing it.", {fake::Call{"c1", "project.close", json::object()}}}, fake::Turn{"Held."}});

@@ -41,7 +41,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        REQUIRE(s->call("project.create", json{{"path", "looks"}, {"scene", "empty"}}).success);
+        REQUIRE(s->call("project.create", json{{"path", "looks/"}, {"scene", "empty"}}).success);
     }
     ~Rig() {
         s.reset();

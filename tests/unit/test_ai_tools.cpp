@@ -1257,7 +1257,7 @@ TEST_CASE("The assistant can create a project and import a track into it", "[ai]
     // project must survive the original moving.
     const auto copy = std::filesystem::path(imported.value["file"].get<std::string>());
     CHECK(std::filesystem::exists(copy));
-    CHECK(copy.parent_path().parent_path() == projects / "All You Got");
+    CHECK(copy.parent_path().parent_path() == projects / "All You Got.avgen");
     std::filesystem::remove(source);
     CHECK(std::filesystem::exists(copy)); // the original is gone and the project still has it
 
@@ -1285,7 +1285,7 @@ TEST_CASE("Importing refuses a file outside the readable folders", "[ai][tools][
         CHECK(r.error->code == ai::ToolErrorCode::PermissionDenied); // ADR-2153: was NotFound
     }
     // And nothing was copied into the project by the attempts.
-    CHECK_FALSE(std::filesystem::exists(root / "projects" / "Guarded" / "audio"));
+    CHECK_FALSE(std::filesystem::exists(root / "projects" / "Guarded.avgen" / "audio"));
 
     std::filesystem::remove_all(root);
 }
@@ -1306,7 +1306,7 @@ TEST_CASE("The assistant imports visual assets transactionally", "[ai][tools][as
     REQUIRE(imported.success);
     CHECK(imported.value["source"] == "project");
     CHECK(imported.value["id"].get<std::string>().rfind("asset://project/models/", 0) == 0);
-    const auto projectRoot = root / "projects" / "Visual";
+    const auto projectRoot = root / "projects" / "Visual.avgen";
     CHECK(std::filesystem::exists(projectRoot / "assets" / "manifest.json"));
     CHECK(std::filesystem::exists(projectRoot / "assets" / "models" / "tree.glb"));
 
@@ -1798,7 +1798,7 @@ TEST_CASE("The project tools take a package by its path and by its name", "[ai][
     CHECK(two.error->message.find("Wave.json") != std::string::npos);
 
     // A plain folder is made and opened as before.
-    REQUIRE(f.call("project.create", json{{"path", (root / "Plain").string()}, {"ifDirty", "discard"}}).success);
+    REQUIRE(f.call("project.create", json{{"path", (root / "Plain").string() + "/"}, {"ifDirty", "discard"}}).success);
     CHECK(std::filesystem::exists(root / "Plain" / "Plain.json"));
     CHECK_FALSE(std::filesystem::exists(root / "Plain" / ".avgen" / "package.json"));
     // Beside another project in a plain folder: a file of its own, and the other is never replaced.

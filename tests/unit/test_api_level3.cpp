@@ -124,7 +124,7 @@ struct Rig {
     }
     // A project with an empty scene, one imported model and a node made from its id: the PoC's first steps.
     std::string build(const std::string& project) {
-        ok("project.create", json{{"path", project}, {"scene", "empty"}});
+        ok("project.create", json{{"path", std::filesystem::path(project).has_extension() || project.ends_with('/') ? project : project + "/"}, {"scene", "empty"}});
         fs::copy_file(writeBoxGlb("api3_box", 2.0f), read / "box.glb", fs::copy_options::overwrite_existing);
         const auto imported = ok("asset.import", json{{"file", (read / "box.glb").string()}});
         const std::string id = imported.result.at("id").get<std::string>();
@@ -236,7 +236,7 @@ TEST_CASE("project.save_as writes a self-contained project that does not point b
     rig.paintBackground();
     const fs::path oldFolder = rig.write / "tide";
     const fs::path newFolder = rig.write / "fork";
-    const auto saved = rig.ok("project.save_as", json{{"path", newFolder.string()}});
+    const auto saved = rig.ok("project.save_as", json{{"path", newFolder.string() + "/"}});
     checkOutput(*rig.s, "project.save_as", saved);
     CHECK(saved.result.at("scene") == (newFolder / "fork.scene.json").string());
     CHECK(saved.result.at("previous") == (oldFolder / "tide.json").string());
@@ -270,14 +270,14 @@ TEST_CASE("project.save_as writes a self-contained project that does not point b
 TEST_CASE("project.open and project.create refuse to discard unsaved work unless ifDirty: discard",
           "[api][api3][adr2171]") {
     Rig rig("ifdirty");
-    rig.ok("project.create", json{{"path", "a"}, {"scene", "empty"}});
-    rig.ok("project.create", json{{"path", "b"}, {"scene", "empty"}, {"ifDirty", "refuse"}}); // a was clean
+    rig.ok("project.create", json{{"path", "a/"}, {"scene", "empty"}});
+    rig.ok("project.create", json{{"path", "b/"}, {"scene", "empty"}, {"ifDirty", "refuse"}}); // a was clean
     rig.ok("project.open", json{{"path", "a"}});
     rig.ok("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 1.5}});
     const auto revisions = rig.engine.revisions();
 
     for (const auto& [tool, args] : {std::pair{std::string("project.open"), json{{"path", "b"}}},
-                                     std::pair{std::string("project.create"), json{{"path", "c"}}},
+                                     std::pair{std::string("project.create"), json{{"path", "c/"}}},
                                      std::pair{std::string("project.close"), json::object()}}) {
         INFO(tool);
         const auto refused = rig.call(tool, args);
@@ -329,11 +329,11 @@ TEST_CASE("project.close drops the project, refuses unsaved work, and is a no-op
 TEST_CASE("project.save_as and project.create refuse to replace a file unless ifExists: overwrite",
           "[api][api3][adr2171]") {
     Rig rig("ifexists");
-    rig.ok("project.create", json{{"path", "other"}, {"scene", "empty"}});
+    rig.ok("project.create", json{{"path", "other/"}, {"scene", "empty"}});
     const std::string otherBytes = readText(rig.write / "other" / "other.json");
-    rig.ok("project.create", json{{"path", "mine"}, {"scene", "empty"}});
+    rig.ok("project.create", json{{"path", "mine/"}, {"scene", "empty"}});
 
-    const auto refused = rig.call("project.save_as", json{{"path", "other"}});
+    const auto refused = rig.call("project.save_as", json{{"path", "other/"}});
     CHECK(code(refused) == "CONFLICT");
     REQUIRE(refused.error.has_value());
     CHECK(refused.error->details.at("path") == (rig.write / "other" / "other.json").string());
@@ -341,14 +341,14 @@ TEST_CASE("project.save_as and project.create refuse to replace a file unless if
     CHECK(rig.engine.projectPath() == rig.write / "mine" / "mine.json");
 
     // Its own file is not a conflict.
-    rig.ok("project.save_as", json{{"path", "mine"}});
+    rig.ok("project.save_as", json{{"path", "mine/"}});
 
-    CHECK(code(rig.call("project.create", json{{"path", "other"}})) == "CONFLICT");
-    const auto replaced = rig.ok("project.create", json{{"path", "other"}, {"ifExists", "overwrite"}});
+    CHECK(code(rig.call("project.create", json{{"path", "other/"}})) == "CONFLICT");
+    const auto replaced = rig.ok("project.create", json{{"path", "other/"}, {"ifExists", "overwrite"}});
     CHECK(replaced.result.at("replaced") == true);
 
     rig.ok("project.open", json{{"path", "mine"}});
-    rig.ok("project.save_as", json{{"path", "other"}, {"ifExists", "overwrite"}});
+    rig.ok("project.save_as", json{{"path", "other/"}, {"ifExists", "overwrite"}});
     CHECK(rig.engine.projectPath() == rig.write / "other" / "other.json");
 }
 
@@ -651,7 +651,7 @@ TEST_CASE("the most-used read and edit tools return what their output schemas sa
 
 TEST_CASE("render.probe's rectangle is the node's geometry, not a box around it", "[api][api3][adr2179]") {
     Rig rig("probe");
-    rig.ok("project.create", json{{"path", "p"}, {"scene", "empty"}});
+    rig.ok("project.create", json{{"path", "p/"}, {"scene", "empty"}});
     // A thin diagonal rod, rotated: its axis-aligned box is a cube 4 m on a side; the rod itself fills a sliver.
     std::vector<testsupport::GlbMesh> meshes(1);
     meshes[0].node = "Rod";

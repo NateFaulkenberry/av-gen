@@ -165,7 +165,7 @@ Flags for both:
 
 | Flag | Does |
 |---|---|
-| `--root <dir>` | a folder the session may read and write; a bare project name (`project.create {"name": "demo"}`) is made in the first one. Repeatable |
+| `--root <dir>` | a folder the session may read and write; a bare project name (`project.create {"name": "demo"}`) is made in the first one, as `demo.avgen` (`"demo/"` makes a plain folder). Repeatable |
 | `--read-root <dir>` | a folder it may read (models to import, recipes). Repeatable |
 | `--write-root <dir>` | a folder it may write, and so read. Repeatable |
 | `--allow-subprocess` | tools may start child processes (`performance.profile_scene` and its family) |

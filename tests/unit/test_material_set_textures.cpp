@@ -249,7 +249,7 @@ struct ToolRig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        const auto r = s->call("project.create", json{{"path", "slab"}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", "slab/"}, {"scene", "empty"}});
         INFO(code(r));
         REQUIRE(r.success);
         folder = fs::path(r.result.at("folder").get<std::string>());
@@ -365,7 +365,7 @@ TEST_CASE("Save As copies the override's images into the new project and points 
           "[api][material-textures][self-contained]") {
     ToolRig rig("saveas");
     REQUIRE(rig.set(goodArgs()).success);
-    const fs::path fork = rig.work / "Fork";
+    const fs::path fork = rig.work / "Fork" / "";
     const auto r = rig.s->call("project.save_as", json{{"path", fork.string()}});
     INFO(code(r));
     REQUIRE(r.success);
@@ -717,7 +717,7 @@ TEST_CASE("material.set_textures sets a terrain's ground and rock, saves, undoes
     REQUIRE(got.success);
     CHECK(got.result.at("materials").size() == 2);
     // Save As: both sets' images are copied and the scene points at the copies.
-    const fs::path fork = rig.work / "Fork";
+    const fs::path fork = rig.work / "Fork" / "";
     REQUIRE(rig.s->call("project.save_as", json{{"path", fork.string()}}).success);
     std::ifstream in(fork / "Fork.scene.json");
     const json scene = json::parse(in);

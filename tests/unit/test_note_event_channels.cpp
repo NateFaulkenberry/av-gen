@@ -256,7 +256,7 @@ TEST_CASE("The key mapping tool declares no rest for an event signal", "[live-to
         INFO(tool << ": " << (r.error ? r.error->message : std::string("ok")));
         REQUIRE(r.success);
     };
-    ok("project.create", {{"path", "piece"}, {"scene", "empty"}});
+    ok("project.create", {{"path", "piece/"}, {"scene", "empty"}});
     ok("midi.add_key_mappings", {{"from", 60}, {"to", 61}, {"control", "hit_{note}"}, {"kind", "noteEvent"}});
     ok("midi.add_key_mappings", {{"from", 70}, {"to", 70}, {"control", "key_{note}"}});
     CHECK(k.engine.control().map().restFor("hit_60") == nullptr);
