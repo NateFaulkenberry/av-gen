@@ -220,7 +220,9 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
             ImGui::TextUnformatted(r.name.c_str());
             ImGui::SetCursorPos(ImVec2(at.x + 4.0f, ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + 1.0f));
             kit::caption(detail);
-            ImGui::SetCursorPos(after);
+            // Back below the selectable, ending on an item: a cursor move left last in the window is a Dear ImGui error.
+            ImGui::SetCursorPos(ImVec2(after.x, after.y - ImGui::GetStyle().ItemSpacing.y));
+            ImGui::Dummy(ImVec2(0.0f, 0.0f));
         }
         ImGui::PopID();
     }
