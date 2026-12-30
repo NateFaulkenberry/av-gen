@@ -197,6 +197,7 @@ struct AgentTask {
     // ADR-2450: the share of the weekly limit this iteration has spent so far, in percentage points, when Claude Code's
     // weekly reports before and now are both known.
     std::optional<double> weeklyShare;
+    std::string assistant = "Claude"; // ADR-3400: whose task it is, by name
     // The task can change the project, so the person's own edits are refused until it ends or is stopped.
     [[nodiscard]] bool holdsWriter() const { return !finished && phase != Phase::Deciding; }
 };

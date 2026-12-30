@@ -498,7 +498,7 @@ void StudioShell::drawAccountMenu(ShellHost& host) {
         dl->AddText(at, p.textMuted, rest.c_str());
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !ImGui::IsPopupOpen("##account-menu")) {
-        ImGui::SetTooltip("Claude account: %s (%s)", menu.label.c_str(), menu.state.c_str());
+        ImGui::SetTooltip("%s: %s (%s)", menu.what.c_str(), menu.label.c_str(), menu.state.c_str());
     }
     if ((clicked || accountMenuWanted_) && !modals_.any()) {
         accountMenuWanted_ = false;
@@ -512,7 +512,7 @@ void StudioShell::drawAccountMenu(ShellHost& host) {
     if (!ImGui::BeginPopup("##account-menu")) {
         return;
     }
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(p.textMuted), "Claude accounts");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(p.textMuted), "%s", menu.title.c_str());
     ImGui::Separator();
     if (!menu.note.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
@@ -545,7 +545,9 @@ void StudioShell::drawAccountMenu(ShellHost& host) {
     }
     // The usage meter's slot (C0.3) is not drawn until there is usage to show.
     ImGui::Separator();
-    ImGui::TextDisabled("%s", menu.footer.c_str());
+    if (!menu.footer.empty()) {
+        ImGui::TextDisabled("%s", menu.footer.c_str());
+    }
     if (ImGui::MenuItem("Manage accounts...") && menu.manage) {
         menu.manage();
     }

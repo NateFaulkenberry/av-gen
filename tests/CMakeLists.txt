@@ -12,6 +12,7 @@ target_link_libraries(avgen_tests PRIVATE tinyexr::tinyexr PRIVATE avgen_quality
 target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/settings.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp" # ADR-2298: the Claude accounts model (settings.cpp reads it)
+    "${CMAKE_SOURCE_DIR}/src/app/gemini_account.cpp" # ADR-3400
     "${CMAKE_SOURCE_DIR}/src/app/engine.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/contact_scan.cpp" # ADR-3233: the engine keeps the latest scan
     "${CMAKE_SOURCE_DIR}/src/app/engine_project.cpp" # QA pass 2: engine.cpp's project persistence
@@ -351,7 +352,11 @@ if(UNIX)
     # The relay's own file and nothing else: it needs no engine, and linking one would prove less.
     add_executable(avgen_attach_helper "${CMAKE_CURRENT_SOURCE_DIR}/tools/attach_helper.cpp"
                                        "${CMAKE_SOURCE_DIR}/src/api/attach_relay.cpp"
-                                       "${CMAKE_SOURCE_DIR}/src/ai/read_guard.cpp")
+                                       "${CMAKE_SOURCE_DIR}/src/ai/read_guard.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/ai/gemini_guard.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/ai/gemini_watch.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/ai/run_processes.cpp"
+                                       "${CMAKE_SOURCE_DIR}/src/ai/file_access.cpp")
     target_include_directories(avgen_attach_helper PRIVATE "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(avgen_attach_helper PRIVATE nlohmann_json::nlohmann_json fmt::fmt)
     avgen_test_helper(AVGEN_ATTACH_HELPER avgen_attach_helper)
@@ -360,6 +365,14 @@ if(UNIX)
     add_executable(avgen_fake_claude "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_claude.cpp")
     target_link_libraries(avgen_fake_claude PRIVATE nlohmann_json::nlohmann_json)
     avgen_test_helper(AVGEN_FAKE_CLAUDE avgen_fake_claude)
+    # ADR-3400: writes down every byte Studio gives `claude`, to compare with a recording.
+    add_executable(avgen_claude_recorder "${CMAKE_CURRENT_SOURCE_DIR}/tools/claude_recorder.cpp")
+    target_link_libraries(avgen_claude_recorder PRIVATE nlohmann_json::nlohmann_json)
+    avgen_test_helper(AVGEN_CLAUDE_RECORDER avgen_claude_recorder)
+    # ADR-3400: the stand-in for Antigravity CLI. It links nothing of AV Gen's.
+    add_executable(avgen_fake_agy "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_agy.cpp")
+    target_link_libraries(avgen_fake_agy PRIVATE nlohmann_json::nlohmann_json)
+    avgen_test_helper(AVGEN_FAKE_AGY avgen_fake_agy)
     # ADR-2419: the stand-in for `blender-mcp` (and for Blender's one-off empty file), run under the art lane's real
     # sandbox profile. It links nothing of AV Gen's.
     add_executable(avgen_fake_blender_mcp "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_blender_mcp.cpp")
@@ -469,6 +482,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/settings.cpp" # ADR-3359: the clock device is kept there
         "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/gemini_account.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/projection.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/live_mode.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/take_player.cpp"
@@ -523,6 +537,10 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         add_dependencies(avgen_render_tests avgen_fake_claude avgen_attach_helper)
         target_compile_definitions(avgen_render_tests PRIVATE AVGEN_FAKE_CLAUDE="$<TARGET_FILE:avgen_fake_claude>"
                                                               AVGEN_ATTACH_HELPER="$<TARGET_FILE:avgen_attach_helper>")
+    endif()
+    if(TARGET avgen_fake_agy)
+        add_dependencies(avgen_render_tests avgen_fake_agy)
+        target_compile_definitions(avgen_render_tests PRIVATE AVGEN_FAKE_AGY="$<TARGET_FILE:avgen_fake_agy>")
     endif()
     # Output windows need the platform layer (SDL); the window smoke test enumerates displays.
     target_link_libraries(avgen_render_tests PRIVATE avgen_gpu avgen_platform Catch2::Catch2WithMain)

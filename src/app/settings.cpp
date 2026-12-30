@@ -146,6 +146,12 @@ json AppSettings::toJson() const {
         doc["projection"] = std::move(pj);
     }
     doc["claude"] = claude.toJson();
+    if (!assistant.empty()) {
+        doc["assistant"] = assistant;
+    }
+    if (gemini != gemini::GeminiSettings{}) {
+        doc["gemini"] = gemini.toJson();
+    }
     return doc;
 }
 
@@ -379,6 +385,14 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
             return std::unexpected(parsed.error());
         }
         out.claude = std::move(*parsed);
+    }
+    if (const auto a = doc.find("assistant"); a != doc.end() && a->is_string()) {
+        if (const std::string word = a->get<std::string>(); word == "claude" || word == "gemini") {
+            out.assistant = word;
+        }
+    }
+    if (const auto g = doc.find("gemini"); g != doc.end()) {
+        out.gemini = gemini::GeminiSettings::fromJson(*g);
     }
     if (doc.contains("ai")) {
         // The provider settings before U-20. Nothing in them applies to Claude Code, and nothing is migrated.

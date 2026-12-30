@@ -786,9 +786,7 @@ cp \"\$t/antigravity\" \"$HOME/.local/bin/.agy.new\"; mv \"$HOME/.local/bin/.agy
 }
 
 # BEFORE OFFER_GEMINI=1: read Google's pages again (antigravity.google/terms, /docs/faq, /docs/plans), and compare every line
-# with the finished app. Still to be written from its tested limits, as in Claude's text: which folders it can read (planned:
-# the same as Claude), what its Blender and Houdini scripts are kept away from (planned: the same sandbox), and the web
-# (planned: it can search, not open pages).
+# with the finished app: noticeText() in src/app/gemini_account.cpp says the same in Studio.
 gemini_step() {
     step "Gemini"
     say "You describe a scene and Gemini builds it: the scene, the 3D models, how it follows the music."
@@ -805,7 +803,14 @@ gemini_step() {
     say "• ${B}Turning that off:${R} run ${B}agy${R} in Terminal, type /config and switch off Enable Telemetry. Google"
     say "  still uses your data to run the service, handle feedback and keep it safe. Google doesn't say"
     say "  whether people can still view it."
+    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen. You can add or remove folders in"
+    say "  Settings > Gemini > Readable folders. Passwords, keys and sign-in folders stay closed."
     say "• ${B}Changes it makes:${R} it edits the open project. Undo works, but keep copies."
+    say "• ${B}Scripts:${R} it writes and runs scripts in Blender and Houdini, closed off from your other files"
+    say "  and the internet. If you have Substance 3D Painter, it runs with fixed steps instead, without"
+    say "  that wall."
+    say "• ${B}The web:${R} it can search the web, and it can't open pages. What it finds can contain text that"
+    say "  tries to mislead it, so check results and don't leave private files in the folders above."
     say "• It makes mistakes, and it can work for a long time and use your allowance while you are away."
     gap
     if ! yes_no accept_gemini "Do you accept these risks and want to use Gemini in AV Gen?" no accept; then

@@ -209,8 +209,8 @@ class Server {
 public:
     Server(Session& session, int inFd, int outFd, ProtocolServerOptions options)
         : session_(session), in_(inFd), protocol_(options.protocol), options_(std::move(options)),
-          catalogue_(offeredCatalogue(toolCatalogue(session.tools()).at("tools"), options_.offered)),
-          names_(toolCatalogue(session.tools()).at("tools")),
+          catalogue_(offeredCatalogue(toolCatalogue(session.tools(), options_.offered != nullptr).at("tools"), options_.offered)),
+          names_(toolCatalogue(session.tools(), options_.offered != nullptr).at("tools")),
           wire_(std::make_shared<Wire>(outFd, options_.socket)) {}
 
     void start() {

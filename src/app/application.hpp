@@ -1252,6 +1252,12 @@ private:
     // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
+    // ADR-3400: the person's Antigravity CLI, and which assistant they chose. After `settings_` for the same reason.
+    std::unique_ptr<gemini::GeminiAccount> gemini_;
+    std::optional<std::string> installerAnswer_; // read once
+    [[nodiscard]] std::optional<ai::AssistantKind> chosenAssistant(); // empty: the person is asked
+    std::string chooseAssistant(ai::AssistantKind kind);              // "" when it is the one in use now, else why not
+    void applyGeminiSettings();
     std::unique_ptr<TakeControl> takes_; // made on first use
     std::uint64_t shellFrames_ = 0; // frames the Studio shell has drawn (for --capture-ui-open's timing)
     void serviceClaudeAccounts();

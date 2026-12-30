@@ -106,6 +106,12 @@ public:
     // C0.3: the Claude accounts (C0.1's model), for the limit banner's "Switch to <label> and resume" and the labels.
     std::function<std::vector<AccountChoice>()> accounts;
     std::function<bool(const std::string& id)> chooseAccount; // makes it the active account; true when it is now
+    // ADR-3400: Gemini beside Claude. `chooseAssistant` says why it could not ("" when it is now the one in use).
+    std::function<AssistantFacts()> assistantFacts;
+    std::function<std::string(ai::AssistantKind)> chooseAssistant;
+    std::function<void()> acceptGoogleNotice;
+    std::function<void()> signInGemini;
+    std::function<void()> openGoogleTerms;
 
     // C1 notes (ADR-2277 amendment): what the notes need from Studio. `openNote` is D1's hook (ADR-2368): the note's node,
     // opened in Inspect. `pickViewport` asks the viewport's id target for the node under (u, v) of the picture; Studio
@@ -326,6 +332,9 @@ private:
     std::uint64_t headerBuilds_ = 0;
     void drawDetails(ImGuiID dockspace);
     void drawNotConfigured(bool compact);
+    void drawAssistantStep(const ComposerFacts& facts); // ADR-3400: in the message box's place
+    float stepH_ = 0.0f;   // its content's height, last frame
+    float stepMax_ = 0.0f; // what it may take of the column
     void drawSteps(const Iteration& it);
     void drawChanges(const Iteration& it);
     void drawUsage(const Iteration& it); // ADR-2450: Details > Usage

@@ -1,7 +1,9 @@
 #include "ai/agent_roles.hpp"
 
+#include "ai/agent_tools.hpp"
 #include "ai/approval_tools.hpp"
 #include "ai/art_lane.hpp"
+#include "ai/file_tools.hpp"
 #include "ai/result_names_rule.hpp"
 #include "ai/sound_rule.hpp"
 #include "ai/studio_plugin.hpp"
@@ -369,6 +371,10 @@ std::vector<AgentRole> agentRoles(const ArtApps& apps, const AgentPlan& plan, bo
 }
 
 bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools) {
+    // ADR-3400: Claude Code looks around and starts agents with its own tools. Who gets these is said where they are given.
+    if (isFileTool(tool) || isAgentTool(tool)) {
+        return false;
+    }
     // ADR-3371: a list, not a rule about read-only tools: a tool added later is closed to the reviewer until it is named.
     if (role == kReviewerRole) {
         constexpr std::array<std::string_view, 20> kReviewerTools{

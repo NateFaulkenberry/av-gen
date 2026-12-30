@@ -85,7 +85,7 @@ std::string brief(const std::string& text, std::size_t max) {
 }
 
 std::string agentName(const studio::AgentTask& t) {
-    return t.agent.empty() || t.agent == "Assistant" ? std::string("Claude") : t.agent;
+    return t.agent.empty() || t.agent == "Assistant" ? t.assistant : t.agent;
 }
 
 // ADR-2450 (C2 plan 5.2): "Claude \xc2\xb7 2 agents: Art blender.run 41 s \xc2\xb7 Engine scene.set_parameter" while agents work;
