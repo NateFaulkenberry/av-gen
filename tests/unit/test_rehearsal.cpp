@@ -32,6 +32,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// What these tests say is free, on any machine: a rehearsal refuses under `kRehearsalMemoryBytes`, and a hosted
+// runner has less than that.
+constexpr std::uint64_t kPlentyFree = 16ull << 30;
+
 struct Rig {
     fs::path root;
     app::Engine engine{app::EngineMode::Live};
@@ -40,6 +44,7 @@ struct Rig {
 
     Rig() {
         static int serial = 0;
+        app::setRehearsalAvailableMemoryForTest(kPlentyFree);
         root = fs::weakly_canonical(testsupport::processTempDir()) / fmt::format("rehearsal_{}", ++serial);
         fs::remove_all(root);
         fs::create_directories(root);
@@ -57,6 +62,7 @@ struct Rig {
         ok("project.set_live_mode", {{"live", true}});
     }
     ~Rig() {
+        app::setRehearsalAvailableMemoryForTest(0);
         s.reset();
         std::error_code ec;
         fs::remove_all(root, ec);
@@ -213,7 +219,7 @@ TEST_CASE("a rehearsal refuses when memory is short and stops when told", "[rehe
     const fs::path at = rig.snapshot();
     app::setRehearsalAvailableMemoryForTest(1ull << 30);
     const auto shortOfMemory = app::analyseRehearsal(at, sweep(), nullptr);
-    app::setRehearsalAvailableMemoryForTest(0);
+    app::setRehearsalAvailableMemoryForTest(kPlentyFree);
     REQUIRE_FALSE(shortOfMemory.has_value());
     CHECK(shortOfMemory.error().message.find("not enough free memory") != std::string::npos);
     std::atomic<bool> stop{true};
