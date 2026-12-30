@@ -9,6 +9,7 @@
 #include "directing/evaluation.hpp"
 #include "directing/plan.hpp"
 #include "analysis/analysis_runner.hpp"
+#include "core/project_folder.hpp"
 #include "core/hash.hpp"
 #include "app/camera_director.hpp"
 #include "app/control_hub.hpp"
@@ -766,7 +767,18 @@ public:
     // cues, empty when nothing is contested. Not a load fault -- a cue is *meant* to take a value
     // over -- but the thing an author needs told when a scene-file edit appears to do nothing.
     [[nodiscard]] const std::vector<std::string>& cuePresetOverrides() const { return cuePresetOverrides_; }
-    void clearProjectPath() { projectPath_.clear(); }
+    void clearProjectPath() { setProjectPath({}); }
+    // ADR-3414: whether the open project's folder was renamed, moved or deleted since it was opened. Nothing may then be
+    // written under its old name.
+    [[nodiscard]] bool projectGone() const;
+    // Where that folder is now; empty when it is not gone, or was deleted.
+    [[nodiscard]] std::filesystem::path projectMovedTo() const;
+    [[nodiscard]] std::string projectGoneMessage() const;
+    // Refused when `target` is in the project's folder and that folder is gone.
+    [[nodiscard]] Result<void> mayWriteInProject(const std::filesystem::path& target) const;
+    // The session's files under the folder's new name, so that they are found. What is returned goes back; it is empty when
+    // there was nothing to follow.
+    [[nodiscard]] std::function<void()> followMovedProject();
     // Resets everything but the audio: orb scene, no sources/presets/timeline/shaders/environment,
     // default post settings, no project path.
     void newProject();
@@ -2296,6 +2308,9 @@ private:
     std::filesystem::path environmentPath_;
     std::filesystem::path compositionPath_;
     std::filesystem::path projectPath_;
+    FolderWatch projectHome_; // ADR-3414: its folder, wherever it goes
+    void setProjectPath(const std::filesystem::path& path);
+    [[nodiscard]] std::filesystem::path projectHome() const;
     // ADR-440. `projectBaseline_` is the document a save would have written at the moment this
     // project last agreed with the disk; `projectBaselineValid_` is false only before the first
     // load or save, when there is nothing to compare against and nothing to lose.

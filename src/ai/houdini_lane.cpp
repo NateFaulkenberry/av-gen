@@ -5,6 +5,7 @@
 #include "ai/run_files.hpp"
 #include "ai/run_processes.hpp"
 #include "core/log.hpp"
+#include "core/project_folder.hpp"
 
 #include <fmt/format.h>
 
@@ -1691,6 +1692,9 @@ api::CallResult HoudiniLane::call(const std::string& tool, const json& arguments
         if (project.empty()) {
             return api::CallResult::refused(ToolError{ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio",
                                                       "the person must open or create a project first", nullptr});
+        }
+        if (projectFolderGone(project)) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::FailedPrecondition, projectGoneMessage(project), "", nullptr});
         }
         return run(arguments, project, cancelled, owner);
     }

@@ -2279,11 +2279,18 @@ void registerParameterTools(ToolRegistry& registry) {
                        {"name", "file", "exists", "copied"}, true),
         3,
         [savedSceneJson](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            // ADR-3414: a project whose folder was renamed or moved is saved from where it is now. A refusal goes back.
+            struct GoBack {
+                std::function<void()> go;
+                ~GoBack() {
+                    if (go) go();
+                }
+            } followed{engine.followMovedProject()};
             const auto target = projectTarget(ctx, args.value("path", std::string{}), true);
             if (!target) {
                 return ToolResult::failure(target.error());
             }
-            app::Engine& engine = ctx.engine();
             const std::filesystem::path file = target->file;
             const std::filesystem::path previous = engine.projectPath();
             const bool overwrite = overwrites(args);
@@ -2309,6 +2316,7 @@ void registerParameterTools(ToolRegistry& registry) {
                 return ToolResult::failure(why.denied ? ToolErrorCode::PermissionDenied : ToolErrorCode::Unavailable, why.message, "",
                                            why.path.empty() ? json(nullptr) : json{{"path", why.path.string()}});
             }
+            followed.go = nullptr;
             json copied = json::array();
             for (const auto& made : saved->copied) {
                 copied.push_back(made.string());

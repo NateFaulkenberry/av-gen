@@ -561,6 +561,13 @@ PathResult PathPolicy::forWrite(std::string_view given) const {
                                {"resolved", leadsTo(*resolved).string()}}));
         }
     }
+    if (engine_ != nullptr) { // ADR-3414: never a new folder under the name of a project that was moved away
+        if (const auto may = engine_->mayWriteInProject(*resolved); !may) {
+            return std::unexpected(refusal(ai::ToolErrorCode::FailedPrecondition, may.error().message,
+                                           "ask the person to save the project with Save As, or to open it where it is now",
+                                           nlohmann::json{{"path", std::string(given)}}));
+        }
+    }
     if (ownRoot(*resolved, true).empty()) {
         return std::unexpected(
             refusal(ai::ToolErrorCode::PermissionDenied,
@@ -580,6 +587,11 @@ std::optional<ai::ToolError> PathPolicy::projectWriteRefusal() const {
     if (permissions_.projectAccess != ProjectAccess::ReadWrite) {
         return refusal(ai::ToolErrorCode::PermissionDenied, "this session may read the project but not write it",
                        "start a session with projectAccess read-write");
+    }
+    if (engine_->projectGone()) {
+        return refusal(ai::ToolErrorCode::FailedPrecondition, engine_->projectGoneMessage(),
+                       "ask the person to save the project with Save As, or to open it where it is now",
+                       nlohmann::json{{"path", folder.string()}});
     }
     if (ownRoot(folder, true).empty()) {
         return refusal(ai::ToolErrorCode::PermissionDenied,

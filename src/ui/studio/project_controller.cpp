@@ -781,6 +781,14 @@ void ProjectController::finished(const FlowStep& step) {
 
 void ProjectController::service() {
     serviceWriting();
+    if (const auto now = Clock::now(); hooks_.projectGone && now - askedGone_ >= std::chrono::seconds(1)) {
+        askedGone_ = now;
+        const std::string gone = hooks_.projectGone();
+        if (!gone.empty() && !toldGone_) {
+            store_->notify({.severity = Severity::Warning, .title = gone, .source = "Project"}, now);
+        }
+        toldGone_ = !gone.empty();
+    }
     const SessionSlice& s = store_->session;
     if (!s.known) {
         return;

@@ -38,7 +38,7 @@ struct Rig {
     std::unique_ptr<app::Autosaver> saver;
     app::Autosaver::Conditions now;
 
-    explicit Rig(const std::string& name)
+    explicit Rig(const std::string& name, const std::string& folder = "show")
         : root(fs::temp_directory_path() / ("avgen_autosaver_" + name + "_" + std::to_string(::getpid()))) {
         fs::remove_all(root);
         fs::create_directories(root);
@@ -51,7 +51,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump(); // this thread is the one the tools run on
-        ok("project.create", {{"path", "show/show.json"}, {"scene", "empty"}});
+        ok("project.create", {{"path", folder + "/show.json"}, {"scene", "empty"}});
         ok("project.save", json::object());
         saver = std::make_unique<app::Autosaver>(engine, root / "prefs");
         now.enabled = true;
@@ -539,4 +539,125 @@ TEST_CASE("the log says once why unsaved changes are not being written", "[autos
     rig.tick(1205.0);
     CHECK(count("nothing has changed since the last one") == 1);
     CHECK(count("") == 2);
+}
+
+// ---- ADR-3414: the project's folder renamed or moved in Finder while it is open
+
+namespace {
+
+const char* kFolders[] = {"show", "show.avgen"};
+
+std::size_t entriesNamed(const fs::path& folder, const std::string& part) {
+    std::size_t n = 0;
+    for (const auto& e : fs::directory_iterator(folder)) {
+        n += e.path().filename().string().find(part) != std::string::npos ? 1 : 0;
+    }
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("a project renamed while it is open is never made again under its old name", "[autosave][engine][moved]") {
+    for (const char* name : kFolders) {
+        INFO(name);
+        Rig rig("moved", name);
+        const fs::path old = rig.project().parent_path();
+        const fs::path now = rig.root / "elsewhere" / (std::string("renamed") + old.extension().string());
+        fs::create_directories(now.parent_path());
+        fs::rename(old, now);
+        rig.edit("after the rename");
+        CHECK(rig.engine.projectGone());
+        CHECK(rig.engine.projectMovedTo() == now);
+
+        // The copy is made at once and lies beside the project where it is now.
+        rig.tick(10.0);
+        CHECK_FALSE(fs::exists(old));
+        CHECK(read(now / "show.recovery.json").find("after the rename") != std::string::npos);
+        rig.edit("and a later edit");
+        rig.tick(800.0);
+        CHECK_FALSE(fs::exists(old));
+        CHECK(read(now / "show.recovery.json").find("and a later edit") != std::string::npos);
+
+        // Save says why, in every way there is to save.
+        const api::CallResult save = rig.s->call("project.save", json::object());
+        REQUIRE_FALSE(save.success);
+        CHECK(save.error->message.find("Save As") != std::string::npos);
+        CHECK(save.error->message.find(now.string()) != std::string::npos);
+        CHECK_FALSE(rig.engine.saveProject(rig.project()).has_value());
+        CHECK_FALSE(rig.engine.beginSave(rig.project()).has_value());
+        CHECK_FALSE(fs::exists(old));
+        CHECK(rig.engine.revisions().dirty());
+
+        // Save As keeps the changes.
+        rig.ok("project.save_as", {{"path", (rig.root / "kept" / "kept.json").string()}});
+        CHECK_FALSE(rig.engine.revisions().dirty());
+        CHECK_FALSE(rig.engine.projectGone());
+        rig.tick(810.0);
+        CHECK_FALSE(fs::exists(old));
+        CHECK(entriesNamed(now, "recovery") == 0); // they are saved: nothing to offer
+        app::Engine reopened(app::EngineMode::Offline);
+        REQUIRE(reopened.loadProject(rig.root / "kept" / "kept.json").has_value());
+        CHECK(reopened.composition()->toJson().dump().find("and a later edit") != std::string::npos);
+    }
+}
+
+TEST_CASE("opening a renamed project again still offers the changes that could not be saved", "[autosave][engine][moved]") {
+    for (const char* name : kFolders) {
+        for (const bool autosave : {true, false}) {
+            INFO(name << " autosave " << autosave);
+            Rig rig("reopened", name);
+            rig.now.enabled = autosave;
+            const fs::path old = rig.project().parent_path();
+            const fs::path now = rig.root / (std::string("renamed") + old.extension().string());
+            fs::rename(old, now);
+            rig.tick(5.0);
+            rig.edit("not saved");
+            // No look at the project between the edit and the answer: Don't Save itself keeps the copy.
+            rig.ok("project.open", {{"path", (now / "show.json").string()}, {"ifDirty", "discard"}});
+            rig.tick(20.0);
+            CHECK_FALSE(fs::exists(old));
+            REQUIRE(read(now / "show.recovery.json").find("not saved") != std::string::npos);
+            CHECK(app::autosave::offerRecovery(now / "show.recovery.json", now / "show.json"));
+
+            REQUIRE(rig.engine.loadProject(now / "show.recovery.json").has_value());
+            rig.engine.adoptRecovered(now / "show.json");
+            rig.ok("project.save", json::object());
+            app::Engine reopened(app::EngineMode::Offline);
+            REQUIRE(reopened.loadProject(now / "show.json").has_value());
+            CHECK(reopened.composition()->toJson().dump().find("not saved") != std::string::npos);
+        }
+    }
+}
+
+TEST_CASE("a refused Save As of a moved project leaves the session as it was", "[autosave][engine][moved]") {
+    Rig rig("refused");
+    const fs::path file = rig.project();
+    const fs::path scene = rig.engine.compositionPath();
+    rig.ok("project.create", {{"path", (rig.root / "other" / "other.json").string()}, {"scene", "empty"}, {"ifDirty", "discard"}});
+    rig.ok("project.open", {{"path", file.string()}, {"ifDirty", "discard"}});
+    fs::rename(file.parent_path(), rig.root / "renamed");
+    rig.edit("kept in the session");
+    const api::CallResult taken = rig.s->call("project.save_as", {{"path", (rig.root / "other" / "other.json").string()}});
+    CHECK_FALSE(taken.success);
+    CHECK(rig.engine.projectPath() == file);
+    CHECK(rig.engine.compositionPath() == scene);
+    CHECK(rig.engine.projectGone());
+    CHECK(rig.engine.revisions().dirty());
+    CHECK(rig.engine.composition()->toJson().dump().find("kept in the session") != std::string::npos);
+}
+
+TEST_CASE("a deleted project keeps its changes too", "[autosave][engine][moved]") {
+    Rig rig("deleted");
+    const fs::path old = rig.project().parent_path();
+    fs::remove_all(old);
+    rig.edit("still here");
+    rig.tick(10.0);
+    CHECK_FALSE(fs::exists(old));
+    CHECK(rig.engine.projectMovedTo().empty());
+    REQUIRE(fs::exists(rig.root / "prefs"));
+    CHECK(entriesNamed(rig.root / "prefs", ".recovery.json") == 1);
+    rig.ok("project.save_as", {{"path", (rig.root / "kept" / "kept.json").string()}});
+    app::Engine reopened(app::EngineMode::Offline);
+    REQUIRE(reopened.loadProject(rig.root / "kept" / "kept.json").has_value());
+    CHECK(reopened.composition()->toJson().dump().find("still here") != std::string::npos);
 }

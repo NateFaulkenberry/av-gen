@@ -59,6 +59,8 @@ struct ProjectHooks {
     // The open project's load warnings and unresolved references, as project.open reports them, for a project made
     // current outside the controller (the legacy menus, --project): its degraded banner. Optional.
     std::function<OpenRecord()> currentOpenRecord;
+    // ADR-3414: what to say when the open project's folder was renamed, moved or deleted, or "". Optional.
+    std::function<std::string()> projectGone;
     // Seconds since the Unix epoch.
     std::function<std::int64_t()> now;
     // Does a path exist (Studio's own check before a create). Defaults to std::filesystem::exists.
@@ -225,6 +227,8 @@ private:
 
     [[nodiscard]] bool refuseSave(); // during a show or another action: says so, true when refused
     void sayOnce(std::string text);
+    bool toldGone_ = false; // that the project's folder is gone, said once
+    Clock::time_point askedGone_{};
     bool toldWaiting_ = false; // "saves when the show stops", said once
     std::string running_;                  // what the current flow is ("open", "save", ...)
     std::optional<std::string> openingName_;

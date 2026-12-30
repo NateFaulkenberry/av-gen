@@ -693,8 +693,68 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
     }
 }
 
+std::function<void()> Engine::followMovedProject() {
+    const fs::path now = projectMovedTo();
+    if (now.empty()) {
+        return {};
+    }
+    const fs::path given = projectHome();
+    const fs::path real = realPath(given);
+    const auto move = [&](fs::path& p) {
+        if (!p.is_absolute()) {
+            return; // named from a folder that is moved below
+        }
+        const fs::path normal = p.lexically_normal();
+        if (normal == given || normal == real || realPath(p) == real) {
+            p = now;
+        } else if (const auto a = below(normal, given)) {
+            p = now / *a;
+        } else if (const auto b = below(realPath(p), real)) {
+            p = now / *b;
+        }
+    };
+    const auto moveName = [&](std::string& name) {
+        fs::path p(name);
+        if (p.is_absolute()) {
+            move(p);
+            name = p.string();
+        }
+    };
+    auto before = std::make_shared<SessionFiles>(sessionFiles());
+    SessionFiles s = *before;
+    s.project = now / projectPath_.filename();
+    for (fs::path* p : {&s.composition, &s.model, &s.environment, &s.audio, &s.notes, &s.registryBase, &s.rig, &s.sceneEnvironment,
+                        &s.kept.dir, &s.graphs, &s.graphOwn, &s.fileNames.folder}) {
+        move(*p);
+    }
+    for (std::vector<fs::path>* list : {&s.clips, &s.stems, &s.shaders}) {
+        std::ranges::for_each(*list, move);
+    }
+    for (SessionFiles::NodeNames& node : s.nodes) {
+        move(node.asset);
+        moveName(node.source);
+        std::ranges::for_each(node.layers, moveName);
+    }
+    for (MovedScene& moved : s.moved) {
+        move(moved.base);
+        move(moved.folder);
+        for (auto& [from, to] : moved.placed) {
+            move(to);
+        }
+    }
+    restoreSessionFiles(std::move(s), false);
+    return [this, before] { restoreSessionFiles(SessionFiles(*before), false); };
+}
+
 std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs(const fs::path& path, const SaveAsOptions& options) {
     finishSave();
+    // ADR-3414: from where the project is now. A refusal leaves the session as it was.
+    struct GoBack {
+        std::function<void()> go;
+        ~GoBack() {
+            if (go) go();
+        }
+    } followed{followMovedProject()};
     const auto refuse = [](std::string message, fs::path at = {}, bool conflict = false) {
         return std::unexpected(SaveAsFailure{std::move(message), std::move(at), conflict});
     };
@@ -1112,7 +1172,8 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (options.keepSession) {
         restoreSessionFiles(std::move(before), rebuilt);
     } else {
-        projectPath_ = asGiven(file);
+        followed.go = nullptr;
+        setProjectPath(asGiven(file));
         projectBaseline_ = std::move(doc);
         projectBaselineValid_ = true;
         revisions_.savedAt = revisions_.project; // ADR-2154

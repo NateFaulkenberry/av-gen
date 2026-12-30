@@ -3813,6 +3813,7 @@ void Application::initProjectExperience() {
         }
         return {};
     };
+    hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
     hooks.adoptRecovered = [this](const std::filesystem::path& project) { engine_->adoptRecovered(project); };
     hooks.setAside = [](const std::filesystem::path& project, const std::filesystem::path& copy) {
         // Kept with the earlier versions, so passing it over loses nothing.

@@ -5,6 +5,7 @@
 #include "ai/delegation.hpp"
 #include "api/footage_tools.hpp"
 #include "core/log.hpp"
+#include "core/project_folder.hpp"
 #include "footage/footage.hpp"
 #include "seq/timeline_organise.hpp"
 #include "ui/edit_history.hpp"
@@ -965,6 +966,10 @@ std::filesystem::path copyReference(const std::filesystem::path& source, const s
     std::error_code ec;
     if (!fs::is_regular_file(source, ec)) {
         error = source.filename().string() + " is not a file";
+        return {};
+    }
+    if (auto there = projectFolderThere(folder); !there) {
+        error = there.error().message;
         return {};
     }
     const fs::path dir = folder / "references";

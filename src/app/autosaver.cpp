@@ -3,10 +3,13 @@
 #include "api/open_for_write.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
+#include "core/project_folder.hpp"
 
 #include <chrono>
 #include <fstream>
 #include <thread>
+
+#include <unistd.h>
 
 namespace avgen::app {
 
@@ -170,11 +173,20 @@ void Autosaver::finishOrAbandon() {
 std::optional<std::string> Autosaver::takeNotice() { return std::exchange(notice_, std::nullopt); }
 
 void Autosaver::writeRecovery(const Conditions& c) {
-    const fs::path to = autosave::recoveryFile(project_, !project_.empty() && c.writable && !c.example, elsewhere_);
+    // ADR-3414: a project that was renamed or moved keeps its copy with it, where opening it again finds the copy.
+    const fs::path moved = engine_.projectMovedTo();
+    const fs::path project = moved.empty() ? project_ : moved / project_.filename();
+    const bool beside = !project.empty() && !c.example &&
+                        (engine_.projectGone() ? !moved.empty() && !inTrash(moved) && ::access(moved.c_str(), W_OK) == 0 : c.writable);
+    const fs::path to = autosave::recoveryFile(project, beside, elsewhere_);
+    const std::function<void()> back = engine_.followMovedProject();
     auto snapshot = engine_.recoveryDocument(to);
+    if (back) {
+        back();
+    }
     auto guard = engine_.fileGuard();
     job_ = std::make_shared<Job>();
-    start([hold = whileWritingForTest, to, guard, job = job_, at = guard->writes.load(),
+    start([hold = whileWritingForTest, to, beside, guard, job = job_, at = guard->writes.load(),
                                          snapshot = std::move(snapshot)]() mutable {
         Outcome o;
         if (snapshot.live.present) {
@@ -191,7 +203,9 @@ void Autosaver::writeRecovery(const Conditions& c) {
             job->targets = {to};
         }
         std::error_code ec;
-        fs::create_directories(to.parent_path(), ec);
+        if (!beside) { // the project's own folder is never made again
+            fs::create_directories(to.parent_path(), ec);
+        }
         const auto staged = autosave::stage(writes, [&] { return job->abandoned.load(); });
         if (hold) {
             hold();
@@ -238,6 +252,12 @@ void Autosaver::service(const Conditions& c) {
         return;
     }
     follow(c.now);
+    last_ = c;
+    const bool gone = engine_.projectGone();
+    if (gone && !std::exchange(gone_, gone) && engine_.revisions().dirty()) {
+        recoveryDue_ = true; // at once, and with autosave off too: Save is refused from now on
+    }
+    gone_ = gone;
     if (std::exchange(recoveryDue_, false)) {
         writeRecovery(c);
         return;
@@ -270,7 +290,7 @@ void Autosaver::service(const Conditions& c) {
     f.edited = engine_.transactionEdits() != writtenEdits_;
     f.dirty = dirty;
     f.hasFile = !project_.empty();
-    f.writable = c.writable;
+    f.writable = c.writable && !gone;
     f.example = c.example;
     f.request = c.request;
     f.show = c.show;
@@ -419,6 +439,17 @@ void Autosaver::keepBeforeRequestSave() {
 
 Result<void> Autosaver::discard() {
     flush();
+    if (engine_.projectGone()) {
+        // ADR-3414: it could not be saved, so Don't Save is no choice against the changes: the copy stays, and opening the
+        // project where it is now offers it. Its files are not looked for.
+        if (engine_.revisions().dirty()) {
+            writeRecovery(last_);
+            flush();
+        }
+        recovery_.clear();
+        replaced_ = false;
+        return {};
+    }
     removeRecovery();
     if (!replaced_ || !discardTo_ || project_.empty()) {
         return {};

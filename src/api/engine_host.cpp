@@ -977,7 +977,11 @@ void EngineHost::finishActive() {
         }
     } else if (q.capture) {
         const fs::path staged = q.outputDir / framePath(0, q.format);
-        if (out.error.empty() && !out.cancelled && fs::exists(staged, ec)) {
+        const auto may = engine_->mayWriteInProject(q.file); // ADR-3414
+        if (!may) {
+            a.warnings.push_back(may.error().message);
+        }
+        if (may && out.error.empty() && !out.cancelled && fs::exists(staged, ec)) {
             fs::create_directories(q.file.parent_path(), ec);
             fs::rename(staged, q.file, ec);
             if (ec) { // across volumes: copy (an exclusive temp and a rename, 113's final read), then drop the staged one

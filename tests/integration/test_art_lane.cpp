@@ -791,6 +791,7 @@ TEST_CASE("R8: a blender-mcp that no longer offers a mapped tool turns that tool
         SKIP("no macOS sandbox on this machine");
     }
     const fs::path root = freshDir("r8");
+    fs::create_directories(root / "proj");
     // The fake reads which tool to leave out from its own name (its environment is the lane's, built from nothing).
     const fs::path noManual = root / "bin" / "blender-mcp-omit-search_manual_docs";
     const fs::path noRun = root / "bin" / "blender-mcp-omit-execute_blender_code_for_cli";
@@ -825,6 +826,7 @@ TEST_CASE("A cancel kills the Blender run's whole process group, its children in
         SKIP("no macOS sandbox on this machine");
     }
     const fs::path root = freshDir("cancel");
+    fs::create_directories(root / "proj");
     ai::ArtLane lane;
     lane.configure(fakeConfig(realHome(), root));
     lane.setProject(root / "proj");

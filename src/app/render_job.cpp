@@ -518,6 +518,9 @@ Result<void> RenderJob::startSetup() {
     }
     output_ = settings_.outputPath.is_absolute() ? settings_.outputPath : (baseDir_ / settings_.outputPath);
     output_ = output_.lexically_normal();
+    if (auto may = engine_->mayWriteInProject(output_); !may) {
+        return may;
+    }
     if (settings_.outputPath.empty()) {
         return avgen::fail("render output path is empty");
     }

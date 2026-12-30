@@ -136,6 +136,8 @@ private:
     std::shared_ptr<Job> job_;
     std::optional<std::string> notice_;
     bool toldChanged_ = false;
+    bool gone_ = false; // ADR-3414: the project's folder was gone at the last look
+    Conditions last_;
 };
 
 } // namespace avgen::app

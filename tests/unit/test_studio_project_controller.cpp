@@ -67,6 +67,7 @@ struct Rig {
         hooks.otherActor = [this] { return otherActor; };
         hooks.showActiveNow = [this] { return liveShow.value_or(store.show.active); };
         hooks.now = [this] { return clock; };
+        hooks.projectGone = [this] { return engine.projectGone() ? engine.projectGoneMessage() : std::string(); };
         hooks.allowFolder = [this](const fs::path& folder) {
             ++grants;
             const auto r = op->session().grantWriteRoot(folder);
@@ -636,4 +637,33 @@ TEST_CASE("A project handed over by Finder goes through Open's gates and says wh
     CHECK(rig.controller->openHanded(reef, "A take is playing: stop it first") == Handed::Refused);
     CHECK_THAT(lastToast(), ContainsSubstring("A take is playing"));
     CHECK(app::Engine::projectLoadsOnThisThread() == loads);
+}
+
+TEST_CASE("Studio says once that the open project was renamed, and Save As goes on from there", "[studio][controller][moved][adr3414]") {
+    Rig rig;
+    NewProjectRequest r;
+    r.name = "Tide";
+    r.location = rig.projects;
+    REQUIRE(rig.controller->newProject(r));
+    REQUIRE(rig.settle());
+    REQUIRE_FALSE(rig.controller->failure().has_value());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    const fs::path old = rig.engine.projectPath().parent_path();
+    const fs::path now = rig.projects / "Renamed";
+    fs::rename(old, now);
+    const auto told = [&] {
+        return std::ranges::count_if(rig.store.notifications.history, [](const auto& n) { return n.title.find("Renamed") != std::string::npos; });
+    };
+    REQUIRE(rig.until([&] { return told() > 0; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds{1100});
+    rig.frame();
+    CHECK(told() == 1);
+    CHECK_FALSE(rig.store.session.project.writable);
+    REQUIRE(rig.controller->saveAs(rig.projects, "Kept"));
+    REQUIRE(rig.settle());
+    INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
+    CHECK_FALSE(rig.controller->failure().has_value());
+    CHECK(rig.engine.projectPath().stem() == "Kept");
+    CHECK_FALSE(rig.engine.projectGone());
+    CHECK_FALSE(fs::exists(old));
 }

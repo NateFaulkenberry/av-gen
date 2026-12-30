@@ -40,6 +40,12 @@ The message names the file, and nothing has been written. The commonest is *"the
 '<path>', which is missing"*: put the file back, or take out what uses it, and export again. Another is
 that the folder holds the project that is open: choose a different folder.
 
+## The project was renamed or moved while it was open
+
+AV Gen says where the project is now and stops writing to it. Your changes are safe: use **Save As** to
+keep them in a new project, with the files the project uses. Or open the project where it is now: AV Gen
+offers the changes that were not saved.
+
 ## A panel has vanished, or the world fills the whole window
 
 Open it from the **View** menu.
