@@ -139,4 +139,6 @@ Google's pages again before Gemini is offered.
 - **Houdini Apprentice** is for non-commercial work only.
 - **A self-built copy has two extras** the download leaves out: the denoiser for path-traced pictures and the
   Beat This! beat finder.
+- **Projects in Finder.** A project is one item, `Name.avgen`, and a double click opens it once AV Gen is installed. For a
+  self-built copy, run `tools/self_built_app.sh` in the AV Gen folder first, and again after each build.
 - **A company-managed Mac** may block Homebrew, new apps or audio drivers. Ask whoever manages it.

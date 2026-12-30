@@ -124,6 +124,8 @@ for need in Info.plist MacOS/avgen Resources/VERSION.json Resources/THIRD-PARTY.
             Resources/studio-plugin/.claude-plugin/plugin.json Resources/assets/manifest.json; do
     [ -s "$APP/Contents/$need" ] || die "missing from the app: $need"
 done
+[ "$(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$APP/Contents/Info.plist")" = com.avgen.project ] \
+    || die "Info.plist does not say that .avgen projects open in this app"
 MODEL="$RES/models/beat_this"
 if [ -e "$MODEL" ]; then
     for need in beat_this_model.json LICENSE-beat_this.txt BeatThis.mlmodelc/weights/weight.bin; do

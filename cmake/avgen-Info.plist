@@ -28,6 +28,55 @@
     <string>AVGen</string>
     <key>CFBundleIconFile</key>
     <string>AVGen</string>
+    <!-- ADR-3411: a project package. Finder shows Name.avgen as one file, and a double click opens it here. macOS draws the
+         icon from the app's own. src/app/project_package.hpp holds the same ending. -->
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.avgen.project</string>
+            <key>UTTypeDescription</key>
+            <string>AV Gen Project</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.package</string>
+                <string>public.composite-content</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>avgen</string>
+                </array>
+            </dict>
+            <key>UTTypeIcons</key>
+            <dict>
+                <key>UTTypeIconBadgeName</key>
+                <string>AVGen</string>
+                <key>UTTypeIconText</key>
+                <string>PROJECT</string>
+            </dict>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>AV Gen Project</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSTypeIsPackage</key>
+            <true/>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.avgen.project</string>
+            </array>
+            <key>CFBundleTypeIconSystemGenerated</key>
+            <true/>
+        </dict>
+    </array>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
