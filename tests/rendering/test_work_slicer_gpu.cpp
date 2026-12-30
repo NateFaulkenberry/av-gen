@@ -606,6 +606,65 @@ TEST_CASE("a frame after a cut is the picture it was without the slicer", "[gpu]
     CHECK(std::memcmp(with.data(), without.data(), with.size() * sizeof(float)) == 0);
 }
 
+TEST_CASE("a frame that loses a piece sends nothing after it, in whichever world the piece was", "[gpu][slices][portal][adr3274]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 640, H = 360; // large enough for unmeasured passes to be waited for
+    scene::Scene here = testing::denseEntityGrid(5);
+    scene::Scene there = testing::denseEntityGrid(3);
+    scene::Scene third = testing::denseEntityGrid(2);
+    struct Case {
+        const char* what;
+        bool portal, nested, crossed;
+    };
+    const Case c = GENERATE(Case{"no portal", false, false, false}, Case{"a portal", true, false, false},
+                            Case{"a portal in a portal", true, true, false}, Case{"a crossed portal", true, false, true},
+                            Case{"a crossed portal to a portal", true, true, true});
+    CAPTURE(c.what);
+    here.portal.world = c.portal ? &there : nullptr;
+    here.portal.crossed = c.crossed;
+    there.portal.world = c.nested ? &third : nullptr;
+
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    REQUIRE(renderer.resize(W, H).has_value());
+    renderer.setSplitSubmissions(true);
+    renderer.slicer().forceRows(0);
+    // The innermost world is drawn first, so the frame's first pieces are its own.
+    std::uint64_t atLoss = 0;
+    int pieces = 0;
+    ctx->setLosePieceForTest([&](std::string_view) {
+        if (++pieces != 2) {
+            return false;
+        }
+        atLoss = ctx->submissions();
+        return true;
+    });
+    wgpu::TextureDescriptor td{};
+    td.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc;
+    td.size = {W, H, 1};
+    td.format = wgpu::TextureFormat::RGBA8Unorm;
+    const wgpu::Texture texture = ctx->device().CreateTexture(&td);
+    const gpu::TargetView target{.view = texture.CreateView(), .format = td.format, .width = W, .height = H};
+    FrameTime t{};
+    wgpu::CommandEncoder encoder = ctx->device().CreateCommandEncoder();
+    REQUIRE(renderer.render(encoder, here, t, target).has_value()); // the caller asks `stoppedWork()`
+    REQUIRE(atLoss > 0);
+    CHECK(pieces == 2);
+    CHECK(ctx->submissions() == atLoss);
+    CHECK_FALSE(renderer.stoppedWork().empty());
+
+    // Only that frame: the next one is drawn whole.
+    ctx->setLosePieceForTest({});
+    t.frameIndex = 1;
+    t.renderTime = 1.0 / 30.0;
+    encoder = ctx->device().CreateCommandEncoder();
+    REQUIRE(renderer.render(encoder, here, t, target).has_value());
+    CHECK(renderer.stoppedWork().empty());
+    CHECK(ctx->submissions() > atLoss);
+    ctx->clearErrors();
+}
+
 TEST_CASE("a waited piece says whether it ran", "[gpu][slices][adr3274]") {
     auto ctx = makeContext();
     wgpu::CommandEncoder encoder = ctx->device().CreateCommandEncoder();

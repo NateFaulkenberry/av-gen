@@ -120,3 +120,14 @@ Measured on a quiet Mac, slicing on against `AVGEN_NO_SLICING=1`, seconds for 60
   a scene swap and a camera cut for the volume and SDF marches and for passes above 40 ms. It stays for cheaper passes, for a
   jump that a route or a cue drives, and for camera cuts and scene swaps in a show.
 - Vertex work is repeated in every band, so a pass that is mostly vertices gains less; the bands grow up to 150 ms there.
+
+## Addendum: a lost piece ends the frame in every world, and between the passes
+
+Two ways a frame went on submitting after a piece had not run, both closed:
+
+- **A portal's other world** is drawn first, inside this world's frame. This world's slicer forgot failures when its own
+  passes began, after that, so a piece lost behind the portal was forgotten and the whole frame followed it. The slicer now
+  begins the frame before the portal's world is drawn, and a frame that lost a piece there draws nothing of its own. Once the
+  camera had crossed, nothing cleared an earlier failure at all; now the next frame starts clean.
+- **The fixed boundaries** between the frame's parts submitted what the encoder held whether or not a piece had been lost.
+  They send nothing after a failure.
