@@ -1,5 +1,6 @@
 #include "ui/shell/command_table.hpp"
 
+#include "api/version.hpp"
 #include "ui/editor_layout.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/shell/workspaces.hpp"
@@ -137,6 +138,9 @@ std::vector<Command> studioCommands() {
     add({"help.troubleshooting", "Troubleshooting", "Help", 1, {}, true, ""});
     add({"help.performance", "Performance Guide", "Help", 1, {}, true, ""});
 
+    // Not live-safe: its dialog would cover a show.
+    add({cmd::kAbout, "About AV Gen", "Help", 2, {}, false, "which version this is"});
+
     // Tools the gates read.
     for (Command& c : out) {
         if (c.id == cmd::kSaveProject) {
@@ -149,6 +153,8 @@ std::vector<Command> studioCommands() {
             c.tools = {session::tool::project_open};
         } else if (c.id == cmd::kNewProject) {
             c.tools = {session::tool::project_create};
+        } else if (c.id == cmd::kAbout) {
+            c.labelFn = [] { return "About AV Gen " + api::version().engine; }; // the version, without opening it
         }
     }
     return out;

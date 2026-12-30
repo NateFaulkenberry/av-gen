@@ -161,7 +161,7 @@ they are skipped, and the Jobs table says so.
   certificate, **Developer ID Installer**: `MACOS_INSTALLER_P12` (base64), `MACOS_INSTALLER_P12_PASSWORD` and
   `MACOS_INSTALLER_IDENTITY` in the `release` environment. With any of them missing the run says so, and the app is signed
   and published without it. An unsigned package is never published: `publish-preview.sh` asks the file itself
-  (`tools/ci/check-pkg.sh`). The app's `CFBundleVersion` is its commit's date and time in UTC (`tools/package_app.sh`), so
+  (`tools/ci/check-pkg.sh`). The app's `CFBundleVersion` is its version, which rises with every commit of main (ADR-3415), so
   a package never replaces a newer app with an older one; publishing refuses a build whose number does not rise.
   Gemini is offered by the script and the package when `OFFER_GEMINI=1` at the top of `install.sh`.
 - **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It runs only while the

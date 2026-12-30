@@ -361,12 +361,14 @@ TEST_CASE("The describe command writes the same artefacts, with no GPU, window o
 
 TEST_CASE("One version identity", "[api][version]") {
     const api::VersionInfo& v = api::version();
-    CHECK(v.engine == api::kEngineVersion);
+    CHECK(v.engine.starts_with(std::string(api::kEngineMajorMinor) + "."));
+    // Three numbers, and after a '+' why it is not a published one (ADR-3415).
+    CHECK(std::regex_match(v.engine, std::regex(R"(\d+\.\d+\.\d+(\+(local|shallow|nogit))?)")));
     CHECK(v.api == api::kApiLevel);
     CHECK(v.projectFormat == 4);
     CHECK(v.sceneFormat == 1);
     CHECK_FALSE(v.revision.empty());
-    CHECK(api::versionLine().find(api::kEngineVersion) != std::string::npos);
+    CHECK(api::versionLine().find("avgen " + v.engine + " (") != std::string::npos);
     const json doc = api::versionDocument();
     CHECK(doc.at("format") == "avgen-version");
     CHECK(doc.at("api") == api::kApiLevel);

@@ -30,7 +30,7 @@ using nlohmann::json;
 
 api::SessionOptions studioSessionOptions() {
     api::SessionOptions options;
-    options.client = api::ClientInfo{api::ClientKind::StudioAgent, "avgen-studio", api::kEngineVersion}; // ADR-2320
+    options.client = api::ClientInfo{api::ClientKind::StudioAgent, "avgen-studio", api::version().engine}; // ADR-2320
     options.permissions.openProjectFolder = true;
     options.permissions.subprocess = true;
     options.permissions.network = true; // ADR-3102: reference.fetch_image, under assets/web_fetch.hpp's rules

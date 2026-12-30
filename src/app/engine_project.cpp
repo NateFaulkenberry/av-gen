@@ -1038,7 +1038,7 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // the live document inline: the scene file on disk is stale, and the project's overlays do not cover every key.
     const bool inlineScene =
         composition() != nullptr && (sceneInline || compositionPath_.empty() || (forCopy && sceneDocumentEdited()));
-    doc["app"] = {{"name", "avgen"}, {"version", api::kEngineVersion}}; // ADR-2150: the one version
+    doc["app"] = {{"name", "avgen"}, {"version", api::version().engine}}; // ADR-2150: the one version
     // Shader layer paths relative to the project, with size and content hash for relinking.
     nlohmann::json shaders = shaderLayers_.toJson();
     for (auto& entry : shaders) {

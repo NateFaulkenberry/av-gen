@@ -221,7 +221,7 @@ json toolCatalogue(const ai::ToolRegistry& registry) {
     return json{{"format", "avgen-tool-catalogue"},
                 {"version", 1},
                 {"api", kApiLevel},
-                {"engine", kEngineVersion},
+                {"engine", kEngineMajorMinor}, // not the counted number: this file is generated and compared (ADR-3415)
                 {"tools", std::move(tools)}};
 }
 

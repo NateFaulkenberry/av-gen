@@ -77,10 +77,15 @@ fi
 
 step "2. install into $STAGE"
 cmake --install "$BUILD" --prefix "$STAGE"
-# Which build this is, as macOS and the double-click installer read it: the commit's date and time in UTC, so a newer build
-# always has the higher number (the version alone stays the same for months).
-plutil -replace CFBundleVersion -string "$(TZ=UTC git -C "$ROOT" show -s --date=format-local:%Y%m%d.%H%M%S --format=%cd HEAD)" \
-    "$APP/Contents/Info.plist"
+# The version is the program's own (0.3.142, ADR-3415), and it is also the number macOS and the double-click installer
+# compare: a later commit of main always has a higher one. They take digits only, so "+local" stays out.
+version="$(plutil -extract engine raw -o - "$RES/VERSION.json")"
+number="${version%%+*}"
+[[ "$number" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected version '$version'"
+for key in CFBundleVersion CFBundleShortVersionString; do
+    plutil -replace "$key" -string "$number" "$APP/Contents/Info.plist"
+done
+[ "$version" = "$number" ] || echo "package_app: WARNING: version $version cannot be published (cmake/GitRevision.cmake says why)" >&2
 
 step "3. allow-list"
 bad=0
