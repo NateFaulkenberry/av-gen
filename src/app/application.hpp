@@ -73,6 +73,7 @@
 #include "ui/studio/store.hpp"
 #include "ui/studio/write_guard.hpp"
 #include "ui/shell/about.hpp"
+#include "ui/shell/whats_new.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
@@ -885,6 +886,9 @@ private:
     ui::shell::CommandRegistry commands_;
     ui::shell::StudioShell shell_;
     ui::shell::AboutDialog about_; // ADR-3415
+    ui::shell::WhatsNewDialog whatsNew_; // ADR-3418
+    std::string versionBefore_; // the version this person had before this one, or empty
+    void noticeNewVersion();
     // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
     std::unique_ptr<ui::kit::ImageCache> imageCache_;
     std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures

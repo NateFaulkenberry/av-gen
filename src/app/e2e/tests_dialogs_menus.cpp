@@ -354,6 +354,20 @@ void addDialogTests(std::vector<TestDef>& out) {
                       .waitFor("closed", [](Driver& d) { return !d.windowOpen("About AV Gen##about"); }, "About to close", 3.0)
                       .take());
 
+    out.push_back(T("dialogs.whats-new", "dialogs", "Help > What's New opens and closes")
+                      .screen("Help > What's New")
+                      .component("Help menu, What's New dialog")
+                      .expect("the dialog opens from the Help menu and fits; Close closes it")
+                      .tag("smoke")
+                      .step("project", needProject, 20.0)
+                      .step("Help > What's New", [](Driver& d) { return openMenuItem(d, "Help", "What's New"); })
+                      .waitFor("it is shown", [](Driver& d) { return d.windowOpen("What's New##whats-new"); }, "What's New", 3.0)
+                      .check("it fits", [](Driver& d) { return insideWindow(d, ImGui::FindWindowByName("What's New##whats-new"), "What's New"); })
+                      .capture("dialogs-whats-new")
+                      .click("Close", exactly("What's New##whats-new", "Close"))
+                      .waitFor("closed", [](Driver& d) { return !d.windowOpen("What's New##whats-new"); }, "What's New to close", 3.0)
+                      .take());
+
     out.push_back(T("dialogs.exit-asks", "dialogs", "File > Exit with unsaved work asks first; Cancel keeps AV Gen open")
                       .screen("Unsaved changes")
                       .component("File > Exit, unsaved-changes dialog")

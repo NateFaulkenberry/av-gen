@@ -2135,6 +2135,9 @@ void Application::initStudioShell() {
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
     commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
     commands_.rebind(ui::shell::cmd::kAbout, [this] { about_.open(); });
+    commands_.rebind(ui::shell::cmd::kWhatsNew,
+                     [this] { whatsNew_.open(ui::shell::loadWhatsNew(executablePath_), versionBefore_); });
+    noticeNewVersion();
     commands_.rebind(ui::shell::cmd::kExit,
                      [this] { requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; }); });
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
@@ -3994,6 +3997,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.saving = engine_->savePending();
     shell_.draw(host, facts);
     about_.draw(shell_.modals(), aboutFacts());
+    whatsNew_.draw(shell_.modals());
     drawTakePlayback();
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
@@ -4816,6 +4820,22 @@ void Application::serviceClaudeAccounts() {
             }
         }
     }
+}
+
+// ADR-3418: the first start of a higher version says so once.
+void Application::noticeNewVersion() {
+    const std::string& now = api::version().engine;
+    std::string& last = settings_.studio.lastVersion;
+    if (last == now) {
+        return;
+    }
+    if (ui::shell::versionRose(last, now)) {
+        versionBefore_ = last;
+        store_->notify({.title = "AV Gen is now " + now, .source = "AV Gen", .actionCommand = ui::shell::cmd::kWhatsNew},
+                       std::chrono::steady_clock::now());
+    }
+    last = now;
+    saveSettings();
 }
 
 void Application::saveSettings() {

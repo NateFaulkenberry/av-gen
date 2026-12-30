@@ -138,7 +138,8 @@ std::vector<Command> studioCommands() {
     add({"help.troubleshooting", "Troubleshooting", "Help", 1, {}, true, ""});
     add({"help.performance", "Performance Guide", "Help", 1, {}, true, ""});
 
-    // Not live-safe: its dialog would cover a show.
+    // Not live-safe: their dialogs would cover a show.
+    add({cmd::kWhatsNew, "What's New", "Help", 2, {}, false, "what changed in the last versions"});
     add({cmd::kAbout, "About AV Gen", "Help", 2, {}, false, "which version this is"});
 
     // Tools the gates read.

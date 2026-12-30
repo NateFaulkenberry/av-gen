@@ -405,3 +405,12 @@ TEST_CASE("the folder for finished videos is kept, and is inside the project unt
     wrong["studio"]["videosFolder"] = "Films"; // no folder of its own to start from
     CHECK(app::AppSettings::fromJson(wrong)->studio.videosFolder.empty());
 }
+
+TEST_CASE("the version that last started is kept", "[app][settings][whats-new]") {
+    app::AppSettings settings;
+    CHECK(settings.studio.lastVersion.empty());
+    settings.studio.lastVersion = "0.3.142";
+    const auto loaded = app::AppSettings::fromJson(settings.toJson());
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->studio.lastVersion == "0.3.142");
+}

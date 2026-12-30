@@ -18,6 +18,8 @@ struct AboutFacts {
     std::string system;    // "macOS 27.3, Apple M3 Max", or empty
 };
 
+// "2026-12-30" -> "30 Dec 2026"; anything else as it is.
+[[nodiscard]] std::string dayInWords(const std::string& iso);
 // "Built from 4f31c02ab9de, 30 Dec 2026."
 [[nodiscard]] std::string aboutBuiltFrom(const AboutFacts& facts);
 // What the part after a '+' means, in one sentence; empty for a published number.

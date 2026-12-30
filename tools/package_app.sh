@@ -87,6 +87,8 @@ for key in CFBundleVersion CFBundleShortVersionString; do
 done
 [ "$version" = "$number" ] || echo "package_app: WARNING: version $version cannot be published (cmake/GitRevision.cmake says why)" >&2
 
+python3 "$ROOT/tools/ci/whats_new.py" > "$RES/whats-new.json" # Help > What's New (ADR-3418)
+
 step "3. allow-list"
 bad=0
 [ "$(ls -A "$STAGE")" = "AV Gen.app" ] || die "something was installed beside AV Gen.app: $(ls -A "$STAGE")"
@@ -117,13 +119,16 @@ while IFS= read -r -d '' f; do
             cmp -s "$ROOT/${rel#Resources/}" "$f" || { echo "  differs from the fetched model: $rel"; bad=1; }
             continue ;;
         Resources/install.sh) src="install.sh" ;;
+        Resources/whats-new.json)
+            python3 "$ROOT/tools/ci/whats_new.py" | cmp -s - "$f" || { echo "  not the list of this commit: $rel"; bad=1; }
+            continue ;;
         *) echo "  not in the layout: $rel"; bad=1; continue ;;
     esac
     git -C "$ROOT" ls-files --error-unmatch -- "$src" >/dev/null 2>&1 || { echo "  not a tracked file: $rel"; bad=1; }
     cmp -s "$ROOT/$src" "$f" || { echo "  differs from the tracked file: $rel"; bad=1; }
 done < <(find "$APP" -type f -print0)
 [ "$bad" = 0 ] || die "the app has files outside the layout (cmake/InstallApp.cmake)"
-for need in Info.plist MacOS/avgen Resources/VERSION.json Resources/THIRD-PARTY.md Resources/LICENSE \
+for need in Info.plist MacOS/avgen Resources/VERSION.json Resources/whats-new.json Resources/THIRD-PARTY.md Resources/LICENSE \
             Resources/Assets.car Resources/AVGen.icns \
             Resources/docs/api/README.md Resources/schemas/tool-catalogue.json \
             Resources/studio-plugin/.claude-plugin/plugin.json Resources/assets/manifest.json; do
