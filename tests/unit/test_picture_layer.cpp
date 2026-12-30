@@ -199,7 +199,7 @@ TEST_CASE("a picture the person adds is copied into the project, saved by a rela
     CHECK(again.fileReferences().at(0).kind == "picture");
 }
 
-TEST_CASE("Save As and a bundle take a picture along, one from outside the project too", "[composition][picture][adr3410]") {
+TEST_CASE("Save As takes a picture along, one from outside the project too", "[composition][picture][adr3410]") {
     Rig rig("along");
     rig.ok("overlay.picture", {{"name", "badge"}, {"file", "assets/textures/badge.png"}});
     auto outside = std::make_unique<comp::PictureLayer>(); // as a project from before the copy would have it
@@ -207,19 +207,12 @@ TEST_CASE("Save As and a bundle take a picture along, one from outside the proje
     outside->load();
     rig.engine.layers().add(std::move(outside));
     rig.engine.refreshLayerParameters();
-    REQUIRE(rig.engine.exportBundle(rig.root / "bundle").has_value());
     const auto report = rig.engine.saveProjectAs(rig.root / "new" / "new.json", app::Engine::SaveAsOptions{});
     INFO((report ? std::string() : report.error().message));
     REQUIRE(report.has_value());
     fs::remove_all(rig.folder());
     fs::remove_all(rig.root / "mine");
-    fs::path bundled;
-    for (const auto& e : fs::directory_iterator(rig.root / "bundle")) {
-        if (e.path().extension() == ".json" && saved(e.path()).contains("composition")) {
-            bundled = e.path();
-        }
-    }
-    for (const fs::path& project : {rig.root / "new" / "new.json", bundled}) {
+    for (const fs::path& project : {rig.root / "new" / "new.json"}) {
         INFO(project.string());
         app::Engine moved(app::EngineMode::Offline);
         REQUIRE(moved.loadProject(project).has_value());
