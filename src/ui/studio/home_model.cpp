@@ -91,7 +91,7 @@ HomeModel buildHome(const std::vector<app::RecentEntry>& recent, const HomeOptio
     }
     m.firstRun = recent.empty();
     if (m.firstRun) {
-        m.firstRunText = "A project is a folder that holds your world, its music, its assets and its results. "
+        m.firstRunText = "A project is one item in Finder that holds your world, its music, its assets and its results. "
                          "You choose where each one lives when you create it.";
     }
 

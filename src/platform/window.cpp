@@ -484,7 +484,7 @@ void Window::saveFileDialog(SaveKind kind, std::function<void(std::string)> onCh
         return;
     }
     pendingDialog_ = std::move(onChosen);
-    static const SDL_DialogFileFilter projectFilters[] = {{"avgen project", "json"}};
+    static const SDL_DialogFileFilter projectFilters[] = {{"AV Gen project", "avgen"}};
     static const SDL_DialogFileFilter sceneFilters[] = {{"avgen scene", "json"}};
     // QuickTime first: it is the container ProRes needs, and ProRes is the default codec.
     static const SDL_DialogFileFilter videoFilters[] = {{"QuickTime movie", "mov"},

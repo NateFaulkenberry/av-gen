@@ -176,7 +176,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                   30.0)
             .check("written where chosen",
                    [](Driver& d) -> std::optional<std::string> {
-                       const fs::path want = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                       const fs::path want = projectsFolder() / (std::string(kShowName) + ".avgen") / (std::string(kShowName) + ".json");
                        std::error_code ec;
                        if (!fs::exists(want, ec)) {
                            return fmt::format("no {} on disk (the session says {})", want.string(),
@@ -501,7 +501,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("Home", atHome, 20.0)
             .step("the earlier project is there",
                   [](Driver& d) {
-                      const fs::path f = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                      const fs::path f = projectsFolder() / (std::string(kShowName) + ".avgen") / (std::string(kShowName) + ".json");
                       std::error_code ec;
                       if (!fs::exists(f, ec)) {
                           return StepResult::skip("needs project.create-save-reopen's project");
@@ -620,7 +620,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("Home", atHome, 20.0)
             .step("the earlier project is there",
                   [](Driver& d) {
-                      const fs::path f = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                      const fs::path f = projectsFolder() / (std::string(kShowName) + ".avgen") / (std::string(kShowName) + ".json");
                       std::error_code ec;
                       if (!fs::exists(f, ec)) {
                           return StepResult::skip("needs project.create-save-reopen's project");
@@ -661,7 +661,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("Home", atHome, 20.0)
             .step("the earlier project is there",
                   [](Driver& d) {
-                      const fs::path f = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                      const fs::path f = projectsFolder() / (std::string(kShowName) + ".avgen") / (std::string(kShowName) + ".json");
                       std::error_code ec;
                       if (!fs::exists(f, ec)) {
                           return StepResult::skip("needs project.create-save-reopen's project");
@@ -1476,7 +1476,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                   [](Driver& d) {
                       const fs::path dir = projectsFolder() / "Far Scene";
                       std::error_code ec;
-                      for (const char* old : {"Far Scene", "Far Copy", "Far Copy Two"}) {
+                      for (const char* old : {"Far Scene", "Far Copy.avgen", "Far Copy Two.avgen"}) {
                           fs::remove_all(projectsFolder() / old, ec);
                       }
                       fs::create_directories(dir / "scenes", ec);
@@ -1526,7 +1526,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                20.0)
             .check("the copy has the file, and the first project is as it was", [](Driver&) -> std::optional<std::string> {
                 std::error_code ec;
-                if (!fs::is_regular_file(projectsFolder() / "Far Copy" / "entities" / "craft.profile.json", ec)) {
+                if (!fs::is_regular_file(projectsFolder() / "Far Copy.avgen" / "entities" / "craft.profile.json", ec)) {
                     return std::string("entities/craft.profile.json is not in the copy");
                 }
                 if (fs::exists(projectsFolder() / "Far Scene" / "Far Scene.scene.json", ec)) {
@@ -1537,7 +1537,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("that file goes missing, and an edit",
                   [](Driver& d) {
                       std::error_code ec;
-                      fs::remove(projectsFolder() / "Far Copy" / "entities" / "craft.profile.json", ec);
+                      fs::remove(projectsFolder() / "Far Copy.avgen" / "entities" / "craft.profile.json", ec);
                       std::string err;
                       (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 41.25}}, &err);
                       return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
@@ -1555,7 +1555,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                     }
                 }
                 std::error_code ec;
-                if (fs::exists(projectsFolder() / "Far Copy Two", ec)) {
+                if (fs::exists(projectsFolder() / "Far Copy Two.avgen", ec)) {
                     return std::string("the refused copy left a folder behind");
                 }
                 if (d.projectFile().filename() != "Far Copy.json" || !d.store().session.dirty()) {

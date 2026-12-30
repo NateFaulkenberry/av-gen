@@ -188,7 +188,7 @@ struct NewProjectRequest {
 [[nodiscard]] std::string projectNameProblem(const std::string& name);
 // The trimmed name.
 [[nodiscard]] std::string cleanProjectName(const std::string& name);
-// <location>/<Name>/<Name>.json
+// <location>/<Name>.avgen/<Name>.json: a package (ADR-3411).
 [[nodiscard]] std::filesystem::path projectFileFor(const std::filesystem::path& location, const std::string& name);
 
 // Does a file or folder exist (Studio's own check; injected so the flows stay pure).
@@ -216,7 +216,7 @@ struct SaveRequest {
     bool gone = false;              // ADR-3414: it is no longer where it was opened
 };
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeSaveFlow(SaveRequest request, ExistsProbe exists);
-// Save As into a new project folder <location>/<Name>/ (the same naming as New project).
+// Save As into a new package <location>/<Name>.avgen (the same naming as New project).
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeSaveAsFlow(std::filesystem::path location, std::string name,
                                                          ExistsProbe exists);
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeCheckProjectFlow(std::filesystem::path file);

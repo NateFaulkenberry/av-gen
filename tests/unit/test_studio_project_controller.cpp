@@ -131,7 +131,7 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
     REQUIRE(rig.settle());
     INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));
     REQUIRE_FALSE(rig.controller->failure().has_value());
-    const fs::path file = rig.projects / "Tide Garden" / "Tide Garden.json";
+    const fs::path file = rig.projects / "Tide Garden.avgen" / "Tide Garden.json";
     CHECK(fs::exists(file));
     CHECK(fs::exists(file.parent_path() / "Tide Garden.scene.json"));
     REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
@@ -173,7 +173,7 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
         REQUIRE(rig.controller->saveAs(rig.projects, "Tide Garden Two"));
         REQUIRE(rig.settle());
         REQUIRE_FALSE(rig.controller->failure().has_value());
-        const fs::path copy = rig.projects / "Tide Garden Two" / "Tide Garden Two.json";
+        const fs::path copy = rig.projects / "Tide Garden Two.avgen" / "Tide Garden Two.json";
         REQUIRE(rig.until([&] { return fs::path(rig.store.session.project.file) == copy; }));
         CHECK(rig.controller->documentId() == before);
         r.name = "Another";
@@ -267,8 +267,8 @@ TEST_CASE("A project the person opens from outside every read root is granted an
     const fs::path outside = fs::temp_directory_path() / ("avgen-a1-outside-" + std::to_string(::getpid()));
     fs::remove_all(outside);
     fs::create_directories(outside);
-    fs::copy(rig.projects / "Moved", outside / "Moved", fs::copy_options::recursive);
-    const fs::path file = outside / "Moved" / "Moved.json";
+    fs::copy(rig.projects / "Moved.avgen", outside / "Moved.avgen", fs::copy_options::recursive);
+    const fs::path file = outside / "Moved.avgen" / "Moved.json";
     REQUIRE(fs::exists(file));
     const int grantsBefore = rig.grants;
 
@@ -367,7 +367,7 @@ TEST_CASE("Check again: project.refresh_assets updates the banner without a revi
     CHECK_FALSE(rig.controller->appState().degraded);
 
     // The folder changes behind Studio's back: session.info (as the store last saw it) still says ok.
-    const fs::path assets = rig.projects / "Tide Garden" / "assets";
+    const fs::path assets = rig.projects / "Tide Garden.avgen" / "assets";
     REQUIRE(fs::is_directory(assets));
     fs::remove_all(assets);
     CHECK_FALSE(rig.controller->appState().degraded);
@@ -494,7 +494,7 @@ TEST_CASE("A save asked for while another project action runs says why nothing w
           "[studio][controller][save]") {
     Rig rig;
     openNewProject(rig, "Busy");
-    REQUIRE(rig.controller->check(rig.projects / "Busy" / "Busy.json")); // in flight until a frame answers it
+    REQUIRE(rig.controller->check(rig.projects / "Busy.avgen" / "Busy.json")); // in flight until a frame answers it
     CHECK_FALSE(rig.controller->save());
     CHECK(said(rig, "Not saved: Studio is still checking the project. Try again when it finishes."));
     CHECK_FALSE(rig.controller->saveAs(rig.projects, "Busy copy"));
@@ -504,7 +504,7 @@ TEST_CASE("A save asked for while another project action runs says why nothing w
 TEST_CASE("Nothing saves during a show, and each way of asking says so", "[studio][controller][save]") {
     Rig rig;
     openNewProject(rig, "Shown");
-    const fs::path file = rig.projects / "Shown" / "Shown.json";
+    const fs::path file = rig.projects / "Shown.avgen" / "Shown.json";
     recordEdit(rig, 0.5f);
     REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
     const auto written = fs::last_write_time(file);
@@ -659,7 +659,7 @@ TEST_CASE("Studio says once that the open project was renamed, and Save As goes 
     rig.frame();
     CHECK(told() == 1);
     CHECK_FALSE(rig.store.session.project.writable);
-    CHECK(rig.controller->studioFacts().gone);
+    CHECK(rig.controller->appState().gone);
     REQUIRE(rig.controller->saveAs(rig.projects, "Kept"));
     REQUIRE(rig.settle());
     INFO((rig.controller->failure() ? rig.controller->failure()->error.message : std::string()));

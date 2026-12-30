@@ -407,8 +407,7 @@ void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHo
     const std::string name = cleanProjectName(ui.name.data());
     if (!name.empty() && !ui.location.empty()) {
         kit::formIndent(column);
-        kit::caption("Creates " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home) +
-                     "/");
+        kit::caption("Creates " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home));
     }
 
     kit::gap(kit::Gap::Section);
@@ -486,8 +485,7 @@ void drawSaveAsSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& 
     }
     if (const std::string name = cleanProjectName(ui.copyName.data()); !name.empty() && !ui.location.empty()) {
         kit::formIndent(column);
-        kit::caption("Saves to " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home) +
-                     "/");
+        kit::caption("Saves to " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home));
     }
     const kit::DialogButton buttons[] = {
         {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},

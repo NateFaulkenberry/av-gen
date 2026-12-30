@@ -12,7 +12,11 @@ features: command.file.save-project, command.file.export-for-sharing
 
 # Projects and Files
 
-A **project** is a single JSON document holding everything you authored: parameter values,
+A project is one item in Finder: `Name.avgen`. Double-click it to open it in AV Gen. New Project and Save As make one, and
+everything the project uses can live inside it: right-click it and choose **Show Package Contents** to look. Projects kept in
+ordinary folders open and save as before, where they are.
+
+Inside, the **project file** is a single JSON document holding everything you authored: parameter values,
 modulation routes, sources, presets, the timeline, the sequence, composition layers, render
 settings, MIDI and OSC bindings, and references to the files it uses.
 

@@ -6156,7 +6156,23 @@ void Application::saveProjectAsForGate() {
             closeGate_.saveFinished(false);
             return;
         }
-        saveProjectTo(std::filesystem::path(chosen));
+        // A first save makes a package, as New Project does (ADR-3411).
+        const std::filesystem::path given(chosen);
+        const std::string name = package::isPackage(given) || given.extension() == ".json" ? given.stem().string()
+                                                                                             : given.filename().string();
+        const std::filesystem::path file = ui::studio::projectFileFor(given.parent_path(), name);
+        std::error_code ec;
+        if (std::filesystem::symlink_status(file.parent_path(), ec).type() != std::filesystem::file_type::not_found) {
+            store_->notify({.severity = ui::studio::Severity::Error,
+                            .title = "Not saved: " + file.parent_path().filename().string() + " is already there. Choose another name.",
+                            .source = "Project",
+                            .toast = true,
+                            .overShow = true},
+                           std::chrono::steady_clock::now());
+            closeGate_.saveFinished(false);
+            return;
+        }
+        saveProjectTo(file);
         closeGate_.saveFinished(!engine_->revisions().dirty());
     });
 }

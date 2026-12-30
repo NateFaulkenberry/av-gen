@@ -231,7 +231,7 @@ fs::path ProjectController::suggestedLocation() const {
         if (isExample(e.path)) {
             continue;
         }
-        // <location>/<Name>/<Name>.json: the location is the project folder's parent.
+        // <location>/<Name>.avgen/<Name>.json: the location is the package's parent.
         const fs::path location = e.path.parent_path().parent_path();
         std::error_code ec;
         if (!location.empty() && fs::is_directory(location, ec)) {
