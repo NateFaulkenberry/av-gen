@@ -89,38 +89,15 @@ struct CueRequest {
 // Page Up (-1) / Page Down (+1): the entry `delta` steps on, under the same rule; nothing for no list.
 [[nodiscard]] std::optional<CueRequest> keyCue(int delta, int current, int count, bool liveInput);
 
-// ---- cold or warm -----------------------------------------------------------------------------------------------------
+// ---- what an entry says --------------------------------------------------------------------------------------------
 
-struct WarmRecord {
-    std::filesystem::path file;
-    std::int64_t projectStamp = 0; // the project file's modification time, in file_time ticks
-    std::int64_t exeStamp = 0;     // the executable's
-};
-
-class WarmLedger {
-public:
-    WarmLedger() = default;
-    explicit WarmLedger(std::vector<WarmRecord> records) : records_(std::move(records)) {}
-    [[nodiscard]] const std::vector<WarmRecord>& records() const { return records_; }
-    // This machine has loaded `file` as it is now, with this executable.
-    void record(const std::filesystem::path& file, std::int64_t projectStamp, std::int64_t exeStamp);
-    [[nodiscard]] bool warm(const std::filesystem::path& file, std::int64_t projectStamp, std::int64_t exeStamp) const;
-
-private:
-    std::vector<WarmRecord> records_;
-};
-
-// A file's modification time as a number (0 when it cannot be read).
-[[nodiscard]] std::int64_t fileStamp(const std::filesystem::path& file);
-
-enum class EntryHealth : std::uint8_t { Ready, Cold, Missing };
+enum class EntryHealth : std::uint8_t { Ready, Missing };
 struct EntryStatus {
     EntryHealth health = EntryHealth::Ready;
-    std::string text; // "", "cold: may hitch on its first cue", "file not found"
+    std::string text; // "", "file not found"
 };
-[[nodiscard]] EntryStatus entryStatus(const SetListEntry& entry, const WarmLedger& ledger, std::int64_t exeStamp);
+[[nodiscard]] EntryStatus entryStatus(const SetListEntry& entry);
 
-inline constexpr const char* kColdWarning = "cold: the first cue may hitch while shaders compile";
 inline constexpr const char* kMissingText = "file not found";
 
 } // namespace avgen::app

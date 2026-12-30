@@ -95,35 +95,23 @@ TEST_CASE("The warm ledger is part of the settings", "[setlist][settings][adr242
     CHECK_FALSE(app::AppSettings{}.toJson().at("live").contains("setList"));
 }
 
-TEST_CASE("An entry is cold until this machine has loaded it, and again when the project or the app changes",
-          "[setlist][adr2425]") {
-    const fs::path root = testsupport::processTempDir() / "setlist-warm";
+TEST_CASE("An entry says something only when its file is not there", "[setlist][adr2425]") {
+    const fs::path root = testsupport::processTempDir() / "setlist-missing";
     fs::remove_all(root);
-    const fs::path file = fixture(root, "Warmth");
+    const fs::path file = fixture(root, "Here");
     app::SetList list;
     REQUIRE(list.add(file));
     const app::SetListEntry& entry = list.entries()[0];
-    app::WarmLedger ledger;
-    constexpr std::int64_t exe = 1000;
-
-    CHECK(app::entryStatus(entry, ledger, exe).health == app::EntryHealth::Cold);
-    CHECK(app::entryStatus(entry, ledger, exe).text == app::kColdWarning);
-
-    ledger.record(file, app::fileStamp(file), exe);
-    CHECK(app::entryStatus(entry, ledger, exe).health == app::EntryHealth::Ready);
-    CHECK(app::entryStatus(entry, ledger, exe).text.empty());
-    CHECK(app::entryStatus(entry, ledger, exe + 1).health == app::EntryHealth::Cold); // the app was rebuilt
-
-    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::hours(1)); // the project was edited
-    CHECK(app::entryStatus(entry, ledger, exe).health == app::EntryHealth::Cold);
+    CHECK(app::entryStatus(entry).health == app::EntryHealth::Ready);
+    CHECK(app::entryStatus(entry).text.empty());
 
     fs::remove_all(root);
-    const app::EntryStatus gone = app::entryStatus(entry, ledger, exe);
+    const app::EntryStatus gone = app::entryStatus(entry);
     CHECK(gone.health == app::EntryHealth::Missing);
     CHECK(gone.text == app::kMissingText);
 }
 
-TEST_CASE("The set list's rows say which entry plays, which is cold and which cannot be cued", "[setlist][ui][adr2425]") {
+TEST_CASE("The set list's rows say which entry plays and which cannot be cued", "[setlist][ui][adr2425]") {
     const fs::path root = testsupport::processTempDir() / "setlist-rows";
     fs::remove_all(root);
     const fs::path a = fixture(root, "One");
@@ -134,23 +122,21 @@ TEST_CASE("The set list's rows say which entry plays, which is cold and which ca
     list.add(b);
     list.add(c);
     fs::remove_all(root / "Three");
-    app::WarmLedger ledger;
-    ledger.record(a, app::fileStamp(a), 5);
 
-    ui::studio::SetListView view = ui::studio::buildSetListView(list, ledger, 5, a);
+    ui::studio::SetListView view = ui::studio::buildSetListView(list, a);
     REQUIRE(view.rows.size() == 3);
     CHECK(view.rows[0].current);
     CHECK_FALSE(view.rows[0].canCue); // already playing
     CHECK(view.rows[0].status.empty());
-    CHECK(view.rows[1].status == app::kColdWarning);
+    CHECK(view.rows[1].status.empty()); // never loaded on this machine, and nothing is said of that
     CHECK(view.rows[1].canCue);
-    CHECK(view.rows[1].tone == ui::studio::Tone::Warn);
+    CHECK(view.rows[1].tone == ui::studio::Tone::Normal);
     CHECK(view.rows[2].status == app::kMissingText);
     CHECK_FALSE(view.rows[2].canCue);
     CHECK(view.canPrev);
     CHECK(view.canNext);
 
-    view = ui::studio::buildSetListView(app::SetList{}, ledger, 5, a);
+    view = ui::studio::buildSetListView(app::SetList{}, a);
     CHECK(view.rows.empty());
     CHECK(view.empty == ui::studio::kSetListEmpty);
     CHECK_FALSE(view.canNext);

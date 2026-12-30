@@ -4,7 +4,7 @@
   2026-12-07).
 - Builds on ADR-1063 (the live scene switcher), ADR-1705 (mapped Next and Previous), ADR-2411/2412 (the per-tool live
   policy), ADR-2416 (the Perform screen).
-- Code: `app/set_list.*` (the list, who may cue, cold or warm), `app/settings.*` (`live.setList`, `live.warmed`),
+- Code: `app/set_list.*` (the list, who may cue, what an entry says), `app/settings.*` (`live.setList`),
   `app/application.cpp` (`cue`, `setListChanged`, `noteWarmProject`), `ui/studio/set_list_view.*`,
   `ui/workspace/perform_workspace.*`.
 - Tests: `tests/unit/test_set_list.cpp`.
@@ -23,11 +23,10 @@
 3. **Cues come only from the person.** `CueSource` names every way a cue can arrive; `cueRefusal` refuses `Agent` and
    `External`. There is no tool that cues, and the live policy already holds `project.open` as Never for the assistant and
    every external session during a show (ADR-2412), so there is no second door; `test_set_list.cpp` pins both.
-4. **The cold-cache warning.** A cue is a project load and can hitch while shaders compile for a scene this machine has
-   not run. Each entry says so: "cold: the first cue may hitch while shaders compile". "Warm" is a ledger of loads this
-   machine has done, stamped with the project file's and the executable's modification times, so an edited project or a
-   rebuilt app is cold again (conservative on purpose). An entry whose file is gone says "file not found" and cannot be
-   cued. U-16 (precompiling before a cue) would remove the warning; it is not built.
+4. **An entry whose file is gone says "file not found"** and cannot be cued. Nothing else is said of an entry. The first
+   version also warned "cold: the first cue may hitch while shaders compile", from a ledger of loads this machine had
+   done; the owner had the note removed on 30 December 2026, and the ledger (`live.warmed` in the settings) is no longer
+   read or added to. A cue can still hitch on a scene this machine has not run; a loading bar is the planned cure.
 5. **Perform shows the list** above the performer controls: rows with the entry playing marked, Cue buttons, Previous and
    Next, and the hint. An empty list says where to add projects (Show setup, F-8).
 
@@ -35,5 +34,5 @@
 
 - A machine with no set list has no Page Up / Page Down scene switching until the person adds projects. That is the point
   of Q4.
-- The ledger only learns of a project when it loads while listed; a first cue of a never-opened entry is the hitch the
-  warning is for. Opening it once before the show (from Show setup or by hand) warms it.
+- Opening a project once before the show (from Show setup or by hand) compiles its shaders, so its first cue does not
+  wait for them.

@@ -151,15 +151,14 @@ struct AppSettings {
         std::map<std::string, std::vector<audio::InputSource>> inputSources;
         // ...and which of its channels make the main mix (0-based; 1-based in the file). Absent = every channel.
         std::map<std::string, std::vector<std::uint32_t>> inputMain;
-        // ADR-2425: the set list, the performer's own projects in play order (absolute paths), and the ledger of loads this
-        // machine has done (project file and executable stamps), which the list reads as cold or warm. This machine's.
+        // ADR-2425: the set list, the performer's own projects in play order (absolute paths). This machine's.
         std::vector<std::string> setList;
         struct Warmed {
             std::string file;
             std::int64_t project = 0;
             std::int64_t exe = 0;
         };
-        std::vector<Warmed> warmed;
+        std::vector<Warmed> warmed; // no longer read or added to; carried, so a file that has it keeps it
         // ADR-3062: the live quality rung each project last settled at on this machine (absolute project path -> rung),
         // where its next open starts. This machine's GPU, so not in the project.
         std::map<std::string, std::size_t> lastRung;

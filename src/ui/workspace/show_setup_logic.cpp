@@ -54,9 +54,6 @@ std::string setListSummary(const SetupFacts& facts) {
         return "The set list is empty: Page Up, Page Down and a MIDI program change will cue nothing.";
     }
     std::string text = fmt::format("{} in the set list", facts.setListEntries);
-    if (facts.setListCold > 0) {
-        text += fmt::format(", {} cold (the first cue may hitch)", facts.setListCold);
-    }
     if (facts.setListMissing > 0) {
         text += fmt::format(", {} with the file missing", facts.setListMissing);
     }

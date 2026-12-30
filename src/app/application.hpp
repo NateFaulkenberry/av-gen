@@ -762,8 +762,6 @@ private:
     std::unique_ptr<TakePlayback> watching_;        // a take being played in Studio
     bool watchingClosedInput_ = false;              // live input was on, and comes back at Stop
     std::string watchProblem_;
-    WarmLedger warmLedger_;                         // ADR-2425: the loads this machine has done (cold or warm)
-    std::int64_t exeStamp_ = 0;                     // the executable's modification time, one half of a warm stamp
     std::optional<ResponseCarry> carryResponse_;    // ADR-1063: the performer's response, across a switch
     std::optional<std::filesystem::path> resumePlayAfterSwitch_; // ADR-1342: the switched-to scene to start playing
     void switchLiveScene(int index);
@@ -771,7 +769,6 @@ private:
     // whose file is gone; otherwise switches. Returns whether it switched.
     bool cue(const CueRequest& request);
     void setListChanged();      // the list was edited: saved, the legacy panel's labels refreshed
-    void noteWarmProject();     // the open project is in the list and loaded: this machine has compiled it now
     [[nodiscard]] ui::studio::SetListView setListView() const;
     [[nodiscard]] std::filesystem::path takesFolder() const;
     [[nodiscard]] ui::workspace::TakesView takesList(); // the project's takes, for Show setup and Perform

@@ -2,8 +2,7 @@
 
 namespace avgen::ui::studio {
 
-SetListView buildSetListView(const app::SetList& list, const app::WarmLedger& ledger, std::int64_t exeStamp,
-                             const std::filesystem::path& openProject) {
+SetListView buildSetListView(const app::SetList& list, const std::filesystem::path& openProject) {
     SetListView view;
     if (list.empty()) {
         view.empty = kSetListEmpty;
@@ -12,7 +11,7 @@ SetListView buildSetListView(const app::SetList& list, const app::WarmLedger& le
     const int current = list.indexOf(openProject);
     for (std::size_t i = 0; i < list.size(); ++i) {
         const app::SetListEntry& e = list.entries()[i];
-        const app::EntryStatus st = app::entryStatus(e, ledger, exeStamp);
+        const app::EntryStatus st = app::entryStatus(e);
         SetListRow row;
         row.index = static_cast<int>(i);
         row.name = e.name;

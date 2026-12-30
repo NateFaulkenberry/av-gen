@@ -2401,9 +2401,7 @@ ui::workspace::SetupFacts Application::showSetupFacts() const {
     const ui::studio::SetListView view = setListView();
     f.setListEntries = view.rows.size();
     for (const ui::studio::SetListRow& row : view.rows) {
-        if (row.status == kColdWarning) {
-            ++f.setListCold;
-        } else if (row.status == kMissingText) {
+        if (row.status == kMissingText) {
             ++f.setListMissing;
         }
     }
@@ -5769,14 +5767,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
         // ADR-2425: the scenes a performer steps through are the set list: their own projects, in their order.
         setList_ = SetList::fromPaths(settings_.live.setList);
-        {
-            std::vector<WarmRecord> records;
-            for (const auto& w : settings_.live.warmed) {
-                records.push_back(WarmRecord{w.file, w.project, w.exe});
-            }
-            warmLedger_ = WarmLedger(std::move(records));
-        }
-        exeStamp_ = fileStamp(executablePath_);
         setListChanged();
         panel_->onStartProjection = [this] { startProjection(); };
         panel_->onStopProjection = [this] { stopProjection(); };
@@ -6254,27 +6244,8 @@ void Application::setListChanged() {
     saveSettings();
 }
 
-void Application::noteWarmProject() {
-    const int at = setList_.indexOf(engine_->projectPath());
-    if (at < 0) {
-        return;
-    }
-    const std::filesystem::path& file = setList_.entries()[static_cast<std::size_t>(at)].file;
-    const std::int64_t stamp = fileStamp(file);
-    if (warmLedger_.warm(file, stamp, exeStamp_)) {
-        return;
-    }
-    warmLedger_.record(file, stamp, exeStamp_);
-    settings_.live.warmed.clear();
-    for (const WarmRecord& r : warmLedger_.records()) {
-        settings_.live.warmed.push_back({r.file.string(), r.projectStamp, r.exeStamp});
-    }
-    saveSettings();
-}
-
 ui::studio::SetListView Application::setListView() const {
-    return ui::studio::buildSetListView(setList_, warmLedger_, exeStamp_,
-                                        engine_ != nullptr ? engine_->projectPath() : std::filesystem::path{});
+    return ui::studio::buildSetListView(setList_, engine_ != nullptr ? engine_->projectPath() : std::filesystem::path{});
 }
 
 void Application::serviceLiveScenes() {
@@ -6290,9 +6261,6 @@ void Application::serviceLiveScenes() {
             }
         }
         resumePlayAfterSwitch_.reset(); // once: the open finished (or failed); either way the request is spent
-    }
-    if (!pendingOpen_) {
-        noteWarmProject(); // a listed project that has loaded is compiled on this machine now
     }
     // A program change from a device, or a mapped Next / Previous (ADR-1063, ADR-1705): the person's own hardware.
     if (const auto request = controlCue(engine_->control().takeProgramChange(), engine_->control().takeLiveSceneSteps(),
