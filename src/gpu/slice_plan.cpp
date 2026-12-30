@@ -163,11 +163,19 @@ void BandWalk::done(double ms) {
     const Band b = next();
     const std::uint32_t rows = b.end - b.begin;
     next_ = b.end;
+    // One small band past the limit is not believed: a shader still being compiled at its first draw, or another
+    // program on the GPU, takes that long once. Nothing is learnt from it; a second in a row is the pass.
+    const bool slow = rows < 2 * tuning_.minRows && ms > tuning_.refuseAboveMs;
+    if (slow && !slowBefore_) {
+        slowBefore_ = true;
+        return;
+    }
+    slowBefore_ = false;
     ++bands_;
     totalMs_ += ms;
     longestMs_ = std::max(longestMs_, ms);
     minMs_ = bands_ == 1 ? ms : std::min(minMs_, ms);
-    if (rows < 2 * tuning_.minRows && ms > tuning_.refuseAboveMs) {
+    if (slow) {
         stuck_ = true;
     }
     // Halving the rows did not bring the time down by a quarter, or doubling them did not bring it up by a third: most of

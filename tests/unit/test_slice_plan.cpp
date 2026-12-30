@@ -208,6 +208,21 @@ TEST_CASE("A pass that cannot be cut is said to be so", "[gpu][slices][adr3274]"
     CHECK_FALSE(draw(1080, 0.0, t, 300.0, [](std::uint32_t) { return 0.1; }).stuck);
 }
 
+// A driver that finishes compiling a pipeline at its first draw, or a GPU another program holds for a moment, makes
+// one band slow once. The pass is not heavy for that, and a render must not be refused.
+TEST_CASE("One slow band does not refuse a pass; the next one says whether it was the pass", "[gpu][slices][adr3274]") {
+    const SliceTuning t = SliceTuning::render();
+    bool first = true;
+    const auto d = draw(1080, 0.0, t, 0.0, [&](std::uint32_t) {
+        const double ms = first ? 14000.0 : 0.05;
+        first = false;
+        return ms;
+    });
+    CHECK_FALSE(d.stuck);
+    CHECK(d.covered == 1080);
+    CHECK(d.peakRow < 1.0); // the slow one is not what its rows cost
+}
+
 TEST_CASE("The live window cuts only what would hold the display up", "[gpu][slices][adr3274]") {
     const SliceTuning live = SliceTuning::live();
     SliceBook book;
