@@ -268,6 +268,27 @@ TEST_CASE("Another Gemini model goes on with the same conversation", "[integrati
                                                                   "Art agent model: Gemini Helium \u2192 Gemini Hydrogen", "Reviewer model: Gemini Helium \u2192 Gemini Hydrogen"});
 }
 
+TEST_CASE("Gemini goes on with its conversation when the project's folder is renamed", "[integration][ai][gemini][gemini-plane][moved][adr3414]") {
+    Studio s("plane_renamed");
+    s.rig.script(turns({turn("one")}));
+    REQUIRE(s.ends(s.plane.submit("one"), ai::TaskState::Completed));
+    const std::string id = s.plane.geminiConversation().claudeSession;
+    REQUIRE_FALSE(id.empty());
+    const fs::path now = s.rig.project.parent_path() / "Renamed.avgen";
+    fs::rename(s.rig.project, now);
+    s.plane.projectMoved(now);
+    // What the person agreed to holds for the project they agreed to it for, and Studio says anew where that is.
+    REQUIRE(s.ends(s.plane.submit("two"), ai::TaskState::Failed));
+    CHECK(s.rig.records("conversation").size() == 1);
+    s.plane.allowProjectForGemini(now);
+    REQUIRE(s.ends(s.plane.submit("two"), ai::TaskState::Completed));
+    const auto runs = s.rig.records("conversation");
+    REQUIRE(runs.size() == 2);
+    CHECK(runs[1].at("continues") == id);
+    CHECK(s.plane.geminiConversation().claudeSession == id);
+    CHECK_FALSE(lives(runs[0].at("pid").get<int>()));
+}
+
 TEST_CASE("A conversation agy no longer has starts again with a summary", "[integration][ai][gemini][gemini-plane]") {
     Studio s("plane_forgets");
     json script = turns({turn("hello again")});

@@ -1192,15 +1192,7 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
         sessionGeneration_ = plane->conversation().generation;
         geminiGeneration_ = plane->geminiConversation().generation;
         lastGemini_ = journal.geminiSession;
-        // ADR-3400: what the other assistant did meanwhile. Without a journal the plane tells it from this run's requests.
-        plane->setHandover(journalFile_.empty() || !journalWritable_
-                               ? std::function<std::string(ai::AssistantKind)>{}
-                               : [file = journalFile_](ai::AssistantKind kind) {
-                                     auto read = app::readJournal(file);
-                                     return read ? app::journalHandover(*read, ai::assistantWords(kind).id) : std::string{};
-                                 });
-        // OQ6: a conversation whose transcript is lost is briefed afresh from this project's journal, read when needed.
-        setPrimer();
+        setBriefings();
     }
     review_.load(journal.reviewSet, journal.reviews);
     notes_.reset(std::move(journal.notes));
@@ -1208,7 +1200,15 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
     waiting_.clear();
 }
 
-void CreateModel::setPrimer() {
+void CreateModel::setBriefings() {
+    // ADR-3400: what the other assistant did meanwhile. Without a journal the plane tells it from this run's requests.
+    plane->setHandover(journalFile_.empty() || !journalWritable_
+                           ? std::function<std::string(ai::AssistantKind)>{}
+                           : [file = journalFile_](ai::AssistantKind kind) {
+                                 auto read = app::readJournal(file);
+                                 return read ? app::journalHandover(*read, ai::assistantWords(kind).id) : std::string{};
+                             });
+    // OQ6: a conversation whose transcript is lost is briefed afresh from this project's journal, read when needed.
     plane->setPrimer([file = journalFile_] {
         if (file.empty()) {
             return std::string{};
@@ -1228,7 +1228,7 @@ void CreateModel::projectMoved(const FolderMove& move) {
     record(notes_.projectMoved(move));
     if (plane != nullptr) {
         plane->projectMoved(move.to);
-        setPrimer();
+        setBriefings();
     }
 }
 

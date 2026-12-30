@@ -486,7 +486,7 @@ public:
 
 private:
     void adoptProject(std::set<std::string> foreign);
-    void setPrimer(); // plane
+    void setBriefings(); // plane
     [[nodiscard]] const Iteration* runningHere() const; // the plane's running task, when it is this project's
     struct NotesToSend {
         std::vector<std::string> ids;

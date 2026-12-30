@@ -390,3 +390,29 @@ TEST_CASE("Create asks which assistant, and nothing is asked while a request run
     CHECK(ws::stopGate(c.model.composerFacts(true)).enabled());
     c.plane.cancelCurrentTask();
 }
+
+TEST_CASE("After a rename Gemini is still told what Claude did, and the question before Google still stands",
+          "[integration][ai][gemini][gemini-choice][moved][adr3414]") {
+    gemini::Rig gem("choice_renamed");
+    fake::Rig claude;
+    claude.script({fake::Turn{"Blue."}});
+    gem.script(turns({"Wide."}));
+    Create c(gem, claude, "run-1");
+    c.agree();
+    REQUIRE(c.says("paint it blue") == ws::IterationStatus::Done);
+    const FolderMove move{gem.project, gem.project.parent_path() / "Renamed.avgen"};
+    fs::rename(move.from, move.to);
+    c.store.projectMoved(move);
+    c.model.projectMoved(move);
+    c.frame();
+    REQUIRE(c.plane.setAssistant(ai::AssistantKind::Gemini));
+    c.frame();
+    CHECK(c.model.composerFacts(true).step == ws::AssistantStep::Project); // nobody has agreed for this project yet
+    CHECK(gem.records("conversation").empty());
+    c.model.consentProject();
+    c.frame();
+    REQUIRE(c.says("make it wide") == ws::IterationStatus::Done);
+    REQUIRE(c.told().size() == 1);
+    CHECK(has(c.told()[0], "paint it blue"));
+    CHECK_FALSE(fs::exists(move.from));
+}
