@@ -468,7 +468,6 @@ public:
             return fail("cannot create CoreMIDI input port: {}", statusText(st));
         }
         filter_ = filter;
-        wildcard_ = detail::midiFilterIsWildcard(filter);
 
         std::size_t matched = 0;
         const ItemCount count = MIDIGetNumberOfSources();
@@ -477,7 +476,7 @@ public:
                 ++matched;
             }
         }
-        if (matched == 0 && !wildcard_) {
+        if (matched == 0 && !detail::midiFilterIsWildcard(filter)) {
             close();
             return fail("no MIDI source matches '{}'", filter);
         }
@@ -534,7 +533,7 @@ public:
 
     // Called from the client host's run-loop thread. Both the notification and reconcile() may report one source.
     void onSourceAdded(MIDIEndpointRef endpoint) {
-        if (open_ && wildcard_ && !isConnected(endpoint) && connectIfMatching(endpoint)) {
+        if (open_ && !isConnected(endpoint) && connectIfMatching(endpoint)) {
             log::info("MIDI source connected: '{}'", endpointName(endpoint));
         }
     }
@@ -558,7 +557,8 @@ public:
     }
 
     // ADR-3370, run-loop thread: make the connections match the sources the system lists now. What is gone is
-    // released whatever the filter; only a wildcard input takes what is new, as with the notification.
+    // released whatever the filter; what is new and matches it is connected, as with the notification (ADR-3419: under
+    // a name filter too, for a device's second port).
     void reconcile(std::span<const MIDIEndpointRef> present, std::uint64_t now) {
         if (!open_) {
             return;
@@ -580,9 +580,6 @@ public:
                 break;
             }
             onSourceRemoved(gone);
-        }
-        if (!wildcard_) {
-            return;
         }
         for (const MIDIEndpointRef endpoint : present) {
             {
@@ -691,7 +688,6 @@ private:
     detail::MidiInbox& inbox_;
     MIDIPortRef port_ = 0;
     std::string filter_;
-    bool wildcard_ = true;
     std::atomic<bool> open_{false};
     mutable std::mutex mutex_;
     std::vector<std::unique_ptr<Connection>> connections_;

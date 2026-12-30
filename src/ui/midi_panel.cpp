@@ -2,6 +2,7 @@
 #include "ui/midi_panel.hpp"
 
 #include "app/engine.hpp"
+#include "control/midi_source_choice.hpp"
 #include "control/midi.hpp"
 #include "control/midi_mapper.hpp"
 #include "control/midi_rig.hpp"
@@ -1481,6 +1482,7 @@ void MidiPanel::drawMonitor(app::Engine& engine) {
 // ---- Devices ---------------------------------------------------------------------------------------------------------
 
 void MidiPanel::drawDevices(app::Engine& engine) {
+    allInputsButton_ = {};
     auto& hub = engine.control();
     auto& map = hub.map();
     const auto status = hub.status();
@@ -1494,7 +1496,8 @@ void MidiPanel::drawDevices(app::Engine& engine) {
         return;
     }
     if (status.midiOpen) {
-        ImGui::Text("Listening to %s  ·  %zu source(s) connected", map.midiFilter.empty() || map.midiFilter == "*"
+        ImGui::Text("Listening to %s  ·  %zu source(s) connected", map.midiFilter.empty() || map.midiFilter == "*" ||
+                                                                               status.midiChosenAbsent
                                                                        ? "all MIDI inputs"
                                                                        : fmt::format("inputs matching \"{}\"", map.midiFilter).c_str(),
                     status.midiSources.size());
@@ -1507,7 +1510,13 @@ void MidiPanel::drawDevices(app::Engine& engine) {
             map.midiEnabled = true;
             map.midiFilter = "*";
             hub.applyIo();
+            if (onInputChanged) {
+                onInputChanged("*");
+            }
         }
+        const ImVec2 lo = ImGui::GetItemRectMin();
+        const ImVec2 hi = ImGui::GetItemRectMax();
+        allInputsButton_ = {lo.x, lo.y, hi.x, hi.y};
     }
     ImGui::SameLine();
     if (ImGui::Button("Rescan")) {
@@ -1517,6 +1526,9 @@ void MidiPanel::drawDevices(app::Engine& engine) {
     if (ImGui::IsItemHovered()) {
         tooltip("Reopen MIDI input. With all inputs selected a device that is plugged in connects by itself; this is "
                 "for anything else.");
+    }
+    if (status.midiChosenAbsent) {
+        ImGui::TextWrapped("%s", control::midiAbsentNotice(map.midiFilter).c_str());
     }
     ImGui::TextDisabled("received %llu  ·  merged under load %llu  ·  dropped %llu  ·  ignored (switched off) %llu",
                         static_cast<unsigned long long>(status.midi.messages),

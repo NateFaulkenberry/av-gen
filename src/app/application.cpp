@@ -2459,9 +2459,12 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
     const auto hubStatus = hub.status();
     const auto live = engine_->liveSonicStatus();
     in.live.midiOpen = hubStatus.midiOpen;
-    in.live.midiSource = hub.map().midiFilter == "*" ? std::string() : hub.map().midiFilter;
+    in.live.midiSource =
+        hub.map().midiFilter == "*" || hubStatus.midiChosenAbsent ? std::string() : hub.map().midiFilter;
     in.live.midiSources = hubStatus.midiSources.size();
-    in.live.midiReceiving = live.midiReceiving;
+    // ADR-3419: what the hub hears from the chosen device, live input on or off.
+    in.live.midiReceiving = hub.heard(hub.chosenMidiFilter(engine_->liveSonic(), &settings_.live.midiInput)).receiving;
+    in.live.liveInputOff = !engine_->liveSonic();
     in.live.midiMessages = hubStatus.midi.messages;
     in.live.oscOpen = hubStatus.oscOpen;
     in.live.oscPort = hubStatus.oscPort;
@@ -5329,6 +5332,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             engine_->control().setRig(std::move(rig->mappings));
         }
         midiRigSaved_ = engine_->control().rigRevision();
+        panel_->midi.onInputChanged = panel_->onLiveMidiInput; // ADR-3419
         panel_->midi.onDisabledDevicesChanged = [this](const std::vector<std::string>& ids) {
             settings_.live.midiDisabled = ids;
             saveSettings();
@@ -5416,6 +5420,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         if (!options.saveProject) {
             log::warn("--drop-pinned-overrides without --save-project changes nothing on disk");
         }
+    }
+    if (options.midi) {
+        engine_->control().setStrictMidiFilter(*options.midi); // ADR-3419: --midi is taken as it is
     }
     if (options.oscPort || options.oscBind || options.midi) {
         // ADR-2133: the command line's live-control requests, over whatever the project's control map said.

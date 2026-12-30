@@ -59,6 +59,7 @@ struct MonitorLive {
     std::string midiSource;       // the device, or "" for all
     std::size_t midiSources = 0;  // connected sources
     bool midiReceiving = false;   // a message in the last half second
+    bool liveInputOff = false;    // ADR-3419: the MIDI is heard, the scene does not react to it
     std::uint64_t midiMessages = 0;
     // OSC
     bool oscOpen = false;

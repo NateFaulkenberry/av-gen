@@ -35,6 +35,10 @@ public:
 
     // Installed by the host: the devices switched off on this machine changed (saved in the app settings).
     std::function<void(const std::vector<std::string>&)> onDisabledDevicesChanged;
+    // ADR-3419: the input was chosen here ("Listen to all inputs"); the host saves it.
+    std::function<void(const std::string&)> onInputChanged;
+    // Where "Listen to all inputs" was last drawn, on the Devices tab (zero size when it has not been).
+    [[nodiscard]] TransportBar::FieldRect allInputsButton() const { return allInputsButton_; }
     // ADR-3359: whose clock is followed, chosen here; the app keeps it with this machine's settings.
     std::function<void(const std::string&)> onClockDeviceChanged;
     // Where "Clock from" was last drawn, on the Devices tab (zero size before it has been).
@@ -50,6 +54,7 @@ private:
     bool destinationPicker(const char* id, app::Engine& engine, control::BindingTarget& target, float width);
 
     TransportBar::FieldRect clockBox_{};
+    TransportBar::FieldRect allInputsButton_{};
 
     // Learn.
     control::BindingTarget learnTarget_;

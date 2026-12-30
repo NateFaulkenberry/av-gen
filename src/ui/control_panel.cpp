@@ -2901,6 +2901,9 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
     if (ImGui::InputText("filter", filter, sizeof(filter), ImGuiInputTextFlags_EnterReturnsTrue)) {
         map.midiFilter = filter;
         ioChanged = true;
+        if (onLiveMidiInput) {
+            onLiveMidiInput(map.midiFilter); // ADR-3419: going live opens the saved choice
+        }
     }
     ImGui::SameLine();
     if (status.midiOpen) {

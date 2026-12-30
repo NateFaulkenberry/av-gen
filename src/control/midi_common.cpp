@@ -438,6 +438,7 @@ void setMidiOpenGuard(MidiOpenGuard guard) {
 struct MidiInput::Impl {
     detail::MidiInbox inbox;
     std::unique_ptr<detail::MidiInputBackend> backend;
+    bool standIn = false; // setBackend: no real port, so nothing for the tests' guard to protect
     std::mutex injectMutex;
     struct Injected {
         std::uint16_t slot = kNoMidiDevice;
@@ -456,9 +457,16 @@ MidiInput::~MidiInput() {
     close();
 }
 
+void MidiInput::setBackend(const BackendFactory& factory) {
+    close();
+    impl_->backend = factory(impl_->inbox);
+    impl_->standIn = true;
+}
+
 Result<void> MidiInput::open(const std::string& filter) {
     close();
-    if (const std::string why = detail::openRefusal("input, filter '" + filter + "'"); !why.empty()) {
+    if (const std::string why = impl_->standIn ? std::string() : detail::openRefusal("input, filter '" + filter + "'");
+        !why.empty()) {
         return fail("{}", why);
     }
     return impl_->backend->open(filter);
