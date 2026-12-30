@@ -1,5 +1,6 @@
 #include "app/set_list.hpp"
 
+#include "app/project_package.hpp"
 #include "app/live_scenes.hpp"
 
 #include <algorithm>
@@ -18,7 +19,7 @@ std::filesystem::path normalised(const std::filesystem::path& p) {
 } // namespace
 
 std::string setListName(const std::filesystem::path& project) {
-    return project.stem().string();
+    return package::shownName(project);
 }
 
 SetList SetList::fromPaths(const std::vector<std::string>& paths) {
@@ -51,6 +52,16 @@ int SetList::indexOf(const std::filesystem::path& project) const {
         }
     }
     return -1;
+}
+
+bool SetList::relocate(const std::filesystem::path& from, const std::filesystem::path& to) {
+    const int at = indexOf(from);
+    if (at < 0 || to.empty()) {
+        return false;
+    }
+    const auto file = normalised(to);
+    entries_[static_cast<std::size_t>(at)] = SetListEntry{file, setListName(file)};
+    return true;
 }
 
 bool SetList::add(const std::filesystem::path& project) {

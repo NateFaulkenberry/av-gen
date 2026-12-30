@@ -31,6 +31,7 @@
 
 #include "ai/control_plane.hpp"
 #include "app/claude_accounts.hpp"
+#include "app/gemini_account.hpp"
 #include "audio/input_source.hpp"
 #include "core/error.hpp"
 #include "ui/output_preview.hpp"
@@ -188,6 +189,8 @@ struct AppSettings {
         // (cleanup::Level). The person's alone: no tool sets either.
         bool cleanup = true;
         cleanup::Level cleanupKeep = cleanup::Level::Balanced;
+        // Where a video goes that the person gave no place of its own. Empty: `renders/` in the project.
+        std::string videosFolder;
     } studio;
 
     // ---- claude (ADR-2298; U-20, ADR-2322) ----
@@ -196,6 +199,11 @@ struct AppSettings {
     // the preferences directory, and the reader refuses anything token-shaped. The assistant runs on the active
     // account. The old `ai` provider section is dropped on read with a log line (no compatibility, ADR-441's rule).
     claude::ClaudeSettings claude;
+
+    // ---- the assistant (ADR-3400) ----
+    // "claude" or "gemini" once the person chose in Studio; "": not yet (gemini::firstAssistant says what then).
+    std::string assistant;
+    gemini::GeminiSettings gemini;
 
     [[nodiscard]] nlohmann::json toJson() const;
     [[nodiscard]] static Result<AppSettings> fromJson(const nlohmann::json& doc);

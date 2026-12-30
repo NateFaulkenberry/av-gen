@@ -37,6 +37,7 @@ std::optional<Pause> pauseOf(const ai::AgentTask& task) {
         out.reason = p->reason == ai::TaskPause::Reason::SignIn  ? Pause::Reason::SignIn
                      : p->reason == ai::TaskPause::Reason::Error ? Pause::Reason::Error
                                                                  : Pause::Reason::UsageLimit;
+        out.assistant = task.assistant();
         out.account = p->account;
         out.message = p->message;
         out.resetsAt = p->resetsAt;
@@ -48,7 +49,9 @@ std::optional<Pause> pauseOf(const ai::AgentTask& task) {
 
 bool contextSummarised(const ai::AgentTask& task) { return task.contextSummarised(); }
 
-std::string activeAccount(const ai::ControlPlane& plane) { return plane.claude().account; }
+std::string activeAccount(const ai::ControlPlane& plane) {
+    return plane.assistant() == ai::AssistantKind::Gemini ? std::string(ai::assistantWords(ai::AssistantKind::Gemini).id) : plane.claude().account;
+}
 
 bool resume(ai::ControlPlane& plane) { return plane.resumeCurrentTask(); }
 
@@ -65,8 +68,9 @@ std::optional<Usage> usage(const ai::ControlPlane* plane, const std::filesystem:
         if (const auto it = limits.find(account); it != limits.end()) {
             return fromInfo(account, it->second, {});
         }
-        if (const ai::ClaudeSetup setup = plane->claude(); !setup.usageDir.empty()) {
-            dir = setup.usageDir;
+        const std::filesystem::path set = account == ai::assistantWords(ai::AssistantKind::Gemini).id ? plane->gemini().usageDir : plane->claude().usageDir;
+        if (!set.empty()) {
+            dir = set;
         }
     }
     if (dir.empty()) {

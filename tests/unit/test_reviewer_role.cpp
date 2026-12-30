@@ -61,7 +61,7 @@ struct Rig {
         fs::remove_all(root);
         fs::create_directories(root / "work");
         s = session(api::ClientKind::StudioAgent);
-        const auto r = s->call("project.create", json{{"path", "show"}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", "show/"}, {"scene", "empty"}});
         INFO(code(r));
         REQUIRE(r.success);
         folder = fs::weakly_canonical(fs::path(r.result.at("folder").get<std::string>()));
@@ -445,7 +445,7 @@ TEST_CASE("restoring a snapshot leaves the approvals, and a new project has none
     REQUIRE(rig.call("project.restore_snapshot", json{{"id", snap.result.at("id")}}).success);
     CHECK(rig.engine.approved().items().size() == 1);
     REQUIRE(rig.call("project.save").success);
-    REQUIRE(rig.call("project.create", json{{"path", "second"}, {"scene", "empty"}}).success);
+    REQUIRE(rig.call("project.create", json{{"path", "second/"}, {"scene", "empty"}}).success);
     CHECK(rig.engine.approved().empty());
 }
 

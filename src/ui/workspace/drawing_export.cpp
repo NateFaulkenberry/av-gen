@@ -2,6 +2,7 @@
 
 #include "assets/image.hpp"
 #include "assets/video_reader.hpp"
+#include "core/project_folder.hpp"
 
 #include <algorithm>
 
@@ -26,6 +27,9 @@ Result<MarkedPicture> writeMarkedPicture(const fs::path& source, const std::opti
     std::vector<std::uint8_t> rgba;
     MarkedPicture out;
     std::error_code ec;
+    if (auto there = projectFolderThere(dir.parent_path()); !there) {
+        return std::unexpected(there.error());
+    }
     fs::create_directories(dir, ec);
     if (frame) {
         auto reader = assets::openClipReader(source);

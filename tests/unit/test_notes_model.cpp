@@ -508,3 +508,18 @@ TEST_CASE("A scene note keeps its world anchor through the journal and tells the
     CHECK(briefing.find("not tied to any camera") != std::string::npos);
     CHECK(whereLabel(*model.find(back->id)) == "scene");
 }
+
+TEST_CASE("A note on a result goes with a renamed project", "[ui][notes][moved][follow]") {
+    NotesModel m;
+    NoteDraft region = draftFromGesture(0.1, 0.2, 0.5, 0.6, 0.01, "result", 8.0);
+    region.text = "should flare";
+    region.outputJob = "job-5";
+    region.outputFile = "/p/Show.avgen/renders/onKick.png";
+    (void)m.add(region, "s", "s/task-1", "t");
+    (void)m.add(pin(0.42, 0.31, 12.0, "too white", "Snare_Glow"), "s", "s/task-1", "t");
+    const auto records = m.projectMoved({"/p/Show.avgen", "/p/Late.avgen"});
+    REQUIRE(records.size() == 1); // only the note that names a file is written again
+    CHECK(m.all()[0].outputFile == "/p/Late.avgen/renders/onKick.png");
+    CHECK(records[0].dump().find("/p/Late.avgen/renders/onKick.png") != std::string::npos);
+    CHECK(records[0].dump().find("Show.avgen") == std::string::npos);
+}

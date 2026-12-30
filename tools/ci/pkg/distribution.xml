@@ -22,7 +22,11 @@
                 var there = '/Applications/AV Gen.app';
                 var app = system.files.fileExistsAtPath(there) ? system.files.bundleAtPath(there) : null;
                 if (!app) state = 'none';
-                else state = system.compareVersions(String(app.CFBundleVersion || '0'), '@BUILD@') < 0 ? 'older' : 'current';
+                else {
+                    var has = String(app.CFBundleVersion || '0');
+                    // Test copies made before ADR-3415 have a date there (20261228.093000): older than any version.
+                    state = /^20\d{6}\./.test(has) || system.compareVersions(has, '@BUILD@') < 0 ? 'older' : 'current';
+                }
             }
             return state;
         }
@@ -117,7 +121,7 @@
     <choice id="claude" start_selected="false" enabled="alone()" selected="extra()"
             title="Add to 1: Claude, the assistant"
             description="Describe a scene and Claude builds it. It needs a paid Claude plan or an Anthropic Console account. Terminal opens for one short step: it says what Claude can see and do and what is sent to Anthropic, and installs Claude Code only after your yes."/>
-    <choice id="gemini" start_selected="false" enabled="alone()" selected="extra()" title="Add to 1: Gemini, the assistant" description="Describe a scene and Gemini builds it. It needs a Google account. Terminal opens for one short step: it says what Gemini can see and do and what is sent to Google, and installs Google's Antigravity CLI only after your yes."/><!--gemini-->
+    <choice id="gemini" start_selected="false" enabled="alone()" selected="extra()" title="Add to 1: Gemini, the assistant (new)" description="New in AV Gen. Describe a scene and Gemini builds it. It needs a Google account; a free one works. Terminal opens for one short step: it says what Gemini can see and do and what is sent to Google, and installs Google's Antigravity CLI only after your yes."/><!--gemini-->
     <choice id="blackhole" start_selected="false" enabled="alone()" selected="extra()"
             title="Add to 1: BlackHole 2ch (app sound)"
             description="Free, from Existential Audio. It lets AV Gen hear what other apps on this Mac play, such as Logic, Spotify or a browser. It is downloaded from its maker, and its own installer opens after this one.">

@@ -69,6 +69,7 @@ struct UsageSummary {
 // `seconds` is the iteration's length (< 0: unknown); `account` is the account's label ("" omits it).
 [[nodiscard]] UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double seconds, std::string_view account,
                                         const WeeklyReading& weekly, std::string_view orchestratorModel = {},
-                                        const std::map<std::string, std::string>& agentModels = {});
+                                        const std::map<std::string, std::string>& agentModels = {},
+                                        std::string_view reporter = "Claude Code"); // whose weekly figures these are (ADR-3400)
 
 } // namespace avgen::ui::workspace

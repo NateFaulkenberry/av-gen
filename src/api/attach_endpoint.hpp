@@ -54,11 +54,11 @@ class Session;
 inline constexpr const char* kAttachTicketEnv = "AVGEN_ATTACH_TICKET";
 
 // The tools no attached role is ever offered: `transaction.*` (the runner owns transactions), the project lifecycle
-// (`project.create`, `project.open`, `project.close`, `project.save`, `project.save_as`: the person's, Q-N9) and the
-// performance-mode setter (E48). One exception, which `attachOffersTool` does not know about: the endpoint hands
-// `project.save` to the role `AttachOptions::offered` names for it (the orchestrator, ADR-3157), and to no role when
-// there is no such policy.
-// `lifecycle` (U-4, ADR-2391; off by default): the five project lifecycle tools are offered too, so that an assistant the
+// (`project.create`, `project.open`, `project.close`, `project.save`, `project.save_as`: the person's, Q-N9),
+// `project.export` (ADR-3413) and the performance-mode setter (E48). One exception, which `attachOffersTool` does not know
+// about: the endpoint hands `project.save` and `project.export` to the role `AttachOptions::offered` names for them (the
+// orchestrator, ADR-3157), and to no role when there is no such policy.
+// `lifecycle` (U-4, ADR-2391; off by default): those project tools are offered too, so that an assistant the
 // person allowed to switch projects can ask, and the engine's refusal to discard unsaved work becomes a decision card.
 [[nodiscard]] bool attachOffersTool(std::string_view tool, bool lifecycle = false);
 

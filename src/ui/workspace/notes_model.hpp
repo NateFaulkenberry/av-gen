@@ -17,6 +17,7 @@
 // moment from its manifest, and the revision briefing (the open notes as a compact block for the agent).
 
 #include "app/workspace_journal.hpp"
+#include "core/project_folder.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -113,6 +114,8 @@ public:
     [[nodiscard]] std::vector<nlohmann::json> reopenSentWithMessage(std::string_view message);
     [[nodiscard]] std::vector<nlohmann::json> resolveSentWith(std::string_view iteration);
     [[nodiscard]] std::vector<nlohmann::json> reopenSentWith(std::string_view iteration);
+    // ADR-3414: the project's folder was renamed or moved: the results the notes are on lie there now. Records, oldest first.
+    [[nodiscard]] std::vector<nlohmann::json> projectMoved(const FolderMove& move);
 
 private:
     [[nodiscard]] Note* mutableFind(std::string_view id);

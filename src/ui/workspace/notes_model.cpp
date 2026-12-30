@@ -230,6 +230,18 @@ std::optional<nlohmann::json> NotesModel::setStatus(std::string_view id, std::st
     return r;
 }
 
+std::vector<nlohmann::json> NotesModel::projectMoved(const FolderMove& move) {
+    std::vector<nlohmann::json> out;
+    for (Note& n : notes_) {
+        if (move.apply(n.outputFile)) {
+            ++revision_;
+            n.raw = app::noteRecord(n);
+            out.push_back(n.raw);
+        }
+    }
+    return out;
+}
+
 std::vector<nlohmann::json> NotesModel::markSent(const std::vector<std::string>& ids, const std::string& iteration,
                                                  const std::string& message) {
     std::vector<nlohmann::json> out;

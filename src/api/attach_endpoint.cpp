@@ -46,11 +46,11 @@ constexpr std::size_t kMaxTicketLine = 256;
 constexpr int kMaxAncestry = 256; // parents walked before giving up
 
 constexpr std::string_view kNeverOffered[] = {
-    "project.create", "project.open", "project.close", "project.save", "project.save_as",
+    "project.create", "project.open", "project.close", "project.save", "project.save_as", "project.export",
 };
 
-// The lifecycle tool whose offer is the role policy's to make (`AttachOptions::offered`), not refused outright.
-constexpr std::string_view kRoleScopedSave = "project.save";
+// The tools whose offer is the role policy's to make (`AttachOptions::offered`), not refused outright.
+constexpr bool isRoleScoped(std::string_view tool) { return tool == "project.save" || tool == "project.export"; }
 
 void setCloexec(int fd) {
     const int flags = ::fcntl(fd, F_GETFD);
@@ -528,9 +528,9 @@ struct AttachEndpoint::State {
         po.socket = true;
         po.role = role;
         po.offered = [role, narrow = options.offered, lifecycle = options.offerProjectLifecycle](std::string_view tool) {
-            // `project.save` is the one lifecycle tool the role policy may hand out (ADR-3157): with no policy to ask,
-            // nobody is offered it.
-            if (tool == kRoleScopedSave && !lifecycle) {
+            // `project.save` (ADR-3157) and `project.export` (ADR-3413) are the role policy's to hand out: with no policy to ask,
+            // nobody is offered them.
+            if (isRoleScoped(tool) && !lifecycle) {
                 return narrow && narrow(role, tool);
             }
             return attachOffersTool(tool, lifecycle) && (!narrow || narrow(role, tool));

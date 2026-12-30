@@ -107,7 +107,7 @@ TEST_CASE("water made by scene.create_water is drawn inside its outline, over th
     REQUIRE(made.has_value());
     auto& session = **made;
     session.pump();
-    const auto created = session.call("project.create", json{{"path", "pondscene"}, {"scene", "empty"}});
+    const auto created = session.call("project.create", json{{"path", "pondscene/"}, {"scene", "empty"}});
     REQUIRE(created.success);
     const fs::path folder = fs::path(created.result.at("folder").get<std::string>());
     const fs::path sceneFile = folder / "pondscene.scene.json";

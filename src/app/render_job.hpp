@@ -22,6 +22,7 @@
 #include "app/render_audio.hpp"
 #include "assets/video_writer.hpp"
 #include "core/error.hpp"
+#include "core/project_folder.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/readback_ring.hpp"
 #include "gpu/shader_library.hpp"
@@ -432,6 +433,8 @@ private:
     RenderSettings settings_;
     std::filesystem::path baseDir_;
     std::filesystem::path output_;
+    FolderWatch framesFolder_; // ADR-3414: held open, so the frames stay together when the project is renamed meanwhile
+    [[nodiscard]] std::filesystem::path framesFolder() const;
     std::unique_ptr<rendering::SceneRenderer> renderer_;
     rendering::DebugViewOptions debug_{}; // `--debug-draw`; every flag false by default
     RenderHistory history_ = RenderHistory::Seek;

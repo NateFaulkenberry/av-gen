@@ -232,6 +232,31 @@ TEST_CASE("The palette's command search ranks prefixes first and filters to live
     CHECK(m.front().command->id == "transport.play");
 }
 
+// ---- ADR-3415: Help > About ----
+
+#include "api/version.hpp"
+#include "ui/shell/about.hpp"
+#include "ui/shell/command_table.hpp"
+
+TEST_CASE("The Help menu names the version, and About explains it", "[ui][shell][about]") {
+    CommandRegistry r;
+    REQUIRE(registerStudioCommands(r).has_value());
+    const Command* about = r.find(cmd::kAbout);
+    REQUIRE(about != nullptr);
+    CHECK(about->menu == "Help");
+    CHECK(about->displayLabel() == "About AV Gen " + avgen::api::version().engine);
+    CHECK_FALSE(about->liveSafe); // never a dialog over a show
+
+    AboutFacts f{"0.3.142", "4f31c02ab9de", "2026-12-03", "Release", "macOS 27.3, Apple M3"};
+    CHECK(aboutBuiltFrom(f) == "Built from 4f31c02ab9de, 3 Dec 2026.");
+    CHECK(aboutVersionNote(f.version).empty());
+    CHECK(aboutReport(f) == "AV Gen 0.3.142\nBuilt from 4f31c02ab9de, 3 Dec 2026. (Release)\nmacOS 27.3, Apple M3\n");
+    CHECK(aboutVersionNote("0.3.142+local").find("built here") != std::string::npos);
+    CHECK(aboutVersionNote("0.3.0+shallow") == aboutVersionNote("0.3.0+nogit"));
+    f.date.clear(); // no git
+    CHECK(aboutBuiltFrom(f) == "Built from 4f31c02ab9de.");
+}
+
 // ---- ADR-2294: Studio's command table ------------------------------------------------------------------------------
 
 #include "ui/shell/command_table.hpp"

@@ -99,9 +99,12 @@ public:
     // How long a finished note is kept: long enough for every window in `ContextSettings`.
     explicit LiveNotes(const ContextSettings& settings = {});
 
-    void noteOn(double seconds, std::uint8_t channel, std::uint8_t key, float velocity);
+    void noteOn(double seconds, std::uint8_t channel, std::uint8_t key, float velocity, std::uint16_t device = 0);
     void noteOff(double seconds, std::uint8_t channel, std::uint8_t key);
-    void sustain(double seconds, std::uint8_t channel, bool down);
+    void sustain(double seconds, std::uint8_t channel, bool down, std::uint16_t device = 0);
+    // ADR-3419: a device went away or was switched off (control::kAllMidiDevices: every one). Its keys are let go
+    // and its pedal comes up; another device's keys stay.
+    void deviceGone(double seconds, std::uint16_t device);
     void allOff(double seconds, int channel = -1); // -1: every channel
     void clear();
 
@@ -121,6 +124,7 @@ private:
         std::uint8_t channel = 0;
         std::uint8_t key = 0;
         bool released = false; // the key is up but the pedal holds it
+        std::uint16_t device = 0;
     };
     NoteEvent* find(std::uint32_t id);
     void end(std::uint32_t id, double seconds);
@@ -128,6 +132,7 @@ private:
     NoteTrack track_;
     std::vector<Open> open_;
     std::array<bool, 16> pedal_{};
+    std::array<std::uint16_t, 16> pedalDevice_{}; // who put it down
     std::uint32_t nextId_ = 0;
     std::uint64_t received_ = 0;
     double horizon_;

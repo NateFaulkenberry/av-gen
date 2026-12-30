@@ -264,7 +264,7 @@ const json kRim = {{"name", "rim"},           {"type", "point"}, {"position", {2
 
 std::vector<Step> script(const fs::path& root) {
     return {
-        {"project.create", json{{"path", "poc"}, {"scene", "empty"}}},
+        {"project.create", json{{"path", "poc/"}, {"scene", "empty"}}},
         {"asset.import", json{{"file", (root / "column.glb").string()}}},
         {"scene.create_node", json{{"name", "column"}, {"asset", "$asset"}}},
         {"document.patch",

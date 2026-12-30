@@ -180,7 +180,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        const auto r = s->call("project.create", json{{"path", "pond"}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", "pond/"}, {"scene", "empty"}});
         INFO(code(r));
         REQUIRE(r.success);
         folder = fs::path(r.result.at("folder").get<std::string>());
@@ -357,7 +357,7 @@ TEST_CASE("water is saved with the project, survives a reopen and a Save As, and
     rig.frames();
     CHECK(rig.engine.scene().waters.size() == 1);
 
-    const fs::path fork = rig.work / "Fork";
+    const fs::path fork = rig.work / "Fork" / "";
     const auto copy = rig.call("project.save_as", json{{"path", fork.string()}});
     INFO(code(copy));
     REQUIRE(copy.success);

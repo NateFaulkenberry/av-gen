@@ -646,3 +646,29 @@ TEST_CASE("Save leaves a scene in another folder alone when the project can hold
     CHECK(after == before);
     rig.originalStillWorks();
 }
+
+TEST_CASE("Save As of a project renamed while it was open brings every file along", "[saveas][api][moved][adr3414]") {
+    for (const char* renamed : {"renamed", "deeper/renamed.avgen"}) {
+        INFO(renamed);
+        Rig rig("moved");
+        const fs::path now = rig.work / renamed;
+        fs::create_directories(now.parent_path());
+        fs::rename(rig.project.parent_path(), now);
+        put(rig.work / "taken" / "taken.json", "{}");
+        const json before = rig.session();
+
+        CHECK_FALSE(rig.call("project.save_as", json{{"path", (rig.work / "taken" / "taken.json").string()}}).success);
+        CHECK(rig.session() == before);
+        CHECK_FALSE(fs::exists(rig.project.parent_path()));
+
+        rig.ok("project.save_as", json{{"path", (rig.work / "next" / "next.json").string()}});
+        CHECK_FALSE(fs::exists(rig.project.parent_path()));
+        CHECK(readText(now / "assets" / "notes.txt") == "the project's own notes"); // the original is left as it is
+        CHECK(readText(rig.work / "next" / "assets" / "notes.txt") == "the project's own notes");
+        CHECK(fs::exists(rig.work / "next" / "audio" / "song.wav"));
+        const auto opened = rig.ok("project.open", json{{"path", (rig.work / "next" / "next.json").string()}, {"ifDirty", "discard"}});
+        CHECK_FALSE(opened.result.contains("unresolved"));
+        REQUIRE(rig.engine.composition() != nullptr);
+        CHECK(rig.engine.composition()->toJson().at("entities").size() == 1);
+    }
+}

@@ -1,0 +1,58 @@
+(version 1)
+;; AV Gen, for one run of agy (ADR-3400). Written by Studio; never edited by hand. The last rule that fits wins.
+(allow default)
+;; Reads.
+(deny file-read-data (subpath "/Users/a-person") (subpath "/private/var/folders/aa/a-person/T") (subpath "/private/var/folders/aa/a-person/C") (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders"))
+(allow file-read* file-read-data (literal "/Users/a-person") (literal "/Users/a-person/.gemini") (subpath "/Users/a-person/.gemini/antigravity-cli") (literal "/Users/a-person/.gemini/config") (literal "/Users/a-person/.gemini/config/config.json") (subpath "/Users/a-person/.gemini/config/projects") (literal "/Users/a-person/.gemini/antigravity-unified-session") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen") (literal "/Users/a-person/.local/bin/agy") (subpath "/Applications/AV Gen.app/Contents") (subpath "/private/var/folders/aa/a-person/C/mds") (subpath "/Users/a-person/Documents/AV Gen/My Song") (subpath "/Users/a-person/Documents/AV Gen"))
+;; Writes: the run's own folders, and in agy's folder only what a run of it has been seen to write.
+(deny file-write*)
+(allow file-write* (subpath "/Users/a-person/.gemini/antigravity-cli/brain") (subpath "/Users/a-person/.gemini/antigravity-cli/cache") (subpath "/Users/a-person/.gemini/antigravity-cli/conversations") (subpath "/Users/a-person/.gemini/antigravity-cli/crashes") (subpath "/Users/a-person/.gemini/antigravity-cli/implicit") (subpath "/Users/a-person/.gemini/antigravity-cli/log") (subpath "/Users/a-person/.gemini/antigravity-cli/media_cas") (subpath "/Users/a-person/.gemini/antigravity-cli/presence") (subpath "/Users/a-person/.gemini/antigravity-cli/mcp/avgen") (prefix "/Users/a-person/.gemini/antigravity-cli/cli.log") (prefix "/Users/a-person/.gemini/antigravity-cli/conversation_summaries.db") (literal "/Users/a-person/.gemini/antigravity-unified-session") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/work") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/tmp") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/log") (subpath "/private/var/folders/aa/a-person/C/mds") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/tty"))
+;; No second name for a file, no copy that needs no reading, and no link but agy's own to its last log.
+(deny file-link file-clone)
+(deny file-write-create (require-all (vnode-type SYMLINK) (require-not (prefix "/Users/a-person/.gemini/antigravity-cli/cli.log"))))
+;; What Studio wrote for this run stays as it wrote it, and stays where it is.
+(deny file-write* (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/work") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/work/.agents") (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/tmp") (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/log"))
+;; The person's own agy customisations are not for this run.
+(deny file-read-data file-write* (subpath "/Users/a-person/.agents") (regex #"^/Users/a-person/[.]gemini/antigravity-cli/(rules|plugins|skills|agents|workflows)(/|$)") (regex #"^/Users/a-person/[.]gemini/antigravity-cli/(mcp_config|hooks|rules|plugins|skills|agents|workflows)[.]json$") (regex #"^/Users/a-person/[.]gemini/antigravity-cli/(GEMINI|AGENTS)[.]md$"))
+;; Programs, and nothing that would run outside this sandbox.
+(deny process-exec*)
+(allow process-exec* (literal "/Users/a-person/.local/bin/agy") (literal "/Applications/AV Gen.app/Contents/MacOS/avgen") (literal "/bin/sh") (literal "/bin/bash") (literal "/usr/bin/security"))
+(deny lsopen)
+(deny job-creation)
+(deny appleevent-send)
+(deny signal)
+(allow signal (target self) (target same-sandbox))
+;; Network: the web over https, names, and agy's own server on localhost, at a port it picks itself.
+(deny network*)
+(allow network-outbound (remote tcp "*:443") (remote udp "*:443") (remote tcp "localhost:*") (literal "/private/var/run/mDNSResponder") (control-name "com.apple.netsrc"))
+(allow network-bind (local tcp "*:*"))
+(allow network-inbound (local tcp "localhost:*"))
+;; What often listens on localhost and does what it is asked: debuggers, containers, notebooks, databases.
+(deny network-outbound (remote tcp "localhost:22") (remote tcp "localhost:80") (remote tcp "localhost:1234") (remote tcp "localhost:2375") (remote tcp "localhost:2376") (remote tcp "localhost:3000") (remote tcp "localhost:3306") (remote tcp "localhost:4400") (remote tcp "localhost:5000") (remote tcp "localhost:5432") (remote tcp "localhost:5900") (remote tcp "localhost:6379") (remote tcp "localhost:8000") (remote tcp "localhost:8080") (remote tcp "localhost:8888") (remote tcp "localhost:9222") (remote tcp "localhost:9229") (remote tcp "localhost:11434") (remote tcp "localhost:27017"))
+;; Closed places, whatever is allowed above.
+(deny file-read-data file-write* (subpath "/Library/Keychains") (subpath "/Users/a-person/Library/Keychains") (subpath "/Users/a-person/.claude") (subpath "/Users/a-person/Library/Keychains") (subpath "/Users/a-person/.ssh") (subpath "/Users/a-person/.aws") (subpath "/Users/a-person/.config/gh") (subpath "/Users/a-person/Library/Application Support/avgen") (subpath "/Library/Keychains") (prefix "/private/var/folders/aa/a-person/T/avgen-art-"))
+;; agy's Google sign-in is in the login keychain: this one file, for reading.
+(allow file-read* file-read-data (literal "/Users/a-person/Library/Keychains/login.keychain-db"))
+;; A recording's audio, wherever it is.
+(deny file-read-data file-write* (regex #"/[Tt][Aa][Kk][Ee][Ss]/[^/]+/[Aa][Uu][Dd][Ii][Oo][.][Ww][Aa][Vv]$"))
+;; The shell is there to start the hook: it reads and writes nothing of the person's, and starts nothing else.
+(deny process-exec* (require-all (process-path "/bin/sh") (require-not (require-any (literal "/Applications/AV Gen.app/Contents/MacOS/avgen") (literal "/bin/bash")))))
+(deny file-read-data (require-all (process-path "/bin/sh") (require-any (subpath "/Users/a-person") (subpath "/private/var/folders/aa/a-person/T") (subpath "/private/var/folders/aa/a-person/C") (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders")) (require-not (require-any (subpath "/Applications/AV Gen.app/Contents")))))
+(deny file-write* (require-all (process-path "/bin/sh") (require-not (require-any (literal "/dev/null")))))
+(deny network-outbound network-bind network-inbound (require-all (process-path "/bin/sh")))
+(deny process-exec* (require-all (process-path "/bin/bash") (require-not (require-any (literal "/Applications/AV Gen.app/Contents/MacOS/avgen") (literal "/bin/bash")))))
+(deny file-read-data (require-all (process-path "/bin/bash") (require-any (subpath "/Users/a-person") (subpath "/private/var/folders/aa/a-person/T") (subpath "/private/var/folders/aa/a-person/C") (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders")) (require-not (require-any (subpath "/Applications/AV Gen.app/Contents")))))
+(deny file-write* (require-all (process-path "/bin/bash") (require-not (require-any (literal "/dev/null")))))
+(deny network-outbound network-bind network-inbound (require-all (process-path "/bin/bash")))
+;; Studio's program: the hook, which looks at the file agy asks for, and the relay, which has one socket.
+(deny process-exec* (require-all (process-path "/Applications/AV Gen.app/Contents/MacOS/avgen")))
+(deny file-read-data (require-all (process-path "/Applications/AV Gen.app/Contents/MacOS/avgen") (require-any (subpath "/Users/a-person/.gemini") (subpath "/Users/a-person/Library/Keychains")) (require-not (require-any (subpath "/Users/a-person/.gemini/antigravity-cli/mcp/avgen") (subpath "/Users/a-person/.gemini/antigravity-cli/brain")))))
+(deny file-write* (require-all (process-path "/Applications/AV Gen.app/Contents/MacOS/avgen") (require-not (require-any (literal "/dev/null")))))
+(deny network-outbound network-bind network-inbound (require-all (process-path "/Applications/AV Gen.app/Contents/MacOS/avgen")))
+(allow network-outbound (require-all (process-path "/Applications/AV Gen.app/Contents/MacOS/avgen") (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen.sock")))
+;; The keychain's program: that keychain.
+(deny process-exec* (require-all (process-path "/usr/bin/security")))
+(deny file-read-data (require-all (process-path "/usr/bin/security") (require-any (subpath "/Users/a-person") (subpath "/private/var/folders/aa/a-person/T") (subpath "/private/var/folders/aa/a-person/C") (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders")) (require-not (require-any (literal "/Users/a-person/Library/Keychains/login.keychain-db") (subpath "/private/var/folders/aa/a-person/C/mds")))))
+(deny file-write* (require-all (process-path "/usr/bin/security") (require-not (require-any (literal "/dev/null") (subpath "/private/var/folders/aa/a-person/C/mds")))))
+(deny network-outbound network-bind network-inbound (require-all (process-path "/usr/bin/security")))
+(deny mach-lookup (global-name "a-mark"))

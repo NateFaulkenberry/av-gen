@@ -1,6 +1,6 @@
 {
   "api": 4,
-  "engine": "0.3.0",
+  "engine": "0.3",
   "format": "avgen-tool-catalogue",
   "tools": [
     {
@@ -24,7 +24,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every operation described. Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.",
+      "description": "The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every operation described. The list holds what fits one reply: when `nextOffset` is a number, `moreDomains` names the domains not in it; pass it as `offset` for them, or one as `domain`. Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.",
       "domain": "capability",
       "inputSchema": {
         "additionalProperties": false,
@@ -32,6 +32,11 @@
           "domain": {
             "description": "Only this domain, with each operation's description, e.g. 'asset'",
             "type": "string"
+          },
+          "offset": {
+            "description": "Skip this many domains (a previous page's nextOffset)",
+            "minimum": 0.0,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -462,7 +467,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Start a new project at this path and save it, so it exists on disk before anything is built in it. `path` is a bare name (created as <first write root>/<name>/<name>.json), a project file ending in .json, or a folder (its file is <folder>/<folder name>.json); a relative path resolves against the open project's folder, else the first write root, never the working directory. `scene: \"empty\"` also starts an empty composition and saves it as <stem>.scene.json beside the project, so nodes can be added at once and asset://project/ ids resolve against the project folder; `\"none\"` (the default) starts the built-in orb with no composition. The session's project is replaced: with unsaved changes it is refused unless `ifDirty: \"discard\"`; a project (or, with scene: empty, a scene) already at the path is refused unless `ifExists: \"overwrite\"`.",
+      "description": "Start a new project at this path and save it, so it exists on disk before anything is built in it. `path` is a name or a path without an ending: the project is made as a package, <name>.avgen, which Finder shows as one item (its file is <name>.avgen/<name>.json). For a plain folder instead, end the path with a slash (<name>/) or give the project file (<name>/<name>.json); a folder that is already there stays one. A bare name goes into the first write root; a relative path resolves against the open project's folder, else the first write root, never the working directory. `scene: \"empty\"` also starts an empty composition and saves it as <stem>.scene.json beside the project, so nodes can be added at once and asset://project/ ids resolve against the project folder; `\"none\"` (the default) starts the built-in orb with no composition. The session's project is replaced: with unsaved changes it is refused unless `ifDirty: \"discard\"`; a project (or, with scene: empty, a scene) already at the path is refused unless `ifExists: \"overwrite\"`.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -484,7 +489,7 @@
             "type": "string"
           },
           "path": {
-            "description": "A bare project name, a project .json path, or a folder",
+            "description": "A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path",
             "type": "string"
           },
           "scene": {
@@ -629,7 +634,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Write the open session to a new project at this path and carry on working in it: name a session that was never saved, or fork one. `path` takes the same forms as project.create's. The new project is self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the folder differs from the old project's, every file the project uses from its old folder (the assets/ tree with its manifest, the art/ folder with every application's sources, the references/ folder, imported audio, stems) is copied to the same place in the new one, so nothing points back at the old project. A file already at any of those paths (the project, its scene, a copy with different bytes) is refused with CONFLICT unless `ifExists: \"overwrite\"`; the open project's own file is not a conflict. The new scene is opened before anything is replaced: a refused call has changed no file and nothing in the session, and it names the file that is in the way or missing.",
+      "description": "Write the open session to a new project at this path and carry on working in it: name a session that was never saved, or fork one. `path` takes the same forms as project.create's: a name or path without an ending makes a package (<name>.avgen), <name>/ or a .json path a plain folder. The new project is self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the folder differs from the old project's, every file the project uses from its old folder (the assets/ tree with its manifest, the art/ folder with every application's sources, the references/ folder, imported audio, stems) is copied to the same place in the new one, so nothing points back at the old project. A file already at any of those paths (the project, its scene, a copy with different bytes) is refused with CONFLICT unless `ifExists: \"overwrite\"`; the open project's own file is not a conflict. The new scene is opened before anything is replaced: a refused call has changed no file and nothing in the session, and it names the file that is in the way or missing.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -643,7 +648,7 @@
             "type": "string"
           },
           "path": {
-            "description": "A bare project name, a project .json path, or a folder",
+            "description": "A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path",
             "type": "string"
           }
         },
@@ -2053,7 +2058,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put timed text over the frame -- a title, a lyric line, a placeholder to fill in later. This is the 2D composition layer system (ADR-083) reached through the sequence, so the text is an overlay cue that becomes a real layer on install, editable afterwards like any other.",
+      "description": "Put timed text over the frame -- a title, a lyric line, a placeholder to fill in later. This is the 2D composition layer system (ADR-083) reached through the sequence, so the text is an overlay cue that becomes a real layer on install. document.patch {document: project} changes it afterwards, under /sequence/overlays (its words are `content`); overlay.text changes only words that are not in the sequence.",
       "domain": "sequence",
       "inputSchema": {
         "additionalProperties": false,
@@ -9876,7 +9881,7 @@
                   "description": "Its size"
                 },
                 "kind": {
-                  "description": "audio, audioClip, stem, environment or shader",
+                  "description": "audio, audioClip, stem, environment, picture or shader",
                   "type": "string"
                 },
                 "path": {
@@ -9926,7 +9931,7 @@
                   "description": "Its size"
                 },
                 "kind": {
-                  "description": "audio, audioClip, stem, environment or shader",
+                  "description": "audio, audioClip, stem, environment, picture or shader",
                   "type": "string"
                 },
                 "path": {
@@ -9952,7 +9957,7 @@
               "additionalProperties": true,
               "properties": {
                 "kind": {
-                  "description": "scene, audio, audioClip, stem, environment or shader",
+                  "description": "scene, audio, audioClip, stem, environment, picture or shader",
                   "type": "string"
                 },
                 "message": {
@@ -14709,6 +14714,92 @@
       },
       "since": 4,
       "title": "Show a take beside the character"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "copying a whole project competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Make a copy of the open project to give to someone: one item, Name.avgen, with the project, its scene and settings and every file they use, and the credits and licences of those files. Only when the person asks for it, never as a last step of other work. It is the project as it is now, changes that are not saved included; the project itself is not saved or changed. Always left out: chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the project does not use. Three things can be added, and all are off: turn one on ONLY when the person asked for that thing, as a recording can hold a voice and a source file can hold the names of folders on this Mac. Without `path` the copy goes beside the project as \"<Name> (shared).avgen\". It never replaces anything: a taken place is refused with a free name. One export runs at a time, the person's or yours. A job: job.wait gives {path, bytes, files, leftOut}; job.cancel stops it and leaves nothing. Tell the person where the copy is and what was left out.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "includeRecordings": {
+            "description": "Add the live recordings, which can hold a voice (default false: only when asked for)",
+            "type": "boolean"
+          },
+          "includeSources": {
+            "description": "Add the Blender and Houdini files the used models were made in (default false: only when asked for)",
+            "type": "boolean"
+          },
+          "includeVideos": {
+            "description": "Add the finished videos in renders/ (default false: only when asked for)",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Where the copy goes, a full path ending in .avgen, when the person named a place this session may write to",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "project_export",
+      "name": "project.export",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "export",
+            "type": "string"
+          },
+          "path": {
+            "description": "Where the copy will be",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool",
+          "path"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Export the project for sharing"
     },
     {
       "annotations": {
@@ -20317,11 +20408,14 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); audioWaveform (2048 x 1, the sound itself, about the last 43 ms, oldest first, -1..1: r = left, g = right, b = their mean; it starts on a rising zero crossing, so a drawn line stands still; 0 in silence); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). Every layer also has a fade, the parameter shader/<layer>/opacity (0 to 1, at first 1; layerOpacity if you declare an input called opacity): the engine applies it, so do not write one. INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
+      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); audioWaveform (2048 x 1, the sound itself, about the last 43 ms, oldest first, -1..1: r = left, g = right, b = their mean; it starts on a rising zero crossing, so a drawn line stands still; 0 in silence); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). Every layer also has a fade, the parameter shader/<layer>/opacity (0 to 1, at first 1; layerOpacity if you declare an input called opacity): the engine applies it, so do not write one. INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. AN EFFECT ON WORDS or on a shape: a layer that declares one input {\"NAME\": \"words\", \"TYPE\": \"image\"} has the stage over and redraws one layer of overlay.list, which `images` names: {\"words\": \"title\"}. The texture `words` holds that layer alone over the whole frame, sharp at the output's size, in display colours (0 to 1, not linear, no bloom) multiplied by their alpha, and 0 where it is empty; mainImage returns the same kind of value, drawn where the layer was in place of it. Move, repeat or cut it by reading at another uv; scale all four numbers to fade a part; add rgb with little alpha for a glow. Its opacity means how much of the effect: at 0 the layer shows as it is, at 1 the effect alone. Several on one layer apply in order, each to what the one before made. DEPTH and the other stages do not go with it. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "images": {
+            "description": "A shader with an input of TYPE image: {that input: the name or id of the layer it reads, from overlay.list}"
+          },
           "inputs": {
             "description": "Input values for the preview, by input name: a number, true/false or an array"
           },
@@ -20347,7 +20441,8 @@
               "post",
               "late",
               "background",
-              "surface"
+              "surface",
+              "over"
             ],
             "type": "string"
           },
@@ -20391,7 +20486,7 @@
           "inputs": {
             "description": "The layer's inputs",
             "items": {
-              "description": "{name, type, parameter, default, min?, max?}"
+              "description": "{name, type, parameter, default, min?, max?, choices?: [{value, name}]}"
             },
             "type": "array"
           },
@@ -20496,7 +20591,7 @@
           "inputs": {
             "description": "Its inputs",
             "items": {
-              "description": "{name, type, parameter, default, min?, max?}"
+              "description": "{name, type, parameter, default, min?, max?, choices?: [{value, name}]}"
             },
             "type": "array"
           },
@@ -20571,6 +20666,9 @@
           "enabled": {
             "description": "Draw it (true) or skip it (false)",
             "type": "boolean"
+          },
+          "images": {
+            "description": "A layer of the stage over: {its image input: the name or id of another layer to read}"
           },
           "material": {
             "description": "A surface shader: the one material it draws (\"\" for all of the model)",
@@ -20755,7 +20853,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. `opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. A surface shader also gives its node, its material and how many parts of the scene wear it.",
+      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. `opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. A surface shader also gives its node, its material and how many parts of the scene wear it; one of the stage over gives the layer it reads in `images`.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
@@ -20770,7 +20868,7 @@
           "layers": {
             "description": "The layers, in drawing order",
             "items": {
-              "description": "{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?}], error?}"
+              "description": "{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, images?: {input: {id, name}}, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?, choices?: [{value, name}]}], error?}"
             },
             "type": "array"
           }
@@ -21323,6 +21421,840 @@
       },
       "since": 4,
       "title": "Play a look picker"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Put words over the finished picture (an artist's name, a title, a wordmark), or change some already there: give its name and only the fields that change. It draws over any scene, in Perform, on the projection and in renders. Sizes are fractions of the picture's height, so it looks the same at any resolution. Every value is a parameter, layers/<id>/<field>, given in the answer: a route, a MIDI mapping, a timeline key or a look picker moves it, so it can pulse with the bass or fade. A font that is not installed is refused, with the nearest names. Words that sequence.add_overlay made belong to the sequence: document.patch {document: project} changes those, under /sequence/overlays, not this. One undo step. `dryRun` changes nothing.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "align": {
+            "description": "How its lines line up",
+            "enum": [
+              "left",
+              "center",
+              "right"
+            ],
+            "type": "string"
+          },
+          "anchor": {
+            "description": "Which point of the layer sits at the position: [0, 0] its bottom left, [0.5, 0.5] its middle, [1, 1] its top right",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "blend": {
+            "description": "How it mixes with the picture",
+            "enum": [
+              "normal",
+              "add",
+              "screen",
+              "multiply"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "[r, g, b] or [r, g, b, a], 0 to 1, as on screen",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "dryRun": {
+            "description": "Check only; change nothing",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "False hides it",
+            "type": "boolean"
+          },
+          "end": {
+            "description": "Shown until this second (0: to the end)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "font": {
+            "description": "An installed font: a family (\"Futura\") or an exact face (\"Futura-Bold\"); or \"System\", the Mac's own (San Francisco), in every weight",
+            "type": "string"
+          },
+          "glow": {
+            "description": "How far it glows, in em; 0 for none",
+            "maximum": 0.09375,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "glowColor": {
+            "description": "The glow's colour",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "id": {
+            "description": "Instead of the name: any layer of overlay.list, the person's too when they ask for it",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "italic": {
+            "description": "Slanted",
+            "type": "boolean"
+          },
+          "lineSpacing": {
+            "description": "Times the font's own",
+            "maximum": 4.0,
+            "minimum": 0.2,
+            "type": "number"
+          },
+          "name": {
+            "description": "Its name: a new name makes a new one, a name made before changes it",
+            "type": "string"
+          },
+          "opacity": {
+            "description": "0 to 1",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "order": {
+            "description": "Bring it in front of the other layers, or put it behind them",
+            "enum": [
+              "top",
+              "bottom"
+            ],
+            "type": "string"
+          },
+          "outlineColor": {
+            "description": "The outline's colour",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "outlineWidth": {
+            "description": "In em; 0 for none",
+            "maximum": 0.09375,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "position": {
+            "description": "[x, y] in the picture, 0 to 1, from the bottom left; [0.5, 0.5] is the middle",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "rotation": {
+            "description": "Degrees, counter-clockwise",
+            "maximum": 3600.0,
+            "minimum": -3600.0,
+            "type": "number"
+          },
+          "scale": {
+            "description": "[x, y] times its size",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "shadowOffset": {
+            "description": "[x, y] in em, up positive",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "shadowOpacity": {
+            "description": "0 for no shadow",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "size": {
+            "description": "Height of the letters' em, as a fraction of the picture's height (default 0.09)",
+            "maximum": 4.0,
+            "minimum": 0.001,
+            "type": "number"
+          },
+          "start": {
+            "description": "Shown from this second of the timeline",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "text": {
+            "description": "The words; a line break starts a new line",
+            "type": "string"
+          },
+          "tracking": {
+            "description": "Space added between letters, in em",
+            "maximum": 2.0,
+            "minimum": -0.3,
+            "type": "number"
+          },
+          "weight": {
+            "description": "-1 thin, 0 regular, 0.4 bold, 0.56 heavy, 0.62 to 1 black",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_text",
+      "name": "overlay.text",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "created": {
+            "description": "It was not there before",
+            "type": "boolean"
+          },
+          "dryRun": {
+            "description": "Nothing was changed",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The layer's id: its parameters are layers/<id>/...",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer as overlay.list gives it"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "What may not do what you expect",
+            "items": {
+              "description": "in words",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created",
+          "changed",
+          "dryRun",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Put words over the picture"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Put a rectangle, an ellipse or a line over the finished picture, to go with words: a frame (a rectangle whose `color` has alpha 0, with a stroke), a rule under a title, a plate behind it (order \"bottom\"). Brackets are three thin lines each. Works as overlay.text does: a new name makes one, a name made before changes it, and its values are parameters. One undo step.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor": {
+            "description": "Which point of the layer sits at the position: [0, 0] its bottom left, [0.5, 0.5] its middle, [1, 1] its top right",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "blend": {
+            "description": "How it mixes with the picture",
+            "enum": [
+              "normal",
+              "add",
+              "screen",
+              "multiply"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "[r, g, b] or [r, g, b, a], 0 to 1, as on screen",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "cornerRadius": {
+            "description": "As a fraction of the picture's height",
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "dryRun": {
+            "description": "Check only; change nothing",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "False hides it",
+            "type": "boolean"
+          },
+          "end": {
+            "description": "Shown until this second (0: to the end)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "glow": {
+            "description": "How far it glows, as a fraction of the picture's height",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "glowColor": {
+            "description": "The glow's colour",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "id": {
+            "description": "Instead of the name: any layer of overlay.list, the person's too when they ask for it",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name: a new name makes a new one, a name made before changes it",
+            "type": "string"
+          },
+          "opacity": {
+            "description": "0 to 1",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "order": {
+            "description": "Bring it in front of the other layers, or put it behind them",
+            "enum": [
+              "top",
+              "bottom"
+            ],
+            "type": "string"
+          },
+          "position": {
+            "description": "[x, y] in the picture, 0 to 1, from the bottom left; [0.5, 0.5] is the middle",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "rotation": {
+            "description": "Degrees, counter-clockwise",
+            "maximum": 3600.0,
+            "minimum": -3600.0,
+            "type": "number"
+          },
+          "scale": {
+            "description": "[x, y] times its size",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "shape": {
+            "description": "What it is",
+            "enum": [
+              "rectangle",
+              "ellipse",
+              "line"
+            ],
+            "type": "string"
+          },
+          "size": {
+            "description": "[width, height] as fractions of the picture's height; a 16:9 picture is 1.78 wide",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "start": {
+            "description": "Shown from this second of the timeline",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "strokeColor": {
+            "description": "The stroke's colour",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "strokeWidth": {
+            "description": "As a fraction of the picture's height; 0 for no stroke",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_shape",
+      "name": "overlay.shape",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "created": {
+            "description": "It was not there before",
+            "type": "boolean"
+          },
+          "dryRun": {
+            "description": "Nothing was changed",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The layer's id: its parameters are layers/<id>/...",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer as overlay.list gives it"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "What may not do what you expect",
+            "items": {
+              "description": "in words",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created",
+          "changed",
+          "dryRun",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Put a shape over the picture"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Put a PNG with transparency (or a JPEG) over the finished picture: a logo, a wordmark, a badge. Its colours reach the screen as they are in the file. `size` is its height as a fraction of the picture's; its width follows the file's shape. `file` is one of the project's own files, by path or asset://project/ id: asset.import brings one in. `color` tints it, white leaving it alone. Works as overlay.text does: a new name makes one, a name made before changes it, its values are parameters, and a shader of the stage over can redraw it. One undo step.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor": {
+            "description": "Which point of the layer sits at the position: [0, 0] its bottom left, [0.5, 0.5] its middle, [1, 1] its top right",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "blend": {
+            "description": "How it mixes with the picture",
+            "enum": [
+              "normal",
+              "add",
+              "screen",
+              "multiply"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "[r, g, b] or [r, g, b, a], 0 to 1, as on screen",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "dryRun": {
+            "description": "Check only; change nothing",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "False hides it",
+            "type": "boolean"
+          },
+          "end": {
+            "description": "Shown until this second (0: to the end)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "file": {
+            "description": "The PNG or JPEG, in the project",
+            "type": "string"
+          },
+          "id": {
+            "description": "Instead of the name: any layer of overlay.list, the person's too when they ask for it",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name: a new name makes a new one, a name made before changes it",
+            "type": "string"
+          },
+          "opacity": {
+            "description": "0 to 1",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "order": {
+            "description": "Bring it in front of the other layers, or put it behind them",
+            "enum": [
+              "top",
+              "bottom"
+            ],
+            "type": "string"
+          },
+          "position": {
+            "description": "[x, y] in the picture, 0 to 1, from the bottom left; [0.5, 0.5] is the middle",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "rotation": {
+            "description": "Degrees, counter-clockwise",
+            "maximum": 3600.0,
+            "minimum": -3600.0,
+            "type": "number"
+          },
+          "scale": {
+            "description": "[x, y] times its size",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "size": {
+            "description": "Its height as a fraction of the picture's height (default 0.3)",
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "start": {
+            "description": "Shown from this second of the timeline",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_picture",
+      "name": "overlay.picture",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "created": {
+            "description": "It was not there before",
+            "type": "boolean"
+          },
+          "dryRun": {
+            "description": "Nothing was changed",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The layer's id: its parameters are layers/<id>/...",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer as overlay.list gives it"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "What may not do what you expect",
+            "items": {
+              "description": "in words",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created",
+          "changed",
+          "dryRun",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Put a logo or picture file over the picture"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The words, shapes and picture files over the picture, from the back to the front: each one's id, name, values, the parameter that drives each, whether it shows now, and `owner`: assistant (made with these tools), person (made in the app: leave it alone unless they ask) or sequence (made by an overlay of the sequence, changed there). `box` is where it is now, {left, top, right, bottom} from 0 to 1 with 0, 0 at the top left, as a shader's `uv`, for a picture of the project's shape: aim a shader layer with it. `font` says which face is really drawn; `substituted` means the one asked for is not on this machine. A picture file has its size in `pixels`, or a `problem` when it cannot be drawn. `fonts` looks for installed fonts by part of a name.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fonts": {
+            "description": "Part of a font's name",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_list",
+      "name": "overlay.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "fonts": {
+            "description": "Installed families with that in their name, at most 60",
+            "items": {
+              "description": "family",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "layers": {
+            "description": "Back to front",
+            "items": {
+              "description": "{id, name, kind, owner, showing, box, parameters, font?: {asked, drawn, substituted}, pixels?, notes?, problem?, and its values}"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "layers"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "List the words, shapes and pictures"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Take words, a shape or a picture file out of the picture, by its name if it was made with these tools, or by its id. What moved its parameters has nothing to move until an undo brings it back. One undo step.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Any layer of overlay.list",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name, for one made with these tools",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_remove",
+      "name": "overlay.remove",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The layer that was removed",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Remove words, a shape or a picture"
     },
     {
       "annotations": {

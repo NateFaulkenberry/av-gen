@@ -26,6 +26,10 @@
 
 namespace avgen::comp {
 
+// The Mac's own font (San Francisco), which macOS keeps out of the list of installed families. A project names it by this
+// word; the type engine asks for the font of the system it runs on, at any weight.
+inline constexpr std::string_view kSystemFontFamily = "System";
+
 // How a font is named in a project file. `postScriptName` pins an exact face when it is known;
 // `family` plus the traits finds one when it is not, which is what survives a font being updated.
 struct FontDesc {
@@ -81,7 +85,7 @@ struct ShapedText {
 class FontBackend {
 public:
     virtual ~FontBackend() = default;
-    // Installed families, sorted, without the hidden ones (leading '.').
+    // kSystemFontFamily, then the installed families, sorted, without the hidden ones (leading '.').
     [[nodiscard]] virtual const std::vector<std::string>& families() = 0;
     [[nodiscard]] virtual FontResolution resolve(const FontDesc& desc) = 0;
     // Shapes `utf8` with the face `desc` resolves to. Line breaks are '\n'; every other character

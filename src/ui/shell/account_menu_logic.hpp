@@ -5,6 +5,7 @@
 // Claude uses the same tones so a state reads the same in both places.
 
 #include "app/claude_accounts.hpp"
+#include "app/gemini_account.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -19,6 +20,8 @@ enum class AccountTone : std::uint8_t { Muted, Good, Warning, Error, Busy };
 
 struct AccountMenu {
     bool shown = false;   // false: the bar draws nothing (manual-only, or no accounts model in this session)
+    std::string title = "Claude accounts"; // ADR-3400: "Gemini" when that is the assistant
+    std::string what = "Claude account";
     std::string label;    // the active account's label, or "Claude"
     std::string state;    // "Signed in", "No account", "Not installed"...
     AccountTone tone = AccountTone::Muted;
@@ -41,5 +44,8 @@ struct AccountMenu {
 
 // The words and rows, from the model. `manualOnly` hides the menu: no agents, no accounts in the bar.
 [[nodiscard]] AccountMenu accountMenuFrom(const app::claude::ClaudeAccounts& accounts, bool manualOnly);
+// The same menu for Gemini: the one Google account Antigravity CLI is signed in to.
+[[nodiscard]] AccountMenu accountMenuFrom(const app::gemini::GeminiAccount& account, bool manualOnly);
+[[nodiscard]] AccountTone accountTone(const app::gemini::GeminiAccount& account);
 
 } // namespace avgen::ui::shell

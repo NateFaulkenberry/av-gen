@@ -2,6 +2,9 @@
 #include "app/take_run.hpp"
 
 #include "app/engine.hpp"
+#include "control/midi_backend.hpp"
+#include "control/midi_source_choice.hpp"
+#include "sonic/live.hpp"
 #include "app/take_recorder.hpp"
 #include "control/midi_rig.hpp"
 #include "core/log.hpp"
@@ -165,8 +168,97 @@ void ControlHub::setSceneKey(const std::string& key) {
 
 void ControlHub::setDisabledDevices(std::vector<std::string> ids) {
     disabledDevices_ = std::move(ids);
+    const std::vector<bool> before = deviceDisabled_;
     deviceGeneration_ = ~0ull; // re-derive the per-slot flags
     syncDevices();
+    for (std::size_t i = 0; i < deviceDisabled_.size(); ++i) {
+        if (deviceDisabled_[i] && (i >= before.size() || !before[i])) {
+            switchedOff_.push_back(static_cast<std::uint16_t>(i)); // ADR-3419: its note-offs will be ignored
+        }
+    }
+}
+
+void ControlHub::setMidiBackend(const control::MidiInput::BackendFactory& factory) {
+    midi_.setBackend(factory);
+    applyIo();
+}
+
+ControlHub::Heard ControlHub::heard(const std::string& chosen) const {
+    std::vector<std::string> connected;
+    for (const auto& d : devices_) {
+        if (d.connected) {
+            connected.push_back(d.name);
+        }
+    }
+    const std::string listenTo =
+        control::chooseMidiSources(chosen, connected, midiFilterIsStrict(chosen)).listenTo;
+    Heard out;
+    double newest = -1.0;
+    const double now = clockSeconds();
+    for (std::size_t i = 0; i < devices_.size() && i < activity_.size(); ++i) {
+        if (!control::detail::midiFilterMatches(listenTo, devices_[i].name)) {
+            continue;
+        }
+        const DeviceActivity& a = activity_[i];
+        out.receiving = out.receiving || (a.heardSeconds >= 0.0 && now - a.heardSeconds < sonic::LiveSonic::kReceivingSeconds);
+        out.notes += a.notes;
+        if (a.noteSeconds > newest) {
+            newest = a.noteSeconds;
+            out.lastKey = a.lastKey;
+            out.lastVelocity = a.lastVelocity;
+            out.lastChannel = a.lastChannel;
+        }
+    }
+    return out;
+}
+
+std::string ControlHub::chosenMidiFilter(bool live, const std::string* saved) const {
+    if (!live && saved != nullptr && !midiFilterIsStrict(map_.midiFilter)) {
+        return *saved;
+    }
+    return map_.midiFilter;
+}
+
+void ControlHub::openMidi() {
+    midi_.close();
+    midiError_.clear();
+    const bool strict = midiFilterIsStrict(map_.midiFilter);
+    midiOpenFilter_ = map_.midiFilter;
+    auto r = midiOpener_(midi_, midiOpenFilter_);
+    if (!r && !strict && control::chooseMidiSources(midiOpenFilter_, {}).chosenAbsent) {
+        midiOpenFilter_ = "*"; // ADR-3419
+        r = midiOpener_(midi_, midiOpenFilter_);
+        if (r) {
+            log::info("midi: '{}' is not connected; listening to all inputs", map_.midiFilter);
+        }
+    }
+    if (!r) {
+        midiError_ = r.error().message;
+        log::warn("midi: {}", midiError_);
+    } else {
+        log::info("midi: {} source(s) connected", midi_.connectedSources().size());
+    }
+}
+
+// ADR-3419: the chosen device arriving or leaving reopens the input. close() queues a DeviceRemoved for every source
+// behind its last messages, so nothing held on the old set stays held.
+void ControlHub::followChosenMidi() {
+    const std::uint64_t generation = midi_.deviceGeneration();
+    if (generation == followedGeneration_) {
+        return;
+    }
+    followedGeneration_ = generation;
+    if (!midi_.isOpen()) {
+        return;
+    }
+    const auto want =
+        control::chooseMidiSources(map_.midiFilter, midi_.connectedSources(), midiFilterIsStrict(map_.midiFilter));
+    if (want.listenTo == midiOpenFilter_) {
+        return;
+    }
+    openMidi();
+    // Looked at again on the next frame (a device may have come meanwhile), unless the chosen one would not open.
+    followedGeneration_ = midiOpenFilter_ == want.listenTo ? generation : midi_.deviceGeneration();
 }
 
 bool ControlHub::deviceEnabled(std::uint16_t slot) const {
@@ -430,14 +522,7 @@ void ControlHub::applyIo() {
         midi_.close();
         midiError_.clear();
     } else if (map_.midiEnabled && control::hasMidiBackend()) {
-        midi_.close();
-        if (auto r = midiOpener_(midi_, map_.midiFilter); !r) {
-            midiError_ = r.error().message;
-            log::warn("midi: {}", midiError_);
-        } else {
-            midiError_.clear();
-            log::info("midi: {} source(s) connected", midi_.connectedSources().size());
-        }
+        openMidi();
     } else {
         midi_.close();
         midiError_ = map_.midiEnabled ? "no MIDI backend on this platform" : "";
@@ -466,13 +551,26 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
     frameNs_ = frameNanoseconds(time);
     std::size_t count = 0;
     EngineTargets targets(engine, activeMap(), *this);
+    if (engine.takeRun() == nullptr) {
+        followChosenMidi(); // ADR-3419 (a take has its own device table)
+    }
     syncDevices();
     if (rebuildPending_) {
         rebuildMappings(targets);
     }
     mapper_.beginFrame(targets);
     midiScratch_.clear();
-    midi_.drain(midiScratch_);
+    drainScratch_.clear();
+    // ADR-3419: a device just switched off is let go as one unplugged is: its note-offs will be ignored.
+    for (const std::uint16_t slot : switchedOff_) {
+        control::MidiMessage gone{};
+        gone.kind = control::MidiKind::DeviceRemoved;
+        gone.device = slot;
+        midiScratch_.push_back(gone);
+    }
+    switchedOff_.clear();
+    midi_.drain(drainScratch_);
+    midiScratch_.insert(midiScratch_.end(), drainScratch_.begin(), drainScratch_.end());
     syncDevices(); // a device that connected while those were queued (its slot is in them)
     const TakeRun* take = engine.takeRun();
     double now = clockSeconds();
@@ -494,10 +592,11 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
                     return m.device == control::kAllMidiDevices || p.first == m.device;
                 });
             }
-            if (deviceEnabled(m.device)) {
+            const bool counts = deviceEnabled(m.device) || m.kind == control::MidiKind::DeviceRemoved;
+            if (counts) {
                 noteHeld(m);
             }
-            if (engine.takeRecorder() != nullptr && deviceEnabled(m.device)) {
+            if (engine.takeRecorder() != nullptr && counts) {
                 engine.takeRecorder()->midi(m); // as drained, before any decoding (ADR-3335)
             }
         }
@@ -657,7 +756,10 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
             nrpn_.resetDevice(message.device);
         }
         mapper_.apply(message, targets, now);
-        if (engine.takeRun() == nullptr) {
+        if (engine.liveSonic() || engine.harmonyHearsKeys()) {
+            engine.liveSonicMidi(message); // ADR-3419: the live notes it holds are let go too
+        }
+        if (engine.takeRun() == nullptr && (message.device == control::kAllMidiDevices || deviceEnabled(message.device))) {
             monitor_.push(message, now, 0, false);
         }
         return;
@@ -689,6 +791,17 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
         return;
     }
     lastMidi_ = raw;
+    if (known && engine.takeRun() == nullptr) {
+        DeviceActivity& a = activity_[message.device];
+        a.heardSeconds = now;
+        if (raw.kind == K::NoteOn && raw.data2 > 0) {
+            ++a.notes;
+            a.noteSeconds = now;
+            a.lastKey = raw.data1;
+            a.lastVelocity = static_cast<float>(raw.data2) / 127.0f;
+            a.lastChannel = raw.channel;
+        }
+    }
     const bool replayed = engine.takeRun() != nullptr; // not Learn's, not the monitor's, not this machine's filters
     if (!replayed) {
         learn_.feed(raw);
@@ -976,6 +1089,8 @@ ControlHub::Status ControlHub::status() const {
     s.midiOpen = midi_.isOpen();
     s.midiError = midiError_;
     s.midiSources = midi_.connectedSources();
+    s.midiChosenAbsent = s.midiOpen && midiOpenFilter_ != map_.midiFilter &&
+                         control::chooseMidiSources(map_.midiFilter, {}).chosenAbsent;
     s.midi = midi_.stats();
     s.applied = applied_;
     s.pickupHeld = mapper_.pickupHeld();

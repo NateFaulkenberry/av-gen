@@ -394,6 +394,32 @@ TEST_CASE("geometry is rebuilt for content changes and not for animation", "[com
     CHECK(stack.vertexVersion() > version);
 }
 
+TEST_CASE("the system font is shaped and rasterised as itself, heavier with the weight", "[composition][font]") {
+    comp::FontBackend& backend = comp::fontBackend();
+    if (!backend.available()) {
+        SKIP("this build has no font backend");
+    }
+    CHECK(backend.families().front() == comp::kSystemFontFamily);
+    float before = 0.0f;
+    for (const float weight : {-0.8f, -0.4f, 0.0f, 0.23f, 0.3f, 0.4f, 0.56f, 0.62f}) {
+        comp::FontDesc desc;
+        desc.family = comp::kSystemFontFamily;
+        desc.weight = weight;
+        const comp::FontResolution r = backend.resolve(desc);
+        INFO(weight << " " << r.postScriptName);
+        CHECK(r.available);
+        CHECK_FALSE(r.substituted);
+        CHECK(r.family == comp::kSystemFontFamily);
+        const auto shaped = backend.shape(desc, "HHHH");
+        REQUIRE(shaped.has_value());
+        CHECK(shaped->lineWidths.at(0) > before); // each weight of it sets wider than the one before
+        before = shaped->lineWidths.at(0);
+        const auto glyph = backend.glyph(desc, shaped->glyphs.at(0).glyphId);
+        REQUIRE(glyph.has_value());
+        CHECK(glyph->sizeX > 0.0f);
+    }
+}
+
 TEST_CASE("the platform type engine shapes and rasterises", "[composition][font]") {
     comp::FontBackend& backend = comp::fontBackend();
     if (!backend.available()) {

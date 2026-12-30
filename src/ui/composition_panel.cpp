@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace avgen::ui {
 
@@ -54,9 +55,15 @@ void CompositionPanel::draw(app::Engine& engine) {
     // The inspector edits authored fields; the sliders in the Parameters panel, the timeline and
     // the modulation routes all write through the parameters. Pulling first is what keeps the two
     // views of the same value from disagreeing, in either direction.
+    takeChosen(engine);
     engine.layers().pullAuthored();
 
     drawToolbar(engine);
+    if (!pictureError_.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+        ImGui::TextWrapped("%s", pictureError_.c_str());
+        ImGui::PopStyleColor();
+    }
     ImGui::Separator();
     drawList(engine);
     ImGui::Separator();
@@ -94,8 +101,9 @@ void CompositionPanel::drawToolbar(app::Engine& engine) {
         if (ImGui::MenuItem("Line")) {
             selected_ = engine.addShapeLayer(comp::ShapeKind::Line).id;
         }
-        ImGui::Separator();
-        ImGui::TextDisabled("Image, video and nested compositions are not supported.");
+        if (ImGui::MenuItem("Picture...")) {
+            ask(0);
+        }
         ImGui::EndPopup();
     }
     ImGui::SameLine();
@@ -241,12 +249,16 @@ void CompositionPanel::drawInspector(app::Engine& engine, comp::Layer& layer) {
     rowLabel("name");
     if (ImGui::InputText("##name", nameBuffer_, sizeof(nameBuffer_))) {
         layer.name = nameBuffer_;
+    } else if (!ImGui::IsItemActive() && layer.name != nameBuffer_) {
+        copyInto(nameBuffer_, sizeof(nameBuffer_), layer.name); // ADR-3393: an agent or an undo renamed it
     }
 
     if (auto* text = dynamic_cast<comp::TextLayer*>(&layer)) {
         drawTextInspector(engine, *text);
     } else if (auto* shape = dynamic_cast<comp::ShapeLayer*>(&layer)) {
         drawShapeInspector(engine, *shape);
+    } else if (auto* picture = dynamic_cast<comp::PictureLayer*>(&layer)) {
+        drawPictureInspector(engine, *picture);
     }
 
     if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -308,11 +320,68 @@ void CompositionPanel::drawInspector(app::Engine& engine, comp::Layer& layer) {
     layer.pushAuthored();
 }
 
+void CompositionPanel::ask(std::uint32_t layer) {
+    pictureError_.clear();
+    if (choosePicture) {
+        auto chosen = std::make_shared<std::pair<std::uint32_t, std::string>>(layer, std::string{});
+        chosen_ = chosen;
+        choosePicture([chosen](std::string path) { chosen->second = std::move(path); });
+    }
+}
+
+void CompositionPanel::takeChosen(app::Engine& engine) {
+    if (chosen_ == nullptr || chosen_->second.empty()) {
+        return;
+    }
+    const auto [layer, path] = *std::exchange(chosen_, nullptr);
+    if (layer == 0) {
+        if (auto made = engine.addPictureLayer(path)) {
+            selected_ = (*made)->id;
+        } else {
+            pictureError_ = made.error().message;
+        }
+    } else if (auto r = engine.setLayerPicture(layer, path); !r) {
+        pictureError_ = r.error().message;
+    }
+}
+
+void CompositionPanel::drawPictureInspector(app::Engine& engine, comp::PictureLayer& picture) {
+    if (ImGui::CollapsingHeader("Picture", ImGuiTreeNodeFlags_DefaultOpen)) {
+        rowLabel("file");
+        ImGui::TextUnformatted(picture.file().filename().string().c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Change...")) {
+            ask(picture.id);
+        }
+        if (const auto drawn = picture.picture()) {
+            ImGui::TextDisabled("%u x %u", drawn->fileWidth, drawn->fileHeight);
+            for (const std::string& note : drawn->notes) {
+                ImGui::TextWrapped("%s", note.c_str());
+            }
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+            ImGui::TextWrapped("Not shown: %s", picture.problem().c_str());
+            ImGui::PopStyleColor();
+        }
+        keyDot(engine, picture.parameterPath("size"));
+        rowLabel("size");
+        ImGui::DragFloat("##size", &picture.size, 0.002f, 0.0f, 8.0f, "%.3f");
+        keyDot(engine, picture.parameterPath("color"));
+        rowLabel("tint");
+        ImGui::ColorEdit4("##tint", &picture.color.x, ImGuiColorEditFlags_NoInputs);
+        keyDot(engine, picture.parameterPath("opacity"));
+        rowLabel("opacity");
+        ImGui::SliderFloat("##opacity", &picture.opacity, 0.0f, 1.0f, "%.2f");
+    }
+}
+
 void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& text) {
     if (ImGui::CollapsingHeader("Text", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::InputTextMultiline("##text", textBuffer_, sizeof(textBuffer_),
                                       ImVec2(-1.0f, ImGui::GetTextLineHeight() * 3.2f))) {
             text.setText(textBuffer_);
+        } else if (!ImGui::IsItemActive() && text.text() != textBuffer_) {
+            copyInto(textBuffer_, sizeof(textBuffer_), text.text()); // ADR-3393: or changed its words
         }
         drawFontPicker(text);
         const comp::FontResolution& resolved = text.resolvedFont();
@@ -322,7 +391,8 @@ void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& t
             ImGui::TextColored(kWarning, "'%s' is not installed; drawing with %s", text.font().family.c_str(),
                                resolved.postScriptName.c_str());
         } else {
-            ImGui::TextDisabled("%s", resolved.postScriptName.c_str());
+            const std::string& face = resolved.postScriptName; // the system font's starts with a dot
+            ImGui::TextDisabled("%s", face.c_str() + (face.starts_with('.') ? 1 : 0));
         }
     }
 

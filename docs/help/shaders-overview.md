@@ -64,6 +64,9 @@ A file with no header is a shader with no inputs and one output pass.
 **Input types**: `float`, `long` (an integer), `bool`, `color`, `point2D`, `event`. Each becomes a
 field of the `inputs` uniform struct, in declared order.
 
+A `long` that is a choice can name its values: `"VALUES": [0, 1, 2], "LABELS": ["Round", "Square", "Star"]`. The Parameters
+window then shows a list of those names. The value is still a whole number, so signals and MIDI move it as before.
+
 **Every input also becomes a parameter**, at `shader/<layer name>/<input name>`. It is modulatable,
 it is saved in projects and presets, and it survives a hot reload. This is the whole point: a shader
 input is a first-class parameter and the music can drive it.

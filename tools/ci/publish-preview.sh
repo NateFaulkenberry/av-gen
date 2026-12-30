@@ -31,6 +31,7 @@ file="$(field file)"; commit="$(field commit)"; sha="$(field sha256)"; size="$(f
 
 # For real, only a signed, notarized build that carries its installer. (A dry run passes, and says what is missing.)
 refuse() { [[ $dry == 1 ]] || die "$1"; echo "publish-preview: note: $1; publishing for real would fail"; }
+[[ "$(field version)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || refuse "version $(field version) is not a published kind (cmake/GitRevision.cmake)"
 [[ -n "$(field teamId)" ]] || refuse "$file is not signed with a Developer ID"
 unzip -Z1 "$dir/$file" | grep -x 'AV Gen.app/Contents/Resources/install.sh' >/dev/null || refuse "$file has no install.sh"
 
@@ -80,7 +81,7 @@ if [[ $exists == 1 ]] && python3 -c 'import json,sys; sys.exit(0 if any(a["name"
     fi
     # The number that keeps an older build from replacing a newer app must rise with every build (tools/package_app.sh).
     was="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("build", ""))' "$work/preview.json")"
-    if [[ -n "$was" && ( -z "$build" || "$(printf '%s\n%s\n' "$was" "$build" | sort -t. -k1,1n -k2,2n | tail -1)" == "$was" ) ]]; then
+    if [[ -n "$was" && ( -z "$build" || "$(printf '%s\n%s\n' "$was" "$build" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" == "$was" ) ]]; then
         die "this build's number (${build:-none}) is not higher than the published one's ($was): Macs would take it for an older build"
     fi
     echo "publish-preview: replacing $current ($relation)"

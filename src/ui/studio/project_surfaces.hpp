@@ -9,6 +9,7 @@
 #include "ui/kit/kit_logic.hpp"
 #include "ui/shell/shell.hpp"
 #include "ui/shell/workspaces.hpp"
+#include "ui/studio/export_model.hpp"
 #include "ui/studio/home_model.hpp"
 #include "ui/studio/project_controller.hpp"
 
@@ -33,6 +34,9 @@ struct SurfaceHost {
     std::function<void(const std::filesystem::path&, std::function<void(std::string)>)> pickFolder;
     std::function<void(const std::filesystem::path&)> revealInFinder;
     std::function<void(const std::string&)> copyText;
+    // ADR-3413: starts a copy of the open project at `target`; the error is why it could not start. `replace`: the person said
+    // what is there may go.
+    std::function<Result<void>(const std::filesystem::path& target, const app::exporting::Boxes& boxes, bool replace)> exportProject;
     std::function<void()> openSettings; // from inside a sheet it opens nested over the sheet (ADR-2661)
     std::function<void()> openHelp;
     std::function<void()> continueWithoutProject; // the shell's scratch mode: Advanced on the built-in scene
@@ -75,6 +79,8 @@ struct SurfaceState {
     // suggestion each time a sheet opens; empty until chosen when there is none.
     std::filesystem::path location;
     bool locationSeeded = false;
+    ExportModel exporting;     // Export for Sharing's sheet
+    bool exportWanted = false; // the sheet of the export that is running
     bool focusName = false; // the name field takes the keyboard when a sheet opens
 };
 
@@ -92,5 +98,8 @@ bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, Sur
 void openNewProjectSheet(SurfaceState& ui);
 // Opens the Save-as sheet (File > Save Project As, scratch work's Save).
 void openSaveAsSheet(SurfaceState& ui, const std::string& suggestedName);
+
+// Opens the Export for Sharing sheet for the open project (File > Export for Sharing).
+void openExportSheet(SurfaceState& ui, ProjectController& controller, app::exporting::Used used);
 
 } // namespace avgen::ui::studio

@@ -7,10 +7,14 @@
 // recorded that could explain the gap. This is regenerated on every build rather than at configure
 // time, because a revision that is stale by fifty commits is worse than no revision at all: it
 // invites the comparison it was supposed to make checkable.
+//
+// Included by src/core/build_info.cpp ONLY: everything else asks core/build_info.hpp, or a commit recompiles it too.
 
 #define AVGEN_GIT_REVISION "@AVGEN_GIT_REVISION@"
 // True when the working tree had uncommitted changes at build time. A dirty build's measurement
 // cannot be reproduced from the revision alone, so it says so.
 #define AVGEN_GIT_DIRTY @AVGEN_GIT_DIRTY@
+#define AVGEN_GIT_DATE "@AVGEN_GIT_DATE@"
+#define AVGEN_VERSION "@AVGEN_VERSION@"
 #define AVGEN_GIT_BRANCH "@AVGEN_GIT_BRANCH@"
 #define AVGEN_BUILD_TYPE "@AVGEN_BUILD_TYPE@"

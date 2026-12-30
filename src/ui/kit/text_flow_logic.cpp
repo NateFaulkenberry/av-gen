@@ -24,6 +24,9 @@ struct Cursor {
     float x = 0.0f;
     float y = 0.0f;
 
+    int link = -1; // of the span being laid out
+    bool gone = false;
+
     void newline() {
         x = left;
         y += m.lineHeight + m.lineGap;
@@ -42,7 +45,10 @@ struct Cursor {
             const std::string_view word = text.substr(0, end);
             const std::string_view piece = text.substr(0, spaces);
             const float w = measure(face, word);
-            if (x > left && x + w > right) {
+            // Punctuation written against the word before it (the comma after a name) stays with it.
+            const bool attached = !out.text.empty() && out.text.back() != ' ' && out.text.back() != '\n' &&
+                                  !word.empty() && word.find_first_not_of(".,;:!?)]}\"'") == std::string_view::npos;
+            if (x > left && x + w > right && !attached) {
                 newline();
             }
             FlowRun r;
@@ -54,6 +60,8 @@ struct Cursor {
             r.begin = out.text.size();
             out.text.append(piece);
             r.end = out.text.size();
+            r.link = word.empty() ? -1 : link;
+            r.gone = !word.empty() && gone;
             out.runs.push_back(r);
             x += r.width;
             text.remove_prefix(spaces);
@@ -115,6 +123,12 @@ FlowLayout layoutFlow(const std::vector<FlowBlock>& blocks, float width, const F
                 const FlowFace face = s.code ? FlowFace::Mono
                                       : (s.strong || b.kind == FlowBlockKind::Heading) ? FlowFace::Strong
                                                                                         : FlowFace::Body;
+                c.link = -1;
+                if (!s.link.empty()) {
+                    c.link = static_cast<int>(out.links.size());
+                    out.links.push_back(s.link);
+                }
+                c.gone = s.gone;
                 std::string_view rest = s.text;
                 while (true) {
                     const std::size_t nl = rest.find('\n');
@@ -128,6 +142,8 @@ FlowLayout layoutFlow(const std::vector<FlowBlock>& blocks, float width, const F
                 }
             }
             y = c.y + m.lineHeight;
+            c.link = -1;
+            c.gone = false;
         }
         range.end = out.text.size();
         out.blocks.push_back(range);

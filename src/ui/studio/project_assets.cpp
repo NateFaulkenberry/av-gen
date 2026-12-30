@@ -1,5 +1,7 @@
 #include "ui/studio/project_assets.hpp"
 
+#include "app/project_package.hpp"
+
 #include "ui/session/tool_ids.gen.hpp"
 
 #include <algorithm>
@@ -40,7 +42,7 @@ ImportKind importKindOf(const fs::path& file) {
     if (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac" || ext == ".mp3") {
         return ImportKind::Audio;
     }
-    if (ext == ".json") {
+    if (ext == ".json" || app::package::isPackage(file)) {
         return ImportKind::Project;
     }
     return ImportKind::Unsupported;

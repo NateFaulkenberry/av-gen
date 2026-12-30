@@ -25,7 +25,7 @@ cannot run now is greyed with the reason in its tooltip. Go to Anything (`Cmd+K`
 | Open Recent ▸ | | up to ten; disabled when empty |
 | Save Project | `Cmd+S` | save to the current path; Save As when it has none. Studio also saves the project by itself when a Create request ends, if it has a file and unsaved changes |
 | Save Project As... | `Cmd+Shift+S` | |
-| Export Bundle... | | a self-contained folder — see [Projects and files](help://start/projects) |
+| Export for Sharing... | | a copy of the project with the files it uses — see [Projects and files](help://start/projects) |
 | Open Audio... | | load an audio file and cut the camera to it |
 | Open Scene (glTF)... | | load a `.gltf` or `.glb` |
 | Open Environment (HDR)... | | load an equirectangular Radiance map |
@@ -73,4 +73,5 @@ a feature that does not exist, and one that fails on click looks like a bug.
 ## Help
 
 Help Contents, How AV Gen Works, The Interface, Keyboard Shortcuts, Modulation Recipes, Troubleshooting and the
-Performance Guide, each opening this documentation on its topic.
+Performance Guide, each opening this documentation on its topic. About AV Gen shows the version, which the menu itself
+already names, and Copy Details puts it on the clipboard for a report.

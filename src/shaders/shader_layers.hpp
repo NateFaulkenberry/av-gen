@@ -25,7 +25,8 @@ namespace avgen::shaders {
 // ADR-1935: Late runs after the temporal stage (on the image the temporal effects return) and before the post chain, so
 // a warp there bends the figures, their temporal trails and the background together.
 // ADR-3345: Surface is not a picture over the frame: it draws one model's surface (surface_shader.hpp).
-enum class LayerStage : std::uint8_t { Background, Post, Late, Surface };
+// ADR-3394: Over is not a picture of the scene either: it redraws one layer of the 2D composition, over the finished frame.
+enum class LayerStage : std::uint8_t { Background, Post, Late, Surface, Over };
 const char* layerStageName(LayerStage stage);
 Result<LayerStage> layerStageFromName(const std::string& name);
 
@@ -39,6 +40,7 @@ struct ShaderLayer {
     // ADR-3345, stage Surface: the model it is on, and the material of it (empty = every material the model has).
     std::string node;
     std::string material;
+    std::uint32_t source = 0;     // ADR-3394, stage Over: the id of the composition layer it reads
     std::uint64_t version = 1;    // bumped when the source changes (hot reload)
     ParsedShader parsed;          // last successfully parsed source
     InputsLayout layout;

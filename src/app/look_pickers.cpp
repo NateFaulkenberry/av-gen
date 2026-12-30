@@ -327,6 +327,12 @@ void LookPickers::present(Picker& p, const Shown& shown, double now, bool song) 
     p.mix = params::blendMix(p.spec, shown.from, shown.change.look, p.progress);
     p.look = shown.change.look;
     p.transitionNow = shown.change.transition;
+    p.since = now - shown.change.at;
+    if (p.progress < 1.0f) {
+        p.from = shown.from;
+    } else {
+        p.from.clear();
+    }
     if (p.serial == 0 || p.shownAt != shown.change.at || p.showsSong != song) {
         ++p.serial;
     }
@@ -666,6 +672,53 @@ void LookPickers::showRecorded(std::string_view name, const Look& look, float tr
     f.sequence.show(p->spec, look, f.clock);
     shown.change = LookChange{f.clock, first ? 0.0f : transition, f.sequence.current()};
     f.shown = std::move(shown);
+}
+
+nlohmann::json LookPickers::fadesUnderWay() const {
+    nlohmann::json out = nlohmann::json::object();
+    for (const Picker& p : pickers_) {
+        if (p.from.size() != p.spec.slots.size() || p.from.empty()) {
+            continue;
+        }
+        nlohmann::json from = nlohmann::json::object();
+        for (std::size_t s = 0; s < p.from.size(); ++s) {
+            from[p.spec.slots[s].name] = p.from[s];
+        }
+        out[p.spec.name] = {{"since", p.since}, {"transition", p.transitionNow}, {"from", std::move(from)}};
+    }
+    return out;
+}
+
+bool LookPickers::resumeRecorded(std::string_view name, const nlohmann::json& fade) {
+    Picker* p = find(name);
+    if (p == nullptr || !p->free.running || !fade.is_object()) {
+        return false;
+    }
+    const auto number = [&](const char* key) { const auto it = fade.find(key); return it != fade.end() && it->is_number() ? it->get<double>() : -1.0; };
+    const double since = number("since");
+    const double transition = number("transition");
+    const auto given = fade.find("from");
+    if (since < 0.0 || !(transition > since) || given == fade.end() || !given->is_object()) {
+        return false;
+    }
+    Shown& shown = p->free.shown;
+    params::LookMix from = params::mixOf(p->spec, shown.change.look);
+    for (std::size_t s = 0; s < from.size(); ++s) {
+        const auto slot = given->find(p->spec.slots[s].name);
+        if (slot == given->end() || !slot->is_array() || slot->size() != from[s].size()) {
+            return false;
+        }
+        for (std::size_t c = 0; c < from[s].size(); ++c) {
+            if (!(*slot)[c].is_number()) {
+                return false;
+            }
+            from[s][c] = (*slot)[c].get<float>();
+        }
+    }
+    shown.from = std::move(from);
+    shown.change.at = p->free.clock - since;
+    shown.change.transition = static_cast<float>(transition);
+    return true;
 }
 
 // ---- what is shown and kept -------------------------------------------------------------------------------------------

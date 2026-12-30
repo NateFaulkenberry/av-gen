@@ -7,6 +7,7 @@
 #include "ai/run_processes.hpp"
 #include "assets/image.hpp"
 #include "core/log.hpp"
+#include "core/project_folder.hpp"
 
 #include <fmt/format.h>
 
@@ -404,6 +405,9 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     if (project.empty()) {
         return refused(ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio",
                        "the person must open or create a project first");
+    }
+    if (projectFolderGone(project)) {
+        return refused(ToolErrorCode::FailedPrecondition, projectGoneMessage(project));
     }
     if (!arguments.is_object()) {
         return refused(ToolErrorCode::InvalidArguments, "the arguments must be an object");

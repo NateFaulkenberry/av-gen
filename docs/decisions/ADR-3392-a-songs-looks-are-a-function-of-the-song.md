@@ -20,7 +20,7 @@ a picker or such a track changes. The kept memory is not used: the same project 
 **Taken over.** During a song a person's Next, favourite, hold or lock, or a trigger that only exists live, makes the picker run free from the look that shows. Moving the playhead gives the song its looks
 back, unless a hold or a lock is still on.
 
-**A take.** The look at the start is in the take's setup and each change is written to `events.log`, one line a slot (`look`). Playback shows them and chooses nothing. An older AV Gen skips the lines; an
+**A take.** The look at the start is in the take's setup and each change is written to `events.log`, one line a slot (`look`). A look still coming in when Record is pressed is in the setup too (`fades`), and goes on from where it was. Playback shows them and chooses nothing. An older AV Gen skips the lines; an
 older take has none, and its pickers choose for themselves from the seed with no memory, so it plays the same way every time.
 
 A picker writes the parameters' **finals**, after the timeline and before the routes. The bases are never touched, so no save, undo or dirty mark can come from a look. A layer's own opacity still counts

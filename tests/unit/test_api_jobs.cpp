@@ -15,6 +15,7 @@
 #include "api/trace_coverage.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
+#include "app/project_export.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
 #include "scene/camera_move.hpp"
@@ -223,7 +224,11 @@ public:
         const double t = q_.startSeconds + static_cast<double>(index) / q_.fps;
         const std::string pixels = params_ + "@" + std::to_string(t);
         hashes_.push_back(fnv1a64(pixels));
-        std::ofstream(q_.outputDir / fmt::format("frame_{:06d}.png", index)) << pixels;
+        if (q_.format == api::RenderFormat::Video) {
+            std::ofstream(q_.file, std::ios::app) << pixels;
+        } else {
+            std::ofstream(q_.outputDir / fmt::format("frame_{:06d}.png", index)) << pixels;
+        }
         ++done_;
         return cancelled_ || done_ >= total_;
     }
@@ -2830,4 +2835,101 @@ TEST_CASE("a full render queue says what is running and what to wait for", "[api
     for (const auto& id : ids) {
         CHECK(rig.wait(id).at("state") == "succeeded");
     }
+}
+
+// ---- ADR-3414: the open project is renamed while its renders wait
+
+TEST_CASE("renders that wait go along when the project is renamed, and their records too", "[api][jobs][moved][adr3414]") {
+    Rig rig("moved_jobs");
+    const std::string sequence = rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"output", "png"}, {"path", "renders/a"}});
+    const api::CallResult still = rig.call("render.capture", json{{"time", 0.0}, {"path", "renders/still.png"}});
+    INFO(still.toWire().dump());
+    REQUIRE(still.job.has_value());
+    const fs::path old = rig.root / "proj";
+    const fs::path first = rig.root / "first";
+    const fs::path now = rig.root / "second";
+    fs::rename(old, first);
+    SECTION("before the project is followed") {
+        rig.host->stepJobs();
+        fs::rename(first, now); // and once more
+    }
+    SECTION("after it is followed") {
+        fs::rename(first, now);
+        const auto move = rig.host->engine().followRename();
+        REQUIRE(move.has_value());
+        rig.session->jobTable()->projectMoved(*move);
+    }
+    CHECK(rig.wait(sequence).at("state") == "succeeded");
+    const json done = rig.wait(*still.job);
+    CHECK(done.at("state") == "succeeded");
+    CHECK(fs::exists(now / "renders" / "still.png"));
+    CHECK_FALSE(fs::exists(old));
+    CHECK_FALSE(fs::exists(first));
+    if (const auto move = rig.host->engine().followRename()) {
+        rig.session->jobTable()->projectMoved(*move);
+    }
+    json record = rig.call("job.status", json{{"id", *still.job}}).result;
+    record.erase("provenance"); // what the project was when the job was sent, its path too
+    INFO(record.dump());
+    CHECK(record.dump().find(old.string() + "/") == std::string::npos);
+    CHECK(record.at("outputs").at(0).at("path").get<std::string>() == (fs::canonical(now) / "renders" / "still.png").string());
+}
+
+TEST_CASE("Studio's own host finishes a still, a clip, an image sequence and an export of a package project",
+          "[api][jobs][studio-host][package]") {
+    // Set up as Application sets it up: a host over Studio's engine, the CPU half on a worker, and no pump of its own while it
+    // compiles. `avgen serve`'s host owns its engine, so what works there says nothing about this one.
+    const fs::path root = fs::canonical(freshDir("studio_host"));
+    FakeStats stats;
+    app::Engine engine(app::EngineMode::Offline);
+    api::EngineHostOptions o;
+    o.renderBackend = [&] { return std::make_unique<FakeBackend>(stats); };
+    o.gpuLockPath = root / "lock" / "avgen-gpu.lock";
+    fs::create_directories(root / "lock");
+    o.sliceMs = 10.0;
+    o.pumpWhileCompiling = false;
+    o.prepareOnWorker = true;
+    api::EngineHost host(engine, std::move(o));
+    host.bindHostThread();
+    api::SessionOptions so;
+    so.client = api::ClientInfo{api::ClientKind::Test, "jobs", "1"};
+    so.permissions.readRoots = {root};
+    so.permissions.writeRoots = {root};
+    auto session = api::Session::create(std::move(so), host);
+    REQUIRE(session.has_value());
+    REQUIRE((*session)->call("project.create", json{{"path", (root / "Tide.avgen").string()}, {"scene", "empty"}}).success);
+    const fs::path project = root / "Tide.avgen";
+    const auto finish = [&](const std::string& tool, const json& args) {
+        const api::CallResult started = (*session)->call(tool, args);
+        INFO(started.toWire().dump());
+        REQUIRE(started.job.has_value());
+        const api::CallResult done = (*session)->call("job.wait", json{{"id", *started.job}, {"timeoutMs", 20000}});
+        INFO(done.toWire().dump());
+        REQUIRE(done.success);
+        CHECK(done.result.at("state") == "succeeded");
+        return done.result;
+    };
+    SECTION("a still") {
+        const json done = finish("render.capture", json{{"time", 0.0}, {"path", "renders/still.png"}});
+        CHECK(fs::exists(project / "renders" / "still.png"));
+        CHECK(done.at("outputs").size() == 1);
+    }
+    SECTION("a clip") {
+        const json done = finish("render.start", json{{"range", "0:0.5"}, {"fps", 8}, {"output", "video"}, {"path", "renders/clip.mp4"}});
+        CHECK(fs::exists(project / "renders" / "clip.mp4"));
+        CHECK(done.at("outputs").size() == 1);
+    }
+    SECTION("an image sequence") {
+        const json done = finish("render.start", json{{"range", "0:0.5"}, {"fps", 8}, {"output", "png"}, {"path", "renders/frames"}});
+        CHECK(fs::exists(project / "renders" / "frames" / "frame_000003.png"));
+        CHECK(done.at("outputs").size() == 4);
+    }
+    SECTION("an export") {
+        namespace exporting = app::exporting;
+        exporting::Exporter::shared().setRunner([](const exporting::Order& order, const exporting::Hooks& h) { return exporting::run(order, h); });
+        (void)finish("project.export", json::object());
+        exporting::Exporter::shared().setRunner({});
+        CHECK(fs::exists(root / "Tide (shared).avgen" / "Tide (shared).json"));
+    }
+    (*session)->close();
 }

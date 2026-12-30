@@ -1,5 +1,7 @@
 #include "app/workspace_journal.hpp"
 
+#include "core/project_folder.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -66,6 +68,9 @@ nlohmann::json iterationRecord(const JournalIteration& it) {
         j["parent"] = it.parent;
     }
     j["request"] = it.request;
+    if (!it.assistant.empty() && it.assistant != "claude") {
+        j["assistant"] = it.assistant;
+    }
     j["at"] = it.at;
     return j;
 }
@@ -119,6 +124,10 @@ nlohmann::json sessionRecord(const JournalSession& session) {
     return j;
 }
 
+nlohmann::json geminiSessionRecord(const std::string& conversation, const std::string& at) {
+    return {{"v", kJournalVersion}, {"type", "geminiSession"}, {"conversation", conversation}, {"at", at}};
+}
+
 nlohmann::json reviewSetRecord(const JournalReviewSet& set) {
     nlohmann::json moments = nlohmann::json::array();
     for (const JournalMoment& m : set.moments) {
@@ -139,6 +148,19 @@ nlohmann::json reviewRecord(const JournalReview& review) {
     }
     return {{"v", kJournalVersion}, {"type", "review"}, {"iteration", review.iteration}, {"jobs", std::move(jobs)},
             {"at", review.at}};
+}
+
+std::string journalHandover(const JournalState& journal, std::string_view assistant, std::size_t cap) {
+    JournalState others;
+    for (const JournalIteration& it : journal.iterations) {
+        const std::string_view whose = it.assistant.empty() ? std::string_view("claude") : std::string_view(it.assistant);
+        if (whose != assistant) {
+            others.iterations.push_back(it);
+        } else if (it.outcome && (it.outcome->state == "completed" || it.outcome->modelTurns > 0)) {
+            others.iterations.clear(); // it was told of these then; one that never reached it was told nothing
+        }
+    }
+    return others.iterations.empty() ? std::string{} : journalPrimer(others, cap);
 }
 
 std::string journalPrimer(const JournalState& journal, std::size_t cap) {
@@ -599,6 +621,7 @@ JournalState foldJournal(std::string_view text) {
             it.n = intOr(j, "n");
             it.parent = stringOr(j, "parent");
             it.request = stringOr(j, "request");
+            it.assistant = stringOr(j, "assistant");
             it.at = stringOr(j, "at");
             it.raw = j;
             auto existing = std::find_if(state.iterations.begin(), state.iterations.end(),
@@ -622,6 +645,13 @@ JournalState foldJournal(std::string_view text) {
             }
             state.session = std::move(session);
             ++r.records;
+        } else if (type == "geminiSession") {
+            if (const std::string id = stringOr(j, "conversation"); !id.empty()) {
+                state.geminiSession = id;
+                ++r.records;
+            } else {
+                ++r.invalid;
+            }
         } else if (type == "outcome") {
             auto o = parseOutcome(j);
             if (!o) {
@@ -761,6 +791,11 @@ Result<JournalState> readJournal(const std::filesystem::path& file) {
 Result<void> appendJournalRecord(const std::filesystem::path& file, const nlohmann::json& record) {
     if (file.empty()) {
         return fail("no journal path");
+    }
+    if (const auto own = file.parent_path().parent_path(); own.filename() == ".avgen") { // <project>/.avgen/studio
+        if (auto there = projectFolderThere(own.parent_path()); !there) {
+            return there;
+        }
     }
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);

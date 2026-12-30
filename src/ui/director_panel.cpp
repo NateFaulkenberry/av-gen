@@ -1,5 +1,6 @@
 #include "ui/director_panel.hpp"
 
+#include "app/project_package.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/director_tools.hpp"
 #include "app/directing_apply.hpp"
@@ -395,7 +396,7 @@ void DirectorPanel::draw(app::Engine& engine) {
                                             app::musicalContextFor(engine), engine.positionSeconds());
         ImGui::Text("Playhead %s%s%s", ctx.time.c_str(), ctx.section.empty() ? "" : "  -  ", ctx.section.c_str());
         ImGui::TextWrapped("Project: %s", engine.projectPath().empty() ? "(unsaved)"
-                                                                       : engine.projectPath().filename().string().c_str());
+                                                                       : app::package::shownItem(engine.projectPath()).filename().string().c_str());
         for (const std::string& s : ctx.subjects) {
             ImGui::BulletText("%s", s.c_str());
         }

@@ -78,6 +78,7 @@ esac''',
     "codesign": r'''
 case "$*" in
   *antigravity) echo "codesign $*" >> "$BENCH/calls"; case "$1" in -dvv) echo "TeamIdentifier=$(cat "$BENCH/agy-team")" >&2 ;; esac ;;
+  */bin/agy) case "$1" in -dvv) echo "TeamIdentifier=$(cat "$BENCH/agy-here-team")" >&2 ;; esac ;;
   *) exec /usr/bin/codesign "$@" ;;
 esac''',
     "pbcopy": "cat > /dev/null",
@@ -116,7 +117,7 @@ def make_app(where, commit, bad=0):
 
 class Bench(unittest.TestCase):
     maxDiff = None
-    GEMINI = 0
+    GEMINI = 1
 
     @classmethod
     def setUpClass(cls):
@@ -158,6 +159,7 @@ class Bench(unittest.TestCase):
         self.program("fake-claude", 'echo "claude $*" >> "$BENCH/calls"; [ "$1" = --version ] && echo "2.1.400 (Claude Code)"')
         self.google("1.6.5")
         self.put("agy-team", "EQHXZ8M8AV\n")
+        self.put("agy-here-team", "EQHXZ8M8AV\n")  # of one that is installed
         self.release = A
         with open(SCRIPT) as f:
             text = f.read()
@@ -168,8 +170,8 @@ class Bench(unittest.TestCase):
                          ("/usr/bin/caffeinate -i ", "")):
             self.assertIn(old, text)
             text = text.replace(old, new)
-        self.assertIn("\nOFFER_GEMINI=0 ", text)
-        self.put("install.sh", text.replace("\nOFFER_GEMINI=0 ", "\nOFFER_GEMINI=%d " % self.GEMINI))
+        self.assertIn("\nOFFER_GEMINI=1 ", text)
+        self.put("install.sh", text.replace("\nOFFER_GEMINI=1 ", "\nOFFER_GEMINI=%d " % self.GEMINI))
 
     # ---- the bench
 
@@ -199,7 +201,12 @@ class Bench(unittest.TestCase):
 case "$*" in
   --version) echo %s ;;
   "login --status") echo "Signed in as %s"; [ -e "$BENCH/google-signed-in" ] ;;
-esac""" % (version, SECRET))
+  "--no-server --output-format json -p /config") echo "%s"
+    { pwd; ls -A; echo "update off: $AGY_CLI_DISABLE_AUTO_UPDATE"; } > "$BENCH/first-run"
+    [ ! -e "$BENCH/first-run-hangs" ] || exec sleep 60
+    [ ! -e "$BENCH/first-run-fails" ] || exit 1
+    mkdir -p "$HOME/.gemini/antigravity-cli"; echo x > "$HOME/.gemini/antigravity-cli/installation_id" ;;
+esac""" % (version, SECRET, SECRET))
 
     def google(self, version):
         self.fake_agy("google/antigravity", version)
@@ -317,7 +324,7 @@ class Only(Bench):
         self.assertTrue(self.installed())
         self.assertIn("@@DONE", text)
         self.assertIn("needs Claude Code", text)
-        self.assertNotIn("Gemini", text)
+        self.assertNotIn("Google", text.split("@@ASK accept_prerelease")[1])
         self.assertIn("avgen setup", text)
         self.assertNotIn("Multi-Output", text)
         self.assert_no_other_tools(text.split("@@ASK accept_prerelease")[1])
@@ -363,7 +370,7 @@ class Only(Bench):
         self.assert_no_other_tools()
 
     def test_a_person_in_terminal(self):
-        rc, text = self.person([("1 to 2", "3"), ("1 to 2", "1"), ("Which assistant", "2"), ("continue", "yes"), ("BlackHole 2ch", "no"), ("Open AV Gen now", "no")])
+        rc, text = self.person([("1 to 2", "3"), ("1 to 2", "1"), ("Which assistant", "4"), ("continue", "yes"), ("BlackHole 2ch", "no"), ("Open AV Gen now", "no")])
         self.assertEqual(rc, 0, text)
         self.assertLess(text.index("Checking your Mac"), text.index("What to install"))
         self.assertLess(text.index("What to install"), text.index("pre-release software"))
@@ -371,7 +378,7 @@ class Only(Bench):
         self.assertTrue(self.installed())
         self.assert_no_other_tools(text.split("Before we start")[1])
         # Going through it all again, Return means what was chosen before.
-        rc, text = self.person([("Type numbers", "6"), ("Type numbers", ""), ("1 to 2", ""), ("Which assistant", ""), ("continue", "yes"),
+        rc, text = self.person([("Type numbers", "7"), ("Type numbers", ""), ("1 to 2", ""), ("Which assistant", ""), ("continue", "yes"),
                                 ("BlackHole 2ch", ""), ("Open AV Gen now", "no")])
         self.assertEqual(rc, 0, text)
         self.assertEqual(self.get("home/.avgen-install/setup").strip(), "only")
@@ -571,7 +578,7 @@ class FromPackage(Bench):
         self.assertEqual(len(opened), 1)
         self.assertIn("-a Terminal", opened[0])
         self.assertIn("setup everything agreed", self.get("home/.avgen-install/AV Gen setup.command"))
-        rc, text = self.person([("Which assistant", "2"), ("Install Blender", "no"),
+        rc, text = self.person([("Which assistant", "4"), ("Install Blender", "no"),
                                 ("Houdini", "no"), ("BlackHole", "no"), ("Adobe", "no"), ("Open AV Gen now", "no")],
                                "setup", "everything", "agreed")
         self.assertEqual(rc, 0, text)
@@ -620,7 +627,8 @@ class Assistant(Bench):
         self.assertTrue(os.path.exists(self.p("home/.local/bin/claude")))
         self.assertIn("choose Claude, then Accounts", text)
         self.assertEqual(self.calls("agy"), [])
-        self.assertNotRegex(text, "Gemini|Google|Antigravity")
+        # Gemini is named once, as the other choice, and never again after Claude is picked.
+        self.assertNotRegex(text.split("@@ASK accept_prerelease")[1], "Gemini|Google|Antigravity")
 
     def test_no_to_the_risks_means_no_assistant(self):
         asked, rc, _ = self.agent(dict(self.ONLY, assistant="claude", accept_claude="no"))
@@ -628,7 +636,15 @@ class Assistant(Bench):
         self.assertFalse(os.path.exists(self.p("home/.local/bin/claude")))
         self.assertEqual(self.get("home/.avgen-install/assistant").strip(), "none")
 
-    def test_gemini_is_not_offered_yet(self):
+    def test_gemini_is_offered_as_new_and_nothing_is_picked_for_the_person(self):
+        asked, rc, text = self.agent({}, "--set", "setup=only")
+        self.assertEqual((asked, rc), (["assistant"], 10))
+        self.assertIn("answers: claude | gemini | both | none", text)
+        self.assertRegex(text, "Gemini.*from Google. New in AV Gen")
+        self.assertRegex(text, "Claude.*from Anthropic")
+
+    def test_gemini_can_be_left_out(self):
+        self.put("install.sh", self.get("install.sh").replace("\nOFFER_GEMINI=1 ", "\nOFFER_GEMINI=0 "))
         asked, rc, text = self.agent({}, "--set", "setup=only", "--set", "assistant=gemini")
         self.assertEqual((asked, rc), (["assistant"], 10))
         self.assertIn("answers: claude | none", text)
@@ -647,7 +663,6 @@ class Assistant(Bench):
 
 
 class Gemini(Bench):
-    GEMINI = 1
 
     def no_secret(self, text):
         self.assertNotIn(SECRET, text)
@@ -655,7 +670,56 @@ class Gemini(Bench):
             for n in names:
                 with open(os.path.join(where, n), "rb") as f:
                     self.assertTrue(n in ("agy", "claude") or SECRET.encode() not in f.read(), n)
-        self.assertFalse([c for c in self.calls("agy") if c not in ("agy --version", "agy login --status")])
+        self.assertFalse([c for c in self.calls("agy") if c not in ("agy --version", "agy login --status", self.FIRST)])
+
+    FIRST = "agy --no-server --output-format json -p /config"
+
+    def test_agy_sets_itself_up_once(self):
+        """AV Gen runs agy where it can't write its first files. So it is started once here, signed in and agreed to."""
+        answers = dict(self.ONLY, assistant="gemini", accept_gemini="yes", gemini_login="yes")
+        self.agent(answers)  # signed out: not yet
+        self.assertEqual(self.calls("agy").count(self.FIRST), 0)
+        self.put("google-signed-in", "")
+        _, rc, text = self.agent(answers)
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.calls("agy").count(self.FIRST), 1)
+        where, *rest = self.get("first-run").strip().split("\n")
+        self.assertEqual(rest, ["update off: 1"])  # and nothing in the folder
+        self.assertFalse(os.path.exists(where))
+        self.no_secret(text)
+        _, rc, text = self.agent({}, "assistant")
+        self.agent(dict(answers), "assistant")
+        self.assertEqual(self.calls("agy").count(self.FIRST), 1)
+
+    def test_agy_that_cannot_set_itself_up_is_said(self):
+        self.put("google-signed-in", "")
+        s = self.get("install.sh")
+        self.assertIn("\nAGY_FIRST_RUN_LIMIT=30 ", s)
+        self.put("install.sh", s.replace("\nAGY_FIRST_RUN_LIMIT=30 ", "\nAGY_FIRST_RUN_LIMIT=1 "))
+        for how in ("first-run-fails", "first-run-hangs"):
+            self.put(how, "")
+            _, rc, text = self.agent(dict(self.ONLY, assistant="gemini", accept_gemini="yes"), *(("assistant",) if how.endswith("hangs") else ()))
+            self.assertEqual(rc, 0, text)
+            self.assertIn("could not set itself up. Run agy once in Terminal", text)
+            self.no_secret(text)
+            os.remove(self.p(how))
+
+    def test_an_agy_that_is_not_googles_is_never_started(self):
+        """Not for its version either, on every way that looks at it; and it is the person's to delete."""
+        self.put("google-signed-in", "")
+        self.fake_agy("home/.local/bin/agy", "1.6.5")
+        before = self.get("home/.local/bin/agy")
+        self.put("agy-here-team", "AAAAAAAAAA\n")
+        answers = dict(self.ONLY, assistant="gemini", accept_gemini="yes", gemini_login="yes")
+        ways = [("install", answers, (), "it is not used"), ("later", answers, ("assistant",), "it is not used"),
+                ("list", {}, (), "the one here is not signed by Google"), ("add", dict(answers, add="gemini"), (), "it is not used")]
+        for name, given, cmd, said in ways:
+            with self.subTest(name):
+                asked, rc, text = self.agent(given, *cmd)
+                self.assertIn(said, text)
+                self.assertNotIn("gemini_login", asked)
+                self.assertEqual(self.calls("agy"), [])
+                self.assertEqual(self.get("home/.local/bin/agy"), before)
 
     def test_gemini_only_never_mentions_claude(self):
         self.program("home/.local/bin/claude", 'echo "claude $*" >> "$BENCH/calls"')
@@ -682,7 +746,8 @@ class Gemini(Bench):
             asked, rc, text = self.agent(answers, *cmd, *extra)
             self.assertEqual((asked[-1], rc), ("accept_gemini", 10), text)
             before = text.split("@@ASK accept_gemini")[0]
-            for said in ("are sent to Google", "staff and contractors may view it", "Enable Telemetry", "anything confidential"):
+            for said in ("are sent to Google", "antigravity.google/terms", "New in AV Gen" if name != "list" else "new in AV Gen", "staff and contractors may view it", "Google keeps this until you ask it to delete it", "Enable Telemetry", "anything confidential",
+                         "Passwords, keys and sign-in folders stay closed", "scripts in Blender and Houdini", "it can't open pages"):
                 self.assertIn(said, before)
             self.assertIn("@@ASK accept_gemini (accept)", text)
             self.assertNotIn("suggested", text.split("@@ASK accept_gemini")[1])
@@ -697,6 +762,26 @@ class Gemini(Bench):
         self.assertEqual(rc, 11, text)
         self.assertIn('agy" login', text)
         self.no_secret(text)
+
+    def test_one_that_is_here_and_signed_out_is_kept(self):
+        """On both paths: nothing is downloaded again, and the sign-in is the person's own, in their Terminal."""
+        self.fake_agy("home/.local/bin/agy", "1.6.5")
+        before = self.get("home/.local/bin/agy")
+        for setup, base in (("only", self.ONLY), ("everything", self.ALL)):
+            answers = dict(base, assistant="gemini", accept_gemini="yes", gemini_login="yes")
+            _, rc, text = self.agent(answers, "--set", "setup=" + setup)
+            self.assertEqual(rc, 11, text)
+            self.assertIn("/.local/bin/agy\" login", text)
+            self.assertEqual([c for c in self.calls("curl") if "agy" in c or "antigravity" in c], [])
+            self.assertEqual(self.get("home/.local/bin/agy"), before)
+            self.put("google-signed-in", "")  # they have
+            _, rc, text = self.agent(answers, "--set", "setup=" + setup)
+            self.assertEqual(rc, 0, text)
+            self.assertNotIn("@@PERSON", text)
+            if setup == "only":  # an assistant is not told of finished steps when questions follow
+                self.assertIn("Signed in to Google", text)
+            os.remove(self.p("google-signed-in"))
+            self.no_secret(text)
 
     def test_both_are_agreed_to_one_by_one(self):
         self.put("google-signed-in", "")
@@ -745,7 +830,7 @@ class Adding(Bench):
     def test_the_list(self):
         asked, rc, text = self.agent({})
         self.assertEqual((asked, rc), (["add"], 10), text)
-        self.assertEqual(self.ids(text), ["claude", "blender", "houdini", "blackhole", "adobe", "again"])
+        self.assertEqual(self.ids(text), ["claude", "gemini", "blender", "houdini", "blackhole", "adobe", "again"])
         self.assertIn("AV Gen 0.0.1 (aaaaaaaaa)", text)
         asked, rc, text = self.agent({"add": "none"})
         self.assertEqual((asked, rc), (["add"], 0), text)
@@ -785,6 +870,8 @@ class Adding(Bench):
         self.put("audio", "BlackHole 2ch\n")
         self.program("Applications/Houdini/Current/Frameworks/Houdini.framework/Versions/Current/Resources/bin/hython", "")
         self.program("home/.local/bin/claude", "echo 2.1.400")
+        self.fake_agy("home/.local/bin/agy", "1.6.5")
+        self.put("google-signed-in", "")
         self.put("home/.local/bin/blender-mcp", "#!/x/python\n")
 
     def test_nothing_missing(self):
@@ -817,7 +904,7 @@ class Adding(Bench):
         self.assertIn("could not be looked up", text)
 
     def test_a_person_ticks_blackhole(self):
-        rc, text = self.person([("Type numbers", "4"), ("Type numbers", "")])
+        rc, text = self.person([("Type numbers", "5"), ("Type numbers", "")])
         self.assertEqual(rc, 0, text)
         self.assertEqual(len(self.calls("sudo")), 1)
         self.untouched()

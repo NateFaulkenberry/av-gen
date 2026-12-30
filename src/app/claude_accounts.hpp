@@ -211,7 +211,8 @@ struct BinaryInfo {
     std::string version;    // "" until `--version` answered
     bool checking = false;
     [[nodiscard]] bool installed() const { return !location.path.empty(); }
-    [[nodiscard]] bool tooOld() const { return !version.empty() && compareVersions(version, kMinimumVersion) < 0; }
+    [[nodiscard]] bool tooOldFor(std::string_view least) const { return !version.empty() && compareVersions(version, least) < 0; }
+    [[nodiscard]] bool tooOld() const { return tooOldFor(kMinimumVersion); }
 };
 
 // One child process: posix_spawn in its own process group, stdin /dev/null, stdout and stderr into one pipe.

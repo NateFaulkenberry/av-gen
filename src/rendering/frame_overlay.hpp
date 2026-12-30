@@ -12,13 +12,33 @@
 
 #include <webgpu/webgpu_cpp.h>
 
+#include <cstdint>
+
+namespace avgen::gpu {
+class TransientPool;
+struct TransientTexture;
+} // namespace avgen::gpu
+
 namespace avgen::rendering {
+
+// ADR-3394: the shader layers that redraw one layer of the overlay. The overlay asks about each layer it is about to draw;
+// for one that is affected it draws that layer alone into a texture, has it redrawn, and puts the result where the layer
+// was. It never learns that they are shaders, nor they what kind of layer they are given.
+class OverlayEffects {
+public:
+    virtual ~OverlayEffects() = default;
+    [[nodiscard]] virtual bool affects(std::uint32_t layer) const = 0;
+    // `picture`: RGBA16F, display colours multiplied by alpha. Takes it, and returns what to draw in its place (the caller
+    // gives that back to the pool).
+    virtual gpu::TransientTexture run(wgpu::CommandEncoder& encoder, std::uint32_t layer, gpu::TransientTexture picture) = 0;
+    [[nodiscard]] virtual gpu::TransientPool& pool() = 0;
+};
 
 class FrameOverlay {
 public:
     virtual ~FrameOverlay() = default;
-    // Appends passes that load `target` and blend into it. Must not clear it.
-    virtual void encodeOverlay(wgpu::CommandEncoder& encoder, const gpu::TargetView& target) = 0;
+    // Appends passes that load `target` and blend into it. Must not clear it. `effects` is null when there are none.
+    virtual void encodeOverlay(wgpu::CommandEncoder& encoder, const gpu::TargetView& target, OverlayEffects* effects = nullptr) = 0;
 };
 
 } // namespace avgen::rendering

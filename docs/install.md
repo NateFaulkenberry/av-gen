@@ -12,8 +12,7 @@ production.
    one is explained first, and you can say no to any of them.
 
 You can start with the first and add to it later. For either one you also choose the assistant that builds scenes from
-your words: Claude, or none. Everything you do by hand works without one. (Gemini, from Google, is being worked on. It is
-not offered yet.)
+your words: Claude, Gemini (new), both, or none. Everything you do by hand works without one.
 
 ## With a double-click
 
@@ -113,16 +112,27 @@ assistants, you accept each one separately.
 sent to Anthropic, under the terms of your account. Claude can read the open project and `Documents/AV Gen`, and folders
 you add in Settings > Claude > Readable folders.
 
-**Gemini, from Google (not available yet).** This is what will be shown first. It will be compared with the finished app and
-Google's pages again before Gemini is offered.
+**Gemini, from Google (new).** It works through Antigravity CLI, Google's command-line tool, with your Google account.
 
 - **Leaves your Mac:** your messages, notes and attached files, pictures of your scene, and any file Gemini reads are sent
-  to Google, under the terms of your Google account.
-- **What Google may do with it:** on personal plans, Google says it uses this to improve its products and AI, and that its
-  staff and contractors may view it. Google asks you not to submit anything confidential.
+  to Google, under its Antigravity terms, which you accept by using it: [antigravity.google/terms](https://antigravity.google/terms).
+- **What Google may do with it:** on personal plans, free or paid, Google says it uses this to improve its products and
+  AI, and that its staff and contractors may view it. On Workspace and Team plans, Google says it doesn't use it to train its
+  AI unless that has been changed. Google keeps this until you ask it to delete it (its terms give
+  antigravity-support@google.com for that). Google asks you not to submit anything confidential.
 - **Turning that off:** run `agy` in Terminal, type `/config` and switch off Enable Telemetry. Google still uses your data to
   run the service, handle feedback and keep it safe. Google doesn't say whether people can still view it.
-- You must be 18 or older, in a country where Google offers it. Personal plans have usage limits.
+- **What it can read:** the open project and `Documents/AV Gen`, and folders you add in Settings > Gemini > Readable folders.
+- **Kept on your Mac:** Antigravity CLI keeps its own copy of the chats and pictures in `~/.gemini`.
+- **Set up once:** after you agree and sign in, AV Gen starts Antigravity CLI once in an empty folder so that it can make its own
+  files. No message is sent to Gemini.
+- **New versions:** Antigravity CLI updates itself when you use it. If a new version has a setting AV Gen doesn't know, Gemini can
+  be paused in AV Gen until it has been checked. Your chat stays.
+- **Changes and scripts:** it edits the open project, and writes and runs scripts in Blender and Houdini, closed off from your
+  other files and the internet. Substance 3D Painter runs with fixed steps instead, without that wall.
+- **The web:** it can search, and it can't open pages.
+- You must be 18 or older, in a country where Google offers it. A free account works. Personal plans have usage limits. A work
+  or school account works only if its administrator has set Antigravity up.
 
 ## Good to know
 
@@ -133,10 +143,12 @@ Google's pages again before Gemini is offered.
 - **A copy you build yourself** asks for the microphone in Terminal's name, because Terminal starts it, and a
   rebuild can make macOS ask again for folders such as the Desktop.
 - **AV Gen has its own Claude sign-in** (Settings > Claude > Accounts), apart from the one in Terminal.
-- **Adobe Substance 3D is optional and paid.** If Designer, Painter or Sampler is in Applications, Claude can use
+- **Adobe Substance 3D is optional and paid.** If Designer, Painter or Sampler is in Applications, the assistant can use
   it for richer materials. You don't need them, and a normal Creative Cloud plan does not include them. The
   installer explains this and can open Adobe's page; it never installs them.
 - **Houdini Apprentice** is for non-commercial work only.
 - **A self-built copy has two extras** the download leaves out: the denoiser for path-traced pictures and the
   Beat This! beat finder.
+- **Projects in Finder.** A project is one item, `Name.avgen`, and a double click opens it once AV Gen is installed. For a
+  self-built copy, run `tools/self_built_app.sh` in the AV Gen folder first, and again after each build.
 - **A company-managed Mac** may block Homebrew, new apps or audio drivers. Ask whoever manages it.

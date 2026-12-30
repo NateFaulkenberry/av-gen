@@ -28,6 +28,7 @@ struct UsageMeter {
 // `bound`: the build has the seam; `account`: the active account's id ("" none) and its label.
 [[nodiscard]] UsageMeter usageMeterFrom(bool bound, const std::string& account, const std::string& label,
                                         const std::optional<workspace::claude::Usage>& usage,
-                                        std::chrono::system_clock::time_point now, bool manualOnly);
+                                        std::chrono::system_clock::time_point now, bool manualOnly,
+                                        const std::string& program = "Claude Code"); // what reports it (ADR-3400)
 
 } // namespace avgen::ui::shell

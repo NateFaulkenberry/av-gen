@@ -1,5 +1,7 @@
 #include "app/engine.hpp"
 #include "app/take_recorder.hpp"
+#include "api/asset_root.hpp"
+#include "api/copy_place.hpp"
 #include "api/open_for_write.hpp"
 #include "app/seen_copy.hpp"
 #include "app/take_run.hpp"
@@ -1568,6 +1570,57 @@ comp::ShapeLayer& Engine::addShapeLayer(comp::ShapeKind shape) {
     layer.attach(params_);
     rebind();
     return layer;
+}
+
+Result<std::filesystem::path> Engine::pictureInProject(const std::filesystem::path& file) const {
+    if (auto read = comp::loadPicture(file); !read) {
+        return fail("'{}' cannot be used: {}", file.filename().string(), read.error().message);
+    }
+    if (projectPath_.empty()) {
+        return file;
+    }
+    const std::filesystem::path folder = std::filesystem::absolute(projectPath_).parent_path();
+    if (api::classifyReference(folder, file).scope != api::ReferenceScope::External) {
+        return file;
+    }
+    const std::filesystem::path to = api::placeForCopy(folder / "assets" / "textures", file, {});
+    std::error_code ec;
+    if (!std::filesystem::exists(to, ec)) {
+        std::filesystem::create_directories(to.parent_path(), ec);
+        if (auto copied = api::copyFileAtomic(file, to); !copied) {
+            return fail("'{}' cannot be copied into the project: {}", file.filename().string(), copied.error().message);
+        }
+    }
+    return to;
+}
+
+Result<comp::PictureLayer*> Engine::addPictureLayer(const std::filesystem::path& file) {
+    const auto here = pictureInProject(file);
+    if (!here) {
+        return std::unexpected(here.error());
+    }
+    auto made = std::make_unique<comp::PictureLayer>();
+    made->name = file.stem().string();
+    made->setFile(*here);
+    made->load();
+    auto& layer = static_cast<comp::PictureLayer&>(layers_.add(std::move(made)));
+    layer.attach(params_);
+    rebind();
+    return &layer;
+}
+
+Result<void> Engine::setLayerPicture(std::uint32_t id, const std::filesystem::path& file) {
+    auto* layer = dynamic_cast<comp::PictureLayer*>(layers_.find(id));
+    if (layer == nullptr) {
+        return fail("layer {} is not a picture", id);
+    }
+    const auto here = pictureInProject(file);
+    if (!here) {
+        return std::unexpected(here.error());
+    }
+    layer->setFile(*here);
+    layer->load();
+    return {};
 }
 
 bool Engine::removeLayer(std::uint32_t id) {

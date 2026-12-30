@@ -9,6 +9,7 @@
 #include "ai/run_processes.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
+#include "core/project_folder.hpp"
 
 #include <fmt/format.h>
 
@@ -2350,6 +2351,9 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     if (project_.empty()) {
         return api::CallResult::refused(ToolError{ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio",
                                                   "the person must open or create a project first", nullptr});
+    }
+    if (projectFolderGone(project_)) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::FailedPrecondition, projectGoneMessage(project_), "", nullptr});
     }
     if (!spec->mcpName.empty() && std::find(missing_.begin(), missing_.end(), spec->mcpName) != missing_.end()) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,

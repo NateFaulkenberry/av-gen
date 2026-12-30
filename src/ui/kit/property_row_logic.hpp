@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace avgen::ui::kit {
@@ -37,6 +38,7 @@ struct RowFacts {
     bool exposed = true;    // false: an internal value the legacy Parameters list hid (`parameter.get`'s `exposed`)
     bool automated = false; // a timeline track targets it (parameter.get's `automated`)
     int routes = 0;         // modulation routes aimed at it (the caller: `modulation.list`)
+    std::vector<std::pair<int, std::string>> choices; // its values' names, when it is a choice (`parameter.get`'s `choices`)
     std::vector<std::string> overridden; // `parameter.get`'s and `parameter.set`'s `overridden` notes
 
     [[nodiscard]] std::size_t components() const { return base.size(); }
@@ -70,6 +72,8 @@ struct RowView {
 // The named options of a parameter that is a choice, not a quantity ("camera/mode": Orbit, Free, Spline); empty for
 // every other parameter. The value is the option's index.
 [[nodiscard]] std::vector<std::string> rowChoices(const std::string& path);
+// The same for a row, each with its value: the names it came with, else those above.
+[[nodiscard]] std::vector<std::pair<int, std::string>> rowChoices(const RowFacts& facts);
 // " K" for a colour temperature, "" for a parameter with no unit of its own.
 [[nodiscard]] const char* rowUnitSuffix(const std::string& path);
 // The printf format a slider or drag shows `values` with: three significant digits, never scientific notation, plus the

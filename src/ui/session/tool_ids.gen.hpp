@@ -155,6 +155,7 @@ inline constexpr ToolId footage_look{.name = "footage.look", .domain = "footage"
 inline constexpr ToolId footage_split{.name = "footage.split", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
 inline constexpr ToolId footage_read{.name = "footage.read", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
 inline constexpr ToolId footage_compare{.name = "footage.compare", .domain = "footage", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "working through video competes with the live frame for the machine"};
+inline constexpr ToolId project_export{.name = "project.export", .domain = "project", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "copying a whole project competes with the live frame for the machine"};
 inline constexpr ToolId view_get_state{.name = "view.get_state", .domain = "view", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId view_set_mode{.name = "view.set_mode", .domain = "view", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId nav_get_state{.name = "nav.get_state", .domain = "nav", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
@@ -213,6 +214,11 @@ inline constexpr ToolId look_picker_list{.name = "look_picker.list", .domain = "
 inline constexpr ToolId look_picker_remove{.name = "look_picker.remove", .domain = "look_picker", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId look_picker_save_favourite{.name = "look_picker.save_favourite", .domain = "look_picker", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId look_picker_control{.name = "look_picker.control", .domain = "look_picker", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId overlay_text{.name = "overlay.text", .domain = "overlay", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId overlay_shape{.name = "overlay.shape", .domain = "overlay", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId overlay_picture{.name = "overlay.picture", .domain = "overlay", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId overlay_list{.name = "overlay.list", .domain = "overlay", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId overlay_remove{.name = "overlay.remove", .domain = "overlay", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId project_set_live_mode{.name = "project.set_live_mode", .domain = "project", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 inline constexpr ToolId midi_list_mappings{.name = "midi.list_mappings", .domain = "midi", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId midi_add_mapping{.name = "midi.add_mapping", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
@@ -226,7 +232,7 @@ inline constexpr ToolId harmony_set{.name = "harmony.set", .domain = "harmony", 
 inline constexpr ToolId harmony_remove{.name = "harmony.remove", .domain = "harmony", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 212> kAll{
+inline constexpr std::array<ToolId, 218> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -370,6 +376,7 @@ inline constexpr std::array<ToolId, 212> kAll{
     footage_split,
     footage_read,
     footage_compare,
+    project_export,
     view_get_state,
     view_set_mode,
     nav_get_state,
@@ -428,6 +435,11 @@ inline constexpr std::array<ToolId, 212> kAll{
     look_picker_remove,
     look_picker_save_favourite,
     look_picker_control,
+    overlay_text,
+    overlay_shape,
+    overlay_picture,
+    overlay_list,
+    overlay_remove,
     project_set_live_mode,
     midi_list_mappings,
     midi_add_mapping,

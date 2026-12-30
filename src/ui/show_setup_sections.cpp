@@ -5,6 +5,7 @@
 // latencies. Everything it changes is either this machine's (devices, smoothing, AA: the settings file) or the
 // project's existing `audio/inputGain` parameter.
 
+#include "control/midi_source_choice.hpp"
 #include "ui/live_tempo_row.hpp"
 #include "ui/control_panel.hpp"
 
@@ -295,7 +296,6 @@ void ControlPanel::refreshLiveDevices() {
         if (!liveAudioScan_.valid()) {
             liveAudioScan_ = std::async(std::launch::async, [] { return audio::listCaptureDevices(); });
         }
-        liveMidiDevices_ = control::listMidiInputs();
         liveDisplays_ = connectedDisplays();
         liveLastScan_ = now;
     }
@@ -731,21 +731,26 @@ void ControlPanel::drawLiveMidi(app::Engine& engine) {
     // ---- MIDI ----
     {
         auto& hub = engine.control();
-        const std::string filter = hub.map().midiFilter.empty() ? "*" : hub.map().midiFilter;
-        std::vector<const char*> names;
-        names.push_back("All MIDI inputs");
-        int current = 0;
-        for (std::size_t i = 0; i < liveMidiDevices_.size(); ++i) {
-            names.push_back(liveMidiDevices_[i].name.c_str());
-            if (filter != "*" && liveMidiDevices_[i].name == filter) {
-                current = static_cast<int>(i) + 1;
-            }
+        if (const double now = ImGui::GetTime(); now - midiLastScan_ > 3.0) {
+            liveMidiDevices_ = listMidiDevices();
+            midiLastScan_ = now;
         }
+        const std::string filter =
+            hub.chosenMidiFilter(on, machine != nullptr ? &machine->live.midiInput : nullptr); // ADR-3419
+        std::vector<std::string> devices;
+        for (const auto& d : liveMidiDevices_) {
+            devices.push_back(d.name);
+        }
+        const control::MidiInputBox box = control::midiInputBox(filter, devices);
+        std::vector<const char*> names;
+        for (const auto& item : box.items) {
+            names.push_back(item.label.c_str());
+        }
+        int current = box.current;
         ImGui::TextUnformatted("MIDI input");
         ImGui::SetNextItemWidth(-1);
         if (ImGui::Combo("##live-midi", &current, names.data(), static_cast<int>(names.size()))) {
-            const std::string chosen =
-                current == 0 ? std::string("*") : liveMidiDevices_[static_cast<std::size_t>(current - 1)].name;
+            const std::string chosen = box.items[static_cast<std::size_t>(current)].filter;
             hub.map().midiEnabled = true;
             hub.map().midiFilter = chosen;
             hub.applyIo();
@@ -753,15 +758,23 @@ void ControlPanel::drawLiveMidi(app::Engine& engine) {
                 onLiveMidiInput(chosen);
             }
         }
-        light(st.midiReceiving, st.midiReceiving ? "MIDI receiving" : "MIDI: nothing received");
+        if (box.chosenAbsent && !hub.midiFilterIsStrict(filter)) {
+            ImGui::TextWrapped("%s", control::midiAbsentNotice(filter).c_str());
+        }
+        const auto heard = hub.heard(filter); // ADR-3419: the hub hears with live input on or off
+        light(heard.receiving, heard.receiving ? "MIDI receiving" : "MIDI: nothing received");
         ImGui::SameLine();
-        if (st.lastKey >= 0) {
-            ImGui::TextDisabled("last %s vel %.2f ch %d   held %d   notes %llu",
-                                sonic::pitchName(static_cast<float>(st.lastKey)).c_str(),
-                                static_cast<double>(st.lastVelocity), st.lastChannel + 1, st.held,
-                                static_cast<unsigned long long>(st.notes));
+        if (heard.lastKey >= 0) {
+            const std::string held = on ? "   held " + std::to_string(st.held) : std::string();
+            ImGui::TextDisabled("last %s vel %.2f ch %d%s   notes %llu",
+                                sonic::pitchName(static_cast<float>(heard.lastKey)).c_str(),
+                                static_cast<double>(heard.lastVelocity), heard.lastChannel + 1, held.c_str(),
+                                static_cast<unsigned long long>(heard.notes));
         } else {
             ImGui::TextDisabled("no notes yet");
+        }
+        if (!on) {
+            ImGui::TextWrapped("Live input is off: the scene does not react to what you play until it is on.");
         }
         const auto hubStatus = hub.status();
         if (!hubStatus.midiOpen) {

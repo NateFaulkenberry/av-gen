@@ -712,10 +712,11 @@ TEST_CASE("an offline render contains the composition, reproducibly",
     fs::current_path(dir);
 
     // Two projects that differ only in whether they carry a composition.
-    const auto writeProject = [&](const fs::path& file, bool withText) {
+    const auto writeProject = [&](const fs::path& file, bool withText, const comp::FontDesc& font = {}) {
         app::Engine engine(app::EngineMode::Offline);
         if (withText) {
             auto& text = engine.addTextLayer("OFFLINE", 0.0, 0.0);
+            text.setFont(font);
             text.size = 0.3f;
             text.color = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
             text.pushAuthored();
@@ -731,6 +732,10 @@ TEST_CASE("an offline render contains the composition, reproducibly",
     };
     writeProject("plain.json", false);
     writeProject("titled.json", true);
+    comp::FontDesc system;
+    system.family = comp::kSystemFontFamily;
+    system.weight = 0.62f; // black
+    writeProject("system.json", true, system);
 
     const auto run = [&](const fs::path& project) {
         auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
@@ -745,6 +750,12 @@ TEST_CASE("an offline render contains the composition, reproducibly",
     const std::uint64_t plain = run("plain.json");
     const std::uint64_t titled = run("titled.json");
     const std::uint64_t titledAgain = run("titled.json");
+    if (comp::fontBackend().available()) { // the Mac's own font reaches a render, and is not the default one
+        const std::uint64_t inSystem = run("system.json");
+        CHECK(inSystem != plain);
+        CHECK(inSystem != titled);
+        CHECK(inSystem == run("system.json"));
+    }
 
     // The composition survived the save, the load and the render...
     CHECK(plain != titled);

@@ -104,7 +104,8 @@ void LiveNotes::end(std::uint32_t id, double seconds) {
     }
 }
 
-void LiveNotes::noteOn(double seconds, std::uint8_t channel, std::uint8_t key, float velocity) {
+void LiveNotes::noteOn(double seconds, std::uint8_t channel, std::uint8_t key, float velocity,
+                       std::uint16_t device) {
     ++received_;
     // A second note-on for a key already held (a retrigger without a note-off) ends the first.
     for (auto it = open_.begin(); it != open_.end();) {
@@ -136,7 +137,7 @@ void LiveNotes::noteOn(double seconds, std::uint8_t channel, std::uint8_t key, f
         const auto index = static_cast<std::size_t>(notes.insert(at, n) - notes.begin());
         assignVoice(track_, index);
     }
-    open_.push_back(Open{n.id, channel, key, false});
+    open_.push_back(Open{n.id, channel, key, false, device});
     if (notes.size() > kMaxNotes) {
         notes.erase(notes.begin(), notes.begin() + static_cast<std::ptrdiff_t>(notes.size() - kMaxNotes));
     }
@@ -156,9 +157,10 @@ void LiveNotes::noteOff(double seconds, std::uint8_t channel, std::uint8_t key) 
     }
 }
 
-void LiveNotes::sustain(double seconds, std::uint8_t channel, bool down) {
+void LiveNotes::sustain(double seconds, std::uint8_t channel, bool down, std::uint16_t device) {
     pedal_[channel & 15u] = down;
     if (down) {
+        pedalDevice_[channel & 15u] = device;
         return;
     }
     for (auto it = open_.begin(); it != open_.end();) {
@@ -184,6 +186,30 @@ void LiveNotes::allOff(double seconds, int channel) {
         pedal_.fill(false);
     } else {
         pedal_[static_cast<std::size_t>(channel) & 15u] = false;
+    }
+}
+
+void LiveNotes::deviceGone(double seconds, std::uint16_t device) {
+    if (device == control::kAllMidiDevices) {
+        allOff(seconds);
+        return;
+    }
+    for (auto it = open_.begin(); it != open_.end();) {
+        const bool otherPedal = pedal_[it->channel & 15u] && pedalDevice_[it->channel & 15u] != device;
+        if (it->device != device || it->released) {
+            ++it;
+        } else if (otherPedal) {
+            it->released = true;
+            ++it;
+        } else {
+            end(it->id, seconds);
+            it = open_.erase(it);
+        }
+    }
+    for (std::uint8_t c = 0; c < 16; ++c) {
+        if (pedal_[c] && pedalDevice_[c] == device) {
+            sustain(seconds, c, false);
+        }
     }
 }
 
@@ -249,6 +275,10 @@ bool LiveSonic::midi(const control::MidiMessage& m, double frameSeconds) {
     if (!running_) {
         return false;
     }
+    if (m.kind == K::DeviceRemoved) { // ADR-3419: not a message anyone sent
+        notes_.deviceGone(std::max(frameSeconds, lastPublish_ + 1e-6), m.device);
+        return true;
+    }
     ++status_.midiMessages;
     lastMidiSeconds_ = frameSeconds;
     // The message's own time, inside (lastPublish, frameSeconds]: early enough to keep the rhythm the player
@@ -261,7 +291,7 @@ bool LiveSonic::midi(const control::MidiMessage& m, double frameSeconds) {
     }
     switch (m.kind) {
     case K::NoteOn:
-        notes_.noteOn(t, m.channel, m.data1, static_cast<float>(m.data2) / 127.0f);
+        notes_.noteOn(t, m.channel, m.data1, static_cast<float>(m.data2) / 127.0f, m.device);
         ++status_.notes;
         status_.lastVelocity = static_cast<float>(m.data2) / 127.0f;
         status_.lastKey = m.data1;
@@ -272,7 +302,7 @@ bool LiveSonic::midi(const control::MidiMessage& m, double frameSeconds) {
         return true;
     case K::ControlChange:
         if (m.data1 == 64) {
-            notes_.sustain(t, m.channel, m.data2 >= 64);
+            notes_.sustain(t, m.channel, m.data2 >= 64, m.device);
             return true;
         }
         if (m.data1 == 120 || m.data1 == 123) {

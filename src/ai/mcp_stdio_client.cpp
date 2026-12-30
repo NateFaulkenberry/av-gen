@@ -145,7 +145,7 @@ Result<void> McpStdioClient::start(const McpLaunch& launch, std::chrono::millise
                     {"method", "initialize"},
                     {"params", json{{"protocolVersion", kProtocolRevision},
                                     {"capabilities", json::object()},
-                                    {"clientInfo", json{{"name", "avgen-studio"}, {"version", api::kEngineVersion}}}}}};
+                                    {"clientInfo", json{{"name", "avgen-studio"}, {"version", api::version().engine}}}}}};
     McpCallOutcome::Status why = McpCallOutcome::Status::ProtocolError;
     std::optional<json> answer;
     if (send(init)) {

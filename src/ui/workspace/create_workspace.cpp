@@ -2,6 +2,8 @@
 
 #include "ui/workspace/change_set_logic.hpp"
 #include "ui/workspace/create_claude.hpp"
+#include "ai/gemini_roles.hpp"
+#include "ui/google_notice.hpp"
 #include "ui/workspace/create_usage_logic.hpp"
 #include "ui/workspace/drawing_export.hpp"
 #include "ui/studio/project_assets.hpp"
@@ -197,10 +199,6 @@ std::vector<kit::FlowBlock> flowBlocks(std::string_view text) {
     return out;
 }
 
-void richText(const std::string& key, std::string_view text, float width, const std::string& whole) {
-    kit::textFlow(key, flowBlocks(text), width, palette().text, &whole);
-}
-
 constexpr std::string_view kExamples[] = {
     "Make the fog breathe with the bass",
     "Add a slow camera push toward the centre over the first chorus",
@@ -222,6 +220,7 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     };
     model_.host.notesSent = [this] { pruneDrawingUndo(nullptr); }; // a sent drawing is no longer undoable
     model_.host.typingNote = [this] { return notes_.typing(); };
+    model_.host.assistant = [this] { return assistantFacts ? assistantFacts() : AssistantFacts{}; };
     model_.host.leaving = [this] { notes_.keepDrafts(); }; // while the journal is still the old project's
     // The result viewer draws the notes over its panes (ADR-2360 amendment).
     viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
@@ -686,7 +685,7 @@ void CreateWorkspace::drawWeeklyGuard() {
     const bool anyway = ImGui::Button("Send anyway");
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    const bool switchAccount = ImGui::Button("Switch account");
+    const bool switchAccount = plane->assistant() == ai::AssistantKind::Claude && ImGui::Button("Switch account");
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     muted("Your message is kept in the box below.");
@@ -882,6 +881,9 @@ bool CreateWorkspace::captureOpen(const std::string& what) {
 }
 
 std::string CreateWorkspace::accountLabel(const std::string& id) const {
+    if (id == ai::assistantWords(ai::AssistantKind::Gemini).id) {
+        return "your Google account";
+    }
     if (accounts) {
         for (const AccountChoice& a : accounts()) {
             if (a.id == id) {
@@ -940,6 +942,12 @@ void CreateWorkspace::update() {
         outputsKnown_ = false;
         outputsError_.clear();
         viewer_.reset();
+        seenFiles_.clear();
+        formerFolders_.clear();
+        linked_.clear();
+        resultNames_ = {};
+        namesFor_ = ~std::uint64_t{0};
+        scrollToJob_.clear();
     }
     // A capture's scripted messages: each as the person's, once nothing runs.
     if (!scriptedSends_.empty()) {
@@ -1022,6 +1030,20 @@ void CreateWorkspace::update() {
     }
 }
 
+void CreateWorkspace::projectMoved(const FolderMove& move) {
+    model_.projectMoved(move);
+    api::movePaths(outputs_, move);
+    ++outputsRevision_;
+    std::set<std::string> seen;
+    for (std::string file : seenFiles_) {
+        move.apply(file);
+        seen.insert(std::move(file));
+    }
+    seenFiles_ = std::move(seen);
+    formerFolders_.push_back(move.from); // the chat may name a result by where it was
+    namesFor_ = ~std::uint64_t{0};
+}
+
 void CreateWorkspace::nameIterationEdits() {
     if (edits != nullptr) {
         workspace::nameIterationEdits(model_.log(), edits->history(), labelled_);
@@ -1068,10 +1090,10 @@ void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) 
     }
     session::CallSpec spec;
     spec.route = session::Route::Deferred; // walks the project's folders: never on the frame
-    spec.onDone = [this, generation](const api::CallResult& r) {
+    spec.onDone = [this, generation, folder = store->session.project.folder](const api::CallResult& r) {
         outputsPending_ = false;
-        if (store == nullptr || store->session.generation != generation) {
-            outputsKnown_ = false; // another project: ask again
+        if (store == nullptr || store->session.generation != generation || store->session.project.folder != folder) {
+            outputsKnown_ = false; // another project, or its folder has another name: ask again
             return;
         }
         outputsKnown_ = true;
@@ -1335,8 +1357,10 @@ void CreateWorkspace::drawThreadRegion() {
         return;
     }
     const ComposerFacts facts = composerFacts();
-    const float composerH = (composerBoxH_ > 0.0f ? composerBoxH_
-                                                   : ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f) +
+    stepMax_ = ImGui::GetContentRegionAvail().y * 0.7f;
+    const float composerH = facts.step != AssistantStep::None ? std::min(stepH_, stepMax_) + ImGui::GetStyle().ItemSpacing.y * 3.0f
+                                                              : (composerBoxH_ > 0.0f ? composerBoxH_
+                                                                                       : ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f) +
                             ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 4.0f +
                             (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
                             // ADR-2451: the weekly guard's two lines (the sentence, then its buttons) sit above the box
@@ -1349,7 +1373,7 @@ void CreateWorkspace::drawThreadRegion() {
     const float notesH = notes_.listHeight(std::min(240.0f, std::max(90.0f, availH * 0.33f)));
     const float threadH = std::max(60.0f, availH - composerH - notesH);
     const bool empty = model_.log().iterations().empty() && model_.waiting().empty();
-    if (!facts.configured && empty) {
+    if (!facts.configured && facts.step == AssistantStep::None && empty) {
         if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             drawNotConfigured(false);
         }
@@ -1424,6 +1448,8 @@ void CreateWorkspace::drawThread(float height) {
         ImGui::EndChild();
         return;
     }
+    refreshResultNames();
+    drawnLinks_.clear();
     const float width = ImGui::GetContentRegionAvail().x;
     const bool follow = threadFollows(ImGui::GetScrollY(), ImGui::GetScrollMaxY(), followThread_);
     // Heights: the measured one at this width, else an estimate from the text (replaced once the row is drawn).
@@ -1570,7 +1596,10 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         }
         const float textW = cardW - 20.0f;
         if (row.kind == ThreadRowKind::Orchestrator) {
-            richText(row.key, row.text, textW, rowText(row));
+            const Iteration* it = model_.log().find(row.iteration);
+            const std::string whole = rowText(row);
+            assistantText(row.key, row.text, textW, true, it != nullptr && statusOf(*it) == IterationStatus::Working,
+                          &whole, p.text);
         } else {
             selectableText(row.key, row.text, textW, row.kind == ThreadRowKind::Waiting ? p.textMuted : p.text);
         }
@@ -1850,9 +1879,24 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
             y += lineH;
         }
         for (const std::string& f : d.produced) {
+            {
+                kit::MonoScope mono;
+                dl->AddText(ImVec2(indent, y), p.success, "+");
+            }
+            const float nameW = std::max(40.0f, textW - 22.0f);
+            if (resultNames_.find(f) != nullptr) { // a result: its name, linked
+                std::vector<kit::FlowBlock> blocks{{kit::FlowBlockKind::Paragraph, {{f, false, false}}}};
+                linkResults(blocks, resultNames_);
+                ImGui::SetCursorScreenPos(ImVec2(indent + 22.0f, y));
+                const std::string job = kit::textFlow(row.key + "/+" + f, blocks, nameW, p.text, nullptr, &drawnLinks_);
+                if (!job.empty()) {
+                    showResult(job, ImGui::GetIO().KeyShift);
+                }
+                y = std::max(y + lineH, ImGui::GetItemRectMax().y);
+                continue;
+            }
             kit::MonoScope mono;
-            dl->AddText(ImVec2(indent, y), p.success, "+");
-            dl->AddText(ImVec2(indent + 22.0f, y), p.text, fitLine(f, std::max(40.0f, textW - 22.0f)).c_str());
+            dl->AddText(ImVec2(indent + 22.0f, y), p.text, fitLine(f, nameW).c_str());
             y += lineH;
         }
         if (!d.closing.empty()) {
@@ -1864,7 +1908,7 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
                 ImGui::TextUnformatted(agentAuthor(d.agent).c_str());
                 ImGui::PopStyleColor();
             }
-            selectableText(row.key + "/c", d.closing, textW, p.text);
+            assistantText(row.key + "/c", d.closing, textW, false, d.state == "working", nullptr, p.text);
             ImGui::EndGroup();
             y = ImGui::GetItemRectMax().y;
         } else if (d.steps.empty() && d.produced.empty() && d.earlier == 0) {
@@ -1903,9 +1947,9 @@ void CreateWorkspace::drawHeldCard(const ThreadRow& row, float width) {
         ImGui::SameLine();
         heading(c.title);
     }
-    selectableText(row.key + "/p", c.prompt, full, p.text);
+    assistantText(row.key + "/p", c.prompt, full, false, false, nullptr, p.text);
     if (!c.detail.empty()) {
-        selectableText(row.key + "/d", c.detail, full, p.textMuted);
+        assistantText(row.key + "/d", c.detail, full, false, false, nullptr, p.textMuted);
     }
     if (!c.note.empty()) {
         selectableText(row.key + "/n", c.note, full, p.warning);
@@ -2021,11 +2065,89 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
     }
 }
 
+void CreateWorkspace::drawAssistantStep(const ComposerFacts& facts) {
+    const Palette& p = palette();
+    const auto choose = [this](ai::AssistantKind kind) { status_ = chooseAssistant ? chooseAssistant(kind) : std::string{}; };
+    const auto primary = [&p](const char* label) {
+        ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
+        const bool pressed = ImGui::Button(label);
+        ImGui::PopStyleColor();
+        return pressed;
+    };
+    const auto title = [](const char* text) {
+        ImGui::PushTextWrapPos(0.0f);
+        kit::strong(text);
+        ImGui::PopTextWrapPos();
+    };
+    const float h = stepH_ > 0.0f ? std::min(stepH_, stepMax_) : ImGui::GetTextLineHeight() * 8.0f;
+    if (ImGui::BeginChild("assistant-step", ImVec2(0.0f, h), ImGuiChildFlags_None)) {
+        switch (facts.step) {
+        case AssistantStep::Choose:
+            title("Which assistant do you want to use?");
+            ImGui::TextWrapped("Claude runs on your Claude account, Gemini on your Google account. You can change this in Settings.");
+            if (ImGui::Button("Use Claude")) {
+                choose(ai::AssistantKind::Claude);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Use Gemini")) {
+                choose(ai::AssistantKind::Gemini);
+            }
+            break;
+        case AssistantStep::SetUp:
+            title("Gemini is not ready");
+            ImGui::TextWrapped("%s", facts.about.problem.c_str());
+            ImGui::BeginDisabled(!facts.about.canSignIn);
+            if (primary("Sign in") && signInGemini) {
+                signInGemini();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Open Settings") && openSettings) {
+                openSettings();
+            }
+            break;
+        case AssistantStep::Notice:
+            googleNotice();
+            if (primary("Agree and use Gemini") && acceptGoogleNotice) {
+                acceptGoogleNotice();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Google's terms") && openGoogleTerms) {
+                openGoogleTerms();
+            }
+            break;
+        case AssistantStep::Project:
+            title("This project's chat, notes and pictures will now go to Google.");
+            ImGui::TextWrapped("Until now Claude worked on it. Claude's chat stays as it is. Gemini is told what was asked and done.");
+            if (primary("Continue with Gemini")) {
+                model_.consentProject();
+            }
+            break;
+        case AssistantStep::None: break;
+        }
+        if ((facts.step == AssistantStep::Notice || facts.step == AssistantStep::Project || facts.step == AssistantStep::SetUp) && facts.about.claudeToo) {
+            ImGui::SameLine();
+            if (ImGui::Button("Use Claude instead")) {
+                choose(ai::AssistantKind::Claude);
+            }
+        }
+        if (!status_.empty()) {
+            muted(status_, true);
+        }
+        stepH_ = ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y;
+    }
+    ImGui::EndChild();
+}
+
 void CreateWorkspace::drawComposer() {
     const ComposerFacts facts = composerFacts();
     const Palette& p = palette();
     const ImGuiStyle& style = ImGui::GetStyle();
     ImGui::Separator();
+    if (facts.step != AssistantStep::None) {
+        drawAssistantStep(facts);
+        return;
+    }
     if (!facts.configured) {
         drawNotConfigured(true);
         return;
@@ -2186,6 +2308,9 @@ void CreateWorkspace::drawComposer() {
         ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
         ImGui::TextUnformatted(note.c_str());
         ImGui::PopStyleColor();
+    } else if (plane->assistant() == ai::AssistantKind::Gemini) {
+        const ai::GeminiSetup setup = plane->gemini();
+        muted(fmt::format("Runs Antigravity CLI on your Google account \xc2\xb7 {}", ai::geminiModelName(setup.model)));
     } else if (const ai::ClaudeSetup setup = plane->claude(); !setup.account.empty()) {
         const std::string label = accountLabel(setup.account);
         muted(fmt::format("Runs Claude Code on {}{}{}", label.empty() ? setup.account : label,
@@ -2383,6 +2508,14 @@ void CreateWorkspace::drawResults() {
                 }
                 ImGui::PushID(g.cards[i].job.c_str());
                 drawCard(g.cards[i], cardW);
+                if (!scrollToJob_.empty() && g.cards[i].job == scrollToJob_) {
+                    const ImVec2 lo = ImGui::GetItemRectMin();
+                    const ImVec2 hi = ImGui::GetItemRectMax();
+                    if (lo.y < ImGui::GetWindowPos().y || hi.y > ImGui::GetWindowPos().y + ImGui::GetWindowHeight()) {
+                        ImGui::SetScrollHereY(0.5f);
+                    }
+                    scrollToJob_.clear();
+                }
                 ImGui::PopID();
             }
         }
@@ -2390,6 +2523,86 @@ void CreateWorkspace::drawResults() {
     ImGui::EndChild();
     thumbsDrawn_ = thumbsNow_;
     ImGui::End();
+}
+
+void CreateWorkspace::refreshResultNames() {
+    const bool listed = store != nullptr && store->session.projectOpen() && outputsKnown_ &&
+                        (client != nullptr || outputsFed_) && !(!outputsError_.empty() && outputs_.is_null());
+    if (!listed) {
+        return; // not knowing what there is, nothing is called gone
+    }
+    const std::vector<ResultGroup>& groups = resultGroups(ResultFilter::Everything);
+    if (namesFor_ == groupBuilds_) {
+        return;
+    }
+    namesFor_ = groupBuilds_;
+    for (const ResultGroup& g : groups) {
+        for (const ResultCard& c : g.cards) {
+            for (const std::string* file : {&c.image, &c.video}) {
+                if (!file->empty()) {
+                    seenFiles_.insert(*file);
+                }
+            }
+        }
+    }
+    // What else is known to have been a result: a picture a note was made on, and the previews agents made.
+    std::vector<std::string> known(seenFiles_.begin(), seenFiles_.end());
+    for (const Note& n : model_.notes().all()) {
+        if (!n.outputFile.empty()) {
+            known.push_back(n.outputFile);
+        }
+    }
+    for (const Iteration& it : model_.log().iterations()) {
+        for (const DelegationView& d : delegationViews(it, model_.log().messages())) {
+            for (const app::JournalProduced& p : d.produced) {
+                const std::filesystem::path rel(p.path);
+                if ((rel.extension() == ".png" || rel.extension() == ".mp4") && rel.parent_path().filename() == "preview") {
+                    known.push_back(p.path);
+                }
+            }
+        }
+    }
+    resultNames_ = ResultNames::build(groups, std::filesystem::path(store->session.project.folder), known, formerFolders_);
+}
+
+void CreateWorkspace::assistantText(const std::string& key, const std::string& text, float width, bool rich,
+                                    bool partial, const std::string* whole, ImU32 colour) {
+    if (text.empty()) {
+        return;
+    }
+    LinkedText& l = linked_[key];
+    const std::size_t h = std::hash<std::string>{}(text);
+    if (l.text != h || l.names != resultNames_.revision() || l.partial != partial) {
+        l.text = h;
+        l.names = resultNames_.revision();
+        l.partial = partial;
+        const std::string marked = markResultLinks(text, resultNames_);
+        l.blocks = rich ? flowBlocks(marked)
+                        : std::vector<kit::FlowBlock>{{kit::FlowBlockKind::Paragraph, {{marked, false, false}}}};
+        l.any = linkResults(l.blocks, resultNames_, partial);
+    }
+    // With a result named, Copy takes the text as it is shown.
+    const std::string job =
+        kit::textFlow(key, l.blocks, width, colour, l.any ? nullptr : whole, &drawnLinks_);
+    if (!job.empty()) {
+        showResult(job, ImGui::GetIO().KeyShift);
+    }
+}
+
+void CreateWorkspace::showResult(const std::string& job, bool compare) {
+    const std::vector<ResultGroup>& everything = resultGroups(ResultFilter::Everything);
+    const ResultCard* card = findCard(everything, job);
+    if (card == nullptr || !card->present) {
+        return;
+    }
+    const auto viewable = pickable(everything);
+    if (std::any_of(viewable.begin(), viewable.end(), [&](const ResultCard* c) { return c->job == job; })) {
+        (compare ? pickB : pickA)(viewer_.state(), job);
+    }
+    if (filter_ != ResultFilter::Everything && findCard(resultGroups(filter_), job) == nullptr) {
+        filter_ = ResultFilter::Everything;
+    }
+    scrollToJob_ = job;
 }
 
 const std::vector<ResultGroup>& CreateWorkspace::resultGroups(ResultFilter filter) const {
@@ -2667,7 +2880,9 @@ void CreateWorkspace::drawUsage(const Iteration& it) {
     WeeklyReading weekly{it.weeklyBefore, std::nullopt};
     double seconds = -1.0;
     const std::optional<app::JournalOutcome> outcome = outcomeOf(it);
-    const std::string orchestratorModel = model_.plane != nullptr ? model_.plane->claude().model : std::string{};
+    const bool gemini = it.assistant == ai::AssistantKind::Gemini;
+    const bool inUse = model_.plane != nullptr && model_.plane->assistant() == it.assistant;
+    const std::string orchestratorModel = !inUse ? std::string{} : gemini ? model_.plane->gemini().model : model_.plane->claude().model;
     if (outcome) {
         by = outcome->byAgent;
         weekly = {outcome->weeklyBefore ? outcome->weeklyBefore : it.weeklyBefore,
@@ -2684,7 +2899,9 @@ void CreateWorkspace::drawUsage(const Iteration& it) {
     if (!it.account.empty()) {
         account = accountLabel(it.account);
     }
-    const UsageSummary u = usageSummary(it.n, by, seconds, account, weekly, orchestratorModel, agentModelsOf(model_.plane));
+    const UsageSummary u = usageSummary(it.n, by, seconds, account, weekly, orchestratorModel,
+                                         inUse ? agentModelsOf(model_.plane) : std::map<std::string, std::string>{},
+                                         gemini ? "Antigravity CLI" : "Claude Code");
     muted(u.heading);
     if (!u.note.empty()) {
         muted(u.note, true);

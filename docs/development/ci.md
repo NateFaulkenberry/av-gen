@@ -156,12 +156,15 @@ they are skipped, and the Jobs table says so.
   `release` environment, and the one job with the signing secrets (`tools/ci/sign-app.sh`; `MACOS_APPLICATION_P12`,
   `MACOS_APPLICATION_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`).
   With any of them missing it says so and nothing is published: there is no unsigned release.
+  First `tools/ci/check-certificates.sh` tries both certificates and says for each why it cannot sign: no private key, the wrong
+  kind, a name other than the secret's, expired, or Apple's intermediate missing. It quotes no name, team, hash or secret, because the log
+  is public.
 - **Double-click installer** (a step of `sign`): `tools/ci/sign-pkg.sh` puts the app just signed into `AV-Gen-Installer.pkg`
   (`tools/ci/build-pkg.sh`, pages and scripts in `tools/ci/pkg/`), then signs, notarizes and staples it. It needs a second
   certificate, **Developer ID Installer**: `MACOS_INSTALLER_P12` (base64), `MACOS_INSTALLER_P12_PASSWORD` and
   `MACOS_INSTALLER_IDENTITY` in the `release` environment. With any of them missing the run says so, and the app is signed
   and published without it. An unsigned package is never published: `publish-preview.sh` asks the file itself
-  (`tools/ci/check-pkg.sh`). The app's `CFBundleVersion` is its commit's date and time in UTC (`tools/package_app.sh`), so
+  (`tools/ci/check-pkg.sh`). The app's `CFBundleVersion` is its version, which rises with every commit of main (ADR-3415), so
   a package never replaces a newer app with an older one; publishing refuses a build whose number does not rise.
   Gemini is offered by the script and the package when `OFFER_GEMINI=1` at the top of `install.sh`.
 - **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It runs only while the

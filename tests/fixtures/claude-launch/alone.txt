@@ -1,0 +1,92 @@
+== launch
+arg <CLAUDE>
+arg -p
+arg --input-format
+arg stream-json
+arg --output-format
+arg stream-json
+arg --verbose
+arg --replay-user-messages
+arg --settings
+arg <RUN>/settings.json
+arg --model
+arg opus
+arg --effort
+arg high
+arg --mcp-config
+arg <RUN>/mcp.json
+arg --strict-mcp-config
+arg --setting-sources
+arg user
+arg --tools
+arg Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch
+arg --allowedTools
+arg mcp__avgen__*,Read(/<ROOT>/projects/Tide/**),Read(/<ROOT>/account/projects/<PROJECT1>/<UUID1>/tool-results/**),WebSearch,WebFetch
+arg --disallowedTools
+arg Read(//**/takes/*/audio.wav),Read(/<ROOT>/home/.claude/**),Read(/<ROOT>/home/Library/Keychains/**),Read(/<ROOT>/home/.ssh/**),Read(/<ROOT>/home/.aws/**),Read(/<ROOT>/home/.config/gh/**),Read(/<ROOT>/home/Library/Application Support/avgen/**),Read(//Library/Keychains/**),Read(/<ROOT>/prefs/**),Read(/<ROOT>/tmp/avgen-art-*/**)
+arg --permission-mode
+arg dontAsk
+arg --permission-prompts
+arg none
+arg --append-system-prompt
+arg <15607 bytes a25caa116add90c4>
+arg --add-dir
+arg <ROOT>/projects/Tide
+arg --session-id
+arg <UUID1>
+env - ANTHROPIC_API_KEY
+env - ANTHROPIC_AUTH_TOKEN
+env - AVGEN_ATTACH_TICKET
+env - CLAUDECODE
+env - CLAUDE_CODE_DISABLE_AUTO_MEMORY
+env - CLAUDE_CODE_ENTRYPOINT
+env - CLAUDE_CODE_FUTURE_MARKER
+env - CLAUDE_CODE_OAUTH_TOKEN
+env + CLAUDE_CONFIG_DIR=<ROOT>/account
+env + CLAUDE_CODE_PROJECT_DIR_NAME=<PROJECT1>
+env + CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0
+env + CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+env + CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1
+env + CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
+env + CLAUDE_CODE_FORK_SUBAGENT=0
+env + AVGEN_CLAUDE_RECORD=<ROOT>/record
+cwd <ROOT>/projects/Tide
+own process group true, open descriptors []
+run folder mode 700
+-- mcp.json mode 600
+{
+  "mcpServers": {
+    "avgen": {
+      "args": [
+        "mcp",
+        "--attach",
+        "<RUN>/s"
+      ],
+      "command": "<RELAY>",
+      "env": {
+        "AVGEN_ATTACH_TICKET": "<TICKET1>"
+      },
+      "type": "stdio"
+    }
+  }
+}
+-- settings.json mode 600
+{
+  "crossSessionInbound": "refuse",
+  "disableAllHooks": false,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'<RELAY>' agent-read-guard --takes || exit 2",
+            "type": "command"
+          }
+        ],
+        "matcher": "Read|Glob|Grep"
+      }
+    ]
+  }
+}
+stdin {"client_composed":true,"message":{"content":[{"text":"Make the lanterns \"warmer\", as in assets/été.png\n\n<current-project>\n<STATE>\n</current-project>","type":"text"}],"role":"user"},"origin":{"kind":"human"},"priority":"next","type":"user","uuid":"<UUID2>"}
+{"end":"eof"}

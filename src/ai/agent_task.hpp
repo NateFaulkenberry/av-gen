@@ -19,6 +19,7 @@
 // ADR-2652: a run has no time, tool-call or turn cap (AV Agent's rule). The person ends a run with Stop; a usage limit
 // pauses it. Nothing stops a run on a timer.
 
+#include "ai/assistant_kind.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 
@@ -268,6 +269,12 @@ public:
         briefing_ = std::move(briefing);
         changed();
     }
+    // ADR-3400: whom it was given to, from its first moment to its last.
+    [[nodiscard]] AssistantKind assistant() const { return assistant_.load(std::memory_order_acquire); }
+    void setAssistant(AssistantKind kind) {
+        assistant_.store(kind, std::memory_order_release);
+        changed();
+    }
     // The request a chain of Modifies started from: what Regenerate asks again. This task's own
     // prompt unless it was a modification of another.
     [[nodiscard]] const std::string& originalRequest() const { return original_.empty() ? prompt_ : original_; }
@@ -363,6 +370,7 @@ private:
     std::vector<Activity> activities_;
     TaskOutcome outcome_;
     std::string original_;
+    std::atomic<AssistantKind> assistant_{AssistantKind::Claude};
     std::string briefing_;
     std::optional<ToolContext::Proposal> proposal_;
     std::optional<TaskPause> pause_;

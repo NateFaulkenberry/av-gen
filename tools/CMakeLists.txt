@@ -55,11 +55,13 @@ set(AVGEN_TOOL_ENGINE_APP_SOURCES
     "${CMAKE_SOURCE_DIR}/src/app/autosave.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
     "${CMAKE_SOURCE_DIR}/src/app/look_pickers.cpp" # ADR-3392: the look pickers
+    "${CMAKE_SOURCE_DIR}/src/app/engine_text_block.cpp" # ADR-3393: words over the picture
     "${CMAKE_SOURCE_DIR}/src/app/interactive_resolution.cpp" # ADR-1100: the engine's live block
     "${CMAKE_SOURCE_DIR}/src/app/transport.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/settings.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/project_cleanup.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp" # ADR-2298: settings.cpp reads its section
+    "${CMAKE_SOURCE_DIR}/src/app/gemini_account.cpp" # ADR-3400: likewise
     "${CMAKE_SOURCE_DIR}/src/app/recent_files.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/render_settings.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"

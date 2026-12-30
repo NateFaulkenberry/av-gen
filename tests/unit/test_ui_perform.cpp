@@ -1051,6 +1051,10 @@ TEST_CASE("The monitor shows MIDI, OSC and audio-in activity and how long since"
     v = m.view();
     CHECK(v.latency == "latency 4 ms");
     CHECK(v.midi.text.starts_with("MIDI all inputs"));
+    // ADR-3419: heard, but the scene is not listening.
+    in.live.liveInputOff = true;
+    m.update(in, 5.5);
+    CHECK(m.view().midi.text.find("live input off: the scene does not react") != std::string::npos);
 }
 
 TEST_CASE("The monitor's graph is the shared ring's, windowed and classified against the frame budget",

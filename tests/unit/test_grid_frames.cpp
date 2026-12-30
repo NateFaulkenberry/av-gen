@@ -280,7 +280,7 @@ TEST_CASE("An animated volume survives save, reopen and Save As, with its file c
     REQUIRE(made.has_value());
     auto& s = *made;
     s->pump();
-    const auto created = s->call("project.create", json{{"path", "vol"}, {"scene", "empty"}});
+    const auto created = s->call("project.create", json{{"path", "vol/"}, {"scene", "empty"}});
     REQUIRE(created.success);
     const fs::path folder = created.result.at("folder").get<std::string>();
     const fs::path project = created.result.at("file").get<std::string>();
@@ -305,7 +305,7 @@ TEST_CASE("An animated volume survives save, reopen and Save As, with its file c
     auto f5 = grids()[0].frames->frame(5);
     REQUIRE(f5.has_value());
     CHECK((**f5)[grids()[0].index(3, 2, 1)] == 5123.0f);
-    const fs::path fork = work / "Fork";
+    const fs::path fork = work / "Fork" / "";
     const auto forked = s->call("project.save_as", json{{"path", fork.string()}});
     INFO((forked.error ? forked.error->message : std::string()));
     REQUIRE(forked.success);
