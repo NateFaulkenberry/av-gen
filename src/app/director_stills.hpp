@@ -11,6 +11,7 @@
 #include "core/error.hpp"
 #include "directing/compiler.hpp"
 #include "gpu/readback.hpp"
+#include "gpu/shader_library.hpp"
 
 #include <glm/glm.hpp>
 
@@ -28,7 +29,6 @@
 
 namespace avgen::gpu {
 class Context;
-class ShaderLibrary;
 } // namespace avgen::gpu
 
 namespace avgen::rendering {
@@ -129,7 +129,7 @@ private:
     void finishIfDone();
 
     gpu::Context& context_;
-    gpu::ShaderLibrary& shaders_;
+    gpu::ShaderLibrary shaders_; // forRenders() of the one given
     std::filesystem::path scratchDir_;
     std::unique_ptr<rendering::SceneRenderer> renderer_;
     std::unique_ptr<Engine> scratch_; // touched by the worker, or by the main thread while the worker waits

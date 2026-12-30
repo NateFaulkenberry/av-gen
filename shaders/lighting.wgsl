@@ -550,7 +550,11 @@ fn lightVisibility(index: u32, light: GpuLight, ctx: ShadeContext, toLight: vec3
     let contactAllowed = ctx.tier < 1u || kind < LIGHT_POINT - 0.5;
     if (light.tangent.w > 0.5 && light.up.w > 0.0 && contactAllowed) {
         let contact = contactShadow(ctx.worldPos, shadowNormal, toLight, ctx.screenUv, ctx.viewDepth, ctx.jitter);
-        visibility = min(visibility, mix(1.0, contact, clamp(light.up.w, 0.0, 1.0)));
+        var strength = clamp(light.up.w, 0.0, 1.0);
+        if (kForRender) { // ADR-3377
+            strength = strength * contactFacing(triangleNormal, shadowNormal, toLight);
+        }
+        visibility = min(visibility, mix(1.0, contact, strength));
     }
     return visibility;
 }
