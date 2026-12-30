@@ -29,7 +29,7 @@ arg dontAsk
 arg --permission-prompts
 arg none
 arg --append-system-prompt
-arg <19512 bytes cb918a83017a8b26>
+arg <20009 bytes dce8e5268aaee388>
 arg --add-dir
 arg <ROOT>/projects/Tide
 arg --agents
@@ -94,7 +94,7 @@ run folder mode 700
       }
     ],
     "model": "opus",
-    "prompt": "<3222 bytes 16daed686707230c>",
+    "prompt": "<3430 bytes 70d8840eddbe9c9b>",
     "tools": [
       "mcp__avgen-art__*",
       "Read",
@@ -123,7 +123,7 @@ run folder mode 700
       }
     ],
     "model": "sonnet",
-    "prompt": "<5443 bytes 2c732672877fe8f3>",
+    "prompt": "<5651 bytes e0874f0c3a3d91ae>",
     "tools": [
       "mcp__avgen-engine__*",
       "Read",
@@ -167,7 +167,7 @@ run folder mode 700
       }
     ],
     "model": "opus",
-    "prompt": "<5191 bytes a29f6e64ed401a6c>",
+    "prompt": "<5399 bytes 70cb976435b36ee5>",
     "tools": [
       "mcp__avgen-reviewer__*",
       "Read",
@@ -242,7 +242,7 @@ arg dontAsk
 arg --permission-prompts
 arg none
 arg --append-system-prompt
-arg <19512 bytes cb918a83017a8b26>
+arg <20009 bytes dce8e5268aaee388>
 arg --add-dir
 arg <ROOT>/projects/Tide
 arg --agents
@@ -306,7 +306,7 @@ run folder mode 700
       }
     ],
     "model": "opus",
-    "prompt": "<3222 bytes 16daed686707230c>",
+    "prompt": "<3430 bytes 70d8840eddbe9c9b>",
     "tools": [
       "mcp__avgen-art__*",
       "Read",
@@ -335,7 +335,7 @@ run folder mode 700
       }
     ],
     "model": "sonnet",
-    "prompt": "<5443 bytes 2c732672877fe8f3>",
+    "prompt": "<5651 bytes e0874f0c3a3d91ae>",
     "tools": [
       "mcp__avgen-engine__*",
       "Read",
@@ -379,7 +379,7 @@ run folder mode 700
       }
     ],
     "model": "opus",
-    "prompt": "<5191 bytes a29f6e64ed401a6c>",
+    "prompt": "<5399 bytes 70cb976435b36ee5>",
     "tools": [
       "mcp__avgen-reviewer__*",
       "Read",

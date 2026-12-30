@@ -62,6 +62,7 @@ struct Rig {
         put(project / "notes.txt", "lantern");
         put(project / "takes" / "night" / "take.json", "{}");
         put(project / "takes" / "night" / "audio.wav", kSecret);
+        put(project / "takes" / "day" / "audio.wav", kSecret); // no second name
         put(shelf / "ref.txt", "a reference");
         put(shelf / "Other" / "takes" / "one" / "audio.wav", kSecret);
         put(outside / "secret.txt", kSecret);
