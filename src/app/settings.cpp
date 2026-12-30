@@ -83,7 +83,8 @@ json AppSettings::toJson() const {
     };
     doc["studio"] = json{{"manualOnly", studio.manualOnly},
                          {"autosave", studio.autosave},
-                         {"autosaveMinutes", studio.autosaveMinutes}};
+                         {"autosaveMinutes", studio.autosaveMinutes},
+                         {"videosFolder", studio.videosFolder}};
     doc["live"] = json{{"audioInput", live.audioInput}, {"midiInput", live.midiInput}, {"smoothing", live.smoothing}};
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
@@ -223,6 +224,10 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         }
         if (const auto minutes = st->find("autosaveMinutes"); minutes != st->end() && minutes->is_number_integer()) {
             out.studio.autosaveMinutes = std::clamp(minutes->get<int>(), 1, 60);
+        }
+        if (const auto videos = st->find("videosFolder"); videos != st->end() && videos->is_string() &&
+                                                          std::filesystem::path(videos->get<std::string>()).is_absolute()) {
+            out.studio.videosFolder = videos->get<std::string>();
         }
     }
     if (const auto lv = doc.find("live"); lv != doc.end() && lv->is_object()) {

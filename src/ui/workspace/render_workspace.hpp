@@ -77,6 +77,8 @@ struct RenderHost {
     // Choose...: the app's file dialog (a folder for a sequence, a save file for a video); `done` gets the path, or is
     // not called when the dialog is cancelled.
     std::function<void(bool video, std::function<void(std::string)> done)> chooseOutput;
+    // Where a video goes that has no place of its own (Settings); empty: inside the project.
+    std::function<std::filesystem::path()> videosFolder;
     // Lets the person's session write in a folder the person named here: picked in the dialog, or typed. Empty when it may;
     // otherwise why not. Never an agent's session.
     std::function<std::string(const std::filesystem::path& folder)> allowFolder;
@@ -129,6 +131,7 @@ private:
     void refreshRenderers();
     [[nodiscard]] ProjectRenderFacts facts() const { return host.facts ? host.facts() : ProjectRenderFacts{}; }
     [[nodiscard]] std::string stamp();
+    [[nodiscard]] std::filesystem::path videosFolder() const;
 
     session::SessionClient* client_;
     studio::StudioStore* store_;

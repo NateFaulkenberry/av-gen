@@ -83,6 +83,9 @@ struct OutputPlace {
     std::optional<std::filesystem::path> folder; // the folder to open for the person's session: a video's own, or the frames'
     std::string problem;                         // why it cannot go there, for the person
 };
+// A video with no place of its own goes to the folder in Settings, named after the project. Anything else is unchanged.
+[[nodiscard]] RenderForm inVideosFolder(RenderForm form, const std::filesystem::path& videos, const std::string& project,
+                                        const std::string& stamp);
 // Reads the disk; makes nothing. `home` is what a leading "~/" stands for.
 [[nodiscard]] OutputPlace outputPlace(const RenderForm& form, const std::filesystem::path& projectFolder, const std::filesystem::path& home);
 // What the page says when a render could not be saved to `path`.

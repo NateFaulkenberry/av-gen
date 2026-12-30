@@ -40,6 +40,9 @@ for a video the **backend**, **mux audio** and **encoders**) are edited in place
 beside the path opens the file dialog (a folder for frames, a file for a video). A render says in red what to change
 before it starts.
 
+A video with no path goes into the project's `renders` folder. To collect videos in one place instead, choose a
+folder under **Settings > General > Finished videos go to**: each video is then named after its project and the time.
+
 ## The three output kinds
 
 **PNG sequence** — display-referred 8-bit, after tone mapping. Includes composition layers.

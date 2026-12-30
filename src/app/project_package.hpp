@@ -33,6 +33,14 @@ inline constexpr int kRecordVersion = 1;
 // The folder that item is in.
 [[nodiscard]] std::filesystem::path shownFolder(const std::filesystem::path& projectFile);
 
+// What Show in Finder does for a file: `select` it in its folder, or open the folder. A package is always selected, as
+// opening one opens the project. For a file that is not there it is the nearest folder that is.
+struct Reveal {
+    std::filesystem::path item;
+    bool select = true;
+};
+[[nodiscard]] Reveal revealOf(const std::filesystem::path& file);
+
 // `.avgen/package.json` in the package.
 [[nodiscard]] std::filesystem::path recordFile(const std::filesystem::path& package);
 // The project file of a project folder, package or plain: the one the record names, then the one named as the folder, then

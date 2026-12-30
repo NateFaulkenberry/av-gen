@@ -119,13 +119,12 @@ namespace avgen::app {
 constexpr std::uint32_t kRenderPreviewAtlas = 512;
 
 namespace {
-// Shows `file` in Finder with the file selected (macOS `open -R`); a file that is not there, or another platform, opens
-// the folder it would be in.
+// Shows `file` in Finder with the file selected (macOS `open -R`), or the folder it would be in.
 void revealFile(const std::filesystem::path& file) {
-    std::error_code ec;
+    const package::Reveal reveal = package::revealOf(file);
 #ifdef __APPLE__
-    if (std::filesystem::exists(file, ec)) {
-        const std::string path = file.string();
+    if (reveal.select) {
+        const std::string path = reveal.item.string();
         char* const argv[] = {const_cast<char*>("open"), const_cast<char*>("-R"), const_cast<char*>(path.c_str()), nullptr};
         pid_t pid = 0;
         if (posix_spawn(&pid, "/usr/bin/open", nullptr, nullptr, argv, environ) == 0) {
@@ -135,7 +134,7 @@ void revealFile(const std::filesystem::path& file) {
         }
     }
 #endif
-    (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+    (void)SDL_OpenURL(("file://" + (reveal.select ? reveal.item.parent_path() : reveal.item).string()).c_str());
 }
 // "a:b:c" -> {"a","b","c"}. Empty tokens are dropped so a trailing separator is not an arm.
 std::vector<std::string> splitList(std::string_view spec, char sep) {
@@ -1959,7 +1958,7 @@ void Application::initStudioShell() {
     // C1 notes (ADR-2277 amendment): a note's node opens in Inspect through D1's `openNote` (ADR-2368); a note's moment moves
     // the transport; the viewport pick answers which node a pin is on without touching the selection.
     create_->reveal = [this](const std::filesystem::path& file) {
-        // The same as Inspect's reveal: the file's folder. A capture or a script only logs it.
+        // The same as Inspect's reveal. A capture or a script only logs it.
         log::info("create: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
             revealFile(file);
@@ -2096,11 +2095,11 @@ void Application::initInspectWorkspace() {
         };
     }
     h.reveal = [this](const std::filesystem::path& file) {
-        // The parent folder, as Show in Finder does. A capture or a script only logs it: a gate must
+        // A capture or a script only logs it: a gate must
         // not open Finder windows on the owner's desktop.
         log::info("inspect: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
-            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+            revealFile(file);
         }
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
@@ -2538,7 +2537,7 @@ void Application::initRenderWorkspace() {
     h.reveal = [this](const std::filesystem::path& file) {
         log::info("render: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
-            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+            revealFile(file);
         }
     };
     // What the project's backend can encode here: the same list Advanced offers (ADR-383), never a codec that cannot run.
@@ -2546,6 +2545,7 @@ void Application::initRenderWorkspace() {
         return ui::availableCodecs(assets::nativeCodecs(), !assets::findFfmpeg().empty(), engine_->renderSettings().backend);
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    h.videosFolder = [this] { return std::filesystem::path(settings_.studio.videosFolder); };
     h.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
     // Choose...: a video is a file and a sequence is a folder full of them, so two different dialogs.
     h.chooseOutput = [this](bool video, std::function<void(std::string)> done) {
@@ -3992,9 +3992,7 @@ ui::studio::SurfaceHost Application::projectSurfaceHost() {
     host.pickFolder = [this](const std::filesystem::path& startIn, std::function<void(std::string)> done) {
         window_->chooseFolderDialog(std::move(done), startIn.string());
     };
-    host.revealInFinder = [](const std::filesystem::path& folder) {
-        (void)SDL_OpenURL(("file://" + folder.string()).c_str());
-    };
+    host.revealInFinder = [](const std::filesystem::path& file) { revealFile(file); };
     host.copyText = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
     host.openSettings = [this] {
         panel_->settings.show(ui::SettingsPanel::Section::General);

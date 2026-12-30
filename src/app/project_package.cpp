@@ -69,6 +69,18 @@ bool saysProject(const fs::path& file) {
 
 bool isPackage(const fs::path& path) { return lower(named(path).extension().string()) == kExtension; }
 
+Reveal revealOf(const fs::path& file) {
+    std::error_code ec;
+    fs::path at = named(file);
+    if (fs::exists(at, ec)) {
+        return {at, true};
+    }
+    while (at.has_relative_path() && !fs::exists(at, ec)) {
+        at = at.parent_path();
+    }
+    return {at, isPackage(at)};
+}
+
 fs::path packageOf(const fs::path& projectFile) {
     const fs::path folder = projectFile.lexically_normal().parent_path();
     return isPackage(folder) ? folder : fs::path();

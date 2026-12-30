@@ -1,5 +1,6 @@
 #include "ui/workspace/render_workspace.hpp"
 
+#include "app/project_package.hpp"
 #include "core/log.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -212,11 +213,12 @@ void RenderWorkspace::refreshOutputs(studio::Clock::time_point now) {
 
 std::string RenderWorkspace::submit(const RenderForm& form, const std::string& label) {
     (void)label;
-    RenderForm sent = form;
+    const std::string at = stamp();
+    RenderForm sent = inVideosFolder(form, videosFolder(), app::package::shownName(store_->session.project.file), at);
     const char* home = std::getenv("HOME");
-    const OutputPlace place = outputPlace(form, store_->session.project.folder, home != nullptr ? home : "");
+    const OutputPlace place = outputPlace(sent, store_->session.project.folder, home != nullptr ? home : "");
     sent.path = place.path;
-    const BuiltRequest built = buildStartRequest(sent, facts().songSeconds, stamp());
+    const BuiltRequest built = buildStartRequest(sent, facts().songSeconds, at);
     if (!built.args) {
         return built.problem;
     }
@@ -273,6 +275,8 @@ void RenderWorkspace::useTake(const std::string& name) {
     std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", form_.path.c_str());
 }
 
+std::filesystem::path RenderWorkspace::videosFolder() const { return host.videosFolder ? host.videosFolder() : std::filesystem::path(); }
+
 void RenderWorkspace::renderNow() {
     problem_ = submit(form_, {});
 }
@@ -280,7 +284,8 @@ void RenderWorkspace::renderNow() {
 void RenderWorkspace::addToQueue() {
     const BuiltRequest built = buildStartRequest(form_, facts().songSeconds, "queued");
     const char* home = std::getenv("HOME");
-    problem_ = built.args ? outputPlace(form_, store_->session.project.folder, home != nullptr ? home : "").problem : built.problem;
+    const RenderForm placed = inVideosFolder(form_, videosFolder(), app::package::shownName(store_->session.project.file), "queued");
+    problem_ = built.args ? outputPlace(placed, store_->session.project.folder, home != nullptr ? home : "").problem : built.problem;
     if (problem_.empty()) {
         queue_.add(form_, built.label);
     }
@@ -684,7 +689,11 @@ void RenderWorkspace::drawSettings() {
         const float chooseW = kit::buttonWidth(choose);
         kit::formRow("Path");
         ImGui::SetNextItemWidth(std::max(60.0f, ImGui::GetContentRegionAvail().x - chooseW - spacing));
-        const char* hint = form_.output == RenderOutputKind::Video ? "renders/render-<time>.mp4" : "renders/render-<time>/";
+        const std::string inVideos =
+            inVideosFolder(form_, videosFolder(), app::package::shownName(store_->session.project.file), "<time>").path;
+        const char* hint = !inVideos.empty() && form_.path.empty() ? inVideos.c_str()
+                           : form_.output == RenderOutputKind::Video ? "renders/render-<time>.mp4"
+                                                                     : "renders/render-<time>/";
         if (ImGui::InputTextWithHint("##path", hint, pathBuffer_, sizeof(pathBuffer_))) {
             form_.path = form_.personPath = pathBuffer_;
         }

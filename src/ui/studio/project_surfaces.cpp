@@ -1,5 +1,6 @@
 #include "ui/studio/project_surfaces.hpp"
 
+#include "app/project_package.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
@@ -632,7 +633,7 @@ void drawFailure(ProjectController& c, const AppState& state, const SurfaceHost&
         } else if (pressedLabel == "Check This Project") {
             (void)c.check(f->path);
         } else if (pressedLabel == "Show in Finder" && host.revealInFinder) {
-            host.revealInFinder(f->path.parent_path());
+            host.revealInFinder(app::package::shownItem(f->path));
         } else if (pressedLabel == "Open Another...") {
             openAnother = true;
             close = true;

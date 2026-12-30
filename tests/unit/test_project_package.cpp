@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <unistd.h>
 
 using namespace avgen;
 using Catch::Matchers::ContainsSubstring;
@@ -186,4 +187,22 @@ TEST_CASE("Home, the title, the status line and the set list call a package by i
 
     const json info{{"project", {{"state", "open"}, {"file", file.string()}, {"folder", file.parent_path().string()}}}};
     CHECK(ui::studio::deriveAppState(info, {}).name == "Reef");
+}
+
+TEST_CASE("Show in Finder selects a package and never opens it", "[package]") {
+    const fs::path root = fs::canonical(fs::temp_directory_path()) / ("avgen_reveal_" + std::to_string(::getpid()));
+    fs::remove_all(root);
+    fs::create_directories(root / "Tide.avgen" / "renders");
+    fs::create_directories(root / "plain");
+    std::ofstream(root / "Tide.avgen" / "Tide.json") << "{}";
+    const auto of = [](const fs::path& p) {
+        const app::package::Reveal r = app::package::revealOf(p);
+        return std::pair(r.item, r.select);
+    };
+    CHECK(of(root / "Tide.avgen") == std::pair(root / "Tide.avgen", true));
+    CHECK(of(root / "Tide.avgen" / "Tide.json") == std::pair(root / "Tide.avgen" / "Tide.json", true));
+    CHECK(of(root / "Tide.avgen" / "gone.json") == std::pair(root / "Tide.avgen", true));
+    CHECK(of(root / "Tide.avgen" / "renders" / "gone.mp4") == std::pair(root / "Tide.avgen" / "renders", false));
+    CHECK(of(root / "plain" / "gone" / "a.json") == std::pair(root / "plain", false));
+    fs::remove_all(root);
 }

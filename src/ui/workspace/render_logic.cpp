@@ -52,6 +52,13 @@ std::string cannotSaveTo(const std::string& path) {
     return fmt::format("AV Gen can't save to {}. Choose another place.", path);
 }
 
+RenderForm inVideosFolder(RenderForm form, const std::filesystem::path& videos, const std::string& project, const std::string& stamp) {
+    if (form.path.empty() && form.output == RenderOutputKind::Video && !videos.empty()) {
+        form.path = form.personPath = (videos / fmt::format("{} {}.mp4", project.empty() ? "render" : project, stamp)).string();
+    }
+    return form;
+}
+
 OutputPlace outputPlace(const RenderForm& form, const std::filesystem::path& projectFolder, const std::filesystem::path& home) {
     namespace fs = std::filesystem;
     OutputPlace out;

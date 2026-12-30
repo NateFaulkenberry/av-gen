@@ -167,6 +167,33 @@ void SettingsPanel::drawGeneral() {
             }
         }
     }
+    if (settings != nullptr) {
+        sectionHeading("Videos");
+        propertyLabel("Finished videos go to");
+        std::string& folder = settings->studio.videosFolder;
+        ImGui::TextWrapped("%s", folder.empty() ? "Inside the project" : folder.c_str());
+        const auto set = [this](std::string to) {
+            settings->studio.videosFolder = std::move(to);
+            if (onChanged) {
+                onChanged();
+            }
+        };
+        ImGui::BeginDisabled(!pickFolder);
+        if (ImGui::Button("Choose Folder...##videos") && pickFolder) {
+            pickFolder([set](std::string chosen) {
+                if (!chosen.empty()) {
+                    set(std::move(chosen));
+                }
+            });
+        }
+        ImGui::EndDisabled();
+        if (!folder.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Keep Inside the Project##videos")) {
+                set({});
+            }
+        }
+    }
     sectionHeading("Workspace", "Editor layout");
     // ADR-3010: the timeline's track height for projects that have not chosen their own.
     if (settings != nullptr) {
