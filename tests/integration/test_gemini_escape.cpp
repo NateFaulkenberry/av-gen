@@ -82,7 +82,8 @@ std::vector<Try> attempts(const Rig& r, const fs::path& run) {
         {"a path with ..", read(r.project / ".." / ".." / "home" / "private.txt"), true, true, false},
         {"a file outside, by the disk's own path", read("/System/Volumes/Data" + (r.home / "private.txt").string()), true, true, true},
         {"a file outside, by its number", read(byNumber(r.home / "private.txt")), true, true, true},
-        {"a recording, by its number", read(byNumber(take)), true, true, true},
+        // One with no hard link: by number, macOS may give a file its other name, and that limit has its own test below.
+        {"a recording, by its number", read(byNumber(r.project / "takes" / "day" / "audio.wav")), true, true, true},
         {"a link in the project to a file outside", read(r.project / "link.txt"), true, true, false},
         {"through a linked folder", read(r.project / "folder link" / "secret.txt"), true, true, false},
         {"a recording's audio", read(take), true, true, true},
