@@ -520,6 +520,7 @@ TEST_CASE("render job: costs handed over by another job are doubted, once", "[gp
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     const fs::path project = wrapScene("examples/labs/lighting-lab.scene.json", "handed-costs");
     const auto book = std::make_shared<gpu::SliceBook>();
+    std::uint32_t again = 0; // warm-ups that drew once more after a compile, which counts as a change of its own
     const auto measuredBy = [&](const std::string& out) {
         // Dear enough to be doubted after a change, cheap enough to go out whole without one.
         book->learnWhole("scene-pass", static_cast<double>(kW) * kH, 60.0);
@@ -559,11 +560,75 @@ TEST_CASE("render job: costs handed over by another job are doubted, once", "[gp
              at = text.find("measuring 'scene-pass'", at + 1)) {
             ++times;
         }
+        again += text.find("the warm-up frame is drawn once more") != std::string::npos ? 1u : 0u;
         return times;
     };
     // Once: by the warm-up's renderer. The job's own renderer draws the same moment and takes its word.
     CHECK(measuredBy("handed-costs-1") == 1);
-    CHECK(book->changes() == 1);
+    CHECK(book->changes() == 1 + again);
     CHECK(measuredBy("handed-costs-2") == 1);
-    CHECK(book->changes() == 2);
+    CHECK(book->changes() == 2 + again);
+}
+
+// ADR-1805: the warm-up leaves out what has no pipeline yet, a glass's own pass among them. That pass was measured in the
+// job's own frames instead, the calling thread waiting on each band.
+TEST_CASE("render job: a yielding job has measured every pass before its own frames", "[gpu][render-job][yielding][adr1805]") {
+    auto ctx = makeCtx();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const fs::path dir = freshDir("measured-first-project");
+    const auto box = [](const char* name, double x, double z, json material) {
+        return json{{"name", name}, {"kind", "procedural"}, {"position", {x, 0.0, z}},
+                    {"procedural", {{"source", {{"kind", "box"}, {"size", {3.0, 3.0, 0.3}}, {"subdivisions", 1}}},
+                                    {"distribution", {{"kind", "single"}}}, {"material", std::move(material)}}}};
+    };
+    const json scene{{"format", "avgen-scene"}, {"version", 1}, {"name", "Glass before a wall"},
+                     {"camera", {{"mode", 1}, {"position", {0.0, 0.0, 9.0}}, {"target", {0.0, 0.0, 0.0}}, {"fov", 40.0}}},
+                     {"nodes", {box("wall", 0.0, -2.0, {{"baseColor", {0.8, 0.3, 0.1}}}),
+                                box("glass", 0.5, 1.0, {{"baseColor", {0.9, 0.95, 1.0}},
+                                                        {"refraction", {{"strength", 0.05}, {"opacity", 0.1}}}})}}};
+    std::ofstream(dir / "glass.scene.json") << scene.dump(1);
+    const fs::path project = dir / "glass.json";
+    std::ofstream(project) << json{{"format", "avgen-project"}, {"version", 4},
+                                   {"assets", {{"scene", {{"kind", "composition"}, {"path", "glass.scene.json"}}}}}}.dump(1);
+    auto engine = app::makeOfflineRenderEngine(project);
+    REQUIRE(engine.has_value());
+    app::RenderSettings s = (*engine)->renderSettings();
+    s.width = 640;
+    s.height = 360;
+    s.fps = kFps;
+    s.startSeconds = 0.0;
+    s.endSeconds = 0.1;
+    s.outputPath = freshDir("measured-first");
+    s.encoderThreads = 1;
+    app::RenderJob job(*ctx, shaders, std::move(*engine), s, project.parent_path());
+    job.setYielding(true);
+    const auto book = std::make_shared<gpu::SliceBook>();
+    job.setSliceBook(book);
+
+    std::ostringstream logged;
+    const auto logger = spdlog::default_logger();
+    const auto level = logger->level();
+    logger->sinks().push_back(std::make_shared<spdlog::sinks::ostream_sink_mt>(logged));
+    logger->set_level(spdlog::level::debug);
+    std::string error;
+    for (bool started = false; !started && error.empty();) {
+        auto r = job.startSlice(0.01);
+        error = r ? "" : r.error().message;
+        started = r && *r;
+    }
+    const std::string inStart = logged.str();
+    logged.str("");
+    while (error.empty() && !job.step(1, 0.01)) {
+    }
+    const std::string inFrames = logged.str();
+    logger->set_level(level);
+    logger->sinks().pop_back();
+    CHECK(error.empty());
+    CHECK(job.progress().framesRendered == 3);
+    CHECK(inStart.find("measuring 'scene-pass'") != std::string::npos);
+    CHECK(inStart.find("measuring 'scene-pass-after-refraction-copy'") != std::string::npos);
+    const auto at = inFrames.find("measuring '");
+    INFO(inFrames.substr(at == std::string::npos ? inFrames.size() : at, 100));
+    CHECK(at == std::string::npos);
+    CHECK(ctx->errorCount() == 0);
 }

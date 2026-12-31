@@ -496,6 +496,43 @@ TEST_CASE("a cheap frame is drawn whole once its passes are known", "[gpu][rende
     CHECK(ctx->errorCount() == 0);
 }
 
+TEST_CASE("a frame with a measuring budget stops when it is spent, and the next goes on", "[gpu][renderer][slices][adr1805]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const scene::Scene s = drawKindsScene();
+    const auto made = [&](double budgetMs) {
+        auto r = std::make_unique<rendering::SceneRenderer>(*ctx, shaders);
+        REQUIRE(r->init().has_value());
+        r->setSplitSubmissions(true);
+        r->slicer().forceRows(0);
+        r->slicer().setMeasureBudget(budgetMs);
+        return r;
+    };
+    const auto draw = [&](rendering::SceneRenderer& r) {
+        FrameTime t{};
+        t.renderTime = 1.0;
+        REQUIRE(r.renderToImage(s, t, 960, 540).has_value());
+        return r.slicer().stats();
+    };
+    auto inOne = made(0.0);
+    const auto all = draw(*inOne);
+    REQUIRE_FALSE(inOne->slicer().paused());
+    REQUIRE(all.slicedPasses > 8);
+
+    auto spread = made(0.001); // any band spends it, so no frame measures past the first pass that needs a second one
+    int frames = 0;
+    std::uint32_t most = 0;
+    do {
+        REQUIRE(++frames < 400);
+        most = std::max(most, draw(*spread).slicedPasses);
+    } while (spread->slicer().paused());
+    INFO(all.slicedPasses << " passes and " << all.waits << " waits in one frame; spread, " << frames << " frames of at most " << most);
+    CHECK(frames > 8);
+    CHECK(most < all.slicedPasses / 2);
+    CHECK(draw(*spread).slicedPasses <= 1); // everything is known: a pass at the edge of a limit may still be cut
+    CHECK(ctx->errorCount() == 0);
+}
+
 TEST_CASE("a size not drawn before starts with a thin band, and only the first time", "[gpu][renderer][slices][adr3274]") {
     auto ctx = makeContext();
     if (!ctx->capabilities().timestampQuery) {
