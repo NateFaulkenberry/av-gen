@@ -82,7 +82,7 @@ def strokes(wr, at, much):
     return out + long * (v0 * u * (1 - u) ** 5 + v1 * -(1 - u) * u ** 5)
 
 
-def touches(char, s, least=0.006):
+def touches(char, s, least=0.003):
     """The places on its reaches near which the hand goes into a thing it meets, as frames."""
     import acting
     import lying
