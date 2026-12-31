@@ -624,6 +624,7 @@ struct Stage {
     struct Take {
         json check;
         std::map<std::string, std::vector<glm::vec3>> joints;
+        std::map<std::string, std::vector<glm::vec3>> drawn; // every joint of the clip, the fingers too
         std::map<std::string, std::vector<float>> yaws; // how far each has turned to its left since the start, in degrees
         [[nodiscard]] float yaw(const char* joint, double second) const { return yaws.at(joint).at(static_cast<std::size_t>(std::lround(second * 30.0))); }
         [[nodiscard]] const glm::vec3& at(const char* joint, double second) const { return joints.at(joint).at(static_cast<std::size_t>(std::lround(second * 30.0))); }
@@ -672,6 +673,7 @@ struct Stage {
                     first.push_back(glm::inverse(now));
                 }
                 const glm::vec3 ahead = now * first[j] * glm::vec3(0.0f, 0.0f, 1.0f);
+                out.drawn[rig.skeleton.joints[j].name].emplace_back(model[j][3]);
                 out.yaws[rig.skeleton.joints[j].name].push_back(glm::degrees(std::atan2(ahead.x, ahead.z)));
             }
         }
@@ -825,8 +827,8 @@ TEST_CASE("Real headless Blender: a hand that rests lies on its palm, on a bench
         json p{{"seconds", 2.0}, {"why", "It has sat down."},
                {"poses", {{{"at", 0}, {"hips", {0, -0.44, -0.427}}, {"hands", {{"L", left}, {"R", right}}}}, {{"at", 1.9}, {"hands", {{"L", left}, {"R", right}}}}}}};
         p["poses"][0].update(more);
-        return stage.build(p, {{"things", {{"bench", {{"at", {0, -0.7}}, {"size", {1.5, 0.42, 1.0}}}}}},
-                               {"meets", {{"prop", {{"from", 0.0}, {"to", 1.9}, {"hands", {"plain.R", "bench"}}, {"point", {-0.38, 0.42, -0.36}}, {"normal", {0, -1, 0}}, {"fingers", {-0.4, 0, 1}}}}}}});
+        return stage.build(p, {{"things", {{"bench", {{"at", {0, -0.7}}, {"size", {1.5, 0.52, 1.0}}}}}},
+                               {"meets", {{"prop", {{"from", 0.0}, {"to", 1.9}, {"hands", {"plain.R", "bench"}}, {"point", {-0.38, 0.52, -0.3}}, {"normal", {0, -1, 0}}, {"fingers", {-0.4, 0, 1}}}}}}});
     };
     for (const char* spot : {"thigh", "knee"}) {
         const Stage::Take lies = sits({{"on", spot}});
@@ -834,7 +836,7 @@ TEST_CASE("Real headless Blender: a hand that rests lies on its palm, on a bench
         CHECK(of(lies).empty());
         int seen = 0;
         for (const json& one : lies.check.at("measured").at("handsAtRest")) {
-            seen += one.at("on") == "the left thigh" || one.at("on") == "'bench'" ? 1 : 0;
+            seen += one.at("on") == "the left leg" || one.at("on") == "'bench'" ? 1 : 0;
             CHECK(one.at("tiltDegrees").get<double>() < 25.0);
             CHECK(one.at("palmMm").get<double>() < 15.0);
             CHECK(one.at("fingersMm").get<double>() < 15.0);
@@ -846,8 +848,24 @@ TEST_CASE("Real headless Blender: a hand that rests lies on its palm, on a bench
         CHECK(seen >= 2);
         CHECK(lies.most("LeftHand", 0.1, 1.9) < 0.003f);
     }
+    // It slides from the knee up the thigh while that foot steps forward, and the leg lifts under it: the hand is turned as the leg is.
+    json slides{{"seconds", 2.4}, {"why", "It leans back."},
+                {"poses", {{{"at", 0}, {"hips", {0, -0.44, -0.427}}, {"hands", {{"L", {{"on", "knee"}}}, {"R", {{"on", "thigh"}}}}}},
+                           {{"at", 1.6}, {"takes", 0.8}, {"feet", {{"L", {{"forward", 0.22}}}}}, {"hands", {{"L", {{"on", "thigh"}}}}}}}}};
+    const Stage::Take goes = stage.build(slides);
+    CHECK(goes.most("LeftLeg", 0.8, 1.6) > 0.03f);
+    float least = 180.0f; // between the hand and the thigh, in degrees
+    float most = 0.0f;
+    for (std::size_t f = 24; f <= 54; ++f) {
+        const auto way = [&](const char* from, const char* to) { return glm::normalize(goes.drawn.at(to)[f] - goes.drawn.at(from)[f]); };
+        const float apart = glm::degrees(std::acos(glm::dot(way("LeftHand", "LeftHandMiddle1"), way("LeftUpLeg", "LeftLeg"))));
+        least = std::min(least, apart);
+        most = std::max(most, apart);
+    }
+    INFO("from " << least << " to " << most << " degrees");
+    CHECK(most - least < 6.0f);
     // A palm of its own is set down by what of it is lowest, as before: on the thumb, and the check says so.
-    const json own{{"on", "thigh"}, {"palm", {0, 0, -1}}, {"fingers", {0.7, 0.7, 0}}};
+    const json own{{"on", "thigh"}, {"palm", {0, -1, 0}}, {"fingers", {0.55, 0, -0.84}}};
     const Stage::Take stands = sits(own);
     INFO(stands.check.dump(1));
     CHECK(of(stands).contains("hand_rest"));

@@ -871,15 +871,15 @@ TEST_CASE("a hand that rests is read off the skins: on its palm, or on its thumb
     }
     const auto thumb = restsOf("thumb", lies({.hand = {0.1f, 0.1f, 0.18f}, .thumb = 0.04f}));
     REQUIRE(codes(thumb) == Codes{"hand_rest"});
-    CHECK(thumb.findings.front().text.contains("its thumb"));
+    CHECK(thumb.findings.front().what.contains("its thumb"));
     CHECK(thumb.findings.front().joint == "hand.l");
     const auto tips = restsOf("tips", lies({.hand = {0.1f, 0.12f, 0.14f}, .tips = 25.0f}));
     INFO(tips.toJson().dump(1));
     REQUIRE(codes(tips) == Codes{"hand_rest"});
-    CHECK(tips.findings.front().text.contains("fingertips"));
+    CHECK(tips.findings.front().what.contains("fingertips"));
     const auto edge = restsOf("edge", lies({.hand = {0.1f, 0.09f, 0.18f}, .roll = 85.0f}));
     REQUIRE(codes(edge) == Codes{"hand_rest"});
-    CHECK(edge.findings.front().text.contains("on its edge"));
+    CHECK(edge.findings.front().what.contains("on its edge"));
     CHECK(restsOf("in", lies({.out = -20.0f})).findings.empty()); // inward is how a hand lies in a lap
 
     // What is meant, held in the air, in motion, or on a leg that stands is no rest.
@@ -919,7 +919,7 @@ TEST_CASE("a hand that holds the body as it sits down and leaves too early is fo
     };
     const auto early = sits("early", 1.2);
     REQUIRE(codes(early) == std::set<std::string>{"hand_early"});
-    CHECK(early.findings.front().text.contains("the left hand"));
+    CHECK(early.findings.front().what.contains("the left hand"));
     CHECK(codes(sits("as_it_lands", 1.45)) == std::set<std::string>{"hand_early"});
     CHECK(sits("settled", 2.0).findings.empty());
     CHECK(sits("never_down", 1.2, 0.8f).findings.empty());

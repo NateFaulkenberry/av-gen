@@ -151,8 +151,9 @@ def on_leg(char, s, h, sits, spots, surface):
     sp, hand, A = spots[h["on"]], laid(char, s), char.arm_len
     hip, knee = char.J["thigh." + side], char.J["shin." + side]
     leg, axis = (hip - knee).length, (hip - knee).normalized()
-    # on a seated leg the fingers end where the knee does, and over it nothing holds them
-    least = (hand["tips"] - hand["middle"]) / leg
+    # on a seated leg the fingers end where the knee does, and over it nothing holds them; a hand about as long as the leg goes over it all the same,
+    # or it would be in the belly
+    least = min((hand["tips"] - hand["middle"]) / leg, 0.3)
     up = h["along"] * (1 - least) + least if "along" in h else max(sp["start"][2] * A / leg, least * sits) if h["on"] == "knee" else 0.42 * sits + sp["start"][2] * A / leg * (1 - sits)
     own = 1.0 if side == s else -1.0
     base = knee + axis * leg * up
