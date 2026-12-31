@@ -46,6 +46,7 @@
 #include "app/edit_system.hpp"
 #include "ui/world_editor.hpp"
 #include "ui/world_panel.hpp"
+#include "ui/param_picker.hpp"
 
 #include <filesystem>
 #include <functional>
@@ -567,7 +568,8 @@ private:
     bool firstFrame_ = true;
     int sequenceFrontFrames_ = 0; // frames left in which Sequence is asked to be the front tab after a layout build
     int newRouteSource_ = 0;
-    int newRouteTarget_ = 0;
+    std::string newRouteTarget_; // a parameter path
+    ParamPicker newRoutePicker_;
     // ADR-902: each route row's liveness badge, re-checked when that route changed and about once a second
     // besides (a rule also reads the scene), a slice of rows per frame (ADR-1802).
     struct RouteLivenessRow {

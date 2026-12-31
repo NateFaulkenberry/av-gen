@@ -31,8 +31,7 @@ json summaryWith(const std::vector<std::pair<std::string, std::string>>& nodes) 
 std::vector<std::string> names(const OutlineTree& tree, const std::vector<OutlineTree::Row>& rows) {
     std::vector<std::string> out;
     for (const auto& r : rows) {
-        out.push_back(r.type == OutlineTree::Row::Type::More ? "+" + std::to_string(r.remaining)
-                                                              : tree.node(r.node).name);
+        out.push_back(tree.node(r.node).name);
     }
     return out;
 }
@@ -66,7 +65,7 @@ TEST_CASE("The outline is built from the summary's parent fields, collapsed, wit
     CHECK(tree.rows(view).empty());
 }
 
-TEST_CASE("A parent with more than 50 children opens a page at a time, and reveal pages far enough",
+TEST_CASE("A parent with many children opens on all of them, and reveal opens its parents",
           "[ui][inspect][outline]") {
     std::vector<std::pair<std::string, std::string>> nodes{{"crowd", ""}};
     for (int i = 0; i < 130; ++i) {
@@ -77,10 +76,8 @@ TEST_CASE("A parent with more than 50 children opens a page at a time, and revea
     OutlineView view;
     view.open.insert("crowd");
     auto rows = tree.rows(view);
-    REQUIRE(rows.size() == 1 + kLazyChildren + 1); // the parent, a page, and "80 more"
+    REQUIRE(rows.size() == 1 + 130);
     CHECK(rows.front().childCount == 130);
-    CHECK(rows.back().type == OutlineTree::Row::Type::More);
-    CHECK(rows.back().remaining == 80);
 
     OutlineView fresh;
     tree.reveal("member_117", fresh);
@@ -88,7 +85,7 @@ TEST_CASE("A parent with more than 50 children opens a page at a time, and revea
     rows = tree.rows(fresh);
     bool shown = false;
     for (const auto& r : rows) {
-        shown = shown || (r.type == OutlineTree::Row::Type::Node && tree.node(r.node).name == "member_117");
+        shown = shown || (tree.node(r.node).name == "member_117");
     }
     CHECK(shown);
 }

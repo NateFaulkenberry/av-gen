@@ -82,8 +82,9 @@ public:
     virtual ~EditorSurface() = default;
     virtual void beginFrame() = 0;
     virtual void endFrame() = 0;
-    // The selection's editable inspector. `about` draws the About section's facts (Inspect's own, read-only).
-    virtual void drawInspector(const std::function<void()>& about) = 0;
+    // The selection's editable inspector. `about` draws the About section's facts (Inspect's own, read-only), `after` what
+    // follows the selection's own sections (the hand-offs; null when there are none).
+    virtual void drawInspector(const std::function<void()>& about, const std::function<void()>& after) = 0;
     virtual void drawStems() = 0;    // the main track, meters, per-stem gain / offset / role, feeds and tempo
     virtual void drawProblems() = 0; // Validate and the findings, each with Go to
     virtual void drawHistory() = 0;
@@ -158,6 +159,7 @@ private:
     void drawAbout(const SelectionRef& ref);
     void drawLayers();
     void drawNodeInspector(const SelectionRef& ref);
+    void drawNodeHandoffs(const SelectionRef& ref);
     void drawAssetDetail(const std::string& id);
     void drawStemDetail(const std::string& key);
     void drawHandoffs(const std::string& id, const std::string& file, const std::string& reference);

@@ -1,5 +1,6 @@
 #include "ui/edit/inspector_sections.hpp"
 
+#include "ui/kit/property_row_logic.hpp"
 #include "ui/ui_logic.hpp"
 
 #include <algorithm>
@@ -55,7 +56,6 @@ const char* sectionName(SectionId id) {
     switch (id) {
     case SectionId::Node: return "Node";
     case SectionId::Material: return "Material";
-    case SectionId::Parameters: return "Exposed parameters";
     case SectionId::Light: return "Light";
     case SectionId::Environment: return "Environment";
     case SectionId::Camera: return "Camera";
@@ -118,8 +118,7 @@ InspectorSection nodeSection(const std::string& node) {
     const std::string p = nodePrefix(node);
     InspectorSection s;
     s.id = SectionId::Node;
-    s.title = "Node";
-    s.hint = "Where it is, how it is turned and scaled, and whether it is drawn.";
+    s.title = "Placement";
     Group g;
     g.rows.push_back(row(p + "position"));
     g.rows.push_back(row(p + "rotation", "Rotation (degrees)"));
@@ -149,13 +148,17 @@ std::string materialGroup(const std::string& leaf) {
     return "Other";
 }
 
+std::string leafName(std::string_view path) { return std::string(ui::parameterLeaf(path)); }
+
+// The heading of one value of many parts, as the engine's label for it says it.
+std::string partsTitle(const std::string& leaf) { return leaf == "emissiveFieldAmount" ? "Light wave" : kit::humaniseName(leaf); }
+
 } // namespace
 
 InspectorSection materialSection(const std::string& node, const std::vector<std::string>& materialPaths) {
     InspectorSection s;
     s.id = SectionId::Material;
     s.title = "Material";
-    s.hint = "Emissive values are HDR: well above 1 is correct, and is what makes something glow.";
     s.empty = "This node has no material controls.";
     const std::string prefix = nodePrefix(node);
     static constexpr std::array<std::string_view, 5> kOrder{"Surface", "Emission", "Thin film", "Anisotropy", "Other"};
@@ -173,46 +176,38 @@ InspectorSection materialSection(const std::string& node, const std::vector<std:
         if (const auto it = by.find(std::string(name)); it != by.end()) {
             Group g;
             g.title = std::string(name);
-            g.rows = it->second;
-            s.groups.push_back(std::move(g));
+            // The same value of many parts of the object ("fungi/emissiveFieldAmount", "reeds/emissiveFieldAmount") is a
+            // group of its own, a row for each part: twelve rows that all said "Light wave" told nobody which was which.
+            std::map<std::string, std::size_t> alike;
+            for (const RowSpec& r : it->second) {
+                ++alike[leafName(r.path)];
+            }
+            std::vector<Group> parts;
+            for (RowSpec& r : it->second) {
+                const std::string leaf = leafName(r.path);
+                const std::string part = leafName(r.path.substr(0, r.path.size() - leaf.size() - 1));
+                if (alike[leaf] < 2) {
+                    g.rows.push_back(std::move(r));
+                    continue;
+                }
+                const std::string title = partsTitle(leaf);
+                auto at = std::find_if(parts.begin(), parts.end(), [&](const Group& p) { return p.title == title; });
+                if (at == parts.end()) {
+                    parts.push_back({});
+                    at = std::prev(parts.end());
+                    at->title = title;
+                    at->open = false;
+                }
+                r.label = kit::humaniseName(part);
+                at->rows.push_back(std::move(r));
+            }
+            if (!g.rows.empty()) {
+                s.groups.push_back(std::move(g));
+            }
+            for (Group& p : parts) {
+                s.groups.push_back(std::move(p));
+            }
         }
-    }
-    return s;
-}
-
-InspectorSection parametersSection(const std::string& node, const std::vector<std::string>& hits, const std::set<std::string>& skip) {
-    InspectorSection s;
-    s.id = SectionId::Parameters;
-    s.title = "Exposed parameters";
-    s.empty = "Nothing else on this node has values to set.";
-    const std::string prefix = nodePrefix(node);
-    Group direct;
-    std::vector<Group> subs;
-    for (const std::string& path : hits) {
-        if (skip.contains(path)) {
-            continue;
-        }
-        const std::string leaf = leafOf(path, prefix);
-        const std::size_t slash = leaf.find('/');
-        if (slash == std::string::npos) {
-            direct.rows.push_back(row(path));
-            continue;
-        }
-        Group& g = groupNamed(subs, leaf.substr(0, slash));
-        if (leaf.substr(slash + 1) == "enabled") {
-            g.gate = path;
-        }
-        g.rows.push_back(row(path));
-    }
-    if (!direct.rows.empty()) {
-        s.groups.push_back(std::move(direct));
-    }
-    const bool open = subs.size() <= 8; // many sub-groups: closed, the way the legacy list did
-    for (Group& g : subs) {
-        g.open = open;
-        // The gate row comes first, the rest follow in the engine's order.
-        std::stable_partition(g.rows.begin(), g.rows.end(), [&](const RowSpec& r) { return r.path == g.gate; });
-        s.groups.push_back(std::move(g));
     }
     return s;
 }
@@ -254,7 +249,6 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
     InspectorSection s;
     s.id = SectionId::Light;
     s.title = "Light";
-    s.hint = "Its id is '" + id + "': a light's parameters keep this id through a rename.";
     s.empty = "This light has no values to set here.";
     const std::set<std::string> present(hits.begin(), hits.end());
     const auto have = [&](const std::string& leaf) { return present.contains(prefix + leaf); };
@@ -477,7 +471,6 @@ InspectorSection environmentSection(const std::function<bool(const std::string&)
     InspectorSection s;
     s.id = SectionId::Environment;
     s.title = "Environment";
-    s.hint = "The sky, the fog and the wind field over this world.";
     s.empty = "This scene registers no environment values.";
     const auto missing = [&](const char* path) { return absent && absent(path); };
     const auto build = [&](const std::string& title, const EnvRow* rows, std::size_t n) {
@@ -512,7 +505,6 @@ InspectorSection cameraSection(int mode, bool explicitFov, const std::vector<std
     InspectorSection s;
     s.id = SectionId::Camera;
     s.title = "Camera";
-    s.hint = std::string("The film's camera is in ") + cameraModeName(mode) + " mode. The editor viewpoint is separate.";
     s.empty = "This scene exposes no camera values.";
     static constexpr std::array<std::string_view, 6> kOrder{"Placement", "Lens", "Exposure", "Focus", "Motion", "Other"};
     std::map<std::string, std::vector<RowSpec>> by;

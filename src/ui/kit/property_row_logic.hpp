@@ -37,6 +37,7 @@ struct RowFacts {
     bool modulatable = false;
     bool exposed = true;    // false: an internal value the legacy Parameters list hid (`parameter.get`'s `exposed`)
     bool automated = false; // a timeline track targets it (parameter.get's `automated`)
+    bool keyHere = false;   // and has a key at the playhead (parameter.get's `keyAtPlayhead`)
     int routes = 0;         // modulation routes aimed at it (the caller: `modulation.list`)
     std::vector<std::pair<int, std::string>> choices; // its values' names, when it is a choice (`parameter.get`'s `choices`)
     std::vector<std::string> overridden; // `parameter.get`'s and `parameter.set`'s `overridden` notes
@@ -54,9 +55,11 @@ struct RowView {
     std::string label;      // the engine's label, or the last path segment made readable
     std::string base;       // "0.42" or "(0.56, 0.66, 0.75)"
     std::string modulated;  // the value in effect, only when it differs from the base
-    bool keyed = false;     // the key dot is filled: a track drives it
-    std::string routeBadge; // "" or "2 routes"
-    std::string routeTip;   // "2 modulation routes target this value"
+    bool keyed = false;     // a track drives it
+    bool keyHere = false;   // the key mark is filled: a key sits at the playhead
+    std::string keyTip;     // what a click on the key mark does now
+    std::string resetTip;   // "Back to the default, 0.3"
+    std::string routeTip;   // "" or "2 modulation routes move this value"
     std::string warning;    // "" or why the base is overwritten every frame
     bool canReset = false;  // the base is not the default
 };
@@ -69,6 +72,21 @@ struct RowView {
 // at its capitals and capitalised. The engine's own label defaults to that segment ("roughnessScale"), which is a name
 // in the file, not a label, so it is humanised too.
 [[nodiscard]] std::string readableLabel(const std::string& label, const std::string& path);
+// "roughnessScale" -> "Roughness scale", "fov" -> "Field of view": a name in a path, as a person reads it.
+[[nodiscard]] std::string humaniseName(const std::string& name);
+
+// Where a row's parts go in a panel `width` wide (ADR-3443). The same for every row whatever its depth, so labels,
+// controls and the buttons at the end line up down the panel. Too narrow for that, the control goes under its label at the
+// full width and the buttons stay at the label's end.
+struct RowColumns {
+    bool stacked = false;
+    float labelEnd = 0.0f; // from the panel's left edge, all of them
+    float controlX = 0.0f;
+    float controlEnd = 0.0f;
+    float actionsX = 0.0f; // reset, then the key
+};
+[[nodiscard]] RowColumns rowColumns(float width);
+
 // The named options of a parameter that is a choice, not a quantity ("camera/mode": Orbit, Free, Spline); empty for
 // every other parameter. The value is the option's index.
 [[nodiscard]] std::vector<std::string> rowChoices(const std::string& path);
@@ -97,8 +115,8 @@ private:
 
 // ---- the row menu ---------------------------------------------------------------------------------------------------
 
-enum class RowAction { Reset, AddKey, CopyPath, MidiLearn, ShowInModulation };
-[[nodiscard]] const char* rowActionLabel(RowAction a); // "Reset", "Add key", "Copy path", "MIDI Learn...", "Show in Modulation"
+enum class RowAction { Reset, AddKey, CopyPath, MidiLearn, ShowInModulation, ShowInMidi };
+[[nodiscard]] const char* rowActionLabel(RowAction a); // "Reset to default", "Add key at the playhead", "Copy path", "MIDI Learn...", "Show in Modulation"
 
 // The gates the caller computed for this row: `edit` is `parameter.set`'s and `transaction.begin`'s combined (the show,
 // the writer, a refused call), `addKey` the keyframe tool's.

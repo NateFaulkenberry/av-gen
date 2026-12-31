@@ -5,6 +5,8 @@
 #include "ui/kit/tokens.hpp"
 #include "ui/theme.hpp"
 
+#include <imgui_internal.h> // the item info the on-screen tests read
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -133,6 +135,76 @@ bool gatedButton(const char* label, const session::Gate& gate, ImVec2 size) {
     ImGui::EndDisabled();
     gateTooltip(gate);
     return pressed && gate.enabled();
+}
+
+namespace {
+
+// The box, its hover fill and its tooltip; `draw` puts the mark in the middle.
+template <typename Draw>
+bool markButton(const char* id, const char* tooltip, const session::Gate& gate, ImVec2 size, Draw draw) {
+    const float side = metrics().valueAction;
+    const ImVec2 box(size.x > 0.0f ? size.x : side, size.y > 0.0f ? size.y : side);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::BeginDisabled(!gate.enabled());
+    const bool pressed = ImGui::InvisibleButton(id, box, ImGuiButtonFlags_EnableNav);
+    ImGui::EndDisabled();
+    const Palette& p = palette();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (gate.enabled() && (ImGui::IsItemHovered() || ImGui::IsItemActive())) {
+        dl->AddRectFilled(at, ImVec2(at.x + box.x, at.y + box.y), ImGui::IsItemActive() ? p.active : p.hover, metrics().radiusFrame);
+    }
+    draw(dl, ImVec2(at.x + box.x * 0.5f, at.y + box.y * 0.5f));
+    if (!gate.enabled() && !gate.reason.empty()) {
+        gateTooltip(gate);
+    } else if (tooltip != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+    return pressed && gate.enabled();
+}
+
+// A mark that is there but does nothing now.
+ImU32 faint() {
+    ImVec4 c = ImGui::ColorConvertU32ToFloat4(palette().textDisabled);
+    c.w *= 0.45f;
+    return ImGui::GetColorU32(c);
+}
+
+} // namespace
+
+bool iconButton(const char* id, const char* glyph, const char* tooltip, const session::Gate& gate, ImU32 colour, ImVec2 size) {
+    if (!gate.visible()) {
+        return false;
+    }
+    return markButton(id, tooltip, gate, size, [&](ImDrawList* dl, ImVec2 mid) {
+        const ImVec2 g = ImGui::CalcTextSize(glyph);
+        dl->AddText(ImVec2(std::round(mid.x - g.x * 0.5f), std::round(mid.y - g.y * 0.5f)),
+                    !gate.enabled() ? faint() : colour != 0 ? colour : palette().text, glyph);
+    });
+}
+
+bool keyButton(const char* id, KeyMark mark, const char* tooltip, const session::Gate& gate) {
+    if (!gate.visible()) {
+        return false;
+    }
+    const bool pressed = markButton(id, tooltip, gate, ImVec2(0, 0), [&](ImDrawList* dl, ImVec2 mid) {
+        const Palette& p = palette();
+        const float r = 5.0f;
+        const ImVec2 n(mid.x, mid.y - r);
+        const ImVec2 e(mid.x + r, mid.y);
+        const ImVec2 s(mid.x, mid.y + r);
+        const ImVec2 w(mid.x - r, mid.y);
+        if (mark == KeyMark::Here) {
+            dl->AddQuadFilled(n, e, s, w, p.accent);
+        } else {
+            dl->AddQuad(n, e, s, w, mark == KeyMark::Elsewhere ? p.accent : gate.enabled() ? p.textMuted : faint(), 1.5f);
+        }
+    });
+    // What it shows, for the suite that reads the screen: a filled diamond is a checked item.
+    [[maybe_unused]] ImGuiContext& g = *ImGui::GetCurrentContext();
+    IMGUI_TEST_ENGINE_ITEM_INFO(ImGui::GetItemID(), id,
+                                g.LastItemData.StatusFlags | ImGuiItemStatusFlags_Checkable |
+                                    (mark == KeyMark::Here ? ImGuiItemStatusFlags_Checked : 0));
+    return pressed;
 }
 
 void emptyState(const char* glyph, std::string_view title, std::string_view body) {

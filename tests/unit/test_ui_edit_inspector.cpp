@@ -88,6 +88,13 @@ TEST_CASE("A node's sections split placement, material and the rest", "[ui][edit
     REQUIRE(groupNamed(mat, "Emission") != nullptr);
     CHECK(groupNamed(mat, "Surface")->rows.size() == 2);
     CHECK(groupNamed(mat, "Thin film") != nullptr);
+    // The same value of several parts is a group of its own, a row for each part.
+    const ed::InspectorSection many = ed::materialSection(
+        "valley", {"nodes/valley/emissiveBoost", "nodes/valley/fungi/emissiveFieldAmount", "nodes/valley/tallReeds/emissiveFieldAmount"});
+    REQUIRE(groupNamed(many, "Light wave") != nullptr);
+    CHECK(groupNamed(many, "Light wave")->rows[0].label == "Fungi");
+    CHECK(groupNamed(many, "Light wave")->rows[1].label == "Tall reeds");
+    CHECK(groupNamed(many, "Emission")->rows.size() == 1);
     CHECK(mat.rowCount() == 4); // another node's path (material.list matches by fragment) is not this node's
 
     std::set<std::string> skip;
@@ -97,17 +104,6 @@ TEST_CASE("A node's sections split placement, material and the rest", "[ui][edit
     for (const auto& p : mat.paths()) {
         skip.insert(p);
     }
-    const ed::InspectorSection rest = ed::parametersSection(
-        "Fern",
-        {"nodes/Fern/position", "nodes/Fern/emissiveBoost", "nodes/Fern/lightIntensity", "nodes/Fern/wind/strength",
-         "nodes/Fern/wind/enabled", "nodes/Fern/wind/response"},
-        skip);
-    REQUIRE(rest.groups.size() == 2);
-    CHECK(pathsOf(rest.groups[0]) == std::vector<std::string>{"nodes/Fern/lightIntensity"});
-    CHECK(rest.groups[1].title == "wind");
-    CHECK(rest.groups[1].gate == "nodes/Fern/wind/enabled");
-    CHECK(rest.groups[1].rows.front().path == "nodes/Fern/wind/enabled"); // the gate leads
-    CHECK(rest.rowCount() == 4);
 }
 
 TEST_CASE("A light's rows follow its kind, and what the table does not know still shows", "[ui][edit][inspector]") {

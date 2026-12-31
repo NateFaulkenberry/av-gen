@@ -44,6 +44,17 @@ void busyGlyphAt(ImDrawList* dl, ImVec2 at, ImU32 colour);
 bool gatedMenuItem(const char* label, const char* shortcut, const session::Gate& gate, const bool* checked = nullptr);
 // A button the same way.
 bool gatedButton(const char* label, const session::Gate& gate, ImVec2 size = ImVec2(0, 0));
+// ADR-3443: a button that is one mark, at the end of a row or a heading: `metrics().valueAction` square unless `size` says
+// otherwise, a hover fill, the mark in `colour` (0: the text colour; faint while the gate is not enabled). `id` names it;
+// the tooltip says what it does, or why it cannot.
+bool iconButton(const char* id, const char* glyph, const char* tooltip, const session::Gate& gate = session::Gate::ok(),
+                ImU32 colour = 0, ImVec2 size = ImVec2(0, 0));
+
+// The key mark (ADR-3443), the diamond animation tools use: filled when there is a key at the playhead, an outline in the
+// accent when the value has keys elsewhere, a plain outline when it has none.
+enum class KeyMark : std::uint8_t { None, Elsewhere, Here };
+bool keyButton(const char* id, KeyMark mark, const char* tooltip, const session::Gate& gate = session::Gate::ok());
+
 // The gate's tooltip on the last item, when it is not Enabled.
 void gateTooltip(const session::Gate& gate);
 

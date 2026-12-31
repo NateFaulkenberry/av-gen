@@ -154,7 +154,7 @@ void addModulationTests(std::vector<TestDef>& out) {
         T("modulation.route-badge-opens-filtered", "modulation", "A route badge in Inspect opens Advanced's Routes on that parameter's routes only")
             .screen("Inspect > Advanced > Modulation > Routes")
             .component("route badge, path filter")
-            .expect("clicking the \"N routes\" chip on a property row goes to Advanced with Modulation open, listing only the "
+            .expect("clicking the routes mark on a property row goes to Advanced with Modulation open, listing only the "
                     "routes aimed at that row's parameter and a Show all button")
             .step("project", needProject, 20.0)
             .step("routes on the project's grade, and one elsewhere",
@@ -183,14 +183,14 @@ void addModulationTests(std::vector<TestDef>& out) {
             .waitFor("a route badge",
                      [](Driver& d) {
                          for (const Item& it : d.items().items()) {
-                             if (it.reachable() && ui::e2e::windowMatches(it.window, it.rootWindow, "###inspect.inspector") && it.label == "chip") {
+                             if (it.reachable() && ui::e2e::windowMatches(it.window, it.rootWindow, "###inspect.inspector") && it.label == "routes") {
                                  return true;
                              }
                          }
                          return false;
                      },
                      "a route badge on the contrast row", 15.0)
-            .step("click a route badge", [](Driver& d) { return clickFirst(d, "###inspect.inspector", "chip", true, "chip"); })
+            .step("click a route badge", [](Driver& d) { return clickFirst(d, "###inspect.inspector", "routes", true, "routes"); })
             .frames("Advanced opens", 12)
             .check("Advanced, with the list filtered",
                    [](Driver& d) -> std::optional<std::string> {

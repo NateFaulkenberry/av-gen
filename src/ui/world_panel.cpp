@@ -8,6 +8,8 @@
 #include "scene/temporal_settings.hpp"
 #include "stage/staging.hpp"
 #include "ui/world_editor.hpp"
+#include "ui/edit/param_tree.hpp"
+#include "ui/kit/tokens.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -604,7 +606,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
             row(param);
         }
         for (const std::string& group : groupOrder) {
-            if (!ImGui::TreeNodeEx(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (!ImGui::TreeNodeEx((edit::groupTitle(sectionPrefix + group) + "###" + group).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
                 continue;
             }
             for (params::IParameter* param : groups[group]) {
@@ -802,9 +804,9 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         // Reorder and remove, on the header's line: a stack whose order cannot be changed is a list.
         // Order is load-bearing here -- a twist then a bend is not a bend then a twist -- and until
         // now it could only be changed by editing the scene file.
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 74.0f);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 2.0f * (kit::metrics().valueAction + ImGui::GetStyle().ItemSpacing.x) - 60.0f);
         ImGui::BeginDisabled(slot == 0);
-        if (ImGui::SmallButton("up")) {
+        if (ImGui::ArrowButton("##up", ImGuiDir_Up)) {
             std::vector<scene::Deformer> next = object.deformers;
             std::swap(next[slot - 1], next[slot]);
             commit(std::move(next));
@@ -818,7 +820,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(slot + 1 >= object.deformers.size());
-        if (ImGui::SmallButton("dn")) {
+        if (ImGui::ArrowButton("##down", ImGuiDir_Down)) {
             std::vector<scene::Deformer> next = object.deformers;
             std::swap(next[slot], next[slot + 1]);
             commit(std::move(next));
@@ -831,7 +833,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
+        if (ImGui::Button("Remove")) {
             std::vector<scene::Deformer> next = object.deformers;
             next.erase(next.begin() + static_cast<std::ptrdiff_t>(slot));
             commit(std::move(next));
@@ -1236,7 +1238,7 @@ void WorldPanel::drawMacros(app::Engine& engine) {
             ImGui::TreePop();
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Remove")) {
+        if (ImGui::Button("Remove")) {
             const std::string name = m.name;
             engine.removeWorldMacro(name);
             ImGui::PopID();

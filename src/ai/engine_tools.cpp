@@ -250,6 +250,27 @@ json valueJson(const std::vector<float>& values) {
 // Compact by default (§39): path, kind and value. `full` adds the metadata an agent needs before
 // it decides what to write -- ranges, default, group, label.
 // The parameter as evaluated without any live playing (ADR-3342).
+// ADR-3443: whether a track of `path` has a key where the timeline stands, within half a frame.
+bool keyAtPlayhead(const app::Engine& engine, const std::string& path) {
+    const params::TimelineClock& clock = engine.timelineClock();
+    const double fps = engine.transport().snapshot().frameRate.fps();
+    const double halfFrame = 0.5 / (fps > 0.0 ? fps : 30.0);
+    // A beat track's half frame in beats, by the tempo so far; a clock with no beats yet has only its first key.
+    const double perSecond = clock.seconds > 0.0 ? clock.beats / clock.seconds : 0.0;
+    for (const params::Track& t : engine.timeline().tracks()) {
+        if (!t.enabled || t.target != path) {
+            continue;
+        }
+        const bool beats = t.timeBase == params::TimeBase::Beats;
+        const double near = std::max(1e-6, beats ? halfFrame * perSecond : halfFrame);
+        const double now = t.localTime(clock.at(t.timeBase));
+        if (std::any_of(t.keys.begin(), t.keys.end(), [&](const params::Key& k) { return std::abs(k.time - now) <= near; })) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const params::IParameter* seenParam(ToolContext& ctx, const std::string& path) {
     return ctx.engine().seenByAgent().params().find(path);
 }
@@ -317,9 +338,7 @@ std::vector<std::string> overridesFor(app::Engine& engine, const std::string& pa
             continue;
         }
         if (track.mode == params::TrackMode::Replace && engine.timeline().enabled) {
-            notes.push_back(fmt::format(
-                "timeline track on '{}' is in replace mode and rewrites this value every frame",
-                path));
+            notes.push_back(fmt::format("the timeline sets '{}' on every frame, over this value", path));
         }
     }
     for (const params::ModRoute& route : engine.modulator().routes()) {
@@ -716,7 +735,8 @@ json outputSchemaFor(std::string_view name) {
                             {"modulatable", schema::boolean("A modulation route may target it")},
                             {"components", schema::integer("Its component count")},
                             {"overridden", any("What overwrites it every frame (routes, tracks)")},
-                            {"automated", schema::boolean("A timeline track drives it")}},
+                            {"automated", schema::boolean("A timeline track drives it")},
+                            {"keyAtPlayhead", schema::boolean("It has a key at the playhead (within half a frame); absent when it has not")}},
                            {"path", "kind", "value"});
     const json setOutcome = obj({{"path", schema::string("Canonical parameter path")},
                                  {"previous", value},
@@ -761,7 +781,9 @@ json outputSchemaFor(std::string_view name) {
                    {"parameters"});
     }
     if (name == "parameter.search") {
-        return obj({{"parameters", schema::array(param, "Matches (without ranges: parameter.get has them)")},
+        json match = param; // with `names`, a path and a label alone
+        match["required"] = json::array({"path"});
+        return obj({{"parameters", schema::array(match, "Matches (without ranges: parameter.get has them)")},
                     {"matched", schema::integer("All matches")},
                     {"returned", schema::integer("Returned here")},
                     {"nextOffset", schema::integer("Pass as offset for the next page")}},
@@ -4457,12 +4479,15 @@ void registerParameterTools(ToolRegistry& registry) {
              {"group", schema::string("Restrict to one group")},
              {"modulatableOnly", schema::boolean("Only parameters that can be a modulation target")},
              {"limit", schema::integer("Maximum results (default 40, max 200)", 1, kMaxLimit)},
-             {"offset", schema::integer("Skip this many results", 0)}}),
+             {"offset", schema::integer("Skip this many results", 0)},
+             {"names", schema::boolean("Only each match's path and label, all matches at once: `limit` and `offset` do "
+                                       "not apply, and internal parameters are left out")}}),
         readOnly(),
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string query = args.value("query", std::string{});
             const std::string group = args.value("group", std::string{});
             const bool modOnly = args.value("modulatableOnly", false);
+            const bool names = args.value("names", false);
             const std::size_t limit = limitOf(args);
             const auto offset = static_cast<std::size_t>(args.value("offset", 0.0));
 
@@ -4477,9 +4502,22 @@ void registerParameterTools(ToolRegistry& registry) {
                 if (!containsNoCase(p->path(), query) && !containsNoCase(p->label(), query)) {
                     continue;
                 }
+                if (names && !p->flags().exposed) {
+                    continue;
+                }
                 matches.push_back(p);
             }
             json list = json::array();
+            if (names) { // ADR-3443: the names of everything, which Inspect arranges as one tree
+                for (const params::IParameter* p : matches) {
+                    list.push_back(json{{"path", p->path()}, {"label", p->label()}});
+                }
+                json out;
+                out["parameters"] = std::move(list);
+                out["matched"] = matches.size();
+                out["returned"] = matches.size();
+                return ToolResult::ok(std::move(out), fmt::format("{} name(s)", matches.size()));
+            }
             for (std::size_t i = offset; i < matches.size() && list.size() < limit; ++i) {
                 list.push_back(paramJson(*matches[i], false, playedFor(ctx), seenParam(ctx, matches[i]->path())));
             }
@@ -4520,6 +4558,9 @@ void registerParameterTools(ToolRegistry& registry) {
                 }
                 if (ctx.engine().timeline().isAutomated(path)) {
                     j["automated"] = true;
+                    if (keyAtPlayhead(ctx.engine(), path)) {
+                        j["keyAtPlayhead"] = true;
+                    }
                 }
                 found.push_back(std::move(j));
             }

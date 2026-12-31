@@ -1,6 +1,8 @@
 #include "ui/param_widget.hpp"
 
 #include "app/engine.hpp"
+#include "ui/kit/kit_logic.hpp"
+#include "ui/kit/property_row_logic.hpp"
 
 #include <imgui.h>
 
@@ -13,7 +15,32 @@ namespace avgen::ui {
 
 bool drawParameterValue(app::Engine& engine, params::IParameter& param, const char* label) {
     using namespace params;
-    const char* text = label != nullptr ? label : param.label().c_str();
+    // The label in a column of its own on the left, as Inspect's rows have it (ADR-3443). The label and the control are
+    // one item to the caller, so its tooltip and its menu answer on both.
+    const std::string name = label != nullptr ? label : param.label();
+    std::string shown; // in words; a label that names a group keeps it ("fungi/lightWave" is "Fungi / Light wave")
+    if (const std::string given = name.substr(0, name.find("##")); label != nullptr) {
+        for (std::size_t from = 0; from <= given.size();) {
+            const std::size_t slash = std::min(given.find('/', from), given.size());
+            shown += (shown.empty() ? "" : " / ") + kit::readableLabel(given.substr(from, slash - from), param.path());
+            from = slash + 1;
+        }
+    } else {
+        shown = kit::readableLabel(given, param.path());
+    }
+    const kit::RowColumns columns = kit::rowColumns(ImGui::GetContentRegionAvail().x);
+    const float left = ImGui::GetCursorPosX();
+    ImGui::BeginGroup();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(kit::ellipsize(shown, columns.labelEnd,
+                                          [](std::string_view s) { return ImGui::CalcTextSize(s.data(), s.data() + s.size()).x; }).c_str());
+    if (!columns.stacked) {
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(left + columns.controlX);
+    }
+    ImGui::SetNextItemWidth(-1.0f);
+    const std::string id = "##" + name;
+    const char* text = id.c_str();
     const std::size_t n = param.componentCount();
     float values[4] = {};
     for (std::size_t i = 0; i < n && i < 4; ++i) {
@@ -64,6 +91,7 @@ bool drawParameterValue(app::Engine& engine, params::IParameter& param, const ch
         break;
     }
     }
+    ImGui::EndGroup();
     if (changed) {
         for (std::size_t i = 0; i < n && i < 4; ++i) {
             engine.setAuthoredBaseWithoutUndo(param, i, values[i]);

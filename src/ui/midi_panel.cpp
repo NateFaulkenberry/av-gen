@@ -463,7 +463,7 @@ bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::
             : destinationLabel(target);
     if (ImGui::Button(fmt::format("{}{}", preview, id).c_str(), ImVec2(width, 0.0f))) {
         ImGui::OpenPopup(id);
-        pickerSearch_[0] = '\0';
+        picker_.open(engine);
     }
     if (ImGui::IsItemHovered() && !target.parameter.empty()) {
         if (const params::IParameter* param = engine.params().find(target.parameter)) {
@@ -477,13 +477,8 @@ bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::
     if (!ImGui::BeginPopup(id)) {
         return false;
     }
-    if (ImGui::IsWindowAppearing()) {
-        ImGui::SetKeyboardFocusHere();
-    }
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##picker-search", "Search parameters and control channels", pickerSearch_,
-                             sizeof(pickerSearch_));
-    const std::string_view query = pickerSearch_;
+    picker_.search("Search values and control channels");
+    const std::string_view query = picker_.query();
     const bool searching = !query.empty();
     ImGui::BeginChild("##picker-tree", ImVec2(0.0f, 380.0f));
     ImGui::PushTextWrapPos(0.0f);
@@ -547,77 +542,20 @@ bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::
                             "camera lens/exposure/focus, sonic/response/, scene/brightness) exist in every scene. A parameter marked \"this scene\" is inactive in scenes without it.");
     }
 
-    // Then the parameter registry: every exposed, modulatable parameter, by group and sub-group (the Parameters panel's
-    // own structure, read off the paths).
-    std::vector<std::string> groups;
-    std::unordered_map<std::string, std::vector<params::IParameter*>> byGroup;
-    for (params::IParameter* param : engine.params().ordered()) {
-        if (!param->flags().exposed || !param->flags().modulatable) {
-            continue;
+    // Then every value a control can move, in the tree Inspect lists them in (ADR-3443).
+    const auto note = [this](const std::string& path) {
+        return pickerForRig_ && !control::midiRigCommonParameter(path) ? std::string("this scene") : std::string{};
+    };
+    if (const auto picked = picker_.tree(engine, target.parameter, note)) {
+        if (const params::IParameter* param = engine.params().find(*picked)) {
+            target = control::BindingTarget{};
+            target.parameter = param->path();
+            target.component = param->componentCount() > 1 ? 0 : -1;
+            target.min = param->softMin(0);
+            target.max = param->softMax(0);
+            changed = true;
+            ImGui::CloseCurrentPopup();
         }
-        if (searching && !containsNoCase(param->path(), query) && !containsNoCase(param->label(), query)) {
-            continue;
-        }
-        const std::string group = param->group().empty() ? std::string("(ungrouped)") : param->group();
-        auto [it, inserted] = byGroup.try_emplace(group);
-        if (inserted) {
-            groups.push_back(group);
-        }
-        it->second.push_back(param);
-    }
-    for (const std::string& group : groups) {
-        const auto& members = byGroup[group];
-        if (!ImGui::TreeNodeEx(fmt::format("{}  ({})###grp-{}", group, members.size(), group).c_str(),
-                               searching ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
-            continue;
-        }
-        std::string currentSub = "\x01";
-        bool subOpen = true;
-        std::vector<params::IParameter*> sorted = members;
-        std::stable_sort(sorted.begin(), sorted.end(), [&](const params::IParameter* a, const params::IParameter* b) {
-            return parameterSubGroup(a->path(), group) < parameterSubGroup(b->path(), group);
-        });
-        for (params::IParameter* param : sorted) {
-            const std::string sub = parameterSubGroup(param->path(), group);
-            if (sub != currentSub) {
-                if (currentSub != "\x01" && !currentSub.empty() && subOpen) {
-                    ImGui::TreePop();
-                }
-                currentSub = sub;
-                subOpen = sub.empty() || ImGui::TreeNodeEx(fmt::format("{}###sub-{}-{}", sub, group, sub).c_str(),
-                                                           searching ? ImGuiTreeNodeFlags_DefaultOpen : 0);
-            }
-            if (!subOpen) {
-                continue;
-            }
-            const bool chosen = target.parameter == param->path();
-            if (ImGui::Selectable(fmt::format("{}##{}", param->label(), param->path()).c_str(), chosen)) {
-                target = control::BindingTarget{};
-                target.parameter = param->path();
-                target.component = param->componentCount() > 1 ? 0 : -1;
-                target.min = param->softMin(0);
-                target.max = param->softMax(0);
-                changed = true;
-                ImGui::CloseCurrentPopup();
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("%s", param->path().c_str());
-            }
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s  %.3g  [%.3g..%.3g]", param->path().c_str(), static_cast<double>(param->baseComponent(0)),
-                                static_cast<double>(param->softMin(0)), static_cast<double>(param->softMax(0)));
-            if (pickerForRig_ && !control::midiRigCommonParameter(param->path())) {
-                ImGui::SameLine();
-                ImGui::TextColored(colour(palette().warning), "this scene");
-            }
-        }
-        if (currentSub != "\x01" && !currentSub.empty() && subOpen) {
-            ImGui::TreePop();
-        }
-        ImGui::TreePop();
-    }
-    if (groups.empty() && searching) {
-        ImGui::TextDisabled("No parameter matches \"%s\".", pickerSearch_);
     }
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
@@ -1506,7 +1444,7 @@ void MidiPanel::drawDevices(app::Engine& engine) {
     }
     if (map.midiFilter != "*" && !map.midiFilter.empty()) {
         ImGui::SameLine();
-        if (ImGui::SmallButton("Listen to all inputs")) {
+        if (ImGui::Button("Listen to all inputs")) {
             map.midiEnabled = true;
             map.midiFilter = "*";
             hub.applyIo();
