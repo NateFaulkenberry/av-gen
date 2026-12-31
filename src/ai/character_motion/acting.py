@@ -9,6 +9,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 import edits
+import lying
 import takepart
 from rig import SIDES, curves, new_action, rot, write_curve
 
@@ -269,9 +270,9 @@ def given(thing, t):
     return on_stage(g["by"]) * (1 - (1 - min(max((t - g["from"]) / (g["to"] - g["from"]), 0.0), 1.0)) ** 5)
 
 
-def meet(char, s, m, t, back=0.0):
+def meet(char, s, m, t, back=0.0, flat=False):
     """This hand's palm at the point the meeting has at second `t`: every hand in it is given the same point, and the palm's own thickness is taken off,
-    so palms meet rather than wrists. A thing it lies on does not give way: then the hand alone is moved. `back` pulls the hand away from it (arm lengths)."""
+    so palms meet rather than wrists. `flat`: it lies on its palm (`lying`). A thing it lies on does not give way: then the hand alone is moved. `back` pulls the hand away from it (arm lengths)."""
     inv = char.stage.inverted()
     u = min(max((t - m["from"]) / (m["to"] - m["from"]), 0.0), 1.0)
     p = inv @ (on_stage(m["point"]) + on_stage(m.get("push", (0, 0, 0))) * u + given(char.things.get(m["hands"][1][0]), t))
@@ -282,6 +283,8 @@ def meet(char, s, m, t, back=0.0):
     along, thick = palm_offset(char, s)
     size = inv.to_scale()[0]
     w = p - n * (thick + back * char.arm_len + m.get("clear", 0.0) / (2 if m["hands"][1][1] else 1) * size) - f * along
+    if flat:
+        w, f, n = lying.flat_on(char, s, p, f, n, back * char.arm_len + m.get("clear", 0.0) * size)
     here = gone(char, int(round(t * char.fps))).inverted()  # on a path the hand is keyed on the body, and the point stays where it is while the body goes by
     w, f, n = here @ w, here.to_3x3() @ f, here.to_3x3() @ n
     k = 1.0 if s == "L" else -1.0
@@ -590,9 +593,13 @@ def poses(char, spec, name, P=None):
     standing = char.J["foot.L"].x - char.J["foot.R"].x
 
     def hand(s, h, t):
-        h = dict(h)
+        flat, h = char.way > 1 and lying.rests(char, h, shut[s]), dict(h)
+        h.pop("flat", None)
         if "meet" in h:
-            return {**meet(char, s, char.meets[h.pop("meet")], t, h.pop("back", 0.0)), **h}
+            return {**meet(char, s, char.meets[h.pop("meet")], t, h.pop("back", 0.0), flat), **h}
+        if "on" in h and flat:
+            return lying.on_leg(char, s, h, sits[s], SPOTS, surfaces(char)["body"])
+        h.pop("along", None)
         if "on" in h:
             return on(char, s, h.pop("on"), **h)
         if "anchor" in h:
@@ -612,6 +619,7 @@ def poses(char, spec, name, P=None):
         was[(what, s)] = (t, value)
         write_(t, value)
     char.asked, char.told, old_body = [], {}, None
+    shut, sits, lies = {s: 0.0 for s, _ in SIDES}, {}, {s: [] for s, _ in SIDES}  # how closed each hand is, whether its leg is a seated one, and from when to when it lies on something
     char.moves, holds = [], {}  # what each hand is told to do, for the body's part in it; and what it does now
     for p in spec.get("poses", []):
         t = p["at"]
@@ -634,6 +642,12 @@ def poses(char, spec, name, P=None):
             char.pose(leaves(t, p, before), **{k: part(old_body[k], new[k]) for k in new})
         char.pose(t, lead=p.get("lead", 0.0), **new)
         old_body = new
+        for s, k in SIDES:
+            foot = ground[s][i]
+            sits[s] = lying.seated(char, s, new["hips"], new["hips_turn"], (foot[0], foot[1]))
+            c = p.get("curl")
+            c = c.get(s) if isinstance(c, dict) else c
+            shut[s] = c if c is not None else shut[s]
         char.moves.append(({**p, "_says": says}, []))
         for s, _ in SIDES:
             if s in p.get("hands", {}):
@@ -649,6 +663,9 @@ def poses(char, spec, name, P=None):
                         "home": "meet" not in h and (h.get("on") in SPOTS or h.get("on") == "side" or h.get("anchor") in ("knee", "thigh")), "stage": thing is not None,
                         "thing": gone(char, int(round(t * char.fps))).inverted() @ char.stage.inverted() @ (on_stage(m["point"]) + given(char.things.get(m["hands"][1][0]), t))
                         if thing and not h.get("back") and holds.get(s) != h else None})
+                stays = holds.get(s) == p["hands"][s]
+                if lies[s] and lies[s][-1][1] is None and not stays:
+                    lies[s][-1][1] = leaves(t, p, was[("hand", s)][0]) + was[("hand", s)][1][1]
                 h = hand(s, p["hands"][s], t)
                 late = 0.0 if "meet" in p["hands"][s] else char.HAND_LAG  # two hands that meet are both there on the second
                 # one that lies on a thing is still there when it sets off, though the body may have gone on since
@@ -659,6 +676,8 @@ def poses(char, spec, name, P=None):
                         char.hand(s, f / char.fps, **hand(s, p["hands"][s], f / char.fps))
                 char.asked.append((t + late, s, p["hands"][s].get("on") in SPOTS or p["hands"][s].get("at") == "head"))
                 holds[s] = p["hands"][s]
+                if char.way > 1 and not (stays and lies[s] and lies[s][-1][1] is None) and not holds[s].get("back") and lying.rests(char, holds[s], shut[s]):
+                    lies[s].append([t + late, None])
             c = p.get("curl")
             c = c.get(s) if isinstance(c, dict) else c
             if c is not None:
@@ -667,6 +686,7 @@ def poses(char, spec, name, P=None):
             spans[-1][2] = leaves(t, p, before)
         spans.append([t, p.get("lead", 0.0), spec["seconds"], keep["look"], mul(keep["head"])])
         before = t
+    char.lies = {s: [(a, spec["seconds"] + 1 if b is None else b) for a, b in v] for s, v in lies.items()}
     gaze(char, spans)
     char.ease(("neck", "head"), spec["seconds"])
     return a

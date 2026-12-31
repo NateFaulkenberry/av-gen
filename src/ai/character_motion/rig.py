@@ -464,11 +464,15 @@ class Character:
             for free in (self._free_hand, self._free_elbow) if self.clear and not self.rough else ():
                 if free(s):
                     self._steady_arm(s, again=True)
+            if self.lies.get(s):
+                import lying
+                lying.flatten(self, s, self.lies.get(s, ()))
         if self.lead_root:
             self._carry()
         return n
 
     way = 2  # 1: as performances were made before ADR-3387, for one that was approved then and is built again
+    lies = {}  # {side: [(first second, last)]}: when a hand rests on something, as `acting.poses` has it (`lying`)
     cleared = {}  # {side: how far its hand was moved on each frame}
     rough = False  # a pass that only looks where everybody is: `clear` waits for the last
     clear = ()  # [(first second, last)]: a clip's hands and forearms are kept out of the body there
