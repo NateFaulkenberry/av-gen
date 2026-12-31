@@ -24,7 +24,7 @@ that `document.patch` writes.
 
 **A `random` source can choose among steps**: `steps`, `start`, `fadeSeconds`. It never draws the step it is on. `random.<name>.<k>` is
 how much of step k shows, as a part of what it and the steps under it show, so layers drawn in that order cross with no dip, and it is exactly 0 for one that is gone
-(ADR-3390: not drawn). A trigger may be a level that rises past 0.5; one that is high from the start has not risen. There is no memory: with several such sources nobody can tell.
+(ADR-3390: not drawn). A trigger may be a level that rises past 0.5; one that rises in the first second is how things began, like the first beat of a song. There is no memory: with several such sources nobody can tell.
 
 **What counts from the start is counted again on a jump.** In the editor, and with no analysed track, a seek replays the sources and
 the routes that move macros, sources and the palette, when one of the two above is in the project and nothing but the song moves

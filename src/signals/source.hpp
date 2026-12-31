@@ -229,7 +229,10 @@ private:
     double faded_ = 0.0;        // seconds of it
     std::vector<SignalId> shown_;
     bool high_ = false;  // the level the trigger had
-    int heard_ = 0;      // times it was read, to 2: one that is high to begin with has not risen, and through a knob it comes a step late
+    // A level that rises in the first moment is where things stood: a pulse that is high at 0, a knob that shows a step
+    // late, a song's first beat.
+    static constexpr double kSettled = 1.0;
+    double heard_ = 0.0; // seconds the trigger has been read
     // ADR-2103: > 1 = not random: the k-th trigger gives step (k mod cycle) of `cycle` even steps over [0, 1], so a
     // cycle of 2 alternates 0, 1, 0, 1 (two groups answering a snare in turn). 0 = the seeded sequence.
     std::uint32_t cycle_ = 0;

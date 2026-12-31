@@ -1,6 +1,6 @@
 // ADR-3421 in the engine: chord.* follows a song's notes, a keyboard and a take; a palette chosen by it and a random source
-// that chooses among steps show the same played, scrubbed, at another frame rate, in the editor and in a take. No MIDI port
-// or sound device is opened.
+// that chooses among steps show the same played, scrubbed, at another frame rate, in the editor and in a take. Nothing is
+// played aloud.
 
 #include "app/engine.hpp"
 #include "app/take_player.hpp"

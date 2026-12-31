@@ -913,14 +913,16 @@ TEST_CASE("Random with steps never chooses the last one again and fades with no 
     REQUIRE(world.settingsFromJson(json{{"trigger", "macro.next"}, {"steps", 6}, {"start", 3}, {"fadeSeconds", 2.0}}).has_value());
     world.attach(f.bus, f.params);
     REQUIRE(world.outputs().size() == 7);
-    // High to begin with: it has not risen. By way of a knob it comes a step late.
+    // A pulse at 0, which a knob shows a step late, and one with a song's first beat: neither is a change.
     const auto step = [&](double dt) { world.update(f.bus, at(0.0, dt)); };
     const auto shown = [&](int k) { return f.signal(("random.world." + std::to_string(k)).c_str()); };
     const auto chosen = [&] { return static_cast<int>(std::lround(f.signal("random.world") * 5.0f)); };
     step(0.0);
-    f.bus.set(knob, 1.0f);
-    step(0.1);
-    CHECK(chosen() == 3);
+    for (const float level : {1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f}) {
+        f.bus.set(knob, level);
+        step(0.2);
+        CHECK(chosen() == 3);
+    }
     CHECK(shown(3) == 1.0f);
     std::set<int> seen;
     int last = 3;

@@ -43,7 +43,7 @@ zero to add to something.
 
 ## Choosing at random
 
-`random` draws a new value each time its trigger fires. A trigger is an event, or a level as it rises past 0.5, such as a macro
+`random` draws a new value each time its trigger fires. A trigger is an event, or a level as it rises past 0.5 (after the first second), such as a macro
 knob or a square LFO on the beat.
 
 With `steps` it chooses one of that many things and never the same one twice running. `random.<name>` is the choice, from 0

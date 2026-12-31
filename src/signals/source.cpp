@@ -541,7 +541,7 @@ void RandomSource::reset() {
     from_ = shares_;
     faded_ = 0.0;
     high_ = false;
-    heard_ = 0;
+    heard_ = 0.0;
     target_ = steps_ > 0 ? valueOf(step_) : 0.0f;
     value_ = target_;
 }
@@ -590,7 +590,7 @@ void RandomSource::resumeAt(const json& p) {
         faded_ = p.at("faded").get<double>();
         value_ = p.at("value").get<float>();
         high_ = p.at("high").get<bool>();
-        heard_ = p.at("heard").get<int>();
+        heard_ = p.at("heard").get<double>();
         step_ = step;
         from_ = std::move(from);
         shares_ = std::move(shares);
@@ -613,9 +613,9 @@ void RandomSource::update(SignalBus& bus, const SourceContext& context) {
     bool fired = false;
     if (triggerResolved_) {
         const bool high = !bus.info(triggerId_).isEvent && bus.value(triggerId_) > 0.5f;
-        fired = bus.event(triggerId_) || (high && !high_ && heard_ >= 2);
+        fired = bus.event(triggerId_) || (high && !high_ && heard_ > kSettled);
         high_ = high;
-        heard_ = std::min(heard_ + 1, 2);
+        heard_ += std::max(context.time.deltaTime, 0.0);
     }
     if (steps_ > 0) {
         fade(context.time.deltaTime);
@@ -718,7 +718,7 @@ Result<void> RandomSource::settingsFromJson(const json& j) {
     if (trigger != trigger_) {
         setTrigger(std::move(trigger));
         high_ = false;
-        heard_ = 0;
+        heard_ = 0.0;
     }
     seed_ = seed;
     cycle_ = cycle;
