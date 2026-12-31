@@ -267,8 +267,8 @@ struct LiveAgents {
 [[nodiscard]] std::map<std::string, std::string> agentModelsOf(const ai::ControlPlane* plane);
 // The whole seconds the running task has run (its rows show durations), or -1 with none running.
 [[nodiscard]] std::int64_t liveSecond(const IterationLog& log);
-// ADR-2450: the active account's weekly utilisation (0..1) as Claude Code last reported it; nothing when it reported a
-// different window or none.
+// ADR-2450: the active account's weekly utilisation (0..1) as Claude Code last reported it (its seven-day window);
+// nothing when it reported none or that window has reset since.
 [[nodiscard]] std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane);
 // ADR-2451: the weekly guard. Before a message starts an iteration, an account at or above this share of its weekly limit
 // (Claude Code's own utilisation, 0..1) is asked about first.
