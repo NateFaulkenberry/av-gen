@@ -1,6 +1,7 @@
 // Studio E2E: A. application startup and B. navigation (ADR-2690).
 
 #include "app/e2e/tests_common.hpp"
+#include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -9,6 +10,26 @@
 namespace avgen::app::e2e {
 
 void addStartupTests(std::vector<TestDef>& out) {
+    out.push_back(T("startup.package", "startup", "A package double clicked in Finder while AV Gen is not running opens")
+                      .handed()
+                      .screen("Home, Overview")
+                      .component("the open request from macOS")
+                      .expect("the project opens although the request comes before Studio's first frame, and nothing says it could not")
+                      .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project in the package", 30.0)
+                      .check("the one that was double clicked, and no complaint",
+                             [](Driver& d) -> std::optional<std::string> {
+                                 if (d.projectFile().parent_path().filename() != "Handed.avgen") {
+                                     return "the open project is " + d.projectFile().string();
+                                 }
+                                 for (const auto& n : d.store().notifications.history) {
+                                     if (n.title.find("Couldn't open") != std::string::npos) {
+                                         return "Studio said: " + n.title;
+                                     }
+                                 }
+                                 return std::nullopt;
+                             })
+                      .take());
+
     // Launched with no project: Home, the bars, nothing in the way.
     out.push_back(T("startup.home", "startup", "Studio launches to Home with its bars and no dialog")
                       .home()

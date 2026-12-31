@@ -101,7 +101,7 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 | `--ui-script <arms>` | drive the editor repeatably: `hover`, `sliders`, `panels`, `select`, `scrub`, `camera`, `tabs`, `viewpoint` (take the editor viewpoint, drag, play and seek; fails if anything but the drag moves the frame), `golive` (start a show, run every command and ask every tool; fails if any edits the show; not in `all`), or `idle` or `all` |
 | `--e2e <filter>` | run the Studio E2E suite: scripted pointer and keyboard input through Studio, checked against what each interaction did. `<filter>` is a comma list of categories, test ids and tags (`smoke`, `all`). Use `tools/studio-e2e/run.sh`, which sets up the scratch home, preferences and GPU lock |
 | `--e2e-out <dir>` | where `--e2e` writes `report.md`, `report.json`, captures and inventories (default `./studio-e2e-out`) |
-| `--e2e-list`, `--e2e-count <filter> <home\|project>`, `--e2e-merge <dir>` | list the E2E tests; count what a filter selects in one Studio process; merge the processes' reports into one (exit 8 on a failure) |
+| `--e2e-list`, `--e2e-count <filter> <home\|handed\|project>`, `--e2e-merge <dir>` | list the E2E tests; count what a filter selects in one Studio process; merge the processes' reports into one (exit 8 on a failure) |
 | `--frames <n>` | exit after n frames. Headless, `--frames 0` draws none (ADR-2166; before, 0 meant the default 120) |
 | `--log <level>` | `trace`, `debug`, `info`, `warn`, `error` |
 
@@ -198,7 +198,8 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_ANALYSIS_CACHE_MB` | the analysis cache's size limit in MB (default 2048); past it the least recently used analyses are deleted |
 | `AVGEN_BACKGROUND_OPEN` | `0` opens projects in one blocking step, as before ADR-3072; by default the project is prepared on a worker (its audio analysed, its scene's files loaded) while the open project keeps running, and only the swap holds a frame |
 | `AVGEN_FAKE_CLAUDE` | `--ai-script` only: the test build's stand-in for Claude Code that plays the script (default: `tests/avgen_fake_claude` in the build folder). It needs no account and sends nothing anywhere |
-| `AVGEN_E2E_GROUP` | `--e2e` only: `home` or `project`, the Studio process this is (which tests it runs). Set by `tools/studio-e2e/run.sh` |
+| `AVGEN_E2E_GROUP` | `--e2e` only: `home`, `handed` or `project`, the Studio process this is (which tests it runs). Set by `tools/studio-e2e/run.sh` |
+| `AVGEN_E2E_OPEN` | `--e2e` only: a package the test run sends to Studio before its first frame, as a double click in Finder does. Set by `tools/studio-e2e/run.sh` |
 | `AVGEN_E2E_REPO` | `--e2e` only: the repository, for the fixtures a test copies |
 | `AVGEN_E2E_VISUAL` | `--e2e` only: `1` compares the captures with the local baselines |
 | `AVGEN_E2E_ACCEPT` | `--e2e` only: `1` takes this run's captures as the baselines (never automatic) |
