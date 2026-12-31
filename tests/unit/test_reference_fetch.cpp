@@ -13,6 +13,7 @@
 #include "app/engine.hpp"
 #include "assets/image.hpp"
 #include "assets/web_fetch.hpp"
+#include "support/web_server.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,9 +21,6 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <signal.h>
-#include <spawn.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -34,32 +32,15 @@
 #include <sstream>
 #include <thread>
 
-extern char** environ;
-
 using namespace avgen;
 using nlohmann::json;
 namespace fs = std::filesystem;
 
 namespace {
 
-fs::path freshDir(const std::string& name) {
-    const fs::path dir = fs::temp_directory_path() / ("avgen_fetch_" + name + "_" + std::to_string(getpid()));
-    fs::remove_all(dir);
-    fs::create_directories(dir);
-    return fs::weakly_canonical(dir);
-}
-
-std::string slurp(const fs::path& p) {
-    std::ifstream in(p, std::ios::binary);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
-}
-
-void spit(const fs::path& p, const std::string& text) {
-    std::ofstream out(p, std::ios::binary);
-    out << text;
-}
+using testsupport::freshDir;
+using testsupport::slurp;
+using testsupport::spit;
 
 std::string code(const api::CallResult& r) {
     if (r.error) UNSCOPED_INFO(r.error->message);
@@ -75,24 +56,10 @@ std::vector<std::uint8_t> tinyPng(std::uint32_t w, std::uint32_t h, const fs::pa
     return {bytes.begin(), bytes.end()};
 }
 
-// The local server: a certificate for localhost, 127.0.0.1 and two names the tests pin, and the fixture files.
-struct Server {
-    fs::path dir;
-    fs::path files;
-    fs::path log;
-    int port = 0;
-    pid_t pid = -1;
+struct Server : testsupport::WebServer {
     std::vector<std::uint8_t> png;
 
-    explicit Server(const std::string& name) : dir(freshDir("server-" + name)), files(dir / "files"), log(dir / "requests.log") {
-        fs::create_directories(files);
-        const std::string openssl =
-            "/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -keyout '" +
-            (dir / "key.pem").string() + "' -out '" + (dir / "cert.pem").string() +
-            "' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1,DNS:rebind.example,DNS:inside.example' "
-            "-addext 'extendedKeyUsage=serverAuth' -addext 'basicConstraints=critical,CA:FALSE' >/dev/null 2>&1";
-        REQUIRE(std::system(openssl.c_str()) == 0);
-
+    explicit Server(const std::string& name) : testsupport::WebServer(name) {
         png = tinyPng(4, 3, dir);
         spit(files / "ok.png", std::string(png.begin(), png.end()));
         spit(files / "page.html", "<!doctype html><html><body><img src=\"ok.png\"></body></html>");
@@ -112,46 +79,6 @@ struct Server {
         spit(files / "bomb.png", declaring(20000, 10000));
         spit(files / "giant.png", declaring(100000, 100000));
         spit(files / "zip.png", std::string("PK\x03\x04", 4) + std::string(60, '\0'));
-
-        const std::string script = (fs::path(AVGEN_SOURCE_DIR) / "tests" / "tools" / "fetch_test_server.py").string();
-        const std::string cert = (dir / "cert.pem").string(), key = (dir / "key.pem").string(),
-                          filesDir = files.string(), portFile = (dir / "port").string(), logFile = log.string();
-        std::vector<const char*> argv{"python3", "-I", script.c_str(), cert.c_str(), key.c_str(), filesDir.c_str(),
-                                      portFile.c_str(), logFile.c_str(), nullptr};
-        REQUIRE(::posix_spawnp(&pid, "python3", nullptr, nullptr, const_cast<char* const*>(argv.data()), environ) == 0);
-        for (int i = 0; i < 200 && !fs::exists(dir / "port"); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
-        REQUIRE(fs::exists(dir / "port"));
-        port = std::stoi(slurp(dir / "port"));
-    }
-    ~Server() {
-        if (pid > 0) {
-            ::kill(pid, SIGTERM);
-            int status = 0;
-            ::waitpid(pid, &status, 0);
-        }
-        std::error_code ec;
-        fs::remove_all(dir, ec);
-    }
-    [[nodiscard]] std::string url(const std::string& path, const std::string& host = "localhost") const {
-        return "https://" + host + ":" + std::to_string(port) + path;
-    }
-    // The policy the fetching tests use: loopback allowed (the server is on it) and the run's certificate trusted.
-    [[nodiscard]] assets::WebFetchPolicy policy() const {
-        assets::WebFetchPolicy p;
-        p.allowLoopback = true;
-        p.extraCaFile = (dir / "cert.pem").string();
-        p.totalTimeout = std::chrono::seconds(20);
-        return p;
-    }
-    [[nodiscard]] std::vector<json> requests() const {
-        std::vector<json> out;
-        std::istringstream in(slurp(log));
-        for (std::string line; std::getline(in, line);) {
-            if (!line.empty()) out.push_back(json::parse(line));
-        }
-        return out;
     }
 };
 

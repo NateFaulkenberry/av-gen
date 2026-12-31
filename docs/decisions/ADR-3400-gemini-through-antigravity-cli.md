@@ -102,6 +102,8 @@ checks the folder before a launch and refuses without it, and a new conversation
 session's path policy and are given to a Gemini session only. They and `agent.*` are unlisted in the registry: no tool list, count
 or capability that Claude can ask for names them, so Claude's tools and answers stay as they were.
 
+**`web.read_page`** does the same for WebFetch, which agy has no working equivalent of (ADR-3430).
+
 **The login keychain file is readable to agy, never writable.** agy keeps its Google sign-in in the login keychain. In the
 sandbox, with that file closed, it reported that it was not signed in; with it readable, the sign-in worked. The file is
 encrypted. No AV Gen process opens it, and its path and contents go into no log, report or crash file. If agy ever needs

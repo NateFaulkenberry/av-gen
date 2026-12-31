@@ -23,6 +23,7 @@ namespace {
 
 const char* const kUndecided = "AV Gen could not check this call, so it is refused.";
 const char* const kNotOffered = "AV Gen does not offer this tool. Use AV Gen's own tools, read_file or search_web.";
+const char* const kNoPages = "This opens no page here. AV Gen's own web_read_page does, if you have it.";
 const char* const kClosed = "AV Gen keeps that place closed. Read files in the project or in a folder the person listed; "
                             "files.list and files.search show what is there.";
 const char* const kRecording = "A recording's audio may never be read. The other files of a take can be asked for with AV Gen's tools.";
@@ -186,7 +187,7 @@ std::string geminiGuardRefusal(const json& call, const GeminiGuardPolicy& policy
         return server != args.end() && *server == policy.server ? std::string{} : std::string(kNotOffered);
     }
     if (name != "read_file") {
-        return kNotOffered;
+        return name == "read_url_content" ? kNoPages : kNotOffered;
     }
     if (!args.contains("Path") || !args["Path"].is_string()) {
         return kUndecided;

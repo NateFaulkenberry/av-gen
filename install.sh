@@ -842,8 +842,8 @@ gemini_step() {
     say "• ${B}Scripts:${R} it writes and runs scripts in Blender and Houdini, closed off from your other files"
     say "  and the internet. If you have Substance 3D Painter, it runs with fixed steps instead, without"
     say "  that wall."
-    say "• ${B}The web:${R} it can search the web, and it can't open pages. What it finds can contain text that"
-    say "  tries to mislead it, so check results and don't leave private files in the folders above."
+    say "• ${B}The web:${R} it can search and read web pages. A page can contain text that tries to"
+    say "  mislead it, so check results and don't leave private files in the folders above."
     say "• It makes mistakes, and it can work for a long time and use your allowance while you are away."
     gap
     if ! yes_no accept_gemini "Do you accept these risks and want to use Gemini in AV Gen?" no accept; then

@@ -6,6 +6,7 @@
 #include "ai/agent_roles.hpp"
 #include "ai/agent_tools.hpp"
 #include "ai/file_tools.hpp"
+#include "ai/web_tools.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 
@@ -122,16 +123,19 @@ TEST_CASE("A long files.list or files.search goes on where it stopped, with noth
     }
 }
 
-TEST_CASE("Claude's roles are never offered the file and agent tools", "[ai][gemini][files][adr3400]") {
+TEST_CASE("Claude's roles are never offered the file, agent and web page tools", "[ai][gemini][files][adr3400]") {
     app::Engine engine{app::EngineMode::Offline};
     ai::ControlPlane plane(engine, nullptr);
     std::vector<ai::Tool> theirs = ai::fileTools();
     for (ai::Tool t : ai::agentTools()) {
         theirs.push_back(std::move(t));
     }
+    for (ai::Tool t : ai::webTools()) {
+        theirs.push_back(std::move(t));
+    }
     for (const ai::Tool& t : theirs) {
         INFO(t.definition.name);
-        CHECK((ai::isFileTool(t.definition.name) || ai::isAgentTool(t.definition.name)));
+        CHECK((ai::isFileTool(t.definition.name) || ai::isAgentTool(t.definition.name) || ai::isWebTool(t.definition.name)));
         REQUIRE(plane.tools().find(t.definition.name) != nullptr);
         for (const char* role : {"avgen", "engine", "art", "reviewer"}) {
             CHECK_FALSE(ai::roleMayCall(role, t.definition.name, plane.tools()));

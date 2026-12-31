@@ -24,9 +24,12 @@ constexpr std::pair<const char*, const char*> kWords[] = {
      "(the dot becomes an underscore).",
      "AV Gen's tools reach you as MCP tools of the \"avgen\" server: a tool this text calls parameter.set is parameter_set there (the dot "
      "becomes an underscore)."},
-    {"You may search and read the web (WebSearch, WebFetch) for research.", "You may search the web (search_web) for research; you cannot open a page."},
+    {"You may search and read the web (WebSearch, WebFetch) for research.", "You may search the web (search_web) and read its pages (web.read_page) for research."},
     {"You may also search and read the web (WebSearch, WebFetch) for research.",
-     "You may also search the web (search_web) for research; you cannot open a page."},
+     "You may also search the web (search_web) and read its pages (web.read_page) for research."},
+    {"save it with reference.fetch_image and the image file's own https URL: it lands in references/web/",
+     "save it with reference.fetch_image and the image file's own https URL, which web.read_page gives for each picture on a page: it "
+     "lands in references/web/"},
     {"list (Glob), search (Grep) and Read files", "list (files.list), search (files.search) and read (read_file) files"},
     {"list (Glob), search (Grep) and Read everything", "list (files.list), search (files.search) and read (read_file) everything"},
     {"You may Read files", "You may read (read_file) files"},

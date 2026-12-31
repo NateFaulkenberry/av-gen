@@ -8,6 +8,7 @@
 #include "ai/persistent_changes.hpp"
 #include "ai/request_flow.hpp"
 #include "ai/studio_plugin.hpp"
+#include "ai/web_tools.hpp"
 #include "api/attach_endpoint.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
@@ -49,8 +50,8 @@ api::SessionOptions withArtTools(api::SessionOptions options) {
     for (Tool& t : artToolDefinitions()) {
         options.extraTools.push_back(std::move(t));
     }
-    // ADR-3400: what agy lacks and Claude Code has. Only Gemini's connections are offered them.
-    for (std::vector<Tool> more : {fileTools(), agentTools()}) {
+    // ADR-3400, ADR-3430: what agy lacks and Claude Code has. Only Gemini's connections are offered them.
+    for (std::vector<Tool> more : {fileTools(), agentTools(), webTools()}) {
         for (Tool& t : more) {
             options.extraTools.push_back(std::move(t));
         }
@@ -503,6 +504,9 @@ Result<void> ControlPlane::ensureGemini() {
         }
         if (isFileTool(tool)) { // where these roles may read; art and the reviewer keep to what they are handed
             return role == kOrchestratorRole || role == "engine";
+        }
+        if (isWebTool(tool)) { // the roles that research on the web; the reviewer looks at what it is given
+            return role != kReviewerRole;
         }
         return roleMayCall(role, tool, *tools) && (!isArtTool(tool) || lane->offers(tool));
     };

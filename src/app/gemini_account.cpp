@@ -131,7 +131,7 @@ const std::vector<std::pair<std::string, std::string>>& noticeText() {
                              "Terminal. Undo works, but keep copies."},
         {"Scripts", "It writes and runs scripts in Blender and Houdini, closed off from your other files and the internet. If you have "
                     "Substance 3D Painter, it runs with fixed steps instead, without that wall."},
-        {"The web", "It can search the web, and it can't open pages. What it finds can contain text that tries to mislead it, so check "
+        {"The web", "It can search the web and read web pages. A page can contain text that tries to mislead it, so check "
                     "results and don't leave private files in the folders above."},
         {"Kept on your Mac", "Antigravity CLI keeps its own copy of the chats and pictures in the .gemini folder in your home folder."},
         {"Who can use it", "You must be 18 or older, in a country where Google offers it. A free account works. Personal plans have usage limits. A "
