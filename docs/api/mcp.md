@@ -263,11 +263,6 @@ MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `do
 | `shader_set` | `shader.set` |  |  | yes |
 | `shader_remove` | `shader.remove` |  | yes |  |
 | `shader_list` | `shader.list` | yes |  | yes |
-| `look_picker_set` | `look_picker.set` |  |  |  |
-| `look_picker_list` | `look_picker.list` | yes |  | yes |
-| `look_picker_remove` | `look_picker.remove` |  | yes |  |
-| `look_picker_save_favourite` | `look_picker.save_favourite` |  |  |  |
-| `look_picker_control` | `look_picker.control` |  |  |  |
 | `overlay_text` | `overlay.text` |  |  |  |
 | `overlay_shape` | `overlay.shape` |  |  |  |
 | `overlay_picture` | `overlay.picture` |  |  |  |
@@ -281,6 +276,3 @@ MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `do
 | `midi_add_key_mappings` | `midi.add_key_mappings` |  |  |  |
 | `midi_set_channel` | `midi.set_channel` |  |  |  |
 | `midi_remove_channel` | `midi.remove_channel` |  | yes |  |
-| `harmony_get` | `harmony.get` | yes |  | yes |
-| `harmony_set` | `harmony.set` |  |  |  |
-| `harmony_remove` | `harmony.remove` |  | yes |  |

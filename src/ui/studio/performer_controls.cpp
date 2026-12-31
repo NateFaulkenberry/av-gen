@@ -8,14 +8,13 @@
 
 #include <algorithm>
 #include <cmath>
-#include <span>
 
 namespace avgen::ui::studio {
 
 namespace {
 // The ranges and wording are the retired Live panel's: gain -24..+18 dB, sensitivity 0..1, attack,
 // release and smoothing 0.25..4x on a log slider, transients and sustain 0..1.
-constexpr PerformerSpec kSpecs[kRiddenControls] = {
+constexpr PerformerSpec kSpecs[kPerformerControls] = {
     {PerformerControl::Gain, "Gain", "audio/inputGain", "dB", -24.0, 18.0, 0.0, PerformerScale::Linear,
      "The input gain before analysis. Aim for the meter to peak around -12 dBFS when you play hard."},
     {PerformerControl::Sensitivity, "Sensitivity", "sonic/response/sensitivity", "", 0.0, 1.0, 0.5,
@@ -30,28 +29,13 @@ constexpr PerformerSpec kSpecs[kRiddenControls] = {
      "How strongly attacks move the world: the hit signals and MIDI notes. 0 turns every hit off."},
     {PerformerControl::Sustain, "Sustain", "sonic/response/sustain", "", 0.0, 1.0, 0.5, PerformerScale::Linear,
      "How strongly held sound moves the world: bass, level, sustained energy. 0 turns them off."},
-    {PerformerControl::HarmonyWheel, "Colour wheel", "harmony/wheel", "wheel", 0.0, 63.0, 0.0, PerformerScale::Linear, ""},
-    {PerformerControl::HarmonyTransition, "Chord fade", "harmony/transition", "s", 0.0, 60.0, 0.8, PerformerScale::Linear, ""},
-    {PerformerControl::HarmonyHold, "Least hold", "harmony/hold", "s", 0.0, 600.0, 0.5, PerformerScale::Linear, ""},
-    {PerformerControl::HarmonyWheelTransition, "Wheel fade", "harmony/wheelTransition", "s", 0.0, 600.0, 2.0,
-     PerformerScale::Linear, ""},
-    {PerformerControl::HarmonyLock, "Hold colours", "harmony/lock", "switch", 0.0, 1.0, 0.0, PerformerScale::Linear, ""},
 };
 } // namespace
 
 const PerformerSpec& performerSpec(PerformerControl id) { return kSpecs[static_cast<std::size_t>(id)]; }
 
 PerformerControl performerControlAt(std::size_t index) {
-    return kSpecs[std::min(index, kRiddenControls - 1)].id;
-}
-
-std::optional<PerformerControl> performerControlFor(std::string_view path) {
-    for (const PerformerSpec& s : kSpecs) {
-        if (path == s.path) {
-            return s.id;
-        }
-    }
-    return std::nullopt;
+    return kSpecs[std::min(index, kPerformerControls - 1)].id;
 }
 
 double performerClamp(const PerformerSpec& spec, double value) {
@@ -86,15 +70,6 @@ std::string performerText(const PerformerSpec& spec, double value) {
     if (unit == "x") {
         return fmt::format("{:.2f}x", v);
     }
-    if (unit == "s") {
-        return fmt::format("{:.2f} s", v);
-    }
-    if (unit == "wheel") {
-        return fmt::format("{:.0f}", v + 1.0);
-    }
-    if (unit == "switch") {
-        return v >= 0.5 ? "on" : "off";
-    }
     return fmt::format("{:.2f}", v);
 }
 
@@ -106,7 +81,7 @@ double gainLinearToDb(double linear) { return 20.0 * std::log10(std::max(linear,
 std::vector<PerformerState> PerformerControls::read() const {
     std::vector<PerformerState> out;
     out.reserve(kPerformerControls);
-    for (const PerformerSpec& spec : std::span(kSpecs).first<kPerformerControls>()) {
+    for (const PerformerSpec& spec : kSpecs) {
         PerformerState s;
         s.id = spec.id;
         if (const auto v = port_->read(spec.id)) {
@@ -137,7 +112,7 @@ bool PerformerControls::setNormalized(PerformerControl id, double normalized) {
 }
 
 void PerformerControls::resetAll() {
-    for (const PerformerSpec& spec : std::span(kSpecs).first<kPerformerControls>()) {
+    for (const PerformerSpec& spec : kSpecs) {
         if (port_->read(spec.id)) {
             port_->reset(spec.id);
         }
@@ -164,7 +139,7 @@ bool EnginePerformerPort::write(PerformerControl id, double value) {
         const bool changed = std::abs(engine_->liveSonicSmoothing() - v) > 1e-6f;
         engine_->setLiveSonicSmoothing(v);
         if (changed) {
-            record(id);
+            recordSmoothing();
         }
         if (onSmoothing_) {
             onSmoothing_(v);
@@ -176,21 +151,35 @@ bool EnginePerformerPort::write(PerformerControl id, double value) {
         return false;
     }
     const double linear = id == PerformerControl::Gain ? gainDbToLinear(value) : value;
+    return ride(*p, linear);
+}
+
+bool EnginePerformerPort::ride(params::IParameter& p, double value) {
+    bool changed = false;
     if (quiet) {
         // ADR-2416: a ride during a show does not mark the project unsaved; the show's end asks what to keep.
-        const float before = p->baseComponent(0);
-        p->setBaseComponent(0, static_cast<float>(linear));
-        const bool changed = p->baseComponent(0) != before;
-        if (changed) {
-            record(id);
-        }
-        return changed;
+        const float before = p.baseComponent(0);
+        p.setBaseComponent(0, static_cast<float>(value));
+        changed = p.baseComponent(0) != before;
+    } else {
+        changed = engine_->setAuthoredBaseWithoutUndo(p, 0, static_cast<float>(value));
     }
-    const bool changed = engine_->setAuthoredBaseWithoutUndo(*p, 0, static_cast<float>(linear));
     if (changed) {
-        record(id);
+        record(p);
     }
     return changed;
+}
+
+std::vector<params::PerformControl> EnginePerformerPort::projectControls() const { return engine_->performControls(); }
+
+std::optional<double> EnginePerformerPort::readProject(const std::string& parameter) const {
+    const params::IParameter* p = engine_->params().find(parameter);
+    return p != nullptr && p->componentCount() == 1 ? std::optional<double>(p->baseComponent(0)) : std::nullopt;
+}
+
+bool EnginePerformerPort::writeProject(const std::string& parameter, double value) {
+    params::IParameter* p = engine_->params().find(parameter);
+    return p != nullptr && p->componentCount() == 1 && ride(*p, value);
 }
 
 void EnginePerformerPort::reset(PerformerControl id) {
@@ -204,21 +193,21 @@ void EnginePerformerPort::reset(PerformerControl id) {
     }
     if (params::IParameter* p = engine_->params().find(performerSpec(id).path)) {
         engine_->resetAuthoredToDefaultWithoutUndo(*p);
-        record(id);
+        record(*p);
     }
 }
 
-void EnginePerformerPort::record(PerformerControl id) const {
-    app::TakeRecorder* recorder = engine_->takeRecorder();
-    if (recorder == nullptr) {
-        return;
-    }
-    if (id == PerformerControl::Smoothing) {
+void EnginePerformerPort::recordSmoothing() const {
+    if (app::TakeRecorder* recorder = engine_->takeRecorder(); recorder != nullptr) {
         const std::array<float, 1> v{engine_->liveSonicSmoothing()};
         recorder->moved(app::kSmoothingPath, v);
-    } else if (const params::IParameter* p = engine_->params().find(performerSpec(id).path)) {
-        const std::array<float, 1> v{p->baseComponent(0)};
-        recorder->moved(p->path(), v);
+    }
+}
+
+void EnginePerformerPort::record(const params::IParameter& p) const {
+    if (app::TakeRecorder* recorder = engine_->takeRecorder(); recorder != nullptr) {
+        const std::array<float, 1> v{p.baseComponent(0)};
+        recorder->moved(p.path(), v);
     }
 }
 

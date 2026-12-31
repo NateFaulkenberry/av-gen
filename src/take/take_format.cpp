@@ -139,15 +139,13 @@ std::string eventToLine(const TakeEvent& e) {
              {"f", e.midi.flags}};
         break;
     case TakeEventKind::Set:
-    case TakeEventKind::Look:
     case TakeEventKind::Osc: {
         nlohmann::json args = nlohmann::json::array();
         for (std::size_t i = 0; i < std::min<std::size_t>(e.argCount, TakeEvent::kMaxArgs); ++i) {
             args.push_back(e.args[i]);
         }
-        const char* kind = e.kind == TakeEventKind::Set ? "set" : e.kind == TakeEventKind::Look ? "look" : "osc";
-        const char* text = e.kind == TakeEventKind::Set ? "path" : e.kind == TakeEventKind::Look ? "what" : "addr";
-        j = {{"k", kind}, {"t", e.hostNs}, {text, e.textView()}, {"args", args}};
+        const bool set = e.kind == TakeEventKind::Set;
+        j = {{"k", set ? "set" : "osc"}, {"t", e.hostNs}, {set ? "path" : "addr", e.textView()}, {"args", args}};
         break;
     }
     case TakeEventKind::Transport:
@@ -212,9 +210,9 @@ std::optional<TakeEvent> eventFromLine(std::string_view line) {
             e.midi.param = j.at("p").get<std::uint16_t>();
             e.midi.device = j.at("dev").get<std::uint16_t>();
             e.midi.flags = j.at("f").get<std::uint8_t>();
-        } else if (k == "osc" || k == "set" || k == "look") {
-            e.kind = k == "set" ? TakeEventKind::Set : k == "look" ? TakeEventKind::Look : TakeEventKind::Osc;
-            if (!e.setText(j.at(k == "set" ? "path" : k == "look" ? "what" : "addr").get<std::string>())) {
+        } else if (k == "osc" || k == "set") {
+            e.kind = k == "set" ? TakeEventKind::Set : TakeEventKind::Osc;
+            if (!e.setText(j.at(k == "set" ? "path" : "addr").get<std::string>())) {
                 return std::nullopt; // a cut address could name something else
             }
             const nlohmann::json& args = j.at("args");

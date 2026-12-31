@@ -756,7 +756,7 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
             nrpn_.resetDevice(message.device);
         }
         mapper_.apply(message, targets, now);
-        if (engine.liveSonic() || engine.harmonyHearsKeys()) {
+        if (engine.liveSonic() || engine.chordHearsKeys()) {
             engine.liveSonicMidi(message); // ADR-3419: the live notes it holds are let go too
         }
         if (engine.takeRun() == nullptr && (message.device == control::kAllMidiDevices || deviceEnabled(message.device))) {
@@ -808,7 +808,10 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
     }
     // ADR-1025: live Sonic input takes the notes (and the sustain pedal) into its note model. Mappings still see every
     // message, so a project can also map a key or a CC as it always could.
-    bool matched = (engine.liveSonic() || engine.harmonyHearsKeys()) && engine.liveSonicMidi(raw);
+    bool matched = engine.liveSonic() && engine.liveSonicMidi(raw);
+    if (!engine.liveSonic() && engine.chordHearsKeys()) {
+        engine.liveSonicMidi(raw); // ADR-3421: chord.* alone hears it, which is no use of the key to report
+    }
     if (engine.liveSonic() && raw.kind == K::ProgramChange) {
         if (engine.playingApart()) {
             engine.noteHeldBack(); // ADR-3342

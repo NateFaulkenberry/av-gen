@@ -279,10 +279,6 @@ void InspectEditor::drawSearchResults(kit::PropertyRowEnv& env) {
         }
         ImGui::SameLine();
         muted("Group: " + browseGroup_, false);
-        if (browseGroup_ == "harmony" && host.harmonyWheel) {
-            host.harmonyWheel([this](const std::string& path, float value) { setOnce(path, value, "Colour wheel"); });
-            ImGui::Spacing();
-        }
     }
     if (typed_.pending() && typed_.hits().empty()) {
         muted("Looking for values...");

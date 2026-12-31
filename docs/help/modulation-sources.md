@@ -25,7 +25,7 @@ Add one in **Modulation ▸ Sources**. The kinds offered are `lfo`, `envelope`, 
 | `lfo` | `lfo.<name>` (0 – 1) and `lfo.<name>.bipolar` (−1 – 1) | `rate`, `phase`, `pulseWidth`, `beatSync`, `beatsPerCycle` |
 | `envelope` | `env.<name>` | `attackMs`, `decayMs`, `sustain`, `holdMs`, `releaseMs` |
 | `noise` | `noise.<name>` | `rate`, `smoothness` |
-| `random` | `random.<name>` | `slewMs` |
+| `random` | `random.<name>`, and with steps `random.<name>.0`, `.1` and on | `slewMs` |
 | `timeline` | `timeline.<name>` | `offset`, `scale` |
 | `macro` | `macro.<knob>` | one knob per macro, `macros/<knob>` |
 
@@ -40,6 +40,16 @@ useful consequence: **a source can be modulated by a route like anything else.**
 
 Use `lfo.<name>` when you want 0 to 1 and `lfo.<name>.bipolar` when you want a value centred on
 zero to add to something.
+
+## Choosing at random
+
+`random` draws a new value each time its trigger fires. A trigger is an event, or a level as it rises past 0.5, such as a macro
+knob or a square LFO on the beat.
+
+With `steps` it chooses one of that many things and never the same one twice running. `random.<name>` is the choice, from 0
+to 1, and `random.<name>.0`, `random.<name>.1` and on are how much of each shows, fading over `fadeSeconds`. Put on the opacity
+of shader layers in the order they are drawn, one world gives way to the next with no dip. A song shows the same choices
+played, scrubbed and rendered.
 
 ## A seventh kind you do not create
 

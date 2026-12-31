@@ -1,5 +1,5 @@
-// Words over the picture that an agent puts there (ADR-3393): made, changed, undone, saved and reopened, moved by routes
-// and look pickers, and never at the cost of a layer the person made.
+// Words over the picture that an agent puts there (ADR-3393): made, changed, undone, saved and reopened, moved by routes,
+// and never at the cost of a layer the person made.
 
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
@@ -261,13 +261,11 @@ TEST_CASE("each edit of the words is one undo step and an undone removal brings 
     CHECK(rig.layers().at(0).at("text") == "NIGHT");
 }
 
-TEST_CASE("the words survive a save and a reopen, and a picker fades them", "[overlay-tool][api][looks][adr3393]") {
+TEST_CASE("the words survive a save and a reopen, and a route fades them", "[overlay-tool][api][adr3393]") {
     Rig rig("save");
     const json made = rig.ok("overlay.text", {{"name", "title"}, {"text", "NIGHT"}, {"size", 0.15}, {"outlineWidth", 0.02}});
     const std::string opacity = made.at("layer").at("parameters").at("opacity").get<std::string>();
-    rig.ok("look_picker.set", {{"name", "main"}, {"every", 30.0}, {"transition", 0.0}, {"start", {{"words", "gone"}}},
-                               {"slots", {{{"name", "words"}, {"kind", "values"}, {"parameter", opacity},
-                                           {"options", {{{"name", "there"}, {"value", 1.0}}, {{"name", "gone"}, {"value", 0.0}}}}}}}});
+    rig.ok("modulation.create", {{"source", "audio.rms"}, {"target", opacity}, {"op", "replace"}, {"amount", 1.0}});
     rig.run(3);
     REQUIRE(rig.engine.layers().size() == 1);
     CHECK(rig.engine.layers().at(0)->resolvedOpacity() == Approx(0.0f));
@@ -279,7 +277,6 @@ TEST_CASE("the words survive a save and a reopen, and a picker fades them", "[ov
     REQUIRE(again.layers().size() == 1);
     CHECK(again.layers().at(0)->madeBy == comp::kMadeByAssistant);
     CHECK(again.projectBlock("composition") == rig.engine.projectBlock("composition"));
-    CHECK(again.lookPickers().spec("main") != nullptr);
 }
 
 TEST_CASE("a layer asked for by itself is not joined with the ones beside it", "[composition][adr3394]") {

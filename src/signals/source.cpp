@@ -200,7 +200,7 @@ void LfoSource::attach(SignalBus& bus, ParameterSet& params) {
     phase_ = addFloat(params, prefix + "phase", 0.0f, 0.0f, 1.0f);
     pulseWidth_ = addFloat(params, prefix + "pulseWidth", 0.5f, 0.0f, 1.0f);
     beatSync_ = addBool(params, prefix + "beatSync", false);
-    beatsPerCycle_ = addFloat(params, prefix + "beatsPerCycle", 1.0f, 0.25f, 16.0f);
+    beatsPerCycle_ = addFloat(params, prefix + "beatsPerCycle", 1.0f, 0.25f, 1024.0f, 0.25f, 16.0f);
 }
 
 void LfoSource::detach(ParameterSet& params) {
@@ -496,6 +496,9 @@ std::vector<std::string> NoiseSource::outputs() const {
     return {"noise." + name_};
 }
 
+json Source::position() const { return {}; }
+void Source::resumeAt(const json& /*position*/) {}
+
 // ============================================================================================
 // RandomSource
 // ============================================================================================
@@ -507,6 +510,10 @@ RandomSource::RandomSource(std::string name, std::string trigger, std::uint32_t 
 
 void RandomSource::attach(SignalBus& bus, ParameterSet& params) {
     output_ = bus.declare("random." + name_, 0.0f, 1.0f);
+    shown_.clear();
+    for (std::uint32_t k = 0; k < steps_; ++k) {
+        shown_.push_back(bus.declare(fmt::format("random.{}.{}", name_, k), 0.0f, 1.0f));
+    }
     if (const auto id = bus.find(trigger_)) {
         triggerId_ = *id;
         triggerResolved_ = true;
@@ -526,8 +533,71 @@ void RandomSource::setTrigger(std::string trigger) {
 
 void RandomSource::reset() {
     count_ = 0;
-    target_ = 0.0f;
-    value_ = 0.0f;
+    step_ = start_;
+    shares_.assign(steps_, 0.0f);
+    if (steps_ > 0) {
+        shares_[step_] = 1.0f;
+    }
+    from_ = shares_;
+    faded_ = 0.0;
+    high_ = false;
+    heard_ = 0;
+    target_ = steps_ > 0 ? valueOf(step_) : 0.0f;
+    value_ = target_;
+}
+
+// Another of the steps, by the seed and the count alone.
+void RandomSource::choose() {
+    Rng rng(seed_ ^ (count_ * 0x9e3779b9u + 0x85ebca6bu));
+    rng.nextFloat();
+    const auto k = std::min(static_cast<std::uint32_t>(rng.nextFloat() * static_cast<float>(steps_ - 1)), steps_ - 2);
+    step_ = k < step_ ? k : k + 1;
+    target_ = valueOf(step_);
+    from_ = shares_;
+    faded_ = 0.0;
+}
+
+void RandomSource::fade(double dt) {
+    faded_ += std::max(dt, 0.0);
+    const float t = fadeSeconds_ > 0.0f ? std::min(static_cast<float>(faded_) / fadeSeconds_, 1.0f) : 1.0f;
+    const float eased = t * t * (3.0f - 2.0f * t);
+    for (std::uint32_t k = 0; k < steps_; ++k) {
+        const float to = k == step_ ? 1.0f : 0.0f;
+        shares_[k] = t >= 1.0f ? to : from_[k] + (to - from_[k]) * eased;
+    }
+}
+
+json RandomSource::position() const {
+    if (steps_ == 0) {
+        return {};
+    }
+    return json{{"count", count_}, {"step", step_}, {"from", from_}, {"shares", shares_}, {"faded", faded_},
+                {"value", value_}, {"high", high_}, {"heard", heard_}};
+}
+
+void RandomSource::resumeAt(const json& p) {
+    if (steps_ == 0 || !p.is_object()) {
+        return;
+    }
+    try {
+        const auto step = p.at("step").get<std::uint32_t>();
+        auto from = p.at("from").get<std::vector<float>>();
+        auto shares = p.at("shares").get<std::vector<float>>();
+        if (step >= steps_ || from.size() != steps_ || shares.size() != steps_) {
+            return; // the choices are others now
+        }
+        count_ = p.at("count").get<std::uint32_t>();
+        faded_ = p.at("faded").get<double>();
+        value_ = p.at("value").get<float>();
+        high_ = p.at("high").get<bool>();
+        heard_ = p.at("heard").get<int>();
+        step_ = step;
+        from_ = std::move(from);
+        shares_ = std::move(shares);
+        target_ = valueOf(step_);
+    } catch (const json::exception& e) {
+        log::warn("random '{}': its place could not be read: {}", name_, e.what());
+    }
 }
 
 void RandomSource::update(SignalBus& bus, const SourceContext& context) {
@@ -540,7 +610,21 @@ void RandomSource::update(SignalBus& bus, const SourceContext& context) {
             triggerResolved_ = true;
         }
     }
-    if (triggerResolved_ && bus.event(triggerId_)) {
+    bool fired = false;
+    if (triggerResolved_) {
+        const bool high = !bus.info(triggerId_).isEvent && bus.value(triggerId_) > 0.5f;
+        fired = bus.event(triggerId_) || (high && !high_ && heard_ >= 2);
+        high_ = high;
+        heard_ = std::min(heard_ + 1, 2);
+    }
+    if (steps_ > 0) {
+        fade(context.time.deltaTime);
+    }
+    if (fired && steps_ > 0) {
+        choose();
+        ++count_;
+        fade(0.0);
+    } else if (fired) {
         // The k-th trigger since reset yields the k-th value of the seeded sequence, whatever
         // happened in between (replayed from the seed; triggers are sparse so O(k) is fine).
         if (cycle_ > 1) { // ADR-2103: a cycle, not a random value
@@ -561,10 +645,22 @@ void RandomSource::update(SignalBus& bus, const SourceContext& context) {
         value_ += (target_ - value_) * params::smoothingCoefficient(slew, context.time.deltaTime);
     }
     bus.set(output_, value_);
+    for (std::uint32_t k = 0; k < shown_.size(); ++k) { // each over the ones under it: what is left of it once they are covered
+        float under = 0.0f;
+        for (std::uint32_t i = 0; i <= k; ++i) {
+            under += shares_[i];
+        }
+        bus.set(shown_[k], shares_[k] > 0.0f ? std::min(shares_[k] / under, 1.0f) : 0.0f);
+    }
 }
 
 json RandomSource::settingsToJson() const {
     json j{{"trigger", trigger_}, {"seed", seed_}};
+    if (steps_ > 0) { // ADR-3421
+        j["steps"] = steps_;
+        j["start"] = start_;
+        j["fadeSeconds"] = fadeSeconds_;
+    }
     if (cycle_ > 1) {
         j["cycle"] = cycle_; // ADR-2103
     }
@@ -591,16 +687,58 @@ Result<void> RandomSource::settingsFromJson(const json& j) {
         }
         cycle = static_cast<std::uint32_t>(c.get<std::int64_t>());
     }
+    const auto whole = [&](const char* key, std::int64_t most, std::uint32_t now) -> Result<std::uint32_t> { // left out: as it is
+        const auto it = j.find(key);
+        if (it == j.end()) {
+            return now;
+        }
+        if (!it->is_number_integer() || it->get<std::int64_t>() < 0 || it->get<std::int64_t>() > most) {
+            return fail("random '{}': '{}' must be a whole number from 0 to {}", name_, key, most);
+        }
+        return static_cast<std::uint32_t>(it->get<std::int64_t>());
+    };
+    const auto steps = whole("steps", 64, steps_); // ADR-3421
+    if (!steps) {
+        return std::unexpected(steps.error());
+    }
+    if (*steps == 1 || (*steps > 0 && cycle > 1)) {
+        return fail("random '{}': {}", name_, *steps == 1 ? "'steps' needs 2 or more to choose from" : "'steps' and 'cycle' exclude each other");
+    }
+    const auto start = whole("start", *steps > 0 ? *steps - 1 : 0, start_ < *steps ? start_ : 0);
+    if (!start) {
+        return std::unexpected(start.error());
+    }
+    float fadeSeconds = fadeSeconds_;
+    if (const auto it = j.find("fadeSeconds"); it != j.end()) {
+        if (!it->is_number() || !(it->get<float>() >= 0.0f) || it->get<float>() > 600.0f) {
+            return fail("random '{}': 'fadeSeconds' must be a number from 0 to 600", name_);
+        }
+        fadeSeconds = it->get<float>();
+    }
     if (trigger != trigger_) {
         setTrigger(std::move(trigger));
+        high_ = false;
+        heard_ = 0;
     }
     seed_ = seed;
     cycle_ = cycle;
+    const bool others = steps_ != *steps || start_ != *start;
+    steps_ = *steps;
+    start_ = *start;
+    fadeSeconds_ = fadeSeconds;
+    if (others) {
+        shown_.clear(); // `attach` declares the steps
+        reset();
+    }
     return {};
 }
 
 std::vector<std::string> RandomSource::outputs() const {
-    return {"random." + name_};
+    std::vector<std::string> out{"random." + name_};
+    for (std::uint32_t k = 0; k < steps_; ++k) {
+        out.push_back(fmt::format("random.{}.{}", name_, k));
+    }
+    return out;
 }
 
 // ============================================================================================

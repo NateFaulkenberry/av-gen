@@ -627,9 +627,9 @@ Result<void> preflightProject(const nlohmann::json& doc) try {
             return std::unexpected(palette.error());
         }
     }
-    if (doc.contains("harmony")) {
-        if (auto harmony = params::HarmonyPalette::fromJson(doc["harmony"]); !harmony) {
-            return std::unexpected(harmony.error());
+    if (doc.contains("performControls")) {
+        if (auto controls = params::performControlsFromJson(doc["performControls"]); !controls) {
+            return std::unexpected(controls.error());
         }
     }
     if (auto r = params::validateProjectDocument(doc); !r) {
@@ -1230,11 +1230,8 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     if (!palette_.empty()) {
         doc["palette"] = palette_.toJson(); // ADR-1043
     }
-    if (nlohmann::json pickers = lookPickersBlockJson(); !pickers.is_null()) {
-        doc["lookPickers"] = std::move(pickers); // ADR-3392
-    }
-    if (!harmony_.empty()) {
-        doc["harmony"] = harmony_.toJson(); // ADR-3397
+    if (!performControls_.empty()) {
+        doc["performControls"] = params::performControlsToJson(performControls_); // ADR-3421
     }
     if (!director_.mappings.empty()) {
         doc["director"] = director_.toJson();
@@ -1472,7 +1469,7 @@ constexpr std::string_view kProjectKeys[] = {
     "staging",       "states",          "palette",       "director",      "worldMacros",    "composition",
     "sequence",      "render",          "pathtrace",     "transport",     "feeds",          "sonic",
     "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects", "editor",
-    "timelineGroups", "creativeDirection", "songAnalysis", "approved", "lookPickers", "harmony",
+    "timelineGroups", "creativeDirection", "songAnalysis", "approved",      "performControls",
 };
 
 } // namespace
@@ -3270,28 +3267,13 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         palette_ = std::move(*palette);
         palette_.attach(params_);
     }
-    clearHarmony();
-    if (doc.contains("harmony")) { // ADR-3397: for the same reasons here
-        auto harmony = params::HarmonyPalette::fromJson(doc["harmony"]);
-        if (!harmony) {
-            return std::unexpected(harmony.error());
+    performControls_.clear(); // ADR-3421
+    if (doc.contains("performControls")) {
+        auto controls = params::performControlsFromJson(doc["performControls"]);
+        if (!controls) {
+            return std::unexpected(controls.error());
         }
-        harmony_ = std::move(*harmony);
-        harmony_.attach(params_);
-    }
-    // ADR-3392: the look pickers, whose parameters the timeline's tracks below may name. Another project's hands and
-    // memory do not come along.
-    clearLookPickers();
-    if (const auto block = doc.find("lookPickers"); block != doc.end()) {
-        if (auto pickers = params::lookPickersFromJson(*block); pickers) {
-            lookPickers_.set(std::move(*pickers), params_);
-            if (lookMemory_ != nullptr) {
-                lookPickers_.setKeptMemory(lookMemory_->get(path));
-            }
-        } else {
-            warn(fmt::format("{}; the look pickers are off and the block is kept as it is", pickers.error().message));
-            lookPickersUnread_ = *block;
-        }
+        performControls_ = std::move(*controls);
     }
 
     // ADR-2132: the scene is applied and the project's own values are not, yet -- so this is the moment every
@@ -3801,8 +3783,7 @@ void Engine::newProject() {
         palette_.detach(params_); // ADR-1043
     }
     palette_ = params::Palette{};
-    clearLookPickers(); // ADR-3392
-    clearHarmony();
+    performControls_.clear();
     loadOrbScene(); // clears the parameter set and routes, re-registers sources/post/shaders
     // Every parameter the engine owns, not only post. `camera/lens`, `camera/exposure` and
     // `camera/focus` sit in the same never-cleared set and used to survive File > New, which made
@@ -3828,6 +3809,8 @@ void Engine::newProject() {
     outputs_ = nlohmann::json::array();
     setTempoSource(TempoSource::Analysis);
     clock_.live = {}; // ADR-3359: beat 1 is the start
+    clock_.chord = {};
+    chordFromKeys_ = false;
     pendingBeatMark_ = -1;
     taps_.clear();
     // The meter's settings belong to a piece (ADR-896); a new one starts detected.
@@ -3917,7 +3900,8 @@ namespace {
 
 constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets.stems", "assets.audio", "transport",
                                                  "render",    "pathtrace", "cameraShotSpans", "parkedDirector", "autoDirector",
-                                                 "effects",   "sources",   "sequence",  "timelineGroups"};
+                                                 "palette",   "effects",   "sources",   "sequence",  "timelineGroups",
+                                                 "performControls"}; // ADR-3421: the palette and the last
 // ADR-3186: blocks a transaction's snapshot and the edit history restore that document.patch does not write: the
 // shader layers (shader.add and its siblings own them, behind the shader check), and (ADR-3203) the creative direction
 // (`project.set_creative_direction` and the person's own route own it, behind the rule that an agent never changes the
@@ -3927,9 +3911,7 @@ constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets
 // midi.* tools own it; the OSC settings, the devices, the scene's defaults and the rig are never part of it).
 constexpr std::string_view kSnapshotOnlyBlocks[] = {"sonic", "shaders", "creativeDirection", "songAnalysis",
                                                    "cameraAimFollow", "cameraContinuousTake", "midiMappings",
-                                                   "composition", // ADR-3393: text.* own it; before the pickers, which may drive a layer
-                                                   "lookPickers", // ADR-3392: look_picker.* own it
-                                                   "harmony"}; // ADR-3397: harmony.* own it
+                                                   "composition"}; // ADR-3393: text.* own it
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -4040,22 +4022,6 @@ nlohmann::json Engine::sonicBlockJson(const std::filesystem::path& dir) const {
 }
 
 std::span<const std::string_view> Engine::patchableProjectBlocks() { return kPatchableBlocks; }
-nlohmann::json Engine::lookPickersBlockJson() const {
-    return lookPickers_.empty() ? lookPickersUnread_ : params::lookPickersToJson(lookPickers_.specs());
-}
-
-void Engine::keepLookMemory() {
-    if (lookMemory_ != nullptr && !lookPickers_.empty() && !projectPath_.empty()) {
-        lookMemory_->put(projectPath_, lookPickers_.keptMemory());
-    }
-}
-
-void Engine::clearLookPickers() {
-    lookPickers_.unregister(params_);
-    lookPickers_ = LookPickers{};
-    lookPickersUnread_ = nullptr;
-}
-
 std::span<const std::string_view> Engine::snapshotOnlyProjectBlocks() { return kSnapshotOnlyBlocks; }
 
 std::filesystem::path Engine::projectBlockDir() const {
@@ -4118,9 +4084,6 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     if (key == "shaders") {
         return shadersBlockJson(dir); // ADR-3186
     }
-    if (key == "lookPickers") {
-        return lookPickersBlockJson(); // ADR-3392
-    }
     if (key == "composition") {
         return compositionBlockJson(); // ADR-3393
     }
@@ -4130,14 +4093,17 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     if (key == "midiMappings") {
         return control::midiMappingsBlock(controlHub_.map()); // ADR-3320
     }
-    if (key == "harmony") {
-        return harmonyBlockJson(); // ADR-3397
-    }
     if (key == "creativeDirection") {
         return creativeDirection_.toJson(); // ADR-3203: null when no field has text
     }
     if (key == "songAnalysis") {
         return songAnalysis_ ? songAnalysis_->toJson() : nlohmann::json(); // ADR-3204
+    }
+    if (key == "palette") {
+        return palette_.empty() ? nlohmann::json() : palette_.toJson();
+    }
+    if (key == "performControls") {
+        return params::performControlsToJson(performControls_);
     }
     if (key == "sequence") {
         return hasSequence() ? sequence_.toJson() : nlohmann::json();
@@ -4153,14 +4119,6 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
 
 Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::json& value, BlockFiles files) const try {
     const auto dir = projectBlockDir();
-    if (key == "harmony") {
-        if (!value.is_null()) {
-            if (auto r = params::HarmonyPalette::fromJson(value); !r) {
-                return std::unexpected(r.error());
-            }
-        }
-        return {};
-    }
     std::vector<std::string> problems;
     const std::function<void(std::string)> collect = [&](std::string m) { problems.push_back(std::move(m)); };
     if (key == "live") {
@@ -4280,10 +4238,6 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
     if (key == "composition") {
         return checkCompositionBlock(value); // ADR-3393
     }
-    if (key == "lookPickers") {
-        auto r = params::lookPickersFromJson(value); // ADR-3392
-        return r ? Result<void>{} : std::unexpected(r.error());
-    }
     if (key == "sonic") {
         if (value.is_null()) {
             return {};
@@ -4305,6 +4259,27 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
         }
         auto r = music::SongAnswers::fromJson(value); // ADR-3204
         return r ? Result<void>{} : std::unexpected(r.error());
+    }
+    if (key == "palette") {
+        if (value.is_null()) {
+            return {};
+        }
+        auto palette = params::Palette::fromJson(value);
+        return palette ? Result<void>{} : std::unexpected(palette.error());
+    }
+    if (key == "performControls") {
+        auto controls = params::performControlsFromJson(value);
+        if (!controls) {
+            return std::unexpected(controls.error());
+        }
+        for (const params::PerformControl& c : *controls) {
+            const params::IParameter* p = params_.find(c.parameter);
+            if (files == BlockFiles::Found && (p == nullptr || p->componentCount() != 1)) {
+                return fail("performControls: '{}' is {}", c.parameter,
+                            p == nullptr ? "not a parameter this project has; make what it belongs to first" : "not a single number");
+            }
+        }
+        return {};
     }
     if (key == "cameraAimFollow" || key == "cameraContinuousTake") {
         return {}; // read as a load reads them, which forgives an entry it cannot use
@@ -4478,23 +4453,8 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
     if (key == "composition") {
         return applyCompositionBlock(value); // ADR-3393
     }
-    if (key == "lookPickers") {
-        if (value == lookPickersBlockJson()) {
-            return {}; // so what a performer holds, and the look that shows, stay
-        }
-        auto parsed = params::lookPickersFromJson(value); // ADR-3392
-        if (!parsed) {
-            return std::unexpected(parsed.error());
-        }
-        lookPickersUnread_ = nullptr;
-        setLookPickers(std::move(*parsed));
-        return {};
-    }
     if (key == "sonic") {
         return applySonicBlock(value, dir); // ADR-3320
-    }
-    if (key == "harmony") {
-        return applyHarmonyBlock(value); // ADR-3397
     }
     if (key == "midiMappings") {
         control::ControlMap& map = controlHub_.map(); // ADR-3320: in place, so no device is closed or reopened
@@ -4557,6 +4517,34 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
         }
         timelineGroupsUnread_ = nullptr;
         ++timelineGroupsRevision_;
+        return {};
+    }
+    if (key == "palette") { // its values are the block's: toJson writes what the parameters hold
+        params::Palette next;
+        if (!value.is_null()) {
+            auto parsed = params::Palette::fromJson(value);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            next = std::move(*parsed);
+        }
+        if (!palette_.empty()) {
+            palette_.detach(params_);
+        }
+        palette_ = std::move(next);
+        paletteReported_ = 0;
+        if (!palette_.empty()) {
+            palette_.attach(params_);
+        }
+        rebind();
+        return {};
+    }
+    if (key == "performControls") {
+        auto controls = params::performControlsFromJson(value);
+        if (!controls) {
+            return std::unexpected(controls.error());
+        }
+        performControls_ = std::move(*controls);
         return {};
     }
     if (key == "sequence") {

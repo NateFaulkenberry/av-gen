@@ -443,7 +443,7 @@ void registerOverlayTools(ai::ToolRegistry& registry) {
             "Put words over the finished picture (an artist's name, a title, a wordmark), or change some already there: give its name and only "
             "the fields that change. It draws over any scene, in Perform, on the projection and in renders. Sizes are fractions of the "
             "picture's height, so it looks the same at any resolution. Every value is a parameter, layers/<id>/<field>, given in the answer: a "
-            "route, a MIDI mapping, a timeline key or a look picker moves it, so it can pulse with the bass or fade. A font that is not "
+            "route, a MIDI mapping or a timeline key moves it, so it can pulse with the bass or fade. A font that is not "
             "installed is refused, with the nearest names. Words that sequence.add_overlay made belong to the sequence: document.patch "
             "{document: project} changes those, under /sequence/overlays, not this. One undo step. `dryRun` changes nothing.";
         json properties = common();

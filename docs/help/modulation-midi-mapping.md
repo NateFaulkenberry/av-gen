@@ -6,7 +6,7 @@ summary: Playing the scene from a keyboard, synth, pad or fader bank: MIDI Learn
 order: 36
 tags: midi, learn, mapping, assignments, monitor, controller, nrpn, pads, faders, synth
 keywords: how do i map a midi knob; midi learn; map a drum pad; my synth knob does nothing; midi monitor; which cc is this knob; restore default mapping; turn off a default midi mapping; save my midi mappings; nrpn; midi rig; same mappings in every live scene; map next scene to a pad; midi play pause
-related: modulation/harmony-colours, modulation/external-control, modulation/routes, reference/panels
+related: modulation/external-control, modulation/routes, reference/panels
 features: panel.midi
 ---
 

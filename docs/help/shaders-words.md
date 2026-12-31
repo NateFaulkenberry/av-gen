@@ -6,7 +6,7 @@ summary: Put an artist's name, a title or a frame over any scene, and make it pu
 order: 62
 tags: text, title, name, font, logo, frame, layer
 keywords: dj name on screen; add text; put a title over the visuals; wordmark; font not installed; text pulse with the bass
-related: shaders/overview, shaders/looks, modulation/midi-mapping
+related: shaders/overview, modulation/midi-mapping
 features: subsystem.words
 ---
 
@@ -32,13 +32,13 @@ apps, and the panel says when that is so: export it as sRGB for exact colours.
 ## Making them move
 
 Every value is a parameter under `layers/` in the parameter list. Map one to a signal, a MIDI knob or
-a timeline key as you would any other, or let a look picker fade the words in and out.
+a timeline key as you would any other.
 
 ## Effects on the words
 
 The assistant can write an effect for one layer of words, a shape or a picture file: slices that jump on the beat, a wave, an echo, a
 glow that breathes. It changes only that layer, and stays sharp at every size. Its opacity is how much of the effect
-shows: at 0 the words are plain. With several effects on the same words, a look picker can move from one to the next.
+shows: at 0 the words are plain. With several effects on the same words, their opacities move from one to the next.
 
 ## Yours and the assistant's
 

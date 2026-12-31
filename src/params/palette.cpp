@@ -378,22 +378,6 @@ void Palette::detach(ParameterSet& params) {
     valueParam = nullptr;
 }
 
-void writePaletteColor(IParameter& target, const glm::vec3& c, int component, PaletteMode mode) {
-    const std::size_t n = target.componentCount();
-    const auto write = [&](std::size_t i, float v) {
-        target.setFinalComponent(i, mode == PaletteMode::Multiply ? target.finalComponent(i) * v : v);
-    };
-    if (n == 1) {
-        write(0, component >= 0 && component < 3 ? c[component] : glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f)));
-        return;
-    }
-    for (std::size_t i = 0; i < std::min<std::size_t>(n, 3); ++i) {
-        if (component < 0 || static_cast<std::size_t>(component) == i) {
-            write(i, c[static_cast<glm::length_t>(i)]);
-        }
-    }
-}
-
 void Palette::apply(ParameterSet& params) {
     if (states.empty()) {
         return;
@@ -409,21 +393,26 @@ void Palette::apply(ParameterSet& params) {
             }
             continue;
         }
-        const auto given = roleColors.find(b.role); // ADR-3397
-        const bool isColor = given != roleColors.end() ||
-                             std::any_of(states.begin(), states.end(),
+        const bool isColor = std::any_of(states.begin(), states.end(),
                                          [&](const PaletteState& s) { return s.colors.count(b.role) != 0; });
         const std::size_t n = target->componentCount();
         if (isColor) {
-            glm::vec3 c;
-            if (given != roleColors.end()) {
-                glm::vec3 lab = toOklab(given->second);
-                lab *= glm::vec3(std::max(val, 0.0f), std::max(sat, 0.0f), std::max(sat, 0.0f));
-                c = glm::max(fromOklab(lab), glm::vec3(0.0f));
+            const glm::vec3 c =
+                (selector.enabled ? selectorColor(b.role, applyTime_, sat, val) : color(b.role, pos, sat, val)) * b.gain;
+            const auto write = [&](std::size_t i, float v) {
+                target->setFinalComponent(i, b.mode == PaletteMode::Multiply ? target->finalComponent(i) * v : v);
+            };
+            if (n == 1) {
+                // A scalar target reads one channel, or the colour's luminance when none is named.
+                write(0, b.component >= 0 && b.component < 3 ? c[b.component]
+                                                             : glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f)));
             } else {
-                c = selector.enabled ? selectorColor(b.role, applyTime_, sat, val) : color(b.role, pos, sat, val);
+                for (std::size_t i = 0; i < std::min<std::size_t>(n, 3); ++i) {
+                    if (b.component < 0 || static_cast<std::size_t>(b.component) == i) {
+                        write(i, c[static_cast<glm::length_t>(i)]);
+                    }
+                }
             }
-            writePaletteColor(*target, c * b.gain, b.component, b.mode);
         } else {
             const float v = (selector.enabled ? selectorScalar(b.role, applyTime_) : scalar(b.role, pos)) * b.gain;
             for (std::size_t i = 0; i < n; ++i) {

@@ -1362,8 +1362,8 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
 
 // What a patch against `document.get {project}` may touch, as the document's keys.
 const char* const kBlockKeys[] = {"live", "feeds", "assets.stems", "assets.audio", "transport", "render", "pathtrace",
-                                  "cameraShotSpans", "parkedDirector", "autoDirector", "effects", "sources", "sequence",
-                                  "timelineGroups"};
+                                  "cameraShotSpans", "parkedDirector", "autoDirector", "palette", "effects", "sources",
+                                  "sequence", "timelineGroups", "performControls"};
 
 // Where a block lives in the document. `assets.audio` is two keys, `audio` and `audioClips`, never both.
 json& blockSlot(json& doc, const std::string& key) {
@@ -1441,7 +1441,7 @@ json projectPatchBase(app::Engine& engine) {
             // Present and empty, so a patch can add into it; `readBlock` reads an empty block as absent again.
             if (key == "live" || key == "feeds" || key == "transport") {
                 value = json::object();
-            } else if (key == "assets.stems" || key == "cameraShotSpans") {
+            } else if (key == "assets.stems" || key == "cameraShotSpans" || key == "performControls") {
                 value = json::array();
             } else if (key == "assets.audio") {
                 value = json::object({{"audioClips", json::array()}});
@@ -1473,8 +1473,6 @@ const char* ownerOf(const std::string& key) {
         {"sonic", "project.set_live_mode (live: true or false)"},
         {"control", "midi.add_mapping, midi.set_mapping, midi.remove_mapping, midi.set_channel and midi.remove_channel "
                     "(OSC settings and devices are the person's)"},
-        {"lookPickers", "look_picker.set and look_picker.remove"},
-        {"harmony", "harmony.set and harmony.remove"},
         {"composition", "overlay.text, overlay.shape, overlay.picture and overlay.remove"},
         {"creativeDirection", "project.set_creative_direction (an agent drafts; the person's own text is never changed by an agent)"},
         {"approved", "project.approve and project.withdraw_approval"},

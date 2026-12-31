@@ -802,39 +802,3 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
     CHECK_FALSE(rig.call("shader.set", json{{"name", "tint"}, {"stage", "over"}}).success);
     CHECK_FALSE(rig.call("shader.set", json{{"name", "tint"}, {"images", {{"words", "plate"}}}}).success);
 }
-
-TEST_CASE("a look picker crosses between effects on the same words", "[looks][adr3394]") {
-    Rig rig("pickover");
-    const auto title = rig.call("overlay.text", json{{"name", "title"}, {"text", "NIGHT"}});
-    REQUIRE(title.success);
-    json layers = json::array();
-    for (const char* name : {"one", "two"}) {
-        const fs::path file = rig.folder / (std::string(name) + ".wgsl");
-        std::ofstream(file) << "/*{ \"INPUTS\": [{\"NAME\": \"words\", \"TYPE\": \"image\"}] }*/\n"
-                               "fn mainImage(uv: vec2<f32>, p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(words, linearSampler, uv, 0.0); }\n";
-        layers.push_back({{"name", name}, {"path", file.string()}, {"stage", "over"}, {"source", title.result.at("id")}});
-    }
-    REQUIRE(rig.engine.applyProjectBlocks({{"shaders", layers}}).has_value());
-    const auto made = rig.call("look_picker.set", json{{"name", "effect"}, {"transition", 1.0}, {"slots", {{{"name", "effect"}, {"kind", "layers"}, {"options", {{{"layer", "one"}}, {{"layer", "two"}}}}}}}});
-    INFO(made.toWire().dump());
-    REQUIRE(made.success);
-    double t = 0.0;
-    const auto run = [&](int frames) {
-        for (int i = 0; i < frames; ++i) {
-            t += 1.0 / 60.0;
-            rig.engine.update(FrameTime{t, 1.0 / 60.0, static_cast<std::uint64_t>(t * 60.0)});
-        }
-    };
-    const auto shares = [&] { return std::pair{rig.engine.shaderLayers().findByName("one")->opacity, rig.engine.shaderLayers().findByName("two")->opacity}; };
-    run(2);
-    const auto first = shares();
-    CHECK(first.first + first.second == 1.0f);
-    REQUIRE(rig.engine.lookPickers().next("effect"));
-    run(30);
-    const auto between = shares();
-    CHECK(between.first > 0.1f);
-    CHECK(between.second > 0.1f);
-    CHECK(std::abs(between.first + between.second - 1.0f) < 0.01f);
-    run(60);
-    CHECK(shares() == std::pair{first.second, first.first});
-}
