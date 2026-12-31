@@ -220,6 +220,25 @@ const std::vector<Case>& cases() {
          [](Rig&) { return json::array({op("add", "/sequence", json::object({{"markers", json::array({json{{"time", 1.0}, {"name", "drop"}}})}}))}); },
          [](Rig& r) { return r.engine.hasSequence() && r.engine.sequence().toJson().dump().find("drop") != std::string::npos; },
          [](Rig&) { return json::array({op("add", "/sequence", 5)}); }, "/sequence"},
+        {"palette", // ADR-3421
+         [](Rig&) {
+             return json::array({op("add", "/palette",
+                                    json{{"states", json::array({json{{"name", "Dusk"}, {"colors", {{"key", {0.9, 0.4, 0.2}}}}}})},
+                                         {"bindings", json::array()}})});
+         },
+         [](Rig& r) { return r.engine.palette().states.size() == 1 && r.engine.palette().states[0].name == "Dusk"; },
+         [](Rig&) { return json::array({op("add", "/palette", json{{"states", json::array()}})}); }, "/palette"},
+        {"performControls", // ADR-3421
+         [](Rig&) {
+             return json::array({op("add", "/performControls",
+                                    json::array({json{{"parameter", "post/bloom/intensity"}, {"label", "Glow"}}}))});
+         },
+         [](Rig& r) { return r.engine.performControls().size() == 1 && r.engine.performControls()[0].label == "Glow"; },
+         [](Rig&) {
+             // A parameter the project does not have.
+             return json::array({op("add", "/performControls", json::array({json{{"parameter", "no/such"}, {"label", "X"}}}))});
+         },
+         "/performControls"},
         {"timelineGroups", // ADR-2900
          [](Rig&) {
              return json::array({op("add", "/timelineGroups",
