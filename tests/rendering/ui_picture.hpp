@@ -33,6 +33,13 @@ public:
         info.RenderTargetFormat = WGPUTextureFormat_RGBA8Unorm;
         info.DepthStencilFormat = WGPUTextureFormat_Undefined;
         REQUIRE(ImGui_ImplWGPU_Init(&info));
+        // Frames already made without a device gave the textures a stand-in id: they are made again, for real.
+        for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
+            if (t->Status == ImTextureStatus_OK) {
+                t->SetTexID(ImTextureID_Invalid);
+                t->SetStatus(ImTextureStatus_WantCreate);
+            }
+        }
         width_ = static_cast<std::uint32_t>(io.DisplaySize.x * 2.0f);
         height_ = static_cast<std::uint32_t>(io.DisplaySize.y * 2.0f);
         wgpu::TextureDescriptor t{};
