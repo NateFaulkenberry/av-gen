@@ -487,7 +487,7 @@ TEST_CASE("the job is data: nothing in it can become code", "[ai][character][adr
     const std::string script = ai::characterScript("take", {{"folder", "/f"}, {"name", sly}, {"end", "')\n'''"}});
     CHECK(script.find("os.system") == std::string::npos);
     CHECK(script.find("/f") == std::string::npos);
-    CHECK(ai::characterModules().size() == 7);
+    CHECK(ai::characterModules().size() == 8);
     // The one quoted text is letters, digits, + / and =.
     const auto a = script.find("b64decode('") + 11;
     const auto b = script.find('\'', a);
