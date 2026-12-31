@@ -50,7 +50,9 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
 - **Takes of a performance stay**, all of `art/performances/`: a take is never written over, and publishing reads the
   published ones again.
 - **A source script keeps what it reads.** A script under `art/src/` stays for good, so the arrays (`.npz`, `.npy`, `.pkl`),
-  meshes (`.obj`) and texture maps it names, or that are in a folder it names, stay however old they are.
+  meshes (`.obj`) and texture maps it names, or that are in a folder it names, stay however old they are. So do any picture and
+  Blender file under `art/` it names by file name or pattern, unless the line plainly writes it (`render.filepath`, `.save(`,
+  `imwrite`, `-o`).
 - **A `data:` address is never a path.** It holds the file itself. A written folder is only looked for as deep as the
   project's folders go, so a long string costs no more than a short one.
 - **Planning can be stopped.** `planCleanup` and the reading of Blender files ask all the way through, so closing or

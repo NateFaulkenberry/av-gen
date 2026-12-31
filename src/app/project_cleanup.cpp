@@ -291,6 +291,23 @@ bool isScriptData(std::string_view p) {
                                                                                  "ao", "mask", "masks", "opacity", "disp"});
 }
 
+// A script without what it plainly writes: each line up to the call or option that names a file to write.
+std::string readPartOf(std::string_view script) {
+    std::string out;
+    for (std::size_t at = 0; at < script.size();) {
+        const std::size_t end = std::min(script.find('\n', at), script.size());
+        const std::string_view line = script.substr(at, end - at);
+        std::size_t cut = line.size();
+        for (const std::string_view write : {"render.filepath", ".save(", "imwrite", "\"-o\"", "'-o'", " -o "}) {
+            cut = std::min(cut, line.find(write));
+        }
+        out += line.substr(0, cut);
+        out += '\n';
+        at = end + 1;
+    }
+    return out;
+}
+
 // `cc_cave3-12.blend` and `cc_cave3.blend1` are versions of `cc_cave3`.
 std::string familyOf(std::string_view path) {
     std::string stem(stemOf(path));
@@ -682,6 +699,15 @@ static Plan judgeFiles(const Facts& facts, Level level, const std::function<void
                 tick();
                 if (!knownExtension(q) && q.find('*') == std::string::npos && q.find(' ') == std::string::npos) {
                     add(names.inFolder(q));
+                }
+            }
+            // A picture or a Blender file it names by name or pattern, not by a folder, may be what it starts from.
+            for (const std::string& n : fileNamesIn(readPartOf(s.text))) {
+                tick();
+                for (const std::string& p : n.find('*') != std::string::npos ? names.matching(n) : names.find(n, dirOf(s.path)).files) {
+                    if (under(p, "art/") && (isPicture(p) || isBlend(p))) {
+                        sourceData.insert(p);
+                    }
                 }
             }
         }

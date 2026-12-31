@@ -534,7 +534,7 @@ TEST_CASE("the data a source script names stays, whatever its round", "[cleanup]
     }
     w.agent("art/src/blender/build.py", 1).agent("art/work/copies/build.py", 1);
     w.f.scripts.push_back({"art/src/blender/build.py", "W='art/work/walls'\nfor n in ('weld.npz','heights.npy','plants.pkl','shell.obj','maps/shell_normal.png',"
-                                                      "'shell_height.png','look.png','shell.glb'):\n    load(W, n)\n"});
+                                                      "'shell_height.png','shell.glb'):\n    load(W, n)\n"});
     w.f.scripts.push_back({"art/work/copies/build.py", "load('art/work/copies/copy.npz')"}); // not a source: its round rules
     for (const Level l : kLevels) {
         for (const char* f : {"art/work/walls/weld.npz", "art/work/walls/heights.npy", "art/work/walls/plants.pkl", "art/work/walls/shell.obj",
@@ -632,4 +632,37 @@ TEST_CASE("one long render does not set what full length is, and is not lost", "
     CHECK(w.of("renders/song_v2.mp4") == Action::Keep); // the long one is beside the two, not one of them
     CHECK(w.of("renders/song_v1.mp4") == Action::Go);
     CHECK(w.of("renders/check.mp4") == Action::Go);
+}
+
+TEST_CASE("a picture or stage file a source script names stays, unless the script writes it there", "[cleanup]") {
+    World w;
+    const std::string d = "art/work/walls/";
+    for (const char* f : {"atlas_e.png", "sheet_1.png", "sheet_2.png", "stage.blend", "before.png", "preview.png", "out.png", "cv.png",
+                          "cli.png", "after.png", "unnamed.png"}) {
+        w.agent(d + f, 1);
+    }
+    w.f.links[d + "stage.blend"] = {};
+    w.agent("art/work/copies/old.png", 1).made("renders/plate.png", 1, MadeKind::Still);
+    w.agent("art/src/blender/protos.py", 1).agent("art/work/copies/protos.py", 1);
+    w.f.scripts.push_back({"art/src/blender/protos.py", "W = 'art/work/walls'\n"
+                                                       "atlas = load(W, 'atlas_e.png')\n"
+                                                       "for f in glob(W + '/sheet_*.png'): load(f)\n"
+                                                       "open_mainfile(filepath='art/work/walls/stage.blend')\n"
+                                                       "compare('renders/plate.png')\n"
+                                                       "scene.render.filepath = 'art/work/walls/preview.png'\n"
+                                                       "Image.open('art/work/walls/before.png').save('art/work/walls/after.png')\n"
+                                                       "img.save('art/work/walls/out.png')\n"
+                                                       "cv2.imwrite('art/work/walls/cv.png', x)\n"
+                                                       "run(['tool', '-o', 'art/work/walls/cli.png'])\n"});
+    w.f.scripts.push_back({"art/work/copies/protos.py", "load('art/work/copies/old.png')"}); // not a source
+    for (const Level l : kLevels) {
+        for (const char* f : {"atlas_e.png", "sheet_1.png", "sheet_2.png", "stage.blend", "before.png"}) {
+            CHECK(w.of(d + f, l) == Action::Keep);
+        }
+        for (const char* f : {"preview.png", "out.png", "cv.png", "cli.png", "after.png", "unnamed.png"}) {
+            CHECK(w.of(d + f, l) == Action::Go);
+        }
+        CHECK(w.of("art/work/copies/old.png", l) == Action::Go);
+    }
+    CHECK(w.of("renders/plate.png", Level::Least) == Action::Go);
 }
