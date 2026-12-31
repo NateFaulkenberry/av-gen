@@ -62,9 +62,11 @@ GoLiveFacts GoLiveFacts::from(const StudioStore& store) {
     if (const AgentTask* w = store.agents.writer()) {
         f.agentHoldsWriter = true;
         f.agentLabel = w->label;
+        f.agentName = w->assistant;
     } else if (const AgentTask* a = store.agents.active(); a != nullptr && a->phase == AgentTask::Phase::Deciding) {
         f.agentDeciding = true;
         f.agentLabel = a->label;
+        f.agentName = a->assistant;
     }
     if (store.session.transaction && store.session.transaction->state == "open") {
         f.gestureOpen = true;
@@ -110,10 +112,10 @@ std::vector<GoLiveRow> GoLiveGate::rows() const {
         GoLiveRow r{GoLiveRowId::Agent, GoLiveRowState::Ok, "No agent task is working", {}};
         if (state_ == GoLiveState::StoppingTask || (stopping_ && f.agentHoldsWriter)) {
             r.state = GoLiveRowState::Blocker;
-            r.text = "Stopping Claude";
+            r.text = "Stopping " + f.agentName;
         } else if (f.agentHoldsWriter) {
             r.state = GoLiveRowState::Blocker;
-            r.text = (waiting_ ? "Waiting for Claude to finish" : "Claude is working") + quoted(f.agentLabel);
+            r.text = (waiting_ ? "Waiting for " + f.agentName + " to finish" : f.agentName + " is working") + quoted(f.agentLabel);
             if (!stopError_.empty()) {
                 r.text += fmt::format(" (stop failed: {})", stopError_);
             }
@@ -122,7 +124,7 @@ std::vector<GoLiveRow> GoLiveGate::rows() const {
             }
         } else if (f.agentDeciding) {
             r.state = GoLiveRowState::Info;
-            r.text = "A plan from Claude is waiting; it stays unanswered during the show" + quoted(f.agentLabel);
+            r.text = "A plan from " + f.agentName + " is waiting; it stays unanswered during the show" + quoted(f.agentLabel);
         }
         out.push_back(std::move(r));
     }

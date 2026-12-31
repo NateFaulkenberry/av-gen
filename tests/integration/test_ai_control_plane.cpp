@@ -260,10 +260,12 @@ TEST_CASE("The role text, the tools and the ambient context reach the model", "[
         // ADR-2419: the art lane's Blender tools are in the assistant's registry but are the art agent's alone.
         offered += api::attachOffersTool(tool->definition.name) && !ai::isArtTool(tool->definition.name) ? 1 : 0;
     }
-    // ADR-3157: and project.save, which the orchestrator alone is offered (the lifecycle's other four never are).
-    ++offered;
+    // ADR-3157, ADR-3413: and project.save and project.export, which the orchestrator alone is offered (the lifecycle's other
+    // four never are).
+    offered += 2;
     CHECK(names.size() == offered);
     CHECK(std::find(names.begin(), names.end(), "project_save") != names.end());
+    CHECK(std::find(names.begin(), names.end(), "project_export") != names.end());
     CHECK(std::find(names.begin(), names.end(), "project_save_as") == names.end());
     CHECK(std::find(names.begin(), names.end(), "parameter_set") != names.end());
     CHECK(std::find(names.begin(), names.end(), "transaction_begin") == names.end());

@@ -105,7 +105,7 @@ std::string weeklyShareText(const WeeklyReading& weekly) {
 
 UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double seconds, std::string_view account,
                           const WeeklyReading& weekly, std::string_view orchestratorModel,
-                          const std::map<std::string, std::string>& agentModels) {
+                          const std::map<std::string, std::string>& agentModels, std::string_view reporter) {
     UsageSummary s;
     s.heading = fmt::format("Usage  #{}", iteration);
     if (seconds >= 0.0) {
@@ -129,8 +129,8 @@ UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double s
         s.note = "No usage was reported for this iteration.";
     }
     if (weekly.before && weekly.after) {
-        s.weekly = fmt::format("Weekly limit: {:.1f}% -> {:.1f}% across this iteration (from Claude Code's reports)",
-                               *weekly.before * 100.0, *weekly.after * 100.0);
+        s.weekly = fmt::format("Weekly limit: {:.1f}% -> {:.1f}% across this iteration (from {}'s reports)",
+                               *weekly.before * 100.0, *weekly.after * 100.0, reporter);
     }
     return s;
 }

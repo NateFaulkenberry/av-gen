@@ -30,6 +30,7 @@
 #include "ai/agent_roles.hpp"
 #include "ai/file_access.hpp"
 #include "ai/claude_session.hpp"
+#include "ai/gemini_session.hpp"
 #include "ai/delegation.hpp"
 #include "ai/claude_stream.hpp"
 #include "ai/main_thread_queue.hpp"
@@ -72,9 +73,25 @@ struct ClaudeSetup {
     bool operator==(const ClaudeSetup&) const = default;
 };
 
+// Where the plane runs Gemini (ADR-3400): the person's own Antigravity CLI. Nothing of its sign-in is here.
+struct GeminiSetup {
+    std::filesystem::path executable; // the person's `agy`
+    std::string signer = kGoogleSigned; // what its signature must satisfy
+    std::filesystem::path home;       // whose sign-in it is
+    std::string model;                // "gemini-helium"; empty: the default
+    std::string effort;               // empty: high
+    AgentPlan agents;                 // empty models: the orchestrator's
+    // The person read what goes to Google and agreed. Until then nothing is sent, whoever asks.
+    bool noticeAccepted = false;
+    std::vector<std::pair<std::string, std::string>> extraEnvironment; // the test harness's
+    std::filesystem::path usageDir;   // as ClaudeSetup's
+    std::chrono::milliseconds limitGrace{20'000};
+    bool operator==(const GeminiSetup&) const = default;
+};
+
 // The conversation a project's assistant continues: what the journal's `session` record holds.
 struct ClaudeConversation {
-    std::string claudeSession;    // the Claude Code session id; empty before the first message
+    std::string claudeSession;    // the Claude Code session id (Gemini: agy's conversation); empty before the first message
     std::string account;          // the account it last ran on
     std::uint64_t generation = 0; // bumps when either changes
     // OQ6: the last time a transcript could not be used, the new session was briefed from the journal. `replaced` is
@@ -105,6 +122,18 @@ public:
     // next message resumes the same conversation (by its transcript's absolute path) on the new account.
     void setClaude(ClaudeSetup setup);
     [[nodiscard]] ClaudeSetup claude() const;
+    // ADR-3400: which assistant the next request is given to. A request keeps the one it was given to, through a pause too, and
+    // the other's conversation stays as it is. False, with nothing changed, while a request runs, waits or is paused.
+    bool setAssistant(AssistantKind kind);
+    [[nodiscard]] AssistantKind assistant() const;
+    void setGemini(GeminiSetup setup);
+    [[nodiscard]] GeminiSetup gemini() const;
+    // The person knows that this project's chat, notes and pictures now go to Google. A project whose folder was not named here
+    // is not sent (an empty path: the chat before a project is open). The app names one with no Claude chat by itself.
+    void allowProjectForGemini(std::optional<std::filesystem::path> folder); // empty: no project
+    // What the other assistant did in this project since `kind` last worked in it, told to it with its next request. The
+    // journal's; unset: the plane's own requests of this run. Empty: nothing. Called on the worker.
+    void setHandover(std::function<std::string(AssistantKind kind)> handover);
     // The relay Claude Code starts as its MCP server: Studio's own executable, `mcp --attach`.
     void setRelay(std::filesystem::path executable, std::vector<std::string> arguments = {"mcp", "--attach"});
     // ADR-2452: Studio's skills plugin folder (studio_plugin.hpp), resolved by the app; empty: no skills.
@@ -144,6 +173,7 @@ public:
     [[nodiscard]] nlohmann::json liveByAgent(double orchestratorSeconds) const;
     // True when there is a `claude` to run, an account folder to run it in and a relay for it to start.
     [[nodiscard]] bool configured() const;
+    [[nodiscard]] std::string unconfiguredReason(AssistantKind kind) const;
     // Why not, in a sentence a person can act on. Empty when configured.
     [[nodiscard]] std::string unconfiguredReason() const;
 
@@ -151,11 +181,16 @@ public:
     // The open project's folder (the child's working directory and the only folder it may Read) and the conversation
     // to continue there (the journal's; empty: a new one). A different folder ends the child once no task needs it.
     // Without a folder the plane works in a scratch folder of its own.
-    void setProject(std::filesystem::path folder, std::string resumeSession = {});
+    void setProject(std::filesystem::path folder, std::string resumeSession = {}, std::string resumeGemini = {});
+    // ADR-3414: the project's folder was renamed or moved: the same project, and the same conversation goes on in it.
+    void projectMoved(std::filesystem::path folder);
+    // A request runs or is paused; one that only waits for an approval does not count.
+    [[nodiscard]] bool taskActive() const;
     // ADR-3082: what changed in the model or effort (the assistant's or an agent's) when a message started a new Claude
     // session with it; each line once, oldest first ("Model: Opus -> Sonnet").
     [[nodiscard]] std::vector<std::string> takeConfigNotices();
     [[nodiscard]] ClaudeConversation conversation() const;
+    [[nodiscard]] ClaudeConversation geminiConversation() const;
     // OQ6: what a new session is briefed with when the conversation's transcript is missing or Claude Code refuses to
     // resume it -- Studio's Create installs the journal's (`app::journalPrimer`). Called on the worker; unset: the
     // plane's own history of requests and outcomes this run.
@@ -164,6 +199,7 @@ public:
     [[nodiscard]] std::map<std::string, RateLimitInfo> rateLimits() const;
     // The Claude session for the current project (tests; the log). Null before the first message.
     [[nodiscard]] ClaudeSession* claudeSession() { return claude_.get(); }
+    [[nodiscard]] GeminiSession* geminiSession() { return gemini_.get(); }
 
     // ---- the tool surface ----------------------------------------------------------------------
     [[nodiscard]] const ToolRegistry& tools() const { return session_->tools(); }
@@ -249,11 +285,14 @@ private:
     // The next user message: the words, their briefing and the project as it is now. Empty when `task` was cancelled first.
     [[nodiscard]] std::optional<std::string> compose(AgentTask& task, const std::string& text, const std::string& briefing);
     [[nodiscard]] Result<void> ensureClaude();
+    [[nodiscard]] Result<void> ensureGemini();
+    void ensureScratchLocked(); // configMutex_ held
+    void takeUsage(AssistantKind kind, const std::string& account, const RateLimitInfo& info);
+    [[nodiscard]] std::string handoverText(AssistantKind kind);
     void endChildIfDue();
     // ADR-2413: DelegationStarted / DelegationFinished activities for what the ledger has learned since the last call.
     void syncDelegations(AgentTask& task, Drive& d);
-    [[nodiscard]] bool taskActive() const;
-    [[nodiscard]] std::string primerText();
+    [[nodiscard]] std::string primerText(AssistantKind kind);
 
     app::JobSystem* jobs_;
     // Declared in this order: the host owns the queue the session marshals onto; the runner is a client of the
@@ -269,11 +308,17 @@ private:
 
     mutable std::mutex configMutex_; // setup_, relay_, project_, resume_, configNotices_
     ClaudeSetup setup_;
+    AssistantKind assistant_ = AssistantKind::Claude; // and the Gemini side of what is below
+    GeminiSetup geminiSetup_;
+    std::optional<std::filesystem::path> geminiProject_;
+    std::string resumeGemini_;
+    std::function<std::string(AssistantKind)> handover_;
     std::vector<std::string> configNotices_;
     std::filesystem::path relay_;
     std::filesystem::path pluginDir_; // ADR-2452
     std::vector<std::string> relayArguments_{"mcp", "--attach"};
     std::filesystem::path project_;
+    std::vector<std::filesystem::path> formerFolders_; // project_'s, before it was renamed or moved
     std::filesystem::path scratch_;
     std::string resume_;
     std::chrono::milliseconds idleClose_{std::chrono::minutes{10}};
@@ -287,11 +332,13 @@ private:
 
     std::mutex claudeMutex_; // claude_: the worker drives it, the main thread may end it between tasks
     std::unique_ptr<ClaudeSession> claude_;
+    std::unique_ptr<GeminiSession> gemini_; // as claude_
 
     mutable std::mutex taskMutex_; // current_, history_, conversation_, rateLimits_
     std::shared_ptr<AgentTask> current_;
     std::vector<std::shared_ptr<AgentTask>> history_;
     ClaudeConversation conversation_;
+    ClaudeConversation geminiConversation_;
     std::map<std::string, RateLimitInfo> rateLimits_;
     // The drive of the current task while it is between jobs (Paused). One task at a time, so at most one.
     mutable std::mutex driveMutex_;

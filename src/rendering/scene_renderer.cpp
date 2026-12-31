@@ -282,6 +282,40 @@ Result<void> SceneRenderer::initPart(int part) {
     return part + 1 == kInitParts ? initTail() : Result<void>{};
 }
 
+RendererPrime::RendererPrime(gpu::Context& context, gpu::ShaderLibrary& shaders)
+    : context_(context), shaders_(shaders), prime_(std::make_shared<gpu::PipelinePrime>()) {}
+
+RendererPrime::~RendererPrime() = default;
+
+Result<RendererPrime::State> RendererPrime::step() {
+    if (part_ < SceneRenderer::kInitParts) {
+        if (!renderer_) {
+            renderer_ = std::make_unique<SceneRenderer>(context_, shaders_);
+        }
+        const gpu::PipelinePrimeScope scope(prime_);
+        if (auto r = renderer_->primePart(part_); !r) {
+            return std::unexpected(r.error());
+        }
+        if (++part_ == SceneRenderer::kInitParts) {
+            renderer_.reset();
+            waitingSince_ = std::chrono::steady_clock::now();
+        }
+        return State::More;
+    }
+    const bool compiling = gpu::primeCompiling(context_.device(), *prime_);
+    if (!prime_->failures.empty()) {
+        std::string all;
+        for (const std::string& f : prime_->failures) {
+            all += (all.empty() ? "" : "; ") + f;
+        }
+        return fail("a shader did not compile: {}", all);
+    }
+    if (compiling && std::chrono::steady_clock::now() - waitingSince_ < std::chrono::minutes(10)) {
+        return State::Waiting;
+    }
+    return State::Done; // after 10 minutes the renderer's own setup waits for what is left
+}
+
 Result<void> SceneRenderer::initPartImpl(int part) {
     if (part == 0) {
         initErrors_ = gpu::ErrorWindow(context_.errors()); // ADR-3274: this renderer's errors, not the process's
@@ -7406,8 +7440,91 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // ---- pass 3: the 2D composition over the finished picture (ADR-083) ----
     // Display-referred, after the tone map, loading the target rather than clearing it. Nothing
     // here knows what the scene was; that is the point.
-    if (overlay_ != nullptr) {
-        overlay_->encodeOverlay(encoder, target);
+    // ADR-3394: a shader layer of the stage over redraws one layer of it, at the output's size and in display colours.
+    {
+        struct Effects final : OverlayEffects {
+            const shaders::ShaderLayerSet* set = nullptr;
+            ShaderStack* stack = nullptr;
+            gpu::TransientPool* textures = nullptr;
+            gpu::FrameTimeline* timeline = nullptr;
+            ShaderFrameContext context;
+            std::vector<std::uint32_t> ran;
+            std::uint32_t drawn = 0;
+
+            [[nodiscard]] ShaderLayerGpu* on(const shaders::ShaderLayer& layer, std::uint32_t source) const {
+                if (layer.stage != shaders::LayerStage::Over || layer.source != source || !layer.shown()) {
+                    return nullptr;
+                }
+                ShaderLayerGpu* gpuLayer = stack->find(layer.id);
+                return gpuLayer != nullptr && gpuLayer->usable() && !gpuLayer->drawsError() ? gpuLayer : nullptr;
+            }
+            [[nodiscard]] bool affects(std::uint32_t source) const override {
+                return std::any_of(set->layers().begin(), set->layers().end(), [&](const auto& l) { return on(*l, source) != nullptr; });
+            }
+            [[nodiscard]] gpu::TransientPool& pool() override { return *textures; }
+            // Every one on this source, in the layers' order, each reading what the one before it made.
+            gpu::TransientTexture run(wgpu::CommandEncoder& encoder, std::uint32_t source, gpu::TransientTexture picture) override {
+                for (const auto& layer : set->layers()) {
+                    ShaderLayerGpu* gpuLayer = on(*layer, source);
+                    if (gpuLayer == nullptr) {
+                        continue;
+                    }
+                    ran.push_back(layer->id);
+                    ShaderFrameContext ctx = context;
+                    ctx.width = picture.width;
+                    ctx.height = picture.height;
+                    ctx.layerImage = picture.view;
+                    gpuLayer->renderPasses(encoder, *layer, ctx);
+                    const gpu::TransientTexture made = textures->acquire(picture.width, picture.height, kHdrFormat);
+                    wgpu::RenderPassColorAttachment color{};
+                    color.view = made.view;
+                    color.loadOp = wgpu::LoadOp::Clear;
+                    color.storeOp = wgpu::StoreOp::Store;
+                    color.clearValue = {0.0, 0.0, 0.0, 0.0};
+                    wgpu::RenderPassDescriptor pass{};
+                    const std::string cost = fmt::format("over-layer {}", layer->id);
+                    pass.label = cost.c_str();
+                    pass.colorAttachmentCount = 1;
+                    pass.colorAttachments = &color;
+                    pass.timestampWrites = timeline->mark("shaderlayer/over", gpu::FrameTimeline::PassKind::Render);
+                    gpu::encodePass(timeline, encoder, pass, picture.width, picture.height, [&](wgpu::RenderPassEncoder& rp, bool) {
+                        if (layer->opacity < 1.0f) { // ADR-3390: over what it read, which here is the layer itself
+                            if (auto r = stack->drawInput(rp, kHdrFormat, picture.view); !r) {
+                                log::error("shader layer '{}': {}", layer->name, r.error().message);
+                            }
+                        }
+                        gpuLayer->drawOutput(rp, kHdrFormat, false, *layer, ctx);
+                    });
+                    ++drawn;
+                    textures->release(picture);
+                    picture = made;
+                }
+                return picture;
+            }
+        } effects;
+        const bool any = overlay_ != nullptr && layerSet != nullptr &&
+                         std::any_of(layerSet->layers().begin(), layerSet->layers().end(),
+                                     [](const auto& l) { return l->stage == shaders::LayerStage::Over; });
+        if (any) {
+            effects.set = layerSet;
+            effects.stack = shaderStack_.get();
+            effects.textures = pool_.get();
+            effects.timeline = timeline_.get();
+            effects.context = shaderCtx;
+        }
+        if (overlay_ != nullptr) {
+            overlay_->encodeOverlay(encoder, target, any ? &effects : nullptr);
+        }
+        if (any) {
+            stats_.drawCalls += effects.drawn;
+            for (const auto& layer : layerSet->layers()) { // its source did not show: it starts over when that comes back
+                if (layer->stage == shaders::LayerStage::Over && std::find(effects.ran.begin(), effects.ran.end(), layer->id) == effects.ran.end()) {
+                    if (auto* gpuLayer = shaderStack_->find(layer->id)) {
+                        gpuLayer->noteFadedOut();
+                    }
+                }
+            }
+        }
     }
     timeline_->resolve(encoder);
     pool_->endFrame();

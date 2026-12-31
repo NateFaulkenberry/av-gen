@@ -17,6 +17,7 @@
 //     {"NAME": "center","TYPE": "point2D", "DEFAULT": [0.5, 0.5]},
 //     {"NAME": "invert","TYPE": "bool", "DEFAULT": false},
 //     {"NAME": "steps", "TYPE": "long", "DEFAULT": 4, "MIN": 1, "MAX": 16},
+//     {"NAME": "shape", "TYPE": "long", "VALUES": [0, 1, 2], "LABELS": ["Round", "Square", "Star"], "DEFAULT": 1},
 //     {"NAME": "flash", "TYPE": "event"}
 //   ],
 //   "PASSES": [
@@ -45,10 +46,14 @@
 //   sceneProject(world) -> vec3<f32>  xy = uv of a world position, z = its distance (negative when it is behind the camera)
 //   sceneHidden(world, margin) -> f32 1 where the scene stands in front of a world position, 0 where it can be seen
 //   sceneCamera.position              the camera
+// An input of TYPE "image" (one at most, ADR-3394) makes the layer an effect on a composition layer, words or a shape:
+//   var <NAME>: texture_2d<f32>   that layer alone, in display colours multiplied by their alpha, 0 where it is empty
+// The layer then returns the same: display colours multiplied by their alpha.
 // INPUT types map to: float -> f32, long -> i32, bool -> u32 (0/1), color -> vec4<f32>,
 // point2D -> vec2<f32>, event -> f32 (1 for one frame). Layout follows WGSL uniform rules.
 
 #include "core/error.hpp"
+#include "params/parameter.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -67,6 +72,9 @@ struct InputDesc {
     std::vector<float> defaultValue;     // component count per type (1, 1, 1, 4, 2, 1)
     std::vector<float> minValue;         // empty = type default (float 0, long 0, point2D 0, color 0)
     std::vector<float> maxValue;         // empty = type default (float 1, long 10, point2D 1, color 1)
+    // A long's named values, from VALUES and LABELS as ISF has them. LABELS alone counts up from MIN; VALUES alone is
+    // named by its numbers. Without MIN and MAX the range is the listed values'.
+    std::vector<params::ParamChoice> choices;
     [[nodiscard]] std::size_t componentCount() const;
     [[nodiscard]] std::size_t byteSize() const;   // WGSL size of the field
     [[nodiscard]] std::size_t alignment() const;  // WGSL alignment of the field
@@ -89,6 +97,7 @@ struct ShaderDescription {
     std::vector<InputDesc> inputs;
     std::vector<PassDesc> passes; // at least one (a default output pass is added when empty)
     bool depth = false;           // "DEPTH": reads the scene's depth and camera (ADR-3330)
+    std::string image;            // the name of its "image" input: the composition layer it reads (ADR-3394); empty for none
     bool surface = false;         // the body defines `surface`, not `mainImage` (ADR-3345, surface_shader.hpp)
 };
 

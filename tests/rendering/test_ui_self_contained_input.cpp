@@ -236,7 +236,7 @@ TEST_CASE("Overview: a real click on a row's Import, then on Import all, makes t
     r.location = rig.projects;
     REQUIRE(rig.controller->newProject(r));
     REQUIRE(rig.until([&] { return rig.store.session.projectOpen() && !rig.controller->busy(); }));
-    const fs::path folder = rig.projects / "Tide";
+    const fs::path folder = rig.projects / "Tide.avgen";
 
     // The music and a stem live outside the project, as an example's or a desktop file does.
     writeWav(rig.songs / "Song.wav", 220.0);
@@ -364,5 +364,5 @@ TEST_CASE("A file from a folder the assistant may not read can still be attached
     create.client = rig.client.get();
     REQUIRE(create.attachFiles({outside.string()}));
     CHECK(create.attachments() == std::vector<std::string>{"references/brief.txt"});
-    CHECK(fs::is_regular_file(rig.projects / "Tide" / "references" / "brief.txt"));
+    CHECK(fs::is_regular_file(rig.projects / "Tide.avgen" / "references" / "brief.txt"));
 }

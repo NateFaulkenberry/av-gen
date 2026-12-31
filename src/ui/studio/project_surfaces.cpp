@@ -1,5 +1,6 @@
 #include "ui/studio/project_surfaces.hpp"
 
+#include "app/project_package.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
@@ -255,11 +256,11 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
 
 // The Location row (ADR-2660): the folder the person chose, read-only, and Choose... for the native folder chooser.
 // There is no default folder; when nothing has been chosen the field says so and Create waits for it.
-void locationRow(ProjectController& c, SurfaceState& ui, const SurfaceHost& host, float column) {
+void locationRow(ProjectController& c, fs::path& location, const SurfaceHost& host, float column) {
     const float chooseWidth = ImGui::CalcTextSize("Choose...").x + 2.0f * kit::metrics().dialogButtonPadX;
     kit::formLabel("Location", column,
                    ImGui::GetContentRegionAvail().x - column - ImGui::GetStyle().ItemSpacing.x * 2.0f - chooseWidth);
-    std::string shown = ui.location.empty() ? std::string() : displayLocation(ui.location, c.settings().home);
+    std::string shown = location.empty() ? std::string() : displayLocation(location, c.settings().home);
     // A path too long for the field keeps its end, the folder the project goes in, as Finder does: ".../Shows/2027".
     const float fieldInner = ImGui::CalcItemWidth() - 2.0f * ImGui::GetStyle().FramePadding.x;
     while (ImGui::CalcTextSize(shown.c_str()).x > fieldInner) {
@@ -274,14 +275,14 @@ void locationRow(ProjectController& c, SurfaceState& ui, const SurfaceHost& host
     ImGui::InputTextWithHint("##location", "Choose a folder for the project", shown.data(), shown.size() + 1,
                              ImGuiInputTextFlags_ReadOnly);
     ImGui::EndDisabled();
-    if (!ui.location.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("%s", ui.location.string().c_str());
+    if (!location.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", location.string().c_str());
     }
     ImGui::SameLine();
     if (ImGui::Button("Choose...##location", ImVec2(chooseWidth, 0.0f)) && host.pickFolder) {
-        host.pickFolder(ui.location, [&ui](std::string folder) {
+        host.pickFolder(location, [&location](std::string folder) { // the surfaces' own, for as long as the window
             if (!folder.empty()) {
-                ui.location = folder;
+                location = folder;
             }
         });
     }
@@ -402,12 +403,11 @@ void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHo
         ui.focusName = false;
     }
     ImGui::InputTextWithHint("##name", "Tide Garden", ui.name.data(), ui.name.size());
-    locationRow(c, ui, host, column);
+    locationRow(c, ui.location, host, column);
     const std::string name = cleanProjectName(ui.name.data());
     if (!name.empty() && !ui.location.empty()) {
         kit::formIndent(column);
-        kit::caption("Creates " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home) +
-                     "/");
+        kit::caption("Creates " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home));
     }
 
     kit::gap(kit::Gap::Section);
@@ -478,15 +478,14 @@ void drawSaveAsSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& 
         ui.focusName = false;
     }
     ImGui::InputText("##save-as-name", ui.copyName.data(), ui.copyName.size());
-    locationRow(c, ui, host, column);
+    locationRow(c, ui.location, host, column);
     std::string problem = projectNameProblem(ui.copyName.data());
     if (problem.empty() && ui.location.empty()) {
         problem = "Choose where the project goes";
     }
     if (const std::string name = cleanProjectName(ui.copyName.data()); !name.empty() && !ui.location.empty()) {
         kit::formIndent(column);
-        kit::caption("Saves to " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home) +
-                     "/");
+        kit::caption("Saves to " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home));
     }
     const kit::DialogButton buttons[] = {
         {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
@@ -500,6 +499,143 @@ void drawSaveAsSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& 
         close = true;
     }
     endSheet(host, close);
+}
+
+// ---- Export for Sharing (ADR-3413) ----
+
+void drawExportSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
+    ExportModel& m = ui.exporting;
+    if (!beginSheet(host, "Export for Sharing##studio", m.wanted, kSheetWidth)) {
+        return;
+    }
+    m.wanted = false;
+    const float column = kit::metrics().formLabelColumn;
+    kit::formLabel("Name", column);
+    if (m.focusName) {
+        ImGui::SetKeyboardFocusHere();
+        m.focusName = false;
+    }
+    ImGui::InputText("##export-name", m.name.data(), m.name.size());
+    locationRow(c, m.location, host, column);
+    if (const fs::path target = m.target(); !target.empty()) {
+        kit::formIndent(column);
+        kit::caption("Saves to " + displayLocation(target, c.settings().home));
+    }
+
+    const std::optional<app::exporting::Contents> contents = m.contents();
+    kit::gap(kit::Gap::Section);
+    kit::strong("Also include");
+    app::exporting::Boxes boxes = m.boxes();
+    const auto box = [&](const char* label, bool& on, const app::exporting::Line* line, bool looking) {
+        const bool none = contents && line != nullptr && line->what.empty() && !looking;
+        ImGui::BeginDisabled(none && !on);
+        ImGui::Checkbox(label, &on);
+        ImGui::EndDisabled();
+        if (looking) {
+            kit::sameLineRight(ImGui::CalcTextSize("Looking...").x);
+            kit::muted("Looking...");
+        } else if (none) {
+            kit::sameLineRight(ImGui::CalcTextSize("none").x);
+            kit::muted("none");
+        } else if (contents && line != nullptr) {
+            const std::string text = line->what + ", " + sizeWords(line->bytes);
+            kit::sameLineRight(ImGui::CalcTextSize(text.c_str()).x);
+            kit::muted(text);
+        }
+    };
+    // The sources are not looked for before they are asked for, so nothing is said about them until then.
+    box("Blender and Houdini source files", boxes.sources, contents && boxes.sources ? &contents->sources : nullptr, m.lookingForSources());
+    box("Finished videos", boxes.videos, contents ? &contents->videos : nullptr, false);
+    box("Live recordings", boxes.recordings, contents ? &contents->recordings : nullptr, false);
+    if (boxes != m.boxes()) {
+        m.setBoxes(boxes);
+    }
+    if (contents && boxes.sources && !m.lookingForSources() && !contents->withoutSource.empty()) {
+        std::string names;
+        for (const std::string& name : contents->withoutSource) {
+            names += (names.empty() ? "" : ", ") + name;
+        }
+        kit::caption("No source file found for " + names, true);
+    }
+
+    kit::gap(kit::Gap::Section);
+    kit::strong("What goes in");
+    if (!contents) {
+        kit::muted("Reading the project's files...");
+    } else {
+        const auto row = [](const std::string& what, std::uint64_t bytes) {
+            const std::string size = sizeWords(bytes);
+            kit::label(what);
+            kit::sameLineRight(ImGui::CalcTextSize(size.c_str()).x);
+            kit::muted(size);
+        };
+        for (const app::exporting::Line& line : contents->lines) {
+            row(line.what, line.bytes);
+        }
+        for (const auto& [on, line] : {std::pair{boxes.sources, &contents->sources}, {boxes.videos, &contents->videos},
+                                       {boxes.recordings, &contents->recordings}}) {
+            if (on && !line->what.empty()) {
+                row(line->what, line->bytes);
+            }
+        }
+        const std::string total = "Total " + sizeWords(contents->total(boxes));
+        kit::sameLineRight(ImGui::CalcTextSize(total.c_str()).x);
+        kit::strong(total);
+    }
+
+    const std::string problem = m.problem();
+    if (!m.error.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
+        ImGui::TextWrapped("%s", m.error.c_str());
+        ImGui::PopStyleColor();
+    }
+    const bool asking = m.replacing();
+    if (asking) {
+        ImGui::TextWrapped("%s is there already. Replace it?", m.target().filename().string().c_str());
+    }
+    const kit::DialogButton buttons[] = {
+        {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
+        {asking ? "Replace" : "Export", asking ? kit::ButtonRole::Destructive : kit::ButtonRole::Primary, gateOf(problem.empty(), problem)},
+    };
+    const int pressed = kit::dialogFooter(buttons);
+    bool close = pressed == 0;
+    if (pressed == 1 && m.asksToReplace()) {
+        m.askToReplace();
+    } else if (pressed == 1 && host.exportProject) {
+        const auto started = host.exportProject(m.target(), m.boxes(), asking);
+        m.error = started ? std::string() : started.error().message;
+        close = started.has_value();
+    }
+    if (close) {
+        m.close();
+    }
+    endSheet(host, close);
+}
+
+// The export that is running: how far it is, and the way to stop it.
+void drawExportRunning(SurfaceState& ui, const SurfaceHost& host) {
+    auto& exporter = app::exporting::Exporter::shared();
+    const app::exporting::State state = exporter.state();
+    if (!beginSheet(host, "Exporting##studio", ui.exportWanted && state.running, kQuestionWidth)) {
+        ui.exportWanted = false;
+        return;
+    }
+    ui.exportWanted = false;
+    kit::title("Exporting " + app::package::shownName(state.target));
+    if (!state.who.empty()) {
+        kit::muted("Started by the assistant");
+    }
+    ImGui::ProgressBar(static_cast<float>(state.progress), ImVec2(-1.0f, 0.0f), "");
+    kit::muted(state.stopping ? std::string("Stopping...") : state.phase, true);
+    const kit::DialogButton buttons[] = {
+        {"Stop Export", kit::ButtonRole::Destructive, gateOf(!state.stopping, "It is stopping")},
+        {"Close", kit::ButtonRole::Cancel, session::Gate::ok()},
+    };
+    const int pressed = kit::dialogFooter(buttons);
+    if (pressed == 0) {
+        exporter.stop();
+    }
+    endSheet(host, pressed == 1 || !state.running);
 }
 
 // ---- a flow's question ----
@@ -533,7 +669,7 @@ void drawAsk(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
         const float column = kit::metrics().formLabelColumn;
         kit::formLabel("Name", column);
         ImGui::InputText("##copy-name", ui.copyName.data(), ui.copyName.size());
-        locationRow(c, ui, host, column);
+        locationRow(c, ui.location, host, column);
         std::string problem = projectNameProblem(ui.copyName.data());
         if (problem.empty() && ui.location.empty()) {
             problem = "Choose where the copy goes";
@@ -632,7 +768,7 @@ void drawFailure(ProjectController& c, const AppState& state, const SurfaceHost&
         } else if (pressedLabel == "Check This Project") {
             (void)c.check(f->path);
         } else if (pressedLabel == "Show in Finder" && host.revealInFinder) {
-            host.revealInFinder(f->path.parent_path());
+            host.revealInFinder(app::package::shownItem(f->path));
         } else if (pressedLabel == "Open Another...") {
             openAnother = true;
             close = true;
@@ -1038,6 +1174,10 @@ void openSaveAsSheet(SurfaceState& ui, const std::string& suggestedName) {
     ui.focusName = true;
 }
 
+void openExportSheet(SurfaceState& ui, ProjectController& controller, app::exporting::Used used) {
+    ui.exporting.open(std::move(used), controller.suggestedLocation());
+}
+
 bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host,
                           shell::WorkspaceId id, ImGuiID dockspace) {
     if (id != shell::WorkspaceId::Overview) {
@@ -1060,6 +1200,8 @@ void drawProjectSurfaces(ProjectController& controller, StudioStore& store, Surf
     flushDirection(controller, ui, state);
     drawNewProjectSheet(controller, ui, host);
     drawSaveAsSheet(controller, ui, host);
+    drawExportSheet(controller, ui, host);
+    drawExportRunning(ui, host);
     drawAsk(controller, ui, host);
     drawFailure(controller, state, host);
 }

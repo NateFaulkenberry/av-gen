@@ -96,7 +96,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        ok("project.create", json{{"path", "piece"}, {"scene", "empty"}});
+        ok("project.create", json{{"path", "piece/"}, {"scene", "empty"}});
         const std::string unique = name + std::to_string(getpid());
         fs::copy_file(writeModel("one_" + unique, 4.0f), read / "one.glb", fs::copy_options::overwrite_existing);
         fs::copy_file(writeModel("two_" + unique, 2.0f), read / "two.glb", fs::copy_options::overwrite_existing);

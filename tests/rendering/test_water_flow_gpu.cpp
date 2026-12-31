@@ -592,7 +592,7 @@ TEST_CASE("a stream made by scene.create_water plays to the frame a seek lands o
     REQUIRE(made.has_value());
     auto& session = **made;
     session.pump();
-    const auto created = session.call("project.create", json{{"path", "brook"}, {"scene", "empty"}});
+    const auto created = session.call("project.create", json{{"path", "brook/"}, {"scene", "empty"}});
     REQUIRE(created.success);
     const fs::path folder = fs::path(created.result.at("folder").get<std::string>());
     const fs::path sceneFile = folder / "brook.scene.json";

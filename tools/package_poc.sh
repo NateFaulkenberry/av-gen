@@ -134,7 +134,8 @@ for needle in "$ROOT" "$(dirname "$ROOT")" "$HOME" ${CPM_SOURCE_CACHE:+"$CPM_SOU
     echo "  strings | grep -c '$needle' = $n"
     [ "$n" = 0 ] || { grep -F -- "$needle" "$STRINGS" | head -5; die "bin/avgen contains '$needle'"; }
 done
-users="$(grep -F '/Users/' "$STRINGS" | grep -vF '/Users/runner/work/dawn/' || true)"
+# "/Users/" alone is text the export looks for (src/app/project_export.cpp), not a path.
+users="$(grep -F '/Users/' "$STRINGS" | grep -vF '/Users/runner/work/dawn/' | grep -vxF '/Users/' || true)"
 echo "  /Users/ paths other than the Dawn prebuilt's CI paths: $(printf '%s' "$users" | grep -c . || true)"
 [ -z "$users" ] || { printf '%s\n' "$users" | head -5; die "bin/avgen contains a /Users/ path"; }
 # The Apple music helper ships beside it: no private path at all.

@@ -226,7 +226,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                               : std::chrono::steady_clock::time_point::max();
     for (;;) {
         {
-            static const char* const names[] = {"start:setup",         "start:warm-renderer", "start:warm-engine",
+            static const char* const names[] = {"start:setup",         "start:compile",       "start:warm-renderer", "start:warm-engine",
                                                 "start:warm-submit",   "start:warm-wait",     "start:warm-compile",
                                                 "start:renderer",      "start:renderer-setup", "start:outputs",
                                                 "start:position",      "start:textures",      "start:started"};
@@ -241,8 +241,27 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (auto r = startSetup(); !r) {
                 return std::unexpected(r.error());
             }
-            stage_ = std::getenv("AVGEN_NO_WARMUP") == nullptr ? StartStage::WarmRenderer : StartStage::Renderer;
+            stage_ = StartStage::Prime;
             break;
+        case StartStage::Prime: {
+            // What a render's shaders compile to is not what the window's renderer already holds. Ask for all of it
+            // first and wait here, a step at a time, so that no renderer of this job compiles it on the window's thread.
+            if (!prime_) {
+                prime_ = std::make_unique<rendering::RendererPrime>(context_, shaders_);
+            }
+            const auto r = prime_->step();
+            if (!r) {
+                return std::unexpected(r.error());
+            }
+            if (*r == rendering::RendererPrime::State::Waiting) {
+                return false; // the window's frame goes next
+            }
+            if (*r == rendering::RendererPrime::State::Done) {
+                prime_.reset();
+                stage_ = std::getenv("AVGEN_NO_WARMUP") == nullptr ? StartStage::WarmRenderer : StartStage::Renderer;
+            }
+            break;
+        }
         case StartStage::WarmRenderer:
             // start()'s throwaway renderer, its init a part per step
             if (!warm_) {
@@ -552,6 +571,9 @@ Result<void> RenderJob::startSetup() {
     }
     output_ = settings_.outputPath.is_absolute() ? settings_.outputPath : (baseDir_ / settings_.outputPath);
     output_ = output_.lexically_normal();
+    if (auto may = engine_->mayWriteInProject(output_); !may) {
+        return may;
+    }
     if (settings_.outputPath.empty()) {
         return avgen::fail("render output path is empty");
     }
@@ -559,6 +581,7 @@ Result<void> RenderJob::startSetup() {
         return r;
     }
     sliceBook_->changed(); // ADR-3386: another job's costs are of another moment, and a new renderer cannot see that
+    sliceBook_->newRender(); // each pass may have one slow band forgiven again
     if (!settings_.take.empty()) { // ADR-3340
         if (!settings_.camera.film() || settings_.resume || windowed()) {
             return avgen::fail("a take is rendered whole, through the film's own camera");
@@ -990,6 +1013,8 @@ Result<void> RenderJob::startOutputs() {
         video_ = std::move(*writer);
     }
 
+    framesFolder_.follow(framesFolder());
+
     // ADR-2393: a system whose standing spawns per lifetime exceed its pool overwrites its oldest live particles. It
     // renders (the Particle VFX Lab's `saturated` does this on purpose); the render says so, by name.
     for (const scene::ParticleSystem& s : engine_->scene().particles) {
@@ -1142,6 +1167,12 @@ void RenderJob::decodeNormalRoughness(gpu::ImageF& image) {
     }
 }
 
+std::filesystem::path RenderJob::framesFolder() const {
+    const std::filesystem::path made = isSequence(settings_.output) ? output_ : output_.parent_path();
+    const std::filesystem::path moved = framesFolder_.movedTo();
+    return moved.empty() || inTrash(moved) || moved.filename() != made.filename() ? made : moved;
+}
+
 void RenderJob::encoderLoop() {
     for (;;) {
         Pending item;
@@ -1160,7 +1191,7 @@ void RenderJob::encoderLoop() {
             // An AOV, whatever the beauty output is -- including a video, where the frame itself
             // has no file. `written_` counts it like any other unit of work, so a progress bar
             // that reaches the end still means the work is done.
-            r = assets::writeExr(settings_.aovFile(aovDir_, item.index, item.aov), item.imageF.width,
+            r = assets::writeExr(settings_.aovFile(framesFolder(), item.index, item.aov), item.imageF.width,
                                  item.imageF.height, item.imageF.rgba, item.aovHalf);
             if (!r) {
                 fail(fmt::format("frame {} aov {}: {}", item.index, item.aov, r.error().message));
@@ -1171,10 +1202,10 @@ void RenderJob::encoderLoop() {
             continue;
         }
         if (settings_.output == RenderOutput::PngSequence) {
-            r = assets::writePng(settings_.frameFile(output_, item.index), item.image.width, item.image.height,
+            r = assets::writePng(settings_.frameFile(framesFolder(), item.index), item.image.width, item.image.height,
                                  item.image.rgba);
         } else if (settings_.output == RenderOutput::ExrSequence) {
-            r = assets::writeExr(settings_.frameFile(output_, item.index), item.imageF.width, item.imageF.height,
+            r = assets::writeExr(settings_.frameFile(framesFolder(), item.index), item.imageF.width, item.imageF.height,
                                  item.imageF.rgba, true);
         } else {
             r = video_->writeFrame(item.image.rgba);
@@ -2396,9 +2427,9 @@ Result<void> RenderJob::finish() {
                 if (!unstable.is_discarded()) {
                     unstable["stable"] = false;
                     unstable["reason"] = "the scene's object set changed during the render";
-                    if (!api::writeFileAtomic(aovDir_ / "materials.json", unstable.dump(2) + "\n")) { // 113
+                    if (!api::writeFileAtomic(framesFolder() / "materials.json", unstable.dump(2) + "\n")) { // 113
                         // CA-017: the stable manifest would stay beside frames it does not describe
-                        fail("cannot rewrite '" + (aovDir_ / "materials.json").string() + "' as UNSTABLE");
+                        fail("cannot rewrite '" + (framesFolder() / "materials.json").string() + "' as UNSTABLE");
                     }
                 }
             }
@@ -2643,6 +2674,9 @@ void RenderJob::cancel() {
 }
 
 std::string RenderJob::startPhase() const {
+    if (stage_ == StartStage::Prime) {
+        return "compiling this render's shaders";
+    }
     return replay_.started() && !started_ ? replay_.describe(settings_.startSeconds) : std::string{};
 }
 

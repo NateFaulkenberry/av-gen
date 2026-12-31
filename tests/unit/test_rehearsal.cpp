@@ -58,7 +58,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        ok("project.create", {{"path", "piece"}, {"scene", "empty"}});
+        ok("project.create", {{"path", "piece/"}, {"scene", "empty"}});
         ok("project.set_live_mode", {{"live", true}});
     }
     ~Rig() {

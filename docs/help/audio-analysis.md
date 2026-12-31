@@ -83,7 +83,8 @@ period, and it carries velocity. Shape it with the route's `envelope` set to `pe
 short `attack ms` and a longer `decay ms` gives it a percussive shape.
 
 **For "kick only", combine them.** Flux is summed across every bin, so a hi-hat fires `audio.onset`
-as readily as a kick does; there is no per-band onset in AV Gen. The honest recipe is to route
+as readily as a kick does. In a project with a Sonic response, `response.low` fires on low attacks only
+(40 – 120 Hz: a kick and a bass note alike). Without one, route
 `audio.onset` for the timing and gate it against `audio.bass`, or to use `audio.bass` alone.
 
 **For brightness, use `audio.spectralCentroid`.** It is already normalised.

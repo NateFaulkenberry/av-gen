@@ -311,11 +311,13 @@ const Tool* ToolRegistry::find(std::string_view name) const {
     return it == index_.end() ? nullptr : &tools_[it->second];
 }
 
-std::vector<const Tool*> ToolRegistry::all() const {
+std::vector<const Tool*> ToolRegistry::all(bool unlistedToo) const {
     std::vector<const Tool*> out;
     out.reserve(tools_.size());
     for (const Tool& tool : tools_) {
-        out.push_back(&tool);
+        if (tool.listed || unlistedToo) {
+            out.push_back(&tool);
+        }
     }
     return out;
 }
@@ -324,7 +326,9 @@ std::vector<std::string> ToolRegistry::names() const {
     std::vector<std::string> out;
     out.reserve(tools_.size());
     for (const Tool& tool : tools_) {
-        out.push_back(tool.definition.name);
+        if (tool.listed) {
+            out.push_back(tool.definition.name);
+        }
     }
     return out;
 }
@@ -333,7 +337,7 @@ std::vector<std::string> ToolRegistry::domains() const {
     std::vector<std::string> out;
     for (const Tool& tool : tools_) {
         std::string d = tool.definition.domain();
-        if (std::find(out.begin(), out.end(), d) == out.end()) {
+        if (tool.listed && std::find(out.begin(), out.end(), d) == out.end()) {
             out.push_back(std::move(d));
         }
     }

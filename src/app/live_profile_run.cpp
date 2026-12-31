@@ -24,7 +24,7 @@
 #include "rendering/sdf_renderer.hpp"
 #include "scene/composition.hpp"
 
-#include "avgen_build_info.hpp"
+#include "core/build_info.hpp"
 
 #include <fmt/format.h>
 
@@ -137,9 +137,9 @@ void Application::fillLiveProfileConditions(LiveProfileRecord& record, bool live
     c.os = host.os;
     c.gpu = context_->capabilities().adapterName;
     c.backend = "WebGPU / Dawn / " + context_->capabilities().backendName;
-    c.buildType = AVGEN_BUILD_TYPE;
-    c.gitRevision = AVGEN_GIT_REVISION;
-    c.gitDirty = AVGEN_GIT_DIRTY != 0;
+    c.buildType = build::type();
+    c.gitRevision = build::revision();
+    c.gitDirty = build::dirty();
     c.environment = core::avgenEnvironmentLine();
     c.targetFps = o.targetFps;
     c.budgetMs = 1000.0 / o.targetFps;

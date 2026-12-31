@@ -15,6 +15,7 @@ const char* layerStageName(LayerStage stage) {
     case LayerStage::Post: return "post";
     case LayerStage::Late: return "late"; // ADR-1935
     case LayerStage::Surface: return "surface"; // ADR-3345
+    case LayerStage::Over: return "over"; // ADR-3394
     case LayerStage::Background: break;
     }
     return "background";
@@ -33,13 +34,22 @@ Result<LayerStage> layerStageFromName(const std::string& name) {
     if (name == "surface") { // ADR-3345
         return LayerStage::Surface;
     }
+    if (name == "over") { // ADR-3394
+        return LayerStage::Over;
+    }
     return fail("unknown shader stage '{}'", name);
 }
 
 namespace {
 
 // ADR-3345: a surface shader's body is a function of a point on a model, any other's a function of the picture.
+// ADR-3394: and one with an image input a function of a composition layer.
 Result<void> fitsStage(const ParsedShader& parsed, LayerStage stage) {
+    if (!parsed.description.surface && parsed.description.image.empty() == (stage == LayerStage::Over)) {
+        return stage == LayerStage::Over
+                   ? fail("'{}' has the stage over, which redraws a composition layer, and declares no input of TYPE image", parsed.description.name)
+                   : fail("'{}' reads the image '{}', a composition layer: its stage is over", parsed.description.name, parsed.description.image);
+    }
     if (parsed.description.surface == (stage == LayerStage::Surface)) {
         return {};
     }
@@ -172,6 +182,7 @@ void ShaderLayerSet::registerInputs(ShaderLayer& layer, const std::vector<std::v
             d.defaultValue = static_cast<int>(std::lround(component(input.defaultValue, 0, 0.0f)));
             d.hardMin = static_cast<int>(std::lround(component(input.minValue, 0, 0.0f)));
             d.hardMax = static_cast<int>(std::lround(component(input.maxValue, 0, 10.0f)));
+            d.choices = input.choices;
             param = &params_.add(std::move(d));
             break;
         }
@@ -443,6 +454,9 @@ nlohmann::json ShaderLayerSet::toJson() const {
         if (layer->namedInProject) {
             entry["name"] = layer->name; // ADR-3186
         }
+        if (layer->stage == LayerStage::Over) { // ADR-3394
+            entry["source"] = layer->source;
+        }
         if (layer->stage == LayerStage::Surface) { // ADR-3345
             entry["node"] = layer->node;
             if (!layer->material.empty()) {
@@ -475,6 +489,9 @@ Result<void> ShaderLayerSet::fromJson(const nlohmann::json& j) {
         }
         ShaderLayer* layer = find(*id);
         layer->enabled = entry.value("enabled", true);
+        if (*stage == LayerStage::Over && entry.contains("source") && entry["source"].is_number_unsigned()) { // ADR-3394
+            layer->source = entry["source"].get<std::uint32_t>();
+        }
         if (*stage == LayerStage::Surface) { // ADR-3345
             const auto text = [&](const char* key) {
                 return entry.contains(key) && entry[key].is_string() ? entry[key].get<std::string>() : std::string{};

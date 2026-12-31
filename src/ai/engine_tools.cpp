@@ -1,10 +1,12 @@
 #include "ai/engine_tools.hpp"
+#include "app/project_package.hpp"
 #include "ai/approval_tools.hpp"
 #include "ai/context.hpp"
 #include "ai/creative_direction_tools.hpp"
 #include "ai/profile_answer.hpp"
 #include "ai/signal_source_tools.hpp"
 #include "ai/sound_rule.hpp"
+#include "api/answer_parts.hpp"
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
 #include "api/gltf_sidecars.hpp"
@@ -104,27 +106,12 @@ constexpr std::size_t kMaxProjectAssets = 5000;
 // next page starts. Claude Code saves an answer over its token limit to a file instead of handing it over, so a listing
 // pages itself well inside the MCP answer budget (api/mcp_shaper.hpp) whatever `limit` asked for.
 constexpr std::size_t kPageBudgetChars = 16'000;
-struct Page {
-    json items = json::array();
-    std::optional<std::size_t> next; // the offset of the first item not sent
-};
+using api::Page;
 Page pageOf(const std::vector<json>& items, std::size_t offset, std::size_t limit, std::size_t budget = kPageBudgetChars) {
-    Page page;
-    std::size_t used = 0;
-    std::size_t i = offset;
-    for (; i < items.size() && page.items.size() < limit; ++i) {
-        const std::size_t size = items[i].dump().size() + 1;
-        if (!page.items.empty() && used + size > budget) {
-            break;
-        }
-        used += size;
-        page.items.push_back(items[i]);
-    }
-    if (i < items.size()) {
-        page.next = i;
-    }
-    return page;
+    return api::pageOf(items, offset, limit, budget);
 }
+// ADR-3420: a list this small is sent with every detail; a longer one as short rows, details on request.
+constexpr std::size_t kDetailedListChars = 12'000;
 
 std::size_t offsetOf(const json& args) {
     const double raw = args.value("offset", 0.0);
@@ -308,6 +295,9 @@ json paramJson(const params::IParameter& p, bool full, const params::Performance
         j["softMax"] = p.softMax(0);
         j["modulatable"] = p.flags().modulatable;
         j["components"] = p.componentCount();
+        for (const params::ParamChoice& c : p.choices()) { // present only when its values have names
+            j["choices"].push_back({{"value", c.value}, {"name", c.name}});
+        }
         if (!p.flags().exposed) {
             j["exposed"] = false; // an internal value: present only when false, so a client that never looks is unchanged
         }
@@ -791,14 +781,25 @@ json outputSchemaFor(std::string_view name) {
     if (name == "signal.list") {
         return obj({{"signals", schema::array(signal, "Matches")},
                     {"matched", schema::integer("All matches")},
+                    {"nextOffset", any("Pass as offset for the next signals; null when these are the last")},
+                    {"detail", schema::boolean("Every field is here; false: short rows, without min, max, settings and parameters")},
                     {"sources", schema::array(any("{kind, name, editable, outputs, settings, parameters}"),
                                               "The signal sources (lfo, noise, ...) that match, with their settings and "
-                                              "parameter values; signal.create_source makes one")}},
+                                              "parameter values; signal.create_source makes one")},
+                    {"sourcesMatched", schema::integer("All sources that match")},
+                    {"sourcesNextOffset", any("Pass as sourcesOffset for the next sources; null when these are the last")}},
                    {"signals", "matched", "sources"});
     }
     if (name == "modulation.list") {
-        return obj({{"routes", schema::array(route, "The routes, by index")},
+        json row = route; // a short row has no chain
+        row["required"] = json::array({"index", "source", "target", "amount", "op", "bound"});
+        row["properties"]["verdict"] = schema::string("In a short row, when it is not live: dead or hazard");
+        return obj({{"routes", schema::array(row, "The routes, by index")},
                     {"total", schema::integer("Routes in all")},
+                    {"matched", schema::integer("All matches")},
+                    {"notLive", schema::integer("How many of the matches do nothing, or are a hazard")},
+                    {"nextOffset", any("Pass as offset for the next page; null when these are the last")},
+                    {"detail", schema::boolean("Every field is here; false: short rows, without chain, liveness and lastOutput")},
                     {"masterGain", schema::number("Multiplies every route's amount")}},
                    {"routes", "total"});
     }
@@ -1123,9 +1124,10 @@ void addContract(ToolRegistry& r, std::string name, std::string title, std::stri
 // An output field of any type (an object, or null), described.
 json anything(std::string description) { return json{{"description", std::move(description)}}; }
 
-// ADR-2156: the project a `project.*` call names. A bare name (no separator, no `.json`) is
-// `<first write root>/<name>/<name>.json`, what Studio's assistant has always sent; a `.json` path is the
-// project file; any other path is a folder whose file is `<folder>/<folder name>.json`. Everything that is
+// ADR-2156: the project a `project.*` call names. A bare name (no separator, no `.json`) is a project in the first write
+// root; a `.json` path is the project file; any other path is the project in that folder (ADR-3411: a package, `Name.avgen`,
+// or a plain folder). A new project is made as a package, as Studio's New Project does it: `<path>.avgen/<Name>.json`. It is
+// a plain folder when the folder is there already, or was asked for (`Name/`, `Name/Name.json`). Everything that is
 // not a bare name goes through the session's PathPolicy, so it resolves the way every other path does and
 // is held to the same roots.
 struct ProjectTarget {
@@ -1143,11 +1145,44 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
                                          fmt::format("'{}' is an asset id, not a project", given),
                                          "pass a project name, a .json path or a folder", json{{"field", "path"}}});
     }
+    const bool plainFolder = given.back() == '/';
     while (given.size() > 1 && (given.back() == '/' || given.back() == '\\')) {
         given.pop_back();
     }
+    const auto folderFor = [&](const std::filesystem::path& folder) {
+        if (!forWriting || plainFolder || app::package::isPackage(folder)) {
+            return folder;
+        }
+        std::error_code ec;
+        const auto seen = ctx.paths().forRead(folder.string());
+        return seen && std::filesystem::is_directory(*seen, ec) ? folder
+                                                                : std::filesystem::path(folder.string() + std::string(app::package::kExtension));
+    };
     const bool bare = given.find('/') == std::string::npos && !given.ends_with(".json");
     std::string candidate;
+    // A folder that is there and that the session may see answers for itself.
+    const auto inFolder = [&](const std::filesystem::path& folder) -> std::expected<std::string, ToolError> {
+        namespace package = app::package;
+        const std::string name = package::isPackage(folder) ? package::shownName(folder) : folder.filename().string();
+        const std::string fresh = (folder / (name + ".json")).string();
+        if (forWriting && !package::isPackage(folder)) {
+            return fresh; // another project in a plain folder is never the one that is meant to be written
+        }
+        std::error_code ec;
+        const auto seen = ctx.paths().forRead(folder.string());
+        if (!seen || !std::filesystem::is_directory(*seen, ec)) {
+            return fresh;
+        }
+        const auto found = package::projectFileIn(*seen);
+        if (found) {
+            return (folder / found->filename()).string();
+        }
+        if (forWriting || package::projectsIn(*seen).empty()) {
+            return fresh; // not there: the caller says so in its own words
+        }
+        return std::unexpected(ToolError{ToolErrorCode::InvalidArguments, found.error().message,
+                                         "pass the project's own .json file", json{{"field", "path"}, {"path", folder.string()}}});
+    };
     if (bare) {
         if (!safeProjectName(given)) {
             return std::unexpected(ToolError{ToolErrorCode::InvalidArguments,
@@ -1159,12 +1194,25 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
         if (!root) {
             return std::unexpected(root.error());
         }
-        candidate = (*root / given / (given + ".json")).string();
+        std::filesystem::path folder = *root / given;
+        std::error_code ec;
+        const std::filesystem::path packaged = *root / (given + std::string(app::package::kExtension));
+        if (!std::filesystem::exists(folder, ec) && std::filesystem::exists(packaged, ec)) {
+            folder = packaged; // a package is called by its name, without its ending
+        }
+        auto file = inFolder(folderFor(folder));
+        if (!file) {
+            return std::unexpected(file.error());
+        }
+        candidate = *file;
     } else if (given.ends_with(".json")) {
         candidate = given;
     } else {
-        const std::filesystem::path folder(given);
-        candidate = (folder / (folder.filename().string() + ".json")).string();
+        auto file = inFolder(folderFor(given));
+        if (!file) {
+            return std::unexpected(file.error());
+        }
+        candidate = *file;
     }
     const auto resolved = forWriting ? ctx.paths().forWrite(candidate) : ctx.paths().forRead(candidate);
     if (!resolved) {
@@ -1175,7 +1223,7 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
                                          fmt::format("'{}' names no project file", given),
                                          "pass a project name, a .json path or a folder", json{{"field", "path"}}});
     }
-    return ProjectTarget{*resolved, resolved->stem().string()};
+    return ProjectTarget{*resolved, app::package::shownName(*resolved)};
 }
 
 // Loads `file` with a PRIVATE registry on a worker thread (the engine's registry belongs to the host thread
@@ -1722,9 +1770,11 @@ void registerCapabilityTools(ToolRegistry& registry) {
         "and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them "
         "render jobs take, and whether this build can denoise a trace (render.renderers has their "
         "settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every "
-        "operation described. Call this before planning anything ambitious; it will save "
+        "operation described. The list holds what fits one reply: when `nextOffset` is a number, `moreDomains` names the "
+        "domains not in it; pass it as `offset` for them, or one as `domain`. Call this before planning anything ambitious; it will save "
         "you from trying to do something this build cannot do.",
-        schema::object({{"domain", schema::string("Only this domain, with each operation's description, e.g. 'asset'")}}),
+        schema::object({{"domain", schema::string("Only this domain, with each operation's description, e.g. 'asset'")},
+                        {"offset", schema::integer("Skip this many domains (a previous page's nextOffset)", 0)}}),
         readOnly(),
         [&registry](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string domain = args.value("domain", std::string{});
@@ -1747,9 +1797,14 @@ void registerCapabilityTools(ToolRegistry& registry) {
             // call that moves it is unsequenced, and it reported zeros for a document that was
             // perfectly correct -- the exact "the report disagrees with reality" failure this API
             // is written against, committed in the API itself.
-            const auto summary = fmt::format("{} domain(s), {} not supported by this build",
-                                             doc.at("domains").size(), unavailable);
-            return ToolResult::ok(std::move(doc), summary);
+            auto summary = fmt::format("{} domain(s), {} not supported by this build",
+                                       doc.at("domains").size(), unavailable);
+            json page = capabilityPage(std::move(doc), offsetOf(args));
+            if (page.at("nextOffset").is_number()) {
+                summary += fmt::format("; {} here, more from offset {}", page.at("domains").size(),
+                                       page.at("nextOffset").get<std::size_t>());
+            }
+            return ToolResult::ok(std::move(page), summary);
         });
 
     add(registry, "capability.list_tools", "List tools",
@@ -1984,8 +2039,12 @@ void registerParameterTools(ToolRegistry& registry) {
                     if (!entry.is_directory(ec)) {
                         continue;
                     }
-                    const std::string name = entry.path().filename().string();
-                    const std::filesystem::path file = entry.path() / (name + ".json");
+                    std::string name = entry.path().filename().string();
+                    std::filesystem::path file = entry.path() / (name + ".json");
+                    if (app::package::isPackage(entry.path())) {
+                        name = app::package::shownName(entry.path());
+                        file = app::package::projectFileIn(entry.path()).value_or(std::filesystem::path());
+                    }
                     if (!std::filesystem::is_regular_file(file, ec)) {
                         continue;
                     }
@@ -2032,15 +2091,17 @@ void registerParameterTools(ToolRegistry& registry) {
 
     addContract(registry, "project.create", "Create a project",
         "Start a new project at this path and save it, so it exists on disk before anything is built in it. "
-        "`path` is a bare name (created as <first write root>/<name>/<name>.json), a project file ending in "
-        ".json, or a folder (its file is <folder>/<folder name>.json); a relative path resolves against the "
+        "`path` is a name or a path without an ending: the project is made as a package, <name>.avgen, which Finder shows "
+        "as one item (its file is <name>.avgen/<name>.json). For a plain folder instead, end the path with a slash "
+        "(<name>/) or give the project file (<name>/<name>.json); a folder that is already there stays one. A bare name "
+        "goes into the first write root; a relative path resolves against the "
         "open project's folder, else the first write root, never the working directory. `scene: \"empty\"` "
         "also starts an empty composition and saves it as <stem>.scene.json beside the project, so nodes can "
         "be added at once and asset://project/ ids resolve against the project folder; `\"none\"` (the "
         "default) starts the built-in orb with no composition. The session's project is replaced: with unsaved "
         "changes it is refused unless `ifDirty: \"discard\"`; a project (or, with scene: empty, a scene) already at "
         "the path is refused unless `ifExists: \"overwrite\"`.",
-        schema::object({{"path", schema::string("A bare project name, a project .json path, or a folder")},
+        schema::object({{"path", schema::string("A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path")},
                         {"scene", schema::string("empty: start an empty composition saved beside the project; "
                                                  "none (default): no composition",
                                                  {"empty", "none"})},
@@ -2208,7 +2269,8 @@ void registerParameterTools(ToolRegistry& registry) {
 
     addContract(registry, "project.save_as", "Save the project under a path",
         "Write the open session to a new project at this path and carry on working in it: name a session that was "
-        "never saved, or fork one. `path` takes the same forms as project.create's. The new project is "
+        "never saved, or fork one. `path` takes the same forms as project.create's: a name or path without an ending "
+        "makes a package (<name>.avgen), <name>/ or a .json path a plain folder. The new project is "
         "self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the "
         "folder differs from the old project's, every file the project uses from its old folder (the assets/ tree "
         "with its manifest, the art/ folder with every application's sources, the references/ folder, imported "
@@ -2217,7 +2279,7 @@ void registerParameterTools(ToolRegistry& registry) {
         "different bytes) is refused with CONFLICT unless `ifExists: \"overwrite\"`; the open project's own file "
         "is not a conflict. The new scene is opened before anything is replaced: a refused call has changed no file and "
         "nothing in the session, and it names the file that is in the way or missing.",
-        schema::object({{"path", schema::string("A bare project name, a project .json path, or a folder")},
+        schema::object({{"path", schema::string("A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path")},
                         {"ifExists", ifExistsInput("a file the save would write")}},
                        {"path"}),
         needs(sessionWrite(), {"write"}),
@@ -2237,11 +2299,18 @@ void registerParameterTools(ToolRegistry& registry) {
                        {"name", "file", "exists", "copied"}, true),
         3,
         [savedSceneJson](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            // ADR-3414: a project whose folder was renamed or moved is saved from where it is now. A refusal goes back.
+            struct GoBack {
+                std::function<void()> go;
+                ~GoBack() {
+                    if (go) go();
+                }
+            } followed{engine.followMovedProject()};
             const auto target = projectTarget(ctx, args.value("path", std::string{}), true);
             if (!target) {
                 return ToolResult::failure(target.error());
             }
-            app::Engine& engine = ctx.engine();
             const std::filesystem::path file = target->file;
             const std::filesystem::path previous = engine.projectPath();
             const bool overwrite = overwrites(args);
@@ -2267,6 +2336,7 @@ void registerParameterTools(ToolRegistry& registry) {
                 return ToolResult::failure(why.denied ? ToolErrorCode::PermissionDenied : ToolErrorCode::Unavailable, why.message, "",
                                            why.path.empty() ? json(nullptr) : json{{"path", why.path.string()}});
             }
+            followed.go = nullptr;
             json copied = json::array();
             for (const auto& made : saved->copied) {
                 copied.push_back(made.string());
@@ -3598,8 +3668,8 @@ void registerParameterTools(ToolRegistry& registry) {
     add(registry, "sequence.add_overlay", "Add a text overlay",
         "Put timed text over the frame -- a title, a lyric line, a placeholder to fill in later. "
         "This is the 2D composition layer system (ADR-083) reached through the sequence, so the "
-        "text is an overlay cue that becomes a real layer on install, editable afterwards like any "
-        "other.",
+        "text is an overlay cue that becomes a real layer on install. document.patch {document: project} "
+        "changes it afterwards, under /sequence/overlays (its words are `content`); overlay.text changes only words that are not in the sequence.",
         schema::object({{"text", schema::string("The line to show")},
                         {"start", schema::number("Seconds from the start of the piece")},
                         {"end", schema::number("Seconds; must be after start")},
@@ -6247,10 +6317,15 @@ void registerAudioTools(ToolRegistry& registry) {
         "this project as it stands says why in `cannotRun`. "
         "These are the sources a modulation route can be built from -- use the exact names here. `sources` lists "
         "the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, "
-        "settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.",
+        "settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them. "
+        "A long list comes as short rows, a page at a time (`nextOffset`, `sourcesNextOffset`); narrow it with "
+        "`query`, or pass `detail`, for every field.",
         schema::object({{"query", schema::string("Case-insensitive fragment of a name or label, e.g. 'bass', 'kick'")},
                         {"eventsOnly", schema::boolean("Only momentary event signals")},
-                        {"limit", schema::integer("Maximum results", 1, kMaxLimit)}}),
+                        {"limit", schema::integer("Maximum results", 1, kMaxLimit)},
+                        {"offset", schema::integer("Where to go on from: the last page's nextOffset", 0)},
+                        {"sourcesOffset", schema::integer("The same for `sources`: the last page's sourcesNextOffset", 0)},
+                        {"detail", schema::boolean("true: every field; false: short rows. Absent: every field when it is short enough")}}),
         readOnly(),
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string query = args.value("query", std::string{});
@@ -6261,7 +6336,8 @@ void registerAudioTools(ToolRegistry& registry) {
             engine.settle();                 // ADR-2179: a host that runs no frames evaluates the one it is on
             const signals::SignalBus& bus = engine.signals();
             const std::vector<float>& frameEvents = engine.frameEvents();
-            json list = json::array();
+            std::vector<json> list; // the matches from `offset`, at most `limit`
+            const std::size_t offset = offsetOf(args);
             std::size_t matched = 0;
             const scene::SceneLivenessFacts facts(engine.livenessInputs()); // ADR-3320
             for (signals::SignalId id = 0; id < bus.size(); ++id) {
@@ -6274,7 +6350,7 @@ void registerAudioTools(ToolRegistry& registry) {
                     continue;
                 }
                 ++matched;
-                if (list.size() < limit) {
+                if (matched > offset && list.size() < limit) {
                     json entry = signalJson(bus, id, &frameEvents);
                     if (app::Engine& seen = engine.seenByAgent(); &seen != &engine) {
                         // ADR-3342: a macro, an envelope, the state: what they are with nobody playing.
@@ -6296,11 +6372,31 @@ void registerAudioTools(ToolRegistry& registry) {
                     list.push_back(std::move(entry));
                 }
             }
+            // ADR-3420: every field when that is short; else short rows, both lists a page at a time.
+            const json found = eventsOnly ? json::array() : signalSourcesJson(engine, query);
+            std::vector<json> sources(found.begin(), found.end());
+            const bool detail = args.value("detail", api::jsonCharacters(json(list)) + api::jsonCharacters(found) <= kDetailedListChars);
+            if (!detail) {
+                for (json& entry : list) {
+                    entry.erase("min");
+                    entry.erase("max");
+                }
+                for (json& source : sources) {
+                    source = json{{"kind", source.at("kind")}, {"name", source.at("name")}, {"outputs", source.at("outputs")}};
+                }
+            }
+            Page signalPage = pageOf(list, 0, limit, detail ? 11'000 : 10'000);
+            Page sourcePage = pageOf(sources, static_cast<std::size_t>(std::max(0.0, args.value("sourcesOffset", 0.0))), kMaxLimit, 7'000);
+            const std::size_t end = offset + signalPage.items.size();
             json out;
-            out["signals"] = std::move(list);
+            out["signals"] = std::move(signalPage.items);
             out["matched"] = matched;
-            out["sources"] = eventsOnly ? json::array() : signalSourcesJson(engine, query);
-            return ToolResult::ok(std::move(out), fmt::format("{} signal(s)", matched));
+            out["nextOffset"] = end < matched ? json(end) : json(nullptr);
+            out["detail"] = detail;
+            out["sources"] = std::move(sourcePage.items);
+            out["sourcesMatched"] = sources.size();
+            out["sourcesNextOffset"] = sourcePage.next ? json(*sourcePage.next) : json(nullptr);
+            return ToolResult::ok(std::move(out), fmt::format("{} signal(s){}", matched, end < matched ? fmt::format("; the next from offset {}", end) : ""));
         });
 
     // ADR-2432: the feeds, the tempo override and the beat anchor, as a read of their own. They are blocks of the
@@ -6781,14 +6877,24 @@ void registerModulationTools(ToolRegistry& registry) {
     add(registry, "modulation.list", "List modulation routes",
         "Every modulation route: which signal drives which parameter, how hard, with what "
         "operation, and whether it is actually bound. An unbound route is a connection that does "
-        "nothing, so check that field.",
+        "nothing, so check that field. A long list comes as short rows (which say so when a route is not live), a page at "
+        "a time (`nextOffset`); narrow it, or pass `detail`, for each route's chain and liveness.",
         schema::object({{"target", schema::string("Only routes aimed at this parameter path")},
-                        {"source", schema::string("Only routes from this signal")}}),
+                        {"source", schema::string("Only routes from this signal")},
+                        {"query", schema::string("Only routes with this fragment in the source or the target, case ignored")},
+                        {"notLive", schema::boolean("Only routes that do nothing or are a hazard")},
+                        {"limit", schema::integer("Maximum results", 1, kMaxLimit)},
+                        {"offset", schema::integer("Where to go on from: the last page's nextOffset", 0)},
+                        {"detail", schema::boolean("true: every field; false: short rows. Absent: every field when it is short enough")}}),
         readOnly(),
         [routeJson](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string target = args.value("target", std::string{});
             const std::string source = args.value("source", std::string{});
-            json list = json::array();
+            const std::string query = args.value("query", std::string{});
+            const bool onlyNotLive = args.value("notLive", false);
+            std::vector<json> list;
+            std::size_t notLive = 0;
+            std::size_t characters = 0;
             const auto& routes = ctx.engine().modulator().routes();
             const scene::SceneLivenessFacts facts(bindLivenessInputs(ctx.engine()));
             for (std::size_t i = 0; i < routes.size(); ++i) {
@@ -6798,11 +6904,48 @@ void registerModulationTools(ToolRegistry& registry) {
                 if (!source.empty() && routes[i].source != source) {
                     continue;
                 }
-                list.push_back(routeJson(routes[i], i, &facts));
+                if (!containsNoCase(routes[i].source, query) && !containsNoCase(routes[i].target, query)) {
+                    continue;
+                }
+                json row = routeJson(routes[i], i, &facts);
+                const bool live = row.at("liveness").value("verdict", std::string{}) == "live";
+                if (onlyNotLive && live) {
+                    continue;
+                }
+                notLive += live ? 0 : 1;
+                characters += api::jsonCharacters(row) + 1;
+                list.push_back(std::move(row));
             }
-            const auto summary = fmt::format("{} route(s)", list.size());
+            // ADR-3420: every field when that is short; else short rows, a page at a time.
+            const bool detail = args.value("detail", characters <= kDetailedListChars);
+            if (!detail) {
+                for (json& row : list) {
+                    json brief{{"index", row["index"]}, {"source", row["source"]}, {"target", row["target"]},
+                               {"amount", row["amount"]}, {"op", row["op"]}, {"bound", row["bound"]}};
+                    if (row["component"] != json(-1)) {
+                        brief["component"] = row["component"];
+                    }
+                    if (row["enabled"] == json(false)) {
+                        brief["enabled"] = false;
+                    }
+                    if (row.contains("owner")) {
+                        brief["owner"] = row["owner"];
+                    }
+                    if (const std::string verdict = row["liveness"].value("verdict", std::string{}); verdict != "live") {
+                        brief["verdict"] = verdict;
+                    }
+                    row = std::move(brief);
+                }
+            }
+            Page page = pageOf(list, offsetOf(args), args.contains("limit") ? limitOf(args) : kMaxLimit);
+            const auto summary = fmt::format("{} route(s){}{}", list.size(), notLive > 0 ? fmt::format(", {} not live", notLive) : "",
+                                             page.next ? fmt::format("; the next from offset {}", *page.next) : "");
             json out;
-            out["routes"] = std::move(list);
+            out["routes"] = std::move(page.items);
+            out["matched"] = list.size();
+            out["notLive"] = notLive;
+            out["nextOffset"] = page.next ? json(*page.next) : json(nullptr);
+            out["detail"] = detail;
             out["total"] = routes.size();
             out["masterGain"] = ctx.engine().modulator().masterGain;
             return ToolResult::ok(std::move(out), summary);

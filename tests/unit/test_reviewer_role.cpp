@@ -61,7 +61,7 @@ struct Rig {
         fs::remove_all(root);
         fs::create_directories(root / "work");
         s = session(api::ClientKind::StudioAgent);
-        const auto r = s->call("project.create", json{{"path", "show"}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", "show/"}, {"scene", "empty"}});
         INFO(code(r));
         REQUIRE(r.success);
         folder = fs::weakly_canonical(fs::path(r.result.at("folder").get<std::string>()));
@@ -136,7 +136,8 @@ TEST_CASE("the reviewer may call its own short list of tools and nothing else", 
     const std::set<std::string> expected{
         "project.get_state", "scene.get_summary", "scene.find_nodes", "scene.get_node", "camera.get", "environment.get",
         "lighting.list", "material.list", "sequence.get_state", "sequencer.get_state", "render.probe", "asset.list", "asset.get",
-        "document.read", "output.list", "job.status", "job.wait", "render.capture", "picture.crop", "footage.look"};
+        "document.read", "output.list", "job.status", "job.wait", "render.capture", "picture.crop", "footage.look",
+        "session.read_answer"}; // ADR-3420: the rest of a long answer it was sent, or of a job it may already read
     std::set<std::string> allowed;
     for (const ai::Tool* tool : tools.all()) {
         if (ai::roleMayCall("reviewer", tool->definition.name, tools)) {
@@ -445,7 +446,7 @@ TEST_CASE("restoring a snapshot leaves the approvals, and a new project has none
     REQUIRE(rig.call("project.restore_snapshot", json{{"id", snap.result.at("id")}}).success);
     CHECK(rig.engine.approved().items().size() == 1);
     REQUIRE(rig.call("project.save").success);
-    REQUIRE(rig.call("project.create", json{{"path", "second"}, {"scene", "empty"}}).success);
+    REQUIRE(rig.call("project.create", json{{"path", "second/"}, {"scene", "empty"}}).success);
     CHECK(rig.engine.approved().empty());
 }
 

@@ -87,6 +87,7 @@ public:
             CFRelease(names);
         }
         std::sort(families_.begin(), families_.end());
+        families_.insert(families_.begin(), std::string(kSystemFontFamily));
         return families_;
     }
 
@@ -266,7 +267,9 @@ private:
             std::erase(s, ' ');
             return s;
         };
-        if (!desc.postScriptName.empty()) {
+        if (desc.postScriptName.empty() && desc.family == kSystemFontFamily) {
+            out.family = desc.family; // its real name is hidden and changes with the system
+        } else if (!desc.postScriptName.empty()) {
             out.substituted = casefold(out.postScriptName) != casefold(desc.postScriptName);
         } else {
             out.substituted = casefold(out.family) != casefold(desc.family);
@@ -295,8 +298,59 @@ private:
         return font;
     }
 
+    // The system font as the type engine hands it out, its weight and slant asked of its own descriptor: its name cannot
+    // be asked for.
+    static CTFontRef createSystem(float weight, bool italic, double size) {
+        CTFontRef base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, nullptr);
+        if (base == nullptr || (weight == 0.0f && !italic)) {
+            return base;
+        }
+        CFDictionaryRef traits = traitsOf(weight, italic);
+        const void* keys[] = {kCTFontTraitsAttribute};
+        const void* values[] = {traits};
+        CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                                   &kCFTypeDictionaryValueCallBacks);
+        CTFontDescriptorRef plain = CTFontCopyFontDescriptor(base);
+        CTFontDescriptorRef asked = CTFontDescriptorCreateCopyWithAttributes(plain, attrs);
+        CTFontRef font = asked != nullptr ? CTFontCreateWithFontDescriptor(asked, size, nullptr) : nullptr;
+        if (asked != nullptr) {
+            CFRelease(asked);
+        }
+        CFRelease(plain);
+        CFRelease(attrs);
+        CFRelease(traits);
+        if (font == nullptr) {
+            return base;
+        }
+        CFRelease(base);
+        return font;
+    }
+
+    static CFDictionaryRef traitsOf(float weight, bool italic) {
+        CFMutableDictionaryRef traits = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                                  &kCFTypeDictionaryValueCallBacks);
+        const auto w = static_cast<double>(weight);
+        CFNumberRef weightRef = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &w);
+        CFDictionarySetValue(traits, kCTFontWeightTrait, weightRef);
+        CFRelease(weightRef);
+        if (italic) {
+            const double slant = 0.2;
+            CFNumberRef slantRef = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &slant);
+            CFDictionarySetValue(traits, kCTFontSlantTrait, slantRef);
+            CFRelease(slantRef);
+            const int32_t symbolic = kCTFontTraitItalic;
+            CFNumberRef symbolicRef = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &symbolic);
+            CFDictionarySetValue(traits, kCTFontSymbolicTrait, symbolicRef);
+            CFRelease(symbolicRef);
+        }
+        return traits;
+    }
+
     static CTFontRef create(const std::string& postScript, const std::string& family, float weight, bool italic,
                             double size) {
+        if (postScript.empty() && family == kSystemFontFamily) {
+            return createSystem(weight, italic, size);
+        }
         CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
                                                                  &kCFTypeDictionaryValueCallBacks);
         if (!postScript.empty()) {
@@ -312,22 +366,7 @@ private:
             return nullptr;
         }
         if (postScript.empty() && (weight != 0.0f || italic)) {
-            CFMutableDictionaryRef traits = CFDictionaryCreateMutable(
-                kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-            const auto w = static_cast<double>(weight);
-            CFNumberRef weightRef = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &w);
-            CFDictionarySetValue(traits, kCTFontWeightTrait, weightRef);
-            CFRelease(weightRef);
-            if (italic) {
-                const double slant = 0.2;
-                CFNumberRef slantRef = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &slant);
-                CFDictionarySetValue(traits, kCTFontSlantTrait, slantRef);
-                CFRelease(slantRef);
-                const int32_t symbolic = kCTFontTraitItalic;
-                CFNumberRef symbolicRef = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &symbolic);
-                CFDictionarySetValue(traits, kCTFontSymbolicTrait, symbolicRef);
-                CFRelease(symbolicRef);
-            }
+            CFDictionaryRef traits = traitsOf(weight, italic);
             CFDictionarySetValue(attrs, kCTFontTraitsAttribute, traits);
             CFRelease(traits);
         }

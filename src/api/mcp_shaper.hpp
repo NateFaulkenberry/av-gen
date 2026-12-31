@@ -17,6 +17,8 @@
 // No function here touches an engine, a session or a file; each takes JSON and returns JSON, so the shapes are
 // tested against fixtures without a server.
 
+#include "api/answer_parts.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
@@ -88,11 +90,13 @@ inline constexpr std::size_t kMcpAnswerBudgetChars = 24'000;
 
 // The envelope (`CallResult::toWire()`) as a CallToolResult: `structuredContent` is the envelope;
 // `isError` is `!success`; `content[0]` is a text block, the summary and then the compact JSON of the envelope.
-// An envelope over kMcpAnswerBudgetChars is not sent whole: its `result` is null (and `changes` cut to the first 20),
-// `success` is kept, and a warning ANSWER_TOO_LARGE says how big it was and which of the tool's arguments
-// (`inputSchema`'s properties, when given) can ask for less.
+// An envelope over kMcpAnswerBudgetChars is sent in part (ADR-3420): its warnings and error whole, the first part of its
+// `result`, the first 20 `changes`, and a warning ANSWER_TOO_LARGE that says how big it was, what was left out
+// (`leftOut`: {part, shown, of}) and how to read it. With `held`, the whole envelope is kept there and session.read_answer
+// reads the rest; the warning also names the tool's own arguments (`inputSchema`'s properties, when given).
 [[nodiscard]] nlohmann::json mcpCallToolResult(const nlohmann::json& envelope,
-                                               const nlohmann::json& inputSchema = nlohmann::json());
+                                               const nlohmann::json& inputSchema = nlohmann::json(),
+                                               HeldAnswers* held = nullptr);
 
 // `notifications/progress`'s params. `total` is 1: AV Gen's progress is a fraction.
 [[nodiscard]] nlohmann::json mcpProgressParams(const nlohmann::json& progressToken, double progress,

@@ -1,5 +1,6 @@
 #include "app/set_list.hpp"
 
+#include "app/project_package.hpp"
 #include "app/live_scenes.hpp"
 
 #include <algorithm>
@@ -18,7 +19,7 @@ std::filesystem::path normalised(const std::filesystem::path& p) {
 } // namespace
 
 std::string setListName(const std::filesystem::path& project) {
-    return project.stem().string();
+    return package::shownName(project);
 }
 
 SetList SetList::fromPaths(const std::vector<std::string>& paths) {
@@ -51,6 +52,16 @@ int SetList::indexOf(const std::filesystem::path& project) const {
         }
     }
     return -1;
+}
+
+bool SetList::relocate(const std::filesystem::path& from, const std::filesystem::path& to) {
+    const int at = indexOf(from);
+    if (at < 0 || to.empty()) {
+        return false;
+    }
+    const auto file = normalised(to);
+    entries_[static_cast<std::size_t>(at)] = SetListEntry{file, setListName(file)};
+    return true;
 }
 
 bool SetList::add(const std::filesystem::path& project) {
@@ -138,40 +149,12 @@ std::optional<CueRequest> keyCue(int delta, int current, int count, bool liveInp
     return CueRequest{CueSource::Key, steppedLiveScene(current, delta, count)};
 }
 
-// ---- cold or warm ---------------------------------------------------------------------------------------------------
+// ---- what an entry says --------------------------------------------------------------------------------------------
 
-void WarmLedger::record(const std::filesystem::path& file, std::int64_t projectStamp, std::int64_t exeStamp) {
-    const auto want = normalised(file);
-    for (WarmRecord& r : records_) {
-        if (r.file == want) {
-            r.projectStamp = projectStamp;
-            r.exeStamp = exeStamp;
-            return;
-        }
-    }
-    records_.push_back(WarmRecord{want, projectStamp, exeStamp});
-}
-
-bool WarmLedger::warm(const std::filesystem::path& file, std::int64_t projectStamp, std::int64_t exeStamp) const {
-    const auto want = normalised(file);
-    return std::any_of(records_.begin(), records_.end(), [&](const WarmRecord& r) {
-        return r.file == want && r.projectStamp == projectStamp && r.exeStamp == exeStamp;
-    });
-}
-
-std::int64_t fileStamp(const std::filesystem::path& file) {
-    std::error_code ec;
-    const auto t = std::filesystem::last_write_time(file, ec);
-    return ec ? 0 : static_cast<std::int64_t>(t.time_since_epoch().count());
-}
-
-EntryStatus entryStatus(const SetListEntry& entry, const WarmLedger& ledger, std::int64_t exeStamp) {
+EntryStatus entryStatus(const SetListEntry& entry) {
     std::error_code ec;
     if (!std::filesystem::exists(entry.file, ec)) {
         return {EntryHealth::Missing, kMissingText};
-    }
-    if (!ledger.warm(entry.file, fileStamp(entry.file), exeStamp)) {
-        return {EntryHealth::Cold, kColdWarning};
     }
     return {EntryHealth::Ready, {}};
 }

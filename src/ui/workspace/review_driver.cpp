@@ -1,6 +1,7 @@
 #include "ui/workspace/review_driver.hpp"
 
 #include "core/log.hpp"
+#include "core/project_folder.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/studio/store.hpp"
@@ -52,7 +53,9 @@ void ReviewDriver::tick(CreateModel& model, session::SessionClient& client, stud
     pass->jobs.resize(step.moments.size());
     pass->remaining = step.moments.size();
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(store.session.project.folder) / "renders" / "review", ec);
+    if (!projectFolderGone(store.session.project.folder)) { // the captures say why (ADR-3414)
+        std::filesystem::create_directories(std::filesystem::path(store.session.project.folder) / "renders" / "review", ec);
+    }
     for (std::size_t i = 0; i < step.moments.size(); ++i) {
         const app::JournalMoment& m = step.moments[i];
         pass->jobs[i].moment = m.name;

@@ -97,6 +97,7 @@ namespace avgen::audio {
 struct WaveformWindow;
 }
 namespace avgen::gpu {
+struct PipelinePrime;
 struct BackgroundPipeline;
 }
 
@@ -671,6 +672,28 @@ struct TextureCompressionStats {
 // The mip chains of one state of a scene's textures, built on worker threads (ADR-3374).
 struct SceneMips;
 
+class SceneRenderer;
+
+// The pipelines a renderer of `shaders` will need, compiled before one is made, without the calling thread waiting for
+// any of them. A render's shaders compile to other pipelines than the live view's, so a render job stepped by a window's
+// frame loop, and the Director's stills, do this first.
+class RendererPrime {
+public:
+    enum class State : std::uint8_t { More, Waiting, Done }; // More: call again, there is asking left to do
+    RendererPrime(gpu::Context& context, gpu::ShaderLibrary& shaders);
+    ~RendererPrime();
+    // One part of a renderer's setup, or a look at the compiles. Fails with the compiler's message.
+    [[nodiscard]] Result<State> step();
+
+private:
+    gpu::Context& context_;
+    gpu::ShaderLibrary& shaders_;
+    std::unique_ptr<SceneRenderer> renderer_;
+    std::shared_ptr<gpu::PipelinePrime> prime_;
+    int part_ = 0;
+    std::chrono::steady_clock::time_point waitingSince_{};
+};
+
 class SceneRenderer {
 public:
     // ADR-3374, for a job stepped by a window's frame loop: the texture upload `render` would make for `scene`, in pieces.
@@ -690,6 +713,9 @@ public:
     // `init()` makes.
     static constexpr int kInitParts = 4;
     [[nodiscard]] Result<void> initPart(int part);
+    // `initPart` for a renderer that only asks for its pipelines and is thrown away (RendererPrime): call inside a
+    // `gpu::PipelinePrimeScope`. The renderer cannot draw.
+    [[nodiscard]] Result<void> primePart(int part) { return initPartImpl(part); }
     // (Re)creates the HDR target. Idempotent for equal sizes.
     [[nodiscard]] Result<void> resize(std::uint32_t width, std::uint32_t height);
     // Invalidates camera/model/AO temporal state after an in-place scene reload.

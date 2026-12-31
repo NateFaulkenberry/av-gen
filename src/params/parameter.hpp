@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace avgen::params {
 
@@ -25,6 +26,13 @@ struct ParamFlags {
 
 // Counts how often the bases of the parameters that share it have become other values (ADR-3251).
 using BaseEdits = std::shared_ptr<std::atomic<std::uint64_t>>;
+
+// A name for one value of a whole number that is a choice, not an amount. The parameter still takes any number in range.
+struct ParamChoice {
+    int value = 0;
+    std::string name;
+    bool operator==(const ParamChoice&) const = default;
+};
 
 // Backend-agnostic view of a parameter as N float components. This is what the modulator, the
 // UI and the serializer use; the typed Parameter<T> is what scene code uses.
@@ -48,6 +56,7 @@ public:
     [[nodiscard]] virtual float hardMax(std::size_t i) const = 0;
     [[nodiscard]] virtual float softMin(std::size_t i) const = 0;
     [[nodiscard]] virtual float softMax(std::size_t i) const = 0;
+    [[nodiscard]] virtual const std::vector<ParamChoice>& choices() const = 0; // empty: an amount
 
     virtual void resetToDefault() = 0;
     virtual void resetFinal() = 0; // final = base
@@ -123,6 +132,7 @@ struct ParamDesc {
     std::string group;  // defaults to the first path segment
     ParamFlags flags{};
     bool isColor = false; // for vec3/vec4: present as a colour picker
+    std::vector<ParamChoice> choices{}; // for int: names of its values, in the order to show them
 };
 
 template <typename T>
@@ -154,6 +164,8 @@ public:
     [[nodiscard]] float hardMax(std::size_t i) const override { return Comp::get(desc_.hardMax, i); }
     [[nodiscard]] float softMin(std::size_t i) const override { return Comp::get(desc_.softMin, i); }
     [[nodiscard]] float softMax(std::size_t i) const override { return Comp::get(desc_.softMax, i); }
+
+    [[nodiscard]] const std::vector<ParamChoice>& choices() const override { return desc_.choices; }
 
     void resetToDefault() override {
         base_ = desc_.defaultValue;

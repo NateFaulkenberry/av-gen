@@ -64,6 +64,11 @@ public:
     // setMap; call after editing the map's port/filter/feedback fields from the UI).
     void applyIo();
     void closeAll();
+    // ADR-3419: map().midiFilter is what was chosen. While no connected device matches it, every input is listened
+    // to; when one does again, only it. The exception is the command line's --midi filter, which is taken as it is.
+    void setStrictMidiFilter(std::string filter) { strictMidiFilter_ = std::move(filter); }
+    [[nodiscard]] bool midiFilterIsStrict(const std::string& filter) const { return strictMidiFilter_ == filter; }
+    void setMidiBackend(const control::MidiInput::BackendFactory& factory); // tests
     // Whether this hub may open live sources: the OSC receiver and feedback sender (`liveOsc`), and MIDI input
     // (`liveMidi`). ADR-2133: both OFF until something turns them on. The interactive editor does
     // (`app::liveControlFor`); a headless run, a render, a trace, a capture, the Director's scratch copy do not, unless
@@ -161,9 +166,28 @@ public:
         std::uint64_t messages = 0;
         std::uint64_t clock = 0;     // clock and transport messages (not shown in the monitor by default)
         std::array<double, 16> channelSeconds{};
+        // ADR-3419: what was taken from it (a switched-off device's messages are not), for the receiving light.
+        double heardSeconds = -1.0;
+        double noteSeconds = -1.0;
+        std::uint64_t notes = 0;
+        int lastKey = -1;
+        float lastVelocity = 0.0f;
+        int lastChannel = -1;
         DeviceActivity() { channelSeconds.fill(-1.0); }
     };
     [[nodiscard]] const std::vector<DeviceActivity>& deviceActivity() const { return activity_; }
+    // ADR-3419: what is heard from the chosen device (every one while it is away), live input on or off.
+    struct Heard {
+        bool receiving = false; // a message in the last half second
+        std::uint64_t notes = 0;
+        int lastKey = -1;       // -1: no note yet
+        float lastVelocity = 0.0f;
+        int lastChannel = -1;
+    };
+    [[nodiscard]] Heard heard(const std::string& chosen) const;
+    // The choice a panel shows: before going live the saved one (null: none), which is what the show will listen to;
+    // while live, and when --midi asked for a filter, the hub's.
+    [[nodiscard]] std::string chosenMidiFilter(bool live, const std::string* saved) const;
     // Seconds on the hub's own clock (steady, from construction): what the activity times are measured on.
     [[nodiscard]] double clockSeconds() const;
     // Devices switched off on this machine (by stable id): their messages are shown, counted and otherwise ignored.
@@ -187,6 +211,7 @@ public:
         bool midiOpen = false;
         std::string midiError;
         std::vector<std::string> midiSources;
+        bool midiChosenAbsent = false; // ADR-3419: listening to every input because the chosen one is away
         control::MidiInput::Stats midi;
         std::uint64_t applied = 0;   // messages applied since start
         std::uint64_t pickupHeld = 0; // ADR-1606: knob moves held back by soft takeover
@@ -208,6 +233,8 @@ private:
     void applyTarget(Engine& engine, const control::BindingTarget& target, const control::Match& match);
     void applyMidiWith(Engine& engine, const control::MidiMessage& message, control::MidiTargets& targets, double now);
     void syncDevices();
+    void openMidi();
+    void followChosenMidi();
     void rebuildMappings(control::MidiTargets& targets);
     void noteRigChange();
     friend class HubTargets;
@@ -230,6 +257,10 @@ private:
     std::optional<control::ControlMap> playing_; // ADR-3337
     control::OscReceiver osc_;
     control::MidiInput midi_;
+    std::optional<std::string> strictMidiFilter_; // ADR-3419
+    std::string midiOpenFilter_;                  // what midi_ was last opened with
+    std::uint64_t followedGeneration_ = 0;
+    std::vector<std::uint16_t> switchedOff_;      // ADR-3419: devices just switched off, to release on the next update
     bool systemMidi_ = true;
     MidiOpener midiOpener_ = [](control::MidiInput& input, const std::string& filter) { return input.open(filter); };
     control::MidiClockTracker clock_;
@@ -245,6 +276,7 @@ private:
     std::string midiError_;
     std::vector<control::OscMessage> oscScratch_;
     std::vector<control::MidiMessage> midiScratch_;
+    std::vector<control::MidiMessage> drainScratch_;
     std::vector<control::OscMessage> injectedOsc_;
     std::optional<control::MidiMessage> lastMidi_;
     // ADR-1700

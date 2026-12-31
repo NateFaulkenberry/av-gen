@@ -40,6 +40,7 @@
 // Two internal threads read stdout (into the event queue) and stderr (into a bounded tail).
 
 #include "ai/agent_roles.hpp"
+#include "ai/assistant_session.hpp"
 #include "ai/claude_env.hpp"
 #include "ai/delegation.hpp"
 #include "ai/file_access.hpp"
@@ -50,6 +51,7 @@
 
 #include <sys/types.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -145,35 +147,30 @@ struct ClaudeSessionConfig {
 [[nodiscard]] std::string claudeMcpConfig(const ClaudeSessionConfig& config, const std::filesystem::path& socket,
                                           const std::string& ticket);
 
-struct ClaudeSessionEvent {
-    enum class Kind : std::uint8_t { Stream, Exited };
-    Kind kind = Kind::Stream;
-    StreamEvent stream;
-    int exitStatus = 0; // Exited: the wait status's exit code, or 128 + signal
-    std::uint64_t child = 0; // which launch it came from (1, 2, ...)
-};
+using ClaudeSessionEvent = AssistantEvent;
 
-class ClaudeSession {
+class ClaudeSession : public AssistantSession {
 public:
     // `session` is the assistant's (not owned; outlives this); `hook` takes every tools/call.
     ClaudeSession(api::Session& session, api::AttachCallHook hook, ClaudeSessionConfig config);
-    ~ClaudeSession(); // stop()
+    ~ClaudeSession() override; // stop()
     ClaudeSession(const ClaudeSession&) = delete;
     ClaudeSession& operator=(const ClaudeSession&) = delete;
 
     [[nodiscard]] const ClaudeSessionConfig& config() const { return config_; }
+    [[nodiscard]] const std::string& account() const override { return config_.account; }
 
     // The conversation the next launch continues: a session id, resumed from its transcript when one is found
     // (`transcriptFor`), started new under that id otherwise. A new session gets a fresh id. Not while running.
     // `existing`: the conversation is known to have a transcript somewhere (the journal named it, or a launch of it
     // reached its init line), so a launch that cannot find one is a lost conversation (`transcriptLost`), not a new one.
-    void setConversation(std::string sessionId, bool existing = false);
-    [[nodiscard]] const std::string& conversation() const { return sessionId_; }
+    void setConversation(std::string sessionId, bool existing = false) override;
+    [[nodiscard]] const std::string& conversation() const override { return sessionId_; }
     // The conversation's child reached its init line: it has a transcript from now on.
-    void markEstablished() { established_ = true; }
-    [[nodiscard]] bool established() const { return established_; }
+    void markEstablished() override { established_ = true; }
+    [[nodiscard]] bool established() const override { return established_; }
     // True when the next launch would have to start an established conversation afresh: no transcript is found.
-    [[nodiscard]] bool transcriptLost() const { return established_ && !running() && !transcriptFor(sessionId_); }
+    [[nodiscard]] bool transcriptLost() const override { return established_ && !running() && !transcriptFor(sessionId_); }
     // Where the conversation's transcript is now, if anywhere: the one this session last ran (an account switch
     // resumes from its absolute path), the shared store, then the account folder's own projects/.
     [[nodiscard]] std::optional<std::filesystem::path> transcriptFor(const std::string& sessionId) const;
@@ -182,39 +179,40 @@ public:
 
     // One user message. Starts the child first (new, or resuming the conversation) when none is running.
     // `uuid` names the message in the stream.
-    [[nodiscard]] Result<void> send(const std::string& text, const std::string& uuid);
+    [[nodiscard]] Result<void> send(const std::string& text, const std::string& uuid) override;
     // Another message for the running child. Never blocks: what the pipe does not take is written by `flushInput`. False when
     // the child is gone or its input is closed.
-    [[nodiscard]] bool sendMore(const std::string& text, const std::string& uuid);
-    void flushInput();
+    [[nodiscard]] bool sendMore(const std::string& text, const std::string& uuid) override;
+    void flushInput() override;
     // Some of a message is still waiting for room in the pipe: the child does not have it.
-    [[nodiscard]] bool hasUnwritten() const { return !unwritten_.empty(); }
+    [[nodiscard]] bool hasUnwritten() const override { return !unwritten_.empty(); }
     // The next event, waiting up to `wait`. Exited comes once per launch, after its last stream event.
-    [[nodiscard]] std::optional<ClaudeSessionEvent> nextEvent(std::chrono::milliseconds wait);
+    [[nodiscard]] std::optional<ClaudeSessionEvent> nextEvent(std::chrono::milliseconds wait) override;
     // Drops queued events (from a launch that is over).
-    void discardEvents();
+    void discardEvents() override;
 
-    [[nodiscard]] bool running() const;
+    [[nodiscard]] bool running() const override;
     [[nodiscard]] pid_t pid() const;
-    [[nodiscard]] std::uint64_t launches() const { return launches_; }
+    [[nodiscard]] std::uint64_t launches() const override { return launches_; }
+    [[nodiscard]] bool lastLaunchResumed() const override { return std::find(argv_.begin(), argv_.end(), "--resume") != argv_.end(); }
     // When the last message was sent or the last event arrived.
-    [[nodiscard]] std::chrono::steady_clock::time_point lastActivity() const;
+    [[nodiscard]] std::chrono::steady_clock::time_point lastActivity() const override;
 
     // SIGINT to the child: ends its turn ("send SIGINT ... before you stop the process").
-    void interrupt();
+    void interrupt() override;
     // Closes the child's input: it finishes and exits. The next send resumes.
-    void closeInput();
+    void closeInput() override;
     // A usage limit (plan section 6): closes the input, and if the child has not ended within `grace` (20 s in
     // Studio), SIGTERM to its process group, then SIGKILL two seconds later. Its own group only: Claude Code and the
     // relay it started, nothing else.
-    void closeInputThenEnd(std::chrono::milliseconds grace);
+    void closeInputThenEnd(std::chrono::milliseconds grace) override;
     // Closes the input, waits the grace, then terminates the group; the endpoint and the lock go with it.
-    void stop();
+    void stop() override;
 
     // The attach endpoint's events for the current launch (empty when none).
     [[nodiscard]] std::vector<api::AttachEvent> attachEvents() const;
     // The last few kilobytes the child wrote to stderr.
-    [[nodiscard]] std::string stderrTail() const;
+    [[nodiscard]] std::string stderrTail() const override;
     // The argv of the last launch (argv[0] included), for the log and the tests.
     [[nodiscard]] std::vector<std::string> lastArgv() const;
 

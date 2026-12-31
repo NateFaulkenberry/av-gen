@@ -193,6 +193,12 @@ public:
 private:
     struct Pending;
     void finishActive();
+    // ADR-3414: when the open project was renamed or moved, the jobs that wait or run read and write in its new place.
+    void followProject();
+    std::size_t movesSeen_ = 0;
+    std::filesystem::path projectWas_; // the last move they were told of
+    std::filesystem::path projectNow_;
+    std::chrono::steady_clock::time_point lookedForProject_{};
     // ADR-2341: the running job's progress into its record (phase, progress, a hybrid job's `trace`).
     void reportRunning(Pending& job, const GpuJobProgress& progress);
     void failJob(Pending& job, ai::ToolError error);

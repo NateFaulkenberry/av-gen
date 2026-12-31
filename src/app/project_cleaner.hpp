@@ -8,6 +8,7 @@
 // It also moves the prepared textures an older Studio kept in the project into the shared folder, and keeps that folder
 // within its size.
 
+#include "core/project_folder.hpp"
 #include "app/project_cleanup.hpp"
 #include "app/project_cleanup_run.hpp"
 #include "app/project_cleanup_scan.hpp"
@@ -64,6 +65,8 @@ public:
     ProjectCleaner& operator=(const ProjectCleaner&) = delete;
 
     void roundEnded() { due_ = true; }
+    // The open project's folder was renamed or moved while it was open: what is due stays due, in its new place.
+    void moved(const FolderMove& move);
     void service(const Conditions& c); // every frame
     [[nodiscard]] bool due() const { return due_; }
     [[nodiscard]] bool running() const { return work_ != nullptr; }

@@ -1,5 +1,6 @@
 #include "ui/studio/project_flows.hpp"
 
+#include "app/project_package.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/studio/project_assets.hpp"
 
@@ -119,8 +120,8 @@ FlowStep outOfTurn(const char* what) {
 }
 
 std::string displayName(const fs::path& file) {
-    const std::string stem = file.stem().string();
-    return stem.empty() ? file.string() : stem;
+    const std::string name = app::package::shownName(file);
+    return name.empty() ? file.string() : name;
 }
 
 ToolError errorOf(const CallOutcome& o) {
@@ -388,8 +389,8 @@ FlowStep existsQuestion(const fs::path& file, bool projectThere) {
         ask.body = "Open it, or choose another name. Nothing is overwritten.";
         ask.choices = {Choice::OpenExisting, Choice::ChooseAnotherName, Choice::Cancel};
     } else {
-        ask.title = "A folder called " + file.parent_path().filename().string() + " is already there";
-        ask.body = "A new project gets a folder of its own. Choose another name.";
+        ask.title = file.parent_path().filename().string() + " is already there";
+        ask.body = "Choose another name. Nothing is overwritten.";
         ask.choices = {Choice::ChooseAnotherName, Choice::Cancel};
     }
     return askStep(std::move(ask));
@@ -400,12 +401,13 @@ public:
     SaveFlow(SaveRequest request, ExistsProbe exists) : request_(request), exists_(std::move(exists)) {}
 
     FlowStep start() override {
-        if (request_.readOnly) {
+        if (request_.readOnly || request_.gone) {
             stage_ = Stage::AskingReadOnly;
             Ask ask;
             ask.kind = AskKind::ReadOnlySave;
-            ask.title = "This project's folder cannot be written";
-            ask.body = "Save a copy somewhere you can write, and keep working in the copy.";
+            ask.title = request_.gone ? "This project was renamed, moved or deleted" : "This project's folder cannot be written";
+            ask.body = request_.gone ? "Save a copy, and keep working in the copy."
+                                     : "Save a copy somewhere you can write, and keep working in the copy.";
             ask.choices = {Choice::SaveACopy, Choice::Cancel};
             return askStep(std::move(ask));
         }
@@ -575,7 +577,7 @@ public:
         }
         file_ = projectFileFor(request_.location, request_.name);
         // Studio's own check, before anything is replaced: main's project.save_as (the example path) overwrites
-        // without asking, and a new project gets a folder of its own, so an existing folder is refused here.
+        // without asking, and a new project gets a package of its own, so an existing one is refused here.
         if (exists_ && (exists_(file_) || exists_(file_.parent_path()))) {
             stage_ = Stage::AskingExists;
             return existsQuestion(file_, exists_(file_));
@@ -841,7 +843,7 @@ std::string projectNameProblem(const std::string& raw) {
 
 fs::path projectFileFor(const fs::path& location, const std::string& name) {
     const std::string n = trim(name);
-    return (location / n / (n + ".json")).lexically_normal();
+    return (location / (n + std::string(app::package::kExtension)) / (n + ".json")).lexically_normal();
 }
 
 std::unique_ptr<ProjectFlow> makeNewProjectFlow(NewProjectRequest request, SessionFacts session, ExistsProbe exists) {

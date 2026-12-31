@@ -65,7 +65,7 @@ struct Rig {
         fs::create_directories(work);
         s = session(kind);
         if (create) {
-            const auto r = s->call("project.create", json{{"path", "dir"}, {"scene", "empty"}});
+            const auto r = s->call("project.create", json{{"path", "dir/"}, {"scene", "empty"}});
             INFO(code(r));
             REQUIRE(r.success);
             folder = fs::path(r.result.at("folder").get<std::string>());
@@ -265,7 +265,7 @@ TEST_CASE("the direction saves and reopens with the project, status and text int
     REQUIRE(rig.call("project.save").success);
     CHECK(readFile(rig.project) == saved); // a second save of the same state is the same bytes
     // Opening another project, then a new one, starts empty again.
-    const auto fresh = rig.call("project.create", json{{"path", "other"}, {"scene", "empty"}, {"ifDirty", "discard"}});
+    const auto fresh = rig.call("project.create", json{{"path", "other/"}, {"scene", "empty"}, {"ifDirty", "discard"}});
     REQUIRE(fresh.success);
     CHECK(rig.engine.creativeDirection().empty());
 }
@@ -536,7 +536,7 @@ TEST_CASE("the project lifecycle tools replace the project with the file's own d
     REQUIRE(rig.call("project.save").success);
     // project.create over a dirty project is refused, not silently replaced.
     REQUIRE(rig.type("look", "unsaved").success);
-    const auto refused = rig.call("project.create", json{{"path", "second"}, {"scene", "empty"}});
+    const auto refused = rig.call("project.create", json{{"path", "second/"}, {"scene", "empty"}});
     CHECK_FALSE(refused.success);
     CHECK(rig.text(DirectionField::Look) == "unsaved");
     // project.apply_fix and project.localize_assets leave it alone.

@@ -11,6 +11,7 @@
 
 #include "core/error.hpp"
 
+#include <functional>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -19,6 +20,11 @@
 #include <vector>
 
 namespace avgen::control {
+
+namespace detail {
+class MidiInbox;
+class MidiInputBackend;
+} // namespace detail
 
 enum class MidiKind : std::uint8_t {
     NoteOff,
@@ -113,6 +119,9 @@ struct MidiDeviceSlot {
 
 class MidiInput {
 public:
+    // ADR-3419: the device side. A test puts a stand-in here so that no real port is opened.
+    using BackendFactory = std::function<std::unique_ptr<detail::MidiInputBackend>(detail::MidiInbox&)>;
+    void setBackend(const BackendFactory& factory); // closes the input first
     MidiInput();
     ~MidiInput();
     MidiInput(const MidiInput&) = delete;

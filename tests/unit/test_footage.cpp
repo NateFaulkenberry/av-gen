@@ -562,7 +562,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        const auto r = s->call("project.create", json{{"path", (root / "work" / "Film").string()}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", (root / "work" / "Film" / "").string()}, {"scene", "empty"}});
         REQUIRE(r.success);
         project = fs::path(r.result.at("folder").get<std::string>());
         fs::create_directories(project / "references");

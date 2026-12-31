@@ -5,6 +5,7 @@
 #include "app/take_player.hpp"
 #include "app/take_recorder.hpp"
 #include "audio/audio_file.hpp"
+#include "control/control_map.hpp"
 #include "core/time.hpp"
 #include "support/synth.hpp"
 #include "support/temp_dir.hpp"
@@ -13,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -436,4 +438,166 @@ TEST_CASE("a take plays the looks that were seen", "[looks][take][adr3392]") {
     header["setup"].erase("looks");
     std::ofstream(old / "take.json") << header.dump(1);
     CHECK(playback(old) == playback(old));
+}
+
+TEST_CASE("a take plays the looks that a pad, the bars, a timer and a person's hands brought", "[looks][take][adr3392]") {
+    const fs::path dir = folder("take_hands");
+    // One picker for each thing that brings a look, each with a parameter of its own.
+    const auto picker = [](const char* name, const char* layer, json more) {
+        json options = json::array();
+        for (int i = 0; i < 8; ++i) {
+            options.push_back({{"name", "o" + std::to_string(i)}, {"value", i / 8.0}});
+        }
+        json p{{"name", name}, {"minHold", 0.0}, {"transition", 0.5}, {"noRepeat", 6},
+               {"slots", {{{"name", "twist"}, {"kind", "values"}, {"blend", true}, {"parameter", std::string("shader/") + layer + "/twist"}, {"options", options}}}}};
+        p.update(more);
+        return p;
+    };
+    json doc = projectJson(json::array({picker("pad", "a", {{"triggers", {{{"signal", "control.pad"}}}}}), picker("bars", "b", {{"everyBars", 1}}),
+                                        picker("timer", "c", {{"every", 1.7}}), picker("hand", "d", json::object())}));
+    doc["sonic"] = {{"live", true}};
+    const fs::path project = write(dir, doc, false);
+    const std::array<const char*, 4> names{"pad", "bars", "timer", "hand"};
+    const auto values = [](app::Engine& engine) {
+        std::array<float, 4> out{};
+        const std::array<const char*, 4> layers{"a", "b", "c", "d"};
+        for (std::size_t i = 0; i < 4; ++i) {
+            out[i] = engine.params().find(std::string("shader/") + layers[i] + "/twist")->finalComponent(0);
+        }
+        return out;
+    };
+    constexpr int kFrames = 480;
+    std::vector<std::array<float, 4>> live;
+    std::array<int, 4> changes{};
+    std::uint64_t host = 1'000'000'000ull;
+    {
+        app::Engine engine(app::EngineMode::Live);
+        engine.setLookMemoryStore(std::make_shared<app::LookMemoryStore>(dir / "memory"));
+        REQUIRE(engine.loadProject(project).has_value());
+        const auto map = [&](std::uint8_t note, const char* parameter, const char* signal) {
+            control::MidiBinding b;
+            b.scope = control::MidiScope::Project;
+            b.kind = control::MidiBindKind::Note;
+            b.number = note;
+            b.velocity = false;
+            b.id = "looks-" + std::to_string(note);
+            b.target.parameter = parameter;
+            b.target.signal = signal;
+            b.target.min = 0.0f;
+            b.target.max = 1.0f;
+            engine.control().map().midi.push_back(b);
+        };
+        map(60, "", "pad");
+        map(61, "picker/hand/next", "");
+        engine.control().mappingsChanged();
+        const auto key = [&](std::uint8_t note, bool down) {
+            engine.control().injectMidi(std::array<std::uint8_t, 3>{static_cast<std::uint8_t>(down ? 0x90 : 0x80), note, 100});
+        };
+        double t = 0.0;
+        const auto frame = [&] {
+            t += 1.0 / 60.0;
+            host += 16'666'667ull;
+            engine.update(FrameTime{t, 1.0 / 60.0, static_cast<std::uint64_t>(t * 60.0)});
+        };
+        frame();
+        for (int tap = 0; tap < 5; ++tap) { // 120 to the minute
+            engine.tapTempoAt(tap * 0.5);
+        }
+        for (int f = 0; f < 200; ++f) { // a past, that no playback knows of
+            if (f % 40 == 0) {
+                key(60, true);
+                key(61, true);
+            } else if (f % 40 == 10) {
+                key(60, false);
+                key(61, false);
+            }
+            frame();
+        }
+        key(61, true); // and a look is still coming in when Record is pressed
+        for (int f = 0; f < 12; ++f) {
+            frame();
+        }
+        app::TakeRecorderOptions o;
+        o.name = "hands";
+        o.now = [&] { return host; };
+        o.startThread = false;
+        auto recorder = app::TakeRecorder::start(engine, o);
+        INFO((recorder ? std::string() : recorder.error().message));
+        REQUIRE(recorder.has_value());
+        std::array<std::uint64_t, 4> serials{};
+        for (std::size_t i = 0; i < 4; ++i) {
+            serials[i] = engine.lookPickers().status().at(i).serial;
+        }
+        live.push_back(values(engine));
+        for (int f = 0; f < kFrames; ++f) {
+            if (f % 90 == 20) {
+                key(60, true);
+                key(61, true);
+            } else if (f % 90 == 40) {
+                key(60, false);
+                key(61, false);
+            }
+            if (f == 200) {
+                REQUIRE(engine.lookPickers().setHold("timer", true));
+                REQUIRE(engine.lookPickers().setLocked("bars", "twist", true));
+            } else if (f == 330) {
+                REQUIRE(engine.lookPickers().setHold("timer", false));
+                REQUIRE(engine.lookPickers().setLocked("bars", "twist", false));
+            } else if (f == 400) {
+                REQUIRE(engine.lookPickers().next("hand"));
+            }
+            frame();
+            live.push_back(values(engine));
+            for (std::size_t i = 0; i < 4; ++i) {
+                if (const auto now = engine.lookPickers().status().at(i).serial; now != serials[i]) {
+                    serials[i] = now;
+                    ++changes[i];
+                }
+            }
+        }
+        REQUIRE((*recorder)->stop().has_value());
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        INFO(names[i] << " changed " << changes[i] << " times");
+        CHECK(changes[i] >= 2);
+    }
+    for (const std::uint32_t rate : {60u, 30u}) {
+        app::Engine engine(app::EngineMode::Offline);
+        REQUIRE(engine.loadProject(project).has_value());
+        app::TakePlayerOptions o;
+        o.rate = {rate, 1};
+        auto player = app::TakePlayer::open(engine, dir / "takes" / "hands", o);
+        INFO((player ? std::string() : player.error().message));
+        REQUIRE(player.has_value());
+        const int step = static_cast<int>(60u / rate);
+        std::array<float, 4> worst{};
+        std::array<int, 4> where{};
+        for (int f = 0; f + 6 < kFrames; f += step) {
+            REQUIRE((*player)->seek(static_cast<std::uint64_t>(f / step)).has_value());
+            const auto now = values(engine);
+            for (std::size_t i = 0; i < 4; ++i) { // the same value within three frames of the night
+                float nearest = 1.0f;
+                for (int d = -3; d <= 3; ++d) {
+                    const auto& was = live[static_cast<std::size_t>(std::clamp(f + d, 0, kFrames))];
+                    nearest = std::min(nearest, std::abs(was[i] - now[i]));
+                }
+                if (nearest > worst[i]) {
+                    worst[i] = nearest;
+                    where[i] = f;
+                }
+            }
+        }
+        for (std::size_t i = 0; i < 4; ++i) {
+            INFO(rate << " a second, " << names[i] << ": furthest from the night at frame " << where[i]);
+            CHECK(worst[i] < 0.04f);
+        }
+        REQUIRE((*player)->seek(0).has_value()); // back at its start, the look that was coming in comes in again
+        const auto again = values(engine);
+        for (std::size_t i = 0; i < 4; ++i) {
+            CHECK(std::abs(again[i] - live[0][i]) < 0.04f);
+        }
+        // A fade written for other slots is left out.
+        CHECK_FALSE(engine.lookPickers().resumeRecorded("hand", {{"since", 0.1}, {"transition", 0.5}, {"from", {{"gone", {0.5}}}}}));
+        CHECK_FALSE(engine.lookPickers().resumeRecorded("hand", {{"since", 0.1}, {"transition", 0.5}, {"from", {{"twist", {0.5, 1.0}}}}}));
+    }
 }

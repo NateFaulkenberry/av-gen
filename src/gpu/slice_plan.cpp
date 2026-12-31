@@ -133,8 +133,25 @@ void SliceBook::learnBands(std::string_view label, double pixels, double ms, dou
     c.measuredAt = changes_;
 }
 
-BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost)
-    : tuning_(tuning), height_(height), knownRowMs_(std::max(rowMs, 0.0)), unmeasured_(!(rowMs > 0.0)), cost_(cost) {
+namespace {
+
+std::string forgivenKey(std::string_view label, double pixels) {
+    return std::string(label) + '#' + std::to_string(sizeClass(pixels));
+}
+
+} // namespace
+
+BandWalk SliceBook::walk(std::string_view label, std::uint32_t width, std::uint32_t height, const SliceTuning& t,
+                         RowCost cost, bool probe) const {
+    const bool mayForgive = !forgiven_.contains(forgivenKey(label, static_cast<double>(width) * height));
+    return {height, probe ? 0.0 : peakRowMs(label, width, height), t, cost, mayForgive};
+}
+
+void SliceBook::forgive(std::string_view label, double pixels) { forgiven_.insert(forgivenKey(label, pixels)); }
+
+BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost, bool mayForgive)
+    : tuning_(tuning), height_(height), knownRowMs_(std::max(rowMs, 0.0)), unmeasured_(!(rowMs > 0.0)), cost_(cost),
+      mayForgive_(mayForgive) {
     // Unmeasured: a 64th of the picture. A frame that would take 5 s whole starts with about 80 ms.
     rows_ = rowMs > 0.0 ? aligned(tuning_.targetMs / rowMs) : aligned(static_cast<double>(height) / 64.0);
 }
@@ -153,8 +170,8 @@ double BandWalk::knownRowMs() const {
 }
 
 BandWalk::Band BandWalk::next() const {
-    std::uint32_t end = std::min(height_, next_ + rows_);
-    if (height_ - end < tuning_.minRows) {
+    std::uint32_t end = std::min(height_, next_ + (afterSlow_ ? tuning_.minRows : rows_));
+    if (!afterSlow_ && height_ - end < tuning_.minRows) {
         end = height_; // no sliver at the bottom
     }
     return {next_, end};
@@ -164,11 +181,20 @@ void BandWalk::done(double ms) {
     const Band b = next();
     const std::uint32_t rows = b.end - b.begin;
     next_ = b.end;
+    // One small band past the limit is not believed: a shader still being compiled at its first draw, or another
+    // program on the GPU, takes that long once. Nothing is learnt from it; a second is the pass. No band is under
+    // `minRows`, so the one after it is that, without the rows a last band would take in.
+    const bool slow = rows < 2 * tuning_.minRows && ms > tuning_.refuseAboveMs;
+    afterSlow_ = slow && mayForgive_ && !forgave_;
+    if (afterSlow_) {
+        forgave_ = true;
+        return;
+    }
     ++bands_;
     totalMs_ += ms;
     longestMs_ = std::max(longestMs_, ms);
     minMs_ = bands_ == 1 ? ms : std::min(minMs_, ms);
-    if (rows < 2 * tuning_.minRows && ms > tuning_.refuseAboveMs) {
+    if (slow) {
         stuck_ = true;
     }
     // Halving the rows did not bring the time down by a quarter, or doubling them did not bring it up by a third: most of
@@ -204,7 +230,7 @@ void BandWalk::done(double ms) {
 }
 
 bool BandWalk::restIsCheap() const {
-    if (bands_ == 0 || finished()) {
+    if (bands_ == 0 || finished() || forgave_) {
         return false;
     }
     const auto left = static_cast<double>(height_ - next_);

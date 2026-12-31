@@ -57,6 +57,13 @@ std::string actorAuthor(std::string_view role) {
 namespace {
 // The picture kept in place of a result whose own file the clean-up removed: shown as a still, whatever it was.
 void showSmallCopy(ResultCard& c, std::string file) {
+    if (!c.small) {
+        for (const std::string* was : {&c.image, &c.video}) {
+            if (!was->empty() && (c.originals.empty() || c.originals.front() != *was)) {
+                c.originals.push_back(*was);
+            }
+        }
+    }
     c.keptAt = assets::markedCopyTime(file);
     c.kind = ResultKind::Still;
     c.image = std::move(file);
@@ -85,6 +92,7 @@ void addKeptMoments(std::vector<ResultCard>& out, ResultCard c, const std::vecto
         showSmallCopy(one, file);
         one.title = momentTitle(title, *at);
         if (at != c.keptAt) {
+            one.originals.clear(); // the clip's names lead to the first card
             one.clipJob = job;
             one.job = fmt::format("{}@{}", job, *at);
         }

@@ -171,6 +171,9 @@ nlohmann::json TakeRecorder::projectSetup() const {
             looks[s.name] = engine_.lookPickers_.spec(s.name)->lookToJson(s.look);
         }
         setup["looks"] = std::move(looks);
+        if (nlohmann::json fades = engine_.lookPickers_.fadesUnderWay(); !fades.empty()) {
+            setup["fades"] = std::move(fades); // a look still coming in when Record was pressed
+        }
     }
     if (engine_.liveTempo()) { // ADR-3359: the project's own tempo, as it was played
         setup["tempo"] = engine_.tempoOverride_.available ? engine_.tempoOverride_.bpm : 0.0;

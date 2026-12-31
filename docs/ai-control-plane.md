@@ -270,7 +270,8 @@ do. At run time, `capability.list_tools` and `avgen --describe tools` report the
 
 `capability.list` reports these at runtime with the same reasons. It also says in a line what every other domain is for, and
 names its tools: those that only read under `reads`, the rest under `edits`. With `domain` it gives one domain with each
-tool described.
+tool described. A list that would outgrow one reply comes in pages: `nextOffset` is where the next one starts and
+`moreDomains` names what it holds.
 
 | Domain | Why not |
 |---|---|

@@ -210,6 +210,61 @@ TEST_CASE("A pass that cannot be cut is said to be so", "[gpu][slices][adr3274]"
     CHECK_FALSE(draw(1080, 0.0, t, 300.0, [](std::uint32_t) { return 0.1; }).stuck);
 }
 
+// A driver that finishes compiling a pipeline at its first draw, or a GPU another program holds for a moment, makes
+// one band slow once. The pass is not heavy for that, and a render must not be refused.
+TEST_CASE("One slow band does not refuse a pass; the next one says whether it was the pass", "[gpu][slices][adr3274]") {
+    const SliceTuning t = SliceTuning::render();
+    bool first = true;
+    const auto d = draw(1080, 0.0, t, 0.0, [&](std::uint32_t) {
+        const double ms = first ? 14000.0 : 0.05;
+        first = false;
+        return ms;
+    });
+    CHECK_FALSE(d.stuck);
+    CHECK(d.covered == 1080);
+    CHECK(d.peakRow < 1.0); // the slow one is not what its rows cost
+}
+
+TEST_CASE("After a slow band that is not believed the walk goes on at its smallest, and waits", "[gpu][slices][adr3274]") {
+    const SliceTuning tuning = SliceTuning::render();
+    // 112 rows of a pass known at 3 ms a row: 32 rows a band.
+    BandWalk walk(112, 3.0, tuning);
+    walk.done(1.0);
+    REQUIRE(walk.next().begin == 32);
+    walk.done(14000.0);
+    CHECK(walk.forgave());
+    CHECK_FALSE(walk.stuck());
+    CHECK_FALSE(walk.restIsCheap()); // the 48 rows left would have gone out in one piece, unwaited
+    CHECK(walk.next().begin == 64);
+    CHECK(walk.next().end == 96);    // ... or as one band
+    walk.done(1.0);
+    CHECK_FALSE(walk.restIsCheap());
+    CHECK(walk.next().end == 112);
+    walk.done(14000.0);              // a second, with a good one between: the pass
+    CHECK(walk.stuck());
+}
+
+TEST_CASE("A pass is forgiven one slow band a render, not one a frame", "[gpu][slices][adr3274]") {
+    const SliceTuning tuning = SliceTuning::render();
+    const double pixels = 1920.0 * 1080.0;
+    SliceBook book;
+    BandWalk first = book.walk("march", 1920, 1080, tuning, RowCost::March, true);
+    first.done(14000.0);
+    REQUIRE(first.forgave());
+    book.forgive("march", pixels);
+    BandWalk second = book.walk("march", 1920, 1080, tuning, RowCost::March, true); // the next frame
+    second.done(14000.0);
+    CHECK_FALSE(second.forgave());
+    CHECK(second.stuck());
+    BandWalk other = book.walk("fog", 1920, 1080, tuning, RowCost::March, true);
+    other.done(14000.0);
+    CHECK_FALSE(other.stuck());
+    book.newRender();
+    BandWalk again = book.walk("march", 1920, 1080, tuning, RowCost::March, true);
+    again.done(14000.0);
+    CHECK_FALSE(again.stuck());
+}
+
 TEST_CASE("The live window cuts only what would hold the display up", "[gpu][slices][adr3274]") {
     const SliceTuning live = SliceTuning::live();
     SliceBook book;
@@ -520,6 +575,28 @@ TEST_CASE("Measuring spread over frames sends the same pieces, and holds no fram
         CHECK(ms < 80.0 + spread.tuning.sliceAboveMs); // the budget, and the piece that spent it
     }
     CHECK(spread.behind.empty());
+}
+
+TEST_CASE("A slow band forgiven before the measuring paused is still forgiven when it goes on", "[gpu][slices][adr1805]") {
+    const SliceTuning tuning = SliceTuning::render();
+    SliceBook book;
+    MeasureBudget budget;
+    budget.set(80.0);
+    budget.beginFrame();
+    BandWalk walk = budget.walk("march", 1920, 1080, book.changes(), book.walk("march", 1920, 1080, tuning, RowCost::March, true));
+    walk.done(14000.0);
+    REQUIRE(walk.forgave());
+    book.forgive("march", 1920.0 * 1080.0);
+    REQUIRE(budget.stopsAfter(14000.0, "march", 1920, 1080, book.changes(), walk));
+    budget.beginFrame();
+    BandWalk on = budget.walk("march", 1920, 1080, book.changes(), book.walk("march", 1920, 1080, tuning, RowCost::March, true));
+    CHECK(on.next().begin == walk.next().begin);
+    CHECK(on.next().end == walk.next().end);
+    CHECK(on.forgave()); // so what the pass costs is not learned from this walk
+    on.done(1.0);
+    CHECK_FALSE(on.stuck());
+    on.done(14000.0);
+    CHECK(on.stuck()); // a second one is the pass
 }
 
 TEST_CASE("A pass half measured before a change starts again", "[gpu][slices][adr1805]") {

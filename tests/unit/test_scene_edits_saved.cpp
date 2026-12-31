@@ -147,6 +147,10 @@ const std::map<std::string, std::string>& notTheScene() {
         {"shader.add", "shaders"},
         {"shader.set", "shaders"},
         {"shader.remove", "shaders"},
+        {"overlay.text", "composition"},
+        {"overlay.shape", "composition"},
+        {"overlay.picture", "composition"},
+        {"overlay.remove", "composition"},
         {"look_picker.set", "lookPickers"},
         {"look_picker.remove", "lookPickers"},
         {"look_picker.save_favourite", "lookPickers"},
@@ -222,7 +226,7 @@ struct Rig {
 
     // A saved project whose scene is a file of its own, with something in it for each edit to act on.
     void build() {
-        ok({"project.create", {{"path", "piece"}, {"scene", "empty"}}});
+        ok({"project.create", {{"path", "piece/"}, {"scene", "empty"}}});
         std::vector<testsupport::GlbMesh> meshes(1);
         meshes[0].node = "Body";
         meshes[0].material = "Stone";

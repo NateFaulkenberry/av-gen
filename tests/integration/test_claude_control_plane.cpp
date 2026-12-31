@@ -304,6 +304,37 @@ TEST_CASE("A conversation begun before any project is open is adopted by the pro
     CHECK(r.edits.history().undoSize() == 2);
 }
 
+TEST_CASE("The conversation goes on when the project's folder is renamed", "[integration][ai][claude][moved][adr3414]") {
+    Rig r;
+    const fs::path project = r.rig.root / "Tide.avgen";
+    const fs::path now = r.rig.root / "Reef.avgen";
+    fs::create_directories(project);
+    r.plane.setProject(project);
+    r.rig.script({fake::Turn{"One."}, fake::Turn{"Two."}});
+    REQUIRE(r.runUntil(r.plane.submit("one"), ai::TaskState::Completed));
+    const std::string session = r.plane.conversation().claudeSession;
+    const std::uint64_t generation = r.plane.conversation().generation;
+    fs::rename(project, now);
+    SECTION("while it is open") { r.plane.projectMoved(now); }
+    SECTION("opened again, and renamed before the first message") {
+        r.plane.claudeSession()->stop();
+        r.plane.setProject(r.rig.root);
+        r.rig.script({fake::Turn{"One."}, fake::Turn{"Two."}});
+        r.plane.setProject(project, session);
+        r.plane.projectMoved(now);
+    }
+    auto second = r.plane.submit("two");
+    REQUIRE(r.runUntil(second, ai::TaskState::Completed));
+    CHECK(second->outcome().summary.rfind("Two.", 0) == 0);
+    CHECK(r.plane.conversation().claudeSession == session);
+    CHECK(r.plane.conversation().generation == generation);
+    const auto starts = r.rig.records("start");
+    REQUIRE(starts.size() == 2);
+    const auto argv = starts[1].at("argv").get<std::vector<std::string>>();
+    CHECK(fs::path(fake::Rig::flag(argv, "--resume")).filename() == session + ".jsonl");
+    CHECK(fake::Rig::flag(argv, "--add-dir") == now.string());
+}
+
 TEST_CASE("Moving from one open project to another still starts a new conversation", "[integration][ai][claude][u20][adopt]") {
     Rig r;
     const fs::path a = r.rig.root / "A";

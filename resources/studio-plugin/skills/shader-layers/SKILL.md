@@ -75,6 +75,66 @@ rather than keying many opacities by hand.
   `startOn: "bar"`. Then `render.capture` two or three moments: a scrub shows what the play shows.
 - For a particular look at a particular moment, key `picker/<name>/favourite` on the timeline (step keys).
 
+## Words
+
+Do not draw letters in a shader. `overlay.text` puts real type over the finished picture, in the fonts of this Mac, and
+`overlay.shape` a rectangle, ellipse or line. A logo or wordmark that is a file goes there with `overlay.picture`: a PNG with
+transparency that is in the project (`asset.import` brings it in), with its own colours. They come after the tone mapping, so a `background`, `post` or `late`
+layer never changes them; one written for them does (below).
+
+- `overlay.list` first: a layer of the person's stays as it is unless they ask for it. Its `box` is the place on the picture
+  (0 to 1 from the top left, as `uv` is), so a layer can put a glow or an ornament behind the words.
+- Every value is a parameter (`layers/<id>/opacity`, `/scale`, `/glow`): route a signal to it, key it, or name it in a look
+  picker's `values`.
+- Look at the frame after: words over a bright part need an outline, a shadow or a plate.
+
+### An effect on the words
+
+A shader that declares one input of TYPE `image` redraws one of those layers, words, a shape or a picture file, and nothing else:
+`shader.check {name, source, images: {"words": "title"}}`. Its stage is `over`; leave `stage` out.
+
+- The texture has that layer alone over the whole frame, sharp at the output's size, and 0 around it. Its colours are what
+  the screen shows (0 to 1, not linear light) multiplied by their alpha. Return the same kind of value: it is drawn where
+  the layer was, in its place. `inputImage` is black here, and there is no bloom: draw a glow yourself.
+- Move, slice or repeat by reading at another `uv`. To fade a part scale all four numbers; to add light add to `.rgb` and
+  a little to `.a`.
+- **`opacity` means something else here: it is how much of the effect shows. At 0 the words are plain, at 1 they are the
+  effect alone.** To hide the words set the text layer's own opacity (`layers/<id>/opacity`).
+- For a choice of effects, add each on the same words and list them in one look picker slot of kind `layers`: it shows one
+  and crosses to the next. Two at once apply in order, the second to what the first made.
+- It follows the layer when that is moved, restyled or renamed. While the layer is hidden the shader does not run.
+
+A slice glitch: the words are cut in rows that jump sideways, with a coloured edge. `strength` 0 leaves them whole, so drive
+it from the music: `modulation.create {source: "audio.onset", target: "shader/slices/strength", amount: 0.8}`.
+
+```wgsl
+/*{
+  "DESCRIPTION": "Rows of the words jump sideways, with red and blue left behind at the edges",
+  "INPUTS": [
+    {"NAME": "words", "TYPE": "image"},
+    {"NAME": "strength", "TYPE": "float", "DEFAULT": 0.0, "MIN": 0.0, "MAX": 1.0},
+    {"NAME": "rows", "TYPE": "float", "DEFAULT": 40.0, "MIN": 4.0, "MAX": 200.0},
+    {"NAME": "reach", "TYPE": "float", "DEFAULT": 0.12, "MIN": 0.0, "MAX": 0.5},
+    {"NAME": "split", "TYPE": "float", "DEFAULT": 0.01, "MIN": 0.0, "MAX": 0.1}
+  ]
+}*/
+fn chance(a: f32, b: f32) -> f32 {
+    return fract(sin(a * 12.9898 + b * 78.233) * 43758.5453);
+}
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+    let beat = floor(sys.time * 12.0);
+    let row = floor(uv.y * inputs.rows);
+    let cut = step(1.0 - inputs.strength * 0.7, chance(row, beat));
+    let shift = (chance(row, beat + 7.0) - 0.5) * 2.0 * inputs.reach * inputs.strength * cut;
+    let apart = vec2<f32>(inputs.split * inputs.strength, 0.0);
+    let at = uv + vec2<f32>(shift, 0.0);
+    let left = textureSampleLevel(words, linearSampler, at - apart, 0.0);
+    let middle = textureSampleLevel(words, linearSampler, at, 0.0);
+    let right = textureSampleLevel(words, linearSampler, at + apart, 0.0);
+    return vec4<f32>(left.r, middle.g, right.b, max(middle.a, max(left.a, right.a)));
+}
+```
+
 ## The contract, in brief
 
 A layer is one WGSL file: an optional JSON header in a block comment, then a body that defines
@@ -95,7 +155,11 @@ declares everything else, so declare no resource bindings of your own (no group 
   -1..1, 0 in silence. It starts on a rising zero crossing, so a line drawn from it stands still. For a line of one
   thickness take the distance to its nearest pieces, as the scope example below does; a plain `abs(uv.y - wave)` is thick
   where the wave is flat and breaks up where it is steep.
-- `inputs.<name>` for each INPUT. Types: float, long, bool, color (vec4), point2D (vec2), event (1 for one frame). Give
+- A long that is a choice names its values: `{"NAME": "shape", "TYPE": "long", "VALUES": [0, 1, 2], "LABELS": ["Round",
+  "Square", "Star"], "DEFAULT": 1}`. The person then picks a name from a list, and `shader.list` gives the names as
+  `choices`; the value you set, route or map is still the number.
+- `inputs.<name>` for each INPUT. Types: float, long, bool, color (vec4), point2D (vec2), event (1 for one frame), and
+  `image`, which is a texture and not a value (see "An effect on the words"). Give
   each a NAME, TYPE, DEFAULT, and MIN and MAX for numbers. Each becomes the parameter `shader/<layer>/<input>`.
 - PASSES: each pass but the last renders into a named TARGET (a texture the later passes and the next frame read by
   that name); the last draws the layer. `"PERSISTENT": true` keeps a target's previous frame (feedback);

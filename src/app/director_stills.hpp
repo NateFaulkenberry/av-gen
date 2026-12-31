@@ -32,6 +32,7 @@ class Context;
 } // namespace avgen::gpu
 
 namespace avgen::rendering {
+class RendererPrime;
 class SceneRenderer;
 } // namespace avgen::rendering
 
@@ -112,7 +113,7 @@ public:
         bool failed = false;
     };
     // Main thread, once per frame: renders the shot the worker has ready, if any, and reports.
-    [[nodiscard]] Progress step();
+    [[nodiscard]] Progress step(bool mayCompile = true); // false during a show: a still waits for its end
     // Stills rendered since the last call, in order (they arrive one per `step`).
     [[nodiscard]] std::vector<ShotStill> takeNew();
 
@@ -132,6 +133,7 @@ private:
     gpu::ShaderLibrary shaders_; // forRenders() of the one given
     std::filesystem::path scratchDir_;
     std::unique_ptr<rendering::SceneRenderer> renderer_;
+    std::unique_ptr<rendering::RendererPrime> prime_; // before renderer_ is made
     std::unique_ptr<Engine> scratch_; // touched by the worker, or by the main thread while the worker waits
     std::string key_;                 // what `scratch_` was loaded from
     std::filesystem::path copy_;      // the copy the worker loads, when `needLoad_`

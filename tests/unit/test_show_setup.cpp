@@ -114,11 +114,10 @@ TEST_CASE("Go live reads the set list's state", "[ui][setup][adr2426]") {
     CHECK(row.summary.find("empty") != std::string::npos);
 
     f.setListEntries = 4;
-    f.setListCold = 2;
     f.setListMissing = 1;
     row = goLiveRow(f);
-    CHECK(row.enabled); // a cold or missing entry warns; it does not block
-    CHECK(row.summary == "4 in the set list, 2 cold (the first cue may hitch), 1 with the file missing.");
+    CHECK(row.enabled); // a missing entry warns; it does not block
+    CHECK(row.summary == "4 in the set list, 1 with the file missing.");
 
     f.performanceMode = true;
     CHECK_FALSE(goLiveRow(f).enabled);

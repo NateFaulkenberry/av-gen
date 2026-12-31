@@ -4,8 +4,10 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <string>
 
 namespace avgen::ui {
 
@@ -27,6 +29,21 @@ bool drawParameterValue(app::Engine& engine, params::IParameter& param, const ch
     }
     case ParamKind::Int: {
         int v = static_cast<int>(std::lround(values[0]));
+        if (const auto& choices = param.choices(); !choices.empty()) {
+            const auto now = std::find_if(choices.begin(), choices.end(), [&](const ParamChoice& c) { return c.value == v; });
+            if (ImGui::BeginCombo(text, now != choices.end() ? now->name.c_str() : std::to_string(v).c_str())) {
+                for (const ParamChoice& c : choices) {
+                    ImGui::PushID(c.value);
+                    if (ImGui::Selectable(c.name.c_str(), c.value == v) && c.value != v) {
+                        values[0] = static_cast<float>(c.value);
+                        changed = true;
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+            break;
+        }
         changed = ImGui::SliderInt(text, &v, static_cast<int>(param.softMin(0)),
                                    static_cast<int>(param.softMax(0)));
         values[0] = static_cast<float>(v);

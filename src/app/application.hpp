@@ -41,6 +41,7 @@
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
 #include "app/project_prepare.hpp"
+#include "app/project_export.hpp"
 #include "app/projection.hpp"
 #include "app/render_settings.hpp"
 #include "app/render_state.hpp"
@@ -71,6 +72,7 @@
 #include "ui/studio/set_list_view.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/studio/write_guard.hpp"
+#include "ui/shell/about.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
@@ -136,7 +138,6 @@ struct AppOptions {
     std::optional<std::filesystem::path> scene;
     std::optional<std::filesystem::path> environment;
     std::optional<std::filesystem::path> composition; // scene file (avgen-scene JSON)
-    std::optional<std::filesystem::path> bundle;      // --export-bundle <dir>
     std::vector<std::pair<std::filesystem::path, bool>> shaders; // (file, isPost)
     std::optional<std::filesystem::path> project;      // load at start-up
     // ADR-066: compose a world from a recipe at start-up. The same path the World Builder
@@ -430,6 +431,11 @@ struct AppOptions {
     // ADR-902: `--audit-routes <out.json>` loads --project headless (no window, no GPU), writes the
     // route/track/effect liveness report to the file ("-" = stdout) and exits.
     std::optional<std::filesystem::path> auditRoutes;
+    // ADR-3413: `--export-project <Name.avgen>`, with --project: a copy for sharing, headless with no GPU
+    // (app/project_export_cli.hpp). `exportOrder` is Studio's own export in a second process.
+    std::optional<std::filesystem::path> exportProject;
+    exporting::Boxes exportBoxes;
+    std::optional<std::filesystem::path> exportOrder;
     // ADR-927: `--propose-reactivity <out>`, with --project: the Director's default reactivity
     // proposal as a document a generator can read, edit and install; headless, no GPU.
     std::optional<std::filesystem::path> proposeReactivity;
@@ -520,6 +526,9 @@ private:
     // A file dropped on the window while Create shows an open project: it is an attachment for the next message, not
     // something to open. False when it is not (another workspace, no project folder, or a project file).
     bool attachDropped(const std::string& path);
+    // ADR-3412: a file handed to the app, by a drop on the window or by Finder. A project goes the way File > Open goes.
+    void takeHanded(const std::string& path);
+    std::vector<std::string> handedAtStart_; // arrived before Studio could open anything
     void servicePendingOpen();
     // The blocking half of `loadAny`.
     void performOpen(const std::filesystem::path& path);
@@ -753,8 +762,6 @@ private:
     std::unique_ptr<TakePlayback> watching_;        // a take being played in Studio
     bool watchingClosedInput_ = false;              // live input was on, and comes back at Stop
     std::string watchProblem_;
-    WarmLedger warmLedger_;                         // ADR-2425: the loads this machine has done (cold or warm)
-    std::int64_t exeStamp_ = 0;                     // the executable's modification time, one half of a warm stamp
     std::optional<ResponseCarry> carryResponse_;    // ADR-1063: the performer's response, across a switch
     std::optional<std::filesystem::path> resumePlayAfterSwitch_; // ADR-1342: the switched-to scene to start playing
     void switchLiveScene(int index);
@@ -762,7 +769,6 @@ private:
     // whose file is gone; otherwise switches. Returns whether it switched.
     bool cue(const CueRequest& request);
     void setListChanged();      // the list was edited: saved, the legacy panel's labels refreshed
-    void noteWarmProject();     // the open project is in the list and loaded: this machine has compiled it now
     [[nodiscard]] ui::studio::SetListView setListView() const;
     [[nodiscard]] std::filesystem::path takesFolder() const;
     [[nodiscard]] ui::workspace::TakesView takesList(); // the project's takes, for Show setup and Perform
@@ -878,6 +884,7 @@ private:
     // ---- the Studio shell (ADR-2293/2294): menus, bars, workspaces, palette, and the command registry they bind ----
     ui::shell::CommandRegistry commands_;
     ui::shell::StudioShell shell_;
+    ui::shell::AboutDialog about_; // ADR-3415
     // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
     std::unique_ptr<ui::kit::ImageCache> imageCache_;
     std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures
@@ -1024,6 +1031,7 @@ private:
     // Opens a lab's fixture with its overlay profile (`--open-sequence lab:`).
     std::function<void(const labs::LabDescriptor&)> openLab_;
     ui::studio::SurfaceState projectSurfaces_;
+    std::uint64_t seenExport_ = 0; // ADR-3413: the last export whose end was told
     std::unique_ptr<ui::ControlPanel> panel_;
 
     // ---- viewport interaction (ADR-068) --------------------------------------------------------
@@ -1261,6 +1269,12 @@ private:
     // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
+    // ADR-3400: the person's Antigravity CLI, and which assistant they chose. After `settings_` for the same reason.
+    std::unique_ptr<gemini::GeminiAccount> gemini_;
+    std::optional<std::string> installerAnswer_; // read once
+    [[nodiscard]] std::optional<ai::AssistantKind> chosenAssistant(); // empty: the person is asked
+    std::string chooseAssistant(ai::AssistantKind kind);              // "" when it is the one in use now, else why not
+    void applyGeminiSettings();
     std::unique_ptr<TakeControl> takes_; // made on first use
     std::uint64_t shellFrames_ = 0; // frames the Studio shell has drawn (for --capture-ui-open's timing)
     void serviceClaudeAccounts();
@@ -1294,6 +1308,9 @@ private:
     // ADR-3385: the automatic clean-up of the project's old files. Only in a window a person is using, or while
     // a test sets `cleanupQuietForTest_`.
     void serviceCleanup();
+    [[nodiscard]] std::string workInProject() const;
+    // ADR-3414: goes on with the open project in its new place, with everything of this run that knows where it was.
+    [[nodiscard]] ui::studio::ProjectHooks::Followed followProject();
     void serviceLookMemory(bool last = false);
     std::shared_ptr<LookMemoryStore> lookMemory_;
     bool lookMemoryShow_ = false;

@@ -332,7 +332,14 @@ TEST_CASE("the skill's examples compile and draw", "[gpu][shader-layer-tool][ski
         if (source.find("fn surface(") != std::string::npos) {
             continue; // on a model: test_surface_shader_gpu.cpp
         }
-        const json checked = rig.check(fmt::format("example{}", n), source);
+        json more = json::object();
+        if (source.find("\"TYPE\": \"image\"") != std::string::npos) { // ADR-3394: an effect on words, so there are some
+            const auto words = rig.session->call("overlay.text", json{{"name", "title"}, {"text", "NIGHT DRIVE"}, {"size", 0.2}});
+            REQUIRE(words.success);
+            more["images"] = {{"words", "title"}};
+            more["inputs"] = {{"strength", 1.0}}; // at its default the words are whole
+        }
+        const json checked = rig.check(fmt::format("example{}", n), source, more);
         INFO("example " << n << ": " << checked.dump().substr(0, 3000));
         CHECK(checked.at("state") == "succeeded");
         if (checked.at("state") == "succeeded") {
@@ -340,4 +347,30 @@ TEST_CASE("the skill's examples compile and draw", "[gpu][shader-layer-tool][ski
         }
     }
     CHECK(n >= 3);
+}
+
+TEST_CASE("shader.check of an effect on words asks which words", "[gpu][shader-layer-tool][adr3394]") {
+    const std::string shift = "/*{ \"INPUTS\": [{\"NAME\": \"words\", \"TYPE\": \"image\"}] }*/\n"
+                              "fn mainImage(uv: vec2<f32>, p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(words, linearSampler, uv, 0.0); }\n";
+    const std::string plain = "fn mainImage(uv: vec2<f32>, p: vec2<f32>) -> vec4<f32> { return textureSampleLevel(inputImage, linearSampler, uv, 0.0); }\n";
+    Rig rig("over");
+    const auto refused = [&](const std::string& source, json more, const char* word) {
+        json args{{"name", "shift"}, {"source", source}};
+        args.update(more);
+        const auto r = rig.session->call("shader.check", args);
+        INFO(r.toWire().dump());
+        REQUIRE_FALSE(r.success);
+        CHECK(r.toWire().dump().find(word) != std::string::npos);
+    };
+    refused(shift, {{"images", {{"words", "title"}}}}, "overlay.text"); // there are no words yet
+    REQUIRE(rig.session->call("overlay.text", json{{"name", "title"}, {"text", "NIGHT"}}).success);
+    refused(shift, json::object(), "images");
+    refused(shift, {{"images", {{"words", "tittle"}}}}, "'title'"); // says which there are
+    refused(shift, {{"images", {{"words", "title"}}}, {"stage", "late"}}, "over");
+    refused(plain, {{"images", {{"words", "title"}}}}, "TYPE image");
+    refused(plain, {{"stage", "over"}}, "TYPE image");
+    const json checked = rig.check("shift", shift, {{"images", {{"words", "title"}}}});
+    INFO(checked.dump().substr(0, 2000));
+    REQUIRE(checked.at("state") == "succeeded");
+    REQUIRE(rig.session->call("shader.add", json{{"check", checked.at("id")}}).success);
 }

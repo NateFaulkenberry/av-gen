@@ -80,6 +80,8 @@ public:
     // `relistAll`: re-list every source. A table records a NEW job without an event (its listener hears state, phase
     // and progress changes), so Studio passes true at the info poll's cadence, 4 times a second.
     bool refresh(bool relistAll = false);
+    // The next refresh takes every record as new (their paths changed, which `refresh` does not compare).
+    void readAgain();
     // Every job, oldest first within each source, sources in the order added.
     [[nodiscard]] const std::vector<JobEntry>& jobs() const { return merged_; }
     [[nodiscard]] std::size_t unfinished() const;

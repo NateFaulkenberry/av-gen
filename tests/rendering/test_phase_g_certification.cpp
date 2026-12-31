@@ -371,7 +371,8 @@ TEST_CASE("an offline render is rendered at the offline tier", "[gpu][certificat
     const auto interactiveAt = [&](rendering::QualityTier tier) {
         app::Engine engine(app::EngineMode::Offline);
         REQUIRE(engine.loadProject("qa.json").has_value());
-        rendering::SceneRenderer renderer(*ctx, shaders);
+        gpu::ShaderLibrary renderShaders = shaders.forRenders(); // as the job draws
+        rendering::SceneRenderer renderer(*ctx, renderShaders);
         REQUIRE(renderer.init().has_value());
         renderer.setQuality(tier);
         FixedStepClock clock(30.0);

@@ -280,6 +280,9 @@ void TakePlayer::applySetup(const nlohmann::json& setup) {
         for (const auto& [name, look] : looks->items()) {
             if (const params::LookPickerSpec* spec = engine_.lookPickers_.spec(name); spec != nullptr && look.is_object()) {
                 engine_.lookPickers_.showRecorded(name, spec->lookFromJson(look), 0.0f);
+                if (const auto fades = setup.find("fades"); fades != setup.end() && fades->is_object() && fades->contains(name)) {
+                    engine_.lookPickers_.resumeRecorded(name, fades->at(name));
+                }
             }
         }
     }

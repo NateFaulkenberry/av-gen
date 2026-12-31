@@ -22,6 +22,7 @@
 #include "app/render_audio.hpp"
 #include "assets/video_writer.hpp"
 #include "core/error.hpp"
+#include "core/project_folder.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/readback_ring.hpp"
 #include "gpu/shader_library.hpp"
@@ -42,6 +43,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace avgen::rendering {
+class RendererPrime;
+}
 
 namespace avgen::app {
 
@@ -356,8 +361,9 @@ private:
         return replayWindow_ > 0.0 && history_ == RenderHistory::Seek && settings_.startSeconds > replayWindow_;
     }
     enum class StartStage : std::uint8_t {
-        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Textures, Started
+        Setup, Prime, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Textures, Started
     };
+    std::unique_ptr<rendering::RendererPrime> prime_; // yielding: StartStage::Prime
     int initPart_ = 0; // yielding: the next SceneRenderer::initPart of the renderer being made
     StartStage stage_ = StartStage::Setup;
     std::unique_ptr<rendering::SceneRenderer> warm_; // the warm-up's throwaway renderer, between yielding stages
@@ -430,6 +436,8 @@ private:
     RenderSettings settings_;
     std::filesystem::path baseDir_;
     std::filesystem::path output_;
+    FolderWatch framesFolder_; // ADR-3414: held open, so the frames stay together when the project is renamed meanwhile
+    [[nodiscard]] std::filesystem::path framesFolder() const;
     std::unique_ptr<rendering::SceneRenderer> renderer_;
     rendering::DebugViewOptions debug_{}; // `--debug-draw`; every flag false by default
     RenderHistory history_ = RenderHistory::Seek;

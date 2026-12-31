@@ -244,10 +244,15 @@ TEST_CASE("director.inspect_capabilities lists the set piece templates, their sl
     ai::ToolRegistry registry;
     ai::registerDirectorTools(registry);
     ai::ToolContext ctx(*engine);
-    const ai::ToolResult r = registry.invoke("director.inspect_capabilities", json::object(), ctx);
+    const ai::ToolResult r = registry.invoke("director.inspect_capabilities", json{{"part", "/setPieces"}}, ctx);
     REQUIRE(r.success);
-    REQUIRE(r.value.contains("setPieces"));
-    const json& sp = r.value["setPieces"];
+    CHECK(r.value.at("nextOffset").is_null()); // all of it (ADR-3420)
+    const json& sp = r.value["value"];
+    // The whole registry of this scene does not fit one reply: it says that this list was cut short, and where.
+    const ai::ToolResult whole = registry.invoke("director.inspect_capabilities", json::object(), ctx);
+    REQUIRE(whole.success);
+    CHECK(whole.value.contains("setPieces"));
+    CHECK(whole.value.at("leftOut").dump().find("/setPieces/templates") != std::string::npos);
     REQUIRE(sp["templates"].size() == 3);
     CHECK(sp["templates"][0]["name"] == "abduction");
     CHECK(sp["templates"][0]["moments"] == json::array({"approach", "beam", "lift", "depart"}));

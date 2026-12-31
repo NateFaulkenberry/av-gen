@@ -339,3 +339,30 @@ TEST_CASE("A take is rendered by name, whole, through the film's camera", "[ui][
     form.takeOffsetMs = 20.0;
     CHECK((*buildStartRequest(form, 0.0, "T").args)["offsetMs"] == 20.0);
 }
+
+TEST_CASE("a video with no place of its own goes to the folder in Settings", "[render][videos]") {
+    RenderForm form;
+    form.output = RenderOutputKind::Video;
+    CHECK(inVideosFolder(form, {}, "Tide", "T1").path.empty());
+    const RenderForm video = inVideosFolder(form, "/films", "Tide", "T1");
+    CHECK(video.path == "/films/Tide T1.mp4");
+    CHECK(outputPlace(video, "/work/Tide.avgen", {}).problem == "There is no folder /films.");
+    form.path = form.personPath = "renders/mine.mp4";
+    CHECK(inVideosFolder(form, "/films", "Tide", "T1").path == "renders/mine.mp4");
+    RenderForm frames;
+    frames.output = RenderOutputKind::Png;
+    CHECK(inVideosFolder(frames, "/films", "Tide", "T1").path.empty());
+}
+
+TEST_CASE("Renders that wait in the queue go with a renamed project", "[render][moved][follow]") {
+    RenderQueue q;
+    RenderForm inside;
+    inside.path = "/p/Show.avgen/renders/a.mp4";
+    RenderForm outside;
+    outside.path = "/p/Show.avgen-old/a.mp4"; // only begins like the project
+    q.add(inside, "inside");
+    q.add(outside, "outside");
+    q.projectMoved({"/p/Show.avgen", "/q/Late.avgen"});
+    CHECK(q.take()->form.path == "/q/Late.avgen/renders/a.mp4");
+    CHECK(q.take()->form.path == "/p/Show.avgen-old/a.mp4");
+}

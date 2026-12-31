@@ -244,7 +244,9 @@ TEST_CASE("Render job readback ring matches the synchronous path frame for frame
     // was byte-identical to an interactive frame and differed from Offline. What this test is for
     // is the readback ring matching the synchronous path, not the tier, so it names the tier.
     auto engine = loadOffline(f.project);
-    rendering::SceneRenderer renderer(*ctx, shaders);
+    // The job draws with the shaders as a render draws them, so the renderer it is compared with does too.
+    gpu::ShaderLibrary renderShaders = shaders.forRenders();
+    rendering::SceneRenderer renderer(*ctx, renderShaders);
     REQUIRE(renderer.init().has_value());
     rendering::QualityTier jobTier = rendering::QualityTier::Offline;
     REQUIRE(rendering::qualityTierFromName(settings.tier, jobTier));
@@ -311,7 +313,8 @@ TEST_CASE("Render job writes a scene-linear EXR sequence deterministically", "[g
     // The sync float readback agrees with the ring on frame 0.
     {
         auto engine = loadOffline(f.project);
-        rendering::SceneRenderer renderer(*ctx, shaders);
+        gpu::ShaderLibrary renderShaders = shaders.forRenders(); // as the job draws
+        rendering::SceneRenderer renderer(*ctx, renderShaders);
         REQUIRE(renderer.init().has_value());
         // ADR-147: at the job's tier, for the reason given on the ring test above.
         rendering::QualityTier jobTier = rendering::QualityTier::Offline;

@@ -1058,6 +1058,7 @@ TEST_CASE("Negative: a Designer run can read the material library and nothing el
     const fs::path root = freshDir("library-negative");
     const fs::path home = root / "home";
     const fs::path project = home / "proj";
+    fs::create_directories(project);
     const fs::path sibling = home / "Substance Library Backup"; // beside the library, and its name starts with the library's
     const fs::path sibling2 = home / "Other Things";
     writeFile(sibling / "secret.txt", "canary");

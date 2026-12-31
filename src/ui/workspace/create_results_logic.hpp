@@ -55,6 +55,8 @@ struct ResultCard {
     bool currentKnown = true; // false: `output.list` could not say (the scene was edited during a running show)
     bool present = true;   // its file is still on disk
     bool small = false;    // ADR-3385: `image` is the small copy the clean-up kept; the original is gone
+    // ... and the files it stands in for, by which it is still named (the chat's links). Only on the card with the job's id.
+    std::vector<std::string> originals;
     // ... of one marked moment of a clip, in milliseconds. A clip with more than one has a card for each: the first keeps
     // the job's id, the others carry it in `clipJob`.
     std::optional<std::int64_t> keptAt;

@@ -388,7 +388,7 @@ TEST_CASE("Create end to end: the Save / Discard card, with the lifecycle tools 
     // The default stays off (the owner's call); the test turns it on for itself.
     r.plane.setAgentMayChangeProject(true);
     {
-        const api::CallResult made = r.plane.session().call("project.create", json{{"path", "a"}, {"scene", "empty"}});
+        const api::CallResult made = r.plane.session().call("project.create", json{{"path", "a/"}, {"scene", "empty"}});
         REQUIRE(made.success);
         const api::CallResult set =
             r.plane.session().call("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 1.5}});

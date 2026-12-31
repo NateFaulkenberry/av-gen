@@ -180,7 +180,7 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
     if (!cutAndWait(encoder, fmt::format("before {}", label))) {
         return;
     }
-    BandWalk walk(height, probe ? 0.0 : book_.peakRowMs(label, width, height), t, cost);
+    BandWalk walk = book_.walk(label, width, height, t, cost, probe);
     if (probe) {
         walk = budget_.walk(label, width, height, book_.changes(), walk);
     }
@@ -218,7 +218,13 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
         if (!cutAndWait(encoder, fmt::format("{} rows {}-{} of {}", label, b.begin, b.end, height))) {
             return;
         }
+        const bool forgave = walk.forgave();
         walk.done(lastPieceMs_);
+        if (walk.forgave() && !forgave) {
+            book_.forgive(label, static_cast<double>(width) * height);
+            log::warn("[gpu] '{}' took {:.0f} ms for rows {}-{} of {} ({} wide): once is not believed", label, lastPieceMs_,
+                      b.begin, b.end, height, width);
+        }
         if (walk.stuck()) {
             tooHeavy_ = true;
             fail(fmt::format("'{}' took {:.0f} ms for {} of its {} rows", label, walk.longestMs(), b.end - b.begin, height));
@@ -231,6 +237,9 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
     }
     if (probe) {
         budget_.measured();
+    }
+    if (walk.forgave()) {
+        return; // the slow band's time is missing from the walk's: the pass is measured again
     }
     book_.learnBands(label, static_cast<double>(width) * height, walk.wholeMs(), walk.peakRowMs(), width);
 }

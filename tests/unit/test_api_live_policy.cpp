@@ -98,6 +98,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"project.create", LiveShow::Never},
     {"project.save", LiveShow::Never},
     {"project.save_as", LiveShow::Never},
+    {"project.export", LiveShow::Never}, // ADR-3413: a CPU job that copies the project
     {"project.open", LiveShow::Never},
     {"project.close", LiveShow::Never},
     {"world.generate", LiveShow::Never},
@@ -132,6 +133,10 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"shader.add", LiveShow::Never},    // compiles a new pipeline for the layer
     {"shader.set", LiveShow::Never},
     {"shader.remove", LiveShow::Never},
+    {"overlay.text", LiveShow::Never},
+    {"overlay.shape", LiveShow::Never},
+    {"overlay.picture", LiveShow::Never},
+    {"overlay.remove", LiveShow::Never},
     {"look_picker.set", LiveShow::Never},
     {"look_picker.remove", LiveShow::Never},
     {"look_picker.save_favourite", LiveShow::Never},

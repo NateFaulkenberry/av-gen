@@ -29,7 +29,6 @@ struct SetupFacts {
     bool shareOpen = false;
     bool projectionRunning = false;
     std::size_t setListEntries = 0;
-    std::size_t setListCold = 0;
     std::size_t setListMissing = 0;
 };
 

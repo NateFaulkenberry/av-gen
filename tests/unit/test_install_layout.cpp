@@ -4,10 +4,12 @@
 // public: no rule may install anything from assets/ or examples/, and every rule must land inside the
 // documented layout (cmake/Install.cmake). tools/package_poc.sh checks the staged files themselves as well.
 
+#include "app/project_package.hpp"
 #include "core/hash.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <cstdlib>
 #include <filesystem>
@@ -259,3 +261,30 @@ TEST_CASE("every program avgen_tests spawns is declared through avgen_test_helpe
     REQUIRE(baked.size() == 1);
     CHECK(baked.front().find("${definition}") != std::string::npos);
 }
+
+#ifdef __APPLE__
+TEST_CASE("the app says that a project package is its own document, and macOS can read it", "[package][adr3411]") {
+    const fs::path source = fs::path(AVGEN_SOURCE_DIR) / "cmake" / "avgen-Info.plist";
+    const fs::path out = avgen::testsupport::processTempDir() / "avgen-info.json";
+    const std::string command = "/usr/bin/plutil -convert json -o '" + out.string() + "' '" + source.string() + "'";
+    REQUIRE(std::system(command.c_str()) == 0);
+    const auto plist = nlohmann::json::parse(readFile(out));
+
+    REQUIRE(plist.at("UTExportedTypeDeclarations").size() == 1);
+    const auto& type = plist["UTExportedTypeDeclarations"][0];
+    const std::string id = type.at("UTTypeIdentifier").get<std::string>();
+    CHECK(id == "com.avgen.project");
+    // The ending is the one the app makes and opens.
+    const auto& endings = type.at("UTTypeTagSpecification").at("public.filename-extension");
+    CHECK(endings == nlohmann::json{std::string(avgen::app::package::kExtension.substr(1))});
+    // com.apple.package is what makes Finder show the folder as one file.
+    CHECK(type.at("UTTypeConformsTo").dump().find("com.apple.package") != std::string::npos);
+
+    REQUIRE(plist.at("CFBundleDocumentTypes").size() == 1);
+    const auto& document = plist["CFBundleDocumentTypes"][0];
+    CHECK(document.at("LSItemContentTypes") == nlohmann::json{id});
+    CHECK(document.at("LSTypeIsPackage") == true);
+    CHECK(document.at("CFBundleTypeRole") == "Editor");
+    CHECK(document.at("LSHandlerRank") == "Owner");
+}
+#endif

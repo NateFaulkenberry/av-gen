@@ -67,6 +67,9 @@ Two failures on one day in Studio, on a project with no clouds.
    should work: before anything is drawn when a target passes the device's texture limit or the frame's targets would
    take over two fifths of the machine's memory (128 bytes a drawn pixel), and during the frame when a band of the
    smallest size (32 rows, under 64) still takes over a second. That raises no GPU error and nothing restarts for it.
+   A band's time is the wall clock, so a stall that is not the pass's own counts too. The first such band of a pass of
+   one label and size is therefore not believed, once in a render: the next band is 32 rows and waited for, the pass is
+   not learnt from that walk, and the log names it. A second refuses the render.
 6. The job result and the render manifest carry `supersample` and `drawnSize`.
 7. While a render inside the editor waits for its pieces, the window's events are pumped at most every 30 ms. The window
    is not redrawn between bands. At most one band of a render is queued ahead of a window frame.

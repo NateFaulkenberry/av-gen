@@ -64,12 +64,14 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
                 return fail("shader '{}' failed and so did the fallback: {}", layer.name, fb.error().message);
             }
             module = fb;
+            drawsError_ = true;
         } else {
             version_ = layer.version;
             return std::unexpected(module.error());
         }
     } else {
         error_.clear();
+        drawsError_ = false;
     }
 
     // Bind group layout: std, inputs, sampler, inputImage, audioSpectrum, one per named target; with "DEPTH", the depth
@@ -106,6 +108,9 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
         if (!pass.target.empty()) {
             texture(binding++);
         }
+    }
+    if (!layer.parsed.description.image.empty()) { // ADR-3394
+        texture(binding++);
     }
     if (layer.parsed.description.depth) {
         texture(binding++);
@@ -339,6 +344,9 @@ wgpu::BindGroup ShaderLayerGpu::makeBindGroup(std::size_t passIndex, const Shade
         // whole frame would be refused. That pass reads black there instead.
         const bool drawnNow = &target == writing && !target.persistent;
         add(binding++).textureView = drawnNow ? black_.view : target.readView();
+    }
+    if (!description_.image.empty()) { // ADR-3394
+        add(binding++).textureView = ctx.layerImage ? ctx.layerImage : black_.view;
     }
     if (description_.depth) {
         add(binding++).textureView = ctx.sceneDepth ? ctx.sceneDepth : noDepth_;

@@ -55,4 +55,34 @@ AccountMenu accountMenuFrom(const app::claude::ClaudeAccounts& accounts, bool ma
     return m;
 }
 
+AccountTone accountTone(const app::gemini::GeminiAccount& account) {
+    using SignIn = app::gemini::GeminiAccount::SignIn;
+    if (!account.problem().empty()) {
+        return AccountTone::Warning;
+    }
+    return account.state() == SignIn::SignedIn   ? AccountTone::Good
+           : account.state() == SignIn::Checking ? AccountTone::Busy
+                                                 : AccountTone::Muted;
+}
+
+AccountMenu accountMenuFrom(const app::gemini::GeminiAccount& account, bool manualOnly) {
+    AccountMenu m;
+    m.shown = !manualOnly;
+    m.title = "Gemini";
+    m.what = "Gemini";
+    m.label = "Gemini";
+    m.state = account.stateText();
+    m.tone = accountTone(account);
+    m.note = account.problem();
+    m.footer.clear();
+    AccountMenu::Row row;
+    row.id = "gemini";
+    row.label = "Your Google account";
+    row.state = m.state;
+    row.tone = m.tone;
+    row.active = true;
+    m.rows.push_back(std::move(row));
+    return m;
+}
+
 } // namespace avgen::ui::shell

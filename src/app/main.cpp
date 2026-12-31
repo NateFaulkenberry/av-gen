@@ -1,3 +1,5 @@
+#include "ai/gemini_guard.hpp"
+#include "ai/gemini_watch.hpp"
 #include "ai/read_guard.hpp"
 #include "app/e2e/studio_e2e.hpp"
 #include "api/attach_endpoint.hpp"
@@ -17,6 +19,7 @@
 #include "app/render_supervisor.hpp"
 #include "app/reactivity_cli.hpp"
 #include "app/route_audit_cli.hpp"
+#include "app/project_export_cli.hpp"
 #include "app/sonic_trace_cli.hpp"
 #include "app/space_validate_cli.hpp"
 #include "app/input_meter_cli.hpp"
@@ -142,6 +145,8 @@ void prepareBundleEnvironment(const std::filesystem::path& executable) {
 
 int main(int argc, char** argv) {
     prepareBundleEnvironment(runningExecutable(argv[0]));
+    // ADR-3413: Export for Sharing and project.export make their copy in a second process of this program.
+    avgen::app::exporting::Exporter::shared().setRunner(avgen::app::exporting::inProcessOf(runningExecutable(argv[0])));
     // ADR-2150: the version and the published contracts need no window, GPU, engine or settings file.
     if (argc > 1 && std::string(argv[1]) == "--version") {
         return avgen::api::runVersionCommand();
@@ -170,6 +175,14 @@ int main(int argc, char** argv) {
     // engine, no settings, no files written.
     if (argc > 1 && std::string(argv[1]) == avgen::ai::kReadGuardCommand) {
         return avgen::ai::runAgentReadGuard(argc, argv);
+    }
+    // ADR-3400: Gemini's hook. The same: one JSON object on stdin, one on stdout.
+    if (argc > 1 && std::string(argv[1]) == avgen::ai::kGeminiGuardCommand) {
+        return avgen::ai::runGeminiGuard(argc, argv);
+    }
+    // ADR-3400: ends Gemini's processes when the Studio that started them is gone.
+    if (argc > 1 && std::string(argv[1]) == avgen::ai::kGeminiWatchCommand) {
+        return avgen::ai::runGeminiWatch();
     }
     // Before anything is read: another copy of Studio that is cleaning a project up sees which ones this one opens (ADR-3385).
     avgen::project_use::announce();
@@ -285,6 +298,14 @@ int main(int argc, char** argv) {
                                                 *options->auditRoutes,
                                                 options->fpsGiven ? options->offlineFps : 0.0);
     }
+    // ADR-3413: a copy for sharing, the same way; and the one Studio makes in a process of its own.
+    if (options->exportOrder) {
+        return avgen::app::runExportOrderCommand(*options->exportOrder);
+    }
+    if (options->exportProject) {
+        return avgen::app::runExportProjectCommand(options->project.value_or(std::filesystem::path{}), *options->exportProject,
+                                                   options->exportBoxes);
+    }
     // ADR-927: the default reactivity proposal, the same way: no window, no GPU, the file untouched.
     if (options->proposeReactivity) {
         return avgen::app::runProposeReactivityCommand(options->project.value_or(std::filesystem::path{}),
@@ -300,19 +321,19 @@ int main(int argc, char** argv) {
     // only mean something to a running application are refused rather than silently ignored.
     // ADR-2256: the hybrid renderer, the same way: before the Application, with its own device under the GPU lock.
     if (options->hybrid) {
-        if (options->pathtrace || options->saveProject || options->saveScene || options->bundle || options->aiScript ||
+        if (options->pathtrace || options->saveProject || options->saveScene || options->aiScript ||
             !options->aiPrompt.empty() || options->render || options->queue) {
             avgen::log::error("--hybrid runs on its own: it cannot be combined with --pathtrace, --save-project, "
-                              "--save-scene, --export-bundle, --ai-script, --ai-prompt, --render or --queue");
+                              "--save-scene, --ai-script, --ai-prompt, --render or --queue");
             return 2;
         }
         return avgen::app::runHybridCommand(*options, runningExecutable(argv[0]));
     }
     if (options->pathtrace) {
-        if (options->saveProject || options->saveScene || options->bundle || options->aiScript ||
+        if (options->saveProject || options->saveScene || options->aiScript ||
             !options->aiPrompt.empty() || options->render || options->queue) {
             avgen::log::error("--pathtrace runs on its own: it cannot be combined with --save-project, --save-scene, "
-                              "--export-bundle, --ai-script, --ai-prompt, --render or --queue");
+                              "--ai-script, --ai-prompt, --render or --queue");
             return 2;
         }
         return avgen::app::runPathTraceCommand(*options);

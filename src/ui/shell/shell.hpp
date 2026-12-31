@@ -97,6 +97,9 @@ struct ShellHost {
     AssetRootFacts assets; // unknown until the engine reports them
     // The banners to show this frame, in order (empty: no strip, and the workspace takes the space).
     std::vector<ShellBanner> banners;
+    // ADR-3413: a copy of the project is being made for sharing: the status bar's item and what a click opens. Empty: none.
+    std::string exporting;
+    std::function<void()> openExporting;
     // ADR-2298: the Claude account menu on the project bar (not shown: nothing drawn).
     AccountMenu accountMenu;
     // C0.3: the active account's usage, beside the account menu (not shown: nothing drawn).

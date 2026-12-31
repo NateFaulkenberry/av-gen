@@ -59,6 +59,14 @@ struct ProjectHooks {
     // The open project's load warnings and unresolved references, as project.open reports them, for a project made
     // current outside the controller (the legacy menus, --project): its degraded banner. Optional.
     std::function<OpenRecord()> currentOpenRecord;
+    // ADR-3414: what to say when the open project's folder was renamed, moved or deleted, or "". Optional.
+    std::function<std::string()> projectGone;
+    // ADR-3414: goes on with the open project in its new place, when it was renamed or moved and is certainly the same one.
+    struct Followed {
+        std::optional<FolderMove> move; // it does so from now on
+        std::string waits;              // it will, when this is so ("the render ends")
+    };
+    std::function<Followed()> followProject;
     // Seconds since the Unix epoch.
     std::function<std::int64_t()> now;
     // Does a path exist (Studio's own check before a create). Defaults to std::filesystem::exists.
@@ -97,8 +105,15 @@ public:
 
     // ---- requests (false: another flow is running, or the action is refused now; see appState()'s gates) ----
     bool newProject(NewProjectRequest request);
-    bool open(const std::filesystem::path& file, bool example = false);
+    bool open(const std::filesystem::path& given, bool example = false); // a project file, a package or a project folder
     bool openRecent(const std::filesystem::path& file);
+    // ADR-3412: a project that arrived from outside Studio (Finder, the Dock icon, a drop on the window). It goes the way
+    // File > Open goes, behind the same gates; what is refused says why, in a toast. `refused` is a reason of the app's
+    // own (a take is playing), or empty.
+    enum class Handed : std::uint8_t { Opening, AlreadyOpen, Refused };
+    Handed openHanded(const std::filesystem::path& given, const std::string& refused = {});
+    // Whether a project may be replaced now; if not, says so in a toast that names what was not opened.
+    bool mayOpen(const std::filesystem::path& given, const std::string& refused = {});
     // ADR-3351: offers the copy of a project that was never saved, found at start-up.
     bool offerNeverSaved(const std::filesystem::path& copy);
     bool close();
@@ -116,7 +131,7 @@ public:
     // `location` is the folder the person chose; the project becomes <location>/<name>/<name>.json.
     bool saveAs(const std::filesystem::path& location, const std::string& name);
     bool importFiles(ImportRequest request);
-    bool check(const std::filesystem::path& file);
+    bool check(const std::filesystem::path& given);
     // "Check again" on the degraded banner: project.refresh_assets re-reads every reference (ADR-2208). Read-only, so
     // it is allowed while a flow runs; false when one is already in flight or no project is open.
     bool refreshAssets();
@@ -188,6 +203,8 @@ private:
     void landOn(const std::filesystem::path& file, bool created);
     void workspaceChanged(const std::string& file, shell::WorkspaceId id);
     [[nodiscard]] SessionFacts sessionFacts() const;
+    // The project file of what was handed over; none (with the Open-failed sheet set) when there is none in it.
+    [[nodiscard]] std::optional<std::filesystem::path> projectAt(const std::filesystem::path& given);
     // Grants `folder` through hooks_.allowFolder; false (with the failure sheet set) when it is refused.
     bool allow(const std::filesystem::path& folder, const char* what);
     // ADR-2666: grants the folder of a project the person opens (not an example); false (Open-failed sheet) if refused.
@@ -216,6 +233,11 @@ private:
 
     [[nodiscard]] bool refuseSave(); // during a show or another action: says so, true when refused
     void sayOnce(std::string text);
+    // Whether the project is where it was, and AV Gen's following it when it is not.
+    void lookForProject();
+    std::string followsWhen_;
+    bool toldGone_ = false; // that the project's folder is gone, said once
+    Clock::time_point askedGone_{};
     bool toldWaiting_ = false; // "saves when the show stops", said once
     std::string running_;                  // what the current flow is ("open", "save", ...)
     std::optional<std::string> openingName_;

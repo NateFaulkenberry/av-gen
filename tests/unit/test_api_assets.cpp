@@ -112,7 +112,7 @@ struct Rig {
         fs::remove_all(root, ec);
     }
     fs::path create(const std::string& path, const std::string& scene = "empty") {
-        const auto r = s->call("project.create", json{{"path", path}, {"scene", scene}});
+        const auto r = s->call("project.create", json{{"path", std::filesystem::path(path).has_extension() || path.ends_with('/') ? path : path + "/"}, {"scene", scene}});
         INFO(code(r));
         REQUIRE(r.success);
         return fs::path(r.result.at("folder").get<std::string>());
@@ -458,15 +458,16 @@ TEST_CASE("A rolled-back import leaves no file and restores the manifest; a save
 
 TEST_CASE("project.open and project.save_as take a name, a .json path or a folder", "[api][assets][project]") {
     Rig rig("paths");
-    const fs::path project = rig.create("Night");
-    CHECK(project == rig.write / "Night");
-    CHECK(fs::exists(rig.write / "Night" / "Night.scene.json"));
+    const auto made = rig.s->call("project.create", json{{"path", "Night"}, {"scene", "empty"}});
+    REQUIRE(made.success);
+    const fs::path project = made.result.at("folder").get<std::string>();
+    CHECK(project == rig.write / "Night.avgen");
+    CHECK(fs::exists(project / "Night.scene.json"));
     REQUIRE(rig.s->call("project.save_as", json{{"path", (rig.write / "Fork").string()}}).success);
-    CHECK(fs::exists(rig.write / "Fork" / "Fork.json"));
+    CHECK(fs::exists(rig.write / "Fork.avgen" / "Fork.json"));
     // A relative path resolves against the OPEN project's folder (PathPolicy's one rule), so a second project
     // is named by its bare name or an absolute path.
-    for (const std::string p : {std::string("Night"), (rig.write / "Night").string(),
-                                (rig.write / "Night" / "Night.json").string()}) {
+    for (const std::string p : {std::string("Night"), project.string(), (project / "Night.json").string()}) {
         INFO(p);
         const auto opened = rig.s->call("project.open", json{{"path", p}});
         INFO(code(opened));
@@ -477,4 +478,34 @@ TEST_CASE("project.open and project.save_as take a name, a .json path or a folde
     REQUIRE(listed.success);
     checkOutput(*rig.s, "project.list", listed);
     CHECK(listed.result.at("projects") == json{"Fork", "Night"});
+}
+
+TEST_CASE("a name without an ending makes a package; a plain folder is made when it is asked for or there already",
+          "[api][assets][project][package]") {
+    for (const char* tool : {"project.create", "project.save_as"}) {
+        INFO(tool);
+        Rig rig("forms");
+        rig.create("start");
+        const auto made = [&](const std::string& path) {
+            const auto r = rig.s->call(tool, json{{"path", path}});
+            INFO(path << " " << code(r));
+            REQUIRE(r.success);
+            return fs::path(r.result.at("file").get<std::string>()).lexically_relative(rig.write).generic_string();
+        };
+        CHECK(made("Tide") == "Tide.avgen/Tide.json");
+        CHECK(made("Mix v1.2") == "Mix v1.2.avgen/Mix v1.2.json");
+        CHECK(made((rig.write / "sub" / "Reef").string()) == "sub/Reef.avgen/Reef.json");
+        CHECK(made((rig.write / "Named.avgen").string()) == "Named.avgen/Named.json");
+        CHECK(made("Plain/") == "Plain/Plain.json");
+        CHECK(made((rig.write / "Other" / "").string()) == "Other/Other.json");
+        CHECK(made((rig.write / "Given" / "Given.json").string()) == "Given/Given.json");
+        fs::create_directories(rig.write / "There");
+        CHECK(made("There") == "There/There.json");
+        // One that is there stays what it is: the same name again is a conflict, not a second project beside it.
+        for (const char* again : {"Tide", "Plain"}) {
+            CHECK(code(rig.s->call(tool, json{{"path", again}, {"ifExists", "refuse"}})) == "CONFLICT");
+        }
+        CHECK_FALSE(fs::exists(rig.write / "Plain.avgen"));
+        CHECK_FALSE(fs::exists(rig.write / "Tide"));
+    }
 }

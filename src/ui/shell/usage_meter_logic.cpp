@@ -11,7 +11,7 @@ namespace avgen::ui::shell {
 
 UsageMeter usageMeterFrom(bool bound, const std::string& account, const std::string& label,
                           const std::optional<workspace::claude::Usage>& usage,
-                          std::chrono::system_clock::time_point now, bool manualOnly) {
+                          std::chrono::system_clock::time_point now, bool manualOnly, const std::string& program) {
     UsageMeter m;
     if (!bound || manualOnly || account.empty()) {
         return m;
@@ -20,7 +20,7 @@ UsageMeter usageMeterFrom(bool bound, const std::string& account, const std::str
     const std::string who = label.empty() ? std::string("This account") : label;
     if (!usage) {
         m.text = "Usage";
-        m.tooltip = fmt::format("{}: no usage reported yet. Claude Code reports it with each message.", who);
+        m.tooltip = fmt::format("{}: no usage reported yet. {} reports it with each message.", who, program);
         return m;
     }
     std::string window = workspace::limitName(usage->rateLimitType);
@@ -47,7 +47,7 @@ UsageMeter usageMeterFrom(bool bound, const std::string& account, const std::str
                             : m.fraction >= 0.0f ? fmt::format("{}% of its {} used", std::lround(m.fraction * 100.0f), window)
                                                  : "within its " + window,
                             reset.empty() ? std::string{} : " (resets " + reset + ")",
-                            usage->seenAt.empty() ? std::string{} : "\nAs Claude Code last reported it, " +
+                            usage->seenAt.empty() ? std::string{} : "\nAs " + program + " last reported it, " +
                                                                         workspace::relativeTime(usage->seenAt, now) + ".");
     return m;
 }

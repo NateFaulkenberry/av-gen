@@ -471,6 +471,33 @@ void coldStartNeverHoldsACall(const char* scene, const std::string& tag) {
     // stage that builds a renderer is a few hundred ms, which a window still shows as a hitch.
     CHECK(longest < 1000.0);
     CHECK(ctx->errorCount() == 0);
+
+    // A second render in the same session has the pipelines the first one compiled.
+    auto again = app::makeOfflineRenderEngine(project);
+    REQUIRE(again.has_value());
+    app::RenderSettings s2 = s;
+    s2.outputPath = freshDir(tag + "-again");
+    app::RenderJob second(*ctx, shaders, std::move(*again), s2, project.parent_path());
+    second.setYielding(true);
+    const auto secondBegan = Clock::now();
+    double secondLongest = 0.0;
+    bool secondStarted = false;
+    while (!secondStarted) {
+        const auto t0 = Clock::now();
+        auto r = second.startSlice(0.01);
+        secondLongest = std::max(secondLongest, ms(t0));
+        pace(ms(t0));
+        REQUIRE(r.has_value());
+        secondStarted = *r;
+    }
+    const double secondStartMs = ms(secondBegan);
+    WARN("first render start " << startMs << " ms; second render start " << secondStartMs << " ms, longest call "
+                               << secondLongest << " ms");
+    CHECK(secondStartMs < startMs);
+    CHECK(secondLongest < 1000.0);
+    second.cancel();
+    while (!second.step(1, 0.01)) {
+    }
 }
 } // namespace
 

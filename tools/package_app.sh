@@ -77,10 +77,15 @@ fi
 
 step "2. install into $STAGE"
 cmake --install "$BUILD" --prefix "$STAGE"
-# Which build this is, as macOS and the double-click installer read it: the commit's date and time in UTC, so a newer build
-# always has the higher number (the version alone stays the same for months).
-plutil -replace CFBundleVersion -string "$(TZ=UTC git -C "$ROOT" show -s --date=format-local:%Y%m%d.%H%M%S --format=%cd HEAD)" \
-    "$APP/Contents/Info.plist"
+# The version is the program's own (0.3.142, ADR-3415), and it is also the number macOS and the double-click installer
+# compare: a later commit of main always has a higher one. They take digits only, so "+local" stays out.
+version="$(plutil -extract engine raw -o - "$RES/VERSION.json")"
+number="${version%%+*}"
+[[ "$number" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected version '$version'"
+for key in CFBundleVersion CFBundleShortVersionString; do
+    plutil -replace "$key" -string "$number" "$APP/Contents/Info.plist"
+done
+[ "$version" = "$number" ] || echo "package_app: WARNING: version $version cannot be published (cmake/GitRevision.cmake says why)" >&2
 
 step "3. allow-list"
 bad=0
@@ -100,6 +105,7 @@ while IFS= read -r -d '' f; do
         Resources/studio-plugin/*) src="resources/studio-plugin/${rel#Resources/studio-plugin/}" ;;
         Resources/looks/*) src="resources/looks/${rel#Resources/looks/}" ;;
         Resources/assets/manifest.json|Resources/assets/kenney/*|Resources/assets/quaternius/*) src="${rel#Resources/}" ;;
+        Resources/Assets.car|Resources/AVGen.icns) src="resources/app-icon/${rel#Resources/}" ;;
         Resources/LICENSE) src="LICENSE" ;;
         Resources/models/beat_this/beat_this_model.json|Resources/models/beat_this/LICENSE-beat_this.txt|\
         Resources/models/beat_this/BeatThis.mlmodelc/coremldata.bin|\
@@ -118,10 +124,13 @@ while IFS= read -r -d '' f; do
 done < <(find "$APP" -type f -print0)
 [ "$bad" = 0 ] || die "the app has files outside the layout (cmake/InstallApp.cmake)"
 for need in Info.plist MacOS/avgen Resources/VERSION.json Resources/THIRD-PARTY.md Resources/LICENSE \
+            Resources/Assets.car Resources/AVGen.icns \
             Resources/docs/api/README.md Resources/schemas/tool-catalogue.json \
             Resources/studio-plugin/.claude-plugin/plugin.json Resources/assets/manifest.json; do
     [ -s "$APP/Contents/$need" ] || die "missing from the app: $need"
 done
+[ "$(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$APP/Contents/Info.plist")" = com.avgen.project ] \
+    || die "Info.plist does not say that .avgen projects open in this app"
 MODEL="$RES/models/beat_this"
 if [ -e "$MODEL" ]; then
     for need in beat_this_model.json LICENSE-beat_this.txt BeatThis.mlmodelc/weights/weight.bin; do
@@ -158,7 +167,8 @@ step "4. strings and libraries"
 STRINGS="$SCRATCH/strings.txt"
 for program in "$APP/Contents/MacOS/"*; do
     # The Dawn prebuilt's CI paths are Google's, and on a hosted runner they begin with our own $HOME.
-    strings -a "$program" | sed 's|/Users/runner/work/dawn/|<dawn>/|g' > "$STRINGS"
+    # "/Users/" with nothing after it is text the export looks for (src/app/project_export.cpp); a path has a name after it.
+    strings -a "$program" | sed -e 's|/Users/runner/work/dawn/|<dawn>/|g' -e '/^\/Users\/$/d' > "$STRINGS"
     for needle in "$ROOT" "$(dirname "$ROOT")" "$HOME" ${CPM_SOURCE_CACHE:+"$CPM_SOURCE_CACHE"} /Users/; do
         if grep -F -- "$needle" "$STRINGS" | head -5 | grep .; then
             die "$(basename "$program") contains '$needle'"

@@ -99,6 +99,7 @@ struct JournalIteration {
     int n = 0;              // the iteration number in this project (#1, #2, ...)
     std::string parent;     // the iteration this one revises; empty in this build (revisions are Phase C)
     std::string request;    // the person's words
+    std::string assistant;  // ADR-3400: "gemini"; empty: Claude (no field is written)
     std::string at;
     std::optional<JournalOutcome> outcome;
     nlohmann::json raw;
@@ -262,6 +263,7 @@ struct JournalReadReport {
 struct JournalState {
     std::vector<JournalIteration> iterations; // in the order each id first appeared (oldest first)
     std::optional<JournalSession> session;    // the last `session` record
+    std::string geminiSession;                // ADR-3400: the last `geminiSession` record's conversation, agy's own id
     JournalReadReport report;
     std::vector<JournalNote> notes;           // C1: the notes, in the order each id first appeared (deleted ones too)
     std::vector<JournalDecision> decisions;   // U-4: the closed decisions, in the order each id first appeared
@@ -288,10 +290,14 @@ struct JournalState {
 [[nodiscard]] nlohmann::json outcomeRecord(const JournalOutcome& outcome);
 [[nodiscard]] std::optional<JournalOutcome> parseOutcome(const nlohmann::json& record);
 [[nodiscard]] nlohmann::json sessionRecord(const JournalSession& session);
+//   {"v":1,"type":"geminiSession","conversation":"...","at":"..."}   (ADR-3400)
+[[nodiscard]] nlohmann::json geminiSessionRecord(const std::string& conversation, const std::string& at);
 // U-20 (OQ6): the journal as a brief for a new Claude session whose predecessor's transcript is lost -- each
 // iteration's request and outcome (state, summary, error, what changed), oldest first, at most `cap` bytes: the oldest
 // are dropped first. Plain text; never a credential (the journal holds none).
 [[nodiscard]] std::string journalPrimer(const JournalState& journal, std::size_t cap = 8000);
+// ADR-3400: the same, of what other assistants were asked since `assistant` ("claude" or "gemini") last did something. Empty: nothing.
+[[nodiscard]] std::string journalHandover(const JournalState& journal, std::string_view assistant, std::size_t cap = 8000);
 
 [[nodiscard]] nlohmann::json delegationRecord(const JournalDelegation& delegation);
 [[nodiscard]] std::optional<JournalDelegation> parseDelegation(const nlohmann::json& record);

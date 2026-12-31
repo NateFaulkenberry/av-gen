@@ -38,7 +38,8 @@ where possible from the authoritative C++, with drift tests.
    - the project's `app.version` stamp;
    - `capability.list`'s new `version` section.
 
-   The engine version is 0.3.0, the first build that publishes an API. The API level is 1.
+   The engine version is 0.3.0, the first build that publishes an API. The API level is 1. (Since ADR-3415 the third number
+   counts itself, and the generated contracts say 0.3.)
 2. **`avgen --describe <tools|errors|version|baseline|all> [--out dir]`** prints the contracts. It runs before
    `parseArgs`, with no Application, window, GPU, engine or settings file. The generator lives in `avgen_core`, which
    cannot link `gpu::Context`, so being GPU-free is a property of the build. `tools/gen_api.sh` writes the

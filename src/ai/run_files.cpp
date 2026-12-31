@@ -1,5 +1,7 @@
 #include "ai/run_files.hpp"
 
+#include "core/project_folder.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -299,6 +301,9 @@ Result<void> clearArtTarget(const fs::path& project, const fs::path& file) {
     const fs::path below = file.lexically_relative(project / "art");
     if (below.empty() || *below.begin() == "..") {
         return fail("'{}' is not in the project's art folder", file.string());
+    }
+    if (auto there = projectFolderThere(project); !there) {
+        return there;
     }
     std::error_code ec;
     fs::create_directories(project / "art", ec);
