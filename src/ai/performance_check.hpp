@@ -89,6 +89,8 @@ struct Meant {
 struct BodyPart {
     std::string name;                // for a person: "the left hand"
     std::vector<std::string> joints; // whose skin it is
+    float gives = 0.060f;            // metres, of a body with 0.9 m legs: how deep fur and sleeves may go into this part. A leg gives less (ADR-3441)
+    float sleeve = 1.0f;             // how much more of that this arm's part may, for the cloth it has on
 };
 struct Inside {
     std::string part;
@@ -96,6 +98,9 @@ struct Inside {
     std::string joint;
     float depth = 0.0f; // metres
     double at = 0.0;
+    float gives = 0.060f; // deeper than this is a fault, ...
+    double from = 0.0;    // ... and it is one from here ...
+    double to = 0.0;      // ... to here
 };
 // `known`: every joint with a part to play. Skin on another joint, a twist bone's say, then counts as that of the nearest of them above it; without
 // `known` it is nobody's.

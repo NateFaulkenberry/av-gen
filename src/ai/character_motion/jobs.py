@@ -403,7 +403,7 @@ def take(helpers, a):
             perform()
         for char in chars.values():
             quiet(char.skin, True)
-    if any(char.clear for char in chars.values()):  # keeping arms clear of bodies takes longer than all the rest: once, when the rest is settled
+    if any(char.clear or char.way > 1 for char in chars.values()):  # keeping arms clear of bodies takes longer than all the rest: once, when the rest is settled
         perform(False)
     faces = {}
     for c in cast:

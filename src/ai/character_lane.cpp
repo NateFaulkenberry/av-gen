@@ -675,6 +675,10 @@ Palm palmOf(const Take& take, const Character& who, const std::string& side, con
 }
 
 // The arms, and what of the body they could go into.
+// How deep a hand may be in a leg, metres: a hand that lies there is about 5 mm in, one that goes through is as deep as a hand is thick (ADR-3441).
+constexpr float kLegGives = 0.025f;
+constexpr float kSleeve = 1.6f; // a forearm has a sleeve on
+
 std::pair<std::vector<BodyPart>, std::vector<BodyPart>> bodyOf(const Character& who) {
     std::map<std::string, BodyPart> arms;
     std::map<std::string, BodyPart> body;
@@ -691,8 +695,10 @@ std::pair<std::vector<BodyPart>, std::vector<BodyPart>> bodyOf(const Character& 
             put(arms, fmt::format("the {} hand", side), bone, limb == "hand");
         } else if (limb == "forearm") {
             put(arms, fmt::format("the {} forearm", side), bone, true);
+            arms.at(fmt::format("the {} forearm", side)).sleeve = kSleeve;
         } else if (limb == "thigh" || limb == "shin") {
             put(body, fmt::format("the {} leg", side), bone, limb == "thigh");
+            body.at(fmt::format("the {} leg", side)).gives = kLegGives;
         } else if (limb == "head") {
             put(body, "the head", bone, true);
         } else if (limb == "hips") {

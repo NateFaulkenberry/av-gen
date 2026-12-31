@@ -11,6 +11,7 @@ from mathutils.bvhtree import BVHTree
 import edits
 import lying
 import takepart
+import ways
 from rig import SIDES, curves, new_action, rot, write_curve
 
 # (out, forward, up): a start inside the body in arm lengths from a landmark, the way out to the skin, then fingers and palm there
@@ -660,6 +661,7 @@ def poses(char, spec, name, P=None):
                     thing = m if m and not m["hands"][1][1] else None  # not another's hand, nor one of its own
                     char.moves[-1][1].append({
                         "side": s, "from": leaves(t, p, was[("hand", s)][0]) + d0, "to": t + d, "bore": takepart.bears(holds.get(s), meets),
+                        "passes": thing is not None and bool(h.get("back")), "lands": thing is not None and not h.get("back"),
                         "stays": 0.0 if o in p["hands"] and p["hands"][o] != holds.get(o) else takepart.bears(holds.get(o), meets), "looks": keep["look"] != "ahead",
                         "home": "meet" not in h and (h.get("on") in SPOTS or h.get("on") == "side" or h.get("anchor") in ("knee", "thigh")), "stage": thing is not None,
                         "thing": gone(char, int(round(t * char.fps))).inverted() @ char.stage.inverted() @ (on_stage(m["point"]) + given(char.things.get(m["hands"][1][0]), t))
@@ -692,6 +694,7 @@ def poses(char, spec, name, P=None):
         before = t
     char.lies = {s: [(a, spec["seconds"] + 1 if b is None else b) for a, b in v] for s, v in lies.items()}
     char.slides = slides
+    char.flows = ways.one_reach(char.moves) if char.way > 1 else {}
     gaze(char, spans)
     char.ease(("neck", "head"), spec["seconds"])
     return a

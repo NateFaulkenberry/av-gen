@@ -177,7 +177,7 @@ def tracks(char, spec, moves, walks):
                     turn, nod = np.degrees(np.arctan2(d.x, -d.y)), -np.degrees(np.arcsin(max(-1.0, min(1.0, d.z))))
                     for c, x in (("glance", max(-18.0, min(18.0, 0.6 * turn))), ("nod", max(-10.0, min(10.0, 0.4 * nod)))):
                         bump(c, much * (0.4 + 0.6 * max(bore, 1 - high)) * x, a - 0.45 * early, a + 0.3 * took, b + 0.6)
-            char.leads[s].append((a, b, much))
+            char.leads[s] += [(x, y, much) for x, y, *_ in m.get("parts", ((a, b),))]
     # The eyes are on a thing before the hand sets off for it, and leave it when the hand has it.
     for p, mine in moves:
         for m in mine:

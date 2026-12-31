@@ -486,6 +486,41 @@ TEST_CASE("a hand that goes into the body is found, and how deep", "[ai][perform
     CHECK(report.findings.front().code == "inside");
 }
 
+TEST_CASE("a hand that goes through its own leg on the way is found, though a hand is thin and is out again", "[ai][performance][adr3441]") {
+    // The boxes here are 6 cm wide, about as thick as a hand: nowhere is it 60 mm deep. It goes from in front of the thigh to behind it.
+    const auto through = [](float beside) {
+        return [beside](double t) {
+            auto p = atEase(t);
+            const float u = std::clamp((static_cast<float>(t) - 0.7f) / 0.6f, 0.0f, 1.0f);
+            p[biped::HandL].position = p[biped::ThighL].position + glm::vec3(0.03f + beside, 0.03f, 0.23f - (0.40f * u)) - p[biped::Spine].position - p[biped::ArmL].position;
+            return p;
+        };
+    };
+    const std::vector<ai::BodyPart> arms{{"the left hand", {"hand.l"}}};
+    const std::vector<ai::BodyPart> body{{.name = "the left leg", .joints = {"thigh.l"}, .gives = 0.015f}};
+    const auto measure = [&](const std::string& name, float beside) {
+        const auto glb = writeRigGlb("through_" + name, biped::joints(), {clipOf("act", through(beside), 61)});
+        const auto made = ai::readMadeTake(notesOf("act", through(beside), 61));
+        REQUIRE(made.has_value());
+        const auto r = ai::measureInside(glb, *made, {}, arms, body);
+        std::filesystem::remove(glb);
+        INFO((r ? std::string{} : r.error().message));
+        REQUIRE(r.has_value());
+        ai::PerformanceReport report;
+        ai::findInside(report, *made, *r);
+        return report;
+    };
+    const auto hit = measure("it", 0.0f);
+    REQUIRE(hit.findings.size() == 1);
+    INFO(hit.findings.front().what);
+    CHECK(hit.findings.front().code == "inside");
+    CHECK(hit.findings.front().what.find("the left leg") != std::string::npos);
+    CHECK(hit.findings.front().what.find("from ") != std::string::npos);
+    CHECK(hit.findings.front().at > 0.7);
+    CHECK(hit.findings.front().at < 1.3);
+    CHECK(measure("beside", 0.25f).findings.empty());
+}
+
 TEST_CASE("a hand that hangs behind its own leg is found, and one beside it or swinging past is not", "[ai][performance][adr3299]") {
     // The hand's place from its hip: out, up, forward.
     const auto measure = [](const std::string& name, bool left, const std::function<glm::vec3(double)>& from, float yaw = 0.0f) {

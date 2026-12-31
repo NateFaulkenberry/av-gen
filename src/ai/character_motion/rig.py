@@ -460,19 +460,54 @@ class Character:
         self._legs()
         self._toes()
         for s, _ in SIDES:
-            self._steady_arm(s)
-            for free in (self._free_hand, self._free_elbow) if self.clear and not self.rough else ():
-                if free(s):
-                    self._steady_arm(s, again=True)
-            if self.lies.get(s):
-                import lying
-                lying.with_leg(self, s, self.slides.get(s, ()))
-                lying.flatten(self, s, self.lies.get(s, ()))
-                lying.keep_out(self, s)
+            if self.way > 1 and self.flows.get(s) and not self.rough:
+                import ways
+                arm = [r for r in self.S if r.startswith(("shoulder.", "upperarm.", "forearm.", "hand.")) and r[-1] == s] + [r for r, _, _, side in self.finger_bones if side == s]
+                before = {r: self.S[r].copy() for r in arm}
+                self.overlap = {}
+                for _ in range(12):
+                    self.S.update({r: v.copy() for r, v in before.items()})
+                    self._arm(s)
+                    into = [f for f in ways.touches(self, s) if self.overlap.get(f, 0) < len(ways.OVERLAP) - 1]
+                    if not into:
+                        break
+                    self.overlap = {**self.overlap, **{f: self.overlap.get(f, 0) + 1 for f in into}}
+            else:
+                self._arm(s)
         if self.lead_root:
             self._carry()
         return n
 
+    def _arm(self, s):
+        """One arm put right, on the way and where it lies."""
+        self._steady_arm(s)
+        for free in (self._free_hand, self._free_elbow) if self.clear and not self.rough else ():
+            if free(s):
+                self._steady_arm(s, again=True)
+        hand = ["hand." + s] + [r for r, _, _, side in self.finger_bones if side == s]
+        before = {r: self.S[r].copy() for r in hand + ["upperarm." + s, "forearm." + s]}
+        self._lie(s)
+        if self.way > 1 and not self.rough:
+            import ways
+            go = ways.clear_legs(self, s)
+            if go is not None:
+                self.S.update(before)
+                for r in hand:
+                    self.S[r][:, :3, 3] += go
+                self._steady_arm(s, again=True)
+                self._lie(s)
+
+    overlap = {}  # {frame of a place on a reach: how much less the strokes there run into each other} (`ways`)
+
+    def _lie(self, s):
+        """The hand as it lies, where it does."""
+        if self.lies.get(s):
+            import lying
+            lying.with_leg(self, s, self.slides.get(s, ()))
+            lying.flatten(self, s, self.lies.get(s, ()))
+            lying.keep_out(self, s)
+
+    flows = {}  # {side: [[(first second, last) of each stroke] of each reach]}: strokes that run together (`ways`)
     way = 2  # 1: as performances were made before ADR-3387, for one that was approved then and is built again
     lies = {}  # {side: [(first second, last)]}: when a hand rests on something, as `acting.poses` has it (`lying`)
     slides = {}  # {side: [(first second, last, leg)]}: when it goes from one place to another of the leg it lies on
@@ -1139,6 +1174,9 @@ class Character:
             wr = self._over(s, wr)
             self._shrug(s, sh, wr)
             wr = self._round(s, C, sh, wr)
+            if self.flows.get(s) and not self.rough:
+                import ways
+                wr = ways.flow(self, s, wr)
         led = self._led(s, at, moves)
         # a hand that passes too near its own shoulder whips the arm round: pass in front instead
         k2 = np.exp(-0.5 * (np.arange(-9, 10) / 2.0) ** 2)

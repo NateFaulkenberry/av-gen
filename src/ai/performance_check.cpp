@@ -1189,8 +1189,9 @@ Result<std::vector<Inside>> measureInside(const fs::path& glb, const MadeTake& m
     std::vector<Inside> out;
     for (std::size_t a = 0; a < arms.size(); ++a) {
         for (std::size_t b = 0; b < body.size(); ++b) {
-            Inside one{arms[a].name, body[b].name, arms[a].joints.front()};
-            for (const double t : momentsBetween(0.0, made.seconds, made.fps / 3.0)) {
+            Inside one{.part = arms[a].name, .in = body[b].name, .joint = arms[a].joints.front(), .gives = std::min(kInside, body[b].gives * arms[a].sleeve)};
+            // How deep it is at a moment, when that is deeper than `least`.
+            const auto deepest = [&](double t, float least) {
                 const HandSkin arm = all[a].skin(t);
                 const HandSkin solid = all[arms.size() + b].skin(t);
                 glm::vec3 lo(std::numeric_limits<float>::max());
@@ -1199,22 +1200,50 @@ Result<std::vector<Inside>> measureInside(const fs::path& glb, const MadeTake& m
                     lo = glm::min(lo, p);
                     hi = glm::max(hi, p);
                 }
+                float deep = least;
                 const std::size_t skip = std::max<std::size_t>(1, arm.points.size() / 60);
                 for (std::size_t i = 0; i < arm.points.size(); i += skip) {
                     const glm::vec3& p = arm.points[i];
-                    if (glm::any(glm::lessThan(p, lo + one.depth)) || glm::any(glm::greaterThan(p, hi - one.depth))) {
+                    if (glm::any(glm::lessThan(p, lo + deep)) || glm::any(glm::greaterThan(p, hi - deep))) {
                         continue; // no deeper than what is known
                     }
                     float near = std::numeric_limits<float>::max();
                     for (const auto& f : solid.faces) {
                         const glm::vec3 d = p - nearestOn(p, solid.points[f[0]], solid.points[f[1]], solid.points[f[2]]);
                         near = std::min(near, glm::dot(d, d));
-                        if (near <= one.depth * one.depth) {
+                        if (near <= deep * deep) {
                             break;
                         }
                     }
-                    if (near > one.depth * one.depth && within(p, solid)) {
-                        one.depth = std::sqrt(near);
+                    if (near > deep * deep && within(p, solid)) {
+                        deep = std::sqrt(near);
+                    }
+                }
+                return deep;
+            };
+            const float limit = one.gives * made.unit;
+            const std::vector<double> coarse = momentsBetween(0.0, made.seconds, made.fps / 3.0);
+            std::vector<double> near;
+            for (const double t : coarse) {
+                if (const float deep = deepest(t, 0.0f); deep > one.depth) {
+                    one.depth = deep;
+                    one.at = t;
+                }
+                if (one.gives < kInside && deepest(t, 0.3f * limit) > 0.3f * limit) { // a hand goes through a leg in a few frames: look at each
+                    near.push_back(t);
+                }
+            }
+            bool in = false;
+            for (const double t : momentsBetween(0.0, made.seconds, made.fps)) {
+                if (std::ranges::none_of(near, [&](double n) { return std::abs(n - t) < 3.5 / made.fps; })) {
+                    continue;
+                }
+                if (const float deep = deepest(t, 0.0f); deep > limit) {
+                    one.from = in ? one.from : t;
+                    one.to = t;
+                    in = true;
+                    if (deep > one.depth) {
+                        one.depth = deep;
                         one.at = t;
                     }
                 }
@@ -1230,11 +1259,17 @@ Result<std::vector<Inside>> measureInside(const fs::path& glb, const MadeTake& m
 
 void findInside(PerformanceReport& report, const MadeTake& made, std::span<const Inside> found) {
     report.measured["insideMm"] = found.empty() ? 0.0f : std::round(found.front().depth * 1000.0f);
-    for (const Inside& i : found.first(std::min<std::size_t>(found.size(), 4))) { // the deepest first
-        if (i.depth <= kInside * made.unit) {
-            break;
+    std::size_t said = 0;
+    for (const Inside& i : found) { // the deepest first
+        if (i.depth <= i.gives * made.unit || said == 4) {
+            continue;
         }
-        report.findings.push_back({"inside", fmt::format("{} goes {} into {}", i.part, mm(i.depth), i.in), i.at, i.joint});
+        ++said;
+        std::string what = fmt::format("{} goes {} into {}", i.part, mm(i.depth), i.in);
+        if (i.gives < kInside) { // a limb, and an arm on its way
+            what += fmt::format(", from {:.2f} to {:.2f} s. Take it round: a pose between that has the hand higher and further out, or more time for the way", i.from, i.to);
+        }
+        report.findings.push_back({"inside", std::move(what), i.at, i.joint});
     }
 }
 
