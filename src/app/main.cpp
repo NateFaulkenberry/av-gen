@@ -47,6 +47,7 @@
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -159,6 +160,13 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--check-install") {
         return runCheckInstall(runningExecutable(argv[0]));
     }
+#if defined(__APPLE__)
+    // ADR-3416: the `avgen` command that AV Gen 0.3.77 wrote does not know `previous`, and after an update it is still that one.
+    if (argc == 2 && std::string(argv[1]) == "previous") {
+        const auto script = runningExecutable(argv[0]).parent_path().parent_path() / "Resources" / "install.sh";
+        ::execl("/bin/bash", "bash", script.c_str(), "previous", static_cast<char*>(nullptr));
+    }
+#endif
     // ADR-2261: Studio's generated tool ids, from the same registry (tools/gen_api.sh writes both).
     if (argc > 1 && std::string(argv[1]) == "--describe-ui") {
         return avgen::ui::session::runDescribeUiCommand(argc, argv);

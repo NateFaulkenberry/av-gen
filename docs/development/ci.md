@@ -163,13 +163,13 @@ they are skipped, and the Jobs table says so.
   (`tools/ci/build-pkg.sh`, pages and scripts in `tools/ci/pkg/`), then signs, notarizes and staples it. It needs a second
   certificate, **Developer ID Installer**: `MACOS_INSTALLER_P12` (base64), `MACOS_INSTALLER_P12_PASSWORD` and
   `MACOS_INSTALLER_IDENTITY` in the `release` environment. With any of them missing the run says so, and the app is signed
-  and published without it. An unsigned package is never published: `publish.sh` asks the file itself
+  and published without it. An unsigned package is never published: `package-checks.sh` asks the file itself
   (`tools/ci/check-pkg.sh`). The app's `CFBundleVersion` is its version, which rises with every commit of main (ADR-3415), so
   a package never replaces a newer app with an older one; publishing refuses a build whose number does not rise.
   Gemini is offered by the script and the package when `OFFER_GEMINI=1` at the top of `install.sh`.
 - **Update feed** (a step of `sign`): `tools/ci/sign-feed.sh` writes `appcast.xml`, the file AV Gen reads to find a newer version, and
   signs it and the app's archive with the update key (the secret `SPARKLE_ED_KEY` in the `release` environment). It then checks both with the public key
-  in `resources/update-public-key.txt`, which is also in the app. Without the key there is no feed, and nothing can be published.
+  in `resources/update-public-key.txt`, which is also in the app. Without the key there is no feed, and only a preview can be published.
   [Making the update key](#making-the-update-key) is done once, by the owner.
 - **Is there a new app?** (`changed`): compares the commit with the highest version published. When only paths in
   `tools/ci/not-in-app.txt` differ (tests, CI, most documents), signing and publishing are skipped and the work goes out with the
@@ -182,12 +182,19 @@ they are skipped, and the Jobs table says so.
   GitHub refuses the Actions token a tag on a commit whose `.github/workflows/` differ from main's newest. Then that commit is not
   published, with a warning, and the run of the later push publishes instead.
 
-  *The switch.* It publishes only while the repository variable `PUBLISH_UPDATES` is `true` (Settings > Secrets and variables > Actions >
-  Variables). Without it main signs and notarizes, and publishes nothing.
+  *The preview.* `tools/ci/publish-preview.sh` replaces the rolling pre-release `preview`: the archive first, then the package, `preview.json`
+  last. AV Gen 0.3.77 came out before there were releases of their own. Its `avgen update` knows only this address, so the preview
+  is replaced with every release too, and that takes those people to a version that updates itself. The `.pkg` link in
+  `docs/install.md` goes there as well, because it is always there. The installer asks Latest first and the preview when there is none.
+  The `preview` tag follows the build when GitHub allows it; `preview.json` and the notes name the commit built.
 
-  *Taking a bad version back.* 1. Set `PUBLISH_UPDATES` to `false`. 2. On the Releases page open the last good release, Edit, tick "Set as
-  the latest release", Update. From then on nobody is offered the bad one. Leave its release and tag where they are. 3. Repair or revert it on
-  main and set the switch to `true`: the repaired build has a higher number, so it also reaches those who have the bad one.
+  *The two switches* are repository variables (Settings > Secrets and variables > Actions > Variables). `PUBLISH_PREVIEW` at `true`: main
+  replaces the preview only, no key needed. `PUBLISH_UPDATES` at `true`: a release for each version, and the preview. With neither, main
+  signs and notarizes, and publishes nothing.
+
+  *Taking a bad version back.* 1. Set `PUBLISH_UPDATES` and `PUBLISH_PREVIEW` to `false`. 2. On the Releases page open the last good release, Edit, tick "Set as
+  the latest release", Update. Open the release `preview`, Edit, and remove `preview.json` and `AV-Gen-Installer.pkg`. From then on nobody is offered the bad one. Leave its release and tag where they are. 3. Repair or revert it on
+  main and set the switches back: the repaired build has a higher number, so it also reaches those who have the bad one.
 - **Report:** a Linux job that merges each job's `result.json` into the run summary.
 
 ### Making the update key

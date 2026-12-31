@@ -5,7 +5,7 @@
 #
 # The private key comes in SPARKLE_ED_KEY and goes to Sparkle's sign_update through standard input, never on a command line.
 # Then feed and archive are checked with the public key in the repository (resources/update-public-key.txt), so a wrong key fails
-# here and not on people's Macs. Without either half there is no feed, which is said, and publish.sh refuses to publish.
+# here and not on people's Macs. Without either half there is no feed, which is said; then only a preview can be published.
 # AVGEN_SIGN_IDENTITY=-   a rehearsal: a key made for this run and thrown away, never a published feed.
 #
 # Nothing here prints a secret, and this script must stay free of `set -x`.
@@ -31,7 +31,7 @@ if [ "${AVGEN_SIGN_IDENTITY:-}" = - ]; then
     KEY="$(cat "$WORK/private")"
     rm -f "${WORK:?}/private"
 elif [ -z "$KEY" ] || [ ! -s "$PUBLIC" ]; then
-    echo "::warning title=NO UPDATE FEED::the update key is not set up (SPARKLE_ED_KEY, resources/update-public-key.txt); this build cannot be published"
+    echo "::warning title=NO UPDATE FEED::the update key is not set up (SPARKLE_ED_KEY, resources/update-public-key.txt); this build can only be published as a preview"
     exit 0
 fi
 

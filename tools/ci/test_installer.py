@@ -138,6 +138,9 @@ class Bench(unittest.TestCase):
             with open(latest + "/latest.json", "w") as f:
                 json.dump({"version": VERSION[commit], "commit": commit, "date": "29 Dec 2026", "file": name, "size": len(data),
                            "sha256": hashlib.sha256(data).hexdigest(), "minMacOS": "26.0", "teamId": ""}, f)
+            # Before any version had a release of its own, only the preview (tools/ci/publish-preview.sh).
+            shutil.copytree(own, rel + "-only-preview/download/preview")
+            shutil.copy(latest + "/latest.json", rel + "-only-preview/download/preview/preview.json")
 
     @classmethod
     def tearDownClass(cls):
@@ -522,6 +525,17 @@ class Later(Bench):
             self.assertNotIn("update_now", asked)
             self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"), text)
         self.assertNotIn("update", re.findall(r"^  \[.\] ([\w-]+):", text, re.M))
+
+    def test_only_a_preview_is_out(self):
+        env = self.env
+        self.env = lambda: dict(env(), AVGEN_RELEASES_URL="file://" + os.path.join(self.shared, self.release[0] + "-only-preview"))
+        self.agent(self.ONLY)
+        self.assertIn(A[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
+        self.release = B
+        _, rc, text = self.agent({"update_now": "yes"}, "update")
+        self.assertEqual(rc, 0, text)
+        self.assertIn("releases/tag/preview", text)
+        self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
 
     def test_an_app_put_there_by_hand_is_known_by_its_own_version(self):
         shutil.copytree(os.path.join(self.shared, "a-app/AV Gen.app"), self.app())

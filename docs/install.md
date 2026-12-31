@@ -16,7 +16,7 @@ your words: Claude, Gemini (new), both, or none. Everything you do by hand works
 
 ## With a double-click
 
-Download [AV-Gen-Installer.pkg](https://github.com/NateFaulkenberry/av-gen/releases/latest/download/AV-Gen-Installer.pkg),
+Download [AV-Gen-Installer.pkg](https://github.com/NateFaulkenberry/av-gen/releases/download/preview/AV-Gen-Installer.pkg),
 double-click it and follow it. If that page is not there, no installer has been published yet: use Terminal, below.
 
 - On the page with the choice, pick 1 or 2. Click a name to read more about it. macOS asks for an administrator's password.

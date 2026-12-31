@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What tools/ci/publish.sh publishes, with a stand-in for GitHub (gh) and for Apple's checks.
+"""What tools/ci/publish.sh and publish-preview.sh publish, with a stand-in for GitHub (gh) and for Apple's checks.
 
     python3 tools/ci/test_publish.py
 
@@ -47,6 +47,18 @@ elif a[1] == "delete-asset":
     log(); del find(a[2])["files"][a[3]]; done()
 else: sys.exit("not expected: " + " ".join(a))
 '''
+# The same for publish-preview.sh, whose release is replaced in place; $FAKE/preview.json is what it holds.
+GH_PREVIEW = r'''#!/bin/bash
+echo "$*" >> "$FAKE/calls"
+case "$1 $2" in
+"release view") [ -f "$FAKE/preview.json" ] || { echo "release not found" >&2; exit 1; }
+    echo '{"assets":[{"name":"preview.json"},{"name":"AV-Gen-Installer.pkg"}]}' ;;
+"release download") while [ $# -gt 0 ]; do [ "$1" = --dir ] && cp "$FAKE/preview.json" "$2/"; shift; done ;;
+"release upload") [ "$(basename "$4")" != preview.json ] || cp "$4" "$FAKE/uploaded.json" ;;
+"api repos/"*) [ ! -f "$FAKE/relation" ] && echo behind || cat "$FAKE/relation" ;;
+"release create" | "release edit") while [ $# -gt 0 ]; do [ "$1" = --notes-file ] && cp "$2" "$FAKE/notes.md"; shift; done ;;
+esac
+'''
 # What macOS says of a package signed by TEAM and notarized, unless FAKE/unsigned or FAKE/no-ticket is there.
 PKGUTIL = r'''#!/bin/bash
 [ -f "$FAKE/unsigned" ] && { echo '   Status: no signature'; exit 1; }
@@ -62,14 +74,16 @@ XCRUN = '#!/bin/bash\n[ ! -f "$FAKE/no-ticket" ]\n'
 SPCTL = '#!/bin/bash\necho "x: accepted\nsource=Notarized Developer ID" >&2\n'
 
 
-class Publish(unittest.TestCase):
+class Bench(unittest.TestCase):
+    GH = GH
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir, self.fake, tools = (os.path.join(self.tmp.name, n) for n in ("package", "fake", "bin"))
         for d in (self.dir, self.fake, tools):
             os.mkdir(d)
-        for name, body in (("gh", GH), ("pkgutil", PKGUTIL), ("xcrun", XCRUN), ("spctl", SPCTL), ("swift", SWIFT)):
+        for name, body in (("gh", self.GH), ("pkgutil", PKGUTIL), ("xcrun", XCRUN), ("spctl", SPCTL), ("swift", SWIFT)):
             with open(os.path.join(tools, name), "w") as f:
                 f.write(body)
             os.chmod(os.path.join(tools, name), 0o755)
@@ -105,6 +119,8 @@ class Publish(unittest.TestCase):
         with open(os.path.join(self.fake, name), "w") as f:
             f.write(text)
 
+
+class Publish(Bench):
     def releases(self, *versions, **fields):
         """What is published already, oldest first; the last one is Latest."""
         self.mark("releases.json", json.dumps([dict(dict(id=i, tag="v" + v, draft=False, commit=OLD, latest=v == versions[-1], notes="",
@@ -223,6 +239,7 @@ class Publish(unittest.TestCase):
         for was in ("0.3.142", "0.3.143", "0.3.1000", "0.4.1", "1.0.0"):
             self.releases(was, "0.3.99")  # 0.3.99 is Latest: the higher one was withdrawn
             self.refused("not higher")
+            self.assertEqual(self.run_it("--dry-run")[::2], (0, []))  # a branch's rehearsal goes on
         for was in ("0.3.141", "0.3.99", "0.2.900"):
             self.releases(was)
             self.assertEqual(self.run_it()[0], 0, was)
@@ -278,6 +295,61 @@ class Publish(unittest.TestCase):
         self.package()
         self.assertEqual(self.run_it()[0], 0)
         self.assertEqual([r["tag"] for r in self.now() if not r["files"]], ["v0.3.95", "v0.3.96", "v0.3.97"])
+
+
+class Preview(Bench):
+    GH = GH_PREVIEW
+
+    def run_it(self, *args):
+        r = subprocess.run([os.path.join(HERE, "publish-preview.sh"), *args, self.dir], env=self.env, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        with open(os.path.join(self.fake, "calls"), "a+") as f:
+            f.seek(0)
+            lines = f.read().splitlines()
+            f.truncate(0)
+        return r.returncode, r.stdout, [line for line in lines if line.split()[1] in ("upload", "create", "edit") or "PATCH" in line]
+
+    def refused(self, why):
+        rc, text, changes = self.run_it()
+        self.assertNotEqual(rc, 0, text)
+        self.assertIn(why, text)
+        self.assertEqual(changes, [])
+
+    def test_app_then_package_then_the_manifest_under_its_old_name(self):
+        self.package()
+        os.remove(os.path.join(self.dir, "appcast.xml"))  # a preview needs no update key
+        self.mark("preview.json", json.dumps({"commit": OLD, "build": "0.3.77"}))
+        rc, text, changes = self.run_it()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual([os.path.basename(c.split()[3]) for c in changes if " upload " in c], [self.manifest["file"], "AV-Gen-Installer.pkg", "preview.json"])
+        self.assertIn("--prerelease --latest=false", changes[3])
+        with open(os.path.join(self.fake, "uploaded.json")) as f:
+            self.assertEqual(json.load(f), self.manifest)
+        with open(os.path.join(self.fake, "notes.md")) as f:
+            self.assertIn("AV-Gen-Installer.pkg (version 0.3.142, commit bbbbbbbbb): " + self.manifest["pkgSha256"], f.read())
+
+    def test_what_is_not_published(self):
+        self.package(teamId="")
+        self.refused("is not signed with a Developer ID")
+        self.package(version="0.3.142+local")
+        self.refused("is not a published kind")
+        self.assertEqual(self.run_it("--dry-run")[::2], (0, []))
+        self.package()
+        self.mark("unsigned")
+        self.refused("not signed")
+
+    def test_the_number_must_rise(self):
+        self.package()
+        for was, good in (("0.3.142", False), ("0.3.1000", False), ("1.0.0", False), ("0.3.141", True), ("0.2.900", True)):
+            self.mark("preview.json", json.dumps({"commit": OLD, "build": was}))
+            if good:
+                self.assertEqual(self.run_it()[0], 0, was)
+            else:
+                self.refused("not higher")
+        self.mark("relation", "ahead")
+        self.assertEqual(self.run_it()[::2], (0, []))
+        self.mark("preview.json", json.dumps({"commit": NEW, "build": "0.3.142"}))
+        self.assertEqual(self.run_it()[::2], (0, []))
 
 
 if __name__ == "__main__":

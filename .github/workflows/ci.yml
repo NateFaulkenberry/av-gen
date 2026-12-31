@@ -10,7 +10,8 @@
 #                                         └─▶ report      the "# AV Gen CI" run summary; prunes caches on main
 #   beat-model ─▶ package   "AV Gen.app", beside build (main and dispatch); signing and publishing are rehearsed
 #             ─▶ app-floor (starts it on macOS 26) ─▶ sign (main push only, after build and cpu-tests passed; the only
-#             job with signing secrets) ─▶ publish (the only job with write access): a release of its own, v0.3.142
+#             job with signing secrets) ─▶ publish (the only job with write access): a release of its own, v0.3.142,
+#             and the rolling pre-release `preview`
 #   changed   is there anything new for the people who have the app? If not, sign and publish are skipped
 #   gpu   self-hosted Apple GPU + private assets, builds for itself   GATES; main push, nightly and
 #         dispatch, only once a runner is registered (vars.AVGEN_GPU_RUNNER == 'true')
@@ -470,6 +471,7 @@ jobs:
           python3 tools/ci/test_feed.py
           tools/ci/sign-feed.sh "$RUNNER_TEMP/rehearsal"
           tools/ci/publish.sh --dry-run "$RUNNER_TEMP/rehearsal"
+          tools/ci/publish-preview.sh --dry-run "$RUNNER_TEMP/rehearsal"
       # Passed on apart from the files, so the jobs that take them can tell they are the ones built here.
       - name: Checksum of the hand-off
         id: handoff
@@ -671,8 +673,9 @@ jobs:
   publish:
     name: Publish
     needs: [sign]
-    # The switch: only while the repository variable PUBLISH_UPDATES is 'true'. Without it main signs and notarizes only.
-    if: vars.PUBLISH_UPDATES == 'true' && needs.sign.outputs.signed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Two switches, repository variables. PUBLISH_PREVIEW 'true': the rolling pre-release only. PUBLISH_UPDATES 'true': a release
+    # for each version, which installed copies update to, and the pre-release too. Without either main signs and notarizes only.
+    if: (vars.PUBLISH_UPDATES == 'true' || vars.PUBLISH_PREVIEW == 'true') && needs.sign.outputs.signed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
@@ -693,12 +696,23 @@ jobs:
           path: package
       - name: Publish
         id: publish
+        if: vars.PUBLISH_UPDATES == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: tools/ci/publish.sh package
       - name: Download it again and check it
         if: steps.publish.outputs.published == 'true'
         run: tools/ci/verify-download.sh "$GITHUB_SHA"
+      # Also beside a release: the copies from before the first one know only this address.
+      - name: Publish the preview
+        id: preview
+        if: vars.PUBLISH_UPDATES != 'true' || steps.publish.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/ci/publish-preview.sh package
+      - name: Download the preview again and check it
+        if: steps.preview.outcome == 'success'
+        run: tools/ci/verify-download.sh "$GITHUB_SHA" preview
 
   report:
     name: Report
@@ -731,7 +745,7 @@ jobs:
           R_FLOOR: "${{ needs.app-floor.result == 'skipped' && 'not run: needs the app package' || needs.app-floor.result }}"
           R_SIGN: "${{ needs.sign.result == 'skipped' && (needs.changed.outputs.app == 'false' && 'not needed: nothing in the app has changed since the last version' || 'not run: main push only, after build and CPU tests pass') || needs.sign.outputs.signed == 'false' && 'NOT SIGNED: signing secrets are missing' || needs.sign.result }}"
           R_PKG: "${{ needs.sign.result == 'skipped' && 'not run: main push only' || needs.sign.outputs.installer == 'true' && needs.sign.result || needs.sign.outputs.installer == 'false' && 'NOT MADE: the installer certificate secrets are missing' || 'not made' }}"
-          R_PUBLISH: "${{ needs.publish.result == 'skipped' && (vars.PUBLISH_UPDATES == 'true' && 'not run: nothing was published' || 'held back: the variable PUBLISH_UPDATES is not true') || needs.publish.result }}"
+          R_PUBLISH: "${{ needs.publish.result == 'skipped' && ((vars.PUBLISH_UPDATES == 'true' || vars.PUBLISH_PREVIEW == 'true') && 'not run: nothing was published' || 'held back: neither PUBLISH_UPDATES nor PUBLISH_PREVIEW is true') || needs.publish.result }}"
           R_GPU_HOSTED: "${{ needs.gpu-hosted.result == 'skipped' && 'not run: pushes skip it (runs nightly and on dispatch; hosted GPU is not authoritative)' || needs.gpu-hosted.result }}"
           R_ASSETS: "${{ needs.cpu-assets.result == 'skipped' && (vars.AVGEN_TEST_ASSETS == 'true' && 'not run: nightly and dispatch only' || 'not enabled: the private test assets are not set up (docs/development/gpu-ci-private-assets.md)') || needs.cpu-assets.result }}"
           R_GPU: "${{ needs.gpu.result == 'skipped' && (vars.AVGEN_GPU_RUNNER == 'true' && 'not run: main push, nightly and dispatch only' || 'not enabled: no self-hosted GPU runner registered (docs/development/gpu-ci-private-assets.md)') || needs.gpu.result }}"

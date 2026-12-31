@@ -1061,11 +1061,20 @@ build_step() {
 # ---- set up -------------------------------------------------------------------------------------------------------
 
 # The ready-built app. latest.json names the newest version, its archive, its size and its checksum. The archive is taken from
-# that version's own release, so a publish in between cannot mix two.
-newest() { # reads it into N_VERSION N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
-    local m="$ST/latest.json" k
+# that version's own release, so a publish in between cannot mix two. While no version has a release of its own, the preview has it.
+newest() { # reads it into N_VERSION N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS, and where it is into N_BASE N_NEWS
+    local m="$ST/latest.json" k rc=0
     rm -f "$m"
-    curl -fsSL --connect-timeout 10 --retry 2 -m 60 "$RELEASES_URL/latest/download/latest.json" -o "$m" 2>/dev/null || return 1
+    curl -fsSL --connect-timeout 10 --retry 2 -m 60 "$RELEASES_URL/latest/download/latest.json" -o "$m" 2>/dev/null || rc=$?
+    [ $rc != 0 ] || [ -s "$m" ] || rc=22 # macOS's curl can end well without a file
+    N_BASE=""
+    case $rc in
+    0) ;;
+    22 | 37) # not there
+        N_BASE="$RELEASES_URL/download/preview"
+        curl -fsSL --connect-timeout 10 --retry 2 -m 60 "$N_BASE/preview.json" -o "$m" 2>/dev/null || return 1 ;;
+    *) return 1 ;;
+    esac
     [ -s "$m" ] || return 1
     for k in version file sha256 commit date size minMacOS; do plutil -extract $k raw -o - "$m" >/dev/null 2>&1 || return 1; done
     N_FILE=$(plutil -extract file raw -o - "$m") N_SHA=$(plutil -extract sha256 raw -o - "$m") N_COMMIT=$(plutil -extract commit raw -o - "$m")
@@ -1073,6 +1082,8 @@ newest() { # reads it into N_VERSION N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
     N_VERSION=$(plutil -extract version raw -o - "$m")
     case "$N_VERSION" in *[!0-9.]* | *.*.*.* | .* | *.) return 1 ;; *.*.*) ;; *) return 1 ;; esac
     case "$N_FILE$N_SHA$N_COMMIT$N_SIZE" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+    N_NEWS=preview
+    [ -n "$N_BASE" ] || N_BASE="$RELEASES_URL/download/v$N_VERSION" N_NEWS="v$N_VERSION"
 }
 newer_out() { # is the published version higher than the one in place? One that was taken back can leave a lower one there.
     local v
@@ -1089,7 +1100,7 @@ put_app() { # the new app takes the old one's place; the old one waits in $ST/pr
     case "$RELEASES_URL" in file://*) notarized=true ;; esac # a tester's own local build has no Apple signature
     job download "Download AV Gen ($((N_SIZE / 1000000)) MB)" "set -e
 w=\"$ST/new\"; n=\"\$w/AV Gen.app\"; rm -rf \"\$w\"; mkdir -p \"\$w\" \"$(dirname "$APP")\"
-curl -fL --retry 3 \"$RELEASES_URL/download/v$N_VERSION/$N_FILE\" -o \"\$w/a.zip\"
+curl -fL --retry 3 \"$N_BASE/$N_FILE\" -o \"\$w/a.zip\"
 [ \"\$(shasum -a 256 < \"\$w/a.zip\" | cut -d' ' -f1)\" = \"$N_SHA\" ] || { echo 'The download is damaged: its checksum is wrong.'; exit 1; }
 ditto -x -k \"\$w/a.zip\" \"\$w\"
 codesign --verify --deep --strict \"\$n\"
@@ -1451,7 +1462,7 @@ update_app() {
     if ! newer_out; then good "AV Gen is up to date."; flush; return; fi
     [ "$(cat "$ST/held-back" 2>/dev/null)" != "$N_VERSION" ] || warn "$N_VERSION is the version you went back from."
     say "There is a new version, $N_VERSION, from $N_DATE ($((N_SIZE / 1000000)) MB)."
-    say "What changed: https://github.com/NateFaulkenberry/av-gen/releases/tag/v$N_VERSION"
+    say "What changed: https://github.com/NateFaulkenberry/av-gen/releases/tag/$N_NEWS"
     at_least "$(sw_vers -productVersion)" "$N_OS" || stop "It needs macOS $N_OS or newer. The version you have stays."
     ask_update || return 0
     put_app || stop "The download did not finish. The version you have is unchanged."
