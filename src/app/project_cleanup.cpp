@@ -151,6 +151,7 @@ public:
             const std::string low = lowered(f.path);
             byPath_.emplace(low, f.path);
             byBase_[std::string(baseOf(low))].push_back(f.path);
+            deepest_ = std::max(deepest_, static_cast<std::size_t>(std::count(low.begin(), low.end(), '/')));
             for (std::string_view d = dirOf(low); !d.empty(); d = dirOf(d)) {
                 folders_[std::string(d)].push_back(f.path);
             }
@@ -242,7 +243,11 @@ public:
             }
             return out;
         }
-        for (std::size_t from = 0; from + 2 <= want.size(); ++from) {
+        // No folder is deeper than the deepest file's, so longer ends of a path are not tried: the work is that of the
+        // project's depth, whatever the length of the string. (Three: the longest of the folders named below.)
+        const std::size_t most = std::max<std::size_t>(deepest_, 3);
+        for (std::size_t from = want.size() > most ? want.size() - most : 0; from + 2 <= want.size(); ++from) {
+            ++lookups_;
             const std::string tail = joined({want.begin() + static_cast<std::ptrdiff_t>(from), want.end()});
             // `art/work` itself is every agent's folder: naming it names no file.
             if (oneOf(tail, {"art/work", "art/src", "art/out", "art/preview", "art/materials", "art/src/blender", "assets/models", "renders/checks"})) {
@@ -257,11 +262,34 @@ public:
         return out;
     }
 
+    [[nodiscard]] std::size_t folderLookups() const { return lookups_; }
+
 private:
+    std::size_t deepest_ = 0;
+    mutable std::size_t lookups_ = 0;
     std::map<std::string, std::string> byPath_;
     std::unordered_map<std::string, std::vector<std::string>> byBase_;
     std::unordered_map<std::string, std::vector<std::string>> folders_;
 };
+
+// What a script reads rather than renders: arrays, meshes and texture maps.
+bool isScriptData(std::string_view p) {
+    if (oneOf(lowered(extensionOf(p)), {".npz", ".npy", ".pkl", ".obj"})) {
+        return true;
+    }
+    if (!isPicture(p)) {
+        return false;
+    }
+    const std::string low = lowered(p);
+    if (low.find("/maps/") != std::string::npos) {
+        return true;
+    }
+    const std::string stem(stemOf(low));
+    const std::size_t at = stem.rfind('_');
+    return at != std::string::npos && oneOf(std::string_view(stem).substr(at + 1), {"basecolor", "albedo", "col", "color", "diffuse", "normal", "orm",
+                                                                                 "height", "rough", "roughness", "metallic", "metal", "emissive",
+                                                                                 "ao", "mask", "masks", "opacity", "disp"});
+}
 
 // `cc_cave3-12.blend` and `cc_cave3.blend1` are versions of `cc_cave3`.
 std::string familyOf(std::string_view path) {
@@ -366,7 +394,7 @@ std::vector<std::string> quotedIn(std::string_view text) {
             ++k;
         }
         if (k < text.size() && text[k] == q) {
-            if (!s.empty()) {
+            if (!s.empty() && !s.starts_with("data:")) { // a data: address holds the file itself, and names none
                 out.push_back(std::move(s));
             }
             i = k;
@@ -410,7 +438,34 @@ std::vector<std::string> fileNamesIn(std::string_view text) {
     return out;
 }
 
-Plan planCleanup(const Facts& facts, Level level) {
+namespace {
+struct Halt {};
+} // namespace
+
+static Plan judgeFiles(const Facts& facts, Level level, const std::function<void()>& tick, std::size_t& lookups);
+
+Plan planCleanup(const Facts& facts, Level level, const std::function<bool()>& stop) {
+    std::size_t units = 0;
+    const auto tick = [&] {
+        if (stop && units++ % 64 == 0 && stop()) {
+            throw Halt{};
+        }
+    };
+    std::size_t lookups = 0;
+    try {
+        Plan plan = judgeFiles(facts, level, tick, lookups);
+        plan.folderLookups = lookups;
+        return plan;
+    } catch (const Halt&) {
+        Plan plan;
+        plan.level = level;
+        plan.refused = "stopped";
+        plan.folderLookups = lookups;
+        return plan;
+    }
+}
+
+static Plan judgeFiles(const Facts& facts, Level level, const std::function<void()>& tick, std::size_t& lookups) {
     Plan plan;
     plan.level = level;
     if (!facts.problems.empty()) {
@@ -437,6 +492,11 @@ Plan planCleanup(const Facts& facts, Level level) {
     }
     const auto has = [&](const std::string& p) { return files.contains(p); };
     const Names names(facts.files);
+    struct Count { // also when planning is stopped in the middle
+        const Names& names;
+        std::size_t& out;
+        ~Count() { out = names.folderLookups(); }
+    } counted{names, lookups};
 
     // ---- who made each file: the newest record its size agrees with
     struct Origin {
@@ -486,6 +546,7 @@ Plan planCleanup(const Facts& facts, Level level) {
     std::set<std::string> hinted; // by its file name alone, which several files may share
     const auto nameAll = [&](std::string_view text, std::string_view beside) {
         for (const std::string& n : fileNamesIn(text)) {
+            tick();
             if (n.find('*') != std::string::npos) {
                 // A pattern without a folder is what the project calls the frames it renders ("frame_{:06d}.png"), not a set
                 // of files anywhere in it: it means those beside the document.
@@ -504,6 +565,7 @@ Plan planCleanup(const Facts& facts, Level level) {
     for (const Text& d : facts.documents) {
         nameAll(d.text, dirOf(d.path));
         for (const std::string& q : quotedIn(d.text)) {
+            tick();
             if (q.find('/') != std::string::npos && !knownExtension(q)) {
                 const auto hit = names.inFolder(q); // a folder of frames brought in as footage
                 named.insert(hit.begin(), hit.end());
@@ -516,6 +578,7 @@ Plan planCleanup(const Facts& facts, Level level) {
         approved.insert(hit.begin(), hit.end());
     }
     for (const std::string& text : facts.approvedTexts) {
+        tick();
         for (const std::string& n : fileNamesIn(text)) {
             const auto hit = names.find(n, "").files;
             approved.insert(hit.begin(), hit.end());
@@ -542,6 +605,7 @@ Plan planCleanup(const Facts& facts, Level level) {
     std::set<std::string> marked;
     std::map<std::string, std::vector<double>> markedClips; // every marked moment
     for (const Mark& m : facts.marks) {
+        tick();
         for (const std::string& p : names.find(m.file, "").files) {
             if (isFilm(p)) {
                 const auto o = origins.find(p);
@@ -594,10 +658,32 @@ Plan planCleanup(const Facts& facts, Level level) {
     }
     // The scripts of this round and the one before: the files, name patterns and folders they name.
     std::set<std::string> scripted;
+    std::set<std::string> sourceData; // and what a source script reads, however old
     for (const Text& s : facts.scripts) {
+        tick();
         const auto f = files.find(s.path);
         if (f == files.end()) {
             continue;
+        }
+        // A script under art/src is a source and stays for good, so what it reads stays with it.
+        if (under(s.path, "art/src/")) {
+            const auto add = [&](const std::vector<std::string>& hit) {
+                for (const std::string& p : hit) {
+                    if ((under(p, "art/") || under(p, "assets/")) && isScriptData(p)) {
+                        sourceData.insert(p);
+                    }
+                }
+            };
+            for (const std::string& n : fileNamesIn(s.text)) {
+                tick();
+                add(n.find('*') != std::string::npos ? names.matching(n) : names.find(n, dirOf(s.path)).files);
+            }
+            for (const std::string& q : quotedIn(s.text)) {
+                tick();
+                if (!knownExtension(q) && q.find('*') == std::string::npos && q.find(' ') == std::string::npos) {
+                    add(names.inFolder(q));
+                }
+            }
         }
         const bool now = isCurrent(s.path);
         // A script of the round before keeps its data and models, not its pictures; at the least it keeps nothing.
@@ -612,9 +698,11 @@ Plan planCleanup(const Facts& facts, Level level) {
             }
         };
         for (const std::string& n : fileNamesIn(s.text)) {
+            tick();
             add(n.find('*') != std::string::npos ? names.matching(n) : names.find(n, dirOf(s.path)).files);
         }
         for (const std::string& q : quotedIn(s.text)) {
+            tick();
             if (!knownExtension(q) && q.find('*') == std::string::npos && q.find(' ') == std::string::npos) {
                 add(names.inFolder(q));
             }
@@ -695,17 +783,48 @@ Plan planCleanup(const Facts& facts, Level level) {
         }
         return found;
     };
-    // The most complete first. Clips within a tenth of the longest are full-length: of those a final goes before a check at
+    // A finished render of this project: at the largest picture size it has two clips of, and as long as the second longest
+    // of those (less a tenth), so that neither a long test at a small size nor one unusual render says what full length is.
+    std::uint64_t largest = 0;
+    std::uint64_t shared = 0;
+    double usual = 0.0;
+    double longest = 0.0;
+    {
+        const std::vector<const Made*> all = clipsMadeIn([](int r) { return r > 0; });
+        std::map<std::uint64_t, int> sizes;
+        for (const Made* m : all) {
+            largest = std::max(largest, m->pixels);
+            if (++sizes[m->pixels] >= 2) {
+                shared = std::max(shared, m->pixels);
+            }
+        }
+        if (shared == 0) {
+            shared = largest;
+        }
+        std::vector<double> lengths;
+        for (const Made* m : all) {
+            if (m->pixels >= shared) {
+                lengths.push_back(m->seconds);
+            }
+        }
+        std::sort(lengths.rbegin(), lengths.rend());
+        if (!lengths.empty()) {
+            longest = lengths.front();
+            usual = lengths.size() > 1 ? lengths[1] : lengths.front();
+        }
+    }
+    const auto finished = [&](const Made* m) { return usual > 0.0 && m->pixels >= shared && m->seconds >= 0.9 * usual; };
+    // The most complete first: a finished render before anything else. Then clips within a tenth of the longest are full-length: of those a final goes before a check at
     // the live picture's quality, then the larger picture, then the newest. The short checks follow, the longest first.
-    const auto sortClips = [](std::vector<const Made*>& found) {
+    const auto sortClips = [&](std::vector<const Made*>& found) {
         double longest = 0.0;
         for (const Made* m : found) {
             longest = std::max(longest, m->seconds);
         }
-        std::sort(found.begin(), found.end(), [longest](const Made* a, const Made* b) {
-            const auto key = [longest](const Made* m) {
-                const bool full = m->seconds >= 0.9 * longest;
-                return std::tuple(full, full && m->final, full ? m->pixels : 0, full ? 0 : std::llround(m->seconds), m->at, m->path);
+        std::sort(found.begin(), found.end(), [&finished, longest](const Made* a, const Made* b) {
+            const auto key = [&finished, longest](const Made* m) {
+                const bool full = finished(m) || m->seconds >= 0.9 * longest;
+                return std::tuple(finished(m), full, full && m->final, full ? m->pixels : 0, full ? 0 : std::llround(m->seconds), m->at, m->path);
             };
             return key(a) > key(b);
         });
@@ -732,8 +851,32 @@ Plan planCleanup(const Facts& facts, Level level) {
         sortClips(best);
         sortClips(rest);
         best.insert(best.end(), rest.begin(), rest.end());
-        for (std::size_t i = 0; i < std::min(most, best.size()); ++i) {
-            clips.emplace(best[i]->path, why);
+        std::size_t kept = 0;
+        for (const Made* m : best) {
+            if (kept < most && clips.emplace(m->path, why).second) {
+                ++kept;
+            }
+        }
+    };
+    // The newest finished renders of the older rounds, then, when there are too few, the best of each round.
+    const auto olderFinished = [&](int end) {
+        constexpr std::size_t kMost = 2;
+        std::vector<const Made*> found = clipsMadeIn([&](int r) { return r > 0 && r < end; });
+        std::erase_if(found, [&](const Made* m) { return !finished(m); });
+        sortClips(found);
+        for (std::size_t i = 0; i < std::min(kMost, found.size()); ++i) {
+            clips.emplace(found[i]->path, "a finished render of an older round");
+        }
+        return std::min(kMost, found.size());
+    };
+    // A render far longer than the others is nobody's test: it stays beside them.
+    const auto theLongOne = [&] {
+        if (usual > 0.0 && longest * 0.9 > usual) {
+            for (const Made* m : clipsMadeIn([&](int r) { return r > 0 && r < current; })) {
+                if (m->pixels >= shared && m->seconds == longest) {
+                    clips.emplace(m->path, "the longest render");
+                }
+            }
         }
     };
     // A picture that is still there, or whose small copy is: the next clean-up must choose the same ones again.
@@ -775,6 +918,8 @@ Plan planCleanup(const Facts& facts, Level level) {
             ns.push_back(r.n);
         }
         fullFrom = ns.size() >= 3 ? ns[ns.size() - 3] : ns.front();
+        olderFinished(previous);
+        theLongOne();
         for (const int n : ns) {
             if (n < fullFrom) {
                 clipsOf(n, 2, fmt::format("a clip of round {}", n));
@@ -789,7 +934,8 @@ Plan planCleanup(const Facts& facts, Level level) {
             picturesOf(previous);
         }
         if (level == Level::Balanced) {
-            olderClips(previous, 2, "a clip of an older round");
+            theLongOne();
+            olderClips(previous, 2 - olderFinished(previous), "a clip of an older round");
             int older = 0;
             for (const Round& r : facts.rounds) {
                 if (r.n < previous) {
@@ -846,6 +992,9 @@ Plan planCleanup(const Facts& facts, Level level) {
         }
         if (isSound(p)) {
             return keep(f, "a sound");
+        }
+        if (under(p, "art/performances/")) {
+            return keep(f, "a performance take"); // never written over, and publishing reads the published ones again
         }
         if (approved.contains(p)) {
             return keep(f, "approved");
@@ -929,6 +1078,9 @@ Plan planCleanup(const Facts& facts, Level level) {
         if (isText(p)) {
             return keep(f, "a script, recipe or notes");
         }
+        if (sourceData.contains(p)) {
+            return keep(f, "read by a source script");
+        }
         if (scripted.contains(p)) {
             return keep(f, "named by a script of the last two rounds");
         }
@@ -948,6 +1100,7 @@ Plan planCleanup(const Facts& facts, Level level) {
         put(f, Action::Go, isBlend(p) ? "an older version of a model's source" : isPicture(p) || isFilm(p) ? "a picture or clip of an older round" : "working data of an older round");
     };
     for (const File& f : facts.files) {
+        tick();
         judge(f);
     }
 
@@ -962,6 +1115,7 @@ Plan planCleanup(const Facts& facts, Level level) {
     bool blind = false;
     const auto follow = [&] {
         while (!open.empty()) {
+            tick();
             const std::string p = open.back();
             open.pop_back();
             if (!seen.insert(p).second) {
@@ -982,14 +1136,20 @@ Plan planCleanup(const Facts& facts, Level level) {
                 }
                 const std::string_view clean = std::string_view(n).starts_with("//") ? std::string_view(n).substr(2) : std::string_view(n);
                 const std::string w = withPlaceholders(clean);
-                for (const std::string& q : w.find('*') != std::string::npos ? names.matching(w) : names.find(w, dirOf(p)).files) {
-                    if (q == p) {
+                const bool pattern = w.find('*') != std::string::npos;
+                // In a working file's JSON a pattern without a folder is the name of what is rendered beside it, as in a
+                // document; a source's recipe or Blender file means what it says.
+                const bool beside = pattern && w.find('/') == std::string::npos && !isBlend(p) && !under(p, "art/src/");
+                tick();
+                for (const std::string& q : pattern ? names.matching(w) : names.find(w, dirOf(p)).files) {
+                    if (q == p || (beside && dirOf(q) != dirOf(p))) {
                         continue;
                     }
                     linked.insert(q);
                     if (const auto i = items.find(q); i != items.end() && i->second.action != Action::Keep && !under(q, ".avgen/")) {
                         i->second.action = Action::Keep;
                         i->second.reason = fmt::format("used by {}", baseOf(p));
+                        i->second.clipFrames.clear();
                     }
                     open.push_back(q);
                 }
@@ -1031,6 +1191,7 @@ Plan planCleanup(const Facts& facts, Level level) {
     };
     const std::set<std::string> judged(models.begin(), models.end());
     const auto unused = [&](const std::string& p) { return judged.contains(p) && !scripted.contains(p) && !linked.contains(p); };
+    tick();
     const auto remove = [&](const std::string& p, std::string why, std::vector<std::string> needs, std::string twin = {}) {
         put(*files.at(p), Action::Go, std::move(why));
         Item& i = items.at(p);

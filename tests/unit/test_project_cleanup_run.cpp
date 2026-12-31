@@ -988,3 +988,31 @@ TEST_CASE("a clip is as long as the frames it holds, and a check at the live pic
     CHECK(made["whole"].final);
     CHECK_FALSE(made["check"].final);
 }
+
+TEST_CASE("what a JSON file kept under art names stays", "[cleanup]") {
+    const Project p;
+    std::vector<std::string> made;
+    const auto agent = [&](const std::string& path) {
+        p.write(path, "made " + path, 1);
+        made.push_back(path);
+    };
+    for (const char* f : {"art/work/hero/staffed.glb", "art/work/hero/maps/hero_height.png", "art/work/hero/hero_painter.obj",
+                          "art/work/hero/spare.obj", "art/work/walk/frame_000001.png", "art/work/other/frame_000002.png"}) {
+        agent(f);
+    }
+    p.record("art/work/record.avgen-render.json", "capture", made, 1);
+    p.write("art/characters/hero/character.json", R"({"version":1,"model":"art/work/hero/staffed.glb"})", 1);
+    p.write("art/work/hero/maps/handoff.json", R"({"maps":["art/work/hero/maps/hero_height.png"],"mesh":"../hero_painter.obj"})", 1);
+    p.write("art/work/walk/plan.json", R"({"pattern":"frame_{:06d}.png"})", 1); // the frames beside it, not every frame
+    const Plan plan = p.plan(Level::Least);
+    REQUIRE(plan.refused.empty());
+    for (const char* f : {"art/work/hero/staffed.glb", "art/work/hero/maps/hero_height.png", "art/work/hero/hero_painter.obj", "art/work/walk/frame_000001.png"}) {
+        INFO(f);
+        REQUIRE(plan.find(f) != nullptr);
+        CHECK(plan.find(f)->action == Action::Keep);
+    }
+    for (const char* f : {"art/work/hero/spare.obj", "art/work/other/frame_000002.png"}) {
+        INFO(f);
+        CHECK(plan.find(f)->action == Action::Go);
+    }
+}

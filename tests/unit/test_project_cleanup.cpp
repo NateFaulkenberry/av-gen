@@ -346,8 +346,8 @@ TEST_CASE("a script of the round before keeps its data and models, not its pictu
     for (const char* round : {"now", "before"}) {
         const std::string d = std::string("art/work/") + round;
         w.agent(d + "/data.npz", 1).agent(d + "/look.png", 1).agent(d + "/part.glb", 1);
-        w.agent("art/src/" + std::string(round) + "/make.py", round == std::string("now") ? 5 : 4);
-        w.f.scripts.push_back({"art/src/" + std::string(round) + "/make.py", "D='art/work/" + std::string(round) + "'"});
+        w.agent("art/work/tools/" + std::string(round) + "/make.py", round == std::string("now") ? 5 : 4);
+        w.f.scripts.push_back({"art/work/tools/" + std::string(round) + "/make.py", "D='art/work/" + std::string(round) + "'"});
     }
     for (const Level l : kLevels) {
         CHECK(w.of("art/work/now/data.npz", l) == Action::Keep);
@@ -513,4 +513,123 @@ TEST_CASE("the clip kept of a round is its last full-length final, not a later c
         CHECK(w.of("renders/checks/tiny.mp4") == Action::Go);
         CHECK(w.of("renders/checks/cut.mp4", Level::Least) == Action::Go);
     }
+}
+
+TEST_CASE("every performance take stays, published or not", "[cleanup]") {
+    World w;
+    w.agent("art/performances/hero/walk/take-001/take.glb", 1).agent("art/performances/hero/walk/take-002/take.glb", 1);
+    w.agent("art/performances/hero/walk/take-001/performance.json", 1);
+    for (const Level l : kLevels) {
+        CHECK(w.of("art/performances/hero/walk/take-001/take.glb", l) == Action::Keep);
+        CHECK(w.of("art/performances/hero/walk/take-002/take.glb", l) == Action::Keep);
+    }
+}
+
+TEST_CASE("the data a source script names stays, whatever its round", "[cleanup]") {
+    World w;
+    for (const char* f : {"art/work/walls/weld.npz", "art/work/walls/heights.npy", "art/work/walls/plants.pkl", "art/work/walls/shell.obj",
+                          "art/work/walls/maps/shell_normal.png", "art/work/walls/shell_height.png", "art/work/walls/look.png",
+                          "art/work/walls/shell.glb", "art/work/loose/spare.npz", "art/work/copies/copy.npz"}) {
+        w.agent(f, 1);
+    }
+    w.agent("art/src/blender/build.py", 1).agent("art/work/copies/build.py", 1);
+    w.f.scripts.push_back({"art/src/blender/build.py", "W='art/work/walls'\nfor n in ('weld.npz','heights.npy','plants.pkl','shell.obj','maps/shell_normal.png',"
+                                                      "'shell_height.png','look.png','shell.glb'):\n    load(W, n)\n"});
+    w.f.scripts.push_back({"art/work/copies/build.py", "load('art/work/copies/copy.npz')"}); // not a source: its round rules
+    for (const Level l : kLevels) {
+        for (const char* f : {"art/work/walls/weld.npz", "art/work/walls/heights.npy", "art/work/walls/plants.pkl", "art/work/walls/shell.obj",
+                              "art/work/walls/maps/shell_normal.png", "art/work/walls/shell_height.png"}) {
+            CHECK(w.of(f, l) == Action::Keep);
+        }
+        for (const char* f : {"art/work/walls/look.png", "art/work/walls/shell.glb", "art/work/loose/spare.npz", "art/work/copies/copy.npz"}) {
+            CHECK(w.of(f, l) == Action::Go);
+        }
+    }
+}
+
+TEST_CASE("a data address is never read as a path, and a long path costs its depth, not its square", "[cleanup]") {
+    World w;
+    w.agent("art/work/walls/a.npz", 1);
+    std::string slashes;
+    for (int i = 0; i < 3000; ++i) {
+        slashes += "Ab/";
+    }
+    SECTION("a data address") {
+        w.scene(R"({"uri":"data:application/octet-stream;base64,)" + slashes + R"("})");
+        CHECK(w.plan().folderLookups == 0);
+    }
+    SECTION("a string of very many parts") {
+        w.scene(R"({"uri":")" + slashes + R"("})");
+        CHECK(w.plan().folderLookups <= 16);
+    }
+    SECTION("a folder written at the end of a long path is still found") {
+        w.scene(R"({"clip":")" + slashes + R"(art/work/walls"})");
+        CHECK(w.of("art/work/walls/a.npz") == Action::Keep);
+    }
+}
+
+TEST_CASE("planning stops when it is told to", "[cleanup]") {
+    World w;
+    std::string names = "[";
+    for (int i = 0; i < 4000; ++i) {
+        const std::string n = "art/work/walls/folder" + std::to_string(i);
+        w.agent(n + "/a.npz", 1);
+        names += "\"" + n + "\",";
+    }
+    w.scene(names + "0]");
+    int asked = 0;
+    const Plan p = planCleanup(w.f, Level::Balanced, [&] { return ++asked >= 3; });
+    CHECK(p.refused == "stopped");
+    CHECK(p.items.empty());
+    CHECK(asked == 3); // nothing asks again once it has said so
+    CHECK(p.folderLookups < 1000);
+}
+
+namespace {
+void clipOf(World& w, const std::string& name, int round, double seconds, std::uint64_t pixels, bool final = false) {
+    w.made("renders/" + name + ".mp4", round, MadeKind::Clip, 1000, true, seconds);
+    w.f.made.back().pixels = pixels;
+    w.f.made.back().final = final;
+}
+constexpr std::uint64_t kFull = 1920 * 1080, kLow = 640 * 360;
+} // namespace
+
+TEST_CASE("a long test clip does not push out finished renders", "[cleanup]") {
+    World w;
+    clipOf(w, "song_v1", 1, 60.0, kFull);
+    clipOf(w, "song_v2", 1, 60.0, kFull);
+    clipOf(w, "song_v3", 2, 60.0, kFull);
+    clipOf(w, "twenty_changes", 2, 345.0, kLow);
+    clipOf(w, "fade_test", 1, 110.0, kLow);
+    clipOf(w, "short_look", 3, 10.0, kFull);
+    clipOf(w, "last", 4, 30.0, kFull);
+    CHECK(w.of("renders/song_v3.mp4") == Action::Keep);
+    CHECK(w.of("renders/song_v2.mp4") == Action::Keep);
+    CHECK(w.of("renders/song_v1.mp4") == Action::Go);
+    CHECK(w.of("renders/twenty_changes.mp4") == Action::Go);
+    CHECK(w.of("renders/fade_test.mp4") == Action::Go);
+    CHECK(w.of("renders/song_v3.mp4", Level::More) == Action::Keep);
+    SECTION("within the round before, too") {
+        clipOf(w, "song_v4", 4, 60.0, kFull);
+        clipOf(w, "long_test", 4, 400.0, kLow);
+        for (const Level l : {Level::Least, Level::Balanced}) {
+            CHECK(w.of("renders/song_v4.mp4", l) == Action::Keep);
+            CHECK(w.of("renders/long_test.mp4", l) == Action::Go);
+        }
+    }
+}
+
+TEST_CASE("one long render does not set what full length is, and is not lost", "[cleanup]") {
+    World w;
+    clipOf(w, "whole_show", 1, 600.0, kFull); // the only one of its length
+    clipOf(w, "song_v1", 1, 60.0, kFull);
+    clipOf(w, "song_v2", 2, 60.0, kFull);
+    clipOf(w, "song_v3", 2, 60.0, kFull);
+    clipOf(w, "check", 3, 5.0, kFull);
+    clipOf(w, "last", 4, 5.0, kFull);
+    CHECK(w.of("renders/song_v3.mp4") == Action::Keep);
+    CHECK(w.of("renders/whole_show.mp4") == Action::Keep);
+    CHECK(w.of("renders/song_v2.mp4") == Action::Keep); // the long one is beside the two, not one of them
+    CHECK(w.of("renders/song_v1.mp4") == Action::Go);
+    CHECK(w.of("renders/check.mp4") == Action::Go);
 }

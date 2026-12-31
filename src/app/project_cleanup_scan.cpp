@@ -348,9 +348,10 @@ Result<Facts> scanProject(const fs::path& project, const std::vector<std::string
                 if (auto body = readText(project / p)) {
                     facts.scripts.push_back({p, std::move(*body)});
                 }
-            } else if (p.starts_with("art/src/") && (ends(".json") || ends(".gltf") || ends(".osl"))) {
+            } else if (ends(".json") || ends(".gltf") || (p.starts_with("art/src/") && ends(".osl"))) {
+                // What a kept JSON names it reads from: a character's model, a hand-off's maps, a recipe's pictures.
                 if (const auto body = readText(project / p)) {
-                    facts.links[p] = fileNamesIn(*body); // a recipe that names its pictures
+                    facts.links[p] = fileNamesIn(*body);
                 } else {
                     facts.unreadableSources.insert(p);
                 }
@@ -369,7 +370,10 @@ Result<Plan> planProject(const fs::path& project, Facts& facts, Level level, Lin
         files.emplace(f.path, &f);
     }
     for (;;) {
-        Plan plan = planCleanup(facts, level);
+        Plan plan = planCleanup(facts, level, stop);
+        if (stop && stop()) {
+            return fail("stopped");
+        }
         if (!plan.refused.empty() || plan.unread.empty()) {
             return plan;
         }
@@ -380,8 +384,12 @@ Result<Plan> planProject(const fs::path& project, Facts& facts, Level level, Lin
             const File& f = *files.at(p);
             LinkCache::Entry& e = cache.entries[p];
             if (e.bytes != f.bytes || e.modified != f.modified) {
-                Result<std::vector<std::string>> names = f.plain ? assets::blendFileNames(project / p) : Result<std::vector<std::string>>(fail("a link"));
+                Result<std::vector<std::string>> names = f.plain ? assets::blendFileNames(project / p, stop) : Result<std::vector<std::string>>(fail("a link"));
                 e = {f.bytes, f.modified, names.has_value(), names ? std::move(*names) : std::vector<std::string>{}};
+            }
+            if (stop && stop()) {
+                cache.entries.erase(p); // half read
+                return fail("stopped");
             }
             if (e.readable) {
                 facts.links[p] = e.names;
