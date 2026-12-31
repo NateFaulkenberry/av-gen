@@ -950,9 +950,16 @@ void StudioShell::drawToasts(ShellHost& host) {
             ImGui::PopStyleColor();
             ImGui::PopTextWrapPos();
         }
-        if (!n.actionCommand.empty()) {
-            if (const Command* c = host.commands->find(n.actionCommand);
-                c != nullptr && kit::gatedButton(c->displayLabel().c_str(), host.commands->gateOf(*c, host.gates))) {
+        bool beside = false;
+        for (const std::string& id : {n.actionCommand, n.secondCommand}) {
+            const Command* c = id.empty() ? nullptr : host.commands->find(id);
+            if (c == nullptr || !host.commands->gateOf(*c, host.gates).visible()) {
+                continue;
+            }
+            if (std::exchange(beside, true)) {
+                ImGui::SameLine();
+            }
+            if (kit::gatedButton(c->displayLabel().c_str(), host.commands->gateOf(*c, host.gates))) {
                 c->run();
                 dismiss = n.id;
             }

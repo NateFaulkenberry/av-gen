@@ -57,6 +57,7 @@ enum class AskKind : std::uint8_t {
     ReadOnlySave,     // the folder cannot be written: Save a copy / Cancel
     ReplaceMusic,     // the project has music already: Replace it / Import as a stem / Cancel
     RecoveredCopy,    // a newer recovery copy is there: Open it / Open the last saved one / Cancel (ADR-3351)
+    NewerVersion,     // a newer AV Gen saved the project: Open it anyway / Cancel (ADR-3418)
 };
 [[nodiscard]] const char* askKindName(AskKind kind);
 
@@ -72,6 +73,7 @@ enum class Choice : std::uint8_t {
     AsStem,
     OpenRecovered,
     OpenSaved,
+    OpenAnyway,
 };
 [[nodiscard]] const char* choiceName(Choice choice);
 
@@ -204,6 +206,7 @@ struct OpenRequest {
     bool example = false; // opened in place from the examples catalogue
     // ADR-3351: a recovery copy newer than `file`, to be offered. `file` itself for a project that was never saved.
     std::filesystem::path recovery;
+    std::string savedBy; // the version that saved it, when that is newer than this one (ADR-3418); else empty
 };
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeOpenFlow(OpenRequest request, SessionFacts session);
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeCloseFlow(SessionFacts session);

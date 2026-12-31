@@ -85,6 +85,7 @@
 #include "rendering/debug_visualizer.hpp"
 #include "app/world_builder.hpp"
 #include "app/director_stills.hpp"
+#include "app/updates/going_back.hpp"
 #include "ui/control_panel.hpp"
 
 #include <imgui.h>
@@ -1573,6 +1574,14 @@ Application::~Application() {
     // Destruction order matters: UI before GPU context, renderer before context, window last.
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
+    if (updates_ != nullptr) { // ADR-3417: a prepared version installs when this process has ended
+        othersLookedAt_ = 0.0;
+        (void)updates_->quitting();
+        updates_.reset();
+        if (std::exchange(startCounts_, false)) {
+            updates::startedWell(updates::keptFolder()); // it came as far as an ordinary quit
+        }
+    }
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     cleanup_.reset(); // ADR-3385: stops between two files
     if (autosaver_ != nullptr) {
@@ -2133,6 +2142,16 @@ void Application::initStudioShell() {
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
     commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
     commands_.rebind(ui::shell::cmd::kAbout, [this] { about_.open(); });
+    commands_.rebind(ui::shell::cmd::kWhatsNew,
+                     [this] {
+                         if (updates_ != nullptr && !updates_->ready().news.empty()) { // of the version that is waiting
+                             whatsNew_.open(ui::shell::parseWhatsNew(updates_->ready().news), api::version().engine);
+                             return;
+                         }
+                         whatsNew_.open(ui::shell::loadWhatsNew(executablePath_), versionBefore_);
+                     });
+    noticeNewVersion();
+    initUpdates();
     commands_.rebind(ui::shell::cmd::kExit,
                      [this] { requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; }); });
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
@@ -3989,6 +4008,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.saving = engine_->savePending();
     shell_.draw(host, facts);
     about_.draw(shell_.modals(), aboutFacts());
+    whatsNew_.draw(shell_.modals());
     drawTakePlayback();
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
@@ -4042,6 +4062,10 @@ void Application::initProjectExperience() {
     };
     hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
     hooks.followProject = [this] { return followProject(); };
+    hooks.newerVersionOf = [](const std::filesystem::path& file) {
+        const auto doc = readJsonFile(file); // ADR-3068: kept for the open that follows
+        return doc != nullptr ? updates::savedByNewer(*doc, api::version().engine) : std::string();
+    };
     hooks.adoptRecovered = [this](const std::filesystem::path& project) { engine_->adoptRecovered(project); };
     hooks.setAside = [](const std::filesystem::path& project, const std::filesystem::path& copy) {
         // Kept with the earlier versions, so passing it over loses nothing.
@@ -4785,6 +4809,22 @@ void Application::serviceClaudeAccounts() {
             }
         }
     }
+}
+
+// ADR-3418: the first start of a higher version says so once.
+void Application::noticeNewVersion() {
+    const std::string& now = api::version().engine;
+    std::string& last = settings_.studio.lastVersion;
+    if (last == now) {
+        return;
+    }
+    if (ui::shell::versionRose(last, now)) {
+        versionBefore_ = last;
+        store_->notify({.title = "AV Gen is now " + now, .source = "AV Gen", .actionCommand = ui::shell::cmd::kWhatsNew},
+                       std::chrono::steady_clock::now());
+    }
+    last = now;
+    saveSettings();
 }
 
 void Application::saveSettings() {
@@ -9262,6 +9302,7 @@ int Application::runLive() {
         // this line, because `requestClose` runs the action immediately when it is not dirty.
         if (events.quit) {
             stopTakePlayback(); // the prompt is about the person's project, not the take's
+            quitting_ = quitting_ || (updates_ != nullptr && updates_->state() == updates::Updates::State::Restarting); // answered
             requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
         }
         if (quitting_) {
@@ -9790,6 +9831,7 @@ int Application::runLive() {
         laps_.lap("assistant");
         // ADR-2268: the operator session's frame, after the host queue it shares with the assistant has been pumped.
         serviceOperatorSession();
+        serviceUpdates();
         if (engine_->saveWritten()) {
             engine_->finishSave(); // the files are there, or the write failed: the flow that asked hears it below
         }

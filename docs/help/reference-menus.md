@@ -73,5 +73,11 @@ a feature that does not exist, and one that fails on click looks like a bug.
 ## Help
 
 Help Contents, How AV Gen Works, The Interface, Keyboard Shortcuts, Modulation Recipes, Troubleshooting and the
-Performance Guide, each opening this documentation on its topic. About AV Gen shows the version, which the menu itself
+Performance Guide, each opening this documentation on its topic. What's New lists what changed in the
+last versions, and a notice offers it the first time a newer version starts. About AV Gen shows the version, which the menu itself
 already names, and Copy Details puts it on the clipboard for a report.
+
+Check for Updates looks for a newer AV Gen at once. The downloaded app also looks by itself once a day, prepares a newer version in the
+background and installs it when you quit; a notice says when it is ready, and Restart to Update does it right away and opens the same
+project again. Nothing is prepared or installed during a show or while a second copy of AV Gen is open. Settings > General > Updates
+switches it off. A copy you built yourself is updated with `avgen update` in Terminal.

@@ -7,9 +7,6 @@
 
 namespace avgen::ui::shell {
 
-namespace {
-
-// "2026-12-30" -> "30 Dec 2026"; anything else as it is.
 std::string dayInWords(const std::string& iso) {
     static constexpr std::array<const char*, 12> kMonths{"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -23,8 +20,6 @@ std::string dayInWords(const std::string& iso) {
     return fmt::format("{} {} {}", std::atoi(iso.substr(8, 2).c_str()), kMonths[static_cast<std::size_t>(month - 1)],
                        iso.substr(0, 4));
 }
-
-} // namespace
 
 std::string aboutBuiltFrom(const AboutFacts& facts) {
     if (facts.date.empty()) {

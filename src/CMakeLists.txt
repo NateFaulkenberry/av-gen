@@ -203,6 +203,11 @@ list(REMOVE_ITEM AVGEN_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/cinematic.cp
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/project_package.cpp"
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/project_export.cpp")
 
+if(AVGEN_PACKAGE_APP) # ADR-3417: only the ready-built app can put a new version in its place
+    list(REMOVE_ITEM AVGEN_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/updates/no_installer.cpp")
+    list(APPEND AVGEN_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/updates/sparkle_installer.mm")
+endif()
+
 add_executable(avgen ${AVGEN_APP_SOURCES})
 include(StdTypeinfoCheck)
 avgen_check_std_typeinfo(avgen)
@@ -230,6 +235,14 @@ if(TARGET avgen_platform)
     target_link_libraries(avgen PRIVATE avgen_platform)
 endif()
 avgen_set_warnings(avgen)
+if(AVGEN_PACKAGE_APP)
+    # The macOS SDK's and Sparkle's own headers are not held to our warnings.
+    set_source_files_properties(app/updates/sparkle_installer.mm PROPERTIES
+        COMPILE_OPTIONS "-fobjc-arc;-Wno-unused-parameter;-iframework;${AVGEN_SPARKLE_DIR}")
+    target_link_options(avgen PRIVATE "-F${AVGEN_SPARKLE_DIR}")
+    target_link_libraries(avgen PRIVATE "-framework Sparkle" "-framework Security" "-framework AppKit")
+    set_target_properties(avgen PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@executable_path/../Frameworks")
+endif()
 
 # ADR-3100 (follow-up to ADR-3089): an opt-in stable signing identity. Empty (the default) adds no step at all, so the
 # linker's ad-hoc signature stays exactly as it is. Set, avgen is re-signed after every link with that identity and the

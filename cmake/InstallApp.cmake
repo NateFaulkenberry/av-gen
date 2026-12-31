@@ -4,6 +4,7 @@
 #
 #   AV Gen.app/Contents/Info.plist           cmake/avgen-Info.plist
 #   AV Gen.app/Contents/MacOS/               programs only (codesign refuses anything else there)
+#   AV Gen.app/Contents/Frameworks/          Sparkle, which installs updates (cmake/Sparkle.cmake)
 #   AV Gen.app/Contents/Resources/
 #       shaders/ schemas/ docs/api/          Install.cmake
 #       help/                                Help (<exe>/../Resources/help)
@@ -15,6 +16,7 @@
 #                                            (Install.cmake and BeatThisModel.cmake)
 #       Assets.car, AVGen.icns                the app icon (resources/app-icon)
 #       LICENSE, THIRD-PARTY.md, VERSION.json
+#       whats-new.json                       Help > What's New (tools/package_app.sh adds it)
 #       install.sh, docs/install.md          the installer and its instructions, when the repository has them
 #
 # Only files git tracks are installed. The working tree's assets/ holds purchased packs that must never leave the

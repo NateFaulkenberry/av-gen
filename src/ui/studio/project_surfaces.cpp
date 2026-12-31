@@ -68,6 +68,7 @@ const char* choiceLabel(Choice c) {
     case Choice::AsStem: return "Import as a Stem";
     case Choice::OpenRecovered: return "Open the Recovered Version";
     case Choice::OpenSaved: return "Open the Last Saved One";
+    case Choice::OpenAnyway: return "Open Anyway";
     }
     return "OK";
 }

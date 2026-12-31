@@ -12,6 +12,7 @@
 #include "api/version.hpp"
 #include "app/world_director.hpp"
 #include "app/application.hpp"
+#include "app/updates/going_back.hpp"
 #include "app/offline_render.hpp"
 #include "app/song_providers.hpp"
 #include "app/pathtrace_cli.hpp"
@@ -46,6 +47,7 @@
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -158,6 +160,13 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--check-install") {
         return runCheckInstall(runningExecutable(argv[0]));
     }
+#if defined(__APPLE__)
+    // ADR-3416: the `avgen` command that AV Gen 0.3.77 wrote does not know `previous`, and after an update it is still that one.
+    if (argc == 2 && std::string(argv[1]) == "previous") {
+        const auto script = runningExecutable(argv[0]).parent_path().parent_path() / "Resources" / "install.sh";
+        ::execl("/bin/bash", "bash", script.c_str(), "previous", static_cast<char*>(nullptr));
+    }
+#endif
     // ADR-2261: Studio's generated tool ids, from the same registry (tools/gen_api.sh writes both).
     if (argc > 1 && std::string(argv[1]) == "--describe-ui") {
         return avgen::ui::session::runDescribeUiCommand(argc, argv);
@@ -342,6 +351,12 @@ int main(int argc, char** argv) {
     // ADR-1803: an exported A/B arm changes the program; say so where every run's log starts.
     if (const std::string env = avgen::core::avgenEnvironmentLine(); !env.empty()) {
         avgen::log::warn("environment overrides: {}", env);
+    }
+
+    // ADR-3418: a version that failed to start twice offers the one before it, before anything of the person's is read.
+    if (!options->headless && options->frames < 0 && options->uiScript.empty() && !options->captureUi && options->uiAb.empty() &&
+        !options->liveProfile.enabled && avgen::app::updates::offerToGoBack(runningExecutable(argv[0]))) {
+        return 0;
     }
 
     // ADR-1392: the application is on the heap so the time its teardown takes can be measured and logged. "Quitting

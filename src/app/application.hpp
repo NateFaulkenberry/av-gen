@@ -46,6 +46,7 @@
 #include "app/render_settings.hpp"
 #include "app/render_state.hpp"
 #include "app/settings.hpp"
+#include "app/updates/updates.hpp"
 #include "labs/case.hpp"
 #include "labs/lab.hpp"
 #include "ai/control_plane.hpp"
@@ -73,6 +74,7 @@
 #include "ui/studio/store.hpp"
 #include "ui/studio/write_guard.hpp"
 #include "ui/shell/about.hpp"
+#include "ui/shell/whats_new.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
@@ -885,6 +887,22 @@ private:
     ui::shell::CommandRegistry commands_;
     ui::shell::StudioShell shell_;
     ui::shell::AboutDialog about_; // ADR-3415
+    ui::shell::WhatsNewDialog whatsNew_; // ADR-3418
+    std::string versionBefore_; // the version this person had before this one, or empty
+    void noticeNewVersion();
+    // ADR-3417 (application_updates.cpp): updates in the background.
+    std::unique_ptr<updates::Updates> updates_;
+    std::string appFolder_;                  // the .app this runs from, or empty
+    std::string reopen_;                     // the project to open after Restart to Update
+    double nextUpdateTick_ = 0.0;
+    double othersLookedAt_ = 0.0;
+    bool othersOpen_ = false;
+    bool updatesHeldForShow_ = false;
+    bool startCounts_ = false; // this start is still one that could turn out to have failed (going_back.hpp)
+    double startedAt_ = 0.0;   // seconds it has run
+    void initUpdates();
+    void serviceUpdates();
+    void restartToUpdate();
     // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
     std::unique_ptr<ui::kit::ImageCache> imageCache_;
     std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures

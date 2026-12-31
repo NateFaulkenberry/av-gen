@@ -1,11 +1,11 @@
 #!/bin/bash
-# Signs, notarizes and archives the app tools/package_app.sh built, and writes preview.json.
+# Signs, notarizes and archives the app tools/package_app.sh built, and writes latest.json.
 #
 #   tools/ci/sign-app.sh <handoff-dir> <out-dir>      <handoff-dir>: unsigned.zip and meta.json
-#                                                     <out-dir>: AV-Gen-<date>-<sha9>-arm64.zip and preview.json
+#                                                     <out-dir>: AV-Gen-<date>-<sha9>-arm64.zip and latest.json
 #
-# AVGEN_SIGN_IDENTITY=-   ad-hoc: no certificate, no Apple, for branches and local tests. preview.json's teamId is
-#                         empty, and tools/ci/publish-preview.sh refuses to publish such a build.
+# AVGEN_SIGN_IDENTITY=-   ad-hoc: no certificate, no Apple, for branches and local tests. latest.json's teamId is
+#                         empty, and tools/ci/publish.sh refuses to publish such a build.
 # otherwise               Developer ID, hardened runtime, notarized and stapled. Needs, in the environment:
 #                           MACOS_APPLICATION_P12 (base64), MACOS_APPLICATION_P12_PASSWORD, MACOS_CODESIGN_IDENTITY,
 #                           APPLE_ID, APPLE_APP_PASSWORD, APPLE_TEAM_ID
@@ -53,13 +53,27 @@ ditto -x -k "$HANDOFF/unsigned.zip" "$WORK/app"
 APP="$WORK/app/AV Gen.app"
 [ -x "$APP/Contents/MacOS/avgen" ] || die "unsigned.zip holds no AV Gen.app"
 
-# Inside out, never --deep: the other programs first, then the bundle, which signs avgen and seals everything else.
+# An ad-hoc signature has no team, and a hardened app loads libraries of its own team only. So the rehearsal, and only it, may load
+# any. A real signing that carried this would let anyone's library into the app.
+LOOSE=com.apple.security.cs.disable-library-validation
+if [ "$ADHOC" = 1 ]; then
+    cp "$ENTITLEMENTS" "$WORK/adhoc.entitlements"
+    /usr/libexec/PlistBuddy -c "Add :$LOOSE bool true" "$WORK/adhoc.entitlements"
+    ENTITLEMENTS="$WORK/adhoc.entitlements"
+fi
+
+# Inside out, never --deep: Sparkle's two programs and the framework, the other programs, then the bundle, which signs avgen and seals everything else.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+for part in Versions/B/Autoupdate Versions/B/Updater.app ""; do
+    codesign "${SIGN_ARGS[@]}" "$SPARKLE${part:+/$part}"
+done
 for program in "$APP/Contents/MacOS/"*; do
     [ "$(basename "$program")" = avgen ] && continue
     codesign "${SIGN_ARGS[@]}" --identifier "$BUNDLE_ID.$(basename "$program")" "$program"
 done
 codesign "${SIGN_ARGS[@]}" --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
+if [ "$ADHOC" = 0 ] && codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -F "$LOOSE" >/dev/null; then die "the app would load anyone's library"; fi
 
 TEAM=""
 if [ "$ADHOC" = 0 ]; then
@@ -88,7 +102,7 @@ mkdir -p "$OUT"
 # After stapling, so a copy unzipped by a person carries its ticket. Built aside, then moved over any earlier one.
 (cd "$WORK/app" && ditto -c -k --keepParent "AV Gen.app" "$WORK/$ARCHIVE")
 mv -f "$WORK/$ARCHIVE" "$OUT/$ARCHIVE"
-python3 - "$HANDOFF/meta.json" "$OUT/preview.json" "$OUT/$ARCHIVE" "$TEAM" \
+python3 - "$HANDOFF/meta.json" "$OUT/latest.json" "$OUT/$ARCHIVE" "$TEAM" \
     "$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")" <<'PY'
 import hashlib, json, os, sys
 meta_file, out, archive, team, build = sys.argv[1:]
@@ -101,5 +115,5 @@ with open(out, "w") as f:
     json.dump(manifest, f, indent=2)
     f.write("\n")
 PY
-cat "$OUT/preview.json"
+cat "$OUT/latest.json"
 echo "sign-app: $([ "$ADHOC" = 1 ] && echo 'ad-hoc signed (not publishable)' || echo 'signed, notarized and stapled'): $OUT/$ARCHIVE"

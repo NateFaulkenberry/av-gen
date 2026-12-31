@@ -138,8 +138,13 @@ std::vector<Command> studioCommands() {
     add({"help.troubleshooting", "Troubleshooting", "Help", 1, {}, true, ""});
     add({"help.performance", "Performance Guide", "Help", 1, {}, true, ""});
 
-    // Not live-safe: its dialog would cover a show.
+    // Not live-safe: their dialogs would cover a show.
+    add({cmd::kWhatsNew, "What's New", "Help", 2, {}, false, "what changed in the last versions"});
     add({cmd::kAbout, "About AV Gen", "Help", 2, {}, false, "which version this is"});
+    add({cmd::kCheckForUpdates, "Check for Updates...", "Help", 2, {}, false, "look for a newer AV Gen now"});
+    add({cmd::kUpdateRestart, "Restart to Update", "Help", 2, {}, false, "install the newer version now and open this project again"});
+    add({cmd::kUpdateFetch, "Download", "", 0, {}, false, "download the newer version"});
+    add({cmd::kUpdatePage, "How to Install It", "", 0, {}, false, "the install page"});
 
     // Tools the gates read.
     for (Command& c : out) {
@@ -155,6 +160,8 @@ std::vector<Command> studioCommands() {
             c.tools = {session::tool::project_create};
         } else if (c.id == cmd::kAbout) {
             c.labelFn = [] { return "About AV Gen " + api::version().engine; }; // the version, without opening it
+        } else if (c.id == cmd::kUpdateRestart || c.id == cmd::kUpdateFetch || c.id == cmd::kUpdatePage) {
+            c.gate = [] { return session::Gate{session::GateState::Hidden, "There is no newer version ready", {}}; }; // until there is one (initUpdates)
         }
     }
     return out;
