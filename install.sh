@@ -549,8 +549,8 @@ assistant_choice() {
     gap
     if [ $OFFER_GEMINI = 1 ]; then
         say "1  ${B}Claude${R}, from Anthropic. It needs a paid Claude plan or an Anthropic Console account."
-        say "2  ${B}Gemini${R}, from Google. New in AV Gen. It needs a Google account: a free one works, and Google"
-        say "   limits how much you can use it each week."
+        say "2  ${B}Gemini${R}, from Google. It needs a Google account: a free one works, and Google limits how much"
+        say "   you can use it each week."
         say "3  ${B}Both${R}"
         say "4  ${B}None for now${R}"
         gap
@@ -820,10 +820,10 @@ cp \"\$t/antigravity\" \"$HOME/.local/bin/.agy.new\"; mv \"$HOME/.local/bin/.agy
 gemini_step() {
     step "Gemini"
     say "You describe a scene and Gemini builds it: the scene, the 3D models, how it follows the music."
-    say "This is new in AV Gen. It works through Antigravity CLI (agy), Google's command-line tool, with"
-    say "your Google account. You must be 18 or older, in a country where Google offers it. A free account"
-    say "works. Personal plans have usage limits, and large scenes can use a lot of them. A work or school"
-    say "account works only if its administrator has set Antigravity up."
+    say "It works through Antigravity CLI (agy), Google's command-line tool, with your Google account. You"
+    say "must be 18 or older, in a country where Google offers it. A free account works. Personal plans"
+    say "have usage limits, and large scenes can use a lot of them. A work or school account works only if"
+    say "its administrator has set Antigravity up."
     gap
     say "${B}What Gemini can see and do inside AV Gen${R}"
     say "• ${B}Leaves your Mac:${R} your messages, notes and attached files, pictures of your scene, and"
@@ -1939,7 +1939,9 @@ from_package() { # app | everything | add | claude | gemini | both | blackhole
             [ -n "$SETUP" ] || { SETUP=only; keep_setup; }
             echo app > "$ST/way"
             rm -f "$ST/going"
-            make_command ;;
+            make_command
+            # Last, and only a help: macOS may guard Documents, and the installation does not depend on it.
+            [ $REHEARSE = 1 ] || [ -d "$PROJECTS" ] || mkdir -p "$PROJECTS" 2>/dev/null || true ;;
         everything)
             SETUP=everything
             keep_setup

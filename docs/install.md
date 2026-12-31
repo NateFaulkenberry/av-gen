@@ -12,7 +12,7 @@ production.
    one is explained first, and you can say no to any of them.
 
 You can start with the first and add to it later. For either one you also choose the assistant that builds scenes from
-your words: Claude, Gemini (new), both, or none. Everything you do by hand works without one.
+your words: Claude, Gemini, both, or none. Everything you do by hand works without one.
 
 ## With a double-click
 
@@ -135,7 +135,7 @@ sent to Anthropic, under the terms of your account. Claude can read the open pro
 files to bring into the project, and folders you add in Settings > Claude > Readable folders. It can search and read web pages,
 and download pictures, models and textures from them into your project.
 
-**Gemini, from Google (new).** It works through Antigravity CLI, Google's command-line tool, with your Google account.
+**Gemini, from Google.** It works through Antigravity CLI, Google's command-line tool, with your Google account.
 
 - **Leaves your Mac:** your messages, notes and attached files, pictures of your scene, and any file Gemini reads are sent
   to Google, under its Antigravity terms, which you accept by using it: [antigravity.google/terms](https://antigravity.google/terms).
