@@ -172,5 +172,6 @@ you add in Settings > Claude > Readable folders.
 - **A self-built copy has two extras** the download leaves out: the denoiser for path-traced pictures and the
   Beat This! beat finder.
 - **Projects in Finder.** A project is one item, `Name.avgen`, and a double click opens it once AV Gen is installed. For a
-  self-built copy, run `tools/self_built_app.sh` in the AV Gen folder first, and again after each build.
+  self-built copy, run `tools/self_built_app.sh` in the AV Gen folder first, and again after each build. macOS then asks
+  again for Documents and the microphone. With an Apple Developer ID certificate on your Mac, add `--sign`, and it asks once.
 - **A company-managed Mac** may block Homebrew, new apps or audio drivers. Ask whoever manages it.
