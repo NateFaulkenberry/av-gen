@@ -302,7 +302,7 @@ TEST_CASE("A set that a Replace-mode track will overwrite is reported, not silen
     const auto result = f.call("parameter.set", json{{"path", "orb/scale"}, {"value", 2.0}});
     REQUIRE(result.success);
     REQUIRE(result.value.contains("overridden"));
-    CHECK(result.value.at("overridden").at(0).get<std::string>().find("replace") !=
+    CHECK(result.value.at("overridden").at(0).get<std::string>().find("the timeline sets") !=
           std::string::npos);
 }
 
