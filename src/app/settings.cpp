@@ -117,6 +117,13 @@ json AppSettings::toJson() const {
         }
         doc["live"]["lastRung"] = std::move(rungs); // ADR-3062
     }
+    if (!live.reactsToInput.empty()) {
+        json reacts = json::object();
+        for (const auto& [file, input] : live.reactsToInput) {
+            reacts[file] = input ? "input" : "song";
+        }
+        doc["live"]["reactTo"] = std::move(reacts); // ADR-3444
+    }
     if (!live.inputSources.empty()) {
         json devices = json::object();
         for (const auto& [device, sources] : live.inputSources) {
@@ -308,6 +315,13 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
                     if (const auto l = liveQualityLevelFromToken(level.get<std::string>())) {
                         out.live.lastRung[file] = static_cast<std::size_t>(*l);
                     }
+                }
+            }
+        }
+        if (const auto reacts = lv->find("reactTo"); reacts != lv->end() && reacts->is_object()) { // ADR-3444
+            for (const auto& [file, to] : reacts->items()) {
+                if (to.is_string()) {
+                    out.live.reactsToInput[file] = to.get<std::string>() == "input";
                 }
             }
         }

@@ -189,7 +189,7 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
             v.midi = {L.midiReceiving ? Tone::Good : Tone::Normal, fmt::format("MIDI {}{}", name, lastText(midi_.age(now_)))};
         }
         if (L.liveInputOff) {
-            v.midi.text += " (live input off: the scene does not react)";
+            v.midi.text += " (reacting to the song)";
         }
     }
     // OSC
@@ -201,7 +201,9 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
                  fmt::format("OSC :{}{}", L.oscPort, lastText(age))};
     }
     // Audio in
-    if (!L.audioOpen) {
+    if (!L.audioProblem.empty()) {
+        v.audio = {Tone::Warn, L.audioProblem};
+    } else if (!L.audioOpen) {
         v.audio = {Tone::Off, "audio in closed"};
     } else {
         std::string text = fmt::format("audio in {}", L.audioDevice.empty() ? std::string("(device)") : L.audioDevice);

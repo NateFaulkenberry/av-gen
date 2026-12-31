@@ -6,6 +6,7 @@
 // project's existing `audio/inputGain` parameter.
 
 #include "control/midi_source_choice.hpp"
+#include "ui/kit/level_meter.hpp"
 #include "ui/live_tempo_row.hpp"
 #include "ui/control_panel.hpp"
 
@@ -79,6 +80,18 @@ std::vector<app::ProjectionDisplay> connectedDisplays() {
 
 // ADR-1521: the open input's channels, and which of them are analysed as sources (stem.<key>.*). A routing surface,
 // not a mixer: a meter, a label, mono or a linked pair, and the role (ADR-1630), per channel.
+const kit::Meter& ControlPanel::inputMeter(const app::Engine& engine) {
+    if (const int frame = ImGui::GetFrameCount(); frame != inputMeterFrame_) {
+        inputMeterFrame_ = frame;
+        if (engine.hasLiveInput()) {
+            kit::stepDb(inputMeter_, engine.liveSonicStatus().audioLevelDb, static_cast<double>(ImGui::GetIO().DeltaTime));
+        } else {
+            inputMeter_ = kit::silentMeter(); // closing the input empties it at once
+        }
+    }
+    return inputMeter_;
+}
+
 void ControlPanel::drawLiveInputs(app::Engine& engine) {
     audio::AudioInput* input = engine.audioInput();
     if (input == nullptr) {
@@ -172,7 +185,12 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
             ImGui::TableNextColumn();
             const float peak = input->channelPeak(c);
             const float meter = peak > 0.0f ? std::clamp((20.0f * std::log10(peak) + 60.0f) / 60.0f, 0.0f, 1.0f) : 0.0f;
-            ImGui::ProgressBar(meter, ImVec2(-1.0f, ImGui::GetTextLineHeight() * 0.7f), "");
+            if (channelMeters_.size() != channels) {
+                channelMeters_.assign(channels, {});
+            }
+            channelMeters_[c].step(meter, static_cast<double>(ImGui::GetIO().DeltaTime), kit::kMeterFallPerSecond);
+            ImGui::ProgressBar(static_cast<float>(channelMeters_[c].value),
+                               ImVec2(-1.0f, ImGui::GetTextLineHeight() * 0.7f), "");
             ImGui::TableNextColumn();
             const auto partner = std::find_if(sources.begin(), sources.end(), [&](const audio::InputSource& s) {
                 return s.pair && s.channel + 1 == c;
@@ -637,18 +655,6 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
         }
         ImGui::Separator();
     }
-
-    ImGui::TextDisabled("LIVE SONIC INPUT");
-    bool enabled = on;
-    if (ImGui::Checkbox("Enabled", &enabled)) {
-        if (auto r = engine.setLiveSonic(enabled); !r) {
-            status_ = r.error().message;
-        }
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("MIDI notes and the audio input drive the Sonic Character (sonic.*, timbre.*) and the musical context "
-                "(notes.*) in place of the project's MIDI file and audio. Off: nothing live runs.");
-    }
 }
 
 void ControlPanel::drawLiveAudio(app::Engine& engine) {
@@ -689,12 +695,17 @@ void ControlPanel::drawLiveAudio(app::Engine& engine) {
                 onLiveAudioInput(chosen.id.empty() ? chosen.name : chosen.id);
             }
         }
+        if (!liveAudioProblem.empty()) { // ADR-3444
+            ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
+            ImGui::TextWrapped("%s", liveAudioProblem.c_str());
+            ImGui::PopStyleColor();
+        }
         light(st.audioReceiving, st.audioReceiving ? "Audio receiving" : "Audio: no signal");
         ImGui::SameLine();
-        const float level = std::clamp((st.audioLevelDb + 60.0f) / 60.0f, 0.0f, 1.0f);
+        const kit::Meter& shown = inputMeter(engine);
         char text[32];
-        std::snprintf(text, sizeof text, "%.0f dBFS", static_cast<double>(std::max(st.audioLevelDb, -120.0f)));
-        ImGui::ProgressBar(on ? level : 0.0f, ImVec2(-1, 0), text);
+        std::snprintf(text, sizeof text, "%.0f dBFS", shown.number);
+        kit::levelBar(kit::dbBar(shown.value), text, "-120 dBFS");
         if (engine.audioInput() != nullptr) {
             ImGui::TextDisabled("%s, %u Hz", openName.c_str(), engine.audioInput()->sampleRate());
             drawLiveInputs(engine);
@@ -736,7 +747,7 @@ void ControlPanel::drawLiveMidi(app::Engine& engine) {
             midiLastScan_ = now;
         }
         const std::string filter =
-            hub.chosenMidiFilter(on, machine != nullptr ? &machine->live.midiInput : nullptr); // ADR-3419
+            hub.chosenMidiFilter(engine.liveInputOn(), machine != nullptr ? &machine->live.midiInput : nullptr); // ADR-3419
         std::vector<std::string> devices;
         for (const auto& d : liveMidiDevices_) {
             devices.push_back(d.name);
@@ -751,6 +762,7 @@ void ControlPanel::drawLiveMidi(app::Engine& engine) {
         ImGui::SetNextItemWidth(-1);
         if (ImGui::Combo("##live-midi", &current, names.data(), static_cast<int>(names.size()))) {
             const std::string chosen = box.items[static_cast<std::size_t>(current)].filter;
+            hub.setShowMidi(std::nullopt); // ADR-3444: a pick made during a show is the person's own
             hub.map().midiEnabled = true;
             hub.map().midiFilter = chosen;
             hub.applyIo();
@@ -773,8 +785,8 @@ void ControlPanel::drawLiveMidi(app::Engine& engine) {
         } else {
             ImGui::TextDisabled("no notes yet");
         }
-        if (!on) {
-            ImGui::TextWrapped("Live input is off: the scene does not react to what you play until it is on.");
+        if (!on && engine.hasSong()) { // ADR-3444
+            ImGui::TextWrapped("The scene is reacting to the song.");
         }
         const auto hubStatus = hub.status();
         if (!hubStatus.midiOpen) {

@@ -16,9 +16,71 @@
 // handled saving, the agent task and the view (RF4: the gate runs before the mode turns on).
 
 #include "api/session.hpp"
+#include "app/settings.hpp"
+#include "core/error.hpp"
 #include "ui/studio/store.hpp"
 
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+
 namespace avgen::app {
+
+class Engine;
+
+// What a show does with live input (ADR-3444). There is no switch: a project with no song is always for live input, and
+// for one with a song the person answers "The song" or "My live input" on the Go-live sheet. This opens what the show
+// needs when it begins and puts it back when it ends. It never writes to the project.
+class LiveShow {
+public:
+    struct Hooks {
+        std::function<Result<void>(const std::string&)> openInput; // a device id or name, as Show setup opens one
+        std::function<bool()> microphoneRefused;                  // macOS does not let the app hear the microphone
+        std::function<void()> saveSettings;
+    };
+
+    LiveShow(Engine& engine, AppSettings& settings, Hooks hooks);
+
+    // The person picked an audio input in Show setup this session (false: they picked none).
+    void personOpenedInput(bool open);
+    // ...or a MIDI device in particular (false: they went back to all inputs). It does not silence a song.
+    void personChoseMidiDevice(bool one) { personChoseMidi_ = one; }
+    // The run was given its sound on the command line (--input, --audio): the saved device does not replace it.
+    void setCommandLineSound(bool given) { commandLineSound_ = given; }
+
+    // For a project with a song, what its show reacts to if the person says nothing (true: their live input); no value
+    // for a project with no song, which is asked nothing.
+    [[nodiscard]] std::optional<bool> songAnswer() const;
+    // The answer a show goes live with: kept for this project, on this machine.
+    void answer(bool liveInput);
+
+    // Every frame. Performing is a show; projecting without Perform is one only for a project with no song.
+    void service(bool performing, bool projecting);
+    [[nodiscard]] bool active() const { return active_; }
+    // Why the saved audio input is not being heard, in words for the person; empty when nothing is wrong.
+    [[nodiscard]] const std::string& problem() const { return problem_; }
+
+private:
+    void begin();
+    void apply(); // the open project's rule
+    void end();
+    [[nodiscard]] std::string projectKey() const;
+
+    Engine* engine_;
+    AppSettings* settings_;
+    Hooks hooks_;
+    bool personOpened_ = false;
+    bool personChoseMidi_ = false;
+    bool commandLineSound_ = false;
+    bool active_ = false;
+    std::uint64_t generation_ = 0;
+    // As it was before the show.
+    std::string inputBefore_; // the open input's name; empty: none
+    std::optional<bool> answered_; // the Go-live sheet's answer for the show that is beginning
+    bool startedTransport_ = false;
+    std::string problem_;
+};
 
 class PerformController {
 public:

@@ -142,7 +142,7 @@ All events, all 0 to 1: `music.beat`, `music.downbeat`, `music.bar`, `music.phra
 
 ## The chord
 
-From the keys being held, or the project's MIDI file while none is. Chords are not found in sound.
+From the keys being held. Chords are not found in sound.
 
 | Signal | Range | Event | Meaning |
 |---|---|---|---|

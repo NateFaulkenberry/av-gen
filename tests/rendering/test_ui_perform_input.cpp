@@ -42,6 +42,7 @@ struct Page {
     std::optional<us::SessionClient> client;
     ImGuiContext* ctx = nullptr;
     std::optional<ui::workspace::PerformWorkspace> perform;
+    bool sheets = false; // the Go-live sheet, which the app draws beside the workspace
 
     Page() {
         auto made = api::Session::create(api::SessionOptions{}, host);
@@ -72,6 +73,9 @@ struct Page {
         ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
         ImGui::SetNextWindowSize(io.DisplaySize);
         perform->draw(0);
+        if (sheets) {
+            perform->drawSheets();
+        }
         ImGui::Render();
         for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
             if (t->Status == ImTextureStatus_WantCreate || t->Status == ImTextureStatus_WantUpdates) {
@@ -484,4 +488,71 @@ TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and 
     CHECK(value("macros/hold") == 0.0f);
     CHECK(value("macros/set") == 0.0f);
     CHECK(value("post/bloom/intensity") == glow);
+}
+
+// ---- what a song project's show reacts to (ADR-3444) ------------------------------------------------------------------
+
+TEST_CASE("Go live asks a song project what to react to, and a click on the answer is what the show gets",
+          "[ui][perform][adr3444][real-input]") {
+    Page page;
+    std::optional<bool> answered;
+    page.perform->host.songAnswer = [] { return std::optional<bool>(false); };
+    page.perform->host.answerSong = [&](bool liveInput) { answered = liveInput; };
+    page.store.session.project.state = "open";
+    page.store.session.project.file = "/projects/a song/a song.json";
+    page.store.session.project.writable = true;
+    page.frame();
+    page.sheets = true;
+    page.perform->requestGoLive();
+    page.frame();
+    page.frame();
+
+    // The sheet's controls, by the row they are under: point over the whole window.
+    const auto find = [&](int row, const char* label) -> std::optional<ImVec2> {
+        ImGuiIO& io = ImGui::GetIO();
+        for (float y = 0.0f; y < io.DisplaySize.y; y += 6.0f) {
+            for (float x = 0.0f; x < io.DisplaySize.x; x += 8.0f) {
+                io.AddMousePosEvent(x, y);
+                page.frame();
+                const ImGuiWindow* over = page.ctx->HoveredWindow;
+                if (over == nullptr || page.ctx->HoveredIdPreviousFrame == 0) {
+                    continue;
+                }
+                const ImGuiID seed = ImHashData(&row, sizeof(row), over->ID);
+                if (page.ctx->HoveredIdPreviousFrame == ImHashStr(label, 0, seed)) {
+                    return ImVec2(x, y);
+                }
+            }
+        }
+        return std::nullopt;
+    };
+    const auto input = find(static_cast<int>(st::GoLiveRowId::React), "My live input");
+    REQUIRE(input.has_value());
+    page.click(*input);
+    CHECK_FALSE(answered.has_value()); // nothing until the show starts
+    CHECK(page.perform->gate().reactsToInput() == std::optional<bool>(true));
+    CHECK(page.perform->gate().canConfirm());
+}
+
+TEST_CASE("Perform's record level falls gradually, by the shared meter", "[ui][perform][meters][adr3445]") {
+    Page page;
+    float level = 1.0f;
+    page.perform->host.toggleRecord = [] {};
+    page.perform->host.recordFacts = [&] {
+        ui::workspace::RecordFacts f;
+        f.recording = true;
+        f.level = level;
+        return f;
+    };
+    for (int i = 0; i < 30; ++i) {
+        page.frame();
+    }
+    CHECK(page.perform->recordMeter().value > 0.99);
+    level = 0.0f;
+    page.frame();
+    CHECK(page.perform->recordMeter().value > 0.9);
+    for (int i = 0; i < 400; ++i) {
+        page.frame();
+    }
+    CHECK(page.perform->recordMeter().value == 0.0);
 }

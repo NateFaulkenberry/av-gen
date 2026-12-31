@@ -2240,7 +2240,7 @@ Output schema: `{"additionalProperties":true,"properties":{"job":{"description":
 
 MCP name `project_set_live_mode`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
 
-Make the open project a live project (`live: true`) or an ordinary one again. A live project follows live audio and MIDI: response.* and notes.* move from what is played. Studio switches live input on at once and every time the project is opened. This never opens a microphone or an audio input, never changes which device is used and never starts playback or a show: the person chooses the audio input in Show setup (Live sonic input). One undo step; saved with the project.
+Make the open project a live project (`live: true`) or an ordinary one again. A project with no song already follows live audio and MIDI (response.* and notes.* move from what is played), and the person chooses the audio input in Show setup. Making a project live also keeps its transport running without end, opens the person's saved inputs each time the project is opened, and, for a project with a song, preselects "My live input" when the person goes live. This never opens a microphone or an audio input, never changes which device is used and never starts playback or a show. One undo step; saved with the project.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

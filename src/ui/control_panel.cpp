@@ -1,4 +1,5 @@
 #include "app/project_package.hpp"
+#include "ui/kit/level_meter.hpp"
 #include "ui/live_tempo_row.hpp"
 #include "ui/control_panel.hpp"
 
@@ -2041,16 +2042,27 @@ void ControlPanel::drawSonic(app::Engine& engine) {
     }
     const sonic::SonicRuntime& rt = engine.sonicRuntime();
     const float barWidth = std::max(80.0f, ImGui::GetContentRegionAvail().x * 0.45f);
-    const auto bar = [&](const char* label, float medium, float slow) {
+    const bool heard = engine.isPlaying() || engine.liveSonic(); // stopped, the meters fall to empty
+    const auto bar = [&](const char* label, float medium, float slow, bool instant = false) {
         ImGui::TextUnformatted(label);
         ImGui::SameLine(110.0f);
         const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+        const float fill = std::max(20.0f, barWidth - ImGui::CalcTextSize("-0.00").x - spacing);
+        float shown = std::clamp(medium, 0.0f, 1.0f);
+        float number = medium;
+        if (!instant) { // ADR-3445
+            kit::Meter& m = sonicMeters_[label];
+            m.step(heard ? shown : 0.0f, static_cast<double>(ImGui::GetIO().DeltaTime), kit::kMeterFallPerSecond);
+            shown = static_cast<float>(m.value);
+            number = static_cast<float>(m.number);
+        }
         char text[16];
-        std::snprintf(text, sizeof text, "%.2f", static_cast<double>(medium));
-        ImGui::ProgressBar(std::clamp(medium, 0.0f, 1.0f), ImVec2(barWidth, 0.0f), text);
+        std::snprintf(text, sizeof text, "%.2f", static_cast<double>(number));
+        kit::levelBar(shown, text, "-0.00", barWidth);
         // The slow tier: a tick where the identity sits.
         const float h = ImGui::GetItemRectSize().y;
-        const float x = at.x + std::clamp(slow, 0.0f, 1.0f) * barWidth;
+        const float x = at.x + std::clamp(slow, 0.0f, 1.0f) * fill;
         ImGui::GetWindowDrawList()->AddLine(ImVec2(x, at.y), ImVec2(x, at.y + h), IM_COL32(255, 220, 120, 255), 2.0f);
     };
     ImGui::TextDisabled("SONIC CHARACTER  (bar: medium tier, tick: slow tier)");
@@ -2092,7 +2104,7 @@ void ControlPanel::drawSonic(app::Engine& engine) {
             ImGui::TextDisabled("VISUAL INTERPRETER");
             first = false;
         }
-        bar(name.c_str() + 7, bus.value(id), bus.value(id));
+        bar(name.c_str() + 7, bus.value(id), bus.value(id), bus.info(id).isEvent); // a pulse stays a pulse
     }
 }
 

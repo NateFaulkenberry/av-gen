@@ -1,5 +1,7 @@
 #include "ui/edit/audio_logic.hpp"
 
+#include "ui/kit/meter_logic.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -146,11 +148,8 @@ std::string meterText(const Meters& m) {
                        m.downbeatDetected ? "detected" : "not detected");
 }
 
-float meterStep(float shown, float target, double dtSeconds, float fallPerSecond) {
-    if (target >= shown) {
-        return target;
-    }
-    return std::max(target, shown - fallPerSecond * static_cast<float>(std::max(0.0, dtSeconds)));
+float meterStep(float shown, float target, double dtSeconds) {
+    return static_cast<float>(kit::meterFollow(shown, target, dtSeconds, kit::kMeterFallPerSecond));
 }
 
 Meters meterStep(const Meters& shown, const Meters& target, double dtSeconds) {
@@ -159,7 +158,9 @@ Meters meterStep(const Meters& shown, const Meters& target, double dtSeconds) {
         out.bands[i] = meterStep(shown.bands[i], target.bands[i], dtSeconds);
     }
     out.rms = meterStep(shown.rms, target.rms, dtSeconds);
-    out.peak = meterStep(shown.peak, target.peak, dtSeconds);
+    out.peakHold = shown.peakHold;
+    out.peak = static_cast<float>(
+        kit::meterPeak(shown.peak, target.peak, dtSeconds, kit::kMeterFallPerSecond, out.peakHold));
     return out;
 }
 

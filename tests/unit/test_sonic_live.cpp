@@ -387,8 +387,8 @@ TEST_CASE("With no devices, live input does nothing and nothing fails", "[sonic]
     CHECK_FALSE(offline.liveSonic());
 }
 
-TEST_CASE("A project with sonic.live turns live input on in the live editor, and any other project turns it off",
-          "[sonic][adr1025]") {
+TEST_CASE("A project with sonic.live turns live input on in full in the live editor; any other with no song gets signals only",
+          "[sonic][adr1025][adr3444]") {
     const auto dir = testsupport::processTempDir() / "sonic-live";
     std::filesystem::create_directories(dir);
     const auto write = [&](const char* name, nlohmann::json sonic) {
@@ -414,15 +414,17 @@ TEST_CASE("A project with sonic.live turns live input on in the live editor, and
     REQUIRE(editor.loadProject(liveProject).has_value());
     CHECK(editor.liveSonic());
     CHECK(editor.sonicSetup()->live);
+    CHECK_FALSE(editor.liveSonicFromEdit());
     REQUIRE(editor.loadProject(fileProject).has_value());
-    CHECK_FALSE(editor.liveSonic());
+    CHECK(editor.liveSonicFromEdit()); // ADR-3444: no song, so the inputs drive it; no device is opened for it
     REQUIRE(editor.loadProject(liveProject).has_value());
     CHECK(editor.liveSonic());
+    CHECK_FALSE(editor.liveSonicFromEdit());
     REQUIRE(editor.loadProject(plain).has_value());
-    CHECK_FALSE(editor.liveSonic());
-    // A malformed flag is a project warning, and live input stays off.
+    CHECK(editor.liveSonicFromEdit());
+    // A malformed flag is a project warning, and the project is not made live.
     static_cast<void>(editor.loadProject(bad));
-    CHECK_FALSE(editor.liveSonic());
+    CHECK(editor.liveSonicFromEdit());
 
     app::Engine scratch(app::EngineMode::Live);
     scratch.setLiveControl(false);

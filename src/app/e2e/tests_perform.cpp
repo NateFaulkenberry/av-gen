@@ -637,6 +637,69 @@ void addPerformTests(std::vector<TestDef>& out) {
             })
             .cleanup("stop the film", stopTransport)
             .take());
+    // ADR-3444: the projection Show setup starts is a show for a project with no song. The input is the benchmark's
+    // synthetic one: no microphone or device is opened.
+    out.push_back(
+        T("perform.projection-opens-live-input", "perform",
+          "Start projection from Show setup opens a songless project's saved input, and Stop closes it")
+            .screen("Show setup")
+            .component("Start projection, Stop projection")
+            .expect("with no song and a saved audio input, Start projection opens it and runs the transport; Stop "
+                    "projection closes it and stops")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("no song, a saved input, one screen",
+                  [](Driver& d) {
+                      if (auto r = d.engine()->setAudioClips({}); !r) {
+                          return StepResult::fail(r.error().message);
+                      }
+                      d.setSavedAudioInput("synthetic:2");
+                      d.chooseWindowedProjection();
+                      return StepResult::done();
+                  })
+            .click("the Perform menu", byPartOfId(kProjectBar, "##perform-menu"))
+            .frames("open", 4)
+            .click("Show setup", in("##Popup_", "Show setup"))
+            .frames("settle", 20)
+            .check("nothing is open yet",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.engine()->hasLiveInput() ? std::optional<std::string>("an input is already open")
+                                                         : std::nullopt;
+                   })
+            .click("Start projection", in("###setup.body", "Start projection"))
+            .frames("open", 30)
+            .check("the saved input is open and the transport runs",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (!d.projecting() || !d.engine()->hasLiveInput() || !d.transportNow().playing) {
+                           return fmt::format("projecting {}, input {}, playing {}", d.projecting(),
+                                              d.engine()->hasLiveInput(), d.transportNow().playing);
+                       }
+                       return std::nullopt;
+                   })
+            .click("Stop projection", in("###setup.body", "Stop projection"))
+            .frames("closed", 20)
+            .check("closed and stopped",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.projecting() || d.engine()->hasLiveInput() || d.transportNow().playing) {
+                           return fmt::format("projecting {}, input {}, playing {}", d.projecting(),
+                                              d.engine()->hasLiveInput(), d.transportNow().playing);
+                       }
+                       return std::nullopt;
+                   })
+            .cleanup("stop projecting",
+                     [](Driver& d) {
+                         return d.projecting() ? d.click(in("###setup.body", "Stop projection")) : StepResult::done();
+                     })
+            .cleanup("the input and the song back",
+                     [](Driver& d) {
+                         d.closeSyntheticInput();
+                         const std::filesystem::path at = d.engine()->projectPath();
+                         if (auto r = d.engine()->loadProject(at); !r) {
+                             return StepResult::fail(r.error().message);
+                         }
+                         return StepResult::done();
+                     })
+            .take());
     {
         // ADR-3360: a rehearsal must not make Studio drop frames. Opt-in and on a heavy project: the numbers mean
         // nothing on the fixture, and the job takes a second copy of the project.

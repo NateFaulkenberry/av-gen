@@ -556,6 +556,26 @@ TEST_CASE("Go live: an open edit gesture blocks and offers nothing but time", "[
     CHECK(g.canConfirm());
 }
 
+TEST_CASE("Go live: a project with a song asks what to react to and never blocks on it", "[ui][perform][f2][adr3444]") {
+    auto g = prompting(clean());
+    CHECK_FALSE(row(g.rows(), st::GoLiveRowId::React));
+    CHECK_FALSE(g.reactsToInput().has_value());
+
+    auto f = clean();
+    f.songAnswer = false;
+    g = prompting(f);
+    const auto rows = g.rows();
+    const auto react = row(rows, st::GoLiveRowId::React);
+    REQUIRE(react);
+    CHECK(react->text == "This project has a song. React to:");
+    CHECK(react->actions == std::vector<st::GoLiveAction>{st::GoLiveAction::ReactSong, st::GoLiveAction::ReactInput});
+    CHECK(g.reactsToInput() == std::optional<bool>(false));
+    CHECK(g.canConfirm());
+    CHECK(g.choose(st::GoLiveAction::ReactInput).none());
+    g.update(f); // the facts are read again every frame: the person's press stays
+    CHECK(g.reactsToInput() == std::optional<bool>(true));
+}
+
 TEST_CASE("Go live: renders only inform, and say how many", "[ui][perform][f2][adr2407]") {
     auto f = clean();
     f.rendersRunning = 1;
@@ -1051,10 +1071,10 @@ TEST_CASE("The monitor shows MIDI, OSC and audio-in activity and how long since"
     v = m.view();
     CHECK(v.latency == "latency 4 ms");
     CHECK(v.midi.text.starts_with("MIDI all inputs"));
-    // ADR-3419: heard, but the scene is not listening.
+    // ADR-3444: a show of a song project that reacts to its song says so beside the MIDI it hears.
     in.live.liveInputOff = true;
     m.update(in, 5.5);
-    CHECK(m.view().midi.text.find("live input off: the scene does not react") != std::string::npos);
+    CHECK(m.view().midi.text.find("(reacting to the song)") != std::string::npos);
 }
 
 TEST_CASE("The monitor's graph is the shared ring's, windowed and classified against the frame budget",
