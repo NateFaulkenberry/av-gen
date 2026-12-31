@@ -153,6 +153,7 @@ public:
     app::RenderSettings* renderSettings = nullptr;
     // ADR-1025: the Live panel. Audio input by name ("" = none), MIDI source filter ("*" = every source), smoothing.
     std::function<void(const std::string&)> onLiveAudioInput;
+    std::string liveAudioProblem; // ADR-3444: why the saved audio input is not heard, for Show setup
     // ADR-1521: the Live panel's channel map for the open input.
     std::function<void(std::vector<audio::InputSource>)> onLiveInputSources;
     std::function<void(std::vector<std::uint32_t>)> onLiveInputMain; // the main mix's channels; empty = all

@@ -485,3 +485,46 @@ TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and 
     CHECK(value("macros/set") == 0.0f);
     CHECK(value("post/bloom/intensity") == glow);
 }
+
+// ---- what a song project's show reacts to (ADR-3444) ------------------------------------------------------------------
+
+TEST_CASE("Go live asks a song project what to react to, and a click on the answer is what the show gets",
+          "[ui][perform][adr3444][real-input]") {
+    Page page;
+    std::optional<bool> answered;
+    page.perform->host.songAnswer = [] { return std::optional<bool>(false); };
+    page.perform->host.answerSong = [&](bool liveInput) { answered = liveInput; };
+    page.store.session.project.state = "open";
+    page.store.session.project.file = "/projects/a song/a song.json";
+    page.store.session.project.writable = true;
+    page.frame();
+    page.perform->requestGoLive();
+    page.frame();
+    page.frame();
+
+    // The sheet's controls, by the row they are under: point over the whole window.
+    const auto find = [&](int row, const char* label) -> std::optional<ImVec2> {
+        ImGuiIO& io = ImGui::GetIO();
+        for (float y = 0.0f; y < io.DisplaySize.y; y += 6.0f) {
+            for (float x = 0.0f; x < io.DisplaySize.x; x += 8.0f) {
+                io.AddMousePosEvent(x, y);
+                page.frame();
+                const ImGuiWindow* over = page.ctx->HoveredWindow;
+                if (over == nullptr || page.ctx->HoveredIdPreviousFrame == 0) {
+                    continue;
+                }
+                const ImGuiID seed = ImHashData(&row, sizeof(row), over->ID);
+                if (page.ctx->HoveredIdPreviousFrame == ImHashStr(label, 0, seed)) {
+                    return ImVec2(x, y);
+                }
+            }
+        }
+        return std::nullopt;
+    };
+    const auto input = find(static_cast<int>(st::GoLiveRowId::React), "My live input");
+    REQUIRE(input.has_value());
+    page.click(*input);
+    CHECK_FALSE(answered.has_value()); // nothing until the show starts
+    CHECK(page.perform->gate().reactsToInput() == std::optional<bool>(true));
+    CHECK(page.perform->gate().canConfirm());
+}

@@ -14,6 +14,7 @@
 //   View      the view switches to Full                                    (information; `view.set_mode full` is always
 //                                                                           accepted, and failing it refuses entry)
 //   Show      a show is already active (an output, a share)                (a warning; Stop and undo may stall it)
+//   React     the project has a song: The song, or My live input           (ADR-3444; one is chosen; never a blocker)
 //
 // The gate never calls anything. Each event returns the next `GoLiveStep` for the driver to perform (a Session call, an
 // agent stop, performance mode on), and the driver reports the outcome back. Facts are re-read every frame through
@@ -50,11 +51,14 @@ struct GoLiveFacts {
     bool showActive = false;       // any show reason, performance included
     bool performanceMode = false;  // already in Perform
     std::vector<std::string> showReasons; // verbatim: "output", "share", "performance"
+    // ADR-3444: for a project with a song, the answer chosen beforehand (true: the live input). No value: no song.
+    // Not in the store: the sheet's driver adds it.
+    std::optional<bool> songAnswer;
 
     [[nodiscard]] static GoLiveFacts from(const StudioStore& store);
 };
 
-enum class GoLiveRowId : std::uint8_t { Saved, Agent, Gesture, Renders, View, Show };
+enum class GoLiveRowId : std::uint8_t { Saved, Agent, Gesture, Renders, View, Show, React };
 enum class GoLiveRowState : std::uint8_t { Ok, Info, Warning, Blocker };
 
 // What the person can press. Confirm and Cancel belong to the sheet; the rest to a row.
@@ -66,6 +70,8 @@ enum class GoLiveAction : std::uint8_t {
     StopUndo,
     Confirm, // "Go live"
     Cancel,
+    ReactSong,  // ADR-3444
+    ReactInput, // ADR-3444
 };
 [[nodiscard]] const char* goLiveActionName(GoLiveAction action);
 
@@ -133,6 +139,8 @@ public:
     [[nodiscard]] bool undoMayStallAudience() const;
 
     [[nodiscard]] GoLiveState state() const { return state_; }
+    // ADR-3444: what the show is to react to (true: the live input); no value for a project with no song.
+    [[nodiscard]] std::optional<bool> reactsToInput() const;
     [[nodiscard]] bool waiting() const { return waiting_; }
     [[nodiscard]] bool alreadyLive() const { return alreadyLive_; }
     [[nodiscard]] const std::string& refusal() const { return refusal_; }
@@ -145,6 +153,7 @@ private:
 
     GoLiveState state_ = GoLiveState::Idle;
     GoLiveFacts facts_;
+    std::optional<bool> pickedInput_; // ADR-3444: pressed on this sheet
     bool unsavedOk_ = false;  // Go live unsaved, or a save that succeeded
     bool savedHere_ = false;  // the gate's own save succeeded (the facts may still read dirty for a poll)
     bool waiting_ = false;

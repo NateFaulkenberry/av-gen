@@ -38,6 +38,12 @@ Devices are matched by a case-insensitive substring of their name, first match w
 means the system default. From the command line, `--input` alone opens the default device and
 `--input <name>` matches a substring. `--list-audio-devices` prints what is available and exits.
 
+There is no switch for live input. A project with no song always reacts to your audio and MIDI inputs, in Show setup
+and in Perform. A project with a song plays the song until you open an audio input in Show setup: the song goes silent
+and the scene reacts to you, and choosing **(none)** gives the song back. **Go live** asks what such a project should
+react to, **The song** or **My live input**, and remembers the answer for that project on this Mac. Leaving Perform puts
+everything back as it was.
+
 A live input is analyzed at the device's native rate, mixed to mono in the capture callback. There
 is **no whole-track analysis** for a live input, because there is no finite track — which is why
 beat tracking behaves differently. See [Beats and tempo](help://audio/beats).

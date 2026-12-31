@@ -556,6 +556,26 @@ TEST_CASE("Go live: an open edit gesture blocks and offers nothing but time", "[
     CHECK(g.canConfirm());
 }
 
+TEST_CASE("Go live: a project with a song asks what to react to and never blocks on it", "[ui][perform][f2][adr3444]") {
+    auto g = prompting(clean());
+    CHECK_FALSE(row(g.rows(), st::GoLiveRowId::React));
+    CHECK_FALSE(g.reactsToInput().has_value());
+
+    auto f = clean();
+    f.songAnswer = false;
+    g = prompting(f);
+    const auto rows = g.rows();
+    const auto react = row(rows, st::GoLiveRowId::React);
+    REQUIRE(react);
+    CHECK(react->text == "This project has a song. React to:");
+    CHECK(react->actions == std::vector<st::GoLiveAction>{st::GoLiveAction::ReactSong, st::GoLiveAction::ReactInput});
+    CHECK(g.reactsToInput() == std::optional<bool>(false));
+    CHECK(g.canConfirm());
+    CHECK(g.choose(st::GoLiveAction::ReactInput).none());
+    g.update(f); // the facts are read again every frame: the person's press stays
+    CHECK(g.reactsToInput() == std::optional<bool>(true));
+}
+
 TEST_CASE("Go live: renders only inform, and say how many", "[ui][perform][f2][adr2407]") {
     auto f = clean();
     f.rendersRunning = 1;

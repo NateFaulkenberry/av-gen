@@ -2842,10 +2842,6 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         if (auto r = setSonic(block != doc.end() ? *block : nlohmann::json(), dir); !r) {
             warn("sonic: " + r.error().message);
         }
-        // ADR-1025: a project made to be played turns live input on in the live editor; any other turns it off.
-        if (mode_ == EngineMode::Live && controlHub_.liveIo()) {
-            static_cast<void>(setLiveSonic(sonic_ != nullptr && sonic_->live));
-        }
     }
     stage(2);
     // The audio is the project's too. A document that names none means silence, not whatever was
@@ -3751,6 +3747,11 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
             }
         }
     }
+    // ADR-3444: whether live input drives is the new document's, not the last one's.
+    if (liveSonic_.running() && showReaction_ == ShowReaction::None) {
+        liveSonicFromEdit_ = !(liveForced_ || projectIsLive());
+    }
+    applyLiveRule();
     resetProjectRevisions(); // ADR-2154
     markProjectSaved();
     log::info("project '{}' loaded: {} parameters, {} routes, {} sources, {} presets, {} timeline tracks, {} cues, {} warning(s)",
@@ -3840,6 +3841,11 @@ void Engine::newProject() {
     // photographs the engine this function has finished resetting rather than the one it started
     // with -- taken at the top it would make File > New produce an immediately-dirty project.
     resetProjectBasis(); // ADR-2132: and every value it holds is the new document's origin
+    // ADR-3444: whether live input drives is the new document's, not the last one's.
+    if (liveSonic_.running() && showReaction_ == ShowReaction::None) {
+        liveSonicFromEdit_ = !(liveForced_ || projectIsLive());
+    }
+    applyLiveRule();
     resetProjectRevisions(); // ADR-2154
     markProjectSaved();
 }

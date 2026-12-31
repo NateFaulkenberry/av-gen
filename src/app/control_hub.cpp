@@ -213,23 +213,40 @@ ControlHub::Heard ControlHub::heard(const std::string& chosen) const {
 }
 
 std::string ControlHub::chosenMidiFilter(bool live, const std::string* saved) const {
-    if (!live && saved != nullptr && !midiFilterIsStrict(map_.midiFilter)) {
+    if (!live && !showMidi_ && saved != nullptr && !midiFilterIsStrict(map_.midiFilter)) {
         return *saved;
     }
-    return map_.midiFilter;
+    return midiFilter();
+}
+
+void ControlHub::setShowMidi(std::optional<std::string> filter) {
+    if (showMidi_ == filter) {
+        return;
+    }
+    const std::string before = midiFilter();
+    showMidi_ = std::move(filter);
+    // Reopened only where the device listened to changes: a reopen lets go of every held key.
+    if (liveMidi_ && systemMidi_ && control::hasMidiBackend() &&
+        (midiFilter() != before || midi_.isOpen() != (showMidi_.has_value() || map_.midiEnabled))) {
+        if (showMidi_ || map_.midiEnabled) {
+            openMidi();
+        } else {
+            midi_.close();
+        }
+    }
 }
 
 void ControlHub::openMidi() {
     midi_.close();
     midiError_.clear();
-    const bool strict = midiFilterIsStrict(map_.midiFilter);
-    midiOpenFilter_ = map_.midiFilter;
+    const bool strict = midiFilterIsStrict(midiFilter());
+    midiOpenFilter_ = midiFilter();
     auto r = midiOpener_(midi_, midiOpenFilter_);
     if (!r && !strict && control::chooseMidiSources(midiOpenFilter_, {}).chosenAbsent) {
         midiOpenFilter_ = "*"; // ADR-3419
         r = midiOpener_(midi_, midiOpenFilter_);
         if (r) {
-            log::info("midi: '{}' is not connected; listening to all inputs", map_.midiFilter);
+            log::info("midi: '{}' is not connected; listening to all inputs", midiFilter());
         }
     }
     if (!r) {
@@ -252,7 +269,7 @@ void ControlHub::followChosenMidi() {
         return;
     }
     const auto want =
-        control::chooseMidiSources(map_.midiFilter, midi_.connectedSources(), midiFilterIsStrict(map_.midiFilter));
+        control::chooseMidiSources(midiFilter(), midi_.connectedSources(), midiFilterIsStrict(midiFilter()));
     if (want.listenTo == midiOpenFilter_) {
         return;
     }
@@ -521,7 +538,7 @@ void ControlHub::applyIo() {
     if (!liveMidi_ || !systemMidi_) {
         midi_.close();
         midiError_.clear();
-    } else if (map_.midiEnabled && control::hasMidiBackend()) {
+    } else if ((showMidi_ || map_.midiEnabled) && control::hasMidiBackend()) {
         openMidi();
     } else {
         midi_.close();
@@ -1092,8 +1109,8 @@ ControlHub::Status ControlHub::status() const {
     s.midiOpen = midi_.isOpen();
     s.midiError = midiError_;
     s.midiSources = midi_.connectedSources();
-    s.midiChosenAbsent = s.midiOpen && midiOpenFilter_ != map_.midiFilter &&
-                         control::chooseMidiSources(map_.midiFilter, {}).chosenAbsent;
+    s.midiChosenAbsent = s.midiOpen && midiOpenFilter_ != midiFilter() &&
+                         control::chooseMidiSources(midiFilter(), {}).chosenAbsent;
     s.midi = midi_.stats();
     s.applied = applied_;
     s.pickupHeld = mapper_.pickupHeld();

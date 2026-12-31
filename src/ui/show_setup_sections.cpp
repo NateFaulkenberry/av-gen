@@ -637,18 +637,6 @@ void ControlPanel::drawLiveQuality(app::Engine& engine) {
         }
         ImGui::Separator();
     }
-
-    ImGui::TextDisabled("LIVE SONIC INPUT");
-    bool enabled = on;
-    if (ImGui::Checkbox("Enabled", &enabled)) {
-        if (auto r = engine.setLiveSonic(enabled); !r) {
-            status_ = r.error().message;
-        }
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("MIDI notes and the audio input drive the Sonic Character (sonic.*, timbre.*) and the musical context "
-                "(notes.*) in place of the project's MIDI file and audio. Off: nothing live runs.");
-    }
 }
 
 void ControlPanel::drawLiveAudio(app::Engine& engine) {
@@ -688,6 +676,11 @@ void ControlPanel::drawLiveAudio(app::Engine& engine) {
                 const auto& chosen = liveAudioDevices_[static_cast<std::size_t>(current - 1)];
                 onLiveAudioInput(chosen.id.empty() ? chosen.name : chosen.id);
             }
+        }
+        if (!liveAudioProblem.empty()) { // ADR-3444
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.3f, 1.0f));
+            ImGui::TextWrapped("%s", liveAudioProblem.c_str());
+            ImGui::PopStyleColor();
         }
         light(st.audioReceiving, st.audioReceiving ? "Audio receiving" : "Audio: no signal");
         ImGui::SameLine();
@@ -736,7 +729,7 @@ void ControlPanel::drawLiveMidi(app::Engine& engine) {
             midiLastScan_ = now;
         }
         const std::string filter =
-            hub.chosenMidiFilter(on, machine != nullptr ? &machine->live.midiInput : nullptr); // ADR-3419
+            hub.chosenMidiFilter(engine.liveInputOn(), machine != nullptr ? &machine->live.midiInput : nullptr); // ADR-3419
         std::vector<std::string> devices;
         for (const auto& d : liveMidiDevices_) {
             devices.push_back(d.name);
@@ -751,6 +744,7 @@ void ControlPanel::drawLiveMidi(app::Engine& engine) {
         ImGui::SetNextItemWidth(-1);
         if (ImGui::Combo("##live-midi", &current, names.data(), static_cast<int>(names.size()))) {
             const std::string chosen = box.items[static_cast<std::size_t>(current)].filter;
+            hub.setShowMidi(std::nullopt); // ADR-3444: a pick made during a show is the person's own
             hub.map().midiEnabled = true;
             hub.map().midiFilter = chosen;
             hub.applyIo();
@@ -773,8 +767,8 @@ void ControlPanel::drawLiveMidi(app::Engine& engine) {
         } else {
             ImGui::TextDisabled("no notes yet");
         }
-        if (!on) {
-            ImGui::TextWrapped("Live input is off: the scene does not react to what you play until it is on.");
+        if (!on && engine.hasSong()) { // ADR-3444
+            ImGui::TextWrapped("The scene is reacting to the song.");
         }
         const auto hubStatus = hub.status();
         if (!hubStatus.midiOpen) {

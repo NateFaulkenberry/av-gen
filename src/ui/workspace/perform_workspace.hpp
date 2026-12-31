@@ -68,6 +68,10 @@ struct PerformHost {
     std::function<bool(bool keepChanges)> stopTask;
     // The frame's numbers, from what the editor already measures.
     std::function<studio::MonitorInputs()> monitorInputs;
+    // ADR-3444: for a project with a song, what its show reacts to unless the person says otherwise (true: their live
+    // input), no value without a song; and the answer the show goes live with.
+    std::function<std::optional<bool>()> songAnswer;
+    std::function<void(bool liveInput)> answerSong;
     // The rung choice (0 Auto, 1.. a level): the machine's live quality pin.
     std::function<void(std::size_t choice)> setRung;
     // The person chose to keep the values the show ended on: the project is changed, so it is unsaved now.
@@ -145,6 +149,7 @@ private:
     app::PerformController* controller_;
     studio::EnginePerformerPort* port_;
     studio::PerformerControls controls_;
+    [[nodiscard]] studio::GoLiveFacts goLiveFacts() const; // the store's, and the song's answer
     studio::GoLiveGate gate_;
     studio::PerformMonitor monitor_;
     studio::ShowRides rides_;

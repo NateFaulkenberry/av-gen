@@ -4025,7 +4025,8 @@ void Engine::refreshCrowdMotion() {
 
 // ADR-3421: whether nothing but the song moves the piece, so that an instant of it can be counted to from the start.
 bool Engine::songAlone() const {
-    return input_ == nullptr && !liveSonic_.running() && takeRun_ == nullptr && !midiClockActive_ &&
+    // ADR-3444: a project with no song has live signals on; they move nothing until something is played.
+    return input_ == nullptr && (!liveSonic_.running() || (liveSonicFromEdit_ && !hasSong())) && takeRun_ == nullptr && !midiClockActive_ &&
            !(mode_ == EngineMode::Live && liveTempo());
 }
 
@@ -6572,6 +6573,9 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     }
     const auto start = std::chrono::steady_clock::now();
     bool newFrame = false;
+    if (!driversOnly) {
+        applyLiveRule(); // ADR-3444
+    }
     if (rereadUnderPlayhead_) {
         replayRereadScene();
     }
@@ -7205,8 +7209,9 @@ Result<void> Engine::setSonic(const nlohmann::json& block, const std::filesystem
 
 void Engine::syncResponseControls() {
     // ADR-1062: `sonic/response/*`, registered while the project has a `sonic` block or live input runs. Their
-    // defaults are the block's `response` values; the Live panel's Response sliders edit them.
-    if (!sonic_ && !liveSonic_.running()) {
+    // defaults are the block's `response` values; the Live panel's Response sliders edit them. ADR-3444: the live editor
+    // always has them, so a saved value has somewhere to go when the project opens (a default is never written).
+    if (!sonic_ && !liveSonic_.running() && !(mode_ == EngineMode::Live && controlHub_.liveIo())) {
         responseControls_ = sonic::ResponseControls{};
         return;
     }
@@ -7296,6 +7301,27 @@ Result<void> Engine::setLiveSonic(bool enabled) {
     return {};
 }
 
+void Engine::setShowReaction(ShowReaction reaction) {
+    showReaction_ = reaction;
+    applyLiveRule();
+}
+
+void Engine::applyLiveRule() {
+    if (mode_ != EngineMode::Live || !controlHub_.liveIo() || takeRun_ != nullptr) {
+        return;
+    }
+    const bool full = liveForced_ || projectIsLive();
+    const bool wanted = showReaction_ != ShowReaction::None ? showReaction_ == ShowReaction::LiveInput
+                                                            : full || !hasSong() || input_ != nullptr;
+    if (wanted && !liveSonic_.running()) {
+        if (setLiveSonic(true)) {
+            liveSonicFromEdit_ = !full; // signals only: no device is opened and nothing starts
+        }
+    } else if (!wanted && liveSonic_.running()) {
+        static_cast<void>(setLiveSonic(false));
+    }
+}
+
 Result<void> Engine::applySonicBlock(const nlohmann::json& value, const std::filesystem::path& dir) {
     if (value == sonicBlockJson(dir)) {
         return {}; // unchanged: a rollback never switches what a person switched by hand
@@ -7316,6 +7342,7 @@ Result<void> Engine::applySonicBlock(const nlohmann::json& value, const std::fil
             liveSonicFromEdit_ = true; // ADR-3320: the input is the person's to open
         }
     }
+    applyLiveRule();
     if (!sonic_ && !liveSonic_.running()) {
         // The response controls exist only while the project is live, so that going back leaves nothing behind.
         for (const char* leaf : {"sensitivity", "transient", "sustain", "attack", "release"}) {

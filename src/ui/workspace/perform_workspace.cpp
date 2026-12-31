@@ -75,6 +75,8 @@ const char* actionLabel(studio::GoLiveAction a) {
     case studio::GoLiveAction::StopUndo: return "Stop and undo";
     case studio::GoLiveAction::Confirm: return "Go live";
     case studio::GoLiveAction::Cancel: return "Cancel";
+    case studio::GoLiveAction::ReactSong: return "The song";
+    case studio::GoLiveAction::ReactInput: return "My live input";
     }
     return "";
 }
@@ -83,11 +85,19 @@ const char* actionLabel(studio::GoLiveAction a) {
 
 // ---- entering and leaving ----------------------------------------------------------------------------------------------
 
+studio::GoLiveFacts PerformWorkspace::goLiveFacts() const {
+    studio::GoLiveFacts facts = studio::GoLiveFacts::from(*store_);
+    if (host.songAnswer) {
+        facts.songAnswer = host.songAnswer();
+    }
+    return facts;
+}
+
 void PerformWorkspace::requestGoLive() {
     if (store_->workspace.current == shell::WorkspaceId::Perform) {
         return; // a tap of the chord inside Perform means nothing: leaving is a deliberate hold
     }
-    gate_.begin(studio::GoLiveFacts::from(*store_));
+    gate_.begin(goLiveFacts());
     sheetWanted_ = true;
     if (gate_.alreadyLive()) {
         sheetWanted_ = false;
@@ -127,6 +137,9 @@ void PerformWorkspace::perform(const studio::GoLiveStep& step) {
         return;
     }
     case studio::GoLiveStep::Kind::EnterPerformance:
+        if (const std::optional<bool> input = gate_.reactsToInput(); input && host.answerSong) {
+            host.answerSong(*input);
+        }
         (void)controller_->enter();
         begin();
         (void)store_->setWorkspace(shell::WorkspaceId::Perform);
@@ -215,7 +228,7 @@ void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSecond
         leave(); // the show is Perform's; with Studio somewhere else it is over
     }
     if (!gate_.finished() && gate_.state() != studio::GoLiveState::Idle) {
-        perform(gate_.update(studio::GoLiveFacts::from(*store_)));
+        perform(gate_.update(goLiveFacts()));
     } else if (gate_.finished()) {
         sheetWanted_ = false;
     }
@@ -230,7 +243,7 @@ void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSecond
                               gate_.state() == studio::GoLiveState::SwitchingView;
         if (!strayHandled_) {
             strayHandled_ = true;
-            gate_.begin(studio::GoLiveFacts::from(*store_));
+            gate_.begin(goLiveFacts());
             sheetWanted_ = true;
             if (gate_.canConfirm()) {
                 perform(gate_.choose(studio::GoLiveAction::Confirm));
@@ -740,7 +753,20 @@ void PerformWorkspace::drawGoLiveSheet() {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f);
         ImGui::TextUnformatted(row.text.c_str());
         ImGui::PopTextWrapPos();
-        if (!row.actions.empty()) {
+        if (row.id == studio::GoLiveRowId::React) {
+            const bool input = gate_.reactsToInput().value_or(false);
+            ImGui::Indent(20.0f);
+            for (const studio::GoLiveAction a : row.actions) {
+                if (a != row.actions.front()) {
+                    ImGui::SameLine();
+                }
+                if (ImGui::RadioButton(studio::goLiveActionName(a), (a == studio::GoLiveAction::ReactInput) == input)) {
+                    chosen = a;
+                    any = true;
+                }
+            }
+            ImGui::Unindent(20.0f);
+        } else if (!row.actions.empty()) {
             ImGui::Indent(20.0f);
             bool first = true;
             for (const studio::GoLiveAction a : row.actions) {

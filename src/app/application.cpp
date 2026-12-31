@@ -14,6 +14,7 @@
 
 #include "app/take_control.hpp"
 #include "app/take_playback.hpp"
+#include "platform/microphone.hpp"
 #include "platform/trash.hpp"
 #include "take/take_reader.hpp"
 #include "app/demo_driver.hpp" // ADR-2520: ~Application destroys the demo driver
@@ -2309,7 +2310,7 @@ bool Application::holdSceneFrame(double renderTime) {
     f.parked = !engine_->isPlaying();
     f.frozen = engine_->timePolicy() == TimePolicy::StoppedFrozen;
     f.jobInLoop = host_ != nullptr && host_->jobInLoop();
-    f.liveInput = engine_->hasLiveInput() || engine_->liveSonic();
+    f.liveInput = engine_->hasLiveInput() || engine_->liveInputOn();
     const ImGuiIO& io = ImGui::GetIO();
     bool down = false;
     for (int b = 0; b < IM_ARRAYSIZE(io.MouseDown); ++b) {
@@ -2381,6 +2382,8 @@ void Application::initPerformWorkspace() {
     h.modals = &shell_.modals();
     h.stopTask = [this](bool keep) { return ai_ != nullptr && ai_->stopCurrentTask(keep); };
     h.monitorInputs = [this] { return performMonitorInputs(); };
+    h.songAnswer = [this] { return liveShow().songAnswer(); }; // ADR-3444
+    h.answerSong = [this](bool liveInput) { liveShow().answer(liveInput); };
     h.liveRoom = [this](float w, float hgt) {
         const float scale = std::max(window_->pixelScale(), 1e-3f);
         performRoomPixels_ = {static_cast<std::uint32_t>(std::max(0.0f, w * scale)),
@@ -2415,7 +2418,7 @@ void Application::initPerformWorkspace() {
     h.cue = [this](int index) { (void)cue(CueRequest{CueSource::Button, index}); };
     h.step = [this](int delta) {
         if (auto request = keyCue(delta, setList_.indexOf(engine_->projectPath()), static_cast<int>(setList_.size()),
-                                  engine_->liveSonic())) {
+                                  engine_->liveInputOn())) {
             request->source = CueSource::Button;
             (void)cue(*request);
         }
@@ -2686,16 +2689,17 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
     const auto live = engine_->liveSonicStatus();
     in.live.midiOpen = hubStatus.midiOpen;
     in.live.midiSource =
-        hub.map().midiFilter == "*" || hubStatus.midiChosenAbsent ? std::string() : hub.map().midiFilter;
+        hub.midiFilter() == "*" || hubStatus.midiChosenAbsent ? std::string() : hub.midiFilter();
     in.live.midiSources = hubStatus.midiSources.size();
     // ADR-3419: what the hub hears from the chosen device, live input on or off.
-    in.live.midiReceiving = hub.heard(hub.chosenMidiFilter(engine_->liveSonic(), &settings_.live.midiInput)).receiving;
-    in.live.liveInputOff = !engine_->liveSonic();
+    in.live.midiReceiving = hub.heard(hub.chosenMidiFilter(engine_->liveInputOn(), &settings_.live.midiInput)).receiving;
+    in.live.liveInputOff = !engine_->liveSonic() && engine_->hasSong(); // ADR-3444: the scene reacts to the song
     in.live.midiMessages = hubStatus.midi.messages;
     in.live.oscOpen = hubStatus.oscOpen;
     in.live.oscPort = hubStatus.oscPort;
     in.live.oscMessages = hubStatus.osc.messages;
-    in.live.audioOpen = engine_->liveSonic();
+    in.live.audioOpen = engine_->hasLiveInput();
+    in.live.audioProblem = liveShow_ != nullptr ? liveShow_->problem() : std::string();
     in.live.audioDevice = settings_.live.audioInput;
     in.live.audioReceiving = live.audioReceiving;
     in.live.audioLevelDb = live.audioLevelDb;
@@ -5745,6 +5749,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 panel_->setStatus("audio input: " + r.error().message);
                 return;
             }
+            if (liveShow_ != nullptr) {
+                liveShow_->personOpenedInput(!name.empty());
+            }
             settings_.live.audioInput = name;
             saveSettings();
         };
@@ -5897,6 +5904,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
     }
     // ADR-1025.
     if (options.live && !options.headless) {
+        engine_->setLiveForced(true);
         if (auto r = engine_->setLiveSonic(true); !r) {
             log::error("live sonic: {}", r.error().message);
         }
@@ -6352,7 +6360,7 @@ void Application::serviceLiveScenes() {
     // A program change from a device, or a mapped Next / Previous (ADR-1063, ADR-1705): the person's own hardware.
     if (const auto request = controlCue(engine_->control().takeProgramChange(), engine_->control().takeLiveSceneSteps(),
                                         setList_.indexOf(engine_->projectPath()), static_cast<int>(setList_.size()),
-                                        engine_->liveSonic())) {
+                                        engine_->liveInputOn())) {
         (void)cue(*request);
     }
     saveMidiRig(false);
@@ -8412,7 +8420,7 @@ bool Application::handleTransportShortcut(const SDL_Event& event) {
         // ADR-1063/2425: the previous / next set-list entry, while live input runs or a listed project is open.
         const int step = event.key.key == SDLK_PAGEDOWN ? 1 : -1;
         if (const auto request = keyCue(step, setList_.indexOf(engine_->projectPath()),
-                                        static_cast<int>(setList_.size()), engine_->liveSonic())) {
+                                        static_cast<int>(setList_.size()), engine_->liveInputOn())) {
             if (!event.key.repeat) {
                 (void)cue(*request);
             }
@@ -9782,7 +9790,7 @@ int Application::runLive() {
                 }
             }
         };
-        const bool uiBuiltEarly = options_.liveLateLatch.value_or(true) && engine_->liveSonic() && !uiScript_.active() &&
+        const bool uiBuiltEarly = options_.liveLateLatch.value_or(true) && engine_->liveInputOn() && !uiScript_.active() &&
                                   !options_.captureUi && !abRunning && !host_->jobInLoop();
         if (uiBuiltEarly) {
             buildUi();
@@ -10354,10 +10362,10 @@ int Application::runLive() {
         const auto workEnd = std::chrono::steady_clock::now();
         const auto presentStart = workEnd;
         context_->present();
-        if (liveLog_ && engine_->liveSonic()) {
+        if (liveLog_ && engine_->liveInputOn()) {
             writeLiveSonicLog(sonic::hostNowNs(), lastGpuFrameMs_);
         }
-        if (options_.liveCapture && engine_->liveSonic()) {
+        if (options_.liveCapture && engine_->liveInputOn()) {
             captureLiveFrame(time);
         }
         if (uiCaptureDone_) {
@@ -11095,7 +11103,7 @@ api::ShowState Application::currentShowState() const {
     api::ShowFacts f;
     if (engine_ != nullptr) {
         f.transportPlaying = engine_->isPlaying();
-        f.liveInput = engine_->hasLiveInput() || engine_->liveSonic();
+        f.liveInput = engine_->hasLiveInput() || engine_->liveInputOn();
         f.hasAudio = engine_->hasAudio();
         f.looping = engine_->transport().loop().usable();
         f.durationSeconds = engine_->durationSeconds();
@@ -12586,8 +12594,31 @@ void Application::serviceLiveQuality() {
 
 // ---- ADR-1025: live Sonic input --------------------------------------------------------------------------------
 
+LiveShow& Application::liveShow() {
+    if (liveShow_ == nullptr) {
+        LiveShow::Hooks hooks;
+        hooks.openInput = [this](const std::string& name) { return openAudioInput(name); };
+        hooks.microphoneRefused = [] { return platform::microphoneRefused(); };
+        hooks.saveSettings = [this] { saveSettings(); };
+        liveShow_ = std::make_unique<LiveShow>(*engine_, settings_, std::move(hooks));
+        liveShow_->setCommandLineSound(options_.input.has_value() || options_.audio.has_value());
+        liveShow_->personOpenedInput(options_.input.has_value());
+    }
+    return *liveShow_;
+}
+
 void Application::serviceLiveSonic() {
     if (panel_ == nullptr || watching_ != nullptr) {
+        return;
+    }
+    // ADR-3444: a show (Perform, or projection of a project with no song) opens what it needs and puts it back.
+    LiveShow& show = liveShow();
+    const bool wasShowing = show.active();
+    show.service(store_ != nullptr && store_->show.performanceMode, projection_.active());
+    panel_->liveAudioProblem = show.problem();
+    if (show.active() || wasShowing) {
+        // The show did the opening and the closing; nothing below is to repeat or undo it.
+        liveSonicWasOn_ = engine_->liveSonic() && !engine_->liveSonicFromEdit();
         return;
     }
     // ADR-3320: live input an edit switched on (the assistant's live mode, or its undo) is signals only: no MIDI input is
