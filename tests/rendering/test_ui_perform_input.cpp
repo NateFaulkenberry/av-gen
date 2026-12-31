@@ -42,6 +42,7 @@ struct Page {
     std::optional<us::SessionClient> client;
     ImGuiContext* ctx = nullptr;
     std::optional<ui::workspace::PerformWorkspace> perform;
+    bool sheets = false; // the Go-live sheet, which the app draws beside the workspace
 
     Page() {
         auto made = api::Session::create(api::SessionOptions{}, host);
@@ -72,6 +73,9 @@ struct Page {
         ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
         ImGui::SetNextWindowSize(io.DisplaySize);
         perform->draw(0);
+        if (sheets) {
+            perform->drawSheets();
+        }
         ImGui::Render();
         for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
             if (t->Status == ImTextureStatus_WantCreate || t->Status == ImTextureStatus_WantUpdates) {
@@ -498,6 +502,7 @@ TEST_CASE("Go live asks a song project what to react to, and a click on the answ
     page.store.session.project.file = "/projects/a song/a song.json";
     page.store.session.project.writable = true;
     page.frame();
+    page.sheets = true;
     page.perform->requestGoLive();
     page.frame();
     page.frame();
@@ -527,4 +532,27 @@ TEST_CASE("Go live asks a song project what to react to, and a click on the answ
     CHECK_FALSE(answered.has_value()); // nothing until the show starts
     CHECK(page.perform->gate().reactsToInput() == std::optional<bool>(true));
     CHECK(page.perform->gate().canConfirm());
+}
+
+TEST_CASE("Perform's record level falls gradually, by the shared meter", "[ui][perform][meters][adr3445]") {
+    Page page;
+    float level = 1.0f;
+    page.perform->host.toggleRecord = [] {};
+    page.perform->host.recordFacts = [&] {
+        ui::workspace::RecordFacts f;
+        f.recording = true;
+        f.level = level;
+        return f;
+    };
+    for (int i = 0; i < 30; ++i) {
+        page.frame();
+    }
+    CHECK(page.perform->recordMeter().value > 0.99);
+    level = 0.0f;
+    page.frame();
+    CHECK(page.perform->recordMeter().value > 0.9);
+    for (int i = 0; i < 400; ++i) {
+        page.frame();
+    }
+    CHECK(page.perform->recordMeter().value == 0.0);
 }

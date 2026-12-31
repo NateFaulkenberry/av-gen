@@ -98,7 +98,13 @@ void AudioTab::pollMeters(Clock::time_point now) {
     }
     const double dt = lastFrame_.time_since_epoch().count() == 0 ? 0.0 : std::chrono::duration<double>(now - lastFrame_).count();
     lastFrame_ = now;
-    shown_ = edit::meterStep(shown_, target_, dt);
+    edit::Meters heard = target_;
+    if (env_.soundRunning && !env_.soundRunning()) {
+        heard.bands = {}; // paused or stopped: the meters fall to empty and stay there
+        heard.rms = 0.0f;
+        heard.peak = 0.0f;
+    }
+    shown_ = edit::meterStep(shown_, heard, dt);
 }
 
 void AudioTab::patch(const std::string& label, json ops, Clock::time_point now) {

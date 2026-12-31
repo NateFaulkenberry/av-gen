@@ -16,6 +16,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -183,6 +184,11 @@ TEST_CASE("what a song project's show reacts to: an opened input, then the answe
     live.show->answer(false); // the answer outranks what the project was made for
     CHECK(live.show->songAnswer() == std::optional<bool>(false));
 
+    live.show->personChoseMidiDevice(true); // a MIDI device picked in particular counts too
+    CHECK(live.show->songAnswer() == std::optional<bool>(true));
+    CHECK(live.engine.hasAudio()); // ...and the song is not silenced by it
+    live.show->personChoseMidiDevice(false); // back to all inputs
+    CHECK(live.show->songAnswer() == std::optional<bool>(false));
     REQUIRE(live.openInput().has_value()); // an input the person opened outranks both
     live.show->personOpenedInput(true);
     CHECK(live.show->songAnswer() == std::optional<bool>(true));
@@ -226,6 +232,17 @@ TEST_CASE("a show on live input leaves a song project as it found it, and what i
     CHECK(live.engine.hasAudio());
     CHECK(live.engine.projectDocument(project) == before);
     CHECK_FALSE(live.engine.projectDirtyOnDemand(false));
+    // For rendering both and comparing them (AVGEN_KEEP_SHOW_PROJECT names a folder): the project as it was, and as
+    // saved after the show.
+    if (const char* keep = std::getenv("AVGEN_KEEP_SHOW_PROJECT")) {
+        const fs::path out = keep;
+        fs::remove_all(out);
+        fs::create_directories(out);
+        fs::copy(project.parent_path(), out, fs::copy_options::recursive);
+        fs::copy_file(out / "p.json", out / "before.json");
+        REQUIRE(live.engine.saveProject(project).has_value());
+        fs::copy_file(project, out / "after.json");
+    }
 }
 
 TEST_CASE("a show that reacts to the song closes an open input and reopens it afterwards", "[live][adr3444][song]") {
@@ -283,4 +300,36 @@ TEST_CASE("a show starts without its audio input, says why, and MIDI still plays
     live.refused = true;
     live.show->service(true, false);
     CHECK(live.show->problem().find("Microphone") != std::string::npos);
+}
+
+TEST_CASE("a set list switched mid-show takes the next project's own answer, and ends where it began",
+          "[live][adr3444][song]") {
+    Live live;
+    const fs::path song = savedProject("set-song", true);
+    const fs::path none = savedProject("set-none", false);
+    const fs::path made = savedProject("set-live", true, true);
+    REQUIRE(live.engine.loadProject(none).has_value());
+    live.show->service(true, false);
+    live.frames();
+    CHECK(live.engine.liveInputOn());
+    CHECK(live.engine.hasLiveInput());
+
+    REQUIRE(live.engine.loadProject(song).has_value()); // nothing asked, nothing remembered: the song
+    live.show->service(true, false);
+    live.frames();
+    CHECK_FALSE(live.engine.hasLiveInput());
+    CHECK_FALSE(live.engine.liveSonic());
+    CHECK(live.engine.hasAudio());
+
+    REQUIRE(live.engine.loadProject(made).has_value()); // made to be played: the live input
+    live.show->service(true, false);
+    live.frames();
+    CHECK(live.engine.hasLiveInput());
+    CHECK(live.engine.liveInputOn());
+    CHECK(live.engine.songSetAside());
+
+    live.show->service(false, false);
+    live.frames();
+    CHECK_FALSE(live.engine.hasLiveInput());
+    CHECK_FALSE(live.engine.projectDirtyOnDemand(false));
 }

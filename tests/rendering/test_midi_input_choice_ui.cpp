@@ -4,6 +4,7 @@
 #include "app/control_hub.hpp"
 #include "app/engine.hpp"
 #include "app/settings.hpp"
+#include "audio/audio_file.hpp"
 #include "core/time.hpp"
 #include "support/fake_midi_backend.hpp"
 #include "support/temp_dir.hpp"
@@ -182,10 +183,13 @@ TEST_CASE("Listen to all inputs in the MIDI panel is saved", "[ui][midi][setting
     CHECK(ui.saves == 1);
 }
 
-TEST_CASE("The MIDI light and last note follow what is played with live input off, and say the scene waits",
-          "[ui][midi][adr3419]") {
+TEST_CASE("The MIDI light and last note follow what is played while the scene reacts to the song, and say so",
+          "[ui][midi][adr3419][adr3444]") {
     Ui ui(false);
     REQUIRE_FALSE(ui.engine.liveSonic());
+    const auto wav = testsupport::processTempDir() / "midi-input-choice-song.wav";
+    REQUIRE(audio::AudioFile::fromInterleaved(std::vector<float>(4800, 0.0f), 1, 48000).writeWav(wav).has_value());
+    REQUIRE(ui.engine.loadAudio(wav).has_value()); // with a song, the song drives the scene until an input is opened
     const auto draw = [&] { ui.panel.drawLiveMidi(ui.engine); };
     for (int i = 0; i < 4; ++i) {
         ui.frame(draw);
@@ -196,5 +200,5 @@ TEST_CASE("The MIDI light and last note follow what is played with live input of
     INFO(ui.text);
     CHECK(ui.shows("MIDI receiving"));
     CHECK(ui.shows("last C4"));
-    CHECK(ui.shows("the scene does not react to what you play until it is on"));
+    CHECK(ui.shows("The scene is reacting to the song."));
 }

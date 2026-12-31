@@ -21,6 +21,7 @@
 #include "app/frame_range.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "rendering/sdf_renderer.hpp"
+#include "ui/kit/meter_logic.hpp"
 #include "ui/frame_graph.hpp"
 #include "ui/load_indicator.hpp"
 #include "ui/composition_panel.hpp"
@@ -49,6 +50,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <future>
 #include <optional>
 #include <string>
@@ -152,6 +154,8 @@ public:
     // and tracks the renders.
     app::RenderSettings* renderSettings = nullptr;
     // ADR-1025: the Live panel. Audio input by name ("" = none), MIDI source filter ("*" = every source), smoothing.
+    // ADR-3445: the main input's level as shown (dB), shared by Show setup and Perform; empty when none is open.
+    const kit::Meter& inputMeter(const app::Engine& engine);
     std::function<void(const std::string&)> onLiveAudioInput;
     std::string liveAudioProblem; // ADR-3444: why the saved audio input is not heard, for Show setup
     // ADR-1521: the Live panel's channel map for the open input.
@@ -253,6 +257,10 @@ public:
     void drawProjectionButton();
     void drawLiveQuality(app::Engine& engine);
     void drawLiveAudio(app::Engine& engine);
+    void drawSonic(app::Engine& engine); // ADR-1020: the Sonic Garden diagnostic view
+    // The bars' meters, as last drawn (ADR-3445).
+    [[nodiscard]] const std::vector<kit::Meter>& channelMeters() const { return channelMeters_; }
+    [[nodiscard]] const std::map<std::string, kit::Meter, std::less<>>& sonicMeters() const { return sonicMeters_; }
     void drawLiveMidi(app::Engine& engine);
     // ADR-3419: the MIDI devices the input box lists; a test puts a stand-in here.
     std::function<std::vector<control::MidiDeviceInfo>()> listMidiDevices = [] { return control::listMidiInputs(); };
@@ -465,7 +473,6 @@ public:
 
 private:
     void drawAnalysis(app::Engine& engine);
-    void drawSonic(app::Engine& engine); // ADR-1020: the Sonic Garden diagnostic view
     void drawPerformanceDetail(app::Engine& engine, const FrameStats& stats);
     // §13. The dashboard: where the frame's time goes, what it contains, and the arms that take a
     // subsystem away. Separate from `drawPerformance`, which is Control's compact summary line.
@@ -605,6 +612,11 @@ private:
     // ADR-1521: the Inputs table's label being typed, per device channel.
     std::vector<std::array<char, 48>> liveInputLabels_;
     void drawLiveInputs(app::Engine& engine);
+    // ADR-3445: what the meters show. Stepped once a frame by whoever draws first.
+    std::vector<kit::Meter> channelMeters_;
+    std::map<std::string, kit::Meter, std::less<>> sonicMeters_;
+    kit::Meter inputMeter_ = kit::silentMeter();
+    int inputMeterFrame_ = -1;
     std::vector<control::MidiDeviceInfo> liveMidiDevices_;
     double liveLastScan_ = -1e9;
     double midiLastScan_ = -1e9;

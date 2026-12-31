@@ -2240,6 +2240,7 @@ void Application::initInspectWorkspace() {
     h.cleanView = [this]() -> bool* { return panel_ != nullptr ? &panel_->editor.cleanView : nullptr; };
     h.gizmoMode = [this]() -> ui::GizmoMode* { return panel_ != nullptr ? &panel_->editor.gizmoMode : nullptr; };
     h.transportPlaying = [this] { return engine_ != nullptr && engine_->isPlaying(); };
+    h.liveInputOpen = [this] { return engine_ != nullptr && engine_->hasLiveInput(); };
     h.frame = [this](bool all) {
         if (all) {
             frameAllRequested_ = true;
@@ -2702,7 +2703,10 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
     in.live.audioProblem = liveShow_ != nullptr ? liveShow_->problem() : std::string();
     in.live.audioDevice = settings_.live.audioInput;
     in.live.audioReceiving = live.audioReceiving;
-    in.live.audioLevelDb = live.audioLevelDb;
+    // ADR-3445: the same smoothed number Show setup shows.
+    in.live.audioLevelDb = panel_ != nullptr && ImGui::GetCurrentContext() != nullptr
+                               ? static_cast<float>(panel_->inputMeter(*engine_).number)
+                               : live.audioLevelDb;
     in.live.audioDropped = live.audioDropped;
     in.live.midiToFrameMs = live.midiToFrameMs;
     in.live.snapshotToFrameMs = live.snapshotToFrameMs;
@@ -5780,7 +5784,10 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 }
             }
         };
-        ui::keepMidiInput(*panel_, settings_, [this] { saveSettings(); }); // ADR-3419
+        ui::keepMidiInput(*panel_, settings_, [this] { // ADR-3419
+            saveSettings();
+            liveShow().personChoseMidiDevice(settings_.live.midiInput != "*"); // ADR-3444
+        });
         // ADR-1704: MIDI devices switched off in the MIDI panel are this machine's choice, kept with its other settings.
         engine_->control().setDisabledDevices(settings_.live.midiDisabled);
         ui::keepClockDevice(*engine_, panel_->midi, settings_, [this] { saveSettings(); }); // ADR-3359

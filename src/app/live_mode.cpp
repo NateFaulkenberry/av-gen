@@ -30,7 +30,7 @@ std::optional<bool> LiveShow::songAnswer() const {
     if (!engine_->hasSong()) {
         return std::nullopt;
     }
-    if (personOpened_ && engine_->hasLiveInput()) {
+    if (personChoseMidi_ || (personOpened_ && engine_->hasLiveInput())) {
         return true;
     }
     if (const auto it = settings_->live.reactsToInput.find(projectKey()); it != settings_->live.reactsToInput.end()) {

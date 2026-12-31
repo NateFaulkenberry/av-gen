@@ -373,7 +373,8 @@ void PerformWorkspace::drawRecord() {
         if (f.noSound) {
             muted("No sound", false);
         } else {
-            ImGui::ProgressBar(std::clamp(f.level, 0.0f, 1.0f), ImVec2(60.0f, ImGui::GetFontSize() * 0.6f), "");
+            recordMeter_.step(std::clamp(static_cast<double>(f.level), 0.0, 1.0), dt_, kit::kMeterFallPerSecond); // ADR-3445
+            ImGui::ProgressBar(static_cast<float>(recordMeter_.value), ImVec2(60.0f, ImGui::GetFontSize() * 0.6f), "");
         }
     } else if (!f.refusal.empty()) {
         muted(f.refusal, false);

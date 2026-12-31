@@ -92,11 +92,24 @@ TEST_CASE("Meters read the analysis and fall slowly", "[ui][edit][audio][adr2427
     CHECK(m.hasAudio);
     CHECK_THAT(m.bands[2], WithinAbs(1.0, 1e-6)); // clamped
     CHECK_THAT(m.tempoBpm, WithinAbs(118.5, 1e-9));
-    CHECK_THAT(meterStep(0.2f, 0.9f, 0.1), WithinAbs(0.9, 1e-6)); // rises at once
-    CHECK_THAT(meterStep(0.9f, 0.1f, 0.1), WithinAbs(0.65, 1e-6)); // falls 2.5 per second
+    CHECK(meterStep(0.2f, 0.9f, 0.05) > 0.8f); // most of the way in 50 ms (ADR-3445)
+    CHECK_THAT(meterStep(0.9f, 0.1f, 0.6), WithinAbs(0.68, 1e-4)); // falls 22 dB of 60 a second
     CHECK_THAT(meterStep(0.3f, 0.1f, 1.0), WithinAbs(0.1, 1e-6)); // never below the target
-    const Meters both = meterStep(m, Meters{}, 0.2);
-    CHECK_THAT(both.bands[0], WithinAbs(0.4, 1e-6));
+    const Meters both = meterStep(m, Meters{}, 0.6);
+    CHECK_THAT(both.bands[0], WithinAbs(0.68, 1e-4));
+    // One clipped peak is up at once and stays long enough to be seen, then comes down.
+    Meters clipped;
+    clipped.peak = 1.0f;
+    Meters held = meterStep(Meters{}, clipped, 1.0 / 60.0);
+    CHECK(held.peak > 0.97f);
+    for (int i = 0; i < 30; ++i) {
+        held = meterStep(held, Meters{}, 1.0 / 60.0);
+    }
+    CHECK(held.peak > 0.97f);
+    for (int i = 0; i < 240; ++i) {
+        held = meterStep(held, Meters{}, 1.0 / 60.0);
+    }
+    CHECK(held.peak == 0.0f);
     CHECK_FALSE(parseMeters(json::object()).hasAudio);
 }
 

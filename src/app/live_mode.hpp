@@ -44,6 +44,8 @@ public:
 
     // The person picked an audio input in Show setup this session (false: they picked none).
     void personOpenedInput(bool open);
+    // ...or a MIDI device in particular (false: they went back to all inputs). It does not silence a song.
+    void personChoseMidiDevice(bool one) { personChoseMidi_ = one; }
     // The run was given its sound on the command line (--input, --audio): the saved device does not replace it.
     void setCommandLineSound(bool given) { commandLineSound_ = given; }
 
@@ -69,6 +71,7 @@ private:
     AppSettings* settings_;
     Hooks hooks_;
     bool personOpened_ = false;
+    bool personChoseMidi_ = false;
     bool commandLineSound_ = false;
     bool active_ = false;
     std::uint64_t generation_ = 0;

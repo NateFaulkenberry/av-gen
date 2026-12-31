@@ -27,6 +27,7 @@
 
 #include "app/live_mode.hpp"
 #include "ui/kit/kit_logic.hpp"
+#include "ui/kit/meter_logic.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/go_live_gate.hpp"
@@ -125,6 +126,8 @@ public:
     void keepRides();
     void putRidesBack();
 
+    [[nodiscard]] const kit::Meter& recordMeter() const { return recordMeter_; } // ADR-3445, as last drawn
+
 private:
     std::string playingShown_;
     void perform(const studio::GoLiveStep& step);
@@ -164,6 +167,7 @@ private:
     bool strayHandled_ = false;
     double now_ = 0.0;
     double dt_ = 0.0;
+    kit::Meter recordMeter_; // ADR-3445
     std::size_t rungChoice_ = 0;
 };
 

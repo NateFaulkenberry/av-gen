@@ -73,6 +73,10 @@ void InspectEditor::ensureTabs() {
             host.openAdvanced();
         }
     };
+    env.soundRunning = [this] {
+        const inspect::InspectHost& studio = inspect_->host;
+        return !studio.transportPlaying || studio.transportPlaying() || (studio.liveInputOpen && studio.liveInputOpen());
+    };
     env.stemMeter = [this](const std::string& key, double gainDb) { return inspect_->stemMeter(key, gainDb); };
     env.selectStem = [this](const std::string& key) {
         store_->inspect(studio::InspectedSubject{studio::InspectedSubject::Kind::Stem, {}, key, {}});

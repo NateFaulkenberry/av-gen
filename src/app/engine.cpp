@@ -7215,7 +7215,7 @@ void Engine::syncResponseControls() {
         responseControls_ = sonic::ResponseControls{};
         return;
     }
-    const sonic::ResponseControls& d = activeSonicSetup()->response.controls;
+    const sonic::ResponseControls& d = (sonic_ ? *sonic_ : liveDefaults_).response.controls;
     const auto param = [&](const char* path, float fallback, float lo, float hi, float softLo, float softHi) {
         auto* p = params_.findAs<float>(path);
         if (p == nullptr) {
