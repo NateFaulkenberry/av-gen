@@ -6,6 +6,7 @@
 #include "ai/agent_roles.hpp"
 #include "ai/agent_tools.hpp"
 #include "ai/file_tools.hpp"
+#include "ai/web_tools.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 
@@ -122,16 +123,19 @@ TEST_CASE("A long files.list or files.search goes on where it stopped, with noth
     }
 }
 
-TEST_CASE("Claude's roles are never offered the file and agent tools", "[ai][gemini][files][adr3400]") {
+TEST_CASE("Claude's roles are never offered the file, agent and web page tools", "[ai][gemini][files][adr3400]") {
     app::Engine engine{app::EngineMode::Offline};
     ai::ControlPlane plane(engine, nullptr);
     std::vector<ai::Tool> theirs = ai::fileTools();
     for (ai::Tool t : ai::agentTools()) {
         theirs.push_back(std::move(t));
     }
+    for (ai::Tool t : ai::webTools()) {
+        theirs.push_back(std::move(t));
+    }
     for (const ai::Tool& t : theirs) {
         INFO(t.definition.name);
-        CHECK((ai::isFileTool(t.definition.name) || ai::isAgentTool(t.definition.name)));
+        CHECK((ai::isFileTool(t.definition.name) || ai::isAgentTool(t.definition.name) || ai::isWebTool(t.definition.name)));
         REQUIRE(plane.tools().find(t.definition.name) != nullptr);
         for (const char* role : {"avgen", "engine", "art", "reviewer"}) {
             CHECK_FALSE(ai::roleMayCall(role, t.definition.name, plane.tools()));
@@ -153,4 +157,68 @@ TEST_CASE("Claude's roles are never offered the file and agent tools", "[ai][gem
         CHECK(capabilities.find("\"" + t.definition.domain() + "\"") == std::string::npos);
     }
     CHECK_FALSE(ai::isFileTool("asset.list_importable"));
+}
+
+// ADR-3400: Downloads is a root of Studio's session so that a file there can be brought into the project. Gemini's own
+// list and search tools send what they find to Google, so they have no more of it than Claude's file tools do.
+TEST_CASE("files.list and files.search stay out of Downloads unless the person listed it", "[ai][gemini][files][adr3400]") {
+    Rig r{"files_downloads"};
+    const fs::path downloads = r.home / "Downloads";
+    gemini::put(downloads / "bank.csv", kSecret);
+    gemini::put(downloads / "Refs" / "ref.txt", "a reference");
+    gemini::put(downloads / "Song" / "lyrics.txt", "lantern");
+    fs::create_symlink(downloads, r.project / "to downloads");
+    app::Engine engine{app::EngineMode::Offline};
+    api::SessionOptions options = ai::studioSessionOptions();
+    options.permissions.readRoots = {downloads}; // as the application sets it
+    ai::ControlPlane plane(engine, nullptr, options);
+    const auto open = [&](const fs::path& folder) {
+        plane.setProject({});
+        engine.newComposition();
+        REQUIRE(engine.saveComposition(folder / "Mine.scene.json").has_value());
+        REQUIRE(engine.saveProject(folder / "Mine.json").has_value());
+        plane.setProject(folder);
+    };
+    const auto listed = [&](const std::vector<fs::path>& folders) {
+        std::vector<std::string> entries;
+        for (const fs::path& f : folders) {
+            entries.push_back(f.string());
+        }
+        plane.setReadableFolders(entries, r.access());
+        plane.session().pump();
+    };
+    const auto call = [&](const std::string& tool, json args) { return plane.session().call(tool, args); };
+    const auto refused = [&](const fs::path& folder) {
+        INFO(folder);
+        CHECK_FALSE(call("files.list", json{{"folder", folder.string()}, {"recursive", true}}).success);
+        CHECK_FALSE(call("files.search", json{{"folder", folder.string()}, {"text", kSecret}}).success);
+    };
+
+    listed({r.shelf});
+    open(r.project);
+    refused(downloads);
+    refused(downloads / "Refs");
+    refused(r.project / ".." / ".." / "home" / "Downloads");
+    refused(r.project / "to downloads");
+    CHECK(call("files.list", json::object()).success);
+    CHECK(call("files.list", json{{"folder", r.shelf.string()}}).success);
+    CHECK(call("asset.list_importable", json{{"folder", downloads.string()}}).success); // to bring a file in
+    // agy's own read_file is allowed the project and the listed folders, and Downloads is neither.
+    for (const fs::path& f : plane.readAccessNow().folders) {
+        CHECK(f != downloads);
+    }
+
+    listed({r.shelf, downloads / "Refs"}); // a folder inside it: that one and nothing else of it
+    CHECK(call("files.list", json{{"folder", (downloads / "Refs").string()}}).success);
+    refused(downloads);
+
+    listed({r.shelf, downloads});
+    CHECK(call("files.search", json{{"folder", downloads.string()}, {"text", "reference"}}).success);
+
+    listed({r.shelf});
+    open(downloads / "Song"); // a project kept in Downloads is still the open project
+    const auto here = call("files.search", json{{"text", "lantern"}});
+    REQUIRE(here.success);
+    CHECK_FALSE(here.result.at("matches").empty());
+    refused(downloads);
 }

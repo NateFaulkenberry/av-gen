@@ -7,6 +7,7 @@
 #include "ai/result_names_rule.hpp"
 #include "ai/sound_rule.hpp"
 #include "ai/studio_plugin.hpp"
+#include "ai/web_tools.hpp"
 #include "api/attach_endpoint.hpp"
 
 #include <fmt/format.h>
@@ -380,8 +381,8 @@ std::vector<AgentRole> agentRoles(const ArtApps& apps, const AgentPlan& plan, bo
 }
 
 bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools) {
-    // ADR-3400: Claude Code looks around and starts agents with its own tools. Who gets these is said where they are given.
-    if (isFileTool(tool) || isAgentTool(tool)) {
+    // ADR-3400, ADR-3430: Claude Code looks around, reads pages and starts agents with its own tools. Who gets these is said where they are given.
+    if (isFileTool(tool) || isAgentTool(tool) || isWebTool(tool)) {
         return false;
     }
     // ADR-3371: a list, not a rule about read-only tools: a tool added later is closed to the reviewer until it is named.

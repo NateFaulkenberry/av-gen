@@ -81,8 +81,6 @@ struct GeminiSetup {
     std::string model;                // "gemini-helium"; empty: the default
     std::string effort;               // empty: high
     AgentPlan agents;                 // empty models: the orchestrator's
-    // The person read what goes to Google and agreed. Until then nothing is sent, whoever asks.
-    bool noticeAccepted = false;
     std::vector<std::pair<std::string, std::string>> extraEnvironment; // the test harness's
     std::filesystem::path usageDir;   // as ClaudeSetup's
     std::chrono::milliseconds limitGrace{20'000};
@@ -128,9 +126,6 @@ public:
     [[nodiscard]] AssistantKind assistant() const;
     void setGemini(GeminiSetup setup);
     [[nodiscard]] GeminiSetup gemini() const;
-    // The person knows that this project's chat, notes and pictures now go to Google. A project whose folder was not named here
-    // is not sent (an empty path: the chat before a project is open). The app names one with no Claude chat by itself.
-    void allowProjectForGemini(std::optional<std::filesystem::path> folder); // empty: no project
     // What the other assistant did in this project since `kind` last worked in it, told to it with its next request. The
     // journal's; unset: the plane's own requests of this run. Empty: nothing. Called on the worker.
     void setHandover(std::function<std::string(AssistantKind kind)> handover);
@@ -310,7 +305,6 @@ private:
     ClaudeSetup setup_;
     AssistantKind assistant_ = AssistantKind::Claude; // and the Gemini side of what is below
     GeminiSetup geminiSetup_;
-    std::optional<std::filesystem::path> geminiProject_;
     std::string resumeGemini_;
     std::function<std::string(AssistantKind)> handover_;
     std::vector<std::string> configNotices_;

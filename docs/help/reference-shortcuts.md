@@ -36,7 +36,7 @@ reason, whichever way you reach it.
 | `Cmd+Shift+R` | in Perform, start or stop recording a take |
 | `Cmd+Z` | undo the last edit, whoever made it, you or an agent |
 | `Cmd+Shift+Z`, `Cmd+Y` | redo |
-| `Cmd+X`, `Cmd+C`, `Cmd+V` | cut, copy, paste |
+| `Cmd+X`, `Cmd+C`, `Cmd+V` | cut, copy, paste. In Create, `Cmd+V` also attaches a picture, or copied picture files, to your message |
 | `Cmd+D` | duplicate in place |
 | `Cmd+A`, `Cmd+Shift+A` | select every object, select none |
 | `Delete` | delete the selection |

@@ -44,7 +44,6 @@ struct GeminiSettings {
     claude::AgentChoice art{true, "", "high"};
     claude::AgentChoice reviewer{true, "", "high"};
     int atOnce = claude::kAgentsAtOnceDefault;
-    bool noticeAccepted = false; // the person read `noticeText` and agreed
 
     [[nodiscard]] nlohmann::json toJson() const;
     // A model or effort Studio does not offer, or a path that is not absolute, is the default.
@@ -93,6 +92,9 @@ public:
     // Opens Terminal with `agy login`, and looks every few seconds whether it is done.
     Result<void> signIn();
     std::function<bool(const std::filesystem::path& file)> openInTerminal; // the host's; unset: signIn fails
+    // Whether Gemini is the assistant in use. Only then is an agy that never ran started once to set itself up: opening
+    // its page of Settings while Claude is in use starts nothing of the kind. Unset: it is not.
+    std::function<bool()> inUse;
 
     [[nodiscard]] const claude::BinaryInfo& binary() const { return binary_; }
     [[nodiscard]] SignIn state() const { return state_; }

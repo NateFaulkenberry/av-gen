@@ -25,7 +25,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [job](#job) (4)
 - [lighting](#lighting) (1)
 - [material](#material) (2)
-- [midi](#midi) (7)
+- [midi](#midi) (8)
 - [modulation](#modulation) (6)
 - [nav](#nav) (8)
 - [output](#output) (1)
@@ -1252,6 +1252,18 @@ The project's and the scene's MIDI mappings and named control channels. `madeBy`
 Input: none.
 
 Output schema: `{"additionalProperties":false,"properties":{"audioInput":{"description":"The audio input that is open","type":["string","null"]},"channels":{"description":"Declared control channels: {name, signal, rest, pickup, mappings}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"live":{"description":"The project is a live project","type":"boolean"},"liveInputRunning":{"description":"Live signals are being computed in this session","type":"boolean"},"mappings":{"description":"Every mapping","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["mappings","channels","live","liveInputRunning","audioInput"],"type":"object"}`
+
+### `midi.recent_controls`: See which MIDI control was just moved
+
+MCP name `midi_recent_controls`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
+
+What the person moved on their MIDI devices lately, newest first, one entry per control: `controls` (knobs, faders, wheels, buttons) and, apart from them, `keys` (notes and key pressure). `kind`, `number` and `midiChannel` are what midi.add_mapping takes; a kind with `mappable: false` is for the person to learn in the MIDI panel. `value`, `lowest` and `highest` are as sent (0 to 127, pitch wheel 0 to 16383). `endless` is a relative knob: map it with `encoder` (absent: ask them to turn it both ways and read again). `mappedTo` lists what already uses it and who made that. It reads what has already arrived and does not wait: ask the person to move the control, then call it.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `withinSeconds` | number |  | >= 1.0, <= 600.0 | How far back to look (default 30) |
+
+Output schema: `{"additionalProperties":false,"properties":{"controls":{"description":"Newest first","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"devices":{"description":"The devices listened to","items":{"description":"A device's name","type":"string"},"type":"array"},"keys":{"description":"Newest first","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"listening":{"description":"A connected device is being listened to","type":"boolean"},"note":{"description":"Why there is nothing, or cannot be; empty otherwise","type":"string"},"withinSeconds":{"description":"How far back this looked","type":"number"}},"required":["controls","keys","listening","devices","withinSeconds","note"],"type":"object"}`
 
 ### `midi.add_mapping`: Add a MIDI mapping
 

@@ -623,6 +623,35 @@ class FromPackage(Bench):
         _, rc, text = self.agent({}, "update")
         self.assertIn("up to date", text)
 
+    def test_app_only_makes_the_projects_folder(self):
+        rc, text = self.once("from-package", "app")
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(os.listdir(self.p("home/Documents/AV Gen")), [])
+
+    def test_a_projects_folder_that_is_there_is_left_alone(self):
+        self.put("home/Documents/AV Gen/Harbour.avgen/project.json", "{}")
+        folder = self.p("home/Documents/AV Gen")
+        os.chmod(folder, 0o700)
+        before = os.stat(folder)
+        self.assertEqual(self.once("from-package", "app")[0], 0)
+        after = os.stat(folder)
+        self.assertEqual((after.st_ino, after.st_mode, after.st_mtime_ns), (before.st_ino, before.st_mode, before.st_mtime_ns))
+        self.assertEqual(self.get("home/Documents/AV Gen/Harbour.avgen/project.json"), "{}")
+
+    def test_a_documents_folder_that_refuses_does_not_stop_the_installation(self):
+        os.makedirs(self.p("home/Documents"))
+        os.chmod(self.p("home/Documents"), 0o500)
+        self.addCleanup(os.chmod, self.p("home/Documents"), 0o700)
+        rc, text = self.once("from-package", "app")
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(os.listdir(self.p("home/Documents")), [])
+        self.assertEqual(self.get("home/.avgen-install/way").strip(), "app")
+        self.assertTrue(os.access(self.p("home/.local/bin/avgen"), os.X_OK))
+
+    def test_a_rehearsal_makes_no_projects_folder(self):
+        self.assertEqual(self.once("--rehearse", "from-package", "app")[0], 0)
+        self.assertFalse(os.path.exists(self.p("home/Documents")))
+
     def test_app_again_keeps_everything(self):
         self.put("home/.avgen-install/setup", "everything\n")
         self.once("from-package", "app")
@@ -694,12 +723,21 @@ class Assistant(Bench):
         self.assertFalse(os.path.exists(self.p("home/.local/bin/claude")))
         self.assertEqual(self.get("home/.avgen-install/assistant").strip(), "none")
 
-    def test_gemini_is_offered_as_new_and_nothing_is_picked_for_the_person(self):
+    def test_gemini_is_offered_and_nothing_is_picked_for_the_person(self):
         asked, rc, text = self.agent({}, "--set", "setup=only")
         self.assertEqual((asked, rc), (["assistant"], 10))
         self.assertIn("answers: claude | gemini | both | none", text)
-        self.assertRegex(text, "Gemini.*from Google. New in AV Gen")
+        self.assertRegex(text, "Gemini.*from Google. It needs a Google account")
         self.assertRegex(text, "Claude.*from Anthropic")
+
+    def test_nothing_is_called_new(self):
+        texts = [SCRIPT, os.path.join(ROOT, "docs/install.md")]
+        for where, _, names in os.walk(os.path.join(ROOT, "tools/ci/pkg")):
+            texts += [os.path.join(where, n) for n in names if not n.startswith(".")]
+        self.assertGreaterEqual(len(texts), 8)
+        for name in texts:
+            with open(name, encoding="utf-8", errors="replace") as f:
+                self.assertNotRegex(f.read(), r"(?i)new in AV Gen|\(new\)", name)
 
     def test_gemini_can_be_left_out(self):
         self.put("install.sh", self.get("install.sh").replace("\nOFFER_GEMINI=1 ", "\nOFFER_GEMINI=0 "))
@@ -804,8 +842,8 @@ class Gemini(Bench):
             asked, rc, text = self.agent(answers, *cmd, *extra)
             self.assertEqual((asked[-1], rc), ("accept_gemini", 10), text)
             before = text.split("@@ASK accept_gemini")[0]
-            for said in ("are sent to Google", "antigravity.google/terms", "New in AV Gen" if name != "list" else "new in AV Gen", "staff and contractors may view it", "Google keeps this until you ask it to delete it", "Enable Telemetry", "anything confidential",
-                         "Passwords, keys and sign-in folders stay closed", "scripts in Blender and Houdini", "it can't open pages"):
+            for said in ("are sent to Google", "antigravity.google/terms", "It works through Antigravity CLI", "staff and contractors may view it", "Google keeps this until you ask it to delete it", "Enable Telemetry", "anything confidential",
+                         "Passwords, keys and sign-in folders stay closed", "scripts in Blender and Houdini", "read public web pages"):
                 self.assertIn(said, before)
             self.assertIn("@@ASK accept_gemini (accept)", text)
             self.assertNotIn("suggested", text.split("@@ASK accept_gemini")[1])

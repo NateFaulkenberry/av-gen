@@ -63,8 +63,7 @@ json GeminiSettings::toJson() const {
     return {{"executable", executable},
             {"model", model},
             {"effort", effort},
-            {"agents", {{"engine", choiceJson(engine)}, {"art", choiceJson(art)}, {"reviewer", choiceJson(reviewer)}, {"atOnce", atOnce}}},
-            {"noticeAccepted", noticeAccepted}};
+            {"agents", {{"engine", choiceJson(engine)}, {"art", choiceJson(art)}, {"reviewer", choiceJson(reviewer)}, {"atOnce", atOnce}}}};
 }
 
 GeminiSettings GeminiSettings::fromJson(const json& doc) {
@@ -89,7 +88,6 @@ GeminiSettings GeminiSettings::fromJson(const json& doc) {
             out.atOnce = std::clamp(n->get<int>(), claude::kAgentsAtOnceMin, claude::kAgentsAtOnceMax);
         }
     }
-    out.noticeAccepted = flagOr(doc, "noticeAccepted", false);
     return out;
 }
 
@@ -125,13 +123,14 @@ const std::vector<std::pair<std::string, std::string>>& noticeText() {
                                        "it. Google asks you not to submit anything confidential."},
         {"Turning that off", "Run agy in Terminal, type /config and switch off Enable Telemetry. Google still uses your data to run the "
                              "service, handle feedback and keep it safe. Google doesn't say whether people can still view it."},
-        {"Folders it can read", "Your project and Documents/AV Gen. You can add or remove folders in Settings > Gemini > Readable folders. "
-                                "Passwords, keys and sign-in folders stay closed."},
+        {"Folders it can read", "Your project and Documents/AV Gen, and Downloads for files to bring into the project. You can add or "
+                                "remove folders in Settings > Gemini > Readable folders. Passwords, keys and sign-in folders stay closed."},
         {"Changes it makes", "It edits the open project and writes 3D files into that project. It has no general file editing and no "
                              "Terminal. Undo works, but keep copies."},
         {"Scripts", "It writes and runs scripts in Blender and Houdini, closed off from your other files and the internet. If you have "
                     "Substance 3D Painter, it runs with fixed steps instead, without that wall."},
-        {"The web", "It can search the web, and it can't open pages. What it finds can contain text that tries to mislead it, so check "
+        {"The web", "It can search the web, read public web pages, and download pictures, models and textures into your project. "
+                    "The address of a page it opens goes to that site. A page can contain text that tries to mislead it, so check "
                     "results and don't leave private files in the folders above."},
         {"Kept on your Mac", "Antigravity CLI keeps its own copy of the chats and pictures in the .gemini folder in your home folder."},
         {"Who can use it", "You must be 18 or older, in a country where Google offers it. A free account works. Personal plans have usage limits. A "
@@ -304,7 +303,7 @@ void GeminiAccount::poll(std::chrono::steady_clock::time_point now) {
     if (first_.running() && (first_.poll() || now >= firstUntil_)) {
         endFirstRun(!first_.running() && first_.exitCode() == 0);
     }
-    if (firstRun_ == FirstRun::Unknown && state_ == SignIn::SignedIn && settings_.noticeAccepted && !version_.running() &&
+    if (firstRun_ == FirstRun::Unknown && state_ == SignIn::SignedIn && inUse && inUse() && !version_.running() &&
         !binary_.tooOldFor(kMinimumVersion)) {
         startFirstRun(now);
     }

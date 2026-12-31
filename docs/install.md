@@ -12,7 +12,7 @@ production.
    one is explained first, and you can say no to any of them.
 
 You can start with the first and add to it later. For either one you also choose the assistant that builds scenes from
-your words: Claude, Gemini (new), both, or none. Everything you do by hand works without one.
+your words: Claude, Gemini, both, or none. Everything you do by hand works without one.
 
 ## With a double-click
 
@@ -131,10 +131,11 @@ You read this before anything is installed or signed in, and nothing happens wit
 assistants, you accept each one separately.
 
 **Claude, from Anthropic.** Your messages, notes and attached files, pictures of your scene, and any file Claude reads are
-sent to Anthropic, under the terms of your account. Claude can read the open project and `Documents/AV Gen`, and folders
-you add in Settings > Claude > Readable folders.
+sent to Anthropic, under the terms of your account. Claude can read the open project and `Documents/AV Gen`, `Downloads` for
+files to bring into the project, and folders you add in Settings > Claude > Readable folders. It can search and read web pages,
+and download pictures, models and textures from them into your project.
 
-**Gemini, from Google (new).** It works through Antigravity CLI, Google's command-line tool, with your Google account.
+**Gemini, from Google.** It works through Antigravity CLI, Google's command-line tool, with your Google account.
 
 - **Leaves your Mac:** your messages, notes and attached files, pictures of your scene, and any file Gemini reads are sent
   to Google, under its Antigravity terms, which you accept by using it: [antigravity.google/terms](https://antigravity.google/terms).
@@ -144,7 +145,8 @@ you add in Settings > Claude > Readable folders.
   antigravity-support@google.com for that). Google asks you not to submit anything confidential.
 - **Turning that off:** run `agy` in Terminal, type `/config` and switch off Enable Telemetry. Google still uses your data to
   run the service, handle feedback and keep it safe. Google doesn't say whether people can still view it.
-- **What it can read:** the open project and `Documents/AV Gen`, and folders you add in Settings > Gemini > Readable folders.
+- **Folders it can read:** your project and `Documents/AV Gen`, and `Downloads` for files to bring into the project. You can
+  add or remove folders in Settings > Gemini > Readable folders. Passwords, keys and sign-in folders stay closed.
 - **Kept on your Mac:** Antigravity CLI keeps its own copy of the chats and pictures in `~/.gemini`.
 - **Set up once:** after you agree and sign in, AV Gen starts Antigravity CLI once in an empty folder so that it can make its own
   files. No message is sent to Gemini.
@@ -152,7 +154,8 @@ you add in Settings > Claude > Readable folders.
   be paused in AV Gen until it has been checked. Your chat stays.
 - **Changes and scripts:** it edits the open project, and writes and runs scripts in Blender and Houdini, closed off from your
   other files and the internet. Substance 3D Painter runs with fixed steps instead, without that wall.
-- **The web:** it can search, and it can't open pages.
+- **The web:** it can search the web, read public web pages, and download pictures, models and textures into your project.
+  The address of a page it opens goes to that site. AV Gen fetches each page and shows its site in the chat.
 - You must be 18 or older, in a country where Google offers it. A free account works. Personal plans have usage limits. A work
   or school account works only if its administrator has set Antigravity up.
 

@@ -22,6 +22,7 @@
 
 #include "ai/agent_task.hpp"
 #include "assets/archive_extract.hpp"
+#include "platform/pasteboard.hpp"
 #include "app/workspace_journal.hpp"
 #include "ui/ai_panel_logic.hpp"
 #include "ui/workspace/review_set_logic.hpp"
@@ -53,6 +54,10 @@ class ControlPlane;
 namespace avgen::ui {
 class EditHistory;
 } // namespace avgen::ui
+
+namespace avgen::ai {
+struct FileAccessEnv;
+}
 
 namespace avgen::ui::workspace {
 
@@ -285,8 +290,6 @@ enum class AssistantStep : std::uint8_t {
     None,
     Choose,  // Claude or Gemini
     SetUp,   // Gemini: agy is missing, too old or signed out (`ComposerFacts::problem`)
-    Notice,  // Gemini: what goes to Google
-    Project, // Gemini: this project went to Claude until now
 };
 // What Create cannot see itself: the settings, and the person's agy.
 struct AssistantFacts {
@@ -309,7 +312,36 @@ struct ComposerFacts {
     std::size_t waiting = 0;  // messages Studio holds: the running request takes none, or gave them back unread
     std::size_t openNotes = 0; // notes that go with the next message (Send carries them)
     bool showActive = false;  // a show is running: nothing is sent on its own
+    std::string blocked;      // ADR-3425: why the agents can't work in this project's folder ("": they can)
 };
+// ADR-3425: what stands between the agents and the open project, as the application sees it.
+struct ProjectAccessFacts {
+    bool gone = false;       // renamed, moved or deleted while open (ADR-3414)
+    std::string followsWhen; // gone, and AV Gen goes on in its new place when this is so ("the render ends")
+    bool closed = false;     // the folder is, or is inside, a place no agent may read (ai/file_access.hpp)
+    bool readOnly = false;   // the folder cannot be written
+};
+// What the message box shows about it.
+struct AgentAccess {
+    std::string blocked;      // the line when nothing can be sent ("": it can)
+    bool offerSaveCopy = false;
+    std::size_t outside = 0;  // files the project uses that are outside it and that the agents cannot read anyway
+    bool importable = false;  // ... and Import into Project would bring at least one of them in
+};
+[[nodiscard]] AgentAccess agentAccessFor(const ProjectAccessFacts& facts);
+// Whether `folder`, links followed, is or is inside a place no agent may read (`env`: whose Mac this is).
+[[nodiscard]] bool folderClosedToAgents(const std::filesystem::path& folder, const ai::FileAccessEnv& env);
+// "3 files are outside this project, so the agents may not be able to open them." ("" for none).
+[[nodiscard]] std::string outsideFilesLine(std::size_t files);
+// Of the project's outside files, those the agents cannot read anyway. `listed` is the first of them (absolute paths, with
+// whether Import into Project takes that kind), `total` how many there are; those not listed are counted. A file under one
+// of `readable` (the readable folders, and the files that come with the app) does not count.
+struct OutsideFile {
+    std::filesystem::path path;
+    bool importable = false;
+};
+[[nodiscard]] AgentAccess withOutsideFiles(AgentAccess access, const std::vector<OutsideFile>& listed, std::size_t total,
+                                           const std::vector<std::filesystem::path>& readable);
 // Send: while an iteration runs, Send delivers the message into it (ADR-3272), or keeps it ("N waiting") when it takes none
 // now; otherwise it starts one with the waiting messages and the draft. (During a show the registry holds Send: it is not live-safe.)
 [[nodiscard]] session::Gate sendGate(const ComposerFacts& f);
@@ -347,6 +379,19 @@ void nameIterationEdits(const IterationLog& log, EditHistory& history, std::set<
 // on a failure `error` says why and the path is empty.
 [[nodiscard]] std::filesystem::path copyReference(const std::filesystem::path& source, const std::filesystem::path& folder,
                                                   std::string& error);
+// ADR-3423: what Cmd+V does with what is on the clipboard.
+enum class PasteKind : std::uint8_t { Text, Files, Picture };
+// Copied picture files are attached. A picture with no words of its own is attached (a screenshot, a browser's Copy Image,
+// also when it brings only the picture's address); where there are words, the words are pasted.
+[[nodiscard]] PasteKind pasteKind(const platform::PasteboardContents& contents);
+// The files of `files` that are pictures, by their name.
+[[nodiscard]] std::vector<std::filesystem::path> pictureFiles(const std::vector<std::filesystem::path>& files);
+// Writes a pasted picture as `<folder>/references/Pasted picture N.<ext>`, the first N not in use. On a refusal (too large,
+// not a picture, the folder cannot be written) nothing is left and `error` says why.
+inline constexpr std::size_t kPastedPictureBytes = 100u * 1024u * 1024u;
+inline constexpr std::uint64_t kPastedPicturePixels = 8192ull * 8192ull; // what AV Gen decodes of a reference picture
+[[nodiscard]] std::filesystem::path writePastedPicture(const platform::PasteboardPicture& picture,
+                                                       const std::filesystem::path& folder, std::string& error);
 // ADR-3088: an attached archive (assets::isArchiveFile). Copied into `<folder>/references/` as copyReference does, then
 // unpacked from that copy into `references/<archive name>/` (`-2`, `-3`... when taken; never over anything). On a
 // refusal (a zip bomb, zip-slip, too many files...) neither the copy nor a folder is left and the message says why.
@@ -427,6 +472,7 @@ public:
         std::function<void()> notesSent;      // notes went with a message
         std::function<AssistantFacts()> assistant; // ADR-3400; unset: Claude, as it was
         std::function<void()> leaving;        // another project is about to be adopted; the journal is still the old one's
+        std::function<std::string()> blocked; // ADR-3425: why the agents can't work here; what is held stays held
     };
     Host host;
 
@@ -473,9 +519,6 @@ public:
     [[nodiscard]] std::uint64_t journalWrites() const { return journalWrites_; }
     [[nodiscard]] JournalFacts journalFacts() const;
     [[nodiscard]] ComposerFacts composerFacts(bool hasText) const;
-    // ADR-3400: Claude had this project last and the person has not said that it may go to Google now.
-    [[nodiscard]] bool projectNeedsConsent() const;
-    void consentProject();
     // Bumps on every project reset.
     [[nodiscard]] std::uint64_t resets() const { return resets_; }
     // C1: the project's review set and what it has rendered (read from the journal when the project is adopted).
@@ -543,8 +586,6 @@ private:
     std::string lastSession_;
     std::string lastGemini_;            // ADR-3400: as those two, for Gemini's conversation
     std::uint64_t geminiGeneration_ = 0;
-    [[nodiscard]] const Iteration* lastForClaude() const; // Claude's newest iteration, when Gemini has not worked since
-    std::string consentedAfter_;        // the iteration of Claude's the person agreed after
     std::uint64_t sessionGeneration_ = 0;
 };
 
