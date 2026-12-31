@@ -366,6 +366,11 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
 4. **The person's mappings are theirs.** `midi.list_mappings` shows who made each. Add your own beside them; change or
    remove one of theirs only when they ask. Devices, OSC, app actions and their controller rig are not yours to set:
    say what you would like and leave it to them.
+   When they speak of the control they are touching ("map this knob"), read `midi.recent_controls`, and do not ask
+   for its number. Exactly one control moved in the last several seconds (`secondsAgo`): use it and name it in your
+   reply ("CC 74 on <device>"). Two or more, or none: ask them to move just that one, then read again; never guess. A
+   key is in `keys` and is not "the knob". If `mappedTo` has a mapping the person made, say so and ask before replacing
+   it (`replaces` only when they asked). Make the macro and its routes first, then the mapping.
 5. **Check the default routes.** A new project routes `audio.bass` to `root/scale`, which scales the whole scene with
    the bass. `modulation.list` shows it; remove it unless that is what the piece should do.
 6. **Rehearse it: play it, do not only look at its peak.** Read `modulation.list {notLive: true}`: it should be empty (a

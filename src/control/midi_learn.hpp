@@ -18,6 +18,7 @@
 #include "control/midi.hpp"
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -104,6 +105,12 @@ public:
         std::uint32_t repeats = 1; // messages folded into this row by coalescing
         std::uint16_t matched = 0; // mappings it moved
         bool ignored = false;      // its device is switched off
+        // What the messages folded into this row reached, in the message's own units (midiRawValue), which of the 128
+        // data bytes they sent, and whether one was sent twice running (what an endless knob does).
+        std::uint16_t low = 0;
+        std::uint16_t high = 0;
+        bool repeated = false;
+        std::bitset<128> seen{};
     };
     void push(const MidiMessage& message, double seconds, std::uint16_t matched, bool ignored);
     void clear();
@@ -124,6 +131,25 @@ private:
     bool coalesce_ = true;
     bool showClock_ = false;
 };
+
+// The number a message carries as its value: 14 bits for pitch bend and NRPN/RPN, otherwise data2.
+[[nodiscard]] std::uint16_t midiRawValue(const MidiMessage& message);
+
+// One physical control the monitor heard lately: every row of one device, channel, kind and number put together.
+struct MidiRecentControl {
+    MidiMessage message{};     // the newest message of it
+    double seconds = 0.0;      // when that was
+    std::uint16_t value = 0;   // the current value (a note: the velocity of its last press)
+    std::uint16_t low = 0;
+    std::uint16_t high = 0;
+    bool held = false;         // notes: the key is down
+    bool endless = false;      // it looks like a relative encoder
+    std::string_view encoder;  // which kind ("relative-2c", ...), "" when what was heard does not say
+    bool switchedOff = false;  // its device is switched off on this machine
+};
+// What moved in the last `within` seconds, newest first. Notes are kind NoteOn. Left out: clock, transport and other
+// system messages, program changes, bank select and channel-mode CCs, and the CCs that only spell out an NRPN/RPN.
+[[nodiscard]] std::vector<MidiRecentControl> midiRecentControls(const MidiMonitor& monitor, double now, double within);
 
 // One monitor line: "CC 74  92/127", "Note On C4 vel 108", "Pitch bend centre +18%", "NRPN 1234 = 8192 (14-bit)".
 [[nodiscard]] std::string midiMessageDescription(const MidiMessage& message);
