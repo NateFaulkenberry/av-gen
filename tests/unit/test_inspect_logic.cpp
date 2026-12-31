@@ -298,7 +298,7 @@ TEST_CASE("Stem meters are truthful: nothing when stopped or silent, something w
     CHECK(shown < 0.01);
 }
 
-TEST_CASE("Go to's @ and # rows come from find_nodes and asset.search", "[ui][inspect][goto]") {
+TEST_CASE("Go to's @ and # rows come from find_nodes and asset.list", "[ui][inspect][goto]") {
     const auto nodes = foundNodes(json{{"nodes", {{{"name", "m1"}, {"kind", "gltf"}, {"parent", "band"}}}},
                                        {"matched", 1}});
     REQUIRE(nodes.size() == 1);

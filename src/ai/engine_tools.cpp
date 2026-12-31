@@ -2735,8 +2735,13 @@ void registerParameterTools(ToolRegistry& registry) {
     // an arbitrary-file-read primitive handed to a language model.
     // ADR-2156: the catalogue walks the read roots and, when the session may read it, the open project's
     // folder -- write roots are readable, and a project in one has assets an agent must be able to list.
-    const auto catalogFor = [](const ToolContext& ctx, bool* cut) {
-        std::vector<std::filesystem::path> roots = ctx.paths().readRoots();
+    // ADR-3442: `ownOnly` stays in that folder. The other roots hold the person's Desktop and Downloads, and macOS asks
+    // about each as soon as it is listed.
+    const auto catalogFor = [](const ToolContext& ctx, bool* cut, bool ownOnly = false) {
+        std::vector<std::filesystem::path> roots;
+        if (!ownOnly) {
+            roots = ctx.paths().readRoots();
+        }
         const std::filesystem::path folder = ctx.paths().projectFolder();
         if (!folder.empty() && ctx.paths().forRead(folder.string())) {
             roots.push_back(folder);
@@ -2769,7 +2774,7 @@ void registerParameterTools(ToolRegistry& registry) {
         needs(readOnly(), {"read"}),
         [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
             bool cut = false;
-            auto catalog = catalogFor(ctx, &cut);
+            auto catalog = catalogFor(ctx, &cut, args.value("source", std::string{}) == "project");
             if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
             // ADR-2667: filter by source BEFORE the limit, so a project's own files are never cut off by the
             // thousands of other assets listed ahead of them.
