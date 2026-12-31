@@ -75,7 +75,7 @@ TEST_CASE("The agents are said to be unable to work for a moved, closed or unwri
 
 TEST_CASE("Send is held, with the reason, while the agents can't work here", "[unit][chat-access]") {
     ws::ComposerFacts f;
-    f.projectOpen = f.hasText = f.signedIn = true;
+    f.projectOpen = f.hasText = f.configured = true;
     REQUIRE(ws::sendGate(f).enabled());
     f.blocked = "The agents can't work here: this folder can't be changed.";
     CHECK_FALSE(ws::sendGate(f).enabled());
@@ -195,14 +195,3 @@ TEST_CASE("A picture that cannot be pasted says so and leaves nothing", "[unit][
     fs::permissions(project, fs::perms::owner_write, fs::perm_options::add);
     CHECK_FALSE(fs::exists(project / "references"));
 }
-
-#ifdef __APPLE__
-TEST_CASE("Bytes that are no picture are not made into a PNG", "[unit][chat-access][paste]") {
-    Folder f("convert");
-    const auto ok = platform::pictureAsPng(png(f));
-    REQUIRE(ok.has_value());
-    CHECK(assets::imageSizeFromMemory(*ok)->width == 4);
-    const std::vector<std::uint8_t> junk{'n', 'o', 't', ' ', 'a', ' ', 'p', 'i', 'c', 't', 'u', 'r', 'e'};
-    CHECK_FALSE(platform::pictureAsPng(junk).has_value());
-}
-#endif

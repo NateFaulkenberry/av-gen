@@ -430,6 +430,15 @@ TEST_CASE("Create: copied picture files are attached, and a picture that cannot 
     CHECK(s.create.draft() == "these and words");
 }
 
+TEST_CASE("Bytes that are no picture are not made into a PNG", "[ui][chat-access][paste]") {
+    Studio s;
+    const auto ok = platform::pictureAsPng(s.picture());
+    REQUIRE(ok.has_value());
+    CHECK(assets::imageSizeFromMemory(*ok)->width == 64);
+    const std::vector<std::uint8_t> junk{'n', 'o', 't', ' ', 'a', ' ', 'p', 'i', 'c', 't', 'u', 'r', 'e'};
+    CHECK_FALSE(platform::pictureAsPng(junk).has_value());
+}
+
 // `[.chat-access-look]` (hidden): each state of the message box in both themes, into PNGs.
 // AVGEN_LOOK_DIR=<folder> avgen_render_tests '[chat-access-look]'.
 TEST_CASE("Create: pictures of the message box's states", "[.chat-access-look]") {
