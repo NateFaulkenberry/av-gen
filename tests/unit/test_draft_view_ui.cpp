@@ -524,7 +524,7 @@ TEST_CASE("D2-3: moving the camera drops the still, and the file stays in the re
     const auto cards = ui::workspace::parseOutputs(outputs);
     REQUIRE(cards.size() == 1);
     CHECK(cards[0].image == file.string());
-    CHECK_FALSE(cards[0].draft);
+    CHECK_FALSE(cards[0].isFinal.has_value());
     fs::remove_all(folder);
 }
 
