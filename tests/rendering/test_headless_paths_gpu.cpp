@@ -493,6 +493,7 @@ TEST_CASE("render job: costs handed over by another job are doubted, once", "[gp
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     const fs::path project = wrapScene("examples/labs/lighting-lab.scene.json", "handed-costs");
     const auto book = std::make_shared<gpu::SliceBook>();
+    std::uint32_t again = 0; // warm-ups that drew once more after a compile, which counts as a change of its own
     const auto measuredBy = [&](const std::string& out) {
         // Dear enough to be doubted after a change, cheap enough to go out whole without one.
         book->learnWhole("scene-pass", static_cast<double>(kW) * kH, 60.0);
@@ -532,13 +533,14 @@ TEST_CASE("render job: costs handed over by another job are doubted, once", "[gp
              at = text.find("measuring 'scene-pass'", at + 1)) {
             ++times;
         }
+        again += text.find("the warm-up frame is drawn once more") != std::string::npos ? 1u : 0u;
         return times;
     };
     // Once: by the warm-up's renderer. The job's own renderer draws the same moment and takes its word.
     CHECK(measuredBy("handed-costs-1") == 1);
-    CHECK(book->changes() == 1);
+    CHECK(book->changes() == 1 + again);
     CHECK(measuredBy("handed-costs-2") == 1);
-    CHECK(book->changes() == 2);
+    CHECK(book->changes() == 2 + again);
 }
 
 // ADR-1805: the warm-up leaves out what has no pipeline yet, a glass's own pass among them. That pass was measured in the

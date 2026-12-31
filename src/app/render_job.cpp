@@ -359,6 +359,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                 // It drew stand-ins, and left out what had no pipeline yet. Once more with the real ones, so that the job's
                 // own renderer meets no pass that nobody measured.
                 warmMeasured_ = true;
+                log::debug("render: the warm-up frame is drawn once more, with the programs it waited for");
                 warm_->slicer().doubt();
                 stage_ = StartStage::WarmSubmit;
                 break;
