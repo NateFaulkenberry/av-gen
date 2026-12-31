@@ -312,9 +312,9 @@ struct ComposerFacts {
     std::size_t waiting = 0;  // messages Studio holds: the running request takes none, or gave them back unread
     std::size_t openNotes = 0; // notes that go with the next message (Send carries them)
     bool showActive = false;  // a show is running: nothing is sent on its own
-    std::string blocked;      // ADR-3422: why the agents can't work in this project's folder ("": they can)
+    std::string blocked;      // ADR-3425: why the agents can't work in this project's folder ("": they can)
 };
-// ADR-3422: what stands between the agents and the open project, as the application sees it.
+// ADR-3425: what stands between the agents and the open project, as the application sees it.
 struct ProjectAccessFacts {
     bool gone = false;       // renamed, moved or deleted while open (ADR-3414)
     std::string followsWhen; // gone, and AV Gen goes on in its new place when this is so ("the render ends")
@@ -472,7 +472,7 @@ public:
         std::function<void()> notesSent;      // notes went with a message
         std::function<AssistantFacts()> assistant; // ADR-3400; unset: Claude, as it was
         std::function<void()> leaving;        // another project is about to be adopted; the journal is still the old one's
-        std::function<std::string()> blocked; // ADR-3422: why the agents can't work here; what is held stays held
+        std::function<std::string()> blocked; // ADR-3425: why the agents can't work here; what is held stays held
     };
     Host host;
 

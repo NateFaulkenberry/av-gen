@@ -1,4 +1,4 @@
-// ADR-3422, ADR-3423: the message box by REAL ImGui mouse and keyboard input through the real Create workspace: the line
+// ADR-3425, ADR-3423: the message box by REAL ImGui mouse and keyboard input through the real Create workspace: the line
 // that says why the agents can't work here, the gate on Send and Enter, Save a Copy keeping what was written, the line
 // about outside files, and Cmd+V with pictures. Headless ImGui: no window, no GPU. Claude Code is the stand-in.
 //

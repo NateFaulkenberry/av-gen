@@ -528,7 +528,7 @@ private:
     // A file dropped on the window while Create shows an open project: it is an attachment for the next message, not
     // something to open. False when it is not (another workspace, no project folder, or a project file).
     bool attachDropped(const std::string& path);
-    // ADR-3422: whether the agents can work on the open project, for Create's message box.
+    // ADR-3425: whether the agents can work on the open project, for Create's message box.
     [[nodiscard]] ui::workspace::AgentAccess agentAccess();
     std::string accessFolder_; // the folder `accessFolderClosed_` was asked of
     bool accessFolderClosed_ = false;

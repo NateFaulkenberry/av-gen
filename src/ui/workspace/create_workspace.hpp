@@ -126,7 +126,7 @@ public:
     std::function<void(std::function<void(std::vector<std::string>)>)> pickFiles;
     // ADR-3423: the clipboard, for Cmd+V in the message box; null: text only, as ImGui pastes it.
     platform::Pasteboard* pasteboard = nullptr;
-    // ADR-3422: whether the agents can work on the open project, asked each frame; unset: they can.
+    // ADR-3425: whether the agents can work on the open project, asked each frame; unset: they can.
     std::function<AgentAccess()> agentAccess;
     std::function<void()> importOutside; // Overview's "Import all"
     // Moves when the world is replaced (a project opened or made). Save As does not move it, so what is in the message box
@@ -237,7 +237,7 @@ public:
         return out;
     }
     [[nodiscard]] float composerBoxHeightNow() const { return composerBoxH_; }
-    // ADR-3422: what the line above the message box says now ("": no line).
+    // ADR-3425: what the line above the message box says now ("": no line).
     [[nodiscard]] std::string accessLine() const;
 
     // Files attached to the next message. A model or audio file goes in through the project's import tools (assets/models,

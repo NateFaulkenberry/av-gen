@@ -1,4 +1,4 @@
-// ADR-3422, ADR-3423: when the agents can't work in a project's folder, and what Cmd+V does with the clipboard. The
+// ADR-3425, ADR-3423: when the agents can't work in a project's folder, and what Cmd+V does with the clipboard. The
 // decisions on their own; the message box with real input is tests/rendering/test_ui_chat_access_input.cpp. Nothing here
 // reads or writes this computer's clipboard.
 

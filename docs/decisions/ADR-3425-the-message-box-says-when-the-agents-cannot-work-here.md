@@ -1,4 +1,4 @@
-# ADR-3422: The message box says when the agents can't work in the project's folder
+# ADR-3425: The message box says when the agents can't work in the project's folder
 
 Status: accepted.
 
