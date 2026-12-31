@@ -17,7 +17,7 @@
 2. **Gated like Edit.** It needs a project and is refused inside performance mode ("Leave Perform first"). Leaving Perform
    lands back on it when that is where the person went from.
 3. **Sections**, top to bottom: Go live (with the set list's summary), Set list (order, remove, add the open project or a
-   file; each entry cold or missing, ADR-2425), Devices (audio input and the inputs table, MIDI, OSC), Outputs and shares,
+   file; each entry missing or not, ADR-2425), Devices (audio input and the inputs table, MIDI, OSC), Outputs and shares,
    Projection, Live quality (the rung, smoothing, anti-aliasing). The set list and Go live lead because they are what the
    person comes to check; the page scrolls. Each of the five Live sections is the Live panel's own code, hosted in place: the
    panel's `drawLive` was cut into `drawLiveProjection`, `drawLiveQuality`, `drawLiveAudio`, `drawLiveMidi` and
@@ -35,7 +35,7 @@
    held, and renders wait."), and while one is up it names the reasons and says what ends it. The banner itself is the
    engine's (`session.info.show`), unchanged.
 6. **Go live** is the existing gate (ADR-2407): the button calls `PerformWorkspace::requestGoLive`. The row above it
-   summarises the set list (entries, cold, missing). A cold or missing entry warns; it does not block.
+   summarises the set list (entries, missing). A missing entry warns; it does not block.
 
 ## Consequences
 

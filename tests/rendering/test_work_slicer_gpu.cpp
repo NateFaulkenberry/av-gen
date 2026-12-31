@@ -27,10 +27,15 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace avgen;
@@ -307,7 +312,29 @@ TEST_CASE("a frame drawn in bands is the frame drawn whole", "[gpu][renderer][sl
 
 // Screen derivatives are where a band can differ: `fwidth` came out unlike the whole pass's when a band ended off a
 // multiple of 32 rows. Every effect that draws its own geometry, one at a time, on the picture before tone mapping.
-TEST_CASE("an effect's own geometry is the same in bands", "[gpu][renderer][slices][effects][adr3274]") {
+namespace {
+
+// The effects that draw geometry of their own. Seventeen of them take over four minutes, so they are shared out among several
+// cases; `EFFECT_BANDS_CASE` notes what each one draws, and the last case fails if one is in none of them, or in two.
+constexpr world::EffectKind kOwnGeometry[] = {
+    world::EffectKind::Trail,         world::EffectKind::EnergyShield, world::EffectKind::Portal,
+    world::EffectKind::Plasma,        world::EffectKind::ForceField,   world::EffectKind::ChargeUp,
+    world::EffectKind::LightBeam,     world::EffectKind::Halo,         world::EffectKind::Bubble,
+    world::EffectKind::RealityTear,   world::EffectKind::Lightning,    world::EffectKind::Arc,
+    world::EffectKind::ElectricField, world::EffectKind::Discharge,    world::EffectKind::Shockwave,
+    world::EffectKind::Ripple,        world::EffectKind::GroundPulse};
+
+std::vector<world::EffectKind>& sharedOut() {
+    static std::vector<world::EffectKind> kinds;
+    return kinds;
+}
+
+bool share(std::initializer_list<world::EffectKind> kinds) {
+    sharedOut().insert(sharedOut().end(), kinds);
+    return true;
+}
+
+void checkOwnGeometry(std::initializer_list<world::EffectKind> kinds) {
     using K = world::EffectKind;
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
@@ -319,9 +346,7 @@ TEST_CASE("an effect's own geometry is the same in bands", "[gpu][renderer][slic
              { "kind": "orb", "name": "floor", "position": [0, -0.6, 0], "scale": [30.0, 0.15, 30.0] } ],
   "entities": [ { "name": "craft", "node": "craft", "seed": 7,
                   "behaviors": [ { "kind": "orbit", "radius": 10.0, "rate": 30.0, "authority": "simulation" } ] } ] })";
-    for (const K kind : {K::Trail, K::EnergyShield, K::Portal, K::Plasma, K::ForceField, K::ChargeUp, K::LightBeam, K::Halo,
-                         K::Bubble, K::RealityTear, K::Lightning, K::Arc, K::ElectricField, K::Discharge, K::Shockwave,
-                         K::Ripple, K::GroundPulse}) {
+    for (const K kind : kinds) {
         const std::string key = world::effectSchema(kind)->key;
         world::EffectInstance e = world::makeEffect(kind, key);
         e.id = "one";
@@ -379,6 +404,32 @@ TEST_CASE("an effect's own geometry is the same in bands", "[gpu][renderer][slic
     CHECK(ctx->errorCount() == 0);
 }
 
+} // namespace
+
+#define EFFECT_BANDS_CASE(id, name, ...)                                                                             \
+    const bool shared##id = share({__VA_ARGS__});                                                                    \
+    TEST_CASE("an effect's own geometry is the same in bands: " name, "[gpu][renderer][slices][effects][adr3274]") { \
+        checkOwnGeometry({__VA_ARGS__});                                                                             \
+    }
+
+using Kind = world::EffectKind;
+EFFECT_BANDS_CASE(A, "trail, shield, portal", Kind::Trail, Kind::EnergyShield, Kind::Portal)
+EFFECT_BANDS_CASE(B, "plasma, force field, charge", Kind::Plasma, Kind::ForceField, Kind::ChargeUp)
+EFFECT_BANDS_CASE(C, "beam, halo, bubble", Kind::LightBeam, Kind::Halo, Kind::Bubble)
+EFFECT_BANDS_CASE(D, "tear, lightning, arc", Kind::RealityTear, Kind::Lightning, Kind::Arc)
+EFFECT_BANDS_CASE(E, "electric field, discharge", Kind::ElectricField, Kind::Discharge)
+EFFECT_BANDS_CASE(F, "shockwave, ripple, ground pulse", Kind::Shockwave, Kind::Ripple, Kind::GroundPulse)
+#undef EFFECT_BANDS_CASE
+
+TEST_CASE("every effect with geometry of its own is drawn in bands by one case", "[slices][effects][adr3274]") {
+    STATIC_REQUIRE(std::size(kOwnGeometry) == 17);
+    for (const Kind kind : kOwnGeometry) {
+        INFO(world::effectSchema(kind)->key);
+        CHECK(std::ranges::count(sharedOut(), kind) == 1);
+    }
+    CHECK(sharedOut().size() == std::size(kOwnGeometry));
+}
+
 TEST_CASE("the example projects draw the same in bands", "[gpu][renderer][slices][examples][adr3274]") {
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
@@ -409,7 +460,7 @@ TEST_CASE("the example projects draw the same in bands", "[gpu][renderer][slices
         const FrameTime t = engine.tick(clock);
         engine.update(t);
         const rendering::ShaderFrameInputs inputs{&engine.shaderLayers(),
-                                                  engine.hasFrame() ? &engine.latestFrame() : nullptr, engine.barPhase()};
+                                                  engine.hasFrame() ? &engine.latestFrame() : nullptr, engine.barPhase(), &engine.waveform()};
         auto a = whole.renderToImage(engine.scene(), t, W, H, &inputs);
         auto b = banded.renderToImage(engine.scene(), t, W, H, &inputs);
         REQUIRE(a.has_value());
@@ -443,6 +494,116 @@ TEST_CASE("a cheap frame is drawn whole once its passes are known", "[gpu][rende
     }
     CHECK(last == 0);
     CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("a size not drawn before starts with a thin band, and only the first time", "[gpu][renderer][slices][adr3274]") {
+    auto ctx = makeContext();
+    if (!ctx->capabilities().timestampQuery) {
+        SKIP("no GPU timestamps");
+    }
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    renderer.setSplitSubmissions(true);
+    renderer.slicer().forceRows(0);
+    const scene::Scene s = testing::denseEntityGrid(9);
+    std::uint64_t f = 0;
+    const auto frames = [&](std::uint32_t w, std::uint32_t h) {
+        std::vector<std::uint32_t> cut;
+        for (int i = 0; i < 6; ++i, ++f) {
+            FrameTime t{};
+            t.renderTime = static_cast<double>(f) / 30.0;
+            t.frameIndex = f;
+            REQUIRE(renderer.renderToImage(s, t, w, h).has_value());
+            cut.push_back(renderer.slicer().stats().slicedPasses);
+        }
+        return cut;
+    };
+    const auto small = frames(640, 360);
+    REQUIRE(small.front() > 0);
+    REQUIRE(small.back() == 0); // known, and cheap
+    const auto large = frames(1920, 1080);
+    CHECK(large.front() > 0);
+    CHECK(large.back() == 0);
+    const auto again = frames(640, 360);
+    CHECK(again.front() == 0); // still known
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("a fog is measured again after an edit or a cut, and in a show only after an edit", "[gpu][renderer][slices][adr3386]") {
+    auto ctx = makeContext();
+    if (!ctx->capabilities().timestampQuery) {
+        SKIP("no GPU timestamps");
+    }
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    scene::Scene s = busyScene();
+    std::uint64_t f = 0;
+    const auto pieces = [&](rendering::SceneRenderer& r) {
+        FrameTime t{};
+        t.renderTime = static_cast<double>(f) / 30.0;
+        t.frameIndex = f++;
+        REQUIRE(r.renderToImage(s, t, 640, 360).has_value());
+        return r.slicer().stats().slicedPasses;
+    };
+    for (const bool window : {false, true}) {
+        CAPTURE(window);
+        rendering::SceneRenderer renderer(*ctx, shaders);
+        REQUIRE(renderer.init().has_value());
+        renderer.setSplitSubmissions(true);
+        renderer.setLiveMarchTiming(window);
+        renderer.slicer().forceRows(0);
+        rendering::SceneRenderer::WorkContext context{};
+        renderer.setWorkContext(context);
+        for (int i = 0; i < 6; ++i) {
+            static_cast<void>(pieces(renderer));
+        }
+        REQUIRE(pieces(renderer) == 0);
+        ++s.camera.cutSerial;
+        CHECK(pieces(renderer) > 0);
+        CHECK(pieces(renderer) == 0); // once
+        if (!window) {
+            continue;
+        }
+        context.show = true;
+        renderer.setWorkContext(context);
+        ++s.camera.cutSerial;
+        CHECK(pieces(renderer) == 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(550)); // the pace a change that goes on is held to
+        CHECK(pieces(renderer) == 0);
+        ++context.edits;
+        renderer.setWorkContext(context);
+        CHECK(pieces(renderer) > 0);
+        CHECK(pieces(renderer) == 0);
+    }
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("a frame after a cut is the picture it was without the slicer", "[gpu][renderer][slices][adr3386]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto draw = [&](bool slices) {
+        rendering::SceneRenderer r(*ctx, shaders);
+        REQUIRE(r.init().has_value());
+        r.setQuality(rendering::QualityTier::Offline);
+        r.setSplitSubmissions(slices);
+        r.slicer().forceRows(0);
+        scene::Scene s = busyScene();
+        std::vector<float> last;
+        for (std::uint64_t f = 0; f < 5; ++f) {
+            s.camera.cutSerial = f < 3 ? 0 : 1;
+            auto image = r.renderToImageFloat(s, FrameTime{static_cast<double>(f) / 30.0, 1.0 / 30.0, f}, 640, 360);
+            REQUIRE(image.has_value());
+            if (f == 3) {
+                CHECK((r.slicer().stats().slicedPasses > 0) == slices);
+                last = std::move(image->rgba);
+            }
+        }
+        return last;
+    };
+    const std::vector<float> with = draw(true);
+    const std::vector<float> without = draw(false);
+    REQUIRE(with.size() == without.size());
+    CHECK(std::memcmp(with.data(), without.data(), with.size() * sizeof(float)) == 0);
 }
 
 TEST_CASE("a waited piece says whether it ran", "[gpu][slices][adr3274]") {

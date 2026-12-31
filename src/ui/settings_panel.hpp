@@ -28,6 +28,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,18 +48,25 @@ namespace avgen::ui {
 
 class SettingsPanel {
 public:
-    enum class Section : int { General = 0, Rendering, Claude, FilmedTakes, Advanced, Count };
+    enum class Section : int { General = 0, Rendering, Claude, Gemini, FilmedTakes, Advanced, Count };
 
     // Installed by the host.
     // ADR-2298: the Claude accounts (Settings > Claude); null in a session with no preferences folder.
     app::claude::ClaudeAccounts* claude = nullptr;
     std::function<void(const std::string& url)> openUrl; // the install guide's link
+    // ADR-3400: the person's Antigravity CLI (Settings > Gemini); null in a session with no preferences folder. And which
+    // assistant is in use: empty while the person has not chosen. `chooseAssistant` says why it could not ("" when it did).
+    app::gemini::GeminiAccount* gemini = nullptr;
+    std::function<std::optional<ai::AssistantKind>()> assistantInUse;
+    std::function<bool()> assistantBusy;
+    std::function<std::string(ai::AssistantKind)> chooseAssistant;
     app::AppSettings* settings = nullptr;
     std::function<void(app::AppearanceTheme)> onAppearanceChanged;
     float* canvasRenderScale = nullptr;
     std::string settingsFile; // shown in Advanced so a person can find it
     // Persists the settings file. Called after any change, so there is no Save button to forget.
     std::function<void()> onChanged;
+    std::string cleanupPaused; // ADR-3385: why the clean-up cannot work on the open project; empty: it can
     // ADR-2276: manual-only mode. (ADR-2660: there is no projects folder setting; New Project asks where.)
     std::function<void(bool)> onManualOnlyChanged;
     // ADR-2451, ADR-3091: the art agent's applications, read each frame the Agents section shows: each one's name, whether
@@ -88,6 +96,9 @@ private:
     void drawGeneral();
     void drawRendering();
     void drawClaude();
+    void drawAssistantChoice(); // ADR-3400: first in Settings > Claude and in Settings > Gemini
+    void drawGemini();
+    void drawArtApps(bool artAgentOn); // the art agent's applications, whichever assistant runs it
     void drawClaudeAgents(); // ADR-2451: Settings > Claude > Agents
     void drawFilmReader();   // ADR-3296: Settings > Filmed takes
     void drawClaudeFolders(); // ADR-3085: Settings > Claude > Readable folders
@@ -97,6 +108,10 @@ private:
     // Settings > Claude's own entry state.
     std::string claudeAddLabel_;
     std::string foldersError_; // ADR-3085: why the last picked folder was not added
+    std::string assistantError_;
+    std::string geminiPath_;
+    std::string geminiError_;
+    bool geminiSeeded_ = false;
     std::string claudePath_;
     bool claudePathSeeded_ = false;
     std::string blenderPath_, blenderMcpPath_, designerPath_, painterPath_, materialLibraryPath_; // the Agents section's path fields

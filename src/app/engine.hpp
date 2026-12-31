@@ -9,7 +9,9 @@
 #include "directing/evaluation.hpp"
 #include "directing/plan.hpp"
 #include "analysis/analysis_runner.hpp"
+#include "core/project_folder.hpp"
 #include "core/hash.hpp"
+#include "core/project_use.hpp"
 #include "app/camera_director.hpp"
 #include "app/control_hub.hpp"
 #include "control/live_beat.hpp"
@@ -35,6 +37,7 @@
 #include "analysis/audio_history_builder.hpp"
 #include "analysis/analyzer.hpp"
 #include "audio/audio_file.hpp"
+#include "audio/waveform_window.hpp"
 #include "audio/arrangement.hpp"
 #include "audio/audio_player.hpp"
 #include "audio/tempo_metadata.hpp"
@@ -47,6 +50,8 @@
 #include "params/approved_list.hpp"
 #include "params/creative_direction.hpp"
 #include "params/modulation.hpp"
+#include "app/look_pickers.hpp"
+#include "params/harmony_palette.hpp"
 #include "params/palette.hpp"
 #include "params/parameter_set.hpp"
 #include "params/performance_layer.hpp"
@@ -435,7 +440,10 @@ public:
         // False for an ordinary save that has to write the scene into another folder than its own: the files the scene
         // names stay where they are and are named from there.
         bool copyFiles = true;
-        bool keepSession = false; // the session stays with the project it has; and a file that is missing is an error
+        bool forSharing = false; // ADR-3413: a file that is missing is an error, and notes about files stay behind
+        bool takes = true;       // the project's recordings
+        // Before each file is copied: how many are done, of how many. An error stops the save.
+        std::function<Result<void>(std::size_t, std::size_t)> copying;
         std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies; // further files -> relative place
         std::function<bool(const std::filesystem::path&)> canRead;  // a file it refuses stays where it is
         std::function<std::string(const std::filesystem::path&)> refusesWrite; // why a place may not be written; empty: it may
@@ -449,6 +457,7 @@ public:
         std::vector<std::filesystem::path> copied;      // those of both that are not the project or its scene
         std::vector<std::filesystem::path> skipped;     // files `canRead` refused
         std::vector<std::filesystem::path> missing;     // files the project names that were not there before the save either
+        std::vector<std::pair<std::filesystem::path, std::filesystem::path>> files; // every file it uses, from where to where
     };
     struct SaveAsFailure {
         std::string message;
@@ -458,7 +467,7 @@ public:
     };
     [[nodiscard]] std::expected<SaveAsReport, SaveAsFailure> saveProjectAs(const std::filesystem::path& path,
                                                                            const SaveAsOptions& options);
-    // Every in-memory file reference (audio, clips, stems, environment, sonic notes, shader layers, node assets, the
+    // Every in-memory file reference (audio, clips, stems, environment, picture layers, sonic notes, shader layers, node assets, the
     // light rig) that `moved` answers for is pointed at the answer. Nothing is reloaded: the caller promises the bytes
     // are the same.
     void rewriteProjectFiles(const std::function<std::optional<std::filesystem::path>(const std::filesystem::path&)>& moved);
@@ -763,18 +772,33 @@ public:
     // cues, empty when nothing is contested. Not a load fault -- a cue is *meant* to take a value
     // over -- but the thing an author needs told when a scene-file edit appears to do nothing.
     [[nodiscard]] const std::vector<std::string>& cuePresetOverrides() const { return cuePresetOverrides_; }
-    void clearProjectPath() { projectPath_.clear(); }
+    void clearProjectPath() { setProjectPath({}); }
+    // ADR-3414: whether the open project's folder was renamed, moved or deleted since it was opened. Nothing may then be
+    // written under its old name.
+    [[nodiscard]] bool projectGone() const;
+    // Where that folder is now; empty when it is not gone, or was deleted.
+    [[nodiscard]] std::filesystem::path projectMovedTo() const;
+    [[nodiscard]] std::string projectGoneMessage() const;
+    // Refused when `target` is in the project's folder and that folder is gone.
+    [[nodiscard]] Result<void> mayWriteInProject(const std::filesystem::path& target) const;
+    // The session's files under the folder's new name, so that they are found. What is returned goes back; it is empty when
+    // there was nothing to follow.
+    [[nodiscard]] std::function<void()> followMovedProject();
+    // ADR-3414: the open project was renamed or moved, and is certainly the same one: the session works in its new place
+    // from here on. Nothing when it did not move, is in the Trash, or its old name is another item's now.
+    [[nodiscard]] std::optional<FolderMove> followRename();
+    // What followRename would follow now.
+    [[nodiscard]] std::optional<FolderMove> renamePending() const;
+    // Every one followed so far, oldest first.
+    [[nodiscard]] const std::vector<FolderMove>& followedRenames() const { return followedRenames_; }
+    // Why that waits ("the render ends"), for what is said meanwhile; empty when it does not.
+    void setFollowsWhen(std::string when) { followsWhen_ = std::move(when); }
     // Resets everything but the audio: orb scene, no sources/presets/timeline/shaders/environment,
     // default post settings, no project path.
     void newProject();
     // Every file the current session references (audio, environment, scene files and their
     // assets recursively, shader layers), absolute, without duplicates.
     [[nodiscard]] std::vector<std::filesystem::path> referencedFiles() const;
-    // ADR-3278: writes <dir>/project.json with its scene and a copy of every file they use, the way Save As does, and leaves
-    // this session where it is. Refused, with nothing written, when a file is missing or would be left behind. A bundle
-    // that is there already is replaced.
-    [[nodiscard]] std::expected<SaveAsReport, SaveAsFailure> exportBundle(const std::filesystem::path& dir);
-
     // ---- the 2D composition (ADR-083) ----
     // The layer stack drawn over the finished 3D frame. Every layer property is a parameter in
     // params(), registered before the timeline binds, so layers keyframe on the *same* timeline as
@@ -786,6 +810,11 @@ public:
     // have to enter and leave the parameter set with it, and the timeline has to re-bind.
     comp::TextLayer& addTextLayer(std::string text, double startSeconds = 0.0, double endSeconds = 0.0);
     comp::ShapeLayer& addShapeLayer(comp::ShapeKind shape);
+    // ADR-3410: a PNG or JPEG as a layer. A file from outside the project is copied into it (assets/textures) first; while
+    // the project has no folder it is used where it is, and Save As brings it along. Refused when it does not decode.
+    Result<comp::PictureLayer*> addPictureLayer(const std::filesystem::path& file);
+    // The same for a layer that is there: everything else about it stays.
+    Result<void> setLayerPicture(std::uint32_t id, const std::filesystem::path& file);
     bool removeLayer(std::uint32_t id);
     comp::Layer* duplicateLayer(std::uint32_t id);
     // Re-registers every layer's parameters (after an edit that changed which exist) and re-binds.
@@ -1747,6 +1776,23 @@ public:
     // ---- accessors for UI / renderer / tests ----
     [[nodiscard]] const scene::Scene& scene() const { return controller_->scene(); }
     [[nodiscard]] const params::Palette& palette() const { return palette_; } // ADR-1043
+    // ADR-3392: the project's look pickers.
+    [[nodiscard]] LookPickers& lookPickers() { return lookPickers_; }
+    [[nodiscard]] const LookPickers& lookPickers() const { return lookPickers_; }
+    // Where the looks shown live are remembered from one session to the next (null: nowhere, as in a test or a render).
+    void setLookMemoryStore(std::shared_ptr<LookMemoryStore> store) { lookMemory_ = std::move(store); }
+    void keepLookMemory(); // hands the store what this project has shown
+    [[nodiscard]] bool lookSignalInSong(std::string_view signal); // whether a song's looks can hear it
+    bool saveFavouriteLook(std::string_view picker); // the look that shows: an edit of the project
+    void setLookPickers(std::vector<params::LookPickerSpec> specs);
+    [[nodiscard]] const params::HarmonyPalette& harmony() const { return harmony_; } // ADR-3397
+    // The project hears the keyboard for its harmony though live input is off. No device is opened for it: these are the
+    // messages of the ports that are open anyway.
+    [[nodiscard]] bool harmonyHearsKeys() const {
+        return !harmony_.empty() && !liveSonic_.running() && (mode_ == EngineMode::Live || takeRun_ != nullptr);
+    }
+    // The colours there are were played on the keys, and are nothing the project holds.
+    [[nodiscard]] bool harmonyPlayed() const { return harmonyFromKeys_; }
 
     // ---- distance detail policy (ADR-186) ------------------------------------------------------
     //
@@ -1757,6 +1803,7 @@ public:
     void setDetailLimits(const scene::DetailLimits& limits) { detailLimits_ = limits; }
     // In front of an audience (LocalHost::setPerformanceMode): what can wait and would hold up a frame waits (ADR-3251).
     void setPerforming(bool on) { performing_ = on; }
+    [[nodiscard]] bool performing() const { return performing_; }
     [[nodiscard]] const scene::DetailLimits& detailLimits() const { return detailLimits_; }
     [[nodiscard]] scene::SceneController& controller() { return *controller_; }
     // The orb preset when it is the active controller (nullptr otherwise).
@@ -1816,6 +1863,9 @@ public:
     // derived from the track is cached under a key built on this one.
     [[nodiscard]] const Hash128& trackKey() const { return trackKey_; }
     [[nodiscard]] const analysis::AnalysisFrame& latestFrame() const { return clock_.latest; }
+    // ADR-3395: the sound at this frame's instant, for `audioWaveform`: the song's at the song position, a live input's
+    // or a take's newest. Silence with neither.
+    [[nodiscard]] const audio::WaveformWindow& waveform() const { return waveform_; }
     // ADR-1116: the audio history Spectrum and Onset fields read (null when there is no audio). The
     // whole analysed track when there is one -- offline, and live playback of a file -- else the live
     // input's rolling history.
@@ -1999,6 +2049,11 @@ private:
     std::vector<std::int64_t> inputLastFrame_; // sourceClockNs when each source last had a hop
     [[nodiscard]] std::int64_t sourceClockNs() const; // ADR-3338: the take's time while one plays
     TakeRun* takeRun_ = nullptr;
+    void updateWaveform(double renderTime);
+    audio::WaveformReader waveformReader_;
+    audio::WaveformWindow waveform_;
+    std::uint64_t waveformWritten_ = 0;    // the live history's length when it last grew...
+    std::int64_t waveformGrewNs_ = 0;      // ...and when that was (sourceClockNs)
     std::function<void(double)> beforeFrame_; // ADR-3360: the rehearsal's notes for the frame at these seconds
     std::vector<std::uint8_t> inputActive_;
     std::vector<double> inputLatencyMs_;                 // a ring of the most recent onset latencies
@@ -2028,7 +2083,36 @@ private:
     StateMachine states_;
     // ADR-1043: the project palette (empty unless the project has a "palette" block).
     params::Palette palette_;
+    // ADR-3397: the colours that follow the chord played (empty unless the project has a "harmony" block). The notes are
+    // the live keys while any is held, else the project's notes file. With live input off the keys are heard by
+    // `harmonyKeys_`, a session without sound on its own clock.
+    params::HarmonyPalette harmony_;
+    std::size_t harmonyReported_ = 0;
+    sonic::LiveSonic harmonyKeys_;
+    const TakeRun* harmonyTake_ = nullptr;
+    double harmonySeconds_ = 0.0;  // of the keys' clock, whichever session hears them
+    double harmonyDelta_ = 0.0;    // since the frame before, on it
+    double harmonyRender_ = std::numeric_limits<double>::quiet_NaN(); // the song's instant of the last step
+    sonic::HeldNotes harmonyHeld_;
+    bool harmonyFromKeys_ = false; // the colours there are came from the live keys, not from the song
+    bool harmonyKeysHeld_ = false;
+    void hearHarmonyKeys();                 // before this frame's MIDI is drained
+    void publishHarmony(double renderTime); // after notes.*, before the routes
+    void stepHarmony(double renderTime);    // after the routes
+    void replayHarmony(double seconds);     // a seek
+    void clearHarmony();
+    [[nodiscard]] nlohmann::json harmonyBlockJson() const;
+    [[nodiscard]] Result<void> applyHarmonyBlock(const nlohmann::json& value);
     std::size_t paletteReported_ = 0;
+    // ADR-3392
+    LookPickers lookPickers_;
+    std::shared_ptr<LookMemoryStore> lookMemory_;
+    nlohmann::json lookPickersUnread_; // a block this build could not read, saved as it is
+    [[nodiscard]] nlohmann::json lookPickersBlockJson() const;
+    void clearLookPickers();
+    class LookSignals;
+    std::unique_ptr<LookSongSignals> lookSignals_;
+    [[nodiscard]] LookFrame lookFrame(double seconds, double dt, bool step);
     std::vector<WorldMacro> worldMacros_;
     WorldDirector director_;
     std::vector<LookPreset> looks_;
@@ -2060,6 +2144,7 @@ private:
     std::set<std::size_t> directedEvents_;
     void installDirectives();
     void postCharacterEvents(); // ADR-828
+    [[nodiscard]] Result<std::filesystem::path> pictureInProject(const std::filesystem::path& file) const; // ADR-3410
     void removeLayerParameters(); // drops "layers/*" from params_ (before a reload or a delete)
     scene::PostSettings post_;
     // ADR-702. `effects_` is the live set (authored + modulated) of every owner's effects;
@@ -2237,8 +2322,16 @@ private:
     assets::AssetRegistry registry_;
     std::unique_ptr<scene::SceneController> controller_;
     std::filesystem::path environmentPath_;
-    std::filesystem::path compositionPath_;
-    std::filesystem::path projectPath_;
+    project_use::OpenPath compositionPath_;
+    project_use::OpenPath projectPath_;
+    FolderWatch projectHome_; // ADR-3414: its folder, wherever it goes
+    std::string followsWhen_;
+    std::vector<FolderMove> followedRenames_;
+    [[nodiscard]] std::filesystem::path renamedTo() const;
+    // The session's files under `now` instead of the project's folder. Returned: how to go back.
+    [[nodiscard]] std::function<void()> moveSessionTo(const std::filesystem::path& now, bool* namesChanged);
+    void setProjectPath(const std::filesystem::path& path);
+    [[nodiscard]] std::filesystem::path projectHome() const;
     // ADR-440. `projectBaseline_` is the document a save would have written at the moment this
     // project last agreed with the disk; `projectBaselineValid_` is false only before the first
     // load or save, when there is nothing to compare against and nothing to lose.
@@ -2334,6 +2427,7 @@ private:
         std::filesystem::path base;
         std::filesystem::path folder;
         std::map<std::filesystem::path, std::filesystem::path> placed;
+        FolderMove whole; // ADR-3414: the project's folder itself was renamed or moved
     };
     std::vector<MovedScene> movedScenes_;
     // ADR-3278: what a Save As that fails late puts back.
@@ -2520,6 +2614,9 @@ private:
     // ADR-3186: the "shaders" block (app/engine_shader_block.cpp): the layers in order, each {name, path, stage,
     // enabled, values}, `values` its inputs' base values so an undo of a removal brings them back. Installed in place:
     // a layer that stays keeps its parameters (and the routes on them).
+    [[nodiscard]] nlohmann::json compositionBlockJson() const; // ADR-3393: src/app/engine_text_block.cpp
+    [[nodiscard]] Result<void> checkCompositionBlock(const nlohmann::json& value) const;
+    [[nodiscard]] Result<void> applyCompositionBlock(const nlohmann::json& value);
     [[nodiscard]] nlohmann::json shadersBlockJson(const std::filesystem::path& dir) const;
     [[nodiscard]] Result<void> checkShadersBlock(const nlohmann::json& value, const std::filesystem::path& dir) const;
     [[nodiscard]] Result<void> applyShadersBlock(const nlohmann::json& value, const std::filesystem::path& dir);

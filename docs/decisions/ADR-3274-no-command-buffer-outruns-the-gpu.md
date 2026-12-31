@@ -28,13 +28,24 @@ Two failures on one day in Studio, on a project with no clouds.
    is counted apart (`ErrorTally::windowAborts`): it stays in the run's total and its exit code, and no render beside it
    fails for it. A test reads the sources and holds the rule; the exit codes of whole-process runs are the exceptions.
 2. **Passes are cut by time** (`gpu::WorkSlicer`, `gpu/slice_plan.hpp`). Each render pass whose cost grows with the
-   picture goes through `gpu::encodePass`. The cost of every pass is learned under its label. A pass predicted under
+   picture goes through `gpu::encodePass`. The cost of every pass is learned under its label and size. A pass predicted under
    150 ms is drawn as it always was, one pass in the frame's encoder: ordinary films are not cut. A pass predicted over
    150 ms is drawn in bands of rows under a scissor, 100 ms each, every band submitted, waited for and proved by a stamp.
    The first band keeps the pass's load operations and the others load what is there. A pass that was never measured, and
    is over 65,536 pixels, starts with a thin band whose time decides the rest, and no band of it takes more than a
    sixteenth of the picture. No pass reads its own target, so a band cannot see its neighbour. Cheap work gathered in one
    encoder is submitted, without a wait, when its predicted sum passes the limit.
+
+   **A size answers for itself**, within a factor of two of the pixels. One label names every level of a glow, and until
+   29 December 2026 one cost, scaled by the pixels, spoke for them all. The clock charges a pass with whatever overlapped it,
+   so a level of a few pixels can read a tenth of a millisecond: scaled up to the first level, that is seconds. A size never drawn
+   takes the dearer of what the nearest sizes on either side say, and that never makes it cheap: under the limit, a render
+   still starts it with a thin band, until that size itself was measured. The live window, whose scale moves in mid-show,
+   draws it whole only when a quarter of the limit would cover the expected cost. A stamp the driver did not write reads
+   0 ms and is not a measurement.
+   Measured without a window on Glowmere Valley 2 at 1280x720, High: with one cost for a label the motion blur's 2304-pixel tile
+   pass, 1 ms, made its full pass look like 280 ms, and 246 of 247 frames were cut and waited for. With a cost for each size
+   it was 1 of 250, the second frame.
 
    **Bands begin and end on multiples of 32 rows.** With band edges anywhere else, shaders that take a screen derivative
    (`fwidth`) drew a few pixels differently: the energy shield, the trail and the portal, out of the 49 effect kinds.
@@ -56,6 +67,9 @@ Two failures on one day in Studio, on a project with no clouds.
    should work: before anything is drawn when a target passes the device's texture limit or the frame's targets would
    take over two fifths of the machine's memory (128 bytes a drawn pixel), and during the frame when a band of the
    smallest size (32 rows, under 64) still takes over a second. That raises no GPU error and nothing restarts for it.
+   A band's time is the wall clock, so a stall that is not the pass's own counts too. The first such band of a pass of
+   one label and size is therefore not believed, once in a render: the next band is 32 rows and waited for, the pass is
+   not learnt from that walk, and the log names it. A second refuses the render.
 6. The job result and the render manifest carry `supersample` and `drawnSize`.
 7. While a render inside the editor waits for its pieces, the window's events are pumped at most every 30 ms. The window
    is not redrawn between bands. At most one band of a render is queued ahead of a window frame.
@@ -105,7 +119,7 @@ Measured on a quiet Mac, slicing on against `AVGEN_NO_SLICING=1`, seconds for 60
   effects that draw their own geometry.
 - A cold render pays about one wait per large pass on its first frame.
 - **Known limit.** A pass learned cheap whose cost jumps in a single frame is drawn whole that once. From just under
-  150 ms, three times the cost is about 450 ms, inside the range that has been stopped. A cheap guard, not built: at a hard
-  camera cut or a changed scene, treat the passes over some 40 ms as unmeasured, so the next frame starts each with a thin
-  band. It would cost that frame one wait per such pass.
+  150 ms, three times the cost is about 450 ms, inside the range that has been stopped. ADR-3386 closes this after an edit,
+  a scene swap and a camera cut for the volume and SDF marches and for passes above 40 ms. It stays for cheaper passes, for a
+  jump that a route or a cue drives, and for camera cuts and scene swaps in a show.
 - Vertex work is repeated in every band, so a pass that is mostly vertices gains less; the bands grow up to 150 ms there.

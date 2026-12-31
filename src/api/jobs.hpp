@@ -22,6 +22,7 @@
 #include "api/picture_change.hpp"
 #include "app/render_settings.hpp"
 #include "core/error.hpp"
+#include "core/project_folder.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -81,6 +82,9 @@ struct JobRecord {
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
+// ADR-3414: every path in `value` that lies in a folder that was moved, with its new name.
+void movePaths(nlohmann::json& value, const FolderMove& move);
+
 class JobTable {
 public:
     // Called (outside the table's lock) on every state or phase change, and on progress at most every
@@ -98,6 +102,8 @@ public:
     // Asks a job to stop. False when there is no such job or it has already finished.
     bool requestCancel(const std::string& id);
     [[nodiscard]] bool cancelRequested(const std::string& id) const;
+    // ADR-3414: the project's folder was renamed or moved: the records' paths in it (the request, the outputs, the result).
+    void projectMoved(const FolderMove& move);
     // Forgets a record (a submission the host refused: the call failed, so no job exists).
     void discard(const std::string& id);
     // Blocks the CALLING thread until the job finishes, `timeout` passes or `cancel` fires. The record as it is

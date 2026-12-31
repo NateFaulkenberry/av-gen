@@ -4,7 +4,7 @@ Decision: ADR-083. Model in `src/comp/`, GPU in `src/rendering/composition_rende
 `shaders/composite.wgsl`, editor in `src/ui/composition_panel.cpp`.
 
 The 3D render is **one compositing source**, not the whole picture. Above it sits an ordered stack
-of 2D layers — text today, shapes today, images and video later — drawn into the tone-mapped
+of 2D layers — text today, shapes today, picture files — drawn into the tone-mapped
 frame. The compositor knows nothing about the scene behind it.
 
 ```
@@ -60,6 +60,9 @@ same boolean twice, and whether a layer is *currently* on screen is a computed t
 `strokeColor`, `glow` + `glowColor`. A rectangle with a transparent fill and a stroke is a border,
 which is the commonest thing a composition wants from a shape.
 
+**Picture** (ADR-3410) adds: `file` (PNG or JPEG, relative to the project) and `size`, its height; the width follows the
+file. `color` is a tint.
+
 **Blend modes:** `normal`, `add`, `screen`, `multiply` — one blend state each, no extra pass.
 
 Compositing order is list order: index 0 is drawn first, nearest the 3D render. The Layers panel
@@ -74,6 +77,7 @@ every layer   layers/<id>/{position, scale, rotation, anchor, opacity, color}
 text          layers/<id>/{size, outlineWidth, outlineColor, glow, glowColor,
                            shadowOffset, shadowOpacity}
 shape         layers/<id>/{size, cornerRadius, strokeWidth, strokeColor, glow, glowColor}
+picture       layers/<id>/size
 ```
 
 The things that are **not** parameters are the things that rebuild geometry: the words, the face,
@@ -177,8 +181,8 @@ pulling the parameter bases back into the authored fields before every save.
 
 * **Another layer kind.** Derive from `comp::Layer`: implement `buildGeometry` (local units,
   cached), `buildItems` (per frame, 96 bytes each), `unitScale`, `boxLocal`, the five small
-  protected hooks and JSON. Add an `ItemShader` value and a branch in `composite.wgsl`, or sample
-  a texture the layer owns. Image and Video are this plus a texture binding.
+  protected hooks and JSON. Add an `ItemShader` value and a branch in `composite.wgsl`, or give
+  the layer a texture of its own as `PictureLayer` does.
 * **Another compositing source.** `Layer 0` of the picture is whatever wrote the target before the
   overlay runs. Replacing it with a video, a still or a nested composition needs nothing here.
 * **HDR / bloom for layers.** Add a second `FrameOverlay` call before the post chain and an

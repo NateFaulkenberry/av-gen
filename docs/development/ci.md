@@ -145,7 +145,8 @@ they are skipped, and the Jobs table says so.
 - **App package** (`package`): `tools/package_app.sh --require-music` on a push to `main` or a dispatch: `AV Gen.app`, checked (tracked
   files and the beat model only, no home paths, system libraries only, macOS 26.0, finds its own files, analyses a short song),
   then an ad-hoc rehearsal of
-  signing and a dry run of publishing. No secret reaches it. It adds no time to the test jobs.
+  signing, of the double-click installer and a dry run of publishing. Before the build it checks `install.sh` with stand-ins
+  for every tool (`tools/ci/test_installer.py`) and what may be published (`tools/ci/test_publish.py`). No secret reaches it. It adds no time to the test jobs.
   It runs on the `xcode-27` image with Xcode 27.3, unlike every test job: Apple's music analysis helper compiles only
   with the macOS 27 SDK. `XCODE_VERSION` and `DEVELOPER_DIR` are set in the job.
 - **App on macOS 26** (`app-floor`): starts that app on `macos-26`, the oldest macOS it promises, and analyses a short
@@ -155,9 +156,20 @@ they are skipped, and the Jobs table says so.
   `release` environment, and the one job with the signing secrets (`tools/ci/sign-app.sh`; `MACOS_APPLICATION_P12`,
   `MACOS_APPLICATION_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`).
   With any of them missing it says so and nothing is published: there is no unsigned release.
+  First `tools/ci/check-certificates.sh` tries both certificates and says for each why it cannot sign: no private key, the wrong
+  kind, a name other than the secret's, expired, or Apple's intermediate missing. It quotes no name, team, hash or secret, because the log
+  is public.
+- **Double-click installer** (a step of `sign`): `tools/ci/sign-pkg.sh` puts the app just signed into `AV-Gen-Installer.pkg`
+  (`tools/ci/build-pkg.sh`, pages and scripts in `tools/ci/pkg/`), then signs, notarizes and staples it. It needs a second
+  certificate, **Developer ID Installer**: `MACOS_INSTALLER_P12` (base64), `MACOS_INSTALLER_P12_PASSWORD` and
+  `MACOS_INSTALLER_IDENTITY` in the `release` environment. With any of them missing the run says so, and the app is signed
+  and published without it. An unsigned package is never published: `publish-preview.sh` asks the file itself
+  (`tools/ci/check-pkg.sh`). The app's `CFBundleVersion` is its version, which rises with every commit of main (ADR-3415), so
+  a package never replaces a newer app with an older one; publishing refuses a build whose number does not rise.
+  Gemini is offered by the script and the package when `OFFER_GEMINI=1` at the top of `install.sh`.
 - **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It runs only while the
   repository variable `PUBLISH_PREVIEW` is `true`; without it main signs and notarizes, and publishes nothing. It replaces the rolling
-  pre-release `preview` (`tools/ci/publish-preview.sh`): the archive first, `preview.json` last, the last 3 archives
+  pre-release `preview` (`tools/ci/publish-preview.sh`): the archive first, then the installer package, `preview.json` last, the last 3 archives
   kept, and an older commit's late run changes nothing. Then it downloads the build again and checks it
   (`tools/ci/verify-download.sh`).
   The `preview` tag follows the build when GitHub allows it. It refuses the Actions token a tag on a commit whose

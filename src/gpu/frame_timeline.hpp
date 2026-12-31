@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace avgen::gpu {
@@ -81,7 +82,7 @@ public:
     // interval back when it lands.
     void setSlicer(WorkSlicer* slicer) { slicer_ = slicer; }
     [[nodiscard]] WorkSlicer* slicer() const { return slicer_; }
-    void tagLastMark(std::string_view label, double pixels);
+    void tagLastMark(std::string_view label, double pixels, std::uint32_t changes);
 
     // Call after every pass is encoded and before Finish(): resolves the used range into a
     // staging slot. Cheap and does nothing when the frame marked nothing.
@@ -122,6 +123,16 @@ public:
     // many frames uses this to avoid counting one frame's numbers five times.
     [[nodiscard]] std::uint64_t completedFrames() const { return completed_; }
 
+    // ADR-3378: how long the GPU took over each frame, by the number the caller gave it before encoding (0 = not asked).
+    // A length and not a time of day: the timestamps' own zero is seconds from the host clock's and jumps while it runs.
+    void setFrame(std::uint64_t number) { frame_ = number; }
+    struct Finished {
+        std::uint64_t frame = 0;
+        double gpuMs = 0.0;
+    };
+    // Those read back since the last call, at most the last few when nobody asks.
+    [[nodiscard]] std::vector<Finished> takeFinished() { return std::exchange(finished_, {}); }
+
     // Pass kinds marked so far in the frame being *encoded* -- not the completed frame the
     // interval numbers describe. Encode-side counters, like the draw counts they sit beside.
     [[nodiscard]] std::uint32_t renderPasses() const { return renderPasses_; }
@@ -134,6 +145,7 @@ private:
     struct Tag {
         std::string label; // empty: no pass of the slicer's, or one drawn in bands
         double pixels = 0.0;
+        std::uint32_t changes = 0; // the slicer's `changes()` when it was drawn (ADR-3386)
     };
     struct Slot {
         std::vector<Tag> tags; // beside `labels`
@@ -142,6 +154,7 @@ private:
         wgpu::Future mapFuture{};
         std::vector<std::string> labels; // labels[i] names the pass that ends at timestamp i
         std::uint32_t count = 0;
+        std::uint64_t frame = 0;
         bool inFlight = false;
         bool ready = false;
         bool failed = false;
@@ -171,6 +184,8 @@ private:
     std::vector<std::string> unwrittenLabels_;
     std::vector<std::uint64_t> timestamps_;
     std::uint64_t completed_ = 0;
+    std::uint64_t frame_ = 0;
+    std::vector<Finished> finished_;
     std::uint32_t unwritten_ = 0;
     double frameMs_ = -1.0;
 };

@@ -123,7 +123,7 @@ struct Rig {
     [[nodiscard]] fs::path folder() const { return root / "piece"; }
 
     void build() {
-        ok("project.create", {{"path", "piece"}, {"scene", "empty"}});
+        ok("project.create", {{"path", "piece/"}, {"scene", "empty"}});
         std::vector<testsupport::GlbMesh> meshes(1);
         meshes[0].node = "Body";
         meshes[0].material = "Stone";
@@ -222,6 +222,13 @@ Do shader() {
     return [](Rig& r) { r.ok("shader.add", passedShader(r)); };
 }
 
+json logo(Rig& r) { // ADR-3410
+    const std::vector<std::uint8_t> rgba(4 * 4 * 4, 200);
+    fs::create_directories(r.folder() / "assets");
+    REQUIRE(assets::writePng(r.folder() / "assets" / "logo.png", 4, 4, rgba).has_value());
+    return json{{"name", "logo"}, {"file", "assets/logo.png"}};
+}
+
 json rock(Rig& r) {
     std::vector<std::uint8_t> rgba(4 * 4 * 4, 200);
     REQUIRE(assets::writePng(r.folder() / "assets" / "rock.png", 4, 4, rgba).has_value());
@@ -317,6 +324,12 @@ const std::vector<Case>& cases() {
         add("modulation.create_many", {{"routes", json::array({kRoute, kRoute})}});
         add("midi.set_channel", {{"name", "intensity"}, {"rest", 0.5}});
         add("midi.remove_channel", {{"name", "intensity"}}, call("midi.set_channel", {{"name", "intensity"}}));
+        // ADR-3398: colours that follow the chord.
+        const json chordLight{{"bind", json::array({{{"color", "root"}, {"target", "lights/sun/color"}}})}};
+        add("harmony.set", chordLight);
+        add("harmony.set", {{"wheel", 1}, {"wheels", json::array({{{"builtIn", "cool"}}, {{"builtIn", "warm"}}})}}, call("harmony.set", chordLight));
+        add("harmony.set", {{"unbind", json::array({"lights/sun/color"})}}, call("harmony.set", chordLight));
+        add("harmony.remove", json::object(), call("harmony.set", chordLight));
         // Sound, and what follows it.
         add("asset.import_audio", {{"file", song().string()}});
         add("audio.import_stem", {{"file", song().string()}, {"key", "drums"}}, withMusic);
@@ -352,6 +365,21 @@ const std::vector<Case>& cases() {
         c.push_back({"shader.add", passedShader});
         add("shader.set", {{"name", "tint"}, {"enabled", false}}, shader());
         add("shader.remove", {{"name", "tint"}}, shader());
+        {
+            const json looks{{"name", "main"},
+                             {"slots", {{{"name", "sun"}, {"kind", "range"}, {"parameter", "lights/sun/intensity"}, {"min", 0.5}, {"max", 2.0}}}},
+                             {"every", 10.0}};
+            add("look_picker.set", looks);
+            const json words{{"name", "title"}, {"text", "NIGHT"}};
+            add("overlay.text", words);
+            c.push_back({"overlay.text", just({{"name", "title"}, {"text", "DAY"}}), call("overlay.text", words)});
+            c.push_back({"overlay.picture", logo});
+            add("overlay.shape", {{"name", "frame"}, {"shape", "rectangle"}});
+            c.push_back({"overlay.remove", just({{"name", "title"}}), call("overlay.text", words)});
+            c.push_back({"look_picker.set", just({{"name", "main"}, {"transition", 9.0}}), call("look_picker.set", looks)});
+            c.push_back({"look_picker.save_favourite", just({{"favourite", "dusk"}}), call("look_picker.set", looks)});
+            c.push_back({"look_picker.remove", just({{"name", "main"}}), call("look_picker.set", looks)});
+        }
         add("project.set_creative_direction", {{"world", "A cold shore"}});
         c.push_back({"project.write_creative_direction", just({{"field", "mood"}, {"text", "quiet"}}), {}, {}, api::ClientKind::Studio});
         c.push_back({"project.restore_snapshot", [](Rig& r) {

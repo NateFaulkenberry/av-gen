@@ -121,6 +121,25 @@ std::string JobTable::create(std::string tool, std::string kind, json request, s
     return r.id;
 }
 
+void movePaths(json& value, const FolderMove& move) {
+    if (value.is_structured()) {
+        for (json& child : value) {
+            movePaths(child, move);
+        }
+    } else if (value.is_string()) {
+        (void)move.apply(value.get_ref<std::string&>());
+    }
+}
+
+void JobTable::projectMoved(const FolderMove& move) {
+    const std::lock_guard lock(mutex_);
+    for (auto& [id, r] : jobs_) {
+        movePaths(r.request, move);
+        movePaths(r.outputs, move);
+        movePaths(r.result, move);
+    }
+}
+
 bool JobTable::update(const std::string& id, const std::function<void(JobRecord&)>& change) {
     json event;
     std::shared_ptr<Listener> listener;

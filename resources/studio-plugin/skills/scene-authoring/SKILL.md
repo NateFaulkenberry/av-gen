@@ -20,6 +20,10 @@ are one transaction, so the person undoes all of it with one step. Never begin o
    returns the current value, the default, and the hard and soft range a set is clamped to.
 3. `signal.list` names the signals a route can read (`audio.bass`, `beat.pulse`, ...) and the sources in the project (`noise`, `lfo`, ...). `capability.list` says what the
    engine supports: what each domain is for and its tools' names. Give it a `domain` for that one with every tool described.
+4. **Long answers come in parts.** In a big project a list gives short rows, a page at a time: narrow it (`query`, `name`,
+   `group`), or pass `nextOffset` as `offset`. A finished job answers with `verdict` first: whether it worked, its
+   `problems` with the worst first, the numbers and the files. Where an answer has `leftOut`, or a warning
+   ANSWER_TOO_LARGE, read a missing part with `session.read_answer {id, part, offset}`. Never repeat a change to see its result.
 
 ## Build
 
@@ -157,7 +161,7 @@ or two before calling the move done.
 ## Keep the timeline organised
 
 The Sequence panel lists the tracks (sequence actors) in named, nestable groups. Use the `timeline.*` tools for them, not
-a `document.patch` of `timelineGroups`: `timeline.list_groups` (ids, members, `folded`, `arrangedBy`, `ungrouped`),
+a `document.patch` of `timelineGroups`: `timeline.list_groups` (ids, members or their `counts`, `folded`, `arrangedBy`, `ungrouped`; `group` for the members of one),
 `timeline.create_group`, `timeline.move`, `timeline.rename_group`, `timeline.color_group`, `timeline.delete_group` (its tracks stay),
 `timeline.fold`, `timeline.group_activity` (where a group's tracks are active), `timeline.find_tracks` (by id, node, group
 or clip name, or what is active at a moment), and `timeline.organise` for many tracks at once (`auto: true` groups
@@ -198,6 +202,9 @@ The keys a model often gets wrong:
   the scene has none). It casts shadows with `castsShadow: true`; `name` is required.
 - Clouds are the top-level `/clouds`, not under `environment` or `sky`, and need `lobes`: an array of
   `{"c": [x, y, z], "r": radius}` (centre and radius in metres), or a `sea` layer.
+- Leave the sun's shadow zones (`/environment/shadowCascades`, `shadowRange`, `shadowSplitLambda`) unset: the quality
+  level picks them. Do not lower them to save time, a zone costs only about half a millisecond. Ask for more zones only for
+  a large view where shadows are missing far away.
 - Volumetric light is `/environment/volumetricLight` (`{"enabled": true}`), lighting the environment's air: raise
   `environment.volumeDensity` from 0 (about 0.004) or there is nothing to light. Each light's `volumetric` (a number)
   scales how much it scatters. There is no top-level `volumetric` key.
@@ -361,7 +368,7 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    say what you would like and leave it to them.
 5. **Check the default routes.** A new project routes `audio.bass` to `root/scale`, which scales the whole scene with
    the bass. `modulation.list` shows it; remove it unless that is what the piece should do.
-6. **Rehearse it: play it, do not only look at its peak.** Read `modulation.list`: every route should be `live` (a
+6. **Rehearse it: play it, do not only look at its peak.** Read `modulation.list {notLive: true}`: it should be empty (a
    headless session reports `hazard`, "only while played live", which is expected). Then `rehearsal.run {sweep: true}`
    presses every mapped key as an ordinary player does (velocity 64, 150 ms) in a private copy: fix every dead key and
    weak key, neighbours that move the same targets, and second keys nothing answers. Read `neverMoved`, and look at the
@@ -410,6 +417,26 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
 - **Put the knobs you set by hand back to 0 before saving.** A key held during a save is no trouble: the file keeps
   the value from before the key. A tap too quick to span a frame still shows for one frame.
 
+### Colours that follow the chord
+
+When the person plays, or the project has a MIDI file, `harmony.set` colours the scene by the chord: one colour for each
+of the twelve notes on a wheel, and the chord's root, third and fifth pick three of them.
+
+- `harmony.get` lists the wheels that come with AV Gen, what is there now and the chord. `harmony.set` with `bind`, a list
+  of `{color, target}`, puts `root`, `third` or `fifth` on a light, a material, the fog or a shader layer's colour input
+  (`shader/<layer>/<input>`). It needs no routes.
+- Give the root the largest thing (the key light or the fog), the third and fifth the accents. Leave most of the scene
+  its own colour: if everything follows the chord, nothing stands out.
+- For a look of its own write a wheel: twelve `colors` from C up, a semitone apart. Neighbouring notes may be close in
+  colour; notes a fifth apart sound together often, so choose those to look well together. Several wheels in one
+  project are looks the person switches between with `harmony/wheel`.
+- `transition` is how long a change takes, `hold` the least time between two. Start at 0.8 and 0.5; for fast playing
+  raise `hold` to a bar. Colours that change many times a second are flashing.
+- Then `rehearsal.run` with a few chords as `notes` (each held for a second or more): `harmony` in the answer lists every
+  chord with its colours. If two chords the piece uses look alike, move those colours apart.
+- Chords are found in notes only, never in sound. For a song without a MIDI file say so, and offer sections or energy
+  instead.
+
 ## Files you can read
 
 - The project folder: list it (Glob), search it (Grep) and Read any file in it. The person's attachments are in
@@ -427,6 +454,8 @@ call again and again.
 folder. It returns a job: `job.wait` for it, then read the image. Give a `width` of 1280 for a look (the height follows the project's aspect; go smaller
 only with a reason); `view: draft` is a fast look, and a Draft frame is never a deliverable. A pass that looks black or empty is a finding, not a pass: report it.
 
+- **Approach.** Where the camera moves, look at frames in a row from the moving shot, not one still: no shadow, texture or
+  detail should appear, sharpen or fade in as the camera comes closer.
 - **Belonging.** Judge each thing you add in the full frame: the same light direction, haze and palette as what is round it,
   a shadow, and contact with the ground. If it looks pasted on, redo it.
 - **Real things are models.** A flower, a creature or a lantern is a model, placed as often as needed and moved by routes,

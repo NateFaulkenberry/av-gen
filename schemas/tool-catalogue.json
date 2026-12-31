@@ -1,6 +1,6 @@
 {
   "api": 4,
-  "engine": "0.3.0",
+  "engine": "0.3",
   "format": "avgen-tool-catalogue",
   "tools": [
     {
@@ -24,7 +24,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every operation described. Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.",
+      "description": "The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every operation described. The list holds what fits one reply: when `nextOffset` is a number, `moreDomains` names the domains not in it; pass it as `offset` for them, or one as `domain`. Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.",
       "domain": "capability",
       "inputSchema": {
         "additionalProperties": false,
@@ -32,6 +32,11 @@
           "domain": {
             "description": "Only this domain, with each operation's description, e.g. 'asset'",
             "type": "string"
+          },
+          "offset": {
+            "description": "Skip this many domains (a previous page's nextOffset)",
+            "minimum": 0.0,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -462,7 +467,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Start a new project at this path and save it, so it exists on disk before anything is built in it. `path` is a bare name (created as <first write root>/<name>/<name>.json), a project file ending in .json, or a folder (its file is <folder>/<folder name>.json); a relative path resolves against the open project's folder, else the first write root, never the working directory. `scene: \"empty\"` also starts an empty composition and saves it as <stem>.scene.json beside the project, so nodes can be added at once and asset://project/ ids resolve against the project folder; `\"none\"` (the default) starts the built-in orb with no composition. The session's project is replaced: with unsaved changes it is refused unless `ifDirty: \"discard\"`; a project (or, with scene: empty, a scene) already at the path is refused unless `ifExists: \"overwrite\"`.",
+      "description": "Start a new project at this path and save it, so it exists on disk before anything is built in it. `path` is a name or a path without an ending: the project is made as a package, <name>.avgen, which Finder shows as one item (its file is <name>.avgen/<name>.json). For a plain folder instead, end the path with a slash (<name>/) or give the project file (<name>/<name>.json); a folder that is already there stays one. A bare name goes into the first write root; a relative path resolves against the open project's folder, else the first write root, never the working directory. `scene: \"empty\"` also starts an empty composition and saves it as <stem>.scene.json beside the project, so nodes can be added at once and asset://project/ ids resolve against the project folder; `\"none\"` (the default) starts the built-in orb with no composition. The session's project is replaced: with unsaved changes it is refused unless `ifDirty: \"discard\"`; a project (or, with scene: empty, a scene) already at the path is refused unless `ifExists: \"overwrite\"`.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -484,7 +489,7 @@
             "type": "string"
           },
           "path": {
-            "description": "A bare project name, a project .json path, or a folder",
+            "description": "A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path",
             "type": "string"
           },
           "scene": {
@@ -629,7 +634,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Write the open session to a new project at this path and carry on working in it: name a session that was never saved, or fork one. `path` takes the same forms as project.create's. The new project is self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the folder differs from the old project's, every file the project uses from its old folder (the assets/ tree with its manifest, the art/ folder with every application's sources, the references/ folder, imported audio, stems) is copied to the same place in the new one, so nothing points back at the old project. A file already at any of those paths (the project, its scene, a copy with different bytes) is refused with CONFLICT unless `ifExists: \"overwrite\"`; the open project's own file is not a conflict. The new scene is opened before anything is replaced: a refused call has changed no file and nothing in the session, and it names the file that is in the way or missing.",
+      "description": "Write the open session to a new project at this path and carry on working in it: name a session that was never saved, or fork one. `path` takes the same forms as project.create's: a name or path without an ending makes a package (<name>.avgen), <name>/ or a .json path a plain folder. The new project is self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the folder differs from the old project's, every file the project uses from its old folder (the assets/ tree with its manifest, the art/ folder with every application's sources, the references/ folder, imported audio, stems) is copied to the same place in the new one, so nothing points back at the old project. A file already at any of those paths (the project, its scene, a copy with different bytes) is refused with CONFLICT unless `ifExists: \"overwrite\"`; the open project's own file is not a conflict. The new scene is opened before anything is replaced: a refused call has changed no file and nothing in the session, and it names the file that is in the way or missing.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -643,7 +648,7 @@
             "type": "string"
           },
           "path": {
-            "description": "A bare project name, a project .json path, or a folder",
+            "description": "A name or path (made as <name>.avgen), <name>/ for a plain folder, or a project .json path",
             "type": "string"
           }
         },
@@ -2053,7 +2058,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put timed text over the frame -- a title, a lyric line, a placeholder to fill in later. This is the 2D composition layer system (ADR-083) reached through the sequence, so the text is an overlay cue that becomes a real layer on install, editable afterwards like any other.",
+      "description": "Put timed text over the frame -- a title, a lyric line, a placeholder to fill in later. This is the 2D composition layer system (ADR-083) reached through the sequence, so the text is an overlay cue that becomes a real layer on install. document.patch {document: project} changes it afterwards, under /sequence/overlays (its words are `content`); overlay.text changes only words that are not in the sequence.",
       "domain": "sequence",
       "inputSchema": {
         "additionalProperties": false,
@@ -5392,11 +5397,15 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. One that cannot move in this project as it stands says why in `cannotRun`. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.",
+      "description": "Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. One that cannot move in this project as it stands says why in `cannotRun`. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them. A long list comes as short rows, a page at a time (`nextOffset`, `sourcesNextOffset`); narrow it with `query`, or pass `detail`, for every field.",
       "domain": "signal",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "detail": {
+            "description": "true: every field; false: short rows. Absent: every field when it is short enough",
+            "type": "boolean"
+          },
           "eventsOnly": {
             "description": "Only momentary event signals",
             "type": "boolean"
@@ -5407,9 +5416,19 @@
             "minimum": 1.0,
             "type": "integer"
           },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          },
           "query": {
             "description": "Case-insensitive fragment of a name or label, e.g. 'bass', 'kick'",
             "type": "string"
+          },
+          "sourcesOffset": {
+            "description": "The same for `sources`: the last page's sourcesNextOffset",
+            "minimum": 0.0,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -5419,9 +5438,16 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "detail": {
+            "description": "Every field is here; false: short rows, without min, max, settings and parameters",
+            "type": "boolean"
+          },
           "matched": {
             "description": "All matches",
             "type": "integer"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next signals; null when these are the last"
           },
           "signals": {
             "description": "Matches",
@@ -5476,6 +5502,13 @@
               "description": "{kind, name, editable, outputs, settings, parameters}"
             },
             "type": "array"
+          },
+          "sourcesMatched": {
+            "description": "All sources that match",
+            "type": "integer"
+          },
+          "sourcesNextOffset": {
+            "description": "Pass as sourcesOffset for the next sources; null when these are the last"
           }
         },
         "required": [
@@ -6115,11 +6148,34 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Every modulation route: which signal drives which parameter, how hard, with what operation, and whether it is actually bound. An unbound route is a connection that does nothing, so check that field.",
+      "description": "Every modulation route: which signal drives which parameter, how hard, with what operation, and whether it is actually bound. An unbound route is a connection that does nothing, so check that field. A long list comes as short rows (which say so when a route is not live), a page at a time (`nextOffset`); narrow it, or pass `detail`, for each route's chain and liveness.",
       "domain": "modulation",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "detail": {
+            "description": "true: every field; false: short rows. Absent: every field when it is short enough",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Maximum results",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "notLive": {
+            "description": "Only routes that do nothing or are a hazard",
+            "type": "boolean"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Only routes with this fragment in the source or the target, case ignored",
+            "type": "string"
+          },
           "source": {
             "description": "Only routes from this signal",
             "type": "string"
@@ -6136,9 +6192,24 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "detail": {
+            "description": "Every field is here; false: short rows, without chain, liveness and lastOutput",
+            "type": "boolean"
+          },
           "masterGain": {
             "description": "Multiplies every route's amount",
             "type": "number"
+          },
+          "matched": {
+            "description": "All matches",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when these are the last"
+          },
+          "notLive": {
+            "description": "How many of the matches do nothing, or are a hazard",
+            "type": "integer"
           },
           "routes": {
             "description": "The routes, by index",
@@ -6194,6 +6265,10 @@
                 "target": {
                   "description": "Parameter path",
                   "type": "string"
+                },
+                "verdict": {
+                  "description": "In a short row, when it is not live: dead or hazard",
+                  "type": "string"
                 }
               },
               "required": [
@@ -6202,8 +6277,7 @@
                 "target",
                 "amount",
                 "op",
-                "bound",
-                "chain"
+                "bound"
               ],
               "type": "object"
             },
@@ -8486,11 +8560,20 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The capability registry, generated from the scene: each character's activities (semantic names; whether each exists on its loaded rig and how long it plays), locomotion speeds and jump envelope; the camera vocabulary; event kinds and whether each renders deterministically; effect types and instances. Ask before planning an action -- a capability not listed does not exist.",
+      "description": "The capability registry, generated from the scene: each character's activities (semantic names; whether each exists on its loaded rig and how long it plays), locomotion speeds and jump envelope; the camera vocabulary; event kinds and whether each renders deterministically; effect types and instances. Ask before planning an action -- a capability not listed does not exist. In a big scene its long lists are cut short and named in `leftOut` as {part, shown, of}: pass that `part` to read one whole.",
       "domain": "director",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "offset": {
+            "description": "With part: where to go on from, the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "part": {
+            "description": "One part of the registry, as leftOut gives it (/reactive)",
+            "type": "string"
+          },
           "subject": {
             "description": "A character's id; omit for everything",
             "type": "string"
@@ -9876,7 +9959,7 @@
                   "description": "Its size"
                 },
                 "kind": {
-                  "description": "audio, audioClip, stem, environment or shader",
+                  "description": "audio, audioClip, stem, environment, picture or shader",
                   "type": "string"
                 },
                 "path": {
@@ -9926,7 +10009,7 @@
                   "description": "Its size"
                 },
                 "kind": {
-                  "description": "audio, audioClip, stem, environment or shader",
+                  "description": "audio, audioClip, stem, environment, picture or shader",
                   "type": "string"
                 },
                 "path": {
@@ -9952,7 +10035,7 @@
               "additionalProperties": true,
               "properties": {
                 "kind": {
-                  "description": "scene, audio, audioClip, stem, environment or shader",
+                  "description": "scene, audio, audioClip, stem, environment, picture or shader",
                   "type": "string"
                 },
                 "message": {
@@ -11343,6 +11426,89 @@
     {
       "annotations": {
         "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "One part of an answer that was too long to send whole, or of a job's record. An answer that came in part has a warning ANSWER_TOO_LARGE with its `id` and `leftOut`, the parts that were cut short; a job's answer has `leftOut` too, read with the job's id. `part` is the place, as leftOut gives it (/result/routes, or deeper: /result/routes/12). A long list comes a page at a time: pass `nextOffset` as `offset` for the next. Only the agent an answer was sent to can read it, and only its last 8 are kept.",
+      "domain": "session",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The id in the warning (answer-3), or a job's id",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "part": {
+            "description": "The place to read; absent: all of it, in pages",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "session_read_answer",
+      "name": "session.read_answer",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The answer or job",
+            "type": "string"
+          },
+          "leftOut": {
+            "description": "[{part, shown, of}] for an item that was itself too long"
+          },
+          "nextOffset": {
+            "description": "The offset of the next page; null when there is no more"
+          },
+          "part": {
+            "description": "The place read",
+            "type": "string"
+          },
+          "total": {
+            "description": "How many items (or characters of text) are there",
+            "type": "integer"
+          },
+          "value": {
+            "description": "What is there: whole, or this page of it"
+          }
+        },
+        "required": [
+          "id",
+          "part",
+          "value",
+          "nextOffset"
+        ],
+        "type": "object"
+      },
+      "since": 1,
+      "title": "Read the rest of a long answer"
+    },
+    {
+      "annotations": {
+        "destructive": false,
         "deterministic": true,
         "executionClass": "job",
         "expensive": true,
@@ -11867,7 +12033,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether anything still moves afterwards. It also draws: `bright` (the share near white at the loudest moment and with every key held, each against no keys), `flashing` (brightness jumps at 30 fps over 4 s round the loudest moment), `hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use performance.profile_scene to see what that moment costs. The open project, its history and every device are left alone. It takes about a minute at most: on a heavy project some keys or pictures are left out and named (`partial`, `notDrawn`), so read those before saying it was rehearsed. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.",
+      "description": "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase; where the project's colours follow the chord, `harmony` lists each chord it heard and the colours it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether anything still moves afterwards. It also draws: `bright` (the share near white at the loudest moment and with every key held, each against no keys), `flashing` (brightness jumps at 30 fps over 4 s round the loudest moment), `hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use performance.profile_scene to see what that moment costs. The open project, its history and every device are left alone. It takes about a minute at most: on a heavy project some keys or pictures are left out and named (`partial`, `notDrawn`), so read those before saying it was rehearsed. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.",
       "domain": "rehearsal",
       "inputSchema": {
         "additionalProperties": false,
@@ -12380,6 +12546,10 @@
               }
             ],
             "description": "What the render looks through (default shot). A pose or a name is held for every frame of the range; a `move` (an orbit around a point, or a keyed path) moves through the range and belongs to this render alone"
+          },
+          "deliverFrames": {
+            "description": "The person asked for the frames themselves: Studio's agents may then render more than 120, and the clean-up leaves them alone. For a check of motion render a video and use footage.look",
+            "type": "boolean"
           },
           "fps": {
             "description": "Frames per second (default: the project's render fps)",
@@ -13215,7 +13385,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, <file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
+      "description": "Find render results on disk, from this session or any earlier one: every job that wrote anything leaves an avgen-render manifest beside its output (<folder>/avgen-render.json for a sequence, <file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read. Studio's clean-up removes older results: a file that is gone (`present` false) may have `smallCopies`, small JPEGs kept in its place.",
       "domain": "output",
       "inputSchema": {
         "additionalProperties": false,
@@ -13260,7 +13430,7 @@
                 "files": {
                   "description": "Its files",
                   "items": {
-                    "description": "{path, frame?, bytes, sha256, present, matches?}"
+                    "description": "{path, frame?, bytes, sha256, present, matches?, smallCopies?}"
                   },
                   "type": "array"
                 },
@@ -14705,6 +14875,92 @@
       },
       "since": 4,
       "title": "Show a take beside the character"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "copying a whole project competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Make a copy of the open project to give to someone: one item, Name.avgen, with the project, its scene and settings and every file they use, and the credits and licences of those files. Only when the person asks for it, never as a last step of other work. It is the project as it is now, changes that are not saved included; the project itself is not saved or changed. Always left out: chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the project does not use. Three things can be added, and all are off: turn one on ONLY when the person asked for that thing, as a recording can hold a voice and a source file can hold the names of folders on this Mac. Without `path` the copy goes beside the project as \"<Name> (shared).avgen\". It never replaces anything: a taken place is refused with a free name. One export runs at a time, the person's or yours. A job: job.wait gives {path, bytes, files, leftOut}; job.cancel stops it and leaves nothing. Tell the person where the copy is and what was left out.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "includeRecordings": {
+            "description": "Add the live recordings, which can hold a voice (default false: only when asked for)",
+            "type": "boolean"
+          },
+          "includeSources": {
+            "description": "Add the Blender and Houdini files the used models were made in (default false: only when asked for)",
+            "type": "boolean"
+          },
+          "includeVideos": {
+            "description": "Add the finished videos in renders/ (default false: only when asked for)",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Where the copy goes, a full path ending in .avgen, when the person named a place this session may write to",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "project_export",
+      "name": "project.export",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "export",
+            "type": "string"
+          },
+          "path": {
+            "description": "Where the copy will be",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool",
+          "path"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Export the project for sharing"
     },
     {
       "annotations": {
@@ -17601,11 +17857,21 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are counted, not listed.",
+      "description": "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are counted, not listed. When the groups hold a lot, each comes with `counts` instead of `members`: pass `group` for one group's members, a page at a time (`nextOffset`).",
       "domain": "timeline",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "group": {
+            "description": "One group, with its members: an id, or a name only one group has",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "mcpName": "timeline_list_groups",
@@ -17613,8 +17879,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -17628,11 +17906,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -17695,9 +17979,14 @@
             "type": "number"
           },
           "limit": {
-            "description": "The most tracks to list (default 200)",
+            "description": "The most tracks to list (default 200, and as many as fit one reply)",
             "maximum": 5000.0,
             "minimum": 1.0,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
             "type": "integer"
           },
           "text": {
@@ -17714,6 +18003,9 @@
         "properties": {
           "count": {
             "description": "How many tracks match"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "tracks": {
             "description": "[{track, kind, node, groups, clips}], up to limit: actors in sequence order, then parameter tracks, then routes"
@@ -17881,7 +18173,7 @@
         "additionalProperties": true,
         "properties": {
           "groups": {
-            "description": "As timeline.list_groups"
+            "description": "The groups it changed, as timeline.list_groups gives them"
           },
           "id": {
             "description": "The new group's id"
@@ -17972,8 +18264,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -17987,11 +18291,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -18059,8 +18369,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -18074,11 +18396,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -18146,8 +18474,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -18161,11 +18501,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -18228,8 +18574,20 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "changedCount": {
+            "description": "From an edit: how many groups it changed"
+          },
+          "groupCount": {
+            "description": "How many groups there are"
+          },
           "groups": {
-            "description": "[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order"
+            "description": "[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in tree order: from an edit, only the groups it changed. `members` when they are few, else `counts` {tracks, params, routes, groups}"
+          },
+          "memberCount": {
+            "description": "With `group`: how many members it has"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when there is no more"
           },
           "params": {
             "description": "How many parameter animation tracks there are"
@@ -18243,11 +18601,17 @@
           "top": {
             "description": "The top level's members, in order"
           },
+          "topCount": {
+            "description": "How many members the top level has; `top` lists the first 100"
+          },
           "tracks": {
             "description": "How many tracks there are"
           },
           "ungrouped": {
             "description": "Track ids in no group"
+          },
+          "ungroupedCount": {
+            "description": "How many tracks are in no group; `ungrouped` lists the first 100"
           },
           "ungroupedParams": {
             "description": "Parameter tracks in no group (find them with timeline.find_tracks)"
@@ -18460,19 +18824,19 @@
         "additionalProperties": true,
         "properties": {
           "groups": {
-            "description": "As timeline.list_groups"
+            "description": "The groups it changed, as timeline.list_groups gives them"
           },
           "made": {
-            "description": "Ids of groups made"
+            "description": "Ids of groups made; the first 20 of `madeCount`"
           },
           "placed": {
-            "description": "Tracks put into a group"
+            "description": "Tracks put into a group; the first 20 of `placedCount`"
           },
           "removed": {
-            "description": "Names of empty groups removed"
+            "description": "Names of empty groups removed; the first 20 of `removedCount`"
           },
           "skipped": {
-            "description": "\"<track>: <why>\" for tracks left where they were"
+            "description": "\"<track>: <why>\" for tracks left where they were; the first 20 of `skippedCount`"
           }
         },
         "required": [
@@ -20313,11 +20677,14 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
+      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); audioWaveform (2048 x 1, the sound itself, about the last 43 ms, oldest first, -1..1: r = left, g = right, b = their mean; it starts on a rising zero crossing, so a drawn line stands still; 0 in silence); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). Every layer also has a fade, the parameter shader/<layer>/opacity (0 to 1, at first 1; layerOpacity if you declare an input called opacity): the engine applies it, so do not write one. INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. AN EFFECT ON WORDS or on a shape: a layer that declares one input {\"NAME\": \"words\", \"TYPE\": \"image\"} has the stage over and redraws one layer of overlay.list, which `images` names: {\"words\": \"title\"}. The texture `words` holds that layer alone over the whole frame, sharp at the output's size, in display colours (0 to 1, not linear, no bloom) multiplied by their alpha, and 0 where it is empty; mainImage returns the same kind of value, drawn where the layer was in place of it. Move, repeat or cut it by reading at another uv; scale all four numbers to fade a part; add rgb with little alpha for a glow. Its opacity means how much of the effect: at 0 the layer shows as it is, at 1 the effect alone. Several on one layer apply in order, each to what the one before made. DEPTH and the other stages do not go with it. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "images": {
+            "description": "A shader with an input of TYPE image: {that input: the name or id of the layer it reads, from overlay.list}"
+          },
           "inputs": {
             "description": "Input values for the preview, by input name: a number, true/false or an array"
           },
@@ -20343,7 +20710,8 @@
               "post",
               "late",
               "background",
-              "surface"
+              "surface",
+              "over"
             ],
             "type": "string"
           },
@@ -20387,7 +20755,7 @@
           "inputs": {
             "description": "The layer's inputs",
             "items": {
-              "description": "{name, type, parameter, default, min?, max?}"
+              "description": "{name, type, parameter, default, min?, max?, choices?: [{value, name}]}"
             },
             "type": "array"
           },
@@ -20492,7 +20860,7 @@
           "inputs": {
             "description": "Its inputs",
             "items": {
-              "description": "{name, type, parameter, default, min?, max?}"
+              "description": "{name, type, parameter, default, min?, max?, choices?: [{value, name}]}"
             },
             "type": "array"
           },
@@ -20567,6 +20935,9 @@
           "enabled": {
             "description": "Draw it (true) or skip it (false)",
             "type": "boolean"
+          },
+          "images": {
+            "description": "A layer of the stage over: {its image input: the name or id of another layer to read}"
           },
           "material": {
             "description": "A surface shader: the one material it draws (\"\" for all of the model)",
@@ -20751,11 +21122,25 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. A surface shader also gives its node, its material and how many parts of the scene wear it.",
+      "description": "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. `opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. A surface shader also gives its node, its material and how many parts of the scene wear it; one of the stage over gives the layer it reads in `images`. A long list comes as short rows, a page at a time (`nextOffset`): each input as its name and value (its parameter is shader/<layer>/<input>). Pass `name` for one layer with everything.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "detail": {
+            "description": "true: every field; false: short rows. Absent: every field when it is short enough",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "One layer, with every field",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Where to go on from: the last page's nextOffset",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "mcpName": "shader_list",
@@ -20763,10 +21148,1329 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "detail": {
+            "description": "Every field is here; false: short rows, whose inputs are {name, value}",
+            "type": "boolean"
+          },
           "layers": {
             "description": "The layers, in drawing order",
             "items": {
-              "description": "{name, stage, enabled, file, description, passes, depth, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?}], error?}"
+              "description": "{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, images?: {input: {id, name}}, node?, material?, parts?, inputs: [{name, type, parameter, value, default, min?, max?, choices?: [{value, name}]}], error?}"
+            },
+            "type": "array"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page; null when these are the last"
+          },
+          "total": {
+            "description": "How many layers there are",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "layers"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "List the shader layers"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Make a look picker, or change one: something that changes the show's look by itself and does not repeat itself. Use it when a set should keep evolving for hours, or when the person asks for variety without choosing every look. A look is one choice for each `slot`. A slot of kind `layers` chooses among shader layers and crossfades between them by their opacity (an option with no layer shows none of them; leave the layers switched on). Kind `values` chooses a value for one parameter from a list (a palette's palette/select, a harmony wheel, a blend mode; it is cut unless `blend`). Kind `range` draws a number between `min` and `max`. At each trigger it draws `candidates` looks and takes the one least like the recent ones; a look among the last `noRepeat` is never shown again while there is an unused one. Triggers: `triggers` [{signal, threshold}], any signal of signals.list rising through its threshold (beat.phrasePulse, section.change, a MIDI pad's control signal); `every` seconds; `everyBars`; or keys on the timeline parameter picker/<name>/next. `minHold` is the least seconds between changes, `transition` how long one takes, `startOn` now, beat or bar. Options take `weight` (0: only by hand), `family` (alike ones: seldom twice running) and `energy` 0..1, which `energy` {signal, bias} matches to the music. `start` is the first look. In a song the looks are a function of the seed and the song: a scrub and a render show what the play shows. With live input it remembers earlier shows. To change a picker give its name and only the fields that change; `slots`, `triggers` and `favourites` are replaced whole. One undo step. `dryRun` changes nothing.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "description": "Looks drawn at each change, to choose from (default 12)",
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "dryRun": {
+            "description": "Check only; change nothing",
+            "type": "boolean"
+          },
+          "energy": {
+            "description": "{signal, bias 0..1}: prefer options whose energy is near the signal; null for none"
+          },
+          "every": {
+            "description": "Change after this many seconds (0: no timer)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "everyBars": {
+            "description": "Change after this many bars (0: no)",
+            "maximum": 1024.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "favourites": {
+            "description": "Looks to go to by hand",
+            "items": {
+              "description": "{name, look}"
+            },
+            "type": "array"
+          },
+          "hold": {
+            "description": "Starts held: nothing changes by itself",
+            "type": "boolean"
+          },
+          "keepMemory": {
+            "description": "With live input, remember the looks of earlier shows (default true)",
+            "type": "boolean"
+          },
+          "minHold": {
+            "description": "The least seconds a look stays (default 8)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "name": {
+            "description": "The picker (at most 40 characters)",
+            "type": "string"
+          },
+          "noRepeat": {
+            "description": "A look among the last this many is not shown again (default 24)",
+            "maximum": 256.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "seed": {
+            "description": "Another seed is another evening",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "slots": {
+            "description": "What a look is made of; needed for a new picker",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "blend": {
+                  "description": "Kind values: move to the value over the transition instead of at once",
+                  "type": "boolean"
+                },
+                "kind": {
+                  "description": "What it chooses",
+                  "enum": [
+                    "layers",
+                    "values",
+                    "range"
+                  ],
+                  "type": "string"
+                },
+                "locked": {
+                  "description": "Starts locked: it stays as it is while the others change",
+                  "type": "boolean"
+                },
+                "max": {
+                  "description": "Kind range: the most",
+                  "type": "number"
+                },
+                "min": {
+                  "description": "Kind range: the least",
+                  "type": "number"
+                },
+                "name": {
+                  "description": "The slot's name (at most 40 characters)",
+                  "type": "string"
+                },
+                "options": {
+                  "description": "Kinds layers and values: what there is to choose from",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "energy": {
+                        "description": "The energy of the music it suits, 0 to 1",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      "family": {
+                        "description": "Options of one family are alike",
+                        "type": "string"
+                      },
+                      "layer": {
+                        "description": "Kind layers: the shader layer; left out, none of the slot's layers shows",
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "Its name in the slot (left out: the layer's name, or the value)",
+                        "type": "string"
+                      },
+                      "value": {
+                        "description": "Kind values: a number, or a list of one number per component"
+                      },
+                      "weight": {
+                        "description": "How often it is drawn against the others (default 1; 0: only by hand)",
+                        "minimum": 0.0,
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "parameter": {
+                  "description": "Kinds values and range: the parameter it drives",
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "Kind range: two numbers in one step count as the same (default 8)",
+                  "maximum": 256.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "weight": {
+                  "description": "How much of a look this slot is, when two are compared (default 1)",
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "whole": {
+                  "description": "Kind range: whole numbers only (set by itself for a parameter that takes only those)",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "start": {
+            "description": "The first look, {slot: option or number}; null lets it pick"
+          },
+          "startOn": {
+            "description": "When a change begins (default now)",
+            "enum": [
+              "now",
+              "beat",
+              "bar"
+            ],
+            "type": "string"
+          },
+          "transition": {
+            "description": "Seconds a look takes to come in (default 4)",
+            "maximum": 120.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "triggers": {
+            "description": "Signals that change the look",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "signal": {
+                  "description": "A signal of signals.list",
+                  "type": "string"
+                },
+                "threshold": {
+                  "description": "Default 0.5",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "signal"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "look_picker_set",
+      "name": "look_picker.set",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "created": {
+            "description": "It was not there before",
+            "type": "boolean"
+          },
+          "dryRun": {
+            "description": "Nothing was changed",
+            "type": "boolean"
+          },
+          "looks": {
+            "description": "How many different looks it can make",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          },
+          "picker": {
+            "description": "The picker as the project now has it"
+          },
+          "warnings": {
+            "description": "What may not do what you expect",
+            "items": {
+              "description": "in words",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "created",
+          "changed",
+          "dryRun",
+          "picker",
+          "looks",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Make or change a look picker"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The project's look pickers: each one's definition, and in `now` the look that shows, whether it is held, its locked slots, whether a change is waiting for its beat, and whether the looks follow the song (the same at every play) or are live. `parameters` are the ones a MIDI mapping or a timeline key can move: next (a button), hold, favourite, transition, minHold and lock/<slot>. They are the performer's: a save does not keep them.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "look_picker_list",
+      "name": "look_picker.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "pickers": {
+            "description": "The pickers",
+            "items": {
+              "description": "{name, looks, picker, now: {look, hold, locked, waiting, follows, remembered}, parameters, warnings}"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pickers"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "List the look pickers"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Take a look picker out of the project. What it drove goes back to its own values: every layer it chose among shows at its own opacity, so switch off the ones that should not. One undo step.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "look_picker_remove",
+      "name": "look_picker.remove",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Remove a look picker"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Keep a look of a picker under a name in the project, to go back to with look_picker.control or a MIDI pad on picker/<name>/favourite (its number in the list). Without `look` it is the one that shows now. A name that is there is replaced. One undo step.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "favourite": {
+            "description": "The favourite's name (left out: \"Look 1\", \"Look 2\", ...)",
+            "type": "string"
+          },
+          "look": {
+            "description": "{slot: option or number}; a slot left out stays as it is when the favourite is called"
+          },
+          "name": {
+            "description": "The picker (left out: the only one)",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "look_picker_save_favourite",
+      "name": "look_picker.save_favourite",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "favourite": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "look": {
+            "description": "The look"
+          },
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          },
+          "number": {
+            "description": "Its number in the list, from 1",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "favourite",
+          "number",
+          "look"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Save a favourite look"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "session",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "What a performer does with a look picker, now: `next` brings another look, `hold` and `release` stop and restart its own changes, `lock` and `unlock` keep one `slot` as it is, `favourite` goes to a saved look by name or number, `forget` empties its memory of the looks shown. The project is not changed. While a song plays, any of these takes the picker over: it goes on from there by itself until the playhead is moved, and then the song's looks are back.",
+      "domain": "look_picker",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "What to do",
+            "enum": [
+              "next",
+              "hold",
+              "release",
+              "lock",
+              "unlock",
+              "favourite",
+              "forget"
+            ],
+            "type": "string"
+          },
+          "favourite": {
+            "description": "favourite: its name, or its number from 1"
+          },
+          "name": {
+            "description": "The picker (left out: the only one)",
+            "type": "string"
+          },
+          "slot": {
+            "description": "lock and unlock: the slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "mcpName": "look_picker_control",
+      "name": "look_picker.control",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "description": "What was done; a look begins to come in on the next frame",
+            "type": "string"
+          },
+          "name": {
+            "description": "The picker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "action"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Play a look picker"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Put words over the finished picture (an artist's name, a title, a wordmark), or change some already there: give its name and only the fields that change. It draws over any scene, in Perform, on the projection and in renders. Sizes are fractions of the picture's height, so it looks the same at any resolution. Every value is a parameter, layers/<id>/<field>, given in the answer: a route, a MIDI mapping, a timeline key or a look picker moves it, so it can pulse with the bass or fade. A font that is not installed is refused, with the nearest names. Words that sequence.add_overlay made belong to the sequence: document.patch {document: project} changes those, under /sequence/overlays, not this. One undo step. `dryRun` changes nothing.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "align": {
+            "description": "How its lines line up",
+            "enum": [
+              "left",
+              "center",
+              "right"
+            ],
+            "type": "string"
+          },
+          "anchor": {
+            "description": "Which point of the layer sits at the position: [0, 0] its bottom left, [0.5, 0.5] its middle, [1, 1] its top right",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "blend": {
+            "description": "How it mixes with the picture",
+            "enum": [
+              "normal",
+              "add",
+              "screen",
+              "multiply"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "[r, g, b] or [r, g, b, a], 0 to 1, as on screen",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "dryRun": {
+            "description": "Check only; change nothing",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "False hides it",
+            "type": "boolean"
+          },
+          "end": {
+            "description": "Shown until this second (0: to the end)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "font": {
+            "description": "An installed font: a family (\"Futura\") or an exact face (\"Futura-Bold\"); or \"System\", the Mac's own (San Francisco), in every weight",
+            "type": "string"
+          },
+          "glow": {
+            "description": "How far it glows, in em; 0 for none",
+            "maximum": 0.09375,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "glowColor": {
+            "description": "The glow's colour",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "id": {
+            "description": "Instead of the name: any layer of overlay.list, the person's too when they ask for it",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "italic": {
+            "description": "Slanted",
+            "type": "boolean"
+          },
+          "lineSpacing": {
+            "description": "Times the font's own",
+            "maximum": 4.0,
+            "minimum": 0.2,
+            "type": "number"
+          },
+          "name": {
+            "description": "Its name: a new name makes a new one, a name made before changes it",
+            "type": "string"
+          },
+          "opacity": {
+            "description": "0 to 1",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "order": {
+            "description": "Bring it in front of the other layers, or put it behind them",
+            "enum": [
+              "top",
+              "bottom"
+            ],
+            "type": "string"
+          },
+          "outlineColor": {
+            "description": "The outline's colour",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "outlineWidth": {
+            "description": "In em; 0 for none",
+            "maximum": 0.09375,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "position": {
+            "description": "[x, y] in the picture, 0 to 1, from the bottom left; [0.5, 0.5] is the middle",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "rotation": {
+            "description": "Degrees, counter-clockwise",
+            "maximum": 3600.0,
+            "minimum": -3600.0,
+            "type": "number"
+          },
+          "scale": {
+            "description": "[x, y] times its size",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "shadowOffset": {
+            "description": "[x, y] in em, up positive",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "shadowOpacity": {
+            "description": "0 for no shadow",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "size": {
+            "description": "Height of the letters' em, as a fraction of the picture's height (default 0.09)",
+            "maximum": 4.0,
+            "minimum": 0.001,
+            "type": "number"
+          },
+          "start": {
+            "description": "Shown from this second of the timeline",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "text": {
+            "description": "The words; a line break starts a new line",
+            "type": "string"
+          },
+          "tracking": {
+            "description": "Space added between letters, in em",
+            "maximum": 2.0,
+            "minimum": -0.3,
+            "type": "number"
+          },
+          "weight": {
+            "description": "-1 thin, 0 regular, 0.4 bold, 0.56 heavy, 0.62 to 1 black",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_text",
+      "name": "overlay.text",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "created": {
+            "description": "It was not there before",
+            "type": "boolean"
+          },
+          "dryRun": {
+            "description": "Nothing was changed",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The layer's id: its parameters are layers/<id>/...",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer as overlay.list gives it"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "What may not do what you expect",
+            "items": {
+              "description": "in words",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created",
+          "changed",
+          "dryRun",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Put words over the picture"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Put a rectangle, an ellipse or a line over the finished picture, to go with words: a frame (a rectangle whose `color` has alpha 0, with a stroke), a rule under a title, a plate behind it (order \"bottom\"). Brackets are three thin lines each. Works as overlay.text does: a new name makes one, a name made before changes it, and its values are parameters. One undo step.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor": {
+            "description": "Which point of the layer sits at the position: [0, 0] its bottom left, [0.5, 0.5] its middle, [1, 1] its top right",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "blend": {
+            "description": "How it mixes with the picture",
+            "enum": [
+              "normal",
+              "add",
+              "screen",
+              "multiply"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "[r, g, b] or [r, g, b, a], 0 to 1, as on screen",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "cornerRadius": {
+            "description": "As a fraction of the picture's height",
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "dryRun": {
+            "description": "Check only; change nothing",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "False hides it",
+            "type": "boolean"
+          },
+          "end": {
+            "description": "Shown until this second (0: to the end)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "glow": {
+            "description": "How far it glows, as a fraction of the picture's height",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "glowColor": {
+            "description": "The glow's colour",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "id": {
+            "description": "Instead of the name: any layer of overlay.list, the person's too when they ask for it",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name: a new name makes a new one, a name made before changes it",
+            "type": "string"
+          },
+          "opacity": {
+            "description": "0 to 1",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "order": {
+            "description": "Bring it in front of the other layers, or put it behind them",
+            "enum": [
+              "top",
+              "bottom"
+            ],
+            "type": "string"
+          },
+          "position": {
+            "description": "[x, y] in the picture, 0 to 1, from the bottom left; [0.5, 0.5] is the middle",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "rotation": {
+            "description": "Degrees, counter-clockwise",
+            "maximum": 3600.0,
+            "minimum": -3600.0,
+            "type": "number"
+          },
+          "scale": {
+            "description": "[x, y] times its size",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "shape": {
+            "description": "What it is",
+            "enum": [
+              "rectangle",
+              "ellipse",
+              "line"
+            ],
+            "type": "string"
+          },
+          "size": {
+            "description": "[width, height] as fractions of the picture's height; a 16:9 picture is 1.78 wide",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "start": {
+            "description": "Shown from this second of the timeline",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "strokeColor": {
+            "description": "The stroke's colour",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "strokeWidth": {
+            "description": "As a fraction of the picture's height; 0 for no stroke",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_shape",
+      "name": "overlay.shape",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "created": {
+            "description": "It was not there before",
+            "type": "boolean"
+          },
+          "dryRun": {
+            "description": "Nothing was changed",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The layer's id: its parameters are layers/<id>/...",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer as overlay.list gives it"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "What may not do what you expect",
+            "items": {
+              "description": "in words",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created",
+          "changed",
+          "dryRun",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Put a shape over the picture"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Put a PNG with transparency (or a JPEG) over the finished picture: a logo, a wordmark, a badge. Its colours reach the screen as they are in the file. `size` is its height as a fraction of the picture's; its width follows the file's shape. `file` is one of the project's own files, by path or asset://project/ id: asset.import brings one in. `color` tints it, white leaving it alone. Works as overlay.text does: a new name makes one, a name made before changes it, its values are parameters, and a shader of the stage over can redraw it. One undo step.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor": {
+            "description": "Which point of the layer sits at the position: [0, 0] its bottom left, [0.5, 0.5] its middle, [1, 1] its top right",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "blend": {
+            "description": "How it mixes with the picture",
+            "enum": [
+              "normal",
+              "add",
+              "screen",
+              "multiply"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "[r, g, b] or [r, g, b, a], 0 to 1, as on screen",
+            "items": {
+              "description": "0 to 1",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 3,
+            "type": "array"
+          },
+          "dryRun": {
+            "description": "Check only; change nothing",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "False hides it",
+            "type": "boolean"
+          },
+          "end": {
+            "description": "Shown until this second (0: to the end)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "file": {
+            "description": "The PNG or JPEG, in the project",
+            "type": "string"
+          },
+          "id": {
+            "description": "Instead of the name: any layer of overlay.list, the person's too when they ask for it",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name: a new name makes a new one, a name made before changes it",
+            "type": "string"
+          },
+          "opacity": {
+            "description": "0 to 1",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "order": {
+            "description": "Bring it in front of the other layers, or put it behind them",
+            "enum": [
+              "top",
+              "bottom"
+            ],
+            "type": "string"
+          },
+          "position": {
+            "description": "[x, y] in the picture, 0 to 1, from the bottom left; [0.5, 0.5] is the middle",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "rotation": {
+            "description": "Degrees, counter-clockwise",
+            "maximum": 3600.0,
+            "minimum": -3600.0,
+            "type": "number"
+          },
+          "scale": {
+            "description": "[x, y] times its size",
+            "items": {
+              "description": "number",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "size": {
+            "description": "Its height as a fraction of the picture's height (default 0.3)",
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "start": {
+            "description": "Shown from this second of the timeline",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_picture",
+      "name": "overlay.picture",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "created": {
+            "description": "It was not there before",
+            "type": "boolean"
+          },
+          "dryRun": {
+            "description": "Nothing was changed",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The layer's id: its parameters are layers/<id>/...",
+            "type": "integer"
+          },
+          "layer": {
+            "description": "The layer as overlay.list gives it"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "What may not do what you expect",
+            "items": {
+              "description": "in words",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created",
+          "changed",
+          "dryRun",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Put a logo or picture file over the picture"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The words, shapes and picture files over the picture, from the back to the front: each one's id, name, values, the parameter that drives each, whether it shows now, and `owner`: assistant (made with these tools), person (made in the app: leave it alone unless they ask) or sequence (made by an overlay of the sequence, changed there). `box` is where it is now, {left, top, right, bottom} from 0 to 1 with 0, 0 at the top left, as a shader's `uv`, for a picture of the project's shape: aim a shader layer with it. `font` says which face is really drawn; `substituted` means the one asked for is not on this machine. A picture file has its size in `pixels`, or a `problem` when it cannot be drawn. `fonts` looks for installed fonts by part of a name.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fonts": {
+            "description": "Part of a font's name",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_list",
+      "name": "overlay.list",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "fonts": {
+            "description": "Installed families with that in their name, at most 60",
+            "items": {
+              "description": "family",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "layers": {
+            "description": "Back to front",
+            "items": {
+              "description": "{id, name, kind, owner, showing, box, parameters, font?: {asked, drawn, substituted}, pixels?, notes?, problem?, and its values}"
             },
             "type": "array"
           }
@@ -20777,7 +22481,74 @@
         "type": "object"
       },
       "since": 4,
-      "title": "List the shader layers"
+      "title": "List the words, shapes and pictures"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Take words, a shape or a picture file out of the picture, by its name if it was made with these tools, or by its id. What moved its parameters has nothing to move until an undo brings it back. One undo step.",
+      "domain": "overlay",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Any layer of overlay.list",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name, for one made with these tools",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "overlay_remove",
+      "name": "overlay.remove",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "The project was changed",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The layer that was removed",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Remove words, a shape or a picture"
     },
     {
       "annotations": {
@@ -21621,6 +23392,406 @@
       },
       "since": 4,
       "title": "Remove a control channel"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The colours that follow the chord being played: the project's 12-colour wheels, how they change, what they colour, the wheels that come with AV Gen, and the chord and its three colours now.",
+      "domain": "harmony",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "harmony_get",
+      "name": "harmony.get",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "builtInWheels": {
+            "description": "{id, name, about}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "harmony": {
+            "additionalProperties": true,
+            "description": "The project's harmony block, null when it has none",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "missingTargets": {
+            "description": "Targets nothing in this scene answers to: they colour nothing",
+            "items": {
+              "description": "A path",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "now": {
+            "additionalProperties": true,
+            "description": "{chord, confidence, root, third, fifth}; held back while the person plays and an assistant works",
+            "type": [
+              "object",
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "harmony",
+          "missingTargets"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Read the harmony colours"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Make the project's colours follow the chord being played, or change how they do. A wheel has one colour for each of the twelve notes; the root, third and fifth of the chord held pick three of them, and `bind` puts those on lights, materials, fog, shader layer inputs or palette roles. The notes are the keyboard's, or the project's MIDI file while no key is held. One note counts as a root with its major third and fifth; notes that make no clear chord keep the one before. The first call makes the block (the wheel of fifths unless `wheels` says otherwise). harmony/root, harmony/third and harmony/fifth are the colours now, and the signals chord.root, chord.minor, chord.confidence, chord.change and harmony.<color>.<r|g|b> can drive routes. What is not named stays. Try it with rehearsal.run and a few chords as `notes`: `harmony` in its answer lists each chord and its colours. One undo step.",
+      "domain": "harmony",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bind": {
+            "description": "Add these to what it colours; one on the same target and component is replaced",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "color": {
+                  "description": "Which note of the chord",
+                  "enum": [
+                    "root",
+                    "third",
+                    "fifth"
+                  ],
+                  "type": "string"
+                },
+                "component": {
+                  "description": "One component of the target; omit for all",
+                  "maximum": 2.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "gain": {
+                  "description": "Multiplies the colour (above 1 for something that glows)",
+                  "maximum": 1000.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "mode": {
+                  "description": "replace (the default) or multiply what the parameter holds",
+                  "enum": [
+                    "replace",
+                    "multiply"
+                  ],
+                  "type": "string"
+                },
+                "target": {
+                  "description": "A parameter's path (parameter.search): a light's colour, a material's, the fog's, a shader layer's colour input shader/<layer>/<input>; or palette/role/<name>, a role of the project palette",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "color",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "bindings": {
+            "description": "Everything it colours, replacing what it coloured",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "color": {
+                  "description": "Which note of the chord",
+                  "enum": [
+                    "root",
+                    "third",
+                    "fifth"
+                  ],
+                  "type": "string"
+                },
+                "component": {
+                  "description": "One component of the target; omit for all",
+                  "maximum": 2.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "gain": {
+                  "description": "Multiplies the colour (above 1 for something that glows)",
+                  "maximum": 1000.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "mode": {
+                  "description": "replace (the default) or multiply what the parameter holds",
+                  "enum": [
+                    "replace",
+                    "multiply"
+                  ],
+                  "type": "string"
+                },
+                "target": {
+                  "description": "A parameter's path (parameter.search): a light's colour, a material's, the fog's, a shader layer's colour input shader/<layer>/<input>; or palette/role/<name>, a role of the project palette",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "color",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hold": {
+            "description": "The least seconds between two changes, so fast playing never flashes",
+            "maximum": 600.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "idle": {
+            "description": "When nothing is played: keep the last colours, or go to the `rest` ones, which it then needs",
+            "enum": [
+              "keep",
+              "rest"
+            ],
+            "type": "string"
+          },
+          "idleAfter": {
+            "description": "Seconds of silence before it goes to rest",
+            "maximum": 3600.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "lock": {
+            "description": "Stay on the colours there are, whatever is played",
+            "type": "boolean"
+          },
+          "rest": {
+            "description": "Root, third and fifth at rest",
+            "items": {
+              "anyOf": [
+                {
+                  "items": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "Linear [r, g, b], or #rrggbb"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "source": {
+            "description": "What the chord is found in. notes: the keyboard, or the project's MIDI file",
+            "enum": [
+              "notes"
+            ],
+            "type": "string"
+          },
+          "transition": {
+            "description": "Seconds a change of chord takes",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "unbind": {
+            "description": "Stop colouring these targets",
+            "items": {
+              "description": "A target",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "wheel": {
+            "description": "The one shown, from 0. Also the parameter harmony/wheel, for a knob, a track or a route",
+            "maximum": 63.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "wheelTransition": {
+            "description": "Seconds a change of wheel takes",
+            "maximum": 600.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "wheels": {
+            "description": "Every wheel of the project, replacing the ones there are. Each has `builtIn` or `colors`",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "builtIn": {
+                  "description": "A wheel that comes with AV Gen (harmony.get lists them)",
+                  "type": "string"
+                },
+                "colors": {
+                  "description": "Twelve colours of your own, C first, a semitone apart",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "description": "Linear [r, g, b], or #rrggbb"
+                  },
+                  "maxItems": 12,
+                  "minItems": 12,
+                  "type": "array"
+                },
+                "name": {
+                  "description": "What the person sees in the list",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "harmony_set",
+      "name": "harmony.set",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "harmony": {
+            "additionalProperties": true,
+            "description": "The project's harmony block, null when it has none",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "missingTargets": {
+            "description": "Targets nothing in this scene answers to: they colour nothing",
+            "items": {
+              "description": "A path",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "harmony",
+          "missingTargets"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Colour the scene by harmony"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Take the harmony out of the project. What it coloured goes back to its own colours. One undo step.",
+      "domain": "harmony",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "harmony_remove",
+      "name": "harmony.remove",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "description": "There was one",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Remove the harmony colours"
     }
   ],
   "version": 1

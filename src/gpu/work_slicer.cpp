@@ -111,6 +111,7 @@ bool WorkSlicer::cutAndWait(wgpu::CommandEncoder& encoder, std::string_view labe
     encoder = context_.device().CreateCommandEncoder();
     openMs_ = 0.0;
     lastPieceMs_ = run.ms;
+    ++stats_.waits;
     if (run.ms > stats_.longestMs) {
         stats_.longestMs = run.ms;
         stats_.longestLabel = label;
@@ -121,28 +122,46 @@ bool WorkSlicer::cutAndWait(wgpu::CommandEncoder& encoder, std::string_view labe
     return run.ran;
 }
 
+void WorkSlicer::noteWhy(std::string_view label, std::uint32_t width, std::uint32_t height, RowCost cost) {
+    if (!stats_.why.empty()) {
+        return;
+    }
+    const double pixels = static_cast<double>(width) * height;
+    const std::optional<double> ms = book_.predict(label, pixels);
+    const SliceBook::Cost* c = book_.find(label, pixels);
+    stats_.why = ms && c != nullptr ? fmt::format("{} at {}x{} expected {:.1f} ms, from {:.2f} ms at {:.0f} pixels", label, width,
+                                                  height, *ms, c->ms, c->pixels)
+                                    : fmt::format("{} at {}x{} never measured", label, width, height);
+    if (book_.doubted(label, pixels, cost)) {
+        stats_.why += ", before the last change";
+    }
+}
+
 void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
-                      std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw) {
+                      std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw,
+                      RowCost cost) {
     if (failed()) {
         return; // the frame is lost: nothing heavy is added to it
     }
     const SliceTuning t = tuning();
     const double pixels = static_cast<double>(width) * height;
-    SliceBook::How how = slicingOff() ? SliceBook::How::Whole : book_.decide(label, width, height, t);
+    SliceBook::How how = slicingOff() ? SliceBook::How::Whole : book_.decide(label, width, height, t, cost);
     if (forcedRows_ != 0 && height > forcedRows_) {
         how = SliceBook::How::Bands;
     }
     if (how != SliceBook::How::Whole) {
-        bands(encoder, desc, label, width, height, draw, how == SliceBook::How::Probe);
+        noteWhy(label, width, height, cost);
+        bands(encoder, desc, label, width, height, draw, how == SliceBook::How::Probe, cost);
         return;
     }
     const double ms = book_.predict(label, pixels).value_or(1.0);
     if (!slicingOff() && openMs_ > 0.0 && openMs_ + ms > t.sliceAboveMs) {
+        noteWhy(label, width, height, cost);
         cut(encoder, fmt::format("before {}", label));
     }
     openMs_ += ms;
     if (timeline != nullptr && desc.timestampWrites != nullptr) {
-        timeline->tagLastMark(label, pixels);
+        timeline->tagLastMark(label, pixels, book_.changes());
     }
     wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&desc);
     draw(rp, true);
@@ -150,13 +169,17 @@ void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescr
 }
 
 void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
-                       std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe) {
+                       std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe,
+                       RowCost cost) {
+    if (probe) {
+        log::debug("[gpu] measuring '{}' at {}x{} before drawing it", label, width, height);
+    }
     const SliceTuning t = tuning();
     // On an idle queue, so a band's time is its own.
     if (!cutAndWait(encoder, fmt::format("before {}", label))) {
         return;
     }
-    BandWalk walk(height, probe ? 0.0 : book_.peakRowMs(label, width), t);
+    BandWalk walk = book_.walk(label, width, height, t, cost, probe);
     BandPass pass(desc);
     ++stats_.slicedPasses;
     const auto drawBand = [&](BandWalk::Band b, bool first) {
@@ -189,13 +212,22 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
         if (!cutAndWait(encoder, fmt::format("{} rows {}-{} of {}", label, b.begin, b.end, height))) {
             return;
         }
+        const bool forgave = walk.forgave();
         walk.done(lastPieceMs_);
+        if (walk.forgave() && !forgave) {
+            book_.forgive(label, static_cast<double>(width) * height);
+            log::warn("[gpu] '{}' took {:.0f} ms for rows {}-{} of {} ({} wide): once is not believed", label, lastPieceMs_,
+                      b.begin, b.end, height, width);
+        }
         if (walk.stuck()) {
             tooHeavy_ = true;
             fail(fmt::format("'{}' took {:.0f} ms for {} of its {} rows", label, walk.longestMs(), b.end - b.begin, height));
             log::error("[gpu] {}", failure_);
             return;
         }
+    }
+    if (walk.forgave()) {
+        return; // the slow band's time is missing from the walk's: the pass is measured again
     }
     book_.learnBands(label, static_cast<double>(width) * height, walk.wholeMs(), walk.peakRowMs(), width);
 }

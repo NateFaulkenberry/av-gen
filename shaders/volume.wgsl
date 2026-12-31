@@ -105,6 +105,9 @@ fn mediumVortexUniforms(s: u32) -> VortexUniformsWgsl {
 // uniform branch they cost half the march while switched off: the loop holds registers for them at every step.
 override VOL_SELF_SHADOW: bool = true; // ADR-570/3176 a medium shades the light that crosses it
 override VOL_KINDS: bool = true;       // a placed medium that is not a fog; without it every slot is one
+// ADR-3384: the two a frame of smoke does without. Placed volumes shade themselves by reading their grids alone.
+override VOL_AIR_SHADOW: bool = true;  // ADR-570 the environment's own self-shadow, through every medium
+override VOL_STORMS: bool = true;      // a tornado or a vortex; without it every slot is a fog or a placed volume
 
 @group(1) @binding(1) var<uniform> vol: VolumeUniforms;
 @group(1) @binding(2) var<uniform> fieldBlock: FieldBlock;
@@ -410,10 +413,10 @@ fn mediumShape(s: u32, p: vec3<f32>, t: f32, step: vec3<f32>) -> f32 {
     if (mediumKind(s) == kMediumKindFog) {
         return fogShapeAt(mediumFogUniforms(s), p, t, step);
     }
-    if (mediumKind(s) == kMediumKindTornado) {
+    if (VOL_STORMS && mediumKind(s) == kMediumKindTornado) {
         return tornadoDensityAt(mediumTornadoUniforms(s), p, t, vortexFilterWidth());
     }
-    if (mediumKind(s) == kMediumKindVolume) {
+    if (!VOL_STORMS || mediumKind(s) == kMediumKindVolume) {
         return max(volumeGridAt(s, i32(mediaLane(s, 4u).x), p), 0.0);
     }
     return vortexShapeAt(mediumVortexUniforms(s), p, t, vortexFilterWidth());
@@ -827,6 +830,21 @@ fn lightTowards(index: i32, p: vec3<f32>) -> vec3<f32> {
     return toLight * inverseSqrt(max(dot(toLight, toLight), 1e-4));
 }
 
+// Where a ray crosses a placed volume's own box, from the ray's start and no further than `reach`; empty when it misses.
+fn volumeBoxInterval(s: u32, p: vec3<f32>, dir: vec3<f32>, reach: f32) -> vec2<f32> {
+    let half = mediaLane(s, 1u).xyz;
+    let rot = mediaLane(s, 5u);
+    let d = p - mediaLane(s, 0u).xyz;
+    let o = vec3<f32>(rot.x * d.x + rot.y * d.z, d.y, -rot.y * d.x + rot.x * d.z);
+    let turned = vec3<f32>(rot.x * dir.x + rot.y * dir.z, dir.y, -rot.y * dir.x + rot.x * dir.z);
+    let r = select(turned, vec3<f32>(1e-6), abs(turned) < vec3<f32>(1e-6)); // along a face: never a division by zero
+    let a = (-half - o) / r;
+    let b = (half - o) / r;
+    let lo = min(a, b);
+    let hi = max(a, b);
+    return vec2<f32>(max(max(lo.x, lo.y), max(lo.z, 0.0)), min(min(hi.x, hi.y), min(hi.z, reach)));
+}
+
 // ADR-570 (the brief's §20 and §22): the SHARED self-shadow march.
 //
 // **What it is.** At a sample `p`, march a short secondary ray toward a light through the placed
@@ -857,7 +875,9 @@ fn lightTowards(index: i32, p: vec3<f32>) -> vec3<f32> {
 // actually are, which is where it should be. It is still a multiple, and `volumeShadowSteps`
 // defaults to 0, which returns 1.0 from the first branch and leaves every existing frame
 // bit-identical.
-fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
+//
+// `reach` is how far the light is: a placed volume is shaded only by the smoke between the sample and the lamp.
+fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32, reach: f32) -> f32 {
     if (!VOL_SELF_SHADOW) {
         return 1.0;
     }
@@ -865,7 +885,7 @@ fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
     let strength = vol.selfShadow.y;
     // ADR-3176: a placed volume shades itself on its own terms -- its own strength (lane 4 z), a step count the
     // renderer sets when any volume asks for it (`mediaInfo.y`), independent of the environment's two controls above.
-    let globalOn = steps > 0 && strength > 0.0;
+    let globalOn = VOL_AIR_SHADOW && steps > 0 && strength > 0.0;
     let volumeSteps = i32(vol.mediaInfo.y);
     if (!globalOn && volumeSteps <= 0) {
         return 1.0;
@@ -896,8 +916,17 @@ fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
         // the ray grazes the cloud jumps the spacing with it, and the first ADR-710 render drew
         // that as a diagonal seam across the hero's shadowed side. A piece's length varies
         // continuously, and a piece of length zero contributes zero, so the sum cannot jump.
-        let column = mediumColumnInterval(s, p, towards, 1.0e7);
-        let cap = mediumCapInterval(s, p, towards, 1.0e7);
+        //
+        // ADR-3384: a placed volume is a box, so its steps go inside the box and stop at the lamp. The cylinder round it
+        // is mostly empty, and smoke behind a lamp does not shade the light in front of it.
+        var column: vec2<f32>;
+        var cap = vec2<f32>(1.0, -1.0);
+        if (isVolume) {
+            column = volumeBoxInterval(s, p, towards, reach);
+        } else {
+            column = mediumColumnInterval(s, p, towards, 1.0e7);
+            cap = mediumCapInterval(s, p, towards, 1.0e7);
+        }
         var pieces: array<vec2<f32>, 3>;
         pieces[0] = column;
         pieces[1] = vec2<f32>(1.0, -1.0);
@@ -928,7 +957,12 @@ fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
             // accessor that already existed for exactly this and this is now its third call site.
             for (var k = 0; k < shadowSteps; k = k + 1) {
                 let x = p + towards * (iv.x + (f32(k) + 0.5) * dt);
-                let shape = mediumShape(s, x, t, towards * dt);
+                var shape = 0.0;
+                if (VOL_AIR_SHADOW) {
+                    shape = mediumShape(s, x, t, towards * dt);
+                } else { // only a placed volume gets here
+                    shape = max(volumeGridAt(s, i32(mediaLane(s, 4u).x), x), 0.0);
+                }
                 if (shape > 0.0) {
                     if (isVolume) {
                         tauVolume = tauVolume + shape * extinctionPerShape * dt * volumeStrength;
@@ -995,13 +1029,23 @@ fn inScatterAt(p: vec3<f32>, direction: vec3<f32>, anisotropy: f32, lightMask: u
         if (strength <= 0.0) {
             continue;
         }
+        // ADR-3384: a lamp whose light does not reach this sample (past its range, outside its cone) adds exactly zero,
+        // so it does not march a shadow for it.
+        let radiance = lightRadiance(i, p).rgb;
+        if (all(radiance == vec3<f32>(0.0))) {
+            continue;
+        }
         let towards = lightTowards(i, p);
         let phase = henyeyGreenstein(dot(direction, towards), anisotropy);
         // ADR-570: and how much of this light actually reaches `p` through the media. One shadow
         // march per light that lights the air; a light with `volumetricStrength` 0 skipped above
         // costs nothing here either, which is what makes a rig with one volumetric key affordable.
-        let shadow = mediumSelfShadow(p, towards, vol.noiseParams.w);
-        total = total + strength * phase * shadow * lightRadiance(i, p).rgb;
+        var reach = 1.0e7; // the sun is past everything
+        if (frame.lights[i].positionType.w >= 0.5) {
+            reach = distance(frame.lights[i].positionType.xyz, p);
+        }
+        let shadow = mediumSelfShadow(p, towards, vol.noiseParams.w, reach);
+        total = total + strength * phase * shadow * radiance;
     }
     return total;
 }

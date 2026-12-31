@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/project_cleanup.hpp"
 #include "app/interactive_resolution.hpp"
 
 // Application settings (ADR-094, spec §7).
@@ -30,6 +31,7 @@
 
 #include "ai/control_plane.hpp"
 #include "app/claude_accounts.hpp"
+#include "app/gemini_account.hpp"
 #include "audio/input_source.hpp"
 #include "core/error.hpp"
 #include "ui/output_preview.hpp"
@@ -149,15 +151,14 @@ struct AppSettings {
         std::map<std::string, std::vector<audio::InputSource>> inputSources;
         // ...and which of its channels make the main mix (0-based; 1-based in the file). Absent = every channel.
         std::map<std::string, std::vector<std::uint32_t>> inputMain;
-        // ADR-2425: the set list, the performer's own projects in play order (absolute paths), and the ledger of loads this
-        // machine has done (project file and executable stamps), which the list reads as cold or warm. This machine's.
+        // ADR-2425: the set list, the performer's own projects in play order (absolute paths). This machine's.
         std::vector<std::string> setList;
         struct Warmed {
             std::string file;
             std::int64_t project = 0;
             std::int64_t exe = 0;
         };
-        std::vector<Warmed> warmed;
+        std::vector<Warmed> warmed; // no longer read or added to; carried, so a file that has it keeps it
         // ADR-3062: the live quality rung each project last settled at on this machine (absolute project path -> rung),
         // where its next open starts. This machine's GPU, so not in the project.
         std::map<std::string, std::size_t> lastRung;
@@ -183,6 +184,12 @@ struct AppSettings {
         // ADR-3351: Studio saves a project that has unsaved changes every few minutes.
         bool autosave = true;
         int autosaveMinutes = 5;
+        // ADR-3385: Studio removes what agents made in earlier rounds and nothing uses, and how much of it stays
+        // (cleanup::Level). The person's alone: no tool sets either.
+        bool cleanup = true;
+        cleanup::Level cleanupKeep = cleanup::Level::Balanced;
+        // Where a video goes that the person gave no place of its own. Empty: `renders/` in the project.
+        std::string videosFolder;
     } studio;
 
     // ---- claude (ADR-2298; U-20, ADR-2322) ----
@@ -191,6 +198,11 @@ struct AppSettings {
     // the preferences directory, and the reader refuses anything token-shaped. The assistant runs on the active
     // account. The old `ai` provider section is dropped on read with a log line (no compatibility, ADR-441's rule).
     claude::ClaudeSettings claude;
+
+    // ---- the assistant (ADR-3400) ----
+    // "claude" or "gemini" once the person chose in Studio; "": not yet (gemini::firstAssistant says what then).
+    std::string assistant;
+    gemini::GeminiSettings gemini;
 
     [[nodiscard]] nlohmann::json toJson() const;
     [[nodiscard]] static Result<AppSettings> fromJson(const nlohmann::json& doc);

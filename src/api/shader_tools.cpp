@@ -16,6 +16,7 @@
 
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
+#include "api/answer_parts.hpp"
 #include "api/jobs.hpp"
 #include "api/open_for_write.hpp"
 #include "api/path_policy.hpp"
@@ -106,6 +107,9 @@ json inputsJson(const std::string& layer, const shaders::ShaderDescription& d) {
         }
         if (!in.label.empty() && in.label != in.name) {
             j["label"] = in.label;
+        }
+        for (const params::ParamChoice& c : in.choices) {
+            j["choices"].push_back({{"value", c.value}, {"name", c.name}});
         }
         out.push_back(std::move(j));
     }
@@ -225,8 +229,12 @@ constexpr const char* kContract =
     "sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, "
     "onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; "
     "inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum "
-    "(binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT "
-    "one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with "
+    "(binCount x 1, r = log magnitude 0..1); audioWaveform (2048 x 1, the sound itself, about the last 43 ms, oldest "
+    "first, -1..1: r = left, g = right, b = their mean; it starts on a rising zero crossing, so a drawn line stands "
+    "still; 0 in silence); and each named pass target as a texture by its TARGET name (a PERSISTENT "
+    "one holds the previous frame, for feedback). Every layer also has a fade, the parameter shader/<layer>/opacity (0 to 1, "
+    "at first 1; layerOpacity if you declare an input called opacity): the engine applies it, so do not write one. "
+    "INPUT types: float, long, bool, color, point2D, event, each with "
     "NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no "
     "loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 "
     "times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger "
@@ -251,6 +259,15 @@ std::optional<ToolResult> refuseBackgroundDepth(const std::string& name, shaders
                   "out of the header",
                   json{{"field", "stage"}});
 }
+
+constexpr const char* kOverContract =
+    " AN EFFECT ON WORDS or on a shape: a layer that declares one input {\"NAME\": \"words\", \"TYPE\": \"image\"} has the stage over "
+    "and redraws one layer of overlay.list, which `images` names: {\"words\": \"title\"}. The texture `words` holds that layer "
+    "alone over the whole frame, sharp at the output's size, in display colours (0 to 1, not linear, no bloom) multiplied by "
+    "their alpha, and 0 where it is empty; mainImage returns the same kind of value, drawn where the layer was in place of it. "
+    "Move, repeat or cut it by reading at another uv; scale all four numbers to fade a part; add rgb with little alpha for a glow. "
+    "Its opacity means how much of the effect: at 0 the layer shows as it is, at 1 the effect alone. Several on one layer apply in "
+    "order, each to what the one before made. DEPTH and the other stages do not go with it.";
 
 constexpr const char* kSurfaceContract =
     " A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself "
@@ -325,6 +342,33 @@ std::optional<ToolResult> readSurfaceTarget(app::Engine& engine, const SurfaceTa
     return std::nullopt;
 }
 
+// ADR-3394: `images` {input: composition layer} of a layer that reads one. `source` gets the layer's id.
+std::optional<ToolResult> readImage(const app::Engine& engine, const json& given, const std::string& input, std::uint32_t& source) {
+    std::string layers;
+    for (const auto& l : engine.layers().layers()) {
+        layers += fmt::format("{}'{}' (id {})", layers.empty() ? "" : ", ", l->name, l->id);
+    }
+    layers = layers.empty() ? std::string("there are none yet: overlay.text makes one") : "the layers over the picture: " + layers;
+    if (!given.is_object() || !given.contains(input) || given.size() != 1) {
+        return refuse(ToolErrorCode::InvalidArguments, fmt::format("the shader reads the image '{}': say which layer that is, and no other", input),
+                      fmt::format("images: {{\"{}\": \"a layer's name\"}}; {}", input, layers), json{{"field", "images"}});
+    }
+    const json& wanted = given.at(input);
+    std::vector<std::uint32_t> found;
+    for (const auto& l : engine.layers().layers()) {
+        if (wanted.is_string() ? l->name == wanted.get<std::string>() : wanted.is_number_unsigned() && l->id == wanted.get<std::uint32_t>()) {
+            found.push_back(l->id);
+        }
+    }
+    if (found.size() != 1) {
+        return refuse(found.empty() ? ToolErrorCode::NotFound : ToolErrorCode::Conflict,
+                      fmt::format("{} layer over the picture is {}", found.empty() ? "no" : "more than one", wanted.dump()),
+                      (found.empty() ? "" : "give its id; ") + layers, json{{"field", "images." + input}});
+    }
+    source = found.front();
+    return std::nullopt;
+}
+
 // The renderer draws the first eight and leaves any after them plain, so the ninth is refused where it is switched on.
 std::optional<ToolResult> refuseNinthSurface(const app::Engine& engine, const std::string& name) {
     std::vector<std::string> on;
@@ -364,13 +408,14 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                         "of this name is already in the project, the preview shows this source in its place. `inputs` "
                         "sets input values for the preview (and for shader.add). Nothing in the project changes; to add "
                         "the layer, call shader.add with this job's id. ") +
-            kContract + kSurfaceContract;
+            kContract + kOverContract + kSurfaceContract;
         tool.definition.inputSchema = schema::object(
             {{"name", schema::string("The layer's name: letters, digits and _, starting with a letter (at most 48)")},
              {"source", schema::string("The whole WGSL file: the optional /*{...}*/ header, then the body with mainImage")},
              {"stage", schema::string("post (default), late or background; surface for a source that defines fn surface "
                                       "(the default for one)",
-                                      {"post", "late", "background", "surface"})},
+                                      {"post", "late", "background", "surface", "over"})},
+             {"images", anything("A shader with an input of TYPE image: {that input: the name or id of the layer it reads, from overlay.list}")},
              {"node", schema::string("A surface shader's model: the node's name")},
              {"material", schema::string("The one material of that model it draws, by name (left out: all of it)")},
              {"inputs", anything("Input values for the preview, by input name: a number, true/false or an array")},
@@ -383,7 +428,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
              {"name", schema::string("The layer")},
              {"stage", schema::string("Its stage")},
              {"replaces", schema::boolean("A layer of this name is in the project and the check is for its replacement")},
-             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?}"), "The layer's inputs")},
+             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?, choices?: [{value, name}]}"), "The layer's inputs")},
              {"workPerPixel", schema::integer("Loop trips per pixel, as the static check counts them")},
              {"depth", schema::boolean("It reads the scene's depth; result.shaderCheck.estimatedDepthMsAt1080p is then roughly "
                                        "what those reads cost")},
@@ -413,11 +458,12 @@ void registerShaderTools(ai::ToolRegistry& registry) {
             const std::string source = args.value("source", std::string{});
             const shaders::SafetyReport report = shaders::checkShaderSafety(source, name);
             const bool surface = report.parsed && report.parsed->description.surface;
-            const std::string stageName = args.value("stage", std::string(surface ? "surface" : "post"));
+            const std::string image = report.parsed ? report.parsed->description.image : std::string{};
+            const std::string stageName = args.value("stage", std::string(surface ? "surface" : !image.empty() ? "over" : "post"));
             auto stage = shaders::layerStageFromName(stageName);
             if (!stage) {
                 return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a stage", stageName),
-                              "post, late, background or surface", json{{"field", "stage"}});
+                              "post, late, background, surface or over", json{{"field", "stage"}});
             }
             if (!report.ok) {
                 return refuse(ToolErrorCode::InvalidArguments,
@@ -431,6 +477,22 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                                       : "a surface shader defines fn surface(p: SurfacePoint, base: Surface) -> Surface, and this source defines mainImage",
                               surface ? "use the stage surface and name the model in `node`" : "define surface, or use the stage post, late or background",
                               json{{"field", "stage"}});
+            }
+            if (image.empty() == (*stage == shaders::LayerStage::Over)) {
+                return refuse(ToolErrorCode::InvalidArguments,
+                              image.empty() ? std::string("the stage over redraws a layer over the picture, and this source declares no input of TYPE image")
+                                            : fmt::format("the source reads the image '{}', a layer over the picture, and the stage is the scene's", image),
+                              image.empty() ? "declare one, or use the stage post, late or background" : "use the stage over (or leave it out)",
+                              json{{"field", "stage"}});
+            }
+            std::uint32_t on = 0;
+            if (!image.empty()) {
+                if (auto bad = readImage(engine, args.value("images", json()), image, on)) {
+                    return *bad;
+                }
+            } else if (args.contains("images")) {
+                return refuse(ToolErrorCode::InvalidArguments, "`images` is for a shader with an input of TYPE image, and this one has none",
+                              "leave it out, or declare the input", json{{"field", "images"}});
             }
             const SurfaceTarget target{args.value("node", std::string{}), args.value("material", std::string{})};
             if (surface) {
@@ -497,6 +559,9 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                     return fail("the project copy is not JSON");
                 }
                 json entry{{"path", staged.string()}, {"stage", shaders::layerStageName(*stage)}, {"enabled", true}, {"name", name}};
+                if (on != 0) {
+                    entry["source"] = on;
+                }
                 if (surface) {
                     entry["node"] = target.node;
                     entry["material"] = target.material;
@@ -534,6 +599,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                                            {"stage", shaders::layerStageName(*stage)},
                                            {"source", staged.string()},
                                            {"sha256", sha ? json(*sha) : json(nullptr)},
+                                           {"layer", on},
                                            {"node", target.node},
                                            {"material", target.material},
                                            {"inputs", values}};
@@ -574,7 +640,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
              {"stage", schema::string("Its stage")},
              {"file", schema::string("Its source in the project, relative to the project folder")},
              {"replaced", schema::boolean("It took the place of a layer of the same name")},
-             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?}"), "Its inputs")},
+             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?, choices?: [{value, name}]}"), "Its inputs")},
              {"layers", schema::array(schema::string("name"), "Every layer, in drawing order")},
              {"dryRun", schema::boolean("Nothing was changed")},
              {"changed", schema::boolean("The project was changed")}},
@@ -679,6 +745,14 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                     return *bad;
                 }
             }
+            if (stage == "over") { // ADR-3394
+                const auto on = shader.value("layer", 0u);
+                if (engine.layers().find(on) == nullptr) {
+                    return refuse(ToolErrorCode::FailedPrecondition, "the layer over the picture that it reads is gone since its check",
+                                  "check it again with another layer in `images`", json{{"field", "check"}});
+                }
+                entry["source"] = on;
+            }
             json values = shader.value("inputs", json::object());
             if (replaced) {
                 entry["enabled"] = block[static_cast<std::size_t>(at)].value("enabled", true);
@@ -754,6 +828,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
             {{"name", schema::string("The layer")},
              {"enabled", schema::boolean("Draw it (true) or skip it (false)")},
              {"stage", schema::string("post, late or background", {"post", "late", "background"})},
+             {"images", anything("A layer of the stage over: {its image input: the name or id of another layer to read}")},
              {"node", schema::string("A surface shader: move it to this model")},
              {"material", schema::string("A surface shader: the one material it draws (\"\" for all of the model)")},
              {"position", schema::integer("Its place in the drawing order, 0 first", 0, 64)},
@@ -781,15 +856,32 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                               "shader.list names the layers", json{{"field", "name"}, {"layers", layerNames(engine)}});
             }
             if (!args.contains("enabled") && !args.contains("stage") && !args.contains("position") && !args.contains("node") &&
-                !args.contains("material")) {
-                return refuse(ToolErrorCode::InvalidArguments, "nothing to change: no enabled, stage, node, material or position given",
-                              "pass enabled, stage or position, or a surface shader's node or material");
+                !args.contains("material") && !args.contains("images")) {
+                return refuse(ToolErrorCode::InvalidArguments, "nothing to change: no enabled, stage, images, node, material or position given",
+                              "pass enabled, stage or position, a surface shader's node or material, or images");
             }
             json entry = block[static_cast<std::size_t>(at)];
             const bool surface = entry.value("stage", std::string{}) == "surface";
             if (surface && args.contains("stage")) {
                 return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is a surface shader; it has no other stage", name),
                               "leave stage out", json{{"field", "stage"}});
+            }
+            const bool over = entry.value("stage", std::string{}) == "over"; // ADR-3394
+            if (over && args.contains("stage")) {
+                return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' redraws a layer over the picture; it has no other stage", name),
+                              "leave stage out", json{{"field", "stage"}});
+            }
+            if (args.contains("images")) {
+                const auto* layer = engine.shaderLayers().findByName(name);
+                if (!over || layer == nullptr) {
+                    return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' reads no layer over the picture", name), "leave images out",
+                                  json{{"field", "images"}});
+                }
+                std::uint32_t on = 0;
+                if (auto bad = readImage(engine, args.at("images"), layer->parsed.description.image, on)) {
+                    return *bad;
+                }
+                entry["source"] = on;
             }
             if (args.contains("node") || args.contains("material")) { // ADR-3345
                 if (!surface) {
@@ -814,7 +906,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
             }
             if (args.contains("stage")) {
                 const std::string s = args.at("stage").get<std::string>();
-                if (!shaders::layerStageFromName(s) || s == "surface") {
+                if (!shaders::layerStageFromName(s) || s == "surface" || s == "over") {
                     return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a stage", s), "post, late or background",
                                   json{{"field", "stage"}});
                 }
@@ -915,12 +1007,22 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         tool.definition.description =
             "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its "
             "description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now. "
-            "A surface shader also gives its node, its material and how many parts of the scene wear it.";
-        tool.definition.inputSchema = schema::object(json::object());
+            "`opacity` is the layer's fade, with its parameter path: a route, a key, a MIDI mapping or parameter.set moves it. At 0 the layer is not "
+            "drawn and costs nothing. Fade a background layer in over the one listed before it, left at 1, to cross from one to the other. "
+            "A surface shader also gives its node, its material and how many parts of the scene wear it; one of the stage over "
+            "gives the layer it reads in `images`. A long list comes as short rows, a page at a time (`nextOffset`): each input as its "
+            "name and value (its parameter is shader/<layer>/<input>). Pass `name` for one layer with everything.";
+        tool.definition.inputSchema = schema::object(
+            {{"name", schema::string("One layer, with every field")},
+             {"offset", schema::integer("Where to go on from: the last page's nextOffset", 0)},
+             {"detail", schema::boolean("true: every field; false: short rows. Absent: every field when it is short enough")}});
         tool.definition.outputSchema = schema::object(
-            {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, depth, node?, material?, parts?, inputs: [{name, type, "
-                                               "parameter, value, default, min?, max?}], error?}"),
-                                      "The layers, in drawing order")}},
+            {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, depth, opacity?: {parameter, value}, images?: {input: {id, name}}, node?, material?, parts?, inputs: [{name, type, "
+                                               "parameter, value, default, min?, max?, choices?: [{value, name}]}], error?}"),
+                                      "The layers, in drawing order")},
+             {"total", schema::integer("How many layers there are")},
+             {"nextOffset", anything("Pass as offset for the next page; null when these are the last")},
+             {"detail", schema::boolean("Every field is here; false: short rows, whose inputs are {name, value}")}},
             {"layers"}, true);
         ai::ToolAnnotations a;
         a.readOnly = true;
@@ -928,11 +1030,15 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         a.permissions = {"read"};
         tool.definition.annotations = ai::withLive(a, ai::LiveShow::Safe);
         tool.definition.since = kApiLevel;
-        tool.execute = [](const json&, ai::ToolContext& ctx) -> ToolResult {
+        tool.execute = [](const json& args, ai::ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             const fs::path dir = engine.projectBlockDir();
-            json layers = json::array();
+            const std::string only = args.value("name", std::string{});
+            std::vector<json> layers;
             for (const auto& l : engine.shaderLayers().layers()) {
+                if (!only.empty() && l->name != only) {
+                    continue;
+                }
                 json inputs = inputsJson(l->name, l->parsed.description);
                 for (std::size_t i = 0; i < inputs.size() && i < l->inputParams.size(); ++i) {
                     if (const params::IParameter* p = l->inputParams[i]) {
@@ -952,6 +1058,16 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                          {"passes", l->parsed.description.passes.size()},
                          {"depth", l->parsed.description.depth},
                          {"inputs", std::move(inputs)}};
+                if (const params::IParameter* p = l->opacityParam) { // ADR-3390
+                    one["opacity"] = json{{"parameter", p->path()}, {"value", p->baseComponent(0)}};
+                }
+                if (l->stage == shaders::LayerStage::Over) { // ADR-3394
+                    const comp::Layer* on = engine.layers().find(l->source);
+                    one["images"][l->parsed.description.image] = {{"id", l->source}, {"name", on != nullptr ? json(on->name) : json()}};
+                    if (on == nullptr) {
+                        one["error"] = "it draws nothing: the layer over the picture that it reads is gone (shader.set {images} gives it another)";
+                    }
+                }
                 if (l->stage == shaders::LayerStage::Surface) { // ADR-3345
                     one["node"] = l->node;
                     if (!l->material.empty()) {
@@ -972,8 +1088,31 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                 }
                 layers.push_back(std::move(one));
             }
+            if (!only.empty() && layers.empty()) {
+                return refuse(ToolErrorCode::NotFound, fmt::format("there is no shader layer '{}'", only),
+                              "shader.list with no name gives them all", json{{"field", "name"}});
+            }
+            // ADR-3420: every field when that is short; else short rows, a page at a time.
             const std::size_t n = layers.size();
-            return ToolResult::ok(json{{"layers", std::move(layers)}}, fmt::format("{} shader layer(s)", n));
+            const bool detail = args.value("detail", !only.empty() || jsonCharacters(json(layers)) <= 12'000);
+            if (!detail) {
+                for (json& layer : layers) {
+                    json values = json::array();
+                    for (const json& input : layer["inputs"]) {
+                        values.push_back(json{{"name", input.at("name")}, {"value", input.value("value", json())}});
+                    }
+                    layer["inputs"] = std::move(values);
+                    std::vector<json> ignored;
+                    layer["description"] = firstPart(layer["description"], 160, "", ignored);
+                }
+            }
+            Page page = pageOf(layers, static_cast<std::size_t>(std::max(0.0, args.value("offset", 0.0))), n, 16'000);
+            std::string summary = fmt::format("{} shader layer(s){}", n, page.next ? fmt::format("; the next from offset {}", *page.next) : "");
+            return ToolResult::ok(json{{"layers", std::move(page.items)},
+                                       {"total", engine.shaderLayers().size()},
+                                       {"nextOffset", page.next ? json(*page.next) : json(nullptr)},
+                                       {"detail", detail}},
+                                  std::move(summary));
         };
         registry.add(std::move(tool));
     }

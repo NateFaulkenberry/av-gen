@@ -18,9 +18,11 @@
 
 #include "comp/glyph_atlas.hpp"
 #include "comp/layer.hpp"
+#include "comp/picture_layer.hpp"
 #include "comp/shape_layer.hpp"
 #include "comp/text_layer.hpp"
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -33,6 +35,8 @@ struct CompositionDraw {
     std::uint32_t firstVertex = 0;
     std::uint32_t vertexCount = 0;
     BlendMode blend = BlendMode::Normal;
+    std::uint32_t apart = 0; // ADR-3394: the id of the layer it is, when `build` was asked for that layer by itself
+    std::shared_ptr<const Picture> picture; // ADR-3410: what it is drawn from, for a picture layer; it is a draw of its own
 };
 
 struct CompositionFrame {
@@ -69,6 +73,8 @@ public:
     Layer& add(std::unique_ptr<Layer> layer);
     TextLayer& addText(std::string text, double startSeconds = 0.0, double endSeconds = 0.0);
     ShapeLayer& addShape(ShapeKind shape);
+    // Reads the file of every picture layer that has not read its own (ADR-3410).
+    void loadPictures();
     bool remove(std::uint32_t id);
     Layer* duplicate(std::uint32_t id);
     // Moves a layer to a new index, clamped. Returns false for an unknown id.
@@ -94,7 +100,8 @@ public:
     // ---- per frame ----
     // Builds this frame's item buffer and draw list. Pure: the same stack, frame and time produce
     // the same bytes whether they were reached by playing forward or by seeking.
-    const CompositionFrame& build(const Frame& frame, double seconds);
+    // `apart` (ADR-3394) says of a layer's id that its draws are not to be joined with other layers'.
+    const CompositionFrame& build(const Frame& frame, double seconds, const std::function<bool(std::uint32_t)>& apart = {});
     [[nodiscard]] const CompositionFrame& lastFrame() const { return frame_; }
     [[nodiscard]] const std::vector<LayerVertex>& vertices() const { return vertices_; }
     // Bumped whenever `vertices()` changes, so the GPU side re-uploads only then.

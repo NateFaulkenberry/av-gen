@@ -76,6 +76,8 @@ class Window {
 public:
     static Result<std::unique_ptr<Window>> create(const WindowDesc& desc);
     ~Window();
+    // Takes the window off the screen; it is still there until destroyed.
+    void hide();
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
@@ -126,7 +128,7 @@ public:
     // Windows currently alive in this process.
     static std::size_t liveCount();
 
-    enum class DialogKind { Audio, Scene, Environment, Shader, Any };
+    enum class DialogKind { Audio, Scene, Environment, Shader, Picture, Any };
     // Opens a native file-open dialog asynchronously; `onChosen` runs on the main thread from
     // pollEvents() with the selected path (empty string on cancel).
     void openFileDialog(DialogKind kind, std::function<void(std::string)> onChosen);

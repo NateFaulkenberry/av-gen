@@ -1,7 +1,10 @@
 #include "ai/agent_roles.hpp"
 
+#include "ai/agent_tools.hpp"
 #include "ai/approval_tools.hpp"
 #include "ai/art_lane.hpp"
+#include "ai/file_tools.hpp"
+#include "ai/result_names_rule.hpp"
 #include "ai/sound_rule.hpp"
 #include "ai/studio_plugin.hpp"
 #include "api/attach_endpoint.hpp"
@@ -63,6 +66,12 @@ namespace {
     "your report everything you left alone because it is approved, and every approved thing whose look your work changed " \
     "or would change how it appears (a shared material, the lighting), so that the person hears of it."
 
+// ADR-3385: generic, so that it is true whether the clean-up is on or off.
+#define kOlderChecks                                                                                                    \
+    "Studio may have cleaned up test pictures, clips and working files of older rounds; the scene's own files, "         \
+    "references and what the person approved or marked are always there. If an older check is gone, look at "            \
+    "`smallCopies` in output.list or work from what there is; it is not a fault."
+
 AgentRole engineRole() {
     return AgentRole{
         "engine",
@@ -88,7 +97,8 @@ AgentRole engineRole() {
         "breath), then modulation.create from its signal to the parameter. For a look the look, post, grade and environment "
         "settings cannot make (a painterly or watercolour treatment, a glow pattern of your own, a music-driven effect over "
         "the frame, or a model's own surface that ripples or shifts), write a shader: shader.check, read its preview, then "
-        "shader.add (the shader-layers skill has the contract). " kApprovedThings " " kEngineFiles " " kWebResearch,
+        "shader.add (the shader-layers skill has the contract). For a show whose look should keep changing by itself without "
+        "repeating, look_picker.set chooses among such layers and a parameter's values. " AVGEN_RESULT_NAMES_RULE " " kApprovedThings " " kOlderChecks " " kEngineFiles " " kWebResearch,
         "sonnet", "medium"};
 }
 
@@ -112,7 +122,7 @@ AgentRole artRole(const ArtApps& apps) {
             "frame to check it.",
             "You are AV Gen's art agent. You may import an asset into the project, inspect assets and the scene, and "
             "capture a frame to check your work. You change nothing else: structural edits are the engine agent's. Finish "
-            "with one short paragraph: what you imported or made, its name, and anything you could not do. " kApprovedThings " " kArtFiles
+            "with one short paragraph: what you imported or made, its name, and anything you could not do. " AVGEN_RESULT_NAMES_RULE " " kApprovedThings " " kArtFiles
             " " kWebResearch,
             "opus", "high"};
     }
@@ -243,7 +253,9 @@ AgentRole artRole(const ArtApps& apps) {
         "- Then bring the GLB into the project with asset.import (that is the change the person sees and can undo) and "
         "check it with asset.get or render.capture. You change nothing else in the scene: structural edits are the "
         "engine agent's.\n"
+        "- " AVGEN_RESULT_NAMES_RULE "\n"
         "- " kApprovedThings "\n"
+        "- " kOlderChecks "\n"
         "- " kArtFiles "\n"
         "- " kWebResearch "\n"
         "Finish with one short paragraph: for each asset, its source file and its engine-ready file (and with which "
@@ -316,6 +328,8 @@ AgentRole reviewerRole() {
         "travels or comes back, not only for flicker between two neighbouring frames. If the frames cover less time than "
         "that, write \"Flow not checked\" and name the thing.\n"
         "\n"
+        "OLDER PICTURES. " kOlderChecks "\n"
+        "\n"
         "WHAT IS APPROVED. The list is in your brief and in `approved` in project.get_state. Do not put an approved thing "
         "under \"Must fix\" or \"Small things\", and do not let it decide your verdict. If you still see something wrong "
         "with one, say it in the short part \"Approved earlier\". It is the thing that is approved, not what is around it. "
@@ -325,7 +339,7 @@ AgentRole reviewerRole() {
         "is gone, that the fixes broke nothing, and that nothing severe was missed. Where there is a clip, check the motion "
         "(6) of the parts the fixes touched. Do not hunt for new faults.\n"
         "\n"
-        kReviewerReport,
+        kReviewerReport "\n" AVGEN_RESULT_NAMES_RULE,
         "opus", "high"};
 }
 
@@ -366,13 +380,18 @@ std::vector<AgentRole> agentRoles(const ArtApps& apps, const AgentPlan& plan, bo
 }
 
 bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools) {
+    // ADR-3400: Claude Code looks around and starts agents with its own tools. Who gets these is said where they are given.
+    if (isFileTool(tool) || isAgentTool(tool)) {
+        return false;
+    }
     // ADR-3371: a list, not a rule about read-only tools: a tool added later is closed to the reviewer until it is named.
     if (role == kReviewerRole) {
-        constexpr std::array<std::string_view, 20> kReviewerTools{
+        constexpr std::array<std::string_view, 21> kReviewerTools{
             "project.get_state", "scene.get_summary",  "scene.find_nodes",   "scene.get_node",      "camera.get",
             "environment.get",   "lighting.list",      "material.list",      "sequence.get_state",  "sequencer.get_state",
             "render.probe",      "asset.list",         "asset.get",          "document.read",       "output.list",
-            "job.status",        "job.wait",           "render.capture",     "picture.crop",     "footage.look"};
+            "job.status",        "job.wait",           "render.capture",     "picture.crop",     "footage.look",
+            "session.read_answer"}; // ADR-3420: the rest of a long answer it was sent
         return std::ranges::find(kReviewerTools, tool) != kReviewerTools.end() && tools.find(tool) != nullptr;
     }
     // ADR-3371: what the person approved is recorded by the one who talks with them.
@@ -390,7 +409,8 @@ bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistr
     }
     // ADR-3157: the orchestrator may save the project when the person asks; the agents work inside its request and
     // never do. (Save As is the person's choice of a path, and no role has it.)
-    if (tool == "project.save") {
+    // ADR-3413: a copy for sharing is the person's request too.
+    if (tool == "project.save" || tool == "project.export") {
         return role == "avgen";
     }
     if (role == "avgen" || role == "engine") {

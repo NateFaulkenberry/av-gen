@@ -851,6 +851,14 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     // lighting.wgsl for why they have to be two different vectors.
     let geoNormal = n;
     let v = normalize(frame.cameraPos.xyz - worldPos);
+    // ADR-3377: a marched surface has no triangles.
+    if (kForRender && !kMarchedDraw) {
+        let facet = cross(dpdx(worldPos), dpdy(worldPos));
+        let size = length(facet);
+        if (size > 1e-20) {
+            triangleNormal = facet * (sign(dot(facet, v)) / size);
+        }
+    }
 
     // ---- ADR-3147: the height map's parallax ----
     // The gate is uniform per draw (the texture mask, the tier, the frame's styled switch), so the march's derivatives are

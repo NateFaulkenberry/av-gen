@@ -49,7 +49,9 @@ public:
     void setReplayWindow(double seconds) { replayWindow_ = seconds; } // ADR-3352. Before start.
     void setShaderProbe(std::string layer) { probeLayer_ = std::move(layer); }
     // ADR-3360: made-up notes play into this job's engine. Before start.
-    void rehearse(std::vector<RehearsalEvent> events, std::shared_ptr<const RehearsalSound> sound, double soundStart) {
+    void rehearse(std::vector<RehearsalEvent> events, std::shared_ptr<const RehearsalSound> sound, double soundStart,
+                  std::shared_ptr<gpu::SliceBook> book) {
+        book_ = std::move(book);
         RehearsalInput::install(*engine_,
                                 std::make_shared<RehearsalInput>(std::move(events), std::move(sound), soundStart));
     }
@@ -131,6 +133,7 @@ private:
     std::string probeLayer_;
     double replayWindow_ = 0.0;
     ReplayWorker::Scope replayScope_;
+    std::shared_ptr<gpu::SliceBook> book_; // a rehearsal's, shared by its takes
     nlohmann::json probe_ = nullptr;
     bool probeFailed_ = false;
     // Runs the probe the first time; true when the job should go on to render.
@@ -149,6 +152,9 @@ void GpuJob::makeJob() {
     job_->setYielding(yielding_);
     job_->setReplayWindow(replayWindow_);
     job_->setReplayScope(replayScope_);
+    if (book_) {
+        job_->setSliceBook(book_);
+    }
     if (tracer_) {
         HybridFrameTracer* tracer = tracer_.get();
         RenderJob* job = job_.get();
@@ -523,7 +529,9 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::createRehearsal(con
             std::move(analysed->report), RehearsalPictures{}, nullptr, std::vector<RehearsalJob::Load>{}, fs::path{},
             q.file));
     }
-    const auto load = [this, q, sound = analysed->sound](const RehearsalTake& take)
+    // The takes draw the same project: what one measured of its passes, the next does not wait to measure again.
+    const auto book = std::make_shared<gpu::SliceBook>();
+    const auto load = [this, q, sound = analysed->sound, book](const RehearsalTake& take)
         -> Result<std::unique_ptr<api::GpuRenderJob>> {
         if (q.stop && q.stop->load()) {
             return fail("the rehearsal was stopped");
@@ -542,7 +550,7 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::createRehearsal(con
         }
         auto made = create(frames);
         if (made) {
-            static_cast<GpuJob&>(**made).rehearse(take.events, sound, take.soundStart);
+            static_cast<GpuJob&>(**made).rehearse(take.events, sound, take.soundStart, book);
         }
         return made;
     };

@@ -1,6 +1,9 @@
 #include "ui/studio/store.hpp"
 
 #include <algorithm>
+#include <utility>
+
+#include <unistd.h>
 
 namespace avgen::ui::studio {
 
@@ -60,6 +63,15 @@ void StudioStore::resetProjectState() {
 }
 
 bool StudioStore::applyInfo(const session::SessionInfoView& info) {
+    if (movedLast_ && info.project.file != session.project.file) { // read before the move
+        session::SessionInfoView now = info;
+        if (std::exchange(movedLast_, std::nullopt)->apply(now.project.file) && now.project.file == session.project.file) {
+            now.project.folder = session.project.folder;
+            now.project.writable = session.project.writable;
+            return applyInfo(now);
+        }
+    }
+    movedLast_.reset();
     const bool otherProject = !session.known || session.project.file != info.project.file ||
                               session.project.state != info.project.state;
     session.known = true;
@@ -85,6 +97,22 @@ bool StudioStore::applyInfo(const session::SessionInfoView& info) {
     (void)availability.refresh(info, session.generation);
     bump();
     return otherProject;
+}
+
+void StudioStore::projectMoved(const FolderMove& move) {
+    const std::string was = session.project.file;
+    if (!move.apply(session.project.file)) {
+        return;
+    }
+    move.apply(session.project.folder);
+    session.project.writable = ::access(move.to.c_str(), W_OK) == 0;
+    movedLast_ = move;
+    if (auto memory = prefs.lastWorkspaceByProject.extract(was); !memory.empty()) {
+        memory.key() = session.project.file;
+        prefs.lastWorkspaceByProject.erase(session.project.file);
+        prefs.lastWorkspaceByProject.insert(std::move(memory));
+    }
+    bump();
 }
 
 bool StudioStore::noteEngineGeneration(std::uint64_t engineGeneration) {

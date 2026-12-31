@@ -113,9 +113,13 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 Every other run (`--headless`, `--render`, `--capture`, `--capture-ui`, `--ui-script`, `--ai-script`,
 the audits) opens neither unless `--osc-port`/`--osc-bind` or `--midi` asks.
 
-`--save-project <f>` writes the project on exit; `--export-bundle <d>` writes a bundle. With
+`--save-project <f>` writes the project on exit. With
 `--drop-pinned-overrides` the save leaves out values that only repeat the scene's (what a save before
 ADR-2132 wrote), so scene-file edits reach them again.
+
+`--project <project> --export-project <Name.avgen>` makes a copy for sharing and ends: no window, no GPU, and it never
+replaces anything. Add `--with-sources`, `--with-videos` or `--with-recordings` for what is otherwise left out. See
+[Projects and files](help://start/projects).
 
 ## Shows and the GPU
 
@@ -161,7 +165,7 @@ Flags for both:
 
 | Flag | Does |
 |---|---|
-| `--root <dir>` | a folder the session may read and write; a bare project name (`project.create {"name": "demo"}`) is made in the first one. Repeatable |
+| `--root <dir>` | a folder the session may read and write; a bare project name (`project.create {"name": "demo"}`) is made in the first one, as `demo.avgen` (`"demo/"` makes a plain folder). Repeatable |
 | `--read-root <dir>` | a folder it may read (models to import, recipes). Repeatable |
 | `--write-root <dir>` | a folder it may write, and so read. Repeatable |
 | `--allow-subprocess` | tools may start child processes (`performance.profile_scene` and its family) |
@@ -215,6 +219,7 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_CPU_STAGES` | log the CPU stage split every thirtieth frame |
 | `AVGEN_SLOW_PHASE_MS` | log what was being written on any frame slower than this |
 | `AVGEN_SLOW_FRAME_MS` | log every phase over 1 ms of any frame whose interval passes this many ms (ADR-1980) |
+| `AVGEN_PROFILE_EDIT_EVERY` | measurement only: a headless `--live-profile` counts the project as edited every this many frames, so the cost of measuring the heavy passes again shows (ADR-3386) |
 | `AVGEN_SLIDER_FILTER` | restrict the `sliders` script arm to a path prefix |
 | `AVGEN_UI_SELFTEST` | log SDL and ImGui input routing every thirtieth frame |
 | `AVGEN_VIEWPORT_PROBE`, `AVGEN_VIEWPORT_DRAG` | synthesise a viewport click or drag |
@@ -306,7 +311,7 @@ build may ask whether `codesign` can use the key in your keychain; choose Always
 | 3 | the GPU device was lost |
 | 4 | `--capture` could not write its file |
 | 5 | the run finished but reported GPU errors |
-| 6 | `--save-project` or `--export-bundle` failed on exit |
+| 6 | `--save-project` failed on exit |
 
 > [!NOTE]
 > `--format` reports its own error as *"--output expects png, exr or video"*, naming the wrong flag.

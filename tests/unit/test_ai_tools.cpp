@@ -676,9 +676,17 @@ TEST_CASE("The capability registry reports what is missing and why", "[ai][tools
     const auto result = f.call("capability.list");
     REQUIRE(result.success);
 
+    json domains = result.value.at("domains"); // every page of them
+    for (json next = result.value.at("nextOffset"); next.is_number();) {
+        const auto page = f.call("capability.list", json{{"offset", next}});
+        REQUIRE(page.success);
+        domains.insert(domains.end(), page.value.at("domains").begin(), page.value.at("domains").end());
+        next = page.value.at("nextOffset");
+    }
+
     bool sawUnavailableWithReason = false;
     bool sawTerrain = false;
-    for (const auto& domain : result.value.at("domains")) {
+    for (const auto& domain : domains) {
         if (!domain.value("supported", true)) {
             REQUIRE(domain.contains("unsupportedReason"));
             CHECK(domain.at("unsupportedReason").get<std::string>().size() > 40);
@@ -697,7 +705,7 @@ TEST_CASE("The capability registry reports what is missing and why", "[ai][tools
     CHECK_FALSE(result.value.at("version").at("revision").get<std::string>().empty());
 
     SECTION("and each available domain's operations come from the tool registry itself") {
-        for (const auto& domain : result.value.at("domains")) {
+        for (const auto& domain : domains) {
             if (domain.at("id") != "parameter") {
                 continue;
             }
@@ -874,7 +882,8 @@ TEST_CASE("A tool's one-line summary agrees with its structured result",
 
     const auto capability = f.call("capability.list");
     REQUIRE(capability.success);
-    CHECK(capability.summary.find(std::to_string(capability.value.at("domains").size()) +
+    CHECK(capability.summary.find(std::to_string(capability.value.at("domains").size() +
+                                                 capability.value.value("moreDomains", json::array()).size()) +
                                   " domain") != std::string::npos);
 
     const auto env = f.call(
@@ -1257,7 +1266,7 @@ TEST_CASE("The assistant can create a project and import a track into it", "[ai]
     // project must survive the original moving.
     const auto copy = std::filesystem::path(imported.value["file"].get<std::string>());
     CHECK(std::filesystem::exists(copy));
-    CHECK(copy.parent_path().parent_path() == projects / "All You Got");
+    CHECK(copy.parent_path().parent_path() == projects / "All You Got.avgen");
     std::filesystem::remove(source);
     CHECK(std::filesystem::exists(copy)); // the original is gone and the project still has it
 
@@ -1285,7 +1294,7 @@ TEST_CASE("Importing refuses a file outside the readable folders", "[ai][tools][
         CHECK(r.error->code == ai::ToolErrorCode::PermissionDenied); // ADR-2153: was NotFound
     }
     // And nothing was copied into the project by the attempts.
-    CHECK_FALSE(std::filesystem::exists(root / "projects" / "Guarded" / "audio"));
+    CHECK_FALSE(std::filesystem::exists(root / "projects" / "Guarded.avgen" / "audio"));
 
     std::filesystem::remove_all(root);
 }
@@ -1306,7 +1315,7 @@ TEST_CASE("The assistant imports visual assets transactionally", "[ai][tools][as
     REQUIRE(imported.success);
     CHECK(imported.value["source"] == "project");
     CHECK(imported.value["id"].get<std::string>().rfind("asset://project/models/", 0) == 0);
-    const auto projectRoot = root / "projects" / "Visual";
+    const auto projectRoot = root / "projects" / "Visual.avgen";
     CHECK(std::filesystem::exists(projectRoot / "assets" / "manifest.json"));
     CHECK(std::filesystem::exists(projectRoot / "assets" / "models" / "tree.glb"));
 
@@ -1748,4 +1757,64 @@ TEST_CASE("parameter.set says which call sets many values at once", "[ai][tools]
         }
     }
     CHECK(found);
+}
+
+TEST_CASE("The project tools take a package by its path and by its name", "[ai][tools][package][adr3411]") {
+    const auto root = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path()) /
+                      ("avgen_ai_package_" + std::to_string(static_cast<long long>(getpid())));
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    Fixture f;
+    f.allow({root}, {root});
+
+    // Made at a package's path: the project inside is named without the ending, and the package says which file it is.
+    const auto made = f.call("project.create", json{{"path", (root / "Tide.avgen").string()}});
+    INFO((made.error ? made.error->message : std::string{}));
+    REQUIRE(made.success);
+    CHECK(made.value["name"] == "Tide");
+    CHECK(made.value["file"] == (root / "Tide.avgen" / "Tide.json").string());
+    CHECK(std::filesystem::exists(root / "Tide.avgen" / ".avgen" / "package.json"));
+
+    // Renamed in Finder.
+    std::filesystem::rename(root / "Tide.avgen", root / "Reef.avgen");
+    const std::string file = (root / "Reef.avgen" / "Tide.json").string();
+    const auto listed = f.call("project.list");
+    REQUIRE(listed.success);
+    CHECK(listed.value["projects"] == json{"Reef"});
+    CHECK(listed.value["files"] == json{file});
+    for (const std::string& path : {std::string("Reef"), std::string("Reef.avgen"), (root / "Reef.avgen").string(),
+                                    (root / "Reef.avgen").string() + "/", file}) {
+        INFO(path);
+        const auto opened = f.call("project.open", json{{"path", path}, {"ifDirty", "discard"}});
+        REQUIRE(opened.success);
+        CHECK(opened.value["name"] == "Reef");
+        CHECK(opened.value["file"] == file);
+    }
+
+    // The name is taken, whichever kind of project holds it.
+    for (const std::string& path : {std::string("Reef"), (root / "Reef.avgen").string()}) {
+        const auto again = f.call("project.create", json{{"path", path}, {"ifDirty", "discard"}});
+        REQUIRE_FALSE(again.success);
+        CHECK(again.error->code == ai::ToolErrorCode::Conflict);
+    }
+
+    // Two projects and nothing that says which: refused, both named.
+    std::filesystem::copy_file(root / "Reef.avgen" / "Tide.json", root / "Reef.avgen" / "Wave.json");
+    std::filesystem::remove_all(root / "Reef.avgen" / ".avgen");
+    const auto two = f.call("project.open", json{{"path", (root / "Reef.avgen").string()}, {"ifDirty", "discard"}});
+    REQUIRE_FALSE(two.success);
+    CHECK(two.error->message.find("Tide.json") != std::string::npos);
+    CHECK(two.error->message.find("Wave.json") != std::string::npos);
+
+    // A plain folder is made and opened as before.
+    REQUIRE(f.call("project.create", json{{"path", (root / "Plain").string() + "/"}, {"ifDirty", "discard"}}).success);
+    CHECK(std::filesystem::exists(root / "Plain" / "Plain.json"));
+    CHECK_FALSE(std::filesystem::exists(root / "Plain" / ".avgen" / "package.json"));
+    // Beside another project in a plain folder: a file of its own, and the other is never replaced.
+    std::filesystem::create_directories(root / "Shared");
+    std::ofstream(root / "Shared" / "Other.json") << R"({"format":"avgen-project"})";
+    REQUIRE(f.call("project.create", json{{"path", (root / "Shared").string()}, {"ifExists", "overwrite"}, {"ifDirty", "discard"}}).success);
+    CHECK(std::filesystem::exists(root / "Shared" / "Shared.json"));
+    CHECK(std::filesystem::file_size(root / "Shared" / "Other.json") == std::string_view(R"({"format":"avgen-project"})").size());
+    std::filesystem::remove_all(root);
 }

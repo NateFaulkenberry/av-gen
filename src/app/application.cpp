@@ -1,5 +1,9 @@
+#include "app/project_package.hpp"
 #include "app/song_providers.hpp"
+#include "gpu/work_slicer.hpp"
 #include "app/live_audio_policy.hpp"
+#include "ui/harmony_controls.hpp"
+#include "ui/midi_input_setting.hpp"
 #include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
@@ -45,9 +49,13 @@
 #include "app/world_director.hpp"
 #include "app/examples.hpp"
 #include "app/open_history.hpp"
+#include "app/project_users.hpp"
 #include "assets/video_writer.hpp"
 
 #include <spawn.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <sys/wait.h>
 #include <nlohmann/json.hpp>
 
@@ -60,6 +68,7 @@
 #include "core/rng.hpp"
 #include "scene/procedural.hpp"
 #include "core/time.hpp"
+#include "core/build_info.hpp"
 #include <cstdlib>
 
 #include "core/interaction_latency.hpp"
@@ -69,6 +78,7 @@
 #include "gpu/readback.hpp"
 #include "gpu/surface.hpp"
 #include "gpu/shader_library.hpp"
+#include "assets/texture_cache_store.hpp"
 #include "platform/window.hpp"
 #include "rendering/environment.hpp"
 #include "rendering/particle_renderer.hpp" // ADR-360: kMaxWarmUpFrames, the --particle-warmup cap
@@ -90,9 +100,10 @@ extern char** environ; // NOLINT(readability-redundant-declaration): ADR-2298, t
 #include <glm/gtx/quaternion.hpp>
 #include <imgui.h>
 
-// Generated at every build (src/CMakeLists.txt): the engine revision a benchmark record carries.
-#include "avgen_build_info.hpp"
-
+#ifdef __APPLE__
+#include <libproc.h>
+#include <mach/mach_time.h>
+#endif
 #include <unistd.h> // getpid, for the per-process benchmark session id
 
 #include <algorithm>
@@ -117,13 +128,12 @@ namespace avgen::app {
 constexpr std::uint32_t kRenderPreviewAtlas = 512;
 
 namespace {
-// Shows `file` in Finder with the file selected (macOS `open -R`); a file that is not there, or another platform, opens
-// the folder it would be in.
+// Shows `file` in Finder with the file selected (macOS `open -R`), or the folder it would be in.
 void revealFile(const std::filesystem::path& file) {
-    std::error_code ec;
+    const package::Reveal reveal = package::revealOf(file);
 #ifdef __APPLE__
-    if (std::filesystem::exists(file, ec)) {
-        const std::string path = file.string();
+    if (reveal.select) {
+        const std::string path = reveal.item.string();
         char* const argv[] = {const_cast<char*>("open"), const_cast<char*>("-R"), const_cast<char*>(path.c_str()), nullptr};
         pid_t pid = 0;
         if (posix_spawn(&pid, "/usr/bin/open", nullptr, nullptr, argv, environ) == 0) {
@@ -133,7 +143,7 @@ void revealFile(const std::filesystem::path& file) {
         }
     }
 #endif
-    (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+    (void)SDL_OpenURL(("file://" + (reveal.select ? reveal.item.parent_path() : reveal.item).string()).c_str());
 }
 // "a:b:c" -> {"a","b","c"}. Empty tokens are dropped so a trailing separator is not an arm.
 std::vector<std::string> splitList(std::string_view spec, char sep) {
@@ -206,8 +216,12 @@ std::string usageText() {
            "  --scene <file>      load a glTF/GLB scene (default: built-in orb)\n"
            "  --env <file>        load an equirectangular .hdr environment map\n"
            "  --composition <f>   load a scene composition file (avgen-scene JSON)\n"
-           "  --export-bundle <d> write <d>/project.json with a copy of every file the project uses\n"
-           "                      (headless)\n"
+           "  --export-project <Name.avgen>  with --project: a copy of the project for sharing, with every\n"
+           "                      file it uses and nothing that was only the work on it. Never replaces\n"
+           "                      anything. Headless, no GPU\n"
+           "  --with-sources      with --export-project: also the Blender and Houdini source files\n"
+           "  --with-videos       with --export-project: also the finished videos in renders/\n"
+           "  --with-recordings   with --export-project: also the live recordings\n"
            "  --render <out>      offline render (headless) to a PNG sequence directory or a video file\n"
            "  --pathtrace <out.exr>  CPU path trace (headless, no GPU) of one frame to scene-linear EXR;\n"
            "                      takes its resolution from --size\n"
@@ -379,7 +393,8 @@ std::string usageText() {
            "  --live-frame-cap <on|off>  pace the live editor's frames at the target (a whole number of\n"
            "                      vsyncs) (default: the setting, on)\n"
            "  --live-vsync-align <on|off|ms>  with the cap, slew its phase so a frame's GPU ends just before a\n"
-           "                      vsync (default on)\n"
+           "                      vsync, as early as the display turns out to need; a number is a fixed\n"
+           "                      extra room instead (default on)\n"
            "  --live-late-latch <on|off>  with live input, build the editor UI before the engine update so the\n"
            "                      audio is read as late as possible in the frame (default on)\n"
            "  --adaptive-floor <s>  the lowest scale the ladder may reach, 0.38-1\n"
@@ -889,10 +904,21 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
                 return fail("--quality expects an integer");
             }
             ++i;
-        } else if (arg == "--export-bundle") {
-            auto v = need(i, "--export-bundle");
+        } else if (arg == "--export-project") {
+            auto v = need(i, "--export-project");
             if (!v) return std::unexpected(v.error());
-            options.bundle = *v;
+            options.exportProject = *v;
+            ++i;
+        } else if (arg == "--with-sources") {
+            options.exportBoxes.sources = true;
+        } else if (arg == "--with-videos") {
+            options.exportBoxes.videos = true;
+        } else if (arg == "--with-recordings") {
+            options.exportBoxes.recordings = true;
+        } else if (arg == "--export-order") { // Studio's own, not in the help
+            auto v = need(i, "--export-order");
+            if (!v) return std::unexpected(v.error());
+            options.exportOrder = *v;
             ++i;
         } else if (arg == "--composition") {
             auto v = need(i, "--composition");
@@ -912,7 +938,9 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
         } else if (arg == "--project") {
             auto v = need(i, "--project");
             if (!v) return std::unexpected(v.error());
-            options.project = *v;
+            auto file = package::projectFileOf(*v); // ADR-3411: a package, or a project's folder
+            if (!file) return std::unexpected(file.error());
+            options.project = *file;
             ++i;
         } else if (arg == "--audit-routes") {
             auto v = need(i, "--audit-routes");
@@ -1293,10 +1321,11 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             if (!v) return std::unexpected(v.error());
             if (*v != "on" && *v != "off") {
                 char* end = nullptr;
-                options.liveVsyncRoomMs = std::strtod(v->c_str(), &end);
-                if (end == v->c_str() || *end != '\0' || !(options.liveVsyncRoomMs >= 0.0 && options.liveVsyncRoomMs <= 16.0)) {
-                    return fail("--live-vsync-align expects on, off, or 0 to 16 more milliseconds of room, got '{}'", *v);
+                const double room = std::strtod(v->c_str(), &end);
+                if (end == v->c_str() || *end != '\0' || !(room >= 0.0 && room <= 16.0)) {
+                    return fail("--live-vsync-align expects on, off, or 0 to 16 milliseconds of fixed room, got '{}'", *v);
                 }
+                options.liveVsyncRoomMs = room;
             }
             options.liveVsyncAlign = *v != "off";
             ++i;
@@ -1537,10 +1566,17 @@ Application::~Application() {
         }
         last = now;
     };
+    // Releasing the device waits for any pipeline still compiling (a render's, started just before the quit: up to 20 s
+    // on a cold machine). The window goes now rather than standing there unanswering.
+    if (const auto compiles = gpu::pipelineCompileProgress(); window_ != nullptr && compiles.started > compiles.landed) {
+        window_->hide();
+    }
     // Destruction order matters: UI before GPU context, renderer before context, window last.
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
     saveMidiRig(true); // ADR-1705: an edit made in the last second
+    cleanup_.reset(); // ADR-3385: stops between two files
+    serviceLookMemory(true);
     if (autosaver_ != nullptr) {
         autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
         autosaver_.reset();   // before the engine it watches
@@ -1563,6 +1599,7 @@ Application::~Application() {
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
     viewerImageCache_.reset();
     clipTextures_.reset();
+    exporting::Exporter::shared().stopAndWait(); // ADR-3413: its process ends with this one
     projectUi_.reset(); // ADR-2272: it calls through the operator's client
     gizmoSession_.reset(); // ADR-2423: an open drag is rolled back through the client, before the client goes
     operatorPoller_.reset();
@@ -1774,6 +1811,63 @@ void Application::applyClaudeSettings() {
         return;
     }
     ai_->setClaude(std::move(setup));
+    applyGeminiSettings();
+}
+
+void Application::applyGeminiSettings() {
+    // ADR-3400: the other assistant, through the person's own Antigravity CLI. Nothing is started here.
+    const gemini::GeminiSettings& g = settings_.gemini;
+    const std::filesystem::path prefs = platform::preferencesDirectory();
+    const char* path = std::getenv("PATH");
+    const char* home = std::getenv("HOME");
+    ai::GeminiSetup setup;
+    setup.home = home != nullptr ? std::filesystem::path(home) : std::filesystem::path{};
+    setup.executable = gemini::locateAgy(g.executable, path != nullptr ? path : "", setup.home).path;
+    setup.model = g.model;
+    setup.effort = g.effort;
+    setup.agents = ai::AgentPlan{{g.engine.enabled, g.engine.model, g.engine.effort},
+                                 {g.art.enabled, g.art.model, g.art.effort},
+                                 g.atOnce,
+                                 {g.reviewer.enabled, g.reviewer.model, g.reviewer.effort}};
+    setup.noticeAccepted = g.noticeAccepted;
+    if (!prefs.empty()) {
+        setup.usageDir = prefs / "gemini" / "usage";
+    }
+    ai_->setGemini(std::move(setup));
+    if (const std::optional<ai::AssistantKind> kind = chosenAssistant()) {
+        (void)ai_->setAssistant(*kind); // refused while a request runs: it stays as it is
+    }
+    if (aiEditSink_ != nullptr) {
+        aiEditSink_->setAuthor(ai::assistantWords(ai_->assistant()).name); // ADR-2410: the History tab says who made an entry
+    }
+}
+
+std::optional<ai::AssistantKind> Application::chosenAssistant() {
+    if (!settings_.assistant.empty()) {
+        return ai::assistantKindOf(settings_.assistant);
+    }
+    // A session with preferences of its own (a test, a capture) is nobody's first run.
+    const char* own = std::getenv("AVGEN_PREFS_DIR");
+    if ((own != nullptr && *own != '\0') || (ai_ != nullptr && ai_->claude().executable.filename() == "avgen_fake_claude")) {
+        return ai::AssistantKind::Claude;
+    }
+    if (!installerAnswer_) {
+        const char* home = std::getenv("HOME");
+        installerAnswer_ = gemini::installerAnswer(home != nullptr ? std::filesystem::path(home) : std::filesystem::path{});
+    }
+    return gemini::firstAssistant(*installerAnswer_, !settings_.claude.accounts.empty(), ai_ != nullptr && !ai_->gemini().executable.empty());
+}
+
+std::string Application::chooseAssistant(ai::AssistantKind kind) {
+    if (ai_ == nullptr) {
+        return "This session has no assistant.";
+    }
+    if (!ai_->setAssistant(kind)) {
+        return "A request is running. Let it finish or stop it first.";
+    }
+    settings_.assistant = ai::assistantWords(kind).id;
+    saveSettings();
+    return {};
 }
 
 void Application::initOperatorSession(const std::vector<std::filesystem::path>& readRoots) {
@@ -1918,7 +2012,9 @@ void Application::initStudioShell() {
     create_->commands = &commands_;
     create_->gates = [this] { return shellHost().gates; };
     create_->openSettings = [this] {
-        panel_->settings.show(ui::SettingsPanel::Section::Claude); // the sign-in section, in the shell's Settings
+        panel_->settings.show(ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini
+                                  ? ui::SettingsPanel::Section::Gemini
+                                  : ui::SettingsPanel::Section::Claude); // the sign-in section, in the shell's Settings
         shell_.openSettings();
     };
     create_->client = operatorClient_.get(); // C0.3: `output.list` for the Results
@@ -1954,7 +2050,7 @@ void Application::initStudioShell() {
     // C1 notes (ADR-2277 amendment): a note's node opens in Inspect through D1's `openNote` (ADR-2368); a note's moment moves
     // the transport; the viewport pick answers which node a pin is on without touching the selection.
     create_->reveal = [this](const std::filesystem::path& file) {
-        // The same as Inspect's reveal: the file's folder. A capture or a script only logs it.
+        // The same as Inspect's reveal. A capture or a script only logs it.
         log::info("create: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
             revealFile(file);
@@ -2003,6 +2099,31 @@ void Application::initStudioShell() {
         saveSettings();
         return true;
     };
+    create_->assistantFacts = [this] {
+        ui::workspace::AssistantFacts f;
+        f.ask = !chosenAssistant();
+        f.claudeToo = !settings_.claude.accounts.empty();
+        if (gemini_ != nullptr) {
+            f.problem = gemini_->problem();
+            f.canSignIn = gemini_->state() == gemini::GeminiAccount::SignIn::SignedOut;
+        }
+        return f;
+    };
+    create_->chooseAssistant = [this](ai::AssistantKind kind) { return chooseAssistant(kind); };
+    create_->acceptGoogleNotice = [this] {
+        settings_.gemini.noticeAccepted = true;
+        settings_.assistant = ai::assistantWords(ai::AssistantKind::Gemini).id;
+        saveSettings();
+    };
+    create_->signInGemini = [this] {
+        if (gemini_ == nullptr) {
+            return;
+        }
+        if (const auto r = gemini_->signIn(); !r) {
+            log::warn("gemini: {}", r.error().message);
+        }
+    };
+    create_->openGoogleTerms = [] { (void)SDL_OpenURL(gemini::kTermsUrl); };
     create_->registerCommands();
     initInspectWorkspace();
     initRenderWorkspace();
@@ -2013,6 +2134,7 @@ void Application::initStudioShell() {
     commands_.rebind(ui::shell::cmd::kNotifications, [this] { shell_.toggleNotifications(); });
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
     commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
+    commands_.rebind(ui::shell::cmd::kAbout, [this] { about_.open(); });
     commands_.rebind(ui::shell::cmd::kExit,
                      [this] { requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; }); });
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
@@ -2091,11 +2213,11 @@ void Application::initInspectWorkspace() {
         };
     }
     h.reveal = [this](const std::filesystem::path& file) {
-        // The parent folder, as Show in Finder does. A capture or a script only logs it: a gate must
+        // A capture or a script only logs it: a gate must
         // not open Finder windows on the owner's desktop.
         log::info("inspect: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
-            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+            revealFile(file);
         }
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
@@ -2231,6 +2353,9 @@ void Application::initPerformWorkspace() {
     h.startProjection = [this] { startProjection(); };
     h.toggleRecord = [this] { toggleRecording(); };
     h.recordFacts = [this] { return recordFacts(); };
+    h.takes = takesHost();
+    h.playRefusal = [this] { return takePlayRefusal(); };
+    h.say = [this](const std::string& why) { panel_->setStatus(why); };
     commands_.rebind(
         ui::shell::cmd::kRecord, [this] { toggleRecording(); },
         [this] {
@@ -2276,13 +2401,33 @@ ui::workspace::SetupFacts Application::showSetupFacts() const {
     const ui::studio::SetListView view = setListView();
     f.setListEntries = view.rows.size();
     for (const ui::studio::SetListRow& row : view.rows) {
-        if (row.status == kColdWarning) {
-            ++f.setListCold;
-        } else if (row.status == kMissingText) {
+        if (row.status == kMissingText) {
             ++f.setListMissing;
         }
     }
     return f;
+}
+
+ui::workspace::TakesHost Application::takesHost() {
+    ui::workspace::TakesHost h;
+    h.takes = [this] { return takesList(); };
+    h.renameTake = [this](const std::string& name, const std::string& to) {
+        const auto r = take::renameTake(takesFolder() / name, to);
+        takesShelf_.changed();
+        return r ? std::string() : r.error().message;
+    };
+    h.trashTake = [this](const std::string& name) {
+        const auto r = take::trashTake(takesFolder() / name, platform::moveToTrash);
+        takesShelf_.changed();
+        return r ? std::string() : r.error().message;
+    };
+    h.playTake = [this](const std::string& name) { return playTake(name); };
+    h.renderTake = [this](const std::string& name) {
+        if (render_ != nullptr && store_->setWorkspace(ui::shell::WorkspaceId::Render)) {
+            render_->useTake(name);
+        }
+    };
+    return h;
 }
 
 void Application::initShowSetup() {
@@ -2318,28 +2463,18 @@ void Application::initShowSetup() {
     };
     h.addFromFile = [this] {
         window_->openFileDialog(platform::Window::DialogKind::Any, [this](std::string path) {
-            if (!path.empty() && setList_.add(path)) {
+            if (path.empty()) {
+                return;
+            }
+            const auto file = package::projectFileOf(path);
+            if (!file) {
+                panel_->setStatus(file.error().message);
+            } else if (setList_.add(*file)) {
                 setListChanged();
             }
         });
     };
-    h.takes = [this] { return takesList(); };
-    h.renameTake = [this](const std::string& name, const std::string& to) {
-        const auto r = take::renameTake(takesFolder() / name, to);
-        takesRead_ = {};
-        return r ? std::string() : r.error().message;
-    };
-    h.trashTake = [this](const std::string& name) {
-        const auto r = take::trashTake(takesFolder() / name, platform::moveToTrash);
-        takesRead_ = {};
-        return r ? std::string() : r.error().message;
-    };
-    h.playTake = [this](const std::string& name) { return playTake(name); };
-    h.renderTake = [this](const std::string& name) {
-        if (render_ != nullptr && store_->setWorkspace(ui::shell::WorkspaceId::Render)) {
-            render_->useTake(name);
-        }
-    };
+    static_cast<ui::workspace::TakesHost&>(h) = takesHost();
     h.goLive = [this] { perform_->requestGoLive(); };
     h.setCompact = [this](bool compact) { panel_->liveCompact = compact; };
     commands_.rebind(
@@ -2376,6 +2511,24 @@ void Application::servicePower() {
     power_->update(facts);
 }
 
+namespace {
+// How long this process's threads, together, have been ready to run and had no processor (AVGEN_SLOW_FRAME_MS).
+double processorWaitMs() {
+#ifdef __APPLE__
+    rusage_info_v4 info{};
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&info)) == 0) {
+        static const double toMs = [] {
+            mach_timebase_info_data_t base{};
+            mach_timebase_info(&base);
+            return static_cast<double>(base.numer) / static_cast<double>(base.denom) / 1.0e6;
+        }();
+        return static_cast<double>(info.ri_runnable_time) * toMs;
+    }
+#endif
+    return 0.0;
+}
+} // namespace
+
 void Application::notePictures(double turnMs, double refreshHz) {
     // Both are asked every frame, so the one not measured does not hand over a stale list when it becomes the one.
     const Output* projection = outputs_.find(kProjectionOutputName);
@@ -2407,7 +2560,14 @@ void Application::notePictures(double turnMs, double refreshHz) {
         h.reported = now.reported - pictureCountsFrom_.reported;
         h.neverShown = now.neverShown - pictureCountsFrom_.neverShown;
     }
-    shownTimes_ = times ? std::move(*times) : std::vector<double>{};
+    learnPresentLimit(projecting ? projection->window() : window_.get(),
+                      times ? *times : std::vector<platform::PresentTimes::Shown>{}, refreshHz);
+    shownTimes_.clear();
+    if (times) {
+        for (const auto& shown : *times) {
+            shownTimes_.push_back(shown.seconds);
+        }
+    }
     pictureTurnMs_ = turnMs;
     pictureRefreshMs_ = refreshHz > 0.0 ? 1000.0 / refreshHz : 0.0;
     if (shownTimes_.empty()) {
@@ -2419,6 +2579,42 @@ void Application::notePictures(double turnMs, double refreshHz) {
     pictures_.turnMs = pictureEvenness_.turnMs();
     pictures_.neverShownInARow = pictureEvenness_.neverShownInARow();
     pictures_.measured = pictures_.total.pictures > 0;
+}
+
+void Application::learnPresentLimit(const platform::Window* seen,
+                                    const std::vector<platform::PresentTimes::Shown>& shown, double refreshHz) {
+    const auto finished = renderer_->timeline().takeFinished();
+    const platform::PresentTimes* times = seen != nullptr ? seen->presentTimes() : nullptr;
+    const std::uint64_t given = times != nullptr ? times->counts().given : 0;
+    const bool fullscreen = seen != nullptr && seen->fullscreen();
+    if (times != limitFor_.times || refreshHz != limitFor_.refreshHz || vsyncDisplayIndex_ != limitFor_.display ||
+        fullscreen != limitFor_.fullscreen || given < limitFor_.given) {
+        presentLimit_.reset();
+        limitFor_ = {.times = times,
+                     .refreshHz = refreshHz,
+                     .display = vsyncDisplayIndex_,
+                     .fullscreen = fullscreen,
+                     .given = given};
+        return; // this frame's picture may still have been the old window's
+    }
+    if (times == nullptr || !(refreshHz > 0.0)) {
+        return;
+    }
+    if (given > limitFor_.given) {
+        presentLimit_.drew(liveFrame_, given, liveSubmittedMs_);
+        limitFor_.given = given;
+    }
+    for (const auto& f : finished) {
+        presentLimit_.finished(f.frame, f.gpuMs);
+    }
+    for (const auto& s : shown) {
+        presentLimit_.shown(s.number, s.seconds * 1.0e3, 1000.0 / refreshHz);
+    }
+    if (std::abs(presentLimit_.limitMs() - limitFor_.saidMs) >= 1.0) {
+        limitFor_.saidMs = presentLimit_.limitMs();
+        log::info("frame pacing: this display shows a picture at a refresh when it is finished {:.1f} ms before it",
+                  limitFor_.saidMs);
+    }
 }
 
 ui::studio::MonitorInputs Application::performMonitorInputs() {
@@ -2448,9 +2644,12 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
     const auto hubStatus = hub.status();
     const auto live = engine_->liveSonicStatus();
     in.live.midiOpen = hubStatus.midiOpen;
-    in.live.midiSource = hub.map().midiFilter == "*" ? std::string() : hub.map().midiFilter;
+    in.live.midiSource =
+        hub.map().midiFilter == "*" || hubStatus.midiChosenAbsent ? std::string() : hub.map().midiFilter;
     in.live.midiSources = hubStatus.midiSources.size();
-    in.live.midiReceiving = live.midiReceiving;
+    // ADR-3419: what the hub hears from the chosen device, live input on or off.
+    in.live.midiReceiving = hub.heard(hub.chosenMidiFilter(engine_->liveSonic(), &settings_.live.midiInput)).receiving;
+    in.live.liveInputOff = !engine_->liveSonic();
     in.live.midiMessages = hubStatus.midi.messages;
     in.live.oscOpen = hubStatus.oscOpen;
     in.live.oscPort = hubStatus.oscPort;
@@ -2468,6 +2667,19 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
 }
 
 // ---- the Render workspace (ADR-2398; plan E-11) ----------------------------------------------------------------------
+
+// ADR-2662: a folder the person named becomes writable for the person's session, and only theirs. Empty, or why not.
+std::string Application::allowPersonsFolder(const std::filesystem::path& folder) {
+    if (operator_ == nullptr) {
+        return "Studio has no session to write with";
+    }
+    std::error_code ec;
+    const std::filesystem::path absolute = std::filesystem::absolute(folder, ec).lexically_normal();
+    if (auto r = operator_->session().grantWriteRoot(absolute); !r) {
+        return r.error().message;
+    }
+    return {};
+}
 
 void Application::initRenderWorkspace() {
     if (operatorClient_ == nullptr || store_ == nullptr || panel_ == nullptr) {
@@ -2505,7 +2717,7 @@ void Application::initRenderWorkspace() {
     h.reveal = [this](const std::filesystem::path& file) {
         log::info("render: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
-            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+            revealFile(file);
         }
     };
     // What the project's backend can encode here: the same list Advanced offers (ADR-383), never a codec that cannot run.
@@ -2513,6 +2725,9 @@ void Application::initRenderWorkspace() {
         return ui::availableCodecs(assets::nativeCodecs(), !assets::findFfmpeg().empty(), engine_->renderSettings().backend);
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    h.videosFolder = [this] { return std::filesystem::path(settings_.studio.videosFolder); };
+    h.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
+    h.projectAway = [this] { return engine_->projectGone(); };
     // Choose...: a video is a file and a sequence is a folder full of them, so two different dialogs.
     h.chooseOutput = [this](bool video, std::function<void(std::string)> done) {
         if (window_ == nullptr) {
@@ -2864,6 +3079,9 @@ void Application::initInspectEditor() {
     edit_->edits = &edits_;
     inspect_->editor = edit_.get();
     ui::workspace::EditHost& h = edit_->host;
+    h.harmonyWheel = [this](const std::function<void(const std::string&, float)>& choose) { // ADR-3398
+        ui::drawHarmonyWheel(*engine_, [&](const params::IParameter& p, float value) { choose(p.path(), value); });
+    };
     h.transport = [this] {
         const TransportSnapshot s = engine_->transport().snapshot();
         ui::edit::TransportFacts f;
@@ -3480,6 +3698,25 @@ ui::shell::ShellHost Application::shellHost() {
     return host;
 }
 
+namespace {
+const ui::shell::AboutFacts& aboutFacts() {
+    static const ui::shell::AboutFacts facts = [] {
+        const api::VersionInfo& v = api::version();
+        ui::shell::AboutFacts f{v.engine, v.revision, build::date(), v.buildType, {}};
+#ifdef __APPLE__
+        const auto ask = [](const char* name) {
+            char text[128] = {};
+            std::size_t size = sizeof text - 1;
+            return ::sysctlbyname(name, text, &size, nullptr, 0) == 0 ? std::string(text) : std::string("?");
+        };
+        f.system = "macOS " + ask("kern.osproductversion") + ", " + ask("machdep.cpu.brand_string");
+#endif
+        return f;
+    }();
+    return facts;
+}
+} // namespace
+
 void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (store_ == nullptr || panel_ == nullptr || operator_ == nullptr) {
         return;
@@ -3505,6 +3742,15 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             shell_.openSettings();
         };
         host.accountMenu.opened = [this] { claudeAccounts_->checkAll(); };
+    }
+    const bool geminiInUse = gemini_ != nullptr && ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini;
+    if (geminiInUse) { // ADR-3400: the same menu, for the assistant in use
+        host.accountMenu = ui::shell::accountMenuFrom(*gemini_, store_->prefs.manualOnly);
+        host.accountMenu.manage = [this] {
+            panel_->settings.show(ui::SettingsPanel::Section::Gemini);
+            shell_.openSettings();
+        };
+        host.accountMenu.opened = [this] { gemini_->check(); };
     }
     host.menuExtension = [this](std::string_view menu, int section) { panel_->drawMenuExtension(menu, section); };
     // The world editor writes in every workspace that shows it (Inspect's gizmo is Edit's, folded in); only a task that
@@ -3567,6 +3813,11 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             active.empty() ? std::nullopt
                            : ui::workspace::claude::usage(ai_.get(), claudeAccounts_->prefsDir(), active),
             std::chrono::system_clock::now(), store_->prefs.manualOnly);
+        if (geminiInUse) {
+            usageMeter_ = ui::shell::usageMeterFrom(ui::workspace::claude::bound(), "gemini", "Your Google account",
+                                                    ui::workspace::claude::usage(ai_.get(), claudeAccounts_->prefsDir(), "gemini"),
+                                                    std::chrono::system_clock::now(), store_->prefs.manualOnly, "Antigravity CLI");
+        }
     }
     host.usageMeter = usageMeter_;
     // ADR-2360: the kit's one image cache, made once the device exists; it uploads finished decodes once a frame.
@@ -3664,6 +3915,23 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (projectUi_ != nullptr) {
         host.banners = ui::studio::projectBanners(*projectUi_, *store_, projectSurfaces_); // the shell's strip
     }
+    // ADR-3413: an export is an item in the status bar while it runs, and a notification when it has ended.
+    const exporting::State exportState = exporting::Exporter::shared().state();
+    host.exporting = ui::studio::exportStatus(exportState);
+    host.openExporting = [this] { projectSurfaces_.exportWanted = true; };
+    if (!exportState.running && exportState.id != seenExport_) {
+        seenExport_ = exportState.id;
+        if (const ui::studio::ExportEnd end = ui::studio::exportEnd(exportState); !end.title.empty()) {
+            ui::studio::Notification n;
+            n.severity = end.ok ? ui::studio::Severity::Success : ui::studio::Severity::Error;
+            n.title = end.title;
+            n.body = end.body;
+            n.source = "Project";
+            n.actionCommand = end.ok ? "file.show_exported" : "";
+            n.overShow = true;
+            (void)store_->notify(std::move(n), host.now);
+        }
+    }
     // C1, the one-writer guard: while an agent task holds the writer the legacy panels draw disabled and the viewport
     // editor is read-only. No banner: one that came and went with every task moved the whole window (owner,
     // 2026-12-07). The status bar's agent item says Claude is working and opens Create, whose Send button is Stop while it runs, and a
@@ -3725,6 +3993,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     playingLineShown_ = facts.playingLine;
     facts.saving = engine_->savePending();
     shell_.draw(host, facts);
+    about_.draw(shell_.modals(), aboutFacts());
     drawTakePlayback();
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
@@ -3776,6 +4045,8 @@ void Application::initProjectExperience() {
         }
         return {};
     };
+    hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
+    hooks.followProject = [this] { return followProject(); };
     hooks.adoptRecovered = [this](const std::filesystem::path& project) { engine_->adoptRecovered(project); };
     hooks.setAside = [](const std::filesystem::path& project, const std::filesystem::path& copy) {
         // Kept with the earlier versions, so passing it over loses nothing.
@@ -3789,17 +4060,7 @@ void Application::initProjectExperience() {
     };
     // ADR-2662: the folder the person chose in New Project's (or Save As's) native chooser becomes writable for the
     // person's session, and only theirs.
-    hooks.allowFolder = [this](const std::filesystem::path& folder) -> std::string {
-        if (operator_ == nullptr) {
-            return "Studio has no session to write with";
-        }
-        std::error_code ec;
-        const std::filesystem::path absolute = std::filesystem::absolute(folder, ec).lexically_normal();
-        if (auto r = operator_->session().grantWriteRoot(absolute); !r) {
-            return r.error().message;
-        }
-        return {};
-    };
+    hooks.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
     hooks.currentOpenRecord = [this] {
         ui::studio::OpenRecord rec;
         rec.warnings = engine_->projectWarnings();
@@ -3892,6 +4153,32 @@ void Application::initProjectExperience() {
         const std::string name = projectUi_->appState().name;
         ui::studio::openSaveAsSheet(projectSurfaces_, name.empty() ? std::string("Untitled") : name + " copy");
     }, gate(&AppState::saveAs));
+    commands_.rebind(cmd::kExportProject, [this] {
+        ui::studio::openExportSheet(projectSurfaces_, *projectUi_, exporting::usedFiles(*engine_));
+    }, [this, saveAs = gate(&AppState::saveAs)] {
+        if (exporting::Exporter::shared().state().running) {
+            return ui::session::Gate{ui::session::GateState::Disabled, "A copy is being exported", {}};
+        }
+        return saveAs();
+    });
+    ui::shell::Command shown; // what the notification of a finished export offers
+    shown.id = "file.show_exported";
+    shown.label = "Show Exported Copy in Finder";
+    shown.category = "File";
+    shown.help = "the copy the last Export for Sharing made";
+    shown.gate = [] {
+        return exporting::Exporter::shared().state().report
+                   ? ui::session::Gate::ok()
+                   : ui::session::Gate{ui::session::GateState::Disabled, "Nothing has been exported yet", {}};
+    };
+    shown.run = [] {
+        if (const auto done = exporting::Exporter::shared().state(); done.report) {
+            revealFile(done.report->item);
+        }
+    };
+    if (auto r = commands_.add(shown); !r) {
+        log::warn("studio: {}", r.error().message);
+    }
     ui::shell::Command close;
     close.id = "file.close_project";
     close.label = "Close Project";
@@ -3964,10 +4251,20 @@ ui::studio::SurfaceHost Application::projectSurfaceHost() {
     host.pickFolder = [this](const std::filesystem::path& startIn, std::function<void(std::string)> done) {
         window_->chooseFolderDialog(std::move(done), startIn.string());
     };
-    host.revealInFinder = [](const std::filesystem::path& folder) {
-        (void)SDL_OpenURL(("file://" + folder.string()).c_str());
-    };
+    host.revealInFinder = [](const std::filesystem::path& file) { revealFile(file); };
     host.copyText = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
+    host.exportProject = [this](const std::filesystem::path& target, const exporting::Boxes& boxes, bool replace) -> Result<void> {
+        auto scratch = exporting::Scratch::make();
+        if (!scratch) {
+            return std::unexpected(scratch.error());
+        }
+        storeOutputsToProject();
+        auto order = exporting::prepare(*engine_, target, boxes, replace, (*scratch)->folder());
+        if (!order) {
+            return std::unexpected(order.error());
+        }
+        return exporting::Exporter::shared().start(std::move(*order), std::move(*scratch));
+    };
     host.openSettings = [this] {
         panel_->settings.show(ui::SettingsPanel::Section::General);
         shell_.openSettings();
@@ -4029,6 +4326,95 @@ void Application::restoreVersion(const std::string& name) {
         file);
 }
 
+// Why the open project is not followed to its new name yet: something works with files under the old one. Empty: nothing does.
+std::string Application::workInProject() const {
+    if (watching_ != nullptr) {
+        return "the take has played";
+    }
+    if (takes_ != nullptr && takes_->recording()) {
+        return "the recording ends";
+    }
+    if ((host_ != nullptr ? host_->local().showState() : currentShowState()).active || store_->show.performanceMode) {
+        return "the show stops";
+    }
+    if (ai_ != nullptr && ai_->taskActive()) {
+        return "the assistant's request ends";
+    }
+    if (exporting::Exporter::shared().state().running) {
+        return "the copy has been exported";
+    }
+    if (pendingOpen_ || engine_->savePending() || store_->session.transaction.has_value()) {
+        return "the change being made is finished";
+    }
+    for (const ui::session::JobEntry& e : store_->jobs.jobs) {
+        // The engine host's renders go along by themselves; any other job reads and writes where it was told to.
+        if (!e.job.finished() && !e.job.tool.starts_with("render.") && !e.job.tool.starts_with("shader.") &&
+            !e.job.tool.starts_with("rehearsal.")) {
+            return "the running job ends";
+        }
+    }
+    return {};
+}
+
+ui::studio::ProjectHooks::Followed Application::followProject() {
+    if (!engine_->renamePending()) {
+        engine_->setFollowsWhen({});
+        return {};
+    }
+    if (std::string waits = workInProject(); !waits.empty()) {
+        engine_->setFollowsWhen(waits);
+        return {.move = {}, .waits = std::move(waits)};
+    }
+    engine_->setFollowsWhen({});
+    const std::filesystem::path was = engine_->projectPath();
+    const std::optional<FolderMove> move = engine_->followRename();
+    if (!move) {
+        return {};
+    }
+    const std::filesystem::path file = engine_->projectPath();
+    if (autosaver_ != nullptr) {
+        autosaver_->moved(*move);
+    }
+    if (cleanup_ != nullptr) {
+        cleanup_->moved(*move);
+    }
+    (void)allowPersonsFolder(file.parent_path());
+    operator_->session().jobTable()->projectMoved(*move);
+    if (ai_ != nullptr) {
+        ai_->session().jobTable()->projectMoved(*move);
+    }
+    jobFeed_.readAgain();
+    if (recent_.relocate(was, file)) {
+        if (auto r = recent_.save(); !r) {
+            log::warn("recent files: {}", r.error().message);
+        }
+        panel_->recentProjects = recent_.presentPaths();
+    }
+    bool settingsChanged = false;
+    if (setList_.relocate(was, file)) {
+        settings_.live.setList = setList_.toPaths();
+        settingsChanged = true;
+    }
+    if (std::string rung = liveRungProject_; move->apply(rung)) {
+        if (auto kept = settings_.live.lastRung.extract(liveRungProject_); !kept.empty()) {
+            settings_.live.lastRung[rung] = kept.mapped();
+            settingsChanged = true;
+        }
+        liveRungProject_ = std::move(rung);
+    }
+    if (settingsChanged) {
+        saveSettings();
+    }
+    if (create_ != nullptr) {
+        create_->projectMoved(*move);
+    }
+    if (render_ != nullptr) {
+        render_->projectMoved(*move);
+    }
+    refreshWindowTitle();
+    return {.move = move, .waits = {}};
+}
+
 void Application::serviceAutosave() {
     if (watching_ != nullptr) {
         return; // what is in the engine is the take's
@@ -4086,6 +4472,85 @@ void Application::serviceAutosave() {
         if (store_ != nullptr) {
             store_->notify({.severity = ui::studio::Severity::Warning, .title = *notice, .source = "Project"}, std::chrono::steady_clock::now());
         }
+    }
+}
+
+void Application::serviceCleanup() {
+    const bool scripted = options_.frames >= 0 || !options_.uiScript.empty() || options_.captureUi || !options_.uiAb.empty() ||
+                          options_.liveProfile.enabled || options_.headless;
+    if (engine_ == nullptr || window_ == nullptr || store_ == nullptr || settingsPath_.empty() || (scripted && !cleanupQuietForTest_)) {
+        return;
+    }
+    if (cleanup_ == nullptr) {
+        // The click tests work on a project of their own: a copy that does not say what it has open is not on it.
+        const bool countUnknown = options_.e2eFilter.empty();
+        cleanup_ = std::make_unique<cleanup::CleanupHost>(
+            *engine_, edits_, assets::sharedTextureCacheDir(platform::cacheDirectory()), [countUnknown](const std::filesystem::path& project) {
+                return [users = std::make_shared<cleanup::ProjectUsers>(project, countUnknown)] { return users->any(); };
+            });
+    }
+    cleanup::CleanupHost::Frame f;
+    f.enabled = settings_.studio.cleanup;
+    f.level = settings_.studio.cleanupKeep;
+    f.now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    f.quietSeconds = cleanupQuietForTest_.value_or(f.quietSeconds);
+    f.task = ai_ != nullptr ? ai_->currentTask() : nullptr;
+    const std::filesystem::path file = engine_->projectPath();
+    if (!file.empty()) {
+        f.writable = store_->session.project.open() && store_->session.project.writable &&
+                     ::access(file.parent_path().c_str(), W_OK) == 0;
+        const std::filesystem::path normal = file.lexically_normal();
+        for (const std::filesystem::path& folder : autosaveAppContent_) {
+            const std::filesystem::path under = normal.lexically_relative(folder);
+            f.writable = f.writable && (under.empty() || *under.begin() == "..");
+        }
+    }
+    const bool show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active || store_->show.performanceMode;
+    const bool working = (host_ != nullptr && host_->hasJobs()) ||
+                         std::ranges::any_of(store_->jobs.jobs, [](const ui::session::JobEntry& j) { return !api::jobFinished(j.job.state); });
+    const ui::studio::Hands hands = ui::studio::handsNow();
+    if (hands.input) {
+        lastInputSeconds_ = f.now;
+    }
+    f.away = watching_ != nullptr;
+    f.busyWith = show                                        ? "a show is running"
+                 : working                                    ? "a render or another job is running"
+                 : takes_ != nullptr && takes_->recording()   ? "a take is being recorded"
+                 : store_->session.transaction.has_value()    ? "an edit is open"
+                                                              : "";
+    f.input = hands.held || f.now - lastInputSeconds_ < 2.0;
+    cleanup_->frame(f);
+    if (create_ != nullptr) {
+        create_->cleanups = cleanup_->cleaner().removals();
+    }
+    if (panel_ != nullptr) {
+        panel_->settings.cleanupPaused = cleanup_->cleaner().paused();
+    }
+}
+
+// ADR-3392: what the look pickers have shown, written to AV Gen's own folder when no show runs, and never into the project.
+void Application::serviceLookMemory(bool last) {
+    if (lookMemory_ == nullptr || engine_ == nullptr) {
+        return;
+    }
+    if (!last) {
+        const bool show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active ||
+                          (store_ != nullptr && store_->show.performanceMode);
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const bool ended = std::exchange(lookMemoryShow_, show) && !show;
+        if (show || (!ended && now - lookMemoryAt_ < 10.0)) {
+            return;
+        }
+        lookMemoryAt_ = now;
+        const std::uint64_t serial = engine_->lookPickers().keptSerial();
+        if (serial == lookMemorySerial_ && !ended && !lookMemory_->unwritten()) {
+            return;
+        }
+        lookMemorySerial_ = serial;
+    }
+    engine_->keepLookMemory();
+    if (auto r = lookMemory_->write(); !r) {
+        log::warn("look memory: {}", r.error().message);
     }
 }
 
@@ -4176,6 +4641,8 @@ bool Application::installScriptedClaude() {
     setup.account = "script";
     setup.extraEnvironment = {{"AVGEN_FAKE_CLAUDE_SCRIPT", script.string()}};
     ai_->setClaude(std::move(setup));
+    (void)ai_->setAssistant(ai::AssistantKind::Claude); // the script is a `claude`'s, whatever the person uses
+    aiEditSink_->setAuthor(ai::assistantWords(ai::AssistantKind::Claude).name);
     log::info("ai: scripted run of {} through {}", script.string(), fake.string());
     return true;
 }
@@ -4283,6 +4750,12 @@ void Application::serviceClaudeAccounts() {
     if (claudeAccounts_ != nullptr && claudeAccounts_->poll()) {
         saveSettings();
     }
+    if (gemini_ != nullptr) {
+        if (!gemini_->asked() && ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini) {
+            gemini_->refresh();
+        }
+        gemini_->poll();
+    }
     // --capture-ui-open: Settings and a sign-in at the first frame; the account menu shortly before the capture, so
     // nothing that lands later (the workspace, a sheet) takes its focus away.
     if (!options_.captureUi || options_.captureUiOpen.empty()) {
@@ -4300,6 +4773,7 @@ void Application::serviceClaudeAccounts() {
             static const std::pair<const char*, ui::SettingsPanel::Section> kSections[] = {
                 {"general", ui::SettingsPanel::Section::General}, {"rendering", ui::SettingsPanel::Section::Rendering},
                 {"claude", ui::SettingsPanel::Section::Claude},
+                {"gemini", ui::SettingsPanel::Section::Gemini},
                 {"filmed-takes", ui::SettingsPanel::Section::FilmedTakes},
                 {"advanced", ui::SettingsPanel::Section::Advanced}};
             for (const auto& [name, id] : kSections) {
@@ -4683,7 +5157,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
 
     if (!options.headless) {
         platform::WindowDesc wdesc;
-        wdesc.title = "avgen " + std::string(api::kEngineVersion);
+        wdesc.title = "avgen " + api::version().engine;
         wdesc.width = options.width;
         wdesc.height = options.height;
         // ADR-2293: Studio's minimum window (the kit's metrics), so the region plan always has room for the canvas.
@@ -4744,7 +5218,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         const std::filesystem::path prefs = platform::preferencesDirectory();
         gpu::setPipelineWaitHook([](const gpu::PipelineCompileProgress&) { platform::Window::pumpSystemEvents(); });
         context_->setPieceHook([] { platform::Window::pumpSystemEvents(); }); // ADR-3274: a render's frame, piece by piece
-        window_->setTitle("avgen " + std::string(api::kEngineVersion)); // the compiling screen's title (ADR-1562) back to the window's own
+        window_->setTitle("avgen " + api::version().engine); // the compiling screen's title (ADR-1562) back to the window's own
         if (bootQuitRequested_) {
             return fail("quit while the shaders were compiling");
         }
@@ -4757,6 +5231,11 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // empty queue check -- ADR-065's rule that an optional subsystem must not degrade normal
         // operation when idle.
         settingsPath_ = AppSettings::pathIn(prefs);
+        if (options_.frames < 0 && options_.uiScript.empty() && !options_.captureUi && options_.uiAb.empty() && !settingsPath_.empty()) {
+            // ADR-3392: before a project is opened, which reads its pickers' memory
+            lookMemory_ = std::make_shared<LookMemoryStore>(settingsPath_.parent_path() / "look-memory");
+            engine_->setLookMemoryStore(lookMemory_);
+        }
         {
             api::SessionOptions session = ai::studioSessionOptions();
             session.policy = api::HostPolicy::Live;
@@ -4947,8 +5426,34 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 prefs, settings_.claude, std::move(environment), home != nullptr ? std::filesystem::path(home)
                                                                                  : std::filesystem::path{});
             claudeAccounts_->refresh();
+            const char* searchPath = std::getenv("PATH");
+            gemini_ = std::make_unique<gemini::GeminiAccount>(prefs / "gemini", settings_.gemini, searchPath != nullptr ? searchPath : "",
+                                                              home != nullptr ? std::filesystem::path(home) : std::filesystem::path{});
+            gemini_->openInTerminal = [](const std::filesystem::path& file) {
+                claude::Launch open;
+                open.executable = "/usr/bin/open";
+                open.argv = {"open", "-a", "Terminal", file.string()};
+                for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
+                    open.env.emplace_back(*e);
+                }
+                auto child = claude::Child::start(open);
+                for (int i = 0; child && !child->poll(); ++i) { // `open` hands it over and ends
+                    if (i == 300) {
+                        return false;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                return child && child->exitCode() == 0;
+            };
         }
         panel_->settings.claude = claudeAccounts_.get();
+        panel_->settings.gemini = gemini_.get();
+        panel_->settings.assistantInUse = [this] { return chosenAssistant(); };
+        panel_->settings.assistantBusy = [this] {
+            const auto task = ai_ != nullptr ? ai_->currentTask() : nullptr;
+            return task != nullptr && !task->finished();
+        };
+        panel_->settings.chooseAssistant = [this](ai::AssistantKind kind) { return chooseAssistant(kind); };
         panel_->settings.openUrl = [](const std::string& url) { (void)SDL_OpenURL(url.c_str()); };
         panel_->settings.onAppearanceChanged = [this](app::AppearanceTheme theme) {
             if (imgui_) {
@@ -5095,6 +5600,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->onOpenEnvironment = dialog(platform::Window::DialogKind::Environment);
         panel_->onOrbScene = [this] { engine_->loadOrbScene(); };
         panel_->onOpenShader = dialog(platform::Window::DialogKind::Shader);
+        panel_->composition.choosePicture = [this](std::function<void(std::string)> chosen) { // ADR-3410
+            window_->openFileDialog(platform::Window::DialogKind::Picture, std::move(chosen));
+        };
         panel_->onOpenPostShader = [this] {
             window_->openFileDialog(platform::Window::DialogKind::Shader, [this](std::string path) {
                 if (path.empty()) {
@@ -5132,29 +5640,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         panel_->onAddGltfNode = addAssetNode(scene::NodeKind::Gltf, platform::Window::DialogKind::Scene);
         panel_->onAddSceneNode = addAssetNode(scene::NodeKind::Scene, platform::Window::DialogKind::Any);
         // ADR-2272: File > Save Project and Save Project As are the project flows (initProjectExperience).
-        panel_->onExportBundle = [this] {
-            window_->saveFileDialog(platform::Window::SaveKind::Project, [this](std::string path) {
-                if (path.empty()) {
-                    return;
-                }
-                // The dialog picks a file name; the bundle is the folder of that name.
-                std::filesystem::path dir(path);
-                if (dir.extension() == ".json") {
-                    dir.replace_extension();
-                }
-                if (auto r = engine_->exportBundle(dir); !r) {
-                    log::error("bundle: {}", r.error().message);
-                    panel_->setStatus(r.error().message);
-                } else if (!r->missing.empty()) {
-                    panel_->setStatus(fmt::format("bundle exported to {}; {} file(s) that its models name were missing already",
-                                                  dir.filename().string(), r->missing.size()));
-                } else {
-                    // ADR-2270: an export is not an open. The bundle is not the project being worked on, so it is
-                    // not a recent project either.
-                    panel_->setStatus("bundle exported to " + dir.filename().string());
-                }
-            });
-        };
         // ADR-2270: missing entries stay in the list (Home marks them, with Locate and Remove); the legacy menu, which
         // has neither, shows the present ones.
         panel_->recentProjects = recent_.presentPaths();
@@ -5259,11 +5744,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 }
             }
         };
-        panel_->onLiveMidiInput = [this](const std::string& filter) {
-            // The panel has already put the filter into the hub's map and reopened MIDI; this remembers it.
-            settings_.live.midiInput = filter.empty() ? "*" : filter;
-            saveSettings();
-        };
+        ui::keepMidiInput(*panel_, settings_, [this] { saveSettings(); }); // ADR-3419
         // ADR-1704: MIDI devices switched off in the MIDI panel are this machine's choice, kept with its other settings.
         engine_->control().setDisabledDevices(settings_.live.midiDisabled);
         ui::keepClockDevice(*engine_, panel_->midi, settings_, [this] { saveSettings(); }); // ADR-3359
@@ -5286,14 +5767,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
         // ADR-2425: the scenes a performer steps through are the set list: their own projects, in their order.
         setList_ = SetList::fromPaths(settings_.live.setList);
-        {
-            std::vector<WarmRecord> records;
-            for (const auto& w : settings_.live.warmed) {
-                records.push_back(WarmRecord{w.file, w.project, w.exe});
-            }
-            warmLedger_ = WarmLedger(std::move(records));
-        }
-        exeStamp_ = fileStamp(executablePath_);
         setListChanged();
         panel_->onStartProjection = [this] { startProjection(); };
         panel_->onStopProjection = [this] { stopProjection(); };
@@ -5367,6 +5840,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         if (!options.saveProject) {
             log::warn("--drop-pinned-overrides without --save-project changes nothing on disk");
         }
+    }
+    if (options.midi) {
+        engine_->control().setStrictMidiFilter(*options.midi); // ADR-3419: --midi is taken as it is
     }
     if (options.oscPort || options.oscBind || options.midi) {
         // ADR-2133: the command line's live-control requests, over whatever the project's control map said.
@@ -5619,7 +6095,7 @@ void Application::loadAudio(const std::filesystem::path& path) {
         panel_->setStatus({});
     }
     if (window_) {
-        window_->setTitle("avgen " + std::string(api::kEngineVersion) + " - " + path.filename().string());
+        window_->setTitle("avgen " + api::version().engine + " - " + path.filename().string());
     }
 }
 
@@ -5668,6 +6144,29 @@ bool Application::attachDropped(const std::string& path) {
         return false;
     }
     return create_->attachFiles({path});
+}
+
+void Application::takeHanded(const std::string& path) {
+    std::error_code ec;
+    const bool recipe = world::isRecipeFile(path);
+    if (projectUi_ != nullptr && !recipe &&
+        (package::isPackage(path) || std::filesystem::is_directory(path, ec) || opensADifferentProject(path))) {
+        const std::string refused = watching_ != nullptr ? "A take is playing: stop it first" : "";
+        if (projectUi_->openHanded(path, refused) == ui::studio::ProjectController::Handed::AlreadyOpen) {
+            window_->bringToFront();
+        }
+        return;
+    }
+    if (watching_ != nullptr) {
+        return; // the take is what is on screen; nothing is added to the project under it
+    }
+    // A recipe makes a project of its own, so it is held to the same gate.
+    if (recipe && projectUi_ != nullptr && !projectUi_->mayOpen(path)) {
+        return;
+    }
+    if (!attachDropped(path)) {
+        loadAny(path);
+    }
 }
 
 void Application::loadAny(const std::filesystem::path& path) {
@@ -5745,27 +6244,8 @@ void Application::setListChanged() {
     saveSettings();
 }
 
-void Application::noteWarmProject() {
-    const int at = setList_.indexOf(engine_->projectPath());
-    if (at < 0) {
-        return;
-    }
-    const std::filesystem::path& file = setList_.entries()[static_cast<std::size_t>(at)].file;
-    const std::int64_t stamp = fileStamp(file);
-    if (warmLedger_.warm(file, stamp, exeStamp_)) {
-        return;
-    }
-    warmLedger_.record(file, stamp, exeStamp_);
-    settings_.live.warmed.clear();
-    for (const WarmRecord& r : warmLedger_.records()) {
-        settings_.live.warmed.push_back({r.file.string(), r.projectStamp, r.exeStamp});
-    }
-    saveSettings();
-}
-
 ui::studio::SetListView Application::setListView() const {
-    return ui::studio::buildSetListView(setList_, warmLedger_, exeStamp_,
-                                        engine_ != nullptr ? engine_->projectPath() : std::filesystem::path{});
+    return ui::studio::buildSetListView(setList_, engine_ != nullptr ? engine_->projectPath() : std::filesystem::path{});
 }
 
 void Application::serviceLiveScenes() {
@@ -5781,9 +6261,6 @@ void Application::serviceLiveScenes() {
             }
         }
         resumePlayAfterSwitch_.reset(); // once: the open finished (or failed); either way the request is spent
-    }
-    if (!pendingOpen_) {
-        noteWarmProject(); // a listed project that has loaded is compiled on this machine now
     }
     // A program change from a device, or a mapped Next / Previous (ADR-1063, ADR-1705): the person's own hardware.
     if (const auto request = controlCue(engine_->control().takeProgramChange(), engine_->control().takeLiveSceneSteps(),
@@ -5977,7 +6454,7 @@ void Application::serviceCloseGate() {
     bool answered = false;
     const std::string name = engine_->projectPath().empty()
                                  ? std::string()
-                                 : engine_->projectPath().filename().string();
+                                 : package::shownItem(engine_->projectPath()).filename().string();
     // ADR-2293: the shell's one app-modal policy. The unsaved-changes prompt is the app-modal Studio has today; it holds
     // the slot while it is up, so no other modal opens over it.
     if (closeGate_.state() == ui::UnsavedChangesGate::State::Prompting) {
@@ -6028,7 +6505,23 @@ void Application::saveProjectAsForGate() {
             closeGate_.saveFinished(false);
             return;
         }
-        saveProjectTo(std::filesystem::path(chosen));
+        // A first save makes a package, as New Project does (ADR-3411).
+        const std::filesystem::path given(chosen);
+        const std::string name = package::isPackage(given) || given.extension() == ".json" ? given.stem().string()
+                                                                                             : given.filename().string();
+        const std::filesystem::path file = ui::studio::projectFileFor(given.parent_path(), name);
+        std::error_code ec;
+        if (std::filesystem::symlink_status(file.parent_path(), ec).type() != std::filesystem::file_type::not_found) {
+            store_->notify({.severity = ui::studio::Severity::Error,
+                            .title = "Not saved: " + file.parent_path().filename().string() + " is already there. Choose another name.",
+                            .source = "Project",
+                            .toast = true,
+                            .overShow = true},
+                           std::chrono::steady_clock::now());
+            closeGate_.saveFinished(false);
+            return;
+        }
+        saveProjectTo(file);
         closeGate_.saveFinished(!engine_->revisions().dirty());
     });
 }
@@ -6042,9 +6535,9 @@ void Application::refreshWindowTitle() {
     if (window_ == nullptr) {
         return;
     }
-    std::string title = "avgen " + std::string(api::kEngineVersion) + " - ";
+    std::string title = "avgen " + api::version().engine + " - ";
     title += engine_->projectPath().empty() ? std::string("Untitled")
-                                            : engine_->projectPath().filename().string();
+                                            : package::shownItem(engine_->projectPath()).filename().string();
     titleShowsDirty_ = engine_->revisions().dirty();
     if (titleShowsDirty_) {
         title += " \u2022";
@@ -6508,7 +7001,7 @@ void Application::serviceDirectorStills() {
     if (!stillsSession_) {
         stillsSession_ = std::make_unique<StillsSession>(*context_, *shaders_, std::filesystem::temp_directory_path());
     }
-    const StillsSession::Progress p = stillsSession_->step();
+    const StillsSession::Progress p = stillsSession_->step(!engine_->performing());
     stillsBusy_ = p.busy;
     if (!p.phase.empty() && p.phase != stillsPhase_) {
         stillsPhase_ = p.phase;
@@ -6721,7 +7214,7 @@ Result<void> Application::captureFrame(const FrameTime& time, const std::filesys
     const std::uint32_t h = window_ ? window_->pixelHeight() : 720;
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                    engine_->barPhase()};
+                                                    engine_->barPhase(), &engine_->waveform()};
     auto image = renderer_->renderToImage(engine_->scene(), time, w, h, &shaderInputs);
     if (!image) {
         return std::unexpected(image.error());
@@ -7609,6 +8102,11 @@ void Application::handleInputEvent(const SDL_Event& event) {
                                   std::chrono::nanoseconds(ageNs)),
                     receipt);
             }
+            // Dear ImGui forgets these when a frame ends, before autosave and the clean-up look (handsNow): a scroll, and
+            // text that comes without a key (dictation).
+            if (event.type == SDL_EVENT_MOUSE_WHEEL || event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_TEXT_EDITING) {
+                lastInputSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            }
             if (event.type == SDL_EVENT_MOUSE_MOTION) {
                 ++uiMotionEvents_;
                 newestInputNs_ = std::max(newestInputNs_, event.motion.timestamp);
@@ -8483,12 +8981,6 @@ int Application::run() {
         }
         log::info("scene saved to {}", options_.saveScene->string());
     }
-    if (options_.bundle) {
-        if (auto r = engine_->exportBundle(*options_.bundle); !r) {
-            log::error("bundle: {}", r.error().message);
-            return code == 0 ? 6 : code;
-        }
-    }
     return code;
 }
 
@@ -8652,6 +9144,14 @@ int Application::runLive() {
     for (;;) {
         const auto frameStart = std::chrono::steady_clock::now();
         prof.beginFrame();
+        static const double slowFrameMs = [] {
+            const char* env = std::getenv("AVGEN_SLOW_FRAME_MS");
+            return env != nullptr ? std::atof(env) : 0.0;
+        }();
+        laps_.begin(slowFrameMs > 0.0);
+        if (slowFrameMs > 0.0) {
+            slowFrameProcessorWait_ = processorWaitMs();
+        }
         servicePower();
         // ---- the frame cap (ADR-1107) ----------------------------------------------------------------
         //
@@ -8700,7 +9200,7 @@ int Application::runLive() {
                                                                       : (paceRefreshHz > 0.0 ? 1000.0 / paceRefreshHz : 0.0);
                 const double vsyncMs =
                     nowMs - static_cast<double>(static_cast<std::int64_t>(sonic::hostNowNs() - vsyncClock_->lastVsyncNs())) / 1e6;
-                lastVsyncShiftMs_ = liveVsyncShiftMs(paceDeadlineMs, liveLead_.leadMs() + options_.liveVsyncRoomMs, vsyncMs, refreshMs, 0.5);
+                lastVsyncShiftMs_ = liveVsyncShiftMs(paceDeadlineMs, liveLead_.leadMs() + options_.liveVsyncRoomMs.value_or(presentLimit_.roomMs()), vsyncMs, refreshMs, 0.5);
                 paceDeadlineMs += lastVsyncShiftMs_;
             }
             if (step.waitMs > 0.0) {
@@ -8712,6 +9212,8 @@ int Application::runLive() {
             }
         }
         const auto frameWake = std::chrono::steady_clock::now(); // ADR-1609: the lead is measured from here
+        renderer_->timeline().setFrame(++liveFrame_);
+        laps_.lap("frame cap");
         if (abRunning) {
             const int perBlock = std::max(1, options_.uiAbFrames);
             const auto arms = static_cast<int>(abGroups.size());
@@ -8783,11 +9285,13 @@ int Application::runLive() {
         }
         serviceOpenSequence(framesRendered);
         serviceProjectSwitch();
+        laps_.lap("opening");
         const auto eventsStart = std::chrono::steady_clock::now();
         newestInputNs_ = 0;
         auto events = window_->pollEvents([this](const SDL_Event& e) { handleInputEvent(e); });
         prof.add(kPhEvents, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                         eventsStart).count());
+        laps_.lap("window events");
         // ADR-440: quit is a close like any other. The `break` is deferred until the modal has
         // been answered, which needs frames to draw -- so the event raises the prompt and
         // `quitting_` carries the answer back here. A project with nothing to lose still leaves on
@@ -8799,13 +9303,12 @@ int Application::runLive() {
         if (quitting_) {
             break;
         }
-        if (watching_ != nullptr) {
-            events.droppedFiles.clear();
+        if (!handedAtStart_.empty() && (store_ == nullptr || store_->session.known)) {
+            events.droppedFiles.insert(events.droppedFiles.begin(), handedAtStart_.begin(), handedAtStart_.end());
+            handedAtStart_.clear();
         }
         for (const auto& dropped : events.droppedFiles) {
-            if (!attachDropped(dropped)) {
-                loadAny(dropped);
-            }
+            takeHanded(dropped);
         }
         if (window_->minimised()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -8941,8 +9444,8 @@ int Application::runLive() {
             }
         }
         // ADR-3124: compressed material textures, in Studio's interactive viewport only (offline renders keep RGBA8 so a
-        // sequence never changes mid-render). The cache lives in the open project's hidden folder when the session may
-        // write the project (never an example's folder); otherwise results stay in memory. A show pauses encoding.
+        // sequence never changes mid-render). The cache is one folder for every project, in the person's caches
+        // (ADR-3385). A show pauses encoding.
         if (store_ != nullptr) {
             static const bool disabledByEnv = [] {
                 const char* v = std::getenv("AVGEN_TEXTURE_COMPRESSION");
@@ -8950,10 +9453,8 @@ int Application::runLive() {
             }();
             rendering::TextureCompressionSettings tc = renderer_->textureCompression();
             tc.enabled = !disabledByEnv;
-            const ui::session::ProjectView& project = store_->session.project;
-            tc.cacheDir = project.open() && project.writable && !project.folder.empty()
-                              ? assets::projectTextureCacheDir(std::filesystem::path(project.folder))
-                              : std::filesystem::path{};
+            static const std::filesystem::path textures = assets::sharedTextureCacheDir(platform::cacheDirectory());
+            tc.cacheDir = textures;
             tc.encodingAllowed = !(host_ != nullptr ? host_->local().showState() : currentShowState()).active;
             footage::holdReading(!tc.encodingAllowed); // ADR-3296: a filmed take waits for the show to end
             panel_->settings.poll();
@@ -9104,9 +9605,11 @@ int Application::runLive() {
         // surface image is asked for at all, and this pass takes the input. Nothing is dropped:
         // both passes go through the same handler and the same ImGui backend, and the second pass's
         // window events are merged into the first's.
+        laps_.lap("canvas");
         const auto workBeforeAcquire = std::chrono::steady_clock::now();
         auto view = context_->acquireSurfaceView();
         const auto workAfterAcquire = std::chrono::steady_clock::now();
+        laps_.lap("picture wait");
         // A WAIT, not work, and not GPU time either: this is how long the CPU stood still because
         // no swapchain image was free. Under Fifo it is the vsync pace when the frame is cheap and
         // the GPU's backlog when it is not. Naming it as a wait is the whole point -- a number that
@@ -9146,9 +9649,7 @@ int Application::runLive() {
             // resize that arrives now is next frame's business.
             pendingResize_ = pendingResize_ || late.resized;
             for (const std::string& dropped : late.droppedFiles) {
-                if (!attachDropped(dropped)) {
-                    loadAny(dropped);
-                }
+                takeHanded(dropped);
             }
             prof.add(kPhEvents,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lateStart).count());
@@ -9265,6 +9766,7 @@ int Application::runLive() {
                 .framesValid = t.framesValid, .framesNeeded = t.framesNeeded, .stalled = t.stalled,
                 .bytes = t.historyBytes, .width = t.historyWidth, .height = t.historyHeight});
         }
+        laps_.lap("interface");
         engine_->setViewport(renderWidth_, renderHeight_);
         // ADR-391, and *before* the update: the composition decides the frame's camera inside
         // `update`, so a mode pushed after it would be one frame late -- which is exactly long
@@ -9293,6 +9795,7 @@ int Application::runLive() {
             }
         }
 
+        laps_.lap("engine update");
         stats.width = renderWidth_;
         stats.height = renderHeight_;
         stats.sceneWidth = renderer_->stats().width;
@@ -9320,6 +9823,7 @@ int Application::runLive() {
             // No touch is recorded here: every assistant call is a Session call, which bumps the
             // project revisions itself (ADR-2154), and ADR-101 routes its edits into `edits_`.
         }
+        laps_.lap("assistant");
         // ADR-2268: the operator session's frame, after the host queue it shares with the assistant has been pumped.
         serviceOperatorSession();
         if (engine_->saveWritten()) {
@@ -9330,7 +9834,10 @@ int Application::runLive() {
             serviceIterationAutosave();
         }
         serviceAutosave();
+        serviceCleanup();
+        serviceLookMemory();
 
+        laps_.lap("project and autosave");
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:
         // loading a project rebuilds the composition, and a policy applied once at the click would
         // be lost by the next scene the editor opened -- which is the same shape of defect as the
@@ -9378,6 +9885,7 @@ int Application::runLive() {
         // ADR-2167: the show's GPU lock, on its edges only (tryAcquire, never a wait; a contended show retries
         // once a second). Then the GPU jobs, which do not start or step while a show runs.
         host_->updateShow();
+        laps_.lap("show lock");
         enforceViewForShow(); // ADR-2204: an audience sees the final picture
         // Background render (ADR-2165: Studio's host): a slice per UI frame.
         if (host_->hasJobs()) {
@@ -9556,11 +10064,12 @@ int Application::runLive() {
         }
         const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                         engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                        engine_->barPhase()};
+                                                        engine_->barPhase(), &engine_->waveform()};
         // ADR-364. `drawUi` is deliberately not consulted here: the interface is drawn
         // unconditionally a few lines below, and the field exists so that invariant is written down
         // rather than being true by accident. What this skips is the world -- the scene pass, the
         // post chain and the debug geometry -- into the same device the render is using.
+        laps_.lap("jobs");
         if (!viewportPolicy.drawWorld && viewportSuspended_) {
             ++viewportFramesSuspended_;
         }
@@ -9582,6 +10091,13 @@ int Application::runLive() {
             // effort rather than to this one.
             const std::uint64_t recordAllocsBefore = core::allocCounters().allocations;
             const auto recordStart = std::chrono::steady_clock::now();
+            {
+                const bool show = currentShowState().active || store_->show.active || store_->show.performanceMode;
+                const api::EngineHostJobStats jobs = host_ != nullptr ? host_->jobStats() : api::EngineHostJobStats{};
+                renderer_->setWorkContext({.edits = engine_->revisions().project,
+                                           .show = show,
+                                           .besideRender = jobs.running && jobs.lockHeld && !jobs.pausedForShow && !show});
+            }
             if (auto r = renderer_->render(encoder, engine_->scene(), time, finalTarget, &shaderInputs); !r) {
                 log::error("render: {}", r.error().message);
                 return 2;
@@ -9617,6 +10133,7 @@ int Application::runLive() {
         if (viewportPolicy.drawWorld && !holdScene) {
             transformHistory_.record(renderer_->diagnosticFrame());
         }
+        laps_.lap("scene recording");
         // Clearing the window is the whole of the main window's present now: the editor draws the
         // frame into its canvas, and the world no longer covers the surface for the panels to be
         // painted over. The clear still has to happen, because ImGui's pass loads rather than
@@ -9637,6 +10154,7 @@ int Application::runLive() {
             core::PhaseProfiler::AllocScope scope(prof, kPhImgui, kPhAllocImgui);
             imgui_->render(encoder, target);
         }
+        laps_.lap("interface recording");
         {
             core::PhaseProfiler::Scope scope(prof, kPhSubmit);
             // ADR-3061: the frame's last buffer proves itself and every split buffer before it (read back frames later).
@@ -9649,10 +10167,12 @@ int Application::runLive() {
                 liveFrameCheck_->submitted();
             }
         }
+        laps_.lap("submit");
         serviceLiveFrameCheck();
         // ADR-1609: this frame's start -> submit, with the newest landed GPU span (the readback lags a frame or two).
         liveLead_.add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameWake).count(),
                       renderer_->timeline().frameMs());
+        liveSubmittedMs_ = static_cast<double>(sonic::hostNowNs()) / 1.0e6;
         performDrawing_ = false;
         // The editor, as a picture. After Submit so Dear ImGui's draw has actually happened, and
         // before `present()` because the swapchain texture is only ours until then. This is the one
@@ -9750,6 +10270,7 @@ int Application::runLive() {
                 frameSelectionNow(false);
             }
         }
+        laps_.lap("after submit");
         const auto workEnd = std::chrono::steady_clock::now();
         const auto presentStart = workEnd;
         context_->present();
@@ -9784,15 +10305,18 @@ int Application::runLive() {
         }
         prof.add(kPhPresent, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                        presentStart).count());
+        laps_.lap("present");
         const auto outputsStart = std::chrono::steady_clock::now();
         serviceProjection();
         serviceLiveScenes();
         serviceTakes();
+        laps_.lap("projection and takes");
         if (outputs_.openCount() > 0) {
             if (auto r = outputs_.presentAll(*context_, finalTexture_, renderWidth_, renderHeight_); !r) {
                 log::warn("outputs: {}", r.error().message);
             }
         }
+        laps_.lap("projection present");
         if (share_.isOpen()) {
             if (auto r = share_.publish(finalTexture_, renderWidth_, renderHeight_); !r) {
                 log::warn("share: {}", r.error().message);
@@ -9807,12 +10331,14 @@ int Application::runLive() {
         }
         outputs_.pumpEvents(/*pumpQueue*/ false); // the primary window already pumped this frame
         notePictures(pacePeriodMs, paceRefreshHz);
+        laps_.lap("share and picture times");
         prof.add(kPhOutputs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                        outputsStart).count());
         {
             core::PhaseProfiler::Scope scope(prof, kPhEvProc);
             context_->processEvents();
         }
+        laps_.lap("gpu events");
 
         const auto frameEnd = std::chrono::steady_clock::now();
         // CPU work excludes the swapchain wait inside acquire and the present call.
@@ -10029,23 +10555,29 @@ int Application::runLive() {
                 liveProfileDone = !noteLiveProfileFrame(f);
             }
         }
-        // AVGEN_SLOW_FRAME_MS=<ms>: a frame whose interval passes this logs every phase it spent over 1 ms on -- the
-        // per-frame breakdown a median cannot give, for finding what a single dropped frame was doing.
-        {
-            static const double slowFrame = [] {
-                const char* env = std::getenv("AVGEN_SLOW_FRAME_MS");
-                return env != nullptr ? std::atof(env) : 0.0;
-            }();
-            if (slowFrame > 0.0 && stats.frameIntervalMs > slowFrame) {
-                std::string phases;
-                for (std::size_t i = 0; i < prof.names().size(); ++i) {
-                    const double ms = prof.current(static_cast<int>(i));
-                    if (ms >= 1.0 && prof.names()[i].find("alloc") == std::string::npos) {
-                        phases += fmt::format("{}={:.1f} ", prof.names()[i], ms);
-                    }
+        // AVGEN_SLOW_FRAME_MS=<ms>: a frame whose interval passes this logs where all of it went -- the per-frame breakdown
+        // a median cannot give, for finding what a single dropped frame was doing.
+        if (slowFrameMs > 0.0 && stats.frameIntervalMs > slowFrameMs) {
+            laps_.lap("bookkeeping");
+            // What the scene's recording did, stage by stage, and what it waited for the GPU to finish (ADR-3274's bands).
+            const rendering::CpuFrameBreakdown& r = renderer_->stats().cpu;
+            std::string scene;
+            for (const auto& [name, ms] : std::initializer_list<std::pair<const char*, double>>{
+                     {"uploads", r.uploadsMs}, {"lights", r.lightsMs}, {"objects", r.objectsMs}, {"fields", r.fieldsMs},
+                     {"simulation", r.simulationMs}, {"particles", r.particlesMs}, {"procedural", r.proceduralMs},
+                     {"sdf", r.sdfMs}, {"shadows", r.shadowEncodeMs}, {"background", r.backgroundEncodeMs},
+                     {"depth", r.depthEncodeMs}, {"scene pass", r.sceneEncodeMs}, {"volumes", r.volumeEncodeMs},
+                     {"post", r.postEncodeMs}, {"tonemap", r.tonemapEncodeMs}, {"other", r.unattributedMs()}}) {
+                if (ms >= 1.0) {
+                    scene += fmt::format(" {} {:.1f},", name, ms);
                 }
-                log::warn("slow frame {:.1f} ms at frame {}: {}", stats.frameIntervalMs, framesRendered, phases);
             }
+            const gpu::WorkSlicer::Stats& s = renderer_->slicer().stats();
+            log::warn("slow frame at frame {}, {:.2f} s: {}; scene recording:{} {} submitted early, {} waited for (longest {:.1f} ms{}{}){}{}; "
+                      "all threads waited {:.1f} ms for a processor; {} pictures handed over and not yet shown",
+                      framesRendered, time.renderTime, laps_.describe(), scene, s.cuts, s.waits, s.longestMs,
+                      s.longestLabel.empty() ? "" : ", ", s.longestLabel, s.why.empty() ? "" : ": ", s.why, processorWaitMs() - slowFrameProcessorWait_,
+                      pictures_.handover.given - pictures_.handover.reported);
         }
         prof.endFrame(stats.frameIntervalMs);
         ++fpsFrames;
@@ -10545,7 +11077,7 @@ int Application::runQueue(const std::filesystem::path& queueFile) {
         settings.camera = options_.camera; // ADR-2231
         settings.normalisePattern();
         if (settings.outputPath.empty()) {
-            settings.outputPath = project.stem().string() + "_frames";
+            settings.outputPath = package::shownName(project) + "_frames";
         }
         log::info("queue job {}/{}: {} -> {}", index, doc["jobs"].size(), project.filename().string(),
                   settings.outputPath.string());
@@ -10746,9 +11278,9 @@ int Application::runHeadless() {
     shared.width = w;
     shared.height = h;
     shared.qualityTier = options_.qualityTier.empty() ? "default" : options_.qualityTier;
-    shared.gitRevision = AVGEN_GIT_REVISION;
-    shared.gitDirty = AVGEN_GIT_DIRTY != 0;
-    shared.buildType = AVGEN_BUILD_TYPE;
+    shared.gitRevision = api::version().revision;
+    shared.gitDirty = api::version().dirty;
+    shared.buildType = api::version().buildType;
     shared.backend = context_->capabilities().backendName;
     // The GPU the numbers were taken on. Two adapters are two machines as far as a frame time is
     // concerned, whatever else the conditions say.
@@ -10878,7 +11410,7 @@ int Application::runHeadless() {
             }
             const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                             engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                            engine_->barPhase()};
+                                                            engine_->barPhase(), &engine_->waveform()};
             // Pixels are only pulled back on the frames something reads them: the captured frame, or
             // every frame when debug logging wants a determinism hash. The rest render and submit and
             // stop there, as the live path does.
@@ -11448,29 +11980,14 @@ ui::workspace::TakesView Application::takesList() {
     const std::string busy = takes_ != nullptr && takes_->recording() && takes_->directory().parent_path() == folder
                                  ? takes_->directory().filename().string()
                                  : std::string();
-    const auto now = std::chrono::steady_clock::now();
-    // The folder is read once a second, not once a frame. Opening the list finishes a take a crash cut short.
-    if (folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(1)) {
-        const bool opened = folder != takesReadFolder_ || now - takesRead_ > std::chrono::seconds(3);
-        takesReadFolder_ = folder;
-        takesRead_ = now;
-        takesFound_.clear();
-        if (!folder.empty()) {
-            if (opened) {
-                take::recoverCutTakes(folder);
-            }
-            takesFound_ = take::listTakes(folder);
-        }
-    }
-    return ui::workspace::takesView(takesFound_, busy);
+    // Beside a show nothing is mended: a cut take can be hours of sound to read.
+    return takesShelf_.view(folder, busy, std::chrono::steady_clock::now(), !showInProgress());
 }
 
-std::string Application::playTake(const std::string& name) {
+// Why no take can be played now, whether or not a show is on.
+std::string Application::takePlayRefusal() const {
     if (engine_ == nullptr || store_ == nullptr || watching_ != nullptr) {
         return "A take is already playing";
-    }
-    if (showInProgress() && store_->show.performanceMode) {
-        return "Leave Perform first";
     }
     if (takes_ != nullptr && takes_->recording()) {
         return "Stop recording first";
@@ -11480,6 +11997,16 @@ std::string Application::playTake(const std::string& name) {
     }
     if (pendingOpen_ || engine_->savePending()) {
         return "Wait for the project to finish opening or saving";
+    }
+    return {};
+}
+
+std::string Application::playTake(const std::string& name) {
+    if (const std::string why = takePlayRefusal(); !why.empty()) {
+        return why;
+    }
+    if (store_->show.performanceMode) {
+        return "Leave Perform first";
     }
     const std::filesystem::path takeDir = takesFolder() / name;
     watchingClosedInput_ = engine_->hasLiveInput();
@@ -12093,7 +12620,7 @@ void Application::writeLiveSonicLog(std::uint64_t presentNs, double gpuMs) {
             }
         }
         *liveLog_ << "frame,liveSeconds,frameNs,presentNs,gpuMs,midiMessages,notesReceived,held,audioFrames,"
-                     "audioDropped,snapshotToFrameMs,gpuEndRaw,gpuCompleted,vsyncNs,vsyncPeriodNs,leadMs,vsyncShiftMs";
+                     "audioDropped,snapshotToFrameMs,gpuEndRaw,gpuCompleted,vsyncNs,vsyncPeriodNs,leadMs,vsyncShiftMs,roomMs,limitMs";
         for (const auto& [name, id] : liveLogColumns_) {
             *liveLog_ << ',' << name;
         }
@@ -12110,7 +12637,7 @@ void Application::writeLiveSonicLog(std::uint64_t presentNs, double gpuMs) {
     {
         // ADR-1605: the newest completed frame's last GPU timestamp, as the driver resolved it, and how many frames
         // have landed. The readback is a non-stalling ring, so this is an earlier frame's end, not this one's; the
-        // analysis joins it to the frame it belongs to (on Apple GPUs the timestamps are on the host clock).
+        // analysis joins it to the frame it belongs to. Its zero is not the host clock's, and jumps (ADR-3378).
         const gpu::FrameTimeline& tl = renderer_->timeline();
         const auto& ts = tl.timestamps(); // an unwritten slot reads 0, so the frame's end is the largest
         *liveLog_ << ',' << (ts.empty() ? std::uint64_t{0} : *std::max_element(ts.begin(), ts.end())) << ','
@@ -12119,7 +12646,9 @@ void Application::writeLiveSonicLog(std::uint64_t presentNs, double gpuMs) {
         // pacer's lead and the shift it applied.
         *liveLog_ << ',' << (vsyncClock_ ? vsyncClock_->lastVsyncNs() : 0) << ','
                   << (vsyncClock_ ? vsyncClock_->periodNs() : 0) << ',' << fmt::format("{:.3f}", liveLead_.leadMs())
-                  << ',' << fmt::format("{:.3f}", lastVsyncShiftMs_);
+                  << ',' << fmt::format("{:.3f}", lastVsyncShiftMs_) << ','
+                  << fmt::format("{:.3f}", options_.liveVsyncRoomMs.value_or(presentLimit_.roomMs())) << ','
+                  << fmt::format("{:.3f}", presentLimit_.limitMs());
     }
     const std::vector<float>& fired = engine_->frameEvents();
     for (const auto& [name, id] : liveLogColumns_) {
@@ -12152,7 +12681,7 @@ void Application::captureLiveFrame(const FrameTime& time) {
     const std::uint64_t ns = engine_->liveSonicFrameNs();
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                    engine_->barPhase()};
+                                                    engine_->barPhase(), &engine_->waveform()};
     auto image = renderer_->renderToImage(engine_->scene(), time, options_.liveCaptureWidth,
                                           options_.liveCaptureHeight, &shaderInputs);
     if (!image) {
@@ -12179,6 +12708,7 @@ void Application::drawCompilingScreen(const gpu::PipelineCompileProgress& progre
     if (events.quit || events.closeRequested) {
         bootQuitRequested_ = true; // honoured when init can stop: it cannot abandon a compile half-way
     }
+    handedAtStart_.insert(handedAtStart_.end(), events.droppedFiles.begin(), events.droppedFiles.end());
     if (events.resized) {
         context_->configureSurface(window_->pixelWidth(), window_->pixelHeight());
     }
@@ -12187,7 +12717,7 @@ void Application::drawCompilingScreen(const gpu::PipelineCompileProgress& progre
         bootScreenStart_ = now;
     }
     const double seconds = std::chrono::duration<double>(now - bootScreenStart_).count();
-    window_->setTitle(fmt::format("avgen {} -- compiling shaders ({} compiled)", api::kEngineVersion, progress.landed));
+    window_->setTitle(fmt::format("avgen {} -- compiling shaders ({} compiled)", api::version().engine, progress.landed));
     auto view = context_->acquireSurfaceView();
     if (!view) {
         return;

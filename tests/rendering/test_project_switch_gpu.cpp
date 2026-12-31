@@ -134,7 +134,7 @@ struct Editor {
             engine.update(t);
             const rendering::ShaderFrameInputs inputs{&engine.shaderLayers(),
                                                       engine.hasFrame() ? &engine.latestFrame() : nullptr,
-                                                      engine.barPhase()};
+                                                      engine.barPhase(), &engine.waveform()};
             rendering::DebugViewOptions options = overlays;
             options.frustumAspect = static_cast<float>(kWidth) / static_cast<float>(kHeight);
             renderer.setDebugDepthTest(options.depthTest);

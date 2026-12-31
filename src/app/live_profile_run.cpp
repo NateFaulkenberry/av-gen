@@ -17,13 +17,14 @@
 #include "gpu/context.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/resource_stats.hpp"
+#include "gpu/work_slicer.hpp"
 #include "platform/window.hpp"
 #include "rendering/importance.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "rendering/sdf_renderer.hpp"
 #include "scene/composition.hpp"
 
-#include "avgen_build_info.hpp"
+#include "core/build_info.hpp"
 
 #include <fmt/format.h>
 
@@ -136,9 +137,9 @@ void Application::fillLiveProfileConditions(LiveProfileRecord& record, bool live
     c.os = host.os;
     c.gpu = context_->capabilities().adapterName;
     c.backend = "WebGPU / Dawn / " + context_->capabilities().backendName;
-    c.buildType = AVGEN_BUILD_TYPE;
-    c.gitRevision = AVGEN_GIT_REVISION;
-    c.gitDirty = AVGEN_GIT_DIRTY != 0;
+    c.buildType = build::type();
+    c.gitRevision = build::revision();
+    c.gitDirty = build::dirty();
     c.environment = core::avgenEnvironmentLine();
     c.targetFps = o.targetFps;
     c.budgetMs = 1000.0 / o.targetFps;
@@ -450,6 +451,7 @@ int Application::runLiveProfileHeadless() {
     clock.restartAt(o.startSeconds);
     renderer_->resetTemporalHistory();
     std::uint64_t lastDiscontinuity = engine_->transport().discontinuityRevision();
+    int profileFrames = 0;
     const auto step = [&](LiveProfileFrame& f, std::optional<gpu::Image8>* image) -> bool {
         const auto start = Clock::now();
         probe2::frame().clear(); // per frame, as the live loop does (the stages accumulate otherwise)
@@ -461,13 +463,19 @@ int Application::runLiveProfileHeadless() {
         const auto updateStart = Clock::now();
         engine_->setViewport(w, h);
         engine_->update(time);
+        // A show's frame. AVGEN_PROFILE_EDIT_EVERY=<n>: as if the project were edited every n frames (ADR-3386's cost).
+        static const int editEvery = [] {
+            const char* env = std::getenv("AVGEN_PROFILE_EDIT_EVERY");
+            return env != nullptr ? std::max(0, std::atoi(env)) : 0;
+        }();
+        renderer_->setWorkContext({.edits = editEvery > 0 ? static_cast<std::uint64_t>(++profileFrames / editEvery) : 0, .show = true});
         f.engineUpdateMs = msSince(updateStart);
         if (ai_) {
             ai_->pump();
         }
         const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
                                                   engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                  engine_->barPhase()};
+                                                  engine_->barPhase(), &engine_->waveform()};
         if (image != nullptr) {
             auto rendered = renderer_->renderToImage(engine_->scene(), time, w, h, &inputs);
             if (!rendered) {
@@ -502,11 +510,19 @@ int Application::runLiveProfileHeadless() {
     PassGrowthTracker growth; // ADR-1600
     int warmFrames = 0;
     int lastChange = 0;
+    // A frame that was cut into pieces waited for the GPU, which a live show pays for (ADR-3274): say which pass asked.
+    const auto noteCut = [&](int frame) {
+        if (const auto& cut = renderer_->slicer().stats(); !cut.why.empty()) {
+            log::info("live profile: frame {} was cut, {} pass(es) in pieces, {} waited for, {} submitted early: {}", frame, cut.slicedPasses, cut.waits,
+                      cut.cuts, cut.why);
+        }
+    };
     while (true) {
         LiveProfileFrame f;
         if (!step(f, nullptr)) {
             return 2;
         }
+        noteCut(warmFrames);
         if (warmFrames == 0) {
             record.cold.firstFrameMs = f.frameMs;
             record.cold.loadMs = std::chrono::duration<double, std::milli>(warmStart - initStart_).count();
@@ -592,6 +608,7 @@ int Application::runLiveProfileHeadless() {
         if (!step(f, capture ? &image : nullptr)) {
             return 2;
         }
+        noteCut(warmFrames + i);
         f.atSeconds = msSince(measureStart) / 1000.0;
         if (o.trace) {
             headlessTrace += headlessTraceRow('m', clock.current().renderTime, f, traceCounts(renderer_->stats()),
@@ -800,8 +817,10 @@ bool Application::noteLiveProfileFrame(const LiveProfileFrame& frame) {
                 s.record.notes.push_back("the projection window did not open; the editor canvas was measured");
             }
             // A window under others is not shown and is slowed down by the system: what is measured has to be seen.
-            if (platform::Window* w = out != nullptr ? out->window() : nullptr; w != nullptr && !w->fullscreen()) {
-                w->setAlwaysOnTop(true);
+            if (platform::Window* w = out != nullptr ? out->window() : nullptr; w != nullptr) {
+                if (!w->fullscreen()) {
+                    w->setAlwaysOnTop(true);
+                }
                 w->bringToFront();
             }
             s.phase = P::Warmup;

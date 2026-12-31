@@ -79,9 +79,8 @@ const std::vector<DomainCapability> kDomains = {
      "Adding, removing or re-profiling an entity is not exposed; scene nodes are created, deleted "
      "and parented in the scene domain."},
     {"terrain", "Terrain", {}, false,
-     "Not exposed in this pass. Terrain generation is being reworked concurrently and its "
-     "parameter surface is in flux. The LOD and view-distance knobs on an existing terrain node "
-     "are reachable through the parameter domain today."},
+     "Not exposed. The LOD and view-distance knobs on an existing terrain node are parameters, reachable through the "
+     "parameter domain."},
     // ADR-3171: water bodies are placed with scene.create_water and changed with scene.set_water (scene domain).
     {"water", "Water",
      "Water bodies made with scene.create_water and changed with scene.set_water: still ponds and lakes from an outline "
@@ -95,13 +94,32 @@ const std::vector<DomainCapability> kDomains = {
     {"shader", "Custom shader layers",
      "Full-frame WGSL shader layers written for a look the engine's settings cannot make: over the scene before tone "
      "mapping (post), after the trails (late) or behind it (background), with time, audio bands, onsets, beat and bar "
-     "phase, the audio spectrum, the scene image, the scene's depth (post and late) and feedback targets to read. A layer is checked on the GPU (compiled, "
+     "phase, the audio spectrum and waveform, the scene image, the scene's depth (post and late) and feedback targets to read. A layer is checked on the GPU (compiled, "
      "timed, previewed) before it joins; its inputs are parameters, so routes and keys drive them. A shader can also draw a "
      "model's surface (stage surface): colour, roughness, metalness, emission, opacity and fine relief, lit by the engine.",
      true,
      "Not exposed: a surface shader on an animated character, a scatter or a primitive, one that "
      "moves the outline, and compute shaders. A loop must "
      "have a fixed bound; a layer over the frame-time budget is refused."},
+    // ADR-3391: look_picker.set, list, remove, save_favourite and control.
+    {"look_picker", "Looks that change by themselves",
+     "Pickers that choose among shader layers, a parameter's values and ranges of numbers, crossfade, and do not repeat a "
+     "recent look while there is an unused one: on a signal, a timer, bars, the timeline or by hand, with hold, locks and "
+     "favourites.",
+     true,
+     "Not exposed: choosing among scene nodes or whole scenes."},
+    // ADR-3398
+    {"harmony", "Colours that follow the chord",
+     "Wheels of twelve colours, one for each note, and what in the scene the root, third and fifth of the chord being "
+     "played colour. The notes are the person's keyboard or the project's MIDI file.",
+     true,
+     "Not exposed: chords found in sound."},
+    // ADR-3393: overlay.text, overlay.shape, overlay.picture, overlay.list, overlay.remove.
+    {"overlay", "Words, shapes and logos over the picture",
+     "Words, simple shapes and picture files (PNG with transparency) over the finished picture, live and in renders: an "
+     "artist's name, a title, a frame, a logo. Every value is a parameter that a route, a key or a look picker can move.",
+     true,
+     "Not exposed: words that belong to an overlay of the sequence."},
     // ADR-3320: the live tools' mappings and channels (project.set_live_mode is in the project domain).
     {"midi", "MIDI mappings and control channels",
      "Mapping controllers, notes, the pitch wheel and pressure to parameters, macro knobs and named control channels, "
@@ -149,18 +167,17 @@ const std::vector<DomainCapability> kDomains = {
     // ADR-2152 (C3): the old text said per-light editing needed each light to register parameters.
     // Authored scene lights already do (Composition registers lights/<id>/*).
     {"light-editing", "Adding and removing lights", {}, false,
-     "A light the scene file authors registers parameters (lights/<id>/enabled, intensity, color, "
-     "position, temperature, tint, castsShadow, range and more), so an existing light is edited "
-     "through the parameter domain like any other value. Adding or removing a light changes the "
-     "scene document and is not exposed yet. Lights a rig drives are changed through lightrig/*; "
-     "lights the ecology derives are rebuilt every frame and are not editable."},
+     "Not exposed yet: it changes the scene document. A light the scene file authors has parameters (lights/<id>/enabled, "
+     "intensity, color, position, temperature, tint, castsShadow, range and more). Lights a rig drives are changed "
+     "through lightrig/*; lights the ecology derives are rebuilt every frame and are not editable."},
     {"render", "Rendering",
      "Measuring what the camera sees, capturing one frame, and rendering a range to files as a job.", true, {}},
     {"rehearsal", "Rehearsing a live scene",
      "Playing made-up notes into a private copy of a live project and saying what each one did.", true, {}},
     {"vision", "Looking at the picture",
      "render.capture writes one frame to a PNG in the project folder and gives its path: read that file to see it. "
-     "Several frames close together, or a render.start sequence, show how something moves.",
+     "For motion render a clip (render.start, output video) and look at its frames with footage.look. A clip loses about a "
+     "tenth of the finest shimmer: judge flicker smaller than a pixel on a few PNG frames.",
      true,
      "Nothing here plays a video or watches the piece run, so judge motion from frames in order and say that is how it was "
      "judged. The person's screen cannot be seen: only pictures they share, and frames rendered here. A client outside "
@@ -292,6 +309,38 @@ nlohmann::json capabilityAnswer(const ToolRegistry& registry, const app::Engine&
         d.erase("operations");
     }
     return doc;
+}
+
+nlohmann::json capabilityPage(nlohmann::json document, std::size_t offset, std::size_t budget) {
+    const nlohmann::json domains = std::move(document.at("domains"));
+    nlohmann::json page = offset == 0 ? std::move(document) : nlohmann::json::object();
+    page["domains"] = nlohmann::json::array();
+    page["offset"] = offset;
+    page["nextOffset"] = nullptr;
+    std::size_t later = 0; // what naming the domains still to come takes
+    for (std::size_t i = offset; i < domains.size(); ++i) {
+        later += domains[i].at("id").dump().size() + 1;
+    }
+    std::size_t used = page.dump().size() + std::string_view(R"(,"moreDomains":[])").size() + 8;
+    std::size_t i = offset;
+    for (; i < domains.size(); ++i) {
+        const std::size_t size = domains[i].dump().size() + 1;
+        const std::size_t rest = later - (domains[i].at("id").dump().size() + 1);
+        if (i > offset && used + size + rest > budget) {
+            break;
+        }
+        used += size;
+        later = rest;
+        page["domains"].push_back(domains[i]);
+    }
+    if (i < domains.size()) {
+        page["nextOffset"] = i;
+        page["moreDomains"] = nlohmann::json::array();
+        for (; i < domains.size(); ++i) {
+            page["moreDomains"].push_back(domains[i].at("id"));
+        }
+    }
+    return page;
 }
 
 } // namespace avgen::ai

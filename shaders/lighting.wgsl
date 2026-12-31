@@ -9,6 +9,8 @@
 // bindings 1-7 and 11 are declared by shadows.wgsl; this file adds
 //   8  ltc1 / 9 ltc2     texture   the linearly-transformed-cone table (rebuilt at startup)
 //   10 ltcSampler        sampler   filtering
+// ADR-3376: the lit pass keeps the lookup as it was; the mask passes have the smaller push and the second look.
+const kCloseCasters: bool = false;
 #include "shadows.wgsl"
 
 @group(0) @binding(8) var ltc1: texture_2d<f32>;
@@ -532,9 +534,11 @@ fn lightVisibility(index: u32, light: GpuLight, ctx: ShadeContext, toLight: vec3
             visibility = masked.visibility;
         }
     }
-    if (visibility < 0.0) {
-        visibility = shadowFactor(light, ctx.worldPos, shadowNormal, toLight, ctx.viewDepth, ctx.rotation,
-                                  shadowTaps());
+    // ADR-3376: at `shadowMaskParams.x` 2 the mask goes over the term computed here instead of replacing it.
+    if (visibility < 0.0 || frame.shadowMaskParams.x > 1.5) {
+        let own = shadowFactor(light, ctx.worldPos, shadowNormal, toLight, ctx.viewDepth, ctx.rotation,
+                               shadowTaps());
+        visibility = select(own, min(own, visibility), visibility >= 0.0);
     }
     // The contact march is per-light and independent of the map: a point or area light never gets
     // a map at all, and this is the only shadow it has (ADR-034). Combined by minimum, so whichever
@@ -546,7 +550,11 @@ fn lightVisibility(index: u32, light: GpuLight, ctx: ShadeContext, toLight: vec3
     let contactAllowed = ctx.tier < 1u || kind < LIGHT_POINT - 0.5;
     if (light.tangent.w > 0.5 && light.up.w > 0.0 && contactAllowed) {
         let contact = contactShadow(ctx.worldPos, shadowNormal, toLight, ctx.screenUv, ctx.viewDepth, ctx.jitter);
-        visibility = min(visibility, mix(1.0, contact, clamp(light.up.w, 0.0, 1.0)));
+        var strength = clamp(light.up.w, 0.0, 1.0);
+        if (kForRender) { // ADR-3377
+            strength = strength * contactFacing(triangleNormal, shadowNormal, toLight);
+        }
+        visibility = min(visibility, mix(1.0, contact, strength));
     }
     return visibility;
 }

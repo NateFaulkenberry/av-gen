@@ -6,6 +6,7 @@
 #include "ai/performance_format.hpp"
 #include "ai/run_files.hpp"
 #include "core/hash.hpp"
+#include "core/project_folder.hpp"
 #include "seq/sequence.hpp"
 #include "seq/travel.hpp"
 
@@ -1691,6 +1692,9 @@ api::CallResult callCharacterTool(const std::string& tool, const json& arguments
     try {
         if (folder.empty()) {
             refuse(ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio", "the person must open or create a project first");
+        }
+        if (projectFolderGone(folder)) {
+            refuse(ToolErrorCode::FailedPrecondition, projectGoneMessage(folder), "");
         }
         std::error_code ec;
         fs::create_directories(folder / "art", ec);

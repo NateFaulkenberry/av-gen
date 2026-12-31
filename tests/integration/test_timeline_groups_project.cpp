@@ -73,7 +73,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        ok("project.create", json{{"path", "tl"}, {"scene", "empty"}});
+        ok("project.create", json{{"path", "tl/"}, {"scene", "empty"}});
         ok("document.patch",
            json{{"document", "project"},
                 {"patch", json::array({json{{"op", "add"}, {"path", "/sequence"}, {"value", json{{"actors", actorsJson(4)}}}}})}});

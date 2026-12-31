@@ -58,7 +58,11 @@ inline constexpr std::uint32_t kMaxMaskedDirectionalLights = 3;
 
 class ShadowMaskRenderer {
 public:
-    ShadowMaskRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders);
+    // ADR-3376: what the lit pass does with the mask. `Instead`: reads it instead of the shadow map. `Over`: computes its own
+    // term as well and takes the darker (Offline); the mask then has a sample for every pixel, and adds only the shadows of
+    // close casters that the lit pass's lookup steps over.
+    enum class Use : std::uint8_t { Instead, Over };
+    ShadowMaskRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders, Use use = Use::Instead);
     ~ShadowMaskRenderer();
     ShadowMaskRenderer(const ShadowMaskRenderer&) = delete;
     ShadowMaskRenderer& operator=(const ShadowMaskRenderer&) = delete;

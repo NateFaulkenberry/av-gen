@@ -22,8 +22,11 @@
 #include "app/render_audio.hpp"
 #include "assets/video_writer.hpp"
 #include "core/error.hpp"
+#include "core/project_folder.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/readback_ring.hpp"
+#include "gpu/shader_library.hpp"
+#include "gpu/slice_plan.hpp"
 #include "rendering/composition_renderer.hpp"
 #include "rendering/scene_renderer.hpp"
 
@@ -40,6 +43,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace avgen::rendering {
+class RendererPrime;
+}
 
 namespace avgen::app {
 
@@ -164,6 +171,10 @@ public:
     [[nodiscard]] bool replaying() const { return replay_.working(); }
     void holdReplay() { replay_.hold(true); }
     void setReplayScope(ReplayWorker::Scope scope) { replay_.setScope(std::move(scope)); }
+    // What passes cost, handed from one of this job's renderers to the next, and on to another job given the same book
+    // (a rehearsal's takes): a new renderer knows nothing and would cut every large pass into bands and wait for each on
+    // this thread. Set before the job starts.
+    void setSliceBook(std::shared_ptr<gpu::SliceBook> book) { sliceBook_ = std::move(book); }
     // What the start is doing, while it replays; empty otherwise.
     [[nodiscard]] std::string startPhase() const;
     // Yielding only: one stage of `start()`. True once the job has started (then `step` renders it); false while a
@@ -339,6 +350,8 @@ private:
     [[nodiscard]] bool discardedLanded();
     // Yielding: a discarded frame of the pre-roll or the history may be submitted now (none of the job's is on the GPU).
     [[nodiscard]] bool mayRenderDiscarded();
+    // The lit features this job's renderers start with (rendering::foreseenLitFeatures of the engine's snapshot).
+    [[nodiscard]] std::uint32_t foreseenFeatures() const;
     // Yielding: the readbacks are in and the encoders have written every frame (polled).
     [[nodiscard]] bool outputSettled();
     bool yielding_ = false;
@@ -348,11 +361,13 @@ private:
         return replayWindow_ > 0.0 && history_ == RenderHistory::Seek && settings_.startSeconds > replayWindow_;
     }
     enum class StartStage : std::uint8_t {
-        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Textures, Started
+        Setup, Prime, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Textures, Started
     };
+    std::unique_ptr<rendering::RendererPrime> prime_; // yielding: StartStage::Prime
     int initPart_ = 0; // yielding: the next SceneRenderer::initPart of the renderer being made
     StartStage stage_ = StartStage::Setup;
     std::unique_ptr<rendering::SceneRenderer> warm_; // the warm-up's throwaway renderer, between yielding stages
+    std::shared_ptr<gpu::SliceBook> sliceBook_ = std::make_shared<gpu::SliceBook>(); // setSliceBook
     // ADR-3374, yielding: the scene's mip chains, built once on worker threads and given to both renderers.
     std::shared_ptr<rendering::SceneMips> mips_;
     FrameTime warmTime_{};
@@ -412,12 +427,14 @@ private:
 
     const std::uint64_t id_;
     gpu::Context& context_;
-    gpu::ShaderLibrary& shaders_;
+    gpu::ShaderLibrary shaders_; // forRenders() of the one given
     std::unique_ptr<Engine> engine_;
     std::unique_ptr<TakeRender> take_; // after engine_, which it plays into
     RenderSettings settings_;
     std::filesystem::path baseDir_;
     std::filesystem::path output_;
+    FolderWatch framesFolder_; // ADR-3414: held open, so the frames stay together when the project is renamed meanwhile
+    [[nodiscard]] std::filesystem::path framesFolder() const;
     std::unique_ptr<rendering::SceneRenderer> renderer_;
     rendering::DebugViewOptions debug_{}; // `--debug-draw`; every flag false by default
     RenderHistory history_ = RenderHistory::Seek;

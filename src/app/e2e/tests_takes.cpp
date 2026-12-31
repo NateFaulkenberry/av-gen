@@ -27,6 +27,7 @@ namespace {
 constexpr const char* kPerform = "###perform.body";
 constexpr const char* kRecordButton = "###perform.record";
 constexpr const char* kPlaying = "###take.playing";
+constexpr const char* kList = "##Popup_"; // Takes over Perform
 constexpr const char* kSetup = "###setup.body";
 
 Query byPartOfId(std::string window, std::string part) {
@@ -158,7 +159,44 @@ void waitStopped(T& t, const std::string& what) {
     t.waitFor(what, [](Driver& d) { return d.takeNow().watching.empty(); }, "playback to stop", 5.0).frames("settle", 10);
 }
 
+void openTakes(T& t) {
+    t.click("Takes", byPartOfId(kPerform, "###perform.takes"))
+        .frames("open", 10)
+        .check("the take is listed", [](Driver& d) -> std::optional<std::string> {
+            return d.present(byPartOfId(kList, "###take.play." + d.vars["take"]))
+                       ? std::nullopt
+                       : std::optional<std::string>("the list has no " + d.vars["take"]);
+        });
+}
+
+void showUntouched(T& t, const std::string& when) {
+    t.check("the list closed " + when, nothingOpen)
+        .check("the show went on " + when, [](Driver& d) -> std::optional<std::string> {
+            if (d.workspace() != "perform" || !d.store().show.performanceMode) {
+                return std::string("Perform was left");
+            }
+            if (inputName(d) != d.vars["input"]) {
+                return "the input is \"" + inputName(d) + "\", it was \"" + d.vars["input"] + "\"";
+            }
+            if (std::string(d.engine()->isPlaying() ? "yes" : "no") != d.vars["playing"]) {
+                return std::string("the film started or stopped");
+            }
+            return std::nullopt;
+        });
+}
+
 } // namespace
+
+void recordTake(T& t, double seconds) { makeTake(t, seconds); }
+void playTake(T& t) {
+    openShowSetup(t);
+    play(t);
+}
+void stopTake(T& t) {
+    t.click("Stop", byPartOfId(kPlaying, "###take.stop"));
+    waitStopped(t, "stopped");
+}
+void takeCleanUp(T& t) { cleanUp(t); }
 
 void addTakeTests(std::vector<TestDef>& out) {
     {
@@ -481,6 +519,102 @@ void addTakeTests(std::vector<TestDef>& out) {
                 return d.renderTake().empty() ? std::nullopt : std::optional<std::string>("the take is still chosen");
             })
             .check("no error logged", noErrorsLogged);
+        cleanUp(t);
+        out.push_back(t.take());
+    }
+    {
+        T t("takes.list-in-perform", "takes", "Takes in Perform opens and closes over a running show and leaves it alone");
+        t.screen("Perform").component("Takes").tag("real-input").expect(
+            "straight after Stop the new take is in the list; Escape, a click outside and starting to record each close "
+            "only the list; the show, the film and the input go on; Render... then leaves Perform with the take chosen");
+        t.step("project", needProject, 20.0);
+        liveInput(t);
+        goLive(t);
+        t.key("record", "Cmd+Shift+R");
+        waitRecording(t, 2.0);
+        t.key("stop", "Cmd+Shift+R")
+            .waitFor("stopped", [](Driver& d) { return !d.takeNow().recording; }, "the take", 10.0)
+            .check("the take was kept", kept)
+            .step("note the show", [](Driver& d) {
+                d.vars["input"] = inputName(d);
+                d.vars["playing"] = d.engine()->isPlaying() ? "yes" : "no";
+                return StepResult::done(d.vars["input"] + ", playing " + d.vars["playing"]);
+            });
+        openTakes(t);
+        t.capture("takes-in-perform").key("Escape", "Escape").frames("settle", 10);
+        showUntouched(t, "after Escape");
+        openTakes(t);
+        // At the button's place, not on the item: ImGui gives nothing under an open popup a hover.
+        t.step("outside the list", [](Driver& d) {
+             const auto* i = d.items().find(byPartOfId(kPerform, "Leave Perform"));
+             return i == nullptr ? StepResult::fail("there is no Leave Perform")
+                                 : d.clickAt((i->rect.x0 + i->rect.x1) * 0.5f, (i->rect.y0 + i->rect.y1) * 0.5f);
+         }).frames("settle", 10);
+        showUntouched(t, "after a click on Leave Perform, outside the list");
+        openTakes(t);
+        t.key("record with the list open", "Cmd+Shift+R")
+            .waitFor("recording", [](Driver& d) { return d.takeNow().recording; }, "the recording", 10.0)
+            .step("note the second take", [](Driver& d) {
+                d.vars["secondDir"] = d.takeNow().directory.string();
+                return StepResult::done();
+            })
+            .frames("settle", 10)
+            .check("the list closed", nothingOpen)
+            .key("stop again", "Cmd+Shift+R")
+            .waitFor("stopped", [](Driver& d) { return !d.takeNow().recording; }, "the take", 10.0);
+        openTakes(t);
+        t.step("Render...", [](Driver& d) { return d.click(byPartOfId(kList, "###take.render." + d.vars["take"])); })
+            .frames("settle", 10)
+            .step("answer the question", answerRides)
+            .waitFor("the Render page", [](Driver& d) { return d.workspace() == "render"; }, "Render", 10.0)
+            .frames("settle", 10)
+            .check("the take is chosen", [](Driver& d) -> std::optional<std::string> {
+                return d.renderTake() == d.vars["take"]
+                           ? std::nullopt
+                           : std::optional<std::string>("the Render page has take \"" + d.renderTake() + "\"");
+            })
+            .check("the show is over", [](Driver& d) -> std::optional<std::string> {
+                return d.store().show.performanceMode ? std::optional<std::string>("still live") : std::nullopt;
+            })
+            .check("nothing left open", nothingOpen)
+            .check("no error logged", noErrorsLogged);
+        cleanUp(t);
+        t.cleanup("the second take", [](Driver& d) {
+            const fs::path dir = d.vars["secondDir"];
+            std::error_code ec;
+            if (!dir.empty() && dir.parent_path().filename() == "takes" && !d.takeNow().recording) {
+                fs::remove_all(dir, ec);
+            }
+            return StepResult::done();
+        });
+        out.push_back(t.take());
+    }
+    {
+        T t("takes.play-from-perform", "takes", "Play in Perform's list leaves Perform and plays the take");
+        t.screen("Perform, then the picture").component("Takes, Play").tag("real-input").expect(
+            "Play ends the show as Leave Perform does, then the take plays over the picture; Stop ends it");
+        t.step("project", needProject, 20.0);
+        liveInput(t);
+        goLive(t);
+        t.key("record", "Cmd+Shift+R");
+        waitRecording(t, 5.0);
+        t.key("stop", "Cmd+Shift+R")
+            .waitFor("stopped", [](Driver& d) { return !d.takeNow().recording; }, "the take", 10.0)
+            .check("the take was kept", kept);
+        openTakes(t);
+        t.step("Play", [](Driver& d) { return d.click(byPartOfId(kList, "###take.play." + d.vars["take"])); })
+            .frames("settle", 5)
+            .step("answer the question",
+                  [](Driver& d) { return d.takeNow().watching.empty() ? answerRides(d) : StepResult::done("no question"); })
+            .waitFor("the take is playing", [](Driver& d) { return !d.takeNow().watching.empty(); }, "playback", 10.0)
+            .check("on the picture, the show over", [](Driver& d) -> std::optional<std::string> {
+                return d.workspace() == "advanced" && !d.store().show.performanceMode
+                           ? std::nullopt
+                           : std::optional<std::string>("in " + d.workspace());
+            })
+            .click("Stop", byPartOfId(kPlaying, "###take.stop"));
+        waitStopped(t, "stopped");
+        t.check("nothing left open", nothingOpen).check("no error logged", noErrorsLogged);
         cleanUp(t);
         out.push_back(t.take());
     }

@@ -387,6 +387,17 @@ Result<std::vector<std::uint8_t>> encodePng(std::uint32_t width, std::uint32_t h
     return out;
 }
 
+Result<void> writeJpeg(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height,
+                       std::span<const std::uint8_t> rgba, int quality) {
+    if (auto ok = checkRgbaSize(width, height, rgba.size(), "writeJpeg"); !ok) {
+        return ok;
+    }
+    if (stbi_write_jpg(path.string().c_str(), static_cast<int>(width), static_cast<int>(height), kChannels, rgba.data(), quality) == 0) {
+        return fail("failed to write JPEG '{}'", path.string());
+    }
+    return {};
+}
+
 Result<void> writeHdr(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height,
                       std::span<const float> rgba) {
     if (auto ok = checkRgbaSize(width, height, rgba.size(), "writeHdr"); !ok) {

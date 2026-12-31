@@ -112,7 +112,8 @@ void ContactMap::update(const scene::Scene::Presses& presses, const glm::vec3& c
     for (int layer = 0; layer < 2; ++layer) {
         contactMapPresses(layer == 0 ? presses.now : presses.before, camera, near_);
         for (const contact::Press& p : near_) {
-            staging_.push_back({p.at, p.along, p.radius, p.amount, {}});
+            staging_.push_back(
+                {.at = p.at, .along = p.along, .radius = p.radius, .amount = p.amount, .unused = {}});
             lo = glm::min(lo, p.at - p.radius - kContactMapTexel); // the filter spreads a press by a texel
             hi = glm::max(hi, p.at + p.radius + kContactMapTexel);
         }

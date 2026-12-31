@@ -5,26 +5,84 @@
 
 namespace avgen::gpu {
 
-const SliceBook::Cost* SliceBook::find(std::string_view label) const {
+bool ChangeWatch::note(const Seen& now, double seconds, Place place) {
+    if (!last_) {
+        last_ = now; // the first frame: nothing was measured before it
+        return false;
+    }
+    edited_ = edited_ || now.edits != last_->edits;
+    viewChanged_ = viewChanged_ || now.world != last_->world || now.cut != last_->cut;
+    last_ = now;
+    if (place == Place::Show) {
+        viewChanged_ = false;
+    }
+    if ((!edited_ && !viewChanged_) || (place != Place::Render && seconds - noticedAt_ < kAgainSeconds)) {
+        return false;
+    }
+    edited_ = false;
+    viewChanged_ = false;
+    noticedAt_ = seconds;
+    return true;
+}
+
+namespace {
+
+std::size_t sizeClass(double pixels) {
+    return static_cast<std::size_t>(std::clamp(std::log2(std::max(pixels, 1.0)), 0.0, static_cast<double>(SliceBook::kSizes - 1)));
+}
+
+double scaled(const SliceBook::Cost& c, double pixels) { return c.ms * pixels / c.pixels; }
+
+} // namespace
+
+const SliceBook::Cost* SliceBook::find(std::string_view label, double pixels) const {
     const auto it = costs_.find(label);
-    return it == costs_.end() ? nullptr : &it->second;
+    if (it == costs_.end()) {
+        return nullptr;
+    }
+    const Sizes& sizes = it->second;
+    const std::size_t own = sizeClass(pixels);
+    if (sizes[own].pixels > 0.0) {
+        return &sizes[own];
+    }
+    // Never drawn near this size: the next size measured on either side, whichever makes it dearer.
+    const Cost* found = nullptr;
+    for (std::size_t i = own; i-- > 0;) {
+        if (sizes[i].pixels > 0.0) {
+            found = &sizes[i];
+            break;
+        }
+    }
+    for (std::size_t i = own + 1; i < sizes.size(); ++i) {
+        if (sizes[i].pixels > 0.0) {
+            return found == nullptr || scaled(sizes[i], pixels) > scaled(*found, pixels) ? &sizes[i] : found;
+        }
+    }
+    return found;
+}
+
+bool SliceBook::measured(std::string_view label, double pixels) const {
+    const auto it = costs_.find(label);
+    return it != costs_.end() && it->second[sizeClass(pixels)].pixels > 0.0;
+}
+
+bool SliceBook::doubted(std::string_view label, double pixels, RowCost cost) const {
+    const Cost* c = find(label, pixels);
+    return c != nullptr && c->measuredAt < changes_ && (cost == RowCost::March || scaled(*c, pixels) > kDoubtAboveMs);
 }
 
 std::optional<double> SliceBook::predict(std::string_view label, double pixels) const {
-    const Cost* c = find(label);
-    if (c == nullptr || c->pixels <= 0.0) {
-        return std::nullopt;
-    }
-    return c->ms * pixels / c->pixels;
+    const Cost* c = find(label, pixels);
+    return c == nullptr ? std::nullopt : std::optional<double>(scaled(*c, pixels));
 }
 
-double SliceBook::peakRowMs(std::string_view label, double width) const {
-    const Cost* c = find(label);
+double SliceBook::peakRowMs(std::string_view label, std::uint32_t width, std::uint32_t height) const {
+    const Cost* c = find(label, static_cast<double>(width) * height);
     return c == nullptr || c->peakWidth <= 0.0 ? 0.0 : c->peakRowMs * width / c->peakWidth;
 }
 
 SliceBook::How SliceBook::decide(std::string_view label, std::uint32_t width, std::uint32_t height,
-                                 const SliceTuning& t) const {
+                                 const SliceTuning& t, RowCost cost) const {
     if (height < 2 * t.minRows) {
         return How::Whole;
     }
@@ -33,25 +91,31 @@ SliceBook::How SliceBook::decide(std::string_view label, std::uint32_t width, st
     if (!ms) {
         return pixels > t.probePixels ? How::Probe : How::Whole;
     }
-    return *ms > t.sliceAboveMs ? How::Bands : How::Whole;
+    if (doubted(label, pixels, cost)) {
+        return How::Probe; // a small one too: a march in few pixels can be as heavy as any
+    }
+    if (*ms > t.sliceAboveMs) {
+        return How::Bands;
+    }
+    const bool trusted = measured(label, pixels) || *ms < t.trustNewSize * t.sliceAboveMs;
+    return trusted || pixels <= t.probePixels ? How::Whole : How::Probe;
 }
 
-void SliceBook::learnWhole(std::string_view label, double pixels, double ms) {
-    if (pixels <= 0.0 || !(ms >= 0.0)) {
-        return;
+void SliceBook::learnWhole(std::string_view label, double pixels, double ms, std::uint32_t drawnAt) {
+    if (pixels <= 0.0 || !(ms > 0.0)) {
+        return; // 0 is a stamp the driver did not write, not a pass that took no time
     }
     auto it = costs_.find(label);
     if (it == costs_.end()) {
-        costs_.emplace(std::string(label), Cost{ms, pixels, 0.0, 0.0});
+        it = costs_.emplace(std::string(label), Sizes{}).first;
+    }
+    Cost& c = it->second[sizeClass(pixels)];
+    drawnAt = std::min(drawnAt, changes_);
+    if (drawnAt < c.measuredAt) {
         return;
     }
-    Cost& c = it->second;
-    // One label may name passes of several sizes (a blur's levels). The largest speaks for them; a smaller one only
-    // when it costs more than the prediction for its size.
-    const double predicted = c.pixels > 0.0 ? c.ms * pixels / c.pixels : 0.0;
-    if (pixels < 0.9 * c.pixels && ms <= predicted) {
-        return;
-    }
+    c.measuredAt = drawnAt;
+    const double predicted = c.pixels > 0.0 ? scaled(c, pixels) : 0.0;
     c.ms = ms >= predicted ? ms : 0.7 * predicted + 0.3 * ms;
     c.pixels = pixels;
 }
@@ -60,14 +124,33 @@ void SliceBook::learnBands(std::string_view label, double pixels, double ms, dou
     if (pixels <= 0.0) {
         return;
     }
-    Cost& c = costs_[std::string(label)];
+    Cost& c = costs_[std::string(label)][sizeClass(pixels)];
     c.ms = ms;
     c.pixels = pixels;
     c.peakRowMs = peakRowMs;
     c.peakWidth = width;
+    c.measuredAt = changes_;
 }
 
-BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning) : tuning_(tuning), height_(height), unmeasured_(!(rowMs > 0.0)) {
+namespace {
+
+std::string forgivenKey(std::string_view label, double pixels) {
+    return std::string(label) + '#' + std::to_string(sizeClass(pixels));
+}
+
+} // namespace
+
+BandWalk SliceBook::walk(std::string_view label, std::uint32_t width, std::uint32_t height, const SliceTuning& t,
+                         RowCost cost, bool probe) const {
+    const bool mayForgive = !forgiven_.contains(forgivenKey(label, static_cast<double>(width) * height));
+    return {height, probe ? 0.0 : peakRowMs(label, width, height), t, cost, mayForgive};
+}
+
+void SliceBook::forgive(std::string_view label, double pixels) { forgiven_.insert(forgivenKey(label, pixels)); }
+
+BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning, RowCost cost, bool mayForgive)
+    : tuning_(tuning), height_(height), knownRowMs_(std::max(rowMs, 0.0)), unmeasured_(!(rowMs > 0.0)), cost_(cost),
+      mayForgive_(mayForgive) {
     // Unmeasured: a 64th of the picture. A frame that would take 5 s whole starts with about 80 ms.
     rows_ = rowMs > 0.0 ? aligned(tuning_.targetMs / rowMs) : aligned(static_cast<double>(height) / 64.0);
 }
@@ -78,9 +161,16 @@ std::uint32_t BandWalk::aligned(double rows) const {
     return static_cast<std::uint32_t>(r);
 }
 
+double BandWalk::unseenRows() const { return std::max(static_cast<double>(height_) / 16.0, 2.0 * tuning_.minRows); }
+
+double BandWalk::knownRowMs() const {
+    // Where most of a band is the same whatever its rows (vertex work), the dearest row was measured with it inside.
+    return fixedMs_ > 0.25 * tuning_.targetMs ? 0.0 : knownRowMs_;
+}
+
 BandWalk::Band BandWalk::next() const {
-    std::uint32_t end = std::min(height_, next_ + rows_);
-    if (height_ - end < tuning_.minRows) {
+    std::uint32_t end = std::min(height_, next_ + (afterSlow_ ? tuning_.minRows : rows_));
+    if (!afterSlow_ && height_ - end < tuning_.minRows) {
         end = height_; // no sliver at the bottom
     }
     return {next_, end};
@@ -90,11 +180,20 @@ void BandWalk::done(double ms) {
     const Band b = next();
     const std::uint32_t rows = b.end - b.begin;
     next_ = b.end;
+    // One small band past the limit is not believed: a shader still being compiled at its first draw, or another
+    // program on the GPU, takes that long once. Nothing is learnt from it; a second is the pass. No band is under
+    // `minRows`, so the one after it is that, without the rows a last band would take in.
+    const bool slow = rows < 2 * tuning_.minRows && ms > tuning_.refuseAboveMs;
+    afterSlow_ = slow && mayForgive_ && !forgave_;
+    if (afterSlow_) {
+        forgave_ = true;
+        return;
+    }
     ++bands_;
     totalMs_ += ms;
     longestMs_ = std::max(longestMs_, ms);
     minMs_ = bands_ == 1 ? ms : std::min(minMs_, ms);
-    if (rows < 2 * tuning_.minRows && ms > tuning_.refuseAboveMs) {
+    if (slow) {
         stuck_ = true;
     }
     // Halving the rows did not bring the time down by a quarter, or doubling them did not bring it up by a third: most of
@@ -119,13 +218,25 @@ void BandWalk::done(double ms) {
     }
     // A pass measured for the first time: a sixteenth of the picture at most, however cheap the rows so far.
     if (unmeasured_) {
-        want = std::min(want, std::max(static_cast<double>(height_) / 16.0, 2.0 * tuning_.minRows));
+        want = std::min(want, unseenRows());
+    }
+    // ADR-3367: rows that cost nothing do not make the next ones cheap. No band grows past what the dearest row known would
+    // make too long.
+    if (const double known = knownRowMs(); known > 0.0) {
+        want = std::min(want, tuning_.sliceAboveMs / known);
     }
     rows_ = aligned(want);
 }
 
 bool BandWalk::restIsCheap() const {
-    return bands_ > 0 && !finished() && 4.0 * rowMs_ * static_cast<double>(height_ - next_) <= tuning_.sliceAboveMs;
+    if (bands_ == 0 || finished() || forgave_) {
+        return false;
+    }
+    const auto left = static_cast<double>(height_ - next_);
+    if (unmeasured_ && cost_ != RowCost::Even && left > unseenRows()) {
+        return false; // ADR-3367: an empty sky says nothing about what stands under it
+    }
+    return std::max(4.0 * rowMs_, knownRowMs()) * left <= tuning_.sliceAboveMs;
 }
 
 double BandWalk::wholeMs() const {

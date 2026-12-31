@@ -1,5 +1,7 @@
 #include "take/take_writer.hpp"
 
+#include "core/project_folder.hpp"
+
 #include <algorithm>
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -26,6 +28,10 @@ Result<std::unique_ptr<TakeWriter>> TakeWriter::create(TakeWriterOptions options
 }
 
 Result<void> TakeWriter::begin() {
+    if (auto there = projectFolderThere(options_.takesDir.parent_path()); !there) {
+        stopped_ = true;
+        return there;
+    }
     std::error_code ec;
     std::filesystem::create_directories(options_.takesDir, ec);
     dir_ = options_.takesDir / options_.name;
@@ -142,7 +148,7 @@ void TakeWriter::audioGap(std::uint64_t frames) noexcept {
 
 bool TakeWriter::event(const TakeEvent& e) noexcept {
     // A device's name may be cut; its id may not (no separator left means the cut fell inside the id).
-    if (e.truncated && (e.kind == TakeEventKind::Osc || e.kind == TakeEventKind::Set ||
+    if (e.truncated && (e.kind == TakeEventKind::Osc || e.kind == TakeEventKind::Set || e.kind == TakeEventKind::Look ||
                         (e.kind == TakeEventKind::Device && e.textView().find('\x1f') == std::string_view::npos))) {
         refusedAddresses_.fetch_add(1, std::memory_order_relaxed);
         return false;

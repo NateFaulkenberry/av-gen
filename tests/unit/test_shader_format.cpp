@@ -173,6 +173,57 @@ TEST_CASE("parseShaderSource reads NAME, CREDIT and CATEGORIES", "[shaders]") {
     CHECK(parsed->description.passes[0].target.empty());
 }
 
+TEST_CASE("an image input is a texture of its own, and no value", "[shaders][adr3394]") {
+    const auto parse = [](const std::string& header) {
+        return parseShaderSource("/*{" + header + "}*/\nfn mainImage(uv: vec2<f32>, p: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }\n", "effect");
+    };
+    const auto parsed = parse(R"("INPUTS": [{"NAME": "words", "TYPE": "image"}, {"NAME": "amount", "TYPE": "float"}], "PASSES": [{"TARGET": "trail"}, {}])");
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->description.image == "words");
+    REQUIRE(parsed->description.inputs.size() == 1);
+    CHECK(parsed->description.inputs[0].name == "amount");
+    CHECK(generateModuleSource(parsed->description, parsed->body).find("@group(0) @binding(6) var words: texture_2d<f32>;") != std::string::npos);
+    for (const char* bad : {R"("INPUTS": [{"NAME": "a", "TYPE": "image"}, {"NAME": "b", "TYPE": "image"}])", R"("INPUTS": [{"NAME": "a", "TYPE": "image"}], "DEPTH": true)",
+                            R"("INPUTS": [{"NAME": "a", "TYPE": "image"}, {"NAME": "a", "TYPE": "float"}])", R"("INPUTS": [{"NAME": "a", "TYPE": "image"}], "PASSES": [{"TARGET": "a"}, {}])",
+                            R"("INPUTS": [{"TYPE": "image"}])", R"("INPUTS": [{"NAME": "inputImage", "TYPE": "image"}])"}) {
+        INFO(bad);
+        CHECK_FALSE(parse(bad).has_value());
+    }
+}
+
+TEST_CASE("a long names its values with VALUES and LABELS", "[shaders][choices]") {
+    const auto parse = [](const std::string& extra) {
+        return parseShaderSource("/*{\"INPUTS\": [{\"NAME\": \"shape\", \"TYPE\": \"long\"" + extra +
+                                     "}]}*/\nfn mainImage(uv: vec2<f32>, p: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }\n",
+                                 "named");
+    };
+    const auto input = [&](const std::string& extra) {
+        const auto parsed = parse(extra);
+        REQUIRE(parsed.has_value());
+        return parsed->description.inputs.at(0);
+    };
+    const auto plain = input("");
+    CHECK(plain.choices.empty());
+    CHECK(plain.minValue[0] == 0.0f);
+    CHECK(plain.maxValue[0] == 10.0f);
+
+    const auto named = input(R"(, "VALUES": [2, 0, 5], "LABELS": ["Two", "None", "Five"])");
+    CHECK(named.choices == std::vector<params::ParamChoice>{{2, "Two"}, {0, "None"}, {5, "Five"}});
+    CHECK(named.defaultValue[0] == 2.0f); // ISF: the first, unless it says
+    CHECK(named.minValue[0] == 0.0f);
+    CHECK(named.maxValue[0] == 5.0f);
+    CHECK(input(R"(, "MIN": 1, "MAX": 8, "LABELS": ["One", "Two"], "DEFAULT": 2)").choices == std::vector<params::ParamChoice>{{1, "One"}, {2, "Two"}});
+    CHECK(input(R"(, "VALUES": [1, 4])").choices == std::vector<params::ParamChoice>{{1, "1"}, {4, "4"}});
+
+    for (const char* bad : {R"(, "VALUES": [0, 1], "LABELS": ["One"])", R"(, "VALUES": [0, 0], "LABELS": ["A", "B"])", R"(, "VALUES": [0.5])",
+                            R"(, "VALUES": 3)", R"(, "LABELS": [1])", R"(, "VALUES": [0, 9], "MAX": 4)"}) {
+        const auto refused = parse(bad);
+        INFO(bad);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().message.find("'shape'") != std::string::npos);
+    }
+}
+
 TEST_CASE("parseShaderSource appends an output pass when the last pass has a target", "[shaders]") {
     const auto parsed = parseShaderSource(
         headerWithPasses(R"({"TARGET": "buf", "WIDTH": 256, "HEIGHT": "$HEIGHT * 0.5"})"), "x");
@@ -269,7 +320,7 @@ TEST_CASE("parseShaderSource validates input and target identifiers", "[shaders]
         CHECK_FALSE(parseShaderSource(headerWithInputs(R"({"TYPE": "float"})"), "x").has_value());
         CHECK_FALSE(parseShaderSource(headerWithInputs(R"({"NAME": "a"})"), "x").has_value());
         CHECK_FALSE(
-            parseShaderSource(headerWithInputs(R"({"NAME": "a", "TYPE": "image"})"), "x").has_value());
+            parseShaderSource(headerWithInputs(R"({"NAME": "a", "TYPE": "texture"})"), "x").has_value());
         CHECK_FALSE(
             parseShaderSource(headerWithInputs(R"({"NAME": "a", "TYPE": "Float"})"), "x").has_value());
     }
@@ -420,6 +471,7 @@ TEST_CASE("generateModuleSource emits the binding contract in order", "[shaders]
         "@group(0) @binding(3) var inputImage: texture_2d<f32>;",
         "@group(0) @binding(4) var audioSpectrum: texture_2d<f32>;",
         "@group(0) @binding(5) var feedback: texture_2d<f32>;",
+        "@group(0) @binding(6) var audioWaveform: texture_2d<f32>;",
         "// ---- user body ----",
         "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {",
         "@vertex fn vs_main(@builtin(vertex_index) i: u32) -> VsOut",
@@ -434,7 +486,7 @@ TEST_CASE("generateModuleSource emits the binding contract in order", "[shaders]
         cursor = at + needle.size();
     }
     CHECK(module.find("_pad0") == std::string::npos);
-    CHECK(module.find("@binding(6)") == std::string::npos);
+    CHECK(module.find("@binding(7)") == std::string::npos);
     CHECK_THAT(module, ContainsSubstring("1.0 - (p.y * 0.5 + 0.5)")); // uv y flipped
 
     // The prologue comment states the body's first line, and the marker sits on the line before.
@@ -445,8 +497,8 @@ TEST_CASE("generateModuleSource emits the binding contract in order", "[shaders]
     const std::size_t prologueLines = countLines(module.substr(0, marker)) + 1;
     CHECK_THAT(firstLine, ContainsSubstring(std::to_string(prologueLines) + " prologue lines"));
     CHECK_THAT(firstLine, ContainsSubstring("body starts at line " + std::to_string(prologueLines + 1)));
-    // 1 comment + 12 (Std) + 1 + 8 (Inputs) + 1 + 4 bindings + 1 target + marker = 28.
-    CHECK(prologueLines == 28);
+    // 1 comment + 12 (Std) + 1 + 8 (Inputs) + 1 + 4 bindings + 1 target + the waveform + marker = 29.
+    CHECK(prologueLines == 29);
     // The body begins immediately after the marker line, verbatim.
     CHECK(module.compare(marker + std::strlen("// ---- user body ----\n"), parsed->body.size(),
                          parsed->body) == 0);
@@ -460,7 +512,8 @@ TEST_CASE("generateModuleSource pads an empty Inputs struct and numbers targets"
         d, "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }");
     CHECK_THAT(module, ContainsSubstring("struct Inputs {\n    _pad0: vec4<f32>,\n};"));
     CHECK_THAT(module, ContainsSubstring("@group(0) @binding(5) var a: texture_2d<f32>;\n@group(0) "
-                                         "@binding(6) var b: texture_2d<f32>;\n// ---- user body ----\n"));
+                                         "@binding(6) var b: texture_2d<f32>;\n@group(0) "
+                                         "@binding(7) var audioWaveform: texture_2d<f32>;\n// ---- user body ----\n"));
     // A body without a trailing newline still gets the entry points on their own lines.
     CHECK_THAT(module, ContainsSubstring("return vec4<f32>(1.0); }\n// ---- entry points ----\n"));
 }

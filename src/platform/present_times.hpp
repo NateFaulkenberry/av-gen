@@ -22,9 +22,15 @@ public:
     PresentTimes(const PresentTimes&) = delete;
     PresentTimes& operator=(const PresentTimes&) = delete;
 
-    // The times since the last call, in host seconds (mach_absolute_time's), oldest first; 0 = that picture was never
-    // shown. At most the last few hundred when nobody asks.
-    [[nodiscard]] std::vector<double> take();
+    // `number`: which of the pictures handed out it was, from 1 (`Counts::given` when it was the newest), so a picture
+    // can be told from the others when one is never reported. `seconds`: host seconds (mach_absolute_time's); 0 = that
+    // picture was never shown.
+    struct Shown {
+        std::uint64_t number = 0;
+        double seconds = 0.0;
+    };
+    // Those reported since the last call, oldest first. At most the last few hundred when nobody asks.
+    [[nodiscard]] std::vector<Shown> take();
     // Since the watch began: pictures handed out to be drawn into, how many of them the system has reported on, and how
     // many of those as never shown. Given and nothing reported: the handlers do not run. Reported and all never shown:
     // they do, and the window is covered.

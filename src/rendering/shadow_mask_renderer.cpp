@@ -24,13 +24,14 @@ std::uint32_t scaled(std::uint32_t v, float scale) {
 } // namespace
 
 struct ShadowMaskRenderer::Impl {
-    Impl(gpu::Context& c, gpu::ShaderLibrary& s) : context(c), shaders(s) {}
+    Impl(gpu::Context& c, gpu::ShaderLibrary& s, Use u) : context(c), shaders(s), over(u == Use::Over) {}
 
     Result<void> createPipeline(const wgpu::ShaderModule& module);
     Result<void> ensureTarget(std::uint32_t width, std::uint32_t height);
 
     gpu::Context& context;
     gpu::ShaderLibrary& shaders;
+    const bool over;               // Use::Over (ADR-3376)
     wgpu::BindGroupLayout frameLayout;
     wgpu::BindGroupLayout maskLayout;
     wgpu::PipelineLayout pipelineLayout;
@@ -49,8 +50,8 @@ struct ShadowMaskRenderer::Impl {
     bool initialised = false;
 };
 
-ShadowMaskRenderer::ShadowMaskRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders)
-    : impl_(std::make_unique<Impl>(context, shaders)) {}
+ShadowMaskRenderer::ShadowMaskRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders, Use use)
+    : impl_(std::make_unique<Impl>(context, shaders, use)) {}
 
 ShadowMaskRenderer::~ShadowMaskRenderer() = default;
 
@@ -215,14 +216,14 @@ void ShadowMaskRenderer::update(std::uint32_t width, std::uint32_t height, const
     // answer whether the term this pass computes is the term the lit pass computes (ADR-255).
     const std::uint32_t lights = std::min(directionalLights, kMaxMaskedDirectionalLights);
     const bool shadingWantsMask =
-        enabled && (quality.shadowMaskScale < 1.0f || quality.shadowMaskFullConsume);
+        enabled && (im.over ? quality.closeCasterShadows : quality.shadowMaskScale < 1.0f || quality.shadowMaskFullConsume);
     const bool anythingWantsMask = shadingWantsMask || im.exportRequested;
     if (!im.initialised || !anythingWantsMask || lights == 0 || width == 0 || height == 0) {
         return;
     }
     // An export is always full resolution: it is pixel-aligned with the other AOVs or it is not an
     // AOV. So is the diagnostic consume arm, for the same reason it exists.
-    const float scale = (im.exportRequested || quality.shadowMaskFullConsume)
+    const float scale = (im.over || im.exportRequested || quality.shadowMaskFullConsume)
                             ? 1.0f
                             : quality.shadowMaskScale;
     const std::uint32_t mw = scaled(width, scale);
@@ -270,7 +271,7 @@ void ShadowMaskRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::BindG
     desc.colorAttachmentCount = 1;
     desc.colorAttachments = &attachment;
     desc.timestampWrites = im.timeline != nullptr
-                               ? im.timeline->mark("shadowmask", gpu::FrameTimeline::PassKind::Render)
+                               ? im.timeline->mark(im.over ? "shadowclose" : "shadowmask", gpu::FrameTimeline::PassKind::Render)
                                : nullptr;
     gpu::encodePass(im.timeline, encoder, desc, im.target.width(), im.target.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
         rp.SetPipeline(im.pipeline);
@@ -287,7 +288,7 @@ void ShadowMaskRenderer::setTimeline(gpu::FrameTimeline* timeline) { impl_->time
 void ShadowMaskRenderer::collectTimings() {
     Impl& im = *impl_;
     if (im.timeline != nullptr) {
-        const double ms = im.timeline->msFor("shadowmask");
+        const double ms = im.timeline->msFor(im.over ? "shadowclose" : "shadowmask");
         if (ms >= 0.0) {
             im.lastMs = ms;
         }

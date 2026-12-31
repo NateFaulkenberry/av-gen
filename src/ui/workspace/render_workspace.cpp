@@ -1,5 +1,7 @@
 #include "ui/workspace/render_workspace.hpp"
 
+#include "app/project_package.hpp"
+#include "core/log.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
@@ -15,6 +17,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 
 namespace avgen::ui::workspace {
@@ -105,7 +108,6 @@ void RenderWorkspace::update(studio::Clock::time_point now) {
         problem_.clear();
         callError_.clear();
         callRecovery_.clear();
-        callCode_.clear();
         pendingJob_.clear();
         cards_.clear();
         outputsJson_ = nlohmann::json();
@@ -121,7 +123,7 @@ void RenderWorkspace::update(studio::Clock::time_point now) {
     }
     if (!queue_.empty()) {
         QueueFacts qf;
-        qf.submitEnabled = store_->availability.gate(session::tool::render_start).enabled();
+        qf.submitEnabled = store_->availability.gate(session::tool::render_start).enabled() && !(host.projectAway && host.projectAway());
         qf.ownUnfinished = ownUnfinishedRenders(store_->jobs.jobs);
         qf.callInFlight = callInFlight_ || !pendingJob_.empty();
         if (queueDue(queue_, qf)) {
@@ -130,7 +132,6 @@ void RenderWorkspace::update(studio::Clock::time_point now) {
                 if (!why.empty()) {
                     callError_ = "A queued render was not started (" + next->label + "): " + why;
                     callRecovery_ = "Change the settings and add it again.";
-                    callCode_ = "queue";
                 }
             }
         }
@@ -139,6 +140,21 @@ void RenderWorkspace::update(studio::Clock::time_point now) {
         refreshOutputs(now);
         refreshRenderers();
     }
+}
+
+void RenderWorkspace::readOutputs() {
+    cards_ = parseOutputs(outputsJson_);
+    for (ResultCard& c : cards_) {
+        c.older = standingOf(c) == OutputStanding::Older;
+    }
+}
+
+void RenderWorkspace::projectMoved(const FolderMove& move) {
+    moveForm(form_, move);
+    std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", form_.path.c_str());
+    queue_.projectMoved(move);
+    api::movePaths(outputsJson_, move);
+    readOutputs();
 }
 
 void RenderWorkspace::refreshRenderers() {
@@ -187,19 +203,16 @@ void RenderWorkspace::refreshOutputs(studio::Clock::time_point now) {
     }
     session::CallSpec spec;
     spec.route = session::Route::Deferred; // walks the project's folders: never on the frame
-    spec.onDone = [this, generation](const api::CallResult& r) {
+    spec.onDone = [this, generation, folder = store_->session.project.folder](const api::CallResult& r) {
         outputsPending_ = false;
-        if (store_->session.generation != generation) {
+        if (store_->session.generation != generation || store_->session.project.folder != folder) {
             outputsKnown_ = false;
             return;
         }
         outputsKnown_ = true;
         if (r.success) {
             outputsJson_ = r.result;
-            cards_ = parseOutputs(outputsJson_);
-            for (ResultCard& c : cards_) {
-                c.older = standingOf(c) == OutputStanding::Older;
-            }
+            readOutputs();
             outputsError_.clear();
         } else {
             outputsError_ = r.error ? r.error->message : std::string("output.list failed");
@@ -212,17 +225,34 @@ void RenderWorkspace::refreshOutputs(studio::Clock::time_point now) {
 
 std::string RenderWorkspace::submit(const RenderForm& form, const std::string& label) {
     (void)label;
-    const BuiltRequest built = buildStartRequest(form, facts().songSeconds, stamp());
+    const std::string at = stamp();
+    RenderForm sent = inVideosFolder(form, videosFolder(), app::package::shownName(store_->session.project.file), at);
+    const char* home = std::getenv("HOME");
+    const OutputPlace place = outputPlace(sent, store_->session.project.folder, home != nullptr ? home : "");
+    sent.path = place.path;
+    const BuiltRequest built = buildStartRequest(sent, facts().songSeconds, at);
     if (!built.args) {
         return built.problem;
+    }
+    if (!place.problem.empty()) {
+        return place.problem;
+    }
+    if (place.folder && host.allowFolder) {
+        // Pressing Render on a path the person named is their word for it; a sequence's own folder is made here, so that
+        // only it is opened and not the folder around it.
+        std::error_code ec;
+        std::filesystem::create_directory(*place.folder, ec);
+        if (const std::string why = host.allowFolder(*place.folder); !why.empty()) {
+            log::warn("render: {}", why);
+            return cannotSaveTo(place.path);
+        }
     }
     callInFlight_ = true;
     callError_.clear();
     callRecovery_.clear();
-    callCode_.clear();
     const std::uint64_t generation = store_->session.generation;
     session::CallSpec spec;
-    spec.onDone = [this, generation](const api::CallResult& r) {
+    spec.onDone = [this, generation, path = built.args->at("path").get<std::string>()](const api::CallResult& r) {
         callInFlight_ = false;
         if (store_->session.generation != generation) {
             return;
@@ -233,12 +263,14 @@ std::string RenderWorkspace::submit(const RenderForm& form, const std::string& l
                 pendingSince_ = studio::Clock::now();
             }
             outputsDirty_ = true;
+        } else if (r.error && r.error->code == ai::ToolErrorCode::PermissionDenied) {
+            log::warn("render: {}", r.error->message); // written for a program; the person is told what to do
+            callError_ = cannotSaveTo(path);
         } else if (r.error) {
-            callCode_ = ai::toolErrorCodeName(r.error->code);
             callError_ = r.error->message;
             callRecovery_ = r.error->recovery;
         } else {
-            callError_ = "render.start failed";
+            callError_ = "The render did not start.";
         }
     };
     (void)client_->call(session::tool::render_start, *built.args, std::move(spec));
@@ -255,14 +287,18 @@ void RenderWorkspace::useTake(const std::string& name) {
     std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", form_.path.c_str());
 }
 
+std::filesystem::path RenderWorkspace::videosFolder() const { return host.videosFolder ? host.videosFolder() : std::filesystem::path(); }
+
 void RenderWorkspace::renderNow() {
     problem_ = submit(form_, {});
 }
 
 void RenderWorkspace::addToQueue() {
     const BuiltRequest built = buildStartRequest(form_, facts().songSeconds, "queued");
-    problem_ = built.args ? std::string() : built.problem;
-    if (built.args) {
+    const char* home = std::getenv("HOME");
+    const RenderForm placed = inVideosFolder(form_, videosFolder(), app::package::shownName(store_->session.project.file), "queued");
+    problem_ = built.args ? outputPlace(placed, store_->session.project.folder, home != nullptr ? home : "").problem : built.problem;
+    if (problem_.empty()) {
         queue_.add(form_, built.label);
     }
 }
@@ -568,7 +604,7 @@ void RenderWorkspace::drawSettings() {
             ImGui::PopStyleColor();
         }
         if (!callError_.empty()) {
-            kit::errorBlock(callCode_, callError_, callRecovery_);
+            kit::errorBlock({}, callError_, callRecovery_);
         }
     }
 
@@ -665,9 +701,13 @@ void RenderWorkspace::drawSettings() {
         const float chooseW = kit::buttonWidth(choose);
         kit::formRow("Path");
         ImGui::SetNextItemWidth(std::max(60.0f, ImGui::GetContentRegionAvail().x - chooseW - spacing));
-        const char* hint = form_.output == RenderOutputKind::Video ? "renders/render-<time>.mp4" : "renders/render-<time>/";
+        const std::string inVideos =
+            inVideosFolder(form_, videosFolder(), app::package::shownName(store_->session.project.file), "<time>").path;
+        const char* hint = !inVideos.empty() && form_.path.empty() ? inVideos.c_str()
+                           : form_.output == RenderOutputKind::Video ? "renders/render-<time>.mp4"
+                                                                     : "renders/render-<time>/";
         if (ImGui::InputTextWithHint("##path", hint, pathBuffer_, sizeof(pathBuffer_))) {
-            form_.path = pathBuffer_;
+            form_.path = form_.personPath = pathBuffer_;
         }
         if (ImGui::IsItemHovered() && pathBuffer_[0] != 0) {
             ImGui::SetTooltip("%s", pathBuffer_);
@@ -680,7 +720,7 @@ void RenderWorkspace::drawSettings() {
                 if (chosen.empty()) {
                     return;
                 }
-                form_.path = pathForForm(chosen, store_->session.project.folder);
+                form_.path = form_.personPath = pathForForm(chosen, store_->session.project.folder);
                 std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", form_.path.c_str());
             });
         }

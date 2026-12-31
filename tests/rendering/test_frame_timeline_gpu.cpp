@@ -278,3 +278,53 @@ TEST_CASE("a pass's timeline number responds to that pass's own workload", "[.pe
     CHECK(heavy > light * 2.0);
     CHECK(ctx->errorCount() == 0);
 }
+
+// ADR-3378: the pace adds a frame's GPU time to when that frame was handed over, so it has to be the asked frame's own, and
+// none may be told twice.
+TEST_CASE("each frame's GPU time comes back once, under its own number", "[gpu][timeline][adr3378]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    auto renderer = makeRenderer(*ctx, shaders);
+    if (!renderer->timeline().available()) {
+        SKIP("no timestamps on this adapter");
+    }
+    const scene::Scene s = boxScene();
+    (void)run(*renderer, s);
+    CHECK(renderer->timeline().takeFinished().empty()); // unnumbered frames are not told
+    std::vector<gpu::FrameTimeline::Finished> all;
+    std::uint64_t landed = renderer->timeline().completedFrames();
+    for (std::uint64_t n = 1; n <= 24; ++n) {
+        renderer->timeline().setFrame(n);
+        FrameTime time{};
+        time.renderTime = static_cast<double>(n) / 60.0;
+        time.deltaTime = 1.0 / 60.0;
+        time.frameIndex = n;
+        // One frame in four is much larger: its time must come back under its number and not a neighbour's.
+        const std::uint32_t size = n % 4 == 0 ? 4 * kSize : kSize;
+        REQUIRE(renderer->renderFrame(s, time, size, size).has_value());
+        const auto some = renderer->timeline().takeFinished();
+        all.insert(all.end(), some.begin(), some.end());
+        if (!some.empty()) {
+            CHECK(some.back().gpuMs == renderer->timeline().frameMs());
+        }
+    }
+    landed = renderer->timeline().completedFrames() - landed;
+    CHECK(all.size() + 4 >= landed); // up to a ring of the unnumbered ones may land first
+    REQUIRE(all.size() >= 10);       // the ring skips a frame when it is full
+    std::uint64_t before = 0;
+    std::vector<double> large, small;
+    for (const auto& f : all) {
+        CAPTURE(f.frame);
+        REQUIRE(f.frame > before);
+        REQUIRE(f.frame <= 24);
+        before = f.frame;
+        CHECK(f.gpuMs > 0.0);
+        (f.frame % 4 == 0 ? large : small).push_back(f.gpuMs);
+    }
+    REQUIRE_FALSE(large.empty());
+    REQUIRE_FALSE(small.empty());
+    std::sort(large.begin(), large.end());
+    std::sort(small.begin(), small.end());
+    INFO("large " << large[large.size() / 2] << " ms, small " << small[small.size() / 2] << " ms");
+    CHECK(large[large.size() / 2] > 1.5 * small[small.size() / 2]);
+}

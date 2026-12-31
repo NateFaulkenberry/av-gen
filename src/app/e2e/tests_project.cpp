@@ -6,10 +6,12 @@
 
 #include <imgui_internal.h>
 #include "app/e2e/tests_common.hpp"
+#include "app/e2e/tests_ub.hpp"
 
 #include "app/application.hpp"
 #include "audio/audio_file.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/shell/status_logic.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/workspace/create_workspace.hpp"
 
@@ -105,6 +107,77 @@ bool toasted(Driver& d, std::string_view words) {
     });
 }
 
+// A package in the scratch projects folder, as someone was sent one; "package" is where it is.
+StepResult makePackage(Driver& d, const std::string& name) {
+    const fs::path folder = projectsFolder() / (name + ".avgen");
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    std::ofstream(folder / "Tide.scene.json")
+        << nlohmann::json{{"format", "avgen-scene"}, {"version", 1}, {"name", "Tide"}, {"camera", {{"fov", 50.0}}},
+                          {"nodes", nlohmann::json::array()}}.dump();
+    std::ofstream(folder / "Tide.json")
+        << nlohmann::json{{"format", "avgen-project"}, {"version", 1},
+                          {"assets", {{"scene", {{"kind", "composition"}, {"path", "Tide.scene.json"}}}}}}.dump();
+    d.vars["package"] = folder.string();
+    return StepResult::done();
+}
+
+// Renamed under Studio, as Finder does it.
+StepResult renamePackage(Driver& d, const std::string& name) {
+    const fs::path to = projectsFolder() / (name + ".avgen");
+    std::error_code ec;
+    fs::remove_all(to, ec);
+    fs::rename(d.vars["package"], to, ec);
+    if (ec) {
+        return StepResult::fail("the package could not be renamed: " + ec.message());
+    }
+    d.vars["package"] = to.string();
+    return StepResult::done();
+}
+
+// The job that renders while its package is renamed; empty when it cannot be asked.
+nlohmann::json movedJob(Driver& d) {
+    std::string err;
+    nlohmann::json job = d.callTool("job.status", {{"id", d.vars["movedJob"]}}, &err);
+    return err.empty() ? job : nlohmann::json::object();
+}
+
+bool followsPackage(Driver& d) {
+    std::error_code ec;
+    return fs::equivalent(d.projectFile().parent_path(), d.vars["package"], ec) &&
+           d.projectFile().parent_path().filename() == fs::path(d.vars["package"]).filename();
+}
+
+const ui::kit::FlowDrawnWord* resultLink(Driver& d, const std::string& name) {
+    const std::string job = d.create() == nullptr ? std::string{} : ub::jobOf(d, name);
+    if (job.empty()) {
+        return nullptr;
+    }
+    for (const auto& w : d.create()->drawnLinks()) {
+        if (!w.gone && w.link == job) {
+            return &w;
+        }
+    }
+    return nullptr;
+}
+
+bool resultsLinked(Driver& d) {
+    return resultLink(d, "package-still.png") != nullptr && resultLink(d, "package-clip.mp4") != nullptr;
+}
+
+StepResult clickResultLink(Driver& d, const std::string& name) {
+    if (d.phase() == 0) {
+        const auto* w = resultLink(d, name);
+        if (w == nullptr) {
+            return StepResult::running("no link to " + name);
+        }
+        d.setNum("_linkX", (w->x0 + w->x1) * 0.5);
+        d.setNum("_linkY", (w->y0 + w->y1) * 0.5);
+    }
+    return d.clickAt(static_cast<float>(d.num("_linkX")), static_cast<float>(d.num("_linkY")));
+}
+
 StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
 
 // The window's own close button: Escape does not close Settings.
@@ -139,6 +212,8 @@ void backHome(T& t) {
 }
 
 } // namespace
+
+void projectBackHome(T& t) { backHome(t); }
 
 void addProjectTests(std::vector<TestDef>& out) {
     {
@@ -175,7 +250,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                   30.0)
             .check("written where chosen",
                    [](Driver& d) -> std::optional<std::string> {
-                       const fs::path want = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                       const fs::path want = projectsFolder() / (std::string(kShowName) + ".avgen") / (std::string(kShowName) + ".json");
                        std::error_code ec;
                        if (!fs::exists(want, ec)) {
                            return fmt::format("no {} on disk (the session says {})", want.string(),
@@ -233,6 +308,178 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
         backHome(t);
         out.push_back(t.take());
+
+    {
+        T t("project.open-from-finder", "project", "A package double clicked in Finder opens, and a second double click changes nothing");
+        t.home()
+            .screen("Home, Overview")
+            .component("the open request from macOS")
+            .expect("the project in the package opens under the package's name; the same package again leaves the open project "
+                    "and its unsaved edit as they are")
+            .step("Home", atHome, 20.0)
+            .step("a package renamed in Finder", [](Driver& d) { return makePackage(d, "Reef"); })
+            .step("double click", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project in the package", 30.0)
+            .check("the project inside, by the package's name",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.projectFile().filename() != "Tide.json") {
+                           return "the open project is " + d.projectFile().string();
+                       }
+                       if (const std::string title = ui::shell::projectTitle(d.store().session, false); title != "Reef") {
+                           return "the project is called " + title;
+                       }
+                       return std::nullopt;
+                   })
+            .step("an edit",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 41.25}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the project to say it is edited", 5.0)
+            .step("double click again", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .frames("nothing happens", 20)
+            .check("the edit is still there and nothing was asked", [](Driver& d) -> std::optional<std::string> {
+                if (d.windowOpen(kAsk)) {
+                    return std::string("the open project was asked about its unsaved changes");
+                }
+                return d.store().session.dirty() ? std::nullopt : std::optional<std::string>("the edit is gone");
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.renamed-while-open", "project", "A package renamed in Finder while it is open: Studio goes on with it, also during a render");
+        t.home()
+            .screen("Home, Overview")
+            .component("the open project's place")
+            .expect("the title is the new name, one message says so, the unsaved edit is still there and a save goes into the renamed "
+                    "package; frames being rendered during a second rename all end up in it; nothing is made under an old name")
+            .step("Home", atHome, 20.0)
+            .step("a package", [](Driver& d) { return makePackage(d, "E2E Before"); })
+            .step("double click", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project in the package", 30.0)
+            .step("an edit",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 44.5}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the project to say it is edited", 5.0)
+            .step("renamed in Finder", [](Driver& d) { return renamePackage(d, "E2E After"); })
+            .waitFor("Studio follows", followsPackage, "the project open from the renamed package", 10.0)
+            .check("the new name, one message, the edit still there",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (const std::string title = ui::shell::projectTitle(d.store().session, false); title != "E2E After") {
+                           return "the project is called " + title;
+                       }
+                       const auto& notes = d.store().notifications.history;
+                       const auto said = std::count_if(notes.begin(), notes.end(), [](const auto& n) {
+                           return n.title.find("now called E2E After") != std::string::npos;
+                       });
+                       if (said != 1) {
+                           return fmt::format("the message was given {} times", said);
+                       }
+                       return d.store().session.dirty() ? std::nullopt : std::optional<std::string>("the edit is gone");
+                   })
+            .capture("project-renamed")
+            .key("save", "Cmd+S")
+            .waitFor("saved", [](Driver& d) { return !d.store().session.dirty() && !d.saving(); }, "the save to end", 15.0)
+            .check("the save is in the renamed package and nowhere else",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (fs::exists(projectsFolder() / "E2E Before.avgen")) {
+                           return std::string("a folder of the old name is there again");
+                       }
+                       return fileHas(fs::path(d.vars["package"]) / "Tide.json", "44.5");
+                   })
+            .step("four seconds of frames",
+                  [](Driver& d) {
+                      std::string err;
+                      const auto r = d.callTool("render.start",
+                                                {{"range", "0:4"}, {"fps", 12}, {"width", 320}, {"height", 180}, {"output", "png"},
+                                                 {"path", "renders/moved"}, {"history", "seek"}},
+                                                &err);
+                      if (!err.empty()) {
+                          return StepResult::fail("render.start refused: " + err);
+                      }
+                      d.vars["movedJob"] = r.value("job", std::string{});
+                      return StepResult::done();
+                  },
+                  30.0)
+            .waitFor("it has begun",
+                     [](Driver& d) {
+                         return movedJob(d).value("framesDone", 0) > 0;
+                     },
+                     "the first frame", 60.0)
+            .step("renamed again", [](Driver& d) { return renamePackage(d, "E2E Later"); })
+            .waitFor("the render ends",
+                     [](Driver& d) {
+                         return movedJob(d).value("state", "") == "succeeded";
+                     },
+                     "the render to succeed", 90.0)
+            .waitFor("Studio follows again", followsPackage, "the project open from the package renamed twice", 10.0)
+            .check("every frame is in the package", [](Driver& d) -> std::optional<std::string> {
+                std::error_code ec;
+                int frames = 0;
+                for (const auto& e : fs::directory_iterator(fs::path(d.vars["package"]) / "renders" / "moved", ec)) {
+                    frames += e.path().extension() == ".png" ? 1 : 0;
+                }
+                if (frames != 48) {
+                    return fmt::format("{} frames of 48 are in the package", frames);
+                }
+                return fs::exists(projectsFolder() / "E2E After.avgen") ? std::optional<std::string>("a folder of the old name is there again")
+                                                                        : std::nullopt;
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.assistant-results-in-package", "project", "The assistant makes a still and a clip in a package, and their names in the chat lead to them");
+        t.home()
+            .screen("Create")
+            .component("the assistant's renders, the names in its answer")
+            .expect("both files are in the package's renders folder and in Results; a click on a name shows that result, also "
+                    "after the package was renamed")
+            .step("Home", atHome, 20.0)
+            .step("a package", [](Driver& d) { return makePackage(d, "E2E Results"); })
+            .step("double click", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project in the package", 30.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the message", byId(kCreateThread, "##message"), "PACKAGE-RESULTS make a still and a clip")
+            .click("Send", exactly(kCreateThread, "Send"))
+            .waitFor("the answer",
+                     [](Driver& d) {
+                         const auto rows = d.create()->threadRows();
+                         return !iterationRunning(d) && std::any_of(rows.begin(), rows.end(), [](const auto& r) {
+                             return r.text.find("Both are ready") != std::string::npos;
+                         });
+                     },
+                     "the closing message", 120.0)
+            .check("both files are in the package",
+                   [](Driver& d) -> std::optional<std::string> {
+                       for (const char* name : {"package-still.png", "package-clip.mp4"}) {
+                           if (!fs::exists(fs::path(d.vars["package"]) / "renders" / name)) {
+                               return std::string(name) + " is not in the package";
+                           }
+                       }
+                       return std::nullopt;
+                   })
+            .waitFor("Results has both and the chat links them", resultsLinked, "two results and two links", 40.0)
+            .capture("package-results")
+            .step("click the still's name", [](Driver& d) { return clickResultLink(d, "package-still.png"); })
+            .waitFor("the still is shown", [](Driver& d) { return d.create()->viewer().state().a == ub::jobOf(d, "package-still.png"); },
+                     "the still in the viewer", 10.0)
+            .step("renamed in Finder", [](Driver& d) { return renamePackage(d, "E2E Results Later"); })
+            .waitFor("Studio follows", followsPackage, "the project open from the renamed package", 10.0)
+            .waitFor("the names still lead there", resultsLinked, "two results and two links", 40.0)
+            .step("click the clip's name", [](Driver& d) { return clickResultLink(d, "package-clip.mp4"); })
+            .waitFor("the clip is shown", [](Driver& d) { return d.create()->viewer().state().a == ub::jobOf(d, "package-clip.mp4"); },
+                     "the clip in the viewer", 10.0);
+        backHome(t);
+        out.push_back(t.take());
+    }
 
     {
         T t("project.new-with-stems", "project", "New project: several audio files, one main track, the rest stems");
@@ -451,7 +698,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("Home", atHome, 20.0)
             .step("the earlier project is there",
                   [](Driver& d) {
-                      const fs::path f = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                      const fs::path f = projectsFolder() / (std::string(kShowName) + ".avgen") / (std::string(kShowName) + ".json");
                       std::error_code ec;
                       if (!fs::exists(f, ec)) {
                           return StepResult::skip("needs project.create-save-reopen's project");
@@ -570,7 +817,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("Home", atHome, 20.0)
             .step("the earlier project is there",
                   [](Driver& d) {
-                      const fs::path f = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                      const fs::path f = projectsFolder() / (std::string(kShowName) + ".avgen") / (std::string(kShowName) + ".json");
                       std::error_code ec;
                       if (!fs::exists(f, ec)) {
                           return StepResult::skip("needs project.create-save-reopen's project");
@@ -611,7 +858,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("Home", atHome, 20.0)
             .step("the earlier project is there",
                   [](Driver& d) {
-                      const fs::path f = projectsFolder() / kShowName / (std::string(kShowName) + ".json");
+                      const fs::path f = projectsFolder() / (std::string(kShowName) + ".avgen") / (std::string(kShowName) + ".json");
                       std::error_code ec;
                       if (!fs::exists(f, ec)) {
                           return StepResult::skip("needs project.create-save-reopen's project");
@@ -1426,7 +1673,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                   [](Driver& d) {
                       const fs::path dir = projectsFolder() / "Far Scene";
                       std::error_code ec;
-                      for (const char* old : {"Far Scene", "Far Copy", "Far Copy Two"}) {
+                      for (const char* old : {"Far Scene", "Far Copy.avgen", "Far Copy Two.avgen"}) {
                           fs::remove_all(projectsFolder() / old, ec);
                       }
                       fs::create_directories(dir / "scenes", ec);
@@ -1476,7 +1723,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                20.0)
             .check("the copy has the file, and the first project is as it was", [](Driver&) -> std::optional<std::string> {
                 std::error_code ec;
-                if (!fs::is_regular_file(projectsFolder() / "Far Copy" / "entities" / "craft.profile.json", ec)) {
+                if (!fs::is_regular_file(projectsFolder() / "Far Copy.avgen" / "entities" / "craft.profile.json", ec)) {
                     return std::string("entities/craft.profile.json is not in the copy");
                 }
                 if (fs::exists(projectsFolder() / "Far Scene" / "Far Scene.scene.json", ec)) {
@@ -1487,7 +1734,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("that file goes missing, and an edit",
                   [](Driver& d) {
                       std::error_code ec;
-                      fs::remove(projectsFolder() / "Far Copy" / "entities" / "craft.profile.json", ec);
+                      fs::remove(projectsFolder() / "Far Copy.avgen" / "entities" / "craft.profile.json", ec);
                       std::string err;
                       (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 41.25}}, &err);
                       return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
@@ -1505,7 +1752,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                     }
                 }
                 std::error_code ec;
-                if (fs::exists(projectsFolder() / "Far Copy Two", ec)) {
+                if (fs::exists(projectsFolder() / "Far Copy Two.avgen", ec)) {
                     return std::string("the refused copy left a folder behind");
                 }
                 if (d.projectFile().filename() != "Far Copy.json" || !d.store().session.dirty()) {
@@ -1518,6 +1765,110 @@ void addProjectTests(std::vector<TestDef>& out) {
             .key("Cmd+S", "Cmd+S")
             .waitFor("saved", [](Driver& d) { return !d.store().session.dirty(); }, "Save to finish", 10.0)
             .check("the edit is on disk", [](Driver& d) { return fileHas(d.projectFile(), "41.25"); })
+            .step("close", closeProject)
+            .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
+        backHome(t);
+        out.push_back(t.take());
+    }
+    {
+        // ADR-3413: the sheet, the second process and the notification, by real clicks. The fault this looks for: a copy that has
+        // the work around the project in it, or a session that changed by making one.
+        constexpr const char* kExport = "Export for Sharing##studio";
+        const auto copyAt = [] { return projectsFolder() / "Shore to share.avgen"; };
+        T t("project.export-for-sharing", "project",
+            "Export for Sharing makes a copy with the edit that is not saved and without the work files, and the project stays open");
+        t.home()
+            .screen("Home, Export for Sharing")
+            .component("File > Export for Sharing")
+            .expect("the boxes are off; the copy has the edit, not the chat; Studio still has the project open and edited; the same name again "
+                    "asks before it replaces")
+            .step("Home", atHome, 20.0)
+            .step("a project with work files around it",
+                  [copyAt](Driver& d) {
+                      const fs::path dir = projectsFolder() / "Shore";
+                      std::error_code ec;
+                      fs::remove_all(dir, ec);
+                      fs::remove_all(copyAt(), ec);
+                      fs::create_directories(dir / "art" / "tmp", ec);
+                      fs::create_directories(dir / "renders", ec);
+                      std::ofstream(dir / "art" / "tmp" / "work.txt") << "work";
+                      std::ofstream(dir / "renders" / "shore.mp4") << "a video";
+                      using nlohmann::json;
+                      std::ofstream(dir / "Shore.scene.json")
+                          << json{{"format", "avgen-scene"}, {"version", 1}, {"nodes", json::array({json{{"name", "rock"}, {"kind", "group"}}})}}.dump();
+                      std::ofstream(dir / "Shore.json")
+                          << json{{"format", "avgen-project"}, {"version", 1},
+                                  {"assets", {{"scene", {{"kind", "composition"}, {"path", "Shore.scene.json"}}}}}}
+                                 .dump();
+                      d.answerNextDialog((dir / "Shore.json").string());
+                      return StepResult::done();
+                  })
+            .click("Open...", exactly(kHome, "Open..."))
+            .waitFor("open", [](Driver& d) { return d.projectOpen(); }, "the project to open", 30.0)
+            .step("an edit that is not saved",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 43.75}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the project to say it is edited", 5.0);
+        const auto openSheet = [&] {
+            t.click("File", exactly(kMenuBar, "File"))
+                .click("Export for Sharing...", in("##Menu_", "Export for Sharing..."))
+                .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kExport); }, "Export for Sharing", 3.0)
+                .type("name", byId(kExport, "##export-name"), "Shore to share")
+                .step("the folder (the OS dialog's answer)",
+                      [](Driver& d) {
+                          d.answerNextDialog(projectsFolder().string());
+                          return StepResult::done();
+                      })
+                .click("Choose... (location)", byId(kExport, "Choose...##location"))
+                .frames("the answer arrives", 30)
+                .capture("project-export-for-sharing");
+        };
+        const auto ended = [&] {
+            t.waitFor("the notification", [](Driver& d) {
+                 const auto& notes = d.store().notifications.history;
+                 return !notes.empty() && notes.back().title == "Exported Shore to share" && !notes.back().read;
+             }, "Studio to say that the copy is there", 60.0);
+        };
+        openSheet();
+        t.click("Export", exactly(kExport, "Export"))
+            .waitFor("the sheet closes", [](Driver& d) { return !d.windowOpen(kExport); }, "the sheet to close", 5.0);
+        ended();
+        t.check("the copy has the edit and no work files, and the project is as it was", [copyAt](Driver& d) -> std::optional<std::string> {
+             std::error_code ec;
+             if (auto missing = fileHas(copyAt() / "Shore to share.json", "43.75")) {
+                 return missing;
+             }
+             for (const char* not_ : {"art", "renders", "takes"}) {
+                 if (fs::exists(copyAt() / not_, ec)) {
+                     return std::string("the copy has ") + not_;
+                 }
+             }
+             if (d.projectFile().filename() != "Shore.json" || !d.store().session.dirty()) {
+                 return std::string("the open project changed");
+             }
+             std::ofstream(copyAt() / "marker.txt") << "the first copy";
+             return std::nullopt;
+         });
+        openSheet();
+        t.click("Finished videos", exactly(kExport, "Finished videos"))
+            .click("Export", exactly(kExport, "Export"))
+            .frames("it asks", 4)
+            .check("nothing was replaced yet", [copyAt](Driver& d) -> std::optional<std::string> {
+                std::error_code ec;
+                return d.windowOpen(kExport) && fs::exists(copyAt() / "marker.txt", ec) ? std::nullopt
+                                                                                       : std::optional<std::string>("it did not ask first");
+            })
+            .capture("project-export-replace")
+            .click("Replace", exactly(kExport, "Replace"))
+            .waitFor("the new copy", [copyAt](Driver&) {
+                std::error_code ec;
+                return fs::exists(copyAt() / "renders" / "shore.mp4", ec) && !fs::exists(copyAt() / "marker.txt", ec);
+            }, "the second copy in the first one's place", 60.0)
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saved", [](Driver& d) { return !d.store().session.dirty(); }, "Save to finish", 10.0)
             .step("close", closeProject)
             .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
         backHome(t);

@@ -268,7 +268,7 @@ void InspectEditor::drawHistory() {
     refreshHistory();
     if (history_.empty()) {
         kit::emptyState(kit::icon::kUndo, "Nothing changed yet",
-                        "Every change you or Claude make appears here. Click one to go back to it.");
+                        "Every change you or the assistant make appears here. Click one to go back to it.");
         return;
     }
     const std::string refusal = edits->writeRefusal();

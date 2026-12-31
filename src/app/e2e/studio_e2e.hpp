@@ -188,6 +188,8 @@ public:
     StepResult cmdDrag(float x0, float y0, float x1, float y1, int steps = 8);
     // A file dragged from the desktop and dropped on the window: the OS's drop event, as SDL delivers it.
     StepResult dropFile(const std::filesystem::path& file);
+    // The same event as macOS sends for a double click in Finder: it names no window (ADR-3412).
+    StepResult openFromFinder(const std::filesystem::path& file);
     StepResult wait(int frames);
     StepResult resizeWindow(int w, int h);
     // Several of the above, one after another, inside one step.
@@ -256,6 +258,11 @@ public:
     void openSettingsFromSheet();
     // ADR-3351: switches autosave on for this run (a scripted run is otherwise never written) with this interval.
     void autosaveEvery(double seconds);
+    // ADR-3385: the same for the automatic clean-up, which then starts after this many quiet seconds; 0 switches it off.
+    void cleanUpAfter(double quietSeconds);
+    [[nodiscard]] bool cleaningUp() const;
+    [[nodiscard]] bool cleanupDue() const; // a round has ended and its clean-up has not been done
+    [[nodiscard]] std::string cleanupPausedLine() const; // what Settings writes under the switch, "" when nothing
     [[nodiscard]] const ui::e2e::ItemRegistry& items() const { return ui::e2e::ItemRegistry::get(); }
     [[nodiscard]] const Item* find(const Query& q) const { return items().find(q); }
     [[nodiscard]] bool present(const Query& q) const { return find(q) != nullptr; }

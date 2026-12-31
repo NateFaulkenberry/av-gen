@@ -72,7 +72,7 @@ inline constexpr std::array<std::string_view, 5> kAgentEfforts{"low", "medium", 
 // Agents at once: Claude Code's CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS (plan section 6.5).
 inline constexpr int kAgentsAtOnceMin = 1;
 inline constexpr int kAgentsAtOnceMax = 3;
-inline constexpr int kAgentsAtOnceDefault = 2;
+inline constexpr int kAgentsAtOnceDefault = 3;
 // A model name Studio will pass to `claude --model`: 1..64 of [A-Za-z0-9._:[]-], not starting with "-".
 [[nodiscard]] bool validModelName(std::string_view model);
 [[nodiscard]] bool validEffort(std::string_view effort);
@@ -211,7 +211,8 @@ struct BinaryInfo {
     std::string version;    // "" until `--version` answered
     bool checking = false;
     [[nodiscard]] bool installed() const { return !location.path.empty(); }
-    [[nodiscard]] bool tooOld() const { return !version.empty() && compareVersions(version, kMinimumVersion) < 0; }
+    [[nodiscard]] bool tooOldFor(std::string_view least) const { return !version.empty() && compareVersions(version, least) < 0; }
+    [[nodiscard]] bool tooOld() const { return tooOldFor(kMinimumVersion); }
 };
 
 // One child process: posix_spawn in its own process group, stdin /dev/null, stdout and stderr into one pipe.

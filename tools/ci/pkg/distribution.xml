@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AV Gen Installer, for macOS's own Installer. tools/ci/build-pkg.sh fills in the @names@.
+     Installer has ticks, not one-of-two buttons; pick() makes the first two behave as one-of-two. A line that ends with the
+     gemini mark is left out while OFFER_GEMINI in install.sh is 0. -->
+<installer-gui-script minSpecVersion="2">
+    <title>AV Gen</title>
+    <product id="com.avgen.installer" version="@VERSION@"/>
+    <options customize="always" require-scripts="false" rootVolumeOnly="true" hostArchitectures="arm64"/>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="terms.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <installation-check script="canInstall()"/>
+    <volume-check>
+        <allowed-os-versions><os-version min="@MIN_MACOS@"/></allowed-os-versions>
+    </volume-check>
+    <script><![CDATA[
+        // What is in Applications already decides which pair is offered: nothing | an older AV Gen | this one or a newer one.
+        var PAIRS = { none: ['only', 'everything'], older: ['update', 'update-add'], current: ['keep', 'add'] };
+        var state = null;
+        function here() {
+            if (state === null) {
+                var there = '/Applications/AV Gen.app';
+                var app = system.files.fileExistsAtPath(there) ? system.files.bundleAtPath(there) : null;
+                if (!app) state = 'none';
+                else {
+                    var has = String(app.CFBundleVersion || '0');
+                    // Test copies made before ADR-3415 have a date there (20261228.093000): older than any version.
+                    state = /^20\d{6}\./.test(has) || system.compareVersions(has, '@BUILD@') < 0 ? 'older' : 'current';
+                }
+            }
+            return state;
+        }
+        function offered(id) { return PAIRS[here()].indexOf(id) >= 0; }
+        function ticked(id) { return choices[id].selected; }
+        // The one ticked last wins.
+        var picked = 0, was = [true, false];
+        function pick(id) {
+            var pair = PAIRS[here()], now = [ticked(pair[0]), ticked(pair[1])];
+            if (now[1] && !was[1]) picked = 1;
+            else if (now[0] && !was[0]) picked = 0;
+            was = now;
+            return id == pair[picked];
+        }
+        function alone() { return ticked(PAIRS[here()][0]); } // the first of the pair: the extras belong to it
+        function extra() { return alone() && my.choice.selected; }
+        function assistant(claude, gemini) {
+            return alone() && ticked('claude') == claude && (@GEMINI@ ? ticked('gemini') : false) == gemini;
+        }
+        function no(title, message) {
+            my.result.type = 'Fatal';
+            my.result.title = title;
+            my.result.message = message;
+            return false;
+        }
+        function canInstall() {
+            if (system.sysctl('hw.optional.arm64') != 1)
+                return no('This Mac has an Intel processor',
+                          'AV Gen needs a Mac with Apple silicon (M2 or newer). Nothing was installed.');
+            if (system.compareVersions(system.version.ProductVersion, '@MIN_MACOS@') < 0)
+                return no('This Mac needs a newer macOS',
+                          'AV Gen needs macOS @MIN_MAJOR@ or newer, and this Mac has ' + system.version.ProductVersion +
+                          '. Update it in System Settings > General > Software Update, then open this installer again. Nothing was installed.');
+            var there = '/Applications/AV Gen.app';
+            if (system.files.fileExistsAtPath(there)) {
+                var app = system.files.bundleAtPath(there);
+                if (!app || app.CFBundleIdentifier != 'com.avgen.avgen')
+                    return no('Another app has this name',
+                              '"AV Gen" in Applications is not the app this installer puts there. Move it away, then open this installer again. Nothing was installed.');
+            }
+            return true;
+        }
+    ]]></script>
+    <choices-outline>
+        <line choice="only"/>
+        <line choice="everything"/>
+        <line choice="update"/>
+        <line choice="update-add"/>
+        <line choice="keep"/>
+        <line choice="add"/>
+        <line choice="claude"/>
+        <line choice="gemini"/><!--gemini-->
+        <line choice="blackhole"/>
+        <line choice="ask-claude"/>
+        <line choice="ask-gemini"/><!--gemini-->
+        <line choice="ask-both"/><!--gemini-->
+    </choices-outline>
+
+    <choice id="only" visible="offered('only')" start_selected="true" selected="pick('only')"
+            title="1. AV Gen only"
+            description="The app. The extras below are optional. You can add them, and the free 3D apps, later: open this installer again.">
+        <pkg-ref id="com.avgen.installer.app"/><pkg-ref id="com.avgen.installer.here"/>
+    </choice>
+    <choice id="everything" visible="offered('everything')" start_selected="false" selected="pick('everything')"
+            title="2. AV Gen, Blender, Houdini and more"
+            description="AV Gen and everything else. After the app is installed, Terminal opens and guides you through the rest: an assistant, the free 3D apps it works with, and BlackHole. Each one is explained first, and you can say no to any of them.">
+        <pkg-ref id="com.avgen.installer.app"/><pkg-ref id="com.avgen.installer.here"/><pkg-ref id="com.avgen.installer.everything"/>
+    </choice>
+
+    <choice id="update" visible="offered('update')" start_selected="true" selected="pick('update')"
+            title="1. Update AV Gen only"
+            description="An older AV Gen is on this Mac. This one takes its place. Your projects and settings stay.">
+        <pkg-ref id="com.avgen.installer.app"/><pkg-ref id="com.avgen.installer.here"/>
+    </choice>
+    <choice id="update-add" visible="offered('update-add')" start_selected="false" selected="pick('update-add')"
+            title="2. Update AV Gen and add other apps"
+            description="After the update, Terminal opens and shows what is on this Mac and what is not. You tick what to add.">
+        <pkg-ref id="com.avgen.installer.app"/><pkg-ref id="com.avgen.installer.here"/><pkg-ref id="com.avgen.installer.add"/>
+    </choice>
+
+    <choice id="keep" visible="offered('keep')" start_selected="true" selected="pick('keep')"
+            title="1. Keep AV Gen as it is"
+            description="The AV Gen on this Mac is this one or a newer one, so it is not touched. You can still add the extras below.">
+        <pkg-ref id="com.avgen.installer.here"/>
+    </choice>
+    <choice id="add" visible="offered('add')" start_selected="false" selected="pick('add')"
+            title="2. Keep AV Gen and add other apps"
+            description="AV Gen is not touched. Terminal opens and shows what is on this Mac and what is not. You tick what to add.">
+        <pkg-ref id="com.avgen.installer.here"/><pkg-ref id="com.avgen.installer.add"/>
+    </choice>
+
+    <choice id="claude" start_selected="false" enabled="alone()" selected="extra()"
+            title="Add to 1: Claude, the assistant"
+            description="Describe a scene and Claude builds it. It needs a paid Claude plan or an Anthropic Console account. Terminal opens for one short step: it says what Claude can see and do and what is sent to Anthropic, and installs Claude Code only after your yes."/>
+    <choice id="gemini" start_selected="false" enabled="alone()" selected="extra()" title="Add to 1: Gemini, the assistant (new)" description="New in AV Gen. Describe a scene and Gemini builds it. It needs a Google account; a free one works. Terminal opens for one short step: it says what Gemini can see and do and what is sent to Google, and installs Google's Antigravity CLI only after your yes."/><!--gemini-->
+    <choice id="blackhole" start_selected="false" enabled="alone()" selected="extra()"
+            title="Add to 1: BlackHole 2ch (app sound)"
+            description="Free, from Existential Audio. It lets AV Gen hear what other apps on this Mac play, such as Logic, Spotify or a browser. It is downloaded from its maker, and its own installer opens after this one.">
+        <pkg-ref id="com.avgen.installer.blackhole"/>
+    </choice>
+
+    <!-- Never shown: which assistant step Terminal opens with. -->
+    <choice id="ask-claude" visible="false" start_selected="false" selected="assistant(true, false)" title="Claude">
+        <pkg-ref id="com.avgen.installer.claude"/>
+    </choice>
+    <choice id="ask-gemini" visible="false" start_selected="false" selected="assistant(false, true)" title="Gemini"><pkg-ref id="com.avgen.installer.gemini"/></choice><!--gemini-->
+    <choice id="ask-both" visible="false" start_selected="false" selected="assistant(true, true)" title="Both"><pkg-ref id="com.avgen.installer.both"/></choice><!--gemini-->
+
+    <pkg-ref id="com.avgen.installer.app" version="@VERSION@">app.pkg
+        <must-close><app id="com.avgen.avgen"/></must-close>
+    </pkg-ref>
+    <pkg-ref id="com.avgen.installer.here" version="@VERSION@">here.pkg</pkg-ref>
+    <pkg-ref id="com.avgen.installer.everything" version="@VERSION@">everything.pkg</pkg-ref>
+    <pkg-ref id="com.avgen.installer.add" version="@VERSION@">add.pkg</pkg-ref>
+    <pkg-ref id="com.avgen.installer.blackhole" version="@VERSION@">blackhole.pkg</pkg-ref>
+    <pkg-ref id="com.avgen.installer.claude" version="@VERSION@">claude.pkg</pkg-ref>
+    <pkg-ref id="com.avgen.installer.gemini" version="@VERSION@">gemini.pkg</pkg-ref><!--gemini-->
+    <pkg-ref id="com.avgen.installer.both" version="@VERSION@">both.pkg</pkg-ref><!--gemini-->
+</installer-gui-script>

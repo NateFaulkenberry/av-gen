@@ -10,12 +10,14 @@
 #include "control/midi.hpp"
 #include "control/osc.hpp"
 #include "core/error.hpp"
+#include "params/look_picker.hpp"
 #include "take/take_writer.hpp"
 
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -84,6 +86,7 @@ private:
     [[nodiscard]] nlohmann::json projectSetup() const;
     // Another project was opened: keeps which, and its setup, beside the events.
     void switched(std::uint64_t hostNs);
+    void looks(std::uint64_t hostNs); // ADR-3392: the look pickers' changes since the last frame
 
     Engine& engine_;
     TakeRecorderOptions options_;
@@ -114,6 +117,7 @@ private:
     std::string switchProblem_;
     std::uint64_t switchedAt_ = 0;
     std::vector<std::string> devices_; // id and name by slot
+    std::map<std::string, params::Look> looks_; // by picker, as last written
 };
 
 } // namespace avgen::app

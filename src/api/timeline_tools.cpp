@@ -11,6 +11,7 @@
 
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
+#include "api/answer_parts.hpp"
 #include "api/schema_types.hpp"
 #include "api/session.hpp"
 #include "api/version.hpp"
@@ -27,6 +28,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <set>
 #include <unordered_map>
 
 namespace avgen::api {
@@ -316,8 +318,56 @@ std::optional<ai::ToolResult> commit(ai::ToolContext& ctx, const seq::TimelineGr
     return std::nullopt;
 }
 
-ai::ToolResult edited(app::Engine& engine, std::string summary, json extra = json::object()) {
+constexpr std::size_t kWithMembers = 12'000; // characters: groups this small are sent with their members
+constexpr std::size_t kListed = 100;          // of the top level's members, and of the tracks in no group
+constexpr std::size_t kTold = 20;             // of what an organising pass placed, skipped, made or removed
+
+// A group's row without its members: how many of each kind there are.
+json shortRow(json row) {
+    json counts{{"tracks", 0}, {"params", 0}, {"routes", 0}, {"groups", 0}};
+    for (const json& m : row.at("members")) {
+        const std::string kind = m.begin().key();
+        json& n = counts[kind == "param" ? "params" : kind == "route" ? "routes" : kind == "group" ? "groups" : "tracks"];
+        n = n.get<int>() + 1;
+    }
+    row.erase("members");
+    row["counts"] = std::move(counts);
+    return row;
+}
+
+// The first `most` of `out[key]`, and how many there were.
+void firstOf(json& out, const char* key, std::size_t most) {
+    json& list = out[key];
+    out[std::string(key) + "Count"] = list.size();
+    if (list.size() > most) {
+        list.erase(list.begin() + static_cast<std::ptrdiff_t>(most), list.end());
+    }
+}
+
+// ADR-3420: what an edit says: the groups it changed, not every group there is; how many there are of everything.
+ai::ToolResult edited(app::Engine& engine, const seq::TimelineGroups& before, std::string summary, json extra = json::object(),
+                      const std::set<std::string>& alsoChanged = {}) {
     json out = groupsJson(engine);
+    const seq::TimelineGroups& now = engine.timelineGroups();
+    std::vector<json> touched;
+    for (json& row : out["groups"]) {
+        const std::string id = row.at("id").get<std::string>();
+        const seq::TrackGroup* was = before.find(id);
+        const seq::TrackGroup* is = now.find(id);
+        if (was == nullptr || is == nullptr || !(*was == *is) || alsoChanged.contains(id)) {
+            touched.push_back(std::move(row));
+        }
+    }
+    out["groupCount"] = out["groups"].size();
+    out["changedCount"] = touched.size();
+    if (jsonCharacters(json(touched)) > kWithMembers / 2) {
+        for (json& row : touched) {
+            row = shortRow(std::move(row));
+        }
+    }
+    out["groups"] = pageOf(touched, 0, touched.size(), kWithMembers).items;
+    firstOf(out, "top", kListed);
+    firstOf(out, "ungrouped", kListed);
     for (auto it = extra.begin(); it != extra.end(); ++it) {
         out[it.key()] = it.value();
     }
@@ -330,7 +380,15 @@ ai::ToolResult refusedEdit(const Error& e) {
 }
 
 json listOutput() {
-    return schema::object({{"groups", anything("[{id, name, parent, depth, members, trackCount, folded, arrangedBy, color?}] in tree order")},
+    return schema::object({{"groups", anything("[{id, name, parent, depth, members or counts, trackCount, folded, arrangedBy, color?}] in "
+                                               "tree order: from an edit, only the groups it changed. `members` when they are few, "
+                                               "else `counts` {tracks, params, routes, groups}")},
+                           {"groupCount", anything("How many groups there are")},
+                           {"changedCount", anything("From an edit: how many groups it changed")},
+                           {"nextOffset", anything("Pass as offset for the next page; null when there is no more")},
+                           {"memberCount", anything("With `group`: how many members it has")},
+                           {"topCount", anything("How many members the top level has; `top` lists the first 100")},
+                           {"ungroupedCount", anything("How many tracks are in no group; `ungrouped` lists the first 100")},
                            {"top", anything("The top level's members, in order")},
                            {"ungrouped", anything("Track ids in no group")},
                            {"tracks", anything("How many tracks there are")},
@@ -394,12 +452,47 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
         "count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no "
         "group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are "
         "tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are "
-        "counted, not listed.",
-        schema::object(json::object()), readAnn(), listOutput(),
-        [](const json&, ai::ToolContext& ctx) -> ai::ToolResult {
+        "counted, not listed. When the groups hold a lot, each comes with `counts` instead of `members`: pass `group` for "
+        "one group's members, a page at a time (`nextOffset`).",
+        schema::object({{"group", schema::string("One group, with its members: an id, or a name only one group has")},
+                        {"offset", schema::integer("Where to go on from: the last page's nextOffset", 0)}}),
+        readAnn(), listOutput(),
+        [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
             json out = groupsJson(ctx.engine());
             const std::size_t n = out.at("groups").size();
-            return ai::ToolResult::ok(std::move(out), fmt::format("{} group(s)", n));
+            const auto offset = static_cast<std::size_t>(std::max(0.0, args.value("offset", 0.0)));
+            out["groupCount"] = n;
+            const bool whole = jsonCharacters(out) <= kWithMembers;
+            firstOf(out, "top", whole ? out["top"].size() : kListed);
+            firstOf(out, "ungrouped", whole ? out["ungrouped"].size() : kListed);
+            std::vector<json> rows(out["groups"].begin(), out["groups"].end());
+            const auto next = [&](const Page& page) { out["nextOffset"] = page.next ? json(*page.next) : json(nullptr); };
+            if (args.contains("group")) {
+                const std::string ref = args.at("group").get<std::string>();
+                const auto id = resolveGroup(ctx.engine().timelineGroups(), ref);
+                const auto row = std::ranges::find_if(rows, [&](const json& r) { return id && r.at("id") == *id; });
+                if (row == rows.end()) {
+                    return unknownGroup(ref, "group");
+                }
+                const std::vector<json> members(row->at("members").begin(), row->at("members").end());
+                Page page = pageOf(members, offset, members.size(), kWithMembers);
+                next(page);
+                (*row)["members"] = std::move(page.items);
+                out["memberCount"] = members.size();
+                const std::string summary = fmt::format("'{}': {} member(s){}", row->at("name").get<std::string>(), members.size(),
+                                                        page.next ? fmt::format("; the next from offset {}", *page.next) : "");
+                out["groups"] = json::array({std::move(*row)});
+                return ai::ToolResult::ok(std::move(out), summary);
+            }
+            if (!whole) {
+                for (json& row : rows) {
+                    row = shortRow(std::move(row));
+                }
+            }
+            Page page = pageOf(rows, offset, n, whole ? kWithMembers + 1'000 : kWithMembers);
+            next(page);
+            out["groups"] = std::move(page.items);
+            return ai::ToolResult::ok(std::move(out), fmt::format("{} group(s){}", n, page.next ? fmt::format("; the next from offset {}", *page.next) : ""));
         });
 
     add(registry, "timeline.find_tracks", "Find tracks on the timeline",
@@ -413,11 +506,13 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                         {"activeAt", schema::number("Only tracks active at this second", 0)},
                         {"clipsFrom", schema::number("With clipsTo: only tracks with a named clip in this range", 0)},
                         {"clipsTo", schema::number("The range's end", 0)},
-                        {"limit", schema::integer("The most tracks to list (default 200)", 1, 5000)}}),
+                        {"limit", schema::integer("The most tracks to list (default 200, and as many as fit one reply)", 1, 5000)},
+                        {"offset", schema::integer("Where to go on from: the last page's nextOffset", 0)}}),
         readAnn(),
         schema::object({{"count", anything("How many tracks match")},
                         {"tracks", anything("[{track, kind, node, groups, clips}], up to limit: actors in sequence order, "
-                                            "then parameter tracks, then routes")}},
+                                            "then parameter tracks, then routes")},
+                        {"nextOffset", anything("Pass as offset for the next page; null when there is no more")}},
                        {"count", "tracks"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
             app::Engine& engine = ctx.engine();
@@ -441,20 +536,22 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             seq::TrackIndex index;
             const std::vector<seq::GroupMember> found = findTracks(engine, filter, at, from, to, &index);
             const std::size_t limit = static_cast<std::size_t>(args.value("limit", 200));
-            json tracks = json::array();
+            const auto offset = static_cast<std::size_t>(std::max(0.0, args.value("offset", 0.0)));
+            std::vector<json> tracks;
             std::unordered_map<std::string, const seq::TrackIndex::Entry*> byId;
             for (const seq::TrackIndex::Entry& e : index.entries()) {
                 byId.emplace(e.id, &e);
             }
-            for (const seq::GroupMember& m : found) {
-                if (tracks.size() >= limit) {
-                    break;
-                }
+            for (std::size_t i = offset; i < found.size() && tracks.size() < limit; ++i) {
+                const seq::GroupMember& m = found[i];
                 const seq::TrackIndex::Entry& e = *byId.at(m.id);
                 tracks.push_back(json{{"track", e.id}, {"kind", m.kind}, {"node", e.node}, {"groups", e.groups}, {"clips", e.clips}});
             }
-            return ai::ToolResult::ok(json{{"count", found.size()}, {"tracks", std::move(tracks)}},
-                                      fmt::format("{} track(s) found", found.size()));
+            Page page = pageOf(tracks, 0, limit, 16'000);
+            const std::size_t end = offset + page.items.size();
+            const bool more = end < found.size();
+            return ai::ToolResult::ok(json{{"count", found.size()}, {"tracks", std::move(page.items)}, {"nextOffset", more ? json(end) : json(nullptr)}},
+                                      fmt::format("{} track(s) found{}", found.size(), more ? fmt::format("; the next from offset {}", end) : ""));
         });
 
     add(registry, "timeline.group_activity", "Read where a group is active",
@@ -520,7 +617,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             "the first track was (or at the end of the top level). A Claude role may not take a track out of a group the "
             "owner arranged.",
             schema::object(input, {"name"}), editAnn(),
-            schema::object({{"id", anything("The new group's id")}, {"groups", anything("As timeline.list_groups")}},
+            schema::object({{"id", anything("The new group's id")}, {"groups", anything("The groups it changed, as timeline.list_groups gives them")}},
                            {"id", "groups"}, true),
             [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
                 app::Engine& engine = ctx.engine();
@@ -563,7 +660,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                 if (auto refused = commit(ctx, before, std::move(*next), fmt::format("made group '{}'", name))) {
                     return *refused;
                 }
-                return edited(engine, fmt::format("made '{}' with {} member(s)", name, take.size()), json{{"id", id}});
+                return edited(engine, before, fmt::format("made '{}' with {} member(s)", name, take.size()), json{{"id", id}});
             });
     }
 
@@ -601,7 +698,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                 if (auto refused = commit(ctx, before, std::move(*next), fmt::format("moved {} member(s) to {}", members.size(), where))) {
                     return *refused;
                 }
-                return edited(engine, fmt::format("moved {} member(s) to {}", members.size(), where));
+                return edited(engine, before, fmt::format("moved {} member(s) to {}", members.size(), where));
             });
     }
 
@@ -626,7 +723,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             if (auto refused = commit(ctx, before, std::move(*next), fmt::format("renamed group to '{}'", name))) {
                 return *refused;
             }
-            return edited(engine, fmt::format("renamed to '{}'", name));
+            return edited(engine, before, fmt::format("renamed to '{}'", name));
         });
 
     add(registry, "timeline.color_group", "Colour a group",
@@ -659,7 +756,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             if (auto refused = commit(ctx, before, std::move(*next), fmt::format("coloured '{}' {}", before.find(*id)->name, said))) {
                 return *refused;
             }
-            return edited(engine, fmt::format("'{}' is {}", before.find(*id)->name, said));
+            return edited(engine, before, fmt::format("'{}' is {}", before.find(*id)->name, said));
         });
 
     add(registry, "timeline.delete_group", "Delete a group",
@@ -685,7 +782,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             std::vector<std::string> collapsed = engine.timelineCollapsed();
             std::erase(collapsed, *id);
             engine.setTimelineCollapsed(std::move(collapsed));
-            return edited(engine, fmt::format("deleted '{}'; its tracks stay where it was", name));
+            return edited(engine, before, fmt::format("deleted '{}'; its tracks stay where it was", name));
         });
 
     add(registry, "timeline.fold", "Fold or unfold groups",
@@ -756,11 +853,11 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                             {"routes", schema::array(schema::string(kRouteKey), "With auto: the routes to place; absent (and no tracks or params given): every one in no group")},
                             {"removeEmpty", schema::boolean("Remove empty groups an agent made (default true)")}}),
             editAnn(),
-            schema::object({{"made", anything("Ids of groups made")},
-                            {"placed", anything("Tracks put into a group")},
-                            {"removed", anything("Names of empty groups removed")},
-                            {"skipped", anything("\"<track>: <why>\" for tracks left where they were")},
-                            {"groups", anything("As timeline.list_groups")}},
+            schema::object({{"made", anything("Ids of groups made; the first 20 of `madeCount`")},
+                            {"placed", anything("Tracks put into a group; the first 20 of `placedCount`")},
+                            {"removed", anything("Names of empty groups removed; the first 20 of `removedCount`")},
+                            {"skipped", anything("\"<track>: <why>\" for tracks left where they were; the first 20 of `skippedCount`")},
+                            {"groups", anything("The groups it changed, as timeline.list_groups gives them")}},
                            {"made", "placed", "removed", "skipped", "groups"}, true),
             [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
                 app::Engine& engine = ctx.engine();
@@ -839,6 +936,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                 }
                 // Folding is view state, applied after the block is in: only the agent's groups for an agent.
                 std::vector<std::string> collapsed = engine.timelineCollapsed();
+                std::set<std::string> folded; // folded or unfolded by this call
                 for (const auto& [id, fold] : outcome->folds) {
                     const seq::TrackGroup* gp = engine.timelineGroups().find(id);
                     if (gp == nullptr || (isAgent(ctx) && !gp->byAgent)) {
@@ -847,18 +945,22 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                     const auto at = std::find(collapsed.begin(), collapsed.end(), id);
                     if (fold && at == collapsed.end()) {
                         collapsed.push_back(id);
+                        folded.insert(id);
                     } else if (!fold && at != collapsed.end()) {
                         collapsed.erase(at);
+                        folded.insert(id);
                     }
                 }
                 engine.setTimelineCollapsed(std::move(collapsed));
-                return edited(engine,
-                              fmt::format("placed {} track(s), made {} group(s), removed {}", outcome->placed.size(),
-                                          outcome->made.size(), outcome->removed.size()),
-                              json{{"made", outcome->made},
-                                   {"placed", outcome->placed},
-                                   {"removed", outcome->removed},
-                                   {"skipped", outcome->skipped}});
+                json told{{"made", outcome->made}, {"placed", outcome->placed}, {"removed", outcome->removed}, {"skipped", outcome->skipped}};
+                for (const char* key : {"made", "placed", "removed", "skipped"}) {
+                    firstOf(told, key, kTold);
+                }
+                return edited(engine, before,
+                              fmt::format("placed {} track(s), made {} group(s), removed {}{}", outcome->placed.size(), outcome->made.size(),
+                                          outcome->removed.size(),
+                                          outcome->skipped.empty() ? "" : fmt::format(", left {} where they were", outcome->skipped.size())),
+                              std::move(told), folded);
             });
     }
 }

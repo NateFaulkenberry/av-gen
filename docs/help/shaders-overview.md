@@ -64,6 +64,9 @@ A file with no header is a shader with no inputs and one output pass.
 **Input types**: `float`, `long` (an integer), `bool`, `color`, `point2D`, `event`. Each becomes a
 field of the `inputs` uniform struct, in declared order.
 
+A `long` that is a choice can name its values: `"VALUES": [0, 1, 2], "LABELS": ["Round", "Square", "Star"]`. The Parameters
+window then shows a list of those names. The value is still a whole number, so signals and MIDI move it as before.
+
 **Every input also becomes a parameter**, at `shader/<layer name>/<input name>`. It is modulatable,
 it is saved in projects and presets, and it survives a hot reload. This is the whole point: a shader
 input is a first-class parameter and the music can drive it.
@@ -73,6 +76,17 @@ can read as a binding of the same name. `FLOAT` makes the target 16-bit float ra
 unorm. `PERSISTENT` double-buffers it so a pass can read its own previous frame — which is how you
 write feedback. `WIDTH` and `HEIGHT` accept `$WIDTH`, `$HEIGHT`, numbers, and one multiplication or
 division.
+
+## Fading a layer
+
+Every background, post and late layer has an **Opacity** parameter at `shader/<layer name>/opacity`, from 0 to 1. Drive
+it with a route, a MIDI knob or the timeline.
+
+- At 1 the layer draws as if there were no fade. At 0 it is not drawn and costs nothing.
+- A background layer covers the background layers before it by that much. To cross from one to the next, leave the lower
+  one at 1 and bring the upper one up.
+- A post or late layer mixes its effect with the picture it read.
+- A layer with a `PERSISTENT` target starts again with an empty trail when it comes back from 0.
 
 ## Hot reload
 

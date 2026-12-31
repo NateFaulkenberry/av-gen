@@ -83,7 +83,10 @@ json AppSettings::toJson() const {
     };
     doc["studio"] = json{{"manualOnly", studio.manualOnly},
                          {"autosave", studio.autosave},
-                         {"autosaveMinutes", studio.autosaveMinutes}};
+                         {"autosaveMinutes", studio.autosaveMinutes},
+                         {"cleanup", studio.cleanup},
+                         {"cleanupKeep", cleanup::levelName(studio.cleanupKeep)},
+                         {"videosFolder", studio.videosFolder}};
     doc["live"] = json{{"audioInput", live.audioInput}, {"midiInput", live.midiInput}, {"smoothing", live.smoothing}};
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
@@ -145,6 +148,12 @@ json AppSettings::toJson() const {
         doc["projection"] = std::move(pj);
     }
     doc["claude"] = claude.toJson();
+    if (!assistant.empty()) {
+        doc["assistant"] = assistant;
+    }
+    if (gemini != gemini::GeminiSettings{}) {
+        doc["gemini"] = gemini.toJson();
+    }
     return doc;
 }
 
@@ -223,6 +232,17 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         }
         if (const auto minutes = st->find("autosaveMinutes"); minutes != st->end() && minutes->is_number_integer()) {
             out.studio.autosaveMinutes = std::clamp(minutes->get<int>(), 1, 60);
+        }
+        if (const auto on = st->find("cleanup"); on != st->end() && on->is_boolean()) {
+            out.studio.cleanup = on->get<bool>();
+        }
+        if (const auto keep = st->find("cleanupKeep"); keep != st->end() && keep->is_string()) {
+            // A word this build does not know keeps the most, not the default: nothing goes that was asked to stay.
+            out.studio.cleanupKeep = cleanup::levelFromName(keep->get<std::string>()).value_or(cleanup::Level::More);
+        }
+        if (const auto videos = st->find("videosFolder"); videos != st->end() && videos->is_string() &&
+                                                          std::filesystem::path(videos->get<std::string>()).is_absolute()) {
+            out.studio.videosFolder = videos->get<std::string>();
         }
     }
     if (const auto lv = doc.find("live"); lv != doc.end() && lv->is_object()) {
@@ -374,6 +394,14 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
             return std::unexpected(parsed.error());
         }
         out.claude = std::move(*parsed);
+    }
+    if (const auto a = doc.find("assistant"); a != doc.end() && a->is_string()) {
+        if (const std::string word = a->get<std::string>(); word == "claude" || word == "gemini") {
+            out.assistant = word;
+        }
+    }
+    if (const auto g = doc.find("gemini"); g != doc.end()) {
+        out.gemini = gemini::GeminiSettings::fromJson(*g);
     }
     if (doc.contains("ai")) {
         // The provider settings before U-20. Nothing in them applies to Claude Code, and nothing is migrated.

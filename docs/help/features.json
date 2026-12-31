@@ -131,14 +131,14 @@
    "availability": "needs a project that has been saved once"
   },
   {
-   "id": "command.file.export-bundle",
+   "id": "command.file.export-for-sharing",
    "kind": "command",
-   "name": "Export Bundle...",
+   "name": "Export for Sharing...",
    "category": "Getting Started",
-   "menu": "File > Export Bundle...",
-   "summary": "Write a self-contained folder holding the project and a copy of every asset it uses.",
+   "menu": "File > Export for Sharing...",
+   "summary": "Make a copy of the project to give to someone, with every file it uses and without the work around it.",
    "document": "start/projects",
-   "availability": "always"
+   "availability": "needs a project"
   },
   {
    "id": "command.camera.direct",
@@ -217,6 +217,22 @@
    "category": "Shaders",
    "summary": "WGSL shader layers, their inputs and the binding contract.",
    "document": "shaders/overview"
+  },
+  {
+   "id": "subsystem.words",
+   "kind": "subsystem",
+   "name": "Words over the picture",
+   "category": "Shaders",
+   "summary": "A name, a title or a frame over any scene, live and in renders.",
+   "document": "shaders/words"
+  },
+  {
+   "id": "subsystem.look-pickers",
+   "kind": "subsystem",
+   "name": "Look pickers",
+   "category": "Shaders",
+   "summary": "Looks that change by themselves and do not repeat: what is chosen, what changes it, hold, locks and favourites.",
+   "document": "shaders/looks"
   },
   {
    "id": "subsystem.control",

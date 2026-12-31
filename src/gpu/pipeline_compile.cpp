@@ -166,7 +166,112 @@ void notePipelineTime(const char* kind, const std::string& label, double ms) {
     }
 }
 
+namespace {
+std::shared_ptr<PipelinePrime> gPrime; // the live PipelinePrimeScope's
+std::size_t gPrimesStarted = 0;
+
+// What a prime compiled, kept until its device goes. Dawn hands an identical descriptor the same pipeline, so each is
+// held once however often it is primed.
+constexpr std::size_t kKeptPrimed = 1024;
+struct Primed {
+    WGPUDevice device = nullptr;
+    wgpu::RenderPipeline render;
+    wgpu::ComputePipeline compute;
+};
+std::deque<Primed>& primed() {
+    static auto* list = new std::deque<Primed>(); // never destroyed, as retained()
+    return *list;
+}
+void keepPrimed(Primed p) {
+    auto& list = primed();
+    std::erase_if(list, [&](const Primed& k) {
+        return k.device == p.device && k.render.Get() == p.render.Get() && k.compute.Get() == p.compute.Get();
+    });
+    list.push_back(std::move(p));
+    while (list.size() > kKeptPrimed) {
+        list.pop_front();
+    }
+}
+
+// The PipelinePrimeScope's side of creating a pipeline: ask, keep what lands, give the caller nothing of it.
+void primeRender(const wgpu::Device& device, const wgpu::RenderPipelineDescriptor* desc) {
+    const std::string label = labelOf(desc->label);
+    const auto start = std::chrono::steady_clock::now();
+    gStarted.fetch_add(1, std::memory_order_relaxed);
+    ++gPrime->outstanding;
+    ++gPrimesStarted;
+    device.CreateRenderPipelineAsync(
+        desc, wgpu::CallbackMode::AllowProcessEvents,
+        [prime = gPrime, raw = device.Get(), label, start](wgpu::CreatePipelineAsyncStatus status,
+                                                           wgpu::RenderPipeline pipeline, wgpu::StringView message) {
+            gLanded.fetch_add(1, std::memory_order_relaxed);
+            --prime->outstanding;
+            if (status == wgpu::CreatePipelineAsyncStatus::Success && pipeline) {
+                keepPrimed(Primed{raw, std::move(pipeline), nullptr});
+            } else if (status != wgpu::CreatePipelineAsyncStatus::CallbackCancelled) {
+                prime->failures.push_back(fmt::format("'{}': {}", label, labelOf(message)));
+            }
+            notePipelineTime("render (ahead)", label, msSince(start));
+        });
+}
+
+void primeCompute(const wgpu::Device& device, const wgpu::ComputePipelineDescriptor* desc) {
+    const std::string label = labelOf(desc->label);
+    const auto start = std::chrono::steady_clock::now();
+    gStarted.fetch_add(1, std::memory_order_relaxed);
+    ++gPrime->outstanding;
+    ++gPrimesStarted;
+    device.CreateComputePipelineAsync(
+        desc, wgpu::CallbackMode::AllowProcessEvents,
+        [prime = gPrime, raw = device.Get(), label, start](wgpu::CreatePipelineAsyncStatus status,
+                                                           wgpu::ComputePipeline pipeline, wgpu::StringView message) {
+            gLanded.fetch_add(1, std::memory_order_relaxed);
+            --prime->outstanding;
+            if (status == wgpu::CreatePipelineAsyncStatus::Success && pipeline) {
+                keepPrimed(Primed{raw, nullptr, std::move(pipeline)});
+            } else if (status != wgpu::CreatePipelineAsyncStatus::CallbackCancelled) {
+                prime->failures.push_back(fmt::format("'{}': {}", label, labelOf(message)));
+            }
+            notePipelineTime("compute (ahead)", label, msSince(start));
+        });
+}
+
+// What a caller that wants a pipeline at once is given while priming. A renderer's setup checks only that it has one,
+// and the renderer is thrown away without drawing. Tiny, and compiled on this thread, so it waits behind nothing.
+wgpu::RenderPipeline standInRender(const wgpu::Device& device) {
+    wgpu::ShaderSourceWGSL source;
+    source.code = "@vertex fn vs() -> @builtin(position) vec4f { return vec4f(); }";
+    wgpu::ShaderModuleDescriptor module;
+    module.nextInChain = &source;
+    wgpu::RenderPipelineDescriptor d;
+    d.label = "stand-in while priming";
+    d.vertex.module = device.CreateShaderModule(&module);
+    wgpu::DepthStencilState depth;
+    depth.format = wgpu::TextureFormat::Depth32Float;
+    depth.depthWriteEnabled = false;
+    depth.depthCompare = wgpu::CompareFunction::Always;
+    d.depthStencil = &depth;
+    return device.CreateRenderPipeline(&d);
+}
+
+wgpu::ComputePipeline standInCompute(const wgpu::Device& device) {
+    wgpu::ShaderSourceWGSL source;
+    source.code = "@compute @workgroup_size(1) fn cs() {}";
+    wgpu::ShaderModuleDescriptor module;
+    module.nextInChain = &source;
+    wgpu::ComputePipelineDescriptor d;
+    d.label = "stand-in while priming";
+    d.compute.module = device.CreateShaderModule(&module);
+    return device.CreateComputePipeline(&d);
+}
+
+} // namespace
+
 wgpu::RenderPipeline compileRenderPipeline(const wgpu::Device& device, const wgpu::RenderPipelineDescriptor* desc) {
+    if (gPrime && !forceSync()) {
+        primeRender(device, desc);
+        return standInRender(device);
+    }
     const std::string label = labelOf(desc->label);
     notePipelineStart(label);
     const auto start = std::chrono::steady_clock::now();
@@ -197,6 +302,10 @@ wgpu::RenderPipeline compileRenderPipeline(const wgpu::Device& device, const wgp
 
 wgpu::ComputePipeline compileComputePipeline(const wgpu::Device& device,
                                              const wgpu::ComputePipelineDescriptor* desc) {
+    if (gPrime && !forceSync()) {
+        primeCompute(device, desc);
+        return standInCompute(device);
+    }
     const std::string label = labelOf(desc->label);
     const auto start = std::chrono::steady_clock::now();
     if (forceSync()) {
@@ -234,6 +343,21 @@ std::deque<Retained>& retained() {
 }
 } // namespace
 
+
+PipelinePrimeScope::PipelinePrimeScope(std::shared_ptr<PipelinePrime> prime) : previous_(std::move(gPrime)) {
+    gPrime = std::move(prime);
+}
+PipelinePrimeScope::~PipelinePrimeScope() { gPrime = std::move(previous_); }
+
+bool primeCompiling(const wgpu::Device& device, const PipelinePrime& prime) {
+    if (prime.outstanding > 0) {
+        instanceOf(device).ProcessEvents();
+    }
+    return prime.outstanding > 0;
+}
+
+std::size_t primesStarted() { return gPrimesStarted; }
+
 void retainPipeline(const wgpu::Device& device, const wgpu::RenderPipeline& pipeline) {
     if (!pipeline || !device) {
         return;
@@ -257,6 +381,7 @@ std::size_t retainedPipelines() {
 void releaseRetainedPipelines(const wgpu::Device& device) {
     const std::lock_guard lock(gRetainedMutex);
     std::erase_if(retained(), [&](const Retained& r) { return r.device == device.Get(); });
+    std::erase_if(primed(), [&](const Primed& p) { return p.device == device.Get(); });
 }
 
 void startBackgroundRenderPipeline(const wgpu::Device& device, const wgpu::RenderPipelineDescriptor* desc,
@@ -284,6 +409,12 @@ void startBackgroundRenderPipeline(const wgpu::Device& device, const wgpu::Rende
 
 void startRenderPipeline(const wgpu::Device& device, const wgpu::RenderPipelineDescriptor* desc,
                          wgpu::RenderPipeline* out) {
+    if (gPrime && !forceSync()) {
+        static_cast<void>(pipelineCountersNoteAsync());
+        *out = nullptr;
+        primeRender(device, desc);
+        return;
+    }
     if (gBatchDepth == 0 || forceSync()) {
         static_cast<void>(pipelineCountersNoteAsync());
         *out = compileRenderPipeline(device, desc);
@@ -312,6 +443,12 @@ void startRenderPipeline(const wgpu::Device& device, const wgpu::RenderPipelineD
 
 void startComputePipeline(const wgpu::Device& device, const wgpu::ComputePipelineDescriptor* desc,
                           wgpu::ComputePipeline* out) {
+    if (gPrime && !forceSync()) {
+        static_cast<void>(pipelineCountersNoteAsyncCompute());
+        *out = nullptr;
+        primeCompute(device, desc);
+        return;
+    }
     if (gBatchDepth == 0 || forceSync()) {
         static_cast<void>(pipelineCountersNoteAsyncCompute());
         *out = compileComputePipeline(device, desc);

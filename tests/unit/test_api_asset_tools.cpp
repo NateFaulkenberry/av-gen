@@ -75,7 +75,7 @@ struct Rig {
         fs::remove_all(root, ec);
     }
     fs::path create(const std::string& path) {
-        const auto r = s->call("project.create", json{{"path", path}, {"scene", "empty"}});
+        const auto r = s->call("project.create", json{{"path", std::filesystem::path(path).has_extension() || path.ends_with('/') ? path : path + "/"}, {"scene", "empty"}});
         INFO(code(r));
         REQUIRE(r.success);
         return fs::path(r.result.at("folder").get<std::string>());

@@ -2,6 +2,7 @@
 // load that reads one back (`loadProject`, `newProject`), the unsaved-changes sample, and the asset references and
 // relinking both directions share. Split from engine.cpp (QA pass 2); the members are declared in engine.hpp.
 
+#include "app/project_package.hpp"
 #include "app/autosave.hpp"
 #include "app/engine.hpp"
 #include "app/project_prepare.hpp"
@@ -626,6 +627,11 @@ Result<void> preflightProject(const nlohmann::json& doc) try {
             return std::unexpected(palette.error());
         }
     }
+    if (doc.contains("harmony")) {
+        if (auto harmony = params::HarmonyPalette::fromJson(doc["harmony"]); !harmony) {
+            return std::unexpected(harmony.error());
+        }
+    }
     if (auto r = params::validateProjectDocument(doc); !r) {
         return r;
     }
@@ -1032,7 +1038,7 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // the live document inline: the scene file on disk is stale, and the project's overlays do not cover every key.
     const bool inlineScene =
         composition() != nullptr && (sceneInline || compositionPath_.empty() || (forCopy && sceneDocumentEdited()));
-    doc["app"] = {{"name", "avgen"}, {"version", api::kEngineVersion}}; // ADR-2150: the one version
+    doc["app"] = {{"name", "avgen"}, {"version", api::version().engine}}; // ADR-2150: the one version
     // Shader layer paths relative to the project, with size and content hash for relinking.
     nlohmann::json shaders = shaderLayers_.toJson();
     for (auto& entry : shaders) {
@@ -1224,6 +1230,12 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     if (!palette_.empty()) {
         doc["palette"] = palette_.toJson(); // ADR-1043
     }
+    if (nlohmann::json pickers = lookPickersBlockJson(); !pickers.is_null()) {
+        doc["lookPickers"] = std::move(pickers); // ADR-3392
+    }
+    if (!harmony_.empty()) {
+        doc["harmony"] = harmony_.toJson(); // ADR-3397
+    }
     if (!director_.mappings.empty()) {
         doc["director"] = director_.toJson();
     }
@@ -1251,6 +1263,9 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
                 const std::string name = layer.value("name", std::string{});
                 if (!seq::CompositionLayerSink::ownedName(name)) {
                     authored.push_back(layer);
+                    if (layer.contains("file") && layer["file"].is_string() && !layer["file"].get<std::string>().empty()) { // ADR-3410
+                        authored.back()["file"] = keptFileRef(layer["file"].get<std::string>(), dir);
+                    }
                 }
             }
             composition["layers"] = std::move(authored);
@@ -1457,7 +1472,7 @@ constexpr std::string_view kProjectKeys[] = {
     "staging",       "states",          "palette",       "director",      "worldMacros",    "composition",
     "sequence",      "render",          "pathtrace",     "transport",     "feeds",          "sonic",
     "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects", "editor",
-    "timelineGroups", "creativeDirection", "songAnalysis", "approved",
+    "timelineGroups", "creativeDirection", "songAnalysis", "approved", "lookPickers", "harmony",
 };
 
 } // namespace
@@ -1568,10 +1583,13 @@ Engine::ProjectPlace Engine::projectPlace() const {
 }
 
 Result<void> Engine::returnTo(const ProjectPlace& place, const std::filesystem::path& copy) {
+    FolderWatch home = std::move(projectHome_); // the project's folder may have moved meanwhile (ADR-3414)
     if (auto r = loadProject(copy); !r) {
+        projectHome_ = std::move(home);
         return std::unexpected(r.error());
     }
     projectPath_ = place.project;
+    projectHome_ = std::move(home);
     compositionPath_ = place.composition;
     sceneEdit_ = place.sceneEdit;
     if (place.editedThisDocument) {
@@ -1828,7 +1846,7 @@ Engine::AutosaveSnapshot Engine::recoveryDocument(const std::filesystem::path& a
 }
 
 void Engine::adoptRecovered(const std::filesystem::path& project) {
-    projectPath_ = project;
+    setProjectPath(project);
     // A copy of a scene that had been edited carries it inline; the project's own scene file takes it at the next save.
     const auto sceneFile = project.parent_path() / (project.stem().string() + ".scene.json");
     std::error_code ec;
@@ -1947,6 +1965,9 @@ struct Engine::PendingSave {
             discard();
             return;
         }
+        if (auto kept = package::keepRecord(project); !kept) {
+            log::warn("save: {}", kept.error().message);
+        }
         ++guard->writes;
     }
 };
@@ -1959,6 +1980,9 @@ std::shared_ptr<const SaveTicket> Engine::pendingSaveTicket() const {
 
 Result<std::shared_ptr<const SaveTicket>> Engine::beginSave(const std::filesystem::path& path) {
     finishSave();
+    if (auto may = mayWriteInProject(path); !may) {
+        return std::unexpected(may.error());
+    }
     const auto sceneFile = sceneFileForSave(path, false);
     if (!sceneFile.empty()) {
         std::error_code ec;
@@ -2053,7 +2077,7 @@ void Engine::finishSave() {
             }
         }
     } else if (save->generation == projectGeneration_) {
-        projectPath_ = save->project;
+        setProjectPath(save->project);
         projectBaseline_ = std::move(save->projectDocument);
         projectBaselineValid_ = true;
         revisions_.savedAt = save->revision; // edits made while it was written are still unsaved
@@ -2062,8 +2086,46 @@ void Engine::finishSave() {
     save->ticket->finished = true;
 }
 
+void Engine::setProjectPath(const std::filesystem::path& path) {
+    projectPath_ = path;
+    projectHome_.follow(projectHome());
+    followsWhen_.clear();
+}
+
+std::filesystem::path Engine::projectHome() const {
+    if (projectPath_.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    return std::filesystem::absolute(projectPath_, ec).lexically_normal().parent_path();
+}
+
+bool Engine::projectGone() const { return projectFolderGone(projectHome()); }
+
+std::filesystem::path Engine::projectMovedTo() const { return projectGone() ? projectHome_.where() : std::filesystem::path(); }
+
+std::string Engine::projectGoneMessage() const { return avgen::projectGoneMessage(projectHome(), projectMovedTo(), followsWhen_); }
+
+Result<void> Engine::mayWriteInProject(const std::filesystem::path& target) const {
+    if (!projectGone()) {
+        return {};
+    }
+    std::error_code ec;
+    const auto real = [&](const std::filesystem::path& p) {
+        return std::filesystem::weakly_canonical(std::filesystem::absolute(p, ec), ec);
+    };
+    const auto rel = real(target).lexically_relative(real(projectHome()));
+    if (rel.empty() || *rel.begin() == "..") {
+        return {};
+    }
+    return fail("{}", projectGoneMessage());
+}
+
 Result<void> Engine::saveProject(const std::filesystem::path& path) {
     finishSave();
+    if (auto may = mayWriteInProject(path); !may) {
+        return may;
+    }
     const std::lock_guard files(fileGuard_->mutex);
     ++fileGuard_->writes;
     if (const auto sceneFile = sceneFileForSave(path, false); !sceneFile.empty()) {
@@ -2094,7 +2156,10 @@ Result<void> Engine::saveProject(const std::filesystem::path& path) {
     if (auto r = api::writeFileAtomic(path, doc.dump(2) + "\n"); !r) {
         return std::unexpected(r.error());
     }
-    projectPath_ = path;
+    if (auto kept = package::keepRecord(path); !kept) { // the project is written: this only helps to find it
+        log::warn("save: {}", kept.error().message);
+    }
+    setProjectPath(path);
     // What is now on disk, in the shape the comparison uses. `doc` is the bytes that were just
     // written, so this cannot disagree with them (ADR-440).
     projectBaseline_ = std::move(doc);
@@ -2117,6 +2182,13 @@ void Engine::rewriteProjectFiles(const std::function<std::optional<std::filesyst
         move(stem.source.file);
     }
     move(environmentPath_);
+    for (const auto& layer : layers_.layers()) {
+        if (auto* picture = dynamic_cast<comp::PictureLayer*>(layer.get()); picture != nullptr && !picture->file().empty()) { // ADR-3410
+            if (auto m = moved(picture->file())) {
+                picture->moveFile(*m);
+            }
+        }
+    }
     if (sonic_) {
         move(sonic_->notesPath);
     }
@@ -2418,6 +2490,16 @@ std::vector<Engine::FileReference> Engine::fileReferences() const {
     if (!environmentPath_.empty()) {
         out.push_back({"environment", "/assets/environment", environmentPath_});
     }
+    std::size_t at = 0; // ADR-3410: its place among the layers a save writes
+    for (const auto& layer : layers_.layers()) {
+        if (seq::CompositionLayerSink::ownedName(layer->name)) {
+            continue;
+        }
+        if (const auto* picture = dynamic_cast<const comp::PictureLayer*>(layer.get()); picture != nullptr && !picture->file().empty()) {
+            out.push_back({"picture", fmt::format("/composition/layers/{}/file", at), picture->file()});
+        }
+        ++at;
+    }
     const auto& layers = shaderLayers_.layers();
     for (std::size_t i = 0; i < layers.size(); ++i) {
         if (layers[i] != nullptr && !layers[i]->path.empty()) {
@@ -2458,6 +2540,13 @@ std::vector<Engine::UnresolvedReference> Engine::unresolvedReferences() const {
                     return assetRefPath(f.second) == r.path && listed(f.first, clip);
                 });
             }
+        } else if (r.kind == "picture") { // ADR-3410
+            inForce = std::any_of(layers_.layers().begin(), layers_.layers().end(), [&](const auto& l) {
+                const auto* picture = dynamic_cast<const comp::PictureLayer*>(l.get());
+                const auto it = picture == nullptr ? kept_.files.end() : kept_.files.find(normalKey(picture->file()));
+                std::error_code ec;
+                return it != kept_.files.end() && assetRefPath(it->second) == r.path && !std::filesystem::exists(picture->file(), ec);
+            });
         } else if (r.kind == "shader") {
             inForce = true;
             for (std::size_t k = 0; k < kept_.shaders.size(); ++k) {
@@ -2522,6 +2611,7 @@ thread_local std::uint64_t tlsProjectLoads = 0;
 std::uint64_t Engine::projectLoadsOnThisThread() { return tlsProjectLoads; }
 
 Result<void> Engine::loadProject(const std::filesystem::path& path) try {
+    const project_use::Hold reading(std::filesystem::absolute(path).parent_path()); // before the first file is read
     ++tlsProjectLoads;
     finishSave();
     // ADR-3351: a save that was cut off is put back before anything is read, and a write in flight is over.
@@ -3136,9 +3226,29 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     // project written before this feature existed simply has no "composition" key.
     removeLayerParameters();
     if (const auto composition = doc.find("composition"); composition != doc.end()) {
-        if (auto r = layers_.fromJson(*composition); !r) {
+        nlohmann::json layers = *composition;
+        if (layers.is_object() && layers.contains("layers") && layers["layers"].is_array()) { // ADR-3410
+            for (std::size_t i = 0; i < layers["layers"].size(); ++i) {
+                nlohmann::json& layer = layers["layers"][i];
+                if (!layer.is_object() || !layer.contains("file")) {
+                    continue;
+                }
+                const auto file = resolveAsset(layer["file"], "picture");
+                if (!file || assetRefPath(layer["file"]).empty()) {
+                    continue;
+                }
+                if (missing(*file)) {
+                    warn(fmt::format("the picture of layer '{}' is missing: {}", layer.value("name", std::string{}), assetRefPath(layer["file"])));
+                    kept_.files[normalKey(*file)] = layer["file"];
+                    unresolved("picture", fmt::format("/composition/layers/{}/file", i), layer["file"], "file not found");
+                }
+                layer["file"] = file->generic_string();
+            }
+        }
+        if (auto r = layers_.fromJson(layers); !r) {
             return r;
         }
+        layers_.loadPictures();
     } else {
         layers_.clear();
     }
@@ -3159,6 +3269,29 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         }
         palette_ = std::move(*palette);
         palette_.attach(params_);
+    }
+    clearHarmony();
+    if (doc.contains("harmony")) { // ADR-3397: for the same reasons here
+        auto harmony = params::HarmonyPalette::fromJson(doc["harmony"]);
+        if (!harmony) {
+            return std::unexpected(harmony.error());
+        }
+        harmony_ = std::move(*harmony);
+        harmony_.attach(params_);
+    }
+    // ADR-3392: the look pickers, whose parameters the timeline's tracks below may name. Another project's hands and
+    // memory do not come along.
+    clearLookPickers();
+    if (const auto block = doc.find("lookPickers"); block != doc.end()) {
+        if (auto pickers = params::lookPickersFromJson(*block); pickers) {
+            lookPickers_.set(std::move(*pickers), params_);
+            if (lookMemory_ != nullptr) {
+                lookPickers_.setKeptMemory(lookMemory_->get(path));
+            }
+        } else {
+            warn(fmt::format("{}; the look pickers are off and the block is kept as it is", pickers.error().message));
+            lookPickersUnread_ = *block;
+        }
     }
 
     // ADR-2132: the scene is applied and the project's own values are not, yet -- so this is the moment every
@@ -3607,7 +3740,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                   pinned, parameterBasis_.loaded.size());
     }
     finishTimings();
-    projectPath_ = path;
+    setProjectPath(path);
     // A loaded project is a different piece. The transport stops and parks at its start rather than
     // carrying the previous project's playhead into it -- opening a project while another is playing
     // used to leave the new one running from wherever the old one had got to.
@@ -3668,6 +3801,8 @@ void Engine::newProject() {
         palette_.detach(params_); // ADR-1043
     }
     palette_ = params::Palette{};
+    clearLookPickers(); // ADR-3392
+    clearHarmony();
     loadOrbScene(); // clears the parameter set and routes, re-registers sources/post/shaders
     // Every parameter the engine owns, not only post. `camera/lens`, `camera/exposure` and
     // `camera/focus` sit in the same never-cleared set and used to survive File > New, which made
@@ -3711,7 +3846,7 @@ void Engine::newProject() {
     setStems({});
     setFeeds(audio::Feeds{});
     static_cast<void>(installAudio(nullptr)); // with a live input open, this drops a song set aside
-    projectPath_.clear();
+    setProjectPath({});
     projectWarnings_.clear();
     projectSceneError_.clear();
     kept_ = KeptReferences{}; // ADR-2164
@@ -3761,6 +3896,11 @@ std::vector<std::filesystem::path> Engine::referencedFiles() const {
             }
         }
     }
+    for (const FileReference& r : fileReferences()) {
+        if (r.kind == "picture") { // ADR-3410
+            add(r.file);
+        }
+    }
     for (const auto& layer : shaderLayers_.layers()) {
         add(layer->path);
     }
@@ -3786,7 +3926,10 @@ constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets
 // ADR-3320: the `sonic` block (project.set_live_mode owns it) and the assistant-editable part of the control map (the
 // midi.* tools own it; the OSC settings, the devices, the scene's defaults and the rig are never part of it).
 constexpr std::string_view kSnapshotOnlyBlocks[] = {"sonic", "shaders", "creativeDirection", "songAnalysis",
-                                                   "cameraAimFollow", "cameraContinuousTake", "midiMappings"};
+                                                   "cameraAimFollow", "cameraContinuousTake", "midiMappings",
+                                                   "composition", // ADR-3393: text.* own it; before the pickers, which may drive a layer
+                                                   "lookPickers", // ADR-3392: look_picker.* own it
+                                                   "harmony"}; // ADR-3397: harmony.* own it
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -3897,6 +4040,22 @@ nlohmann::json Engine::sonicBlockJson(const std::filesystem::path& dir) const {
 }
 
 std::span<const std::string_view> Engine::patchableProjectBlocks() { return kPatchableBlocks; }
+nlohmann::json Engine::lookPickersBlockJson() const {
+    return lookPickers_.empty() ? lookPickersUnread_ : params::lookPickersToJson(lookPickers_.specs());
+}
+
+void Engine::keepLookMemory() {
+    if (lookMemory_ != nullptr && !lookPickers_.empty() && !projectPath_.empty()) {
+        lookMemory_->put(projectPath_, lookPickers_.keptMemory());
+    }
+}
+
+void Engine::clearLookPickers() {
+    lookPickers_.unregister(params_);
+    lookPickers_ = LookPickers{};
+    lookPickersUnread_ = nullptr;
+}
+
 std::span<const std::string_view> Engine::snapshotOnlyProjectBlocks() { return kSnapshotOnlyBlocks; }
 
 std::filesystem::path Engine::projectBlockDir() const {
@@ -3959,11 +4118,20 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     if (key == "shaders") {
         return shadersBlockJson(dir); // ADR-3186
     }
+    if (key == "lookPickers") {
+        return lookPickersBlockJson(); // ADR-3392
+    }
+    if (key == "composition") {
+        return compositionBlockJson(); // ADR-3393
+    }
     if (key == "sonic") {
         return sonicBlockJson(dir); // ADR-3320
     }
     if (key == "midiMappings") {
         return control::midiMappingsBlock(controlHub_.map()); // ADR-3320
+    }
+    if (key == "harmony") {
+        return harmonyBlockJson(); // ADR-3397
     }
     if (key == "creativeDirection") {
         return creativeDirection_.toJson(); // ADR-3203: null when no field has text
@@ -3985,6 +4153,14 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
 
 Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::json& value, BlockFiles files) const try {
     const auto dir = projectBlockDir();
+    if (key == "harmony") {
+        if (!value.is_null()) {
+            if (auto r = params::HarmonyPalette::fromJson(value); !r) {
+                return std::unexpected(r.error());
+            }
+        }
+        return {};
+    }
     std::vector<std::string> problems;
     const std::function<void(std::string)> collect = [&](std::string m) { problems.push_back(std::move(m)); };
     if (key == "live") {
@@ -4100,6 +4276,13 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "shaders") {
         return checkShadersBlock(value, dir); // ADR-3186
+    }
+    if (key == "composition") {
+        return checkCompositionBlock(value); // ADR-3393
+    }
+    if (key == "lookPickers") {
+        auto r = params::lookPickersFromJson(value); // ADR-3392
+        return r ? Result<void>{} : std::unexpected(r.error());
     }
     if (key == "sonic") {
         if (value.is_null()) {
@@ -4292,8 +4475,26 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
     if (key == "shaders") {
         return applyShadersBlock(value, dir); // ADR-3186
     }
+    if (key == "composition") {
+        return applyCompositionBlock(value); // ADR-3393
+    }
+    if (key == "lookPickers") {
+        if (value == lookPickersBlockJson()) {
+            return {}; // so what a performer holds, and the look that shows, stay
+        }
+        auto parsed = params::lookPickersFromJson(value); // ADR-3392
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        lookPickersUnread_ = nullptr;
+        setLookPickers(std::move(*parsed));
+        return {};
+    }
     if (key == "sonic") {
         return applySonicBlock(value, dir); // ADR-3320
+    }
+    if (key == "harmony") {
+        return applyHarmonyBlock(value); // ADR-3397
     }
     if (key == "midiMappings") {
         control::ControlMap& map = controlHub_.map(); // ADR-3320: in place, so no device is closed or reopened

@@ -28,7 +28,9 @@
 // moves (the thread, the results, the composer, the waiting messages and the control plane's finished history).
 
 #include "ui/shell/commands.hpp"
+#include "ui/kit/text_flow.hpp"
 #include "ui/workspace/disk_watch.hpp"
+#include "ui/workspace/result_links_logic.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
@@ -85,6 +87,7 @@ public:
     // ADR-2730: makes the texture a clip plays through (null: clips show a placeholder).
     std::function<std::unique_ptr<kit::TextureSink>()> clipSink;
     std::function<shell::GateContext()> gates; // the shell's gate context, now
+    std::uint64_t cleanups = 0; // clean-ups that removed files (ADR-3385): the results are listed again when it moves
     std::function<void()> openSettings;        // Settings, on the assistant's section
     // C1 (ADR-2281): the change-set card's node rows. `nodeExists` asks the live scene (rows for a node that is gone read
     // as removed); `revealNode` selects the node in the store's one selection and switches to Inspect.
@@ -104,6 +107,12 @@ public:
     // C0.3: the Claude accounts (C0.1's model), for the limit banner's "Switch to <label> and resume" and the labels.
     std::function<std::vector<AccountChoice>()> accounts;
     std::function<bool(const std::string& id)> chooseAccount; // makes it the active account; true when it is now
+    // ADR-3400: Gemini beside Claude. `chooseAssistant` says why it could not ("" when it is now the one in use).
+    std::function<AssistantFacts()> assistantFacts;
+    std::function<std::string(ai::AssistantKind)> chooseAssistant;
+    std::function<void()> acceptGoogleNotice;
+    std::function<void()> signInGemini;
+    std::function<void()> openGoogleTerms;
 
     // C1 notes (ADR-2277 amendment): what the notes need from Studio. `openNote` is D1's hook (ADR-2368): the note's node,
     // opened in Inspect. `pickViewport` asks the viewport's id target for the node under (u, v) of the picture; Studio
@@ -124,6 +133,8 @@ public:
     void registerCommands();
     // Every frame, whichever workspace shows (`CreateModel::update`).
     void update();
+    // ADR-3414: the open project's folder was renamed or moved: what is open stays open.
+    void projectMoved(const FolderMove& move);
     // The workspace body, into the shell's `ws/create` dock node.
     void draw(ImGuiID dockspace, bool rebuildLayout);
 
@@ -155,6 +166,10 @@ public:
     bool captureOpen(const std::string& what);
 
     [[nodiscard]] const CreateModel& model() const { return model_; }
+    // A result named in the chat, clicked: what a click on its card does, and the list is scrolled to it.
+    void showResult(const std::string& job, bool compare = false);
+    // The linked and crossed-out words the thread drew last frame (for the real-input tests).
+    [[nodiscard]] const std::vector<kit::FlowDrawnWord>& drawnLinks() const { return drawnLinks_; }
     // For a test or a benchmark: an `output.list` answer to show instead of asking the session.
     void showOutputs(nlohmann::json outputs) {
         outputs_ = std::move(outputs);
@@ -254,6 +269,24 @@ private:
     void drawThreadRegion();
     void drawThread(float height);
     void drawRow(const ThreadRow& row, float width);
+    // Text an assistant wrote, with the results it names as links. `rich`: headings, lists and code.
+    void assistantText(const std::string& key, const std::string& text, float width, bool rich, bool partial,
+                       const std::string* whole, ImU32 colour);
+    void refreshResultNames();
+    ResultNames resultNames_;
+    std::uint64_t namesFor_ = ~std::uint64_t{0}; // `groupBuilds_` when they were made
+    std::set<std::string> seenFiles_;            // every file a result of this project has had while it was open
+    struct LinkedText {
+        std::size_t text = 0;
+        std::uint64_t names = 0;
+        bool partial = false;
+        bool any = false;
+        std::vector<kit::FlowBlock> blocks;
+    };
+    std::vector<std::filesystem::path> formerFolders_; // where the project was while it was open, before each rename
+    std::map<std::string, LinkedText> linked_; // by row key
+    std::vector<kit::FlowDrawnWord> drawnLinks_;
+    std::string scrollToJob_; // the card the list goes to when it is next drawn
     void drawHeldCard(const ThreadRow& row, float width);
     void drawDelegationRow(const ThreadRow& row, float width); // ADR-2420
     void nameIterationEdits();
@@ -301,6 +334,9 @@ private:
     std::uint64_t headerBuilds_ = 0;
     void drawDetails(ImGuiID dockspace);
     void drawNotConfigured(bool compact);
+    void drawAssistantStep(const ComposerFacts& facts); // ADR-3400: in the message box's place
+    float stepH_ = 0.0f;   // its content's height, last frame
+    float stepMax_ = 0.0f; // what it may take of the column
     void drawSteps(const Iteration& it);
     void drawChanges(const Iteration& it);
     void drawUsage(const Iteration& it); // ADR-2450: Details > Usage

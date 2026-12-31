@@ -462,7 +462,7 @@ TEST_CASE("serve: with a root, a project is created and an asset imported; end o
     initialize(c);
     const json created = envelope(c.request(2, "tools/call", json{{"name", "project.create"}, {"arguments", {{"path", "demo"}}}}));
     REQUIRE(created.at("success") == true);
-    CHECK(fs::exists(root / "demo" / "demo.json"));
+    CHECK(fs::exists(root / "demo.avgen" / "demo.json"));
 
     const json begun = envelope(c.request(3, "tools/call", json{{"name", "transaction.begin"}, {"arguments", {{"label", "import"}}}}));
     REQUIRE(begun.at("success") == true);
@@ -480,7 +480,7 @@ TEST_CASE("serve: with a root, a project is created and an asset imported; end o
     c.closeInput();
     CHECK(c.join() == 0);
     CHECK_FALSE(fs::exists(copy));
-    CHECK(fs::exists(root / "demo" / "demo.json")); // made outside the transaction: kept
+    CHECK(fs::exists(root / "demo.avgen" / "demo.json")); // made outside the transaction: kept
     CHECK(fs::exists(root / "tri.glb"));             // the source is never touched
 }
 
@@ -829,9 +829,9 @@ TEST_CASE("avgen call --calls: the evaluation's probe sequence, refused without 
     auto ran = envelopes(text);
     INFO(text);
     CHECK(ran.at("project.create").at("success") == true);
-    CHECK(fs::exists(root / "projects" / "poc-from-api" / "poc-from-api.json"));
+    CHECK(fs::exists(root / "projects" / "poc-from-api.avgen" / "poc-from-api.json"));
     CHECK(ran.at("asset.import").at("success") == true);
-    CHECK(fs::exists(root / "projects" / "poc-from-api" / "assets" / "models" / "column.glb"));
+    CHECK(fs::exists(root / "projects" / "poc-from-api.avgen" / "assets" / "models" / "column.glb"));
     CHECK(ran.at("lighting.list").at("success") == true);
     // With S3 (ADR-2156) a created project has a scene: the node is made from the model, and the camera is set.
     CHECK(ran.at("scene.create_node").at("success") == true);

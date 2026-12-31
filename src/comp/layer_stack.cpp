@@ -92,6 +92,7 @@ Layer* LayerStack::duplicate(std::uint32_t id) {
     auto copy = source->clone();
     copy->id = 0;
     copy->name = source->name + " copy";
+    copy->madeBy.clear(); // the person's now
     copy->detach();
     const int index = indexOf(id);
     Layer& added = add(std::move(copy));
@@ -145,6 +146,14 @@ void LayerStack::detach() {
         layer->detach();
     }
     attached_ = false;
+}
+
+void LayerStack::loadPictures() {
+    for (auto& layer : layers_) {
+        if (auto* picture = dynamic_cast<PictureLayer*>(layer.get())) {
+            picture->load();
+        }
+    }
 }
 
 void LayerStack::pullAuthored() {
@@ -226,7 +235,7 @@ void LayerStack::rebuildGeometry() {
     ++vertexVersion_;
 }
 
-const CompositionFrame& LayerStack::build(const Frame& frame, double seconds) {
+const CompositionFrame& LayerStack::build(const Frame& frame, double seconds, const std::function<bool(std::uint32_t)>& apart) {
     if (geometryStale()) {
         rebuildGeometry();
     }
@@ -247,6 +256,8 @@ const CompositionFrame& LayerStack::build(const Frame& frame, double seconds) {
             continue;
         }
         bool drew = false;
+        const std::shared_ptr<const Picture> picture = layer.picture();
+        const std::uint32_t own = apart && apart(layer.id) ? layer.id : 0;
         for (std::uint32_t r = 0; r < slot.runCount; ++r) {
             const LayerRun& run = runs_[slot.firstRun + r];
             const LayerItem& item = frame_.items[run.item];
@@ -258,13 +269,13 @@ const CompositionFrame& LayerStack::build(const Frame& frame, double seconds) {
             }
             if (!frame_.draws.empty()) {
                 CompositionDraw& last = frame_.draws.back();
-                if (last.blend == layer.blend && last.firstVertex + last.vertexCount == run.firstVertex) {
+                if (last.blend == layer.blend && last.apart == own && last.picture == nullptr && picture == nullptr && last.firstVertex + last.vertexCount == run.firstVertex) {
                     last.vertexCount += run.vertexCount;
                     drew = true;
                     continue;
                 }
             }
-            frame_.draws.push_back({run.firstVertex, run.vertexCount, layer.blend});
+            frame_.draws.push_back({run.firstVertex, run.vertexCount, layer.blend, own, picture});
             drew = true;
         }
         if (drew) {

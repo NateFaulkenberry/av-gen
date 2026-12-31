@@ -851,11 +851,9 @@ struct Environment {
     // ADR-1882: false drops the constant blue hemisphere a surface gets when there is no environment map and no sky
     // (a black sky lights nothing; the Moon's shadows took its cast). True, the default, is every scene before it.
     bool fallbackAmbient = true;
-    // Shadow cascades, overriding the quality tier when non-zero. It belongs to the scene because
-    // it is a property of the world's scale rather than of the machine: on a 640 m landscape lit by
-    // a low moon, dropping the third cascade cost 0.67% of pixels a difference of more than 6/255
-    // and saved about 11 ms of an 85 ms frame at 2880x1800 -- by a distance the largest single
-    // saving found in this renderer. On an object-scale scene the third cascade earns more.
+    // The least number of shadow cascades the scene needs, for a view that is large. A quality tier that gives more
+    // keeps its own (ADR-3376: it used to be replaced, so a scene that saved time in the editor with 2 lost the final
+    // render's 4). The live ladder and Draft can still go under it.
     std::uint32_t shadowCascades = 0; // 0 = whatever the tier says
     // ADR-1867: the cascade shadow map's resolution (square, per cascade), when the scene needs more than its tier gives
     // -- a low sun stretches a texel along every receiver it grazes. 0 = whatever the tier says; otherwise 256..8192,

@@ -7,6 +7,7 @@
 #include "assets/image.hpp"
 #include "core/log.hpp"
 #include "gpu/context.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_renderer.hpp"
@@ -15,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -22,6 +24,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace avgen;
 namespace fs = std::filesystem;
@@ -174,6 +177,47 @@ TEST_CASE("A renderer that may not stall draws glass opaque until the glass pipe
     const Box through = measure(*after, 190, 100, 270, 170);
     INFO("stripe spread once they are ready: " << through.stripeSpread);
     CHECK(through.stripeSpread > 4.0 * std::max(meanwhile.stripeSpread, 1.0));
+    CHECK(ctx->errorCount() == 0);
+}
+
+namespace {
+void settlePipelines(gpu::Context& ctx, rendering::SceneRenderer& r) {
+    const auto began = std::chrono::steady_clock::now();
+    while (r.onDemandPipelinesPending() > 0 &&
+           std::chrono::steady_clock::now() - began < std::chrono::minutes(3)) {
+        ctx.processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+} // namespace
+
+TEST_CASE("A renderer that may not stall draws no glossy reflections until their pipelines are ready",
+          "[gpu][adr1820][adr1805]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    scene::Scene s;
+    lightIt(s, glm::vec3(0.0f, 1.0f, 6.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    scene::Entity& ball = s.addEntity("mirror", s.addMesh(scene::makeIcosphere(1.0f, 4)));
+    ball.transform.position = {0.0f, 1.0f, 0.0f};
+    ball.material.roughness = 0.05f;
+    s.environment.glossyReflections = true;
+    rendering::SceneRenderer r(*ctx, shaders);
+    REQUIRE(r.init().has_value());
+    r.setInteractivePipelineDeferral(true);
+    FrameTime t{};
+    t.renderTime = 1.0;
+
+    gpu::clearPipelineStartLog();
+    REQUIRE(r.renderToImage(s, t, kWidth, kHeight).has_value());
+    const std::vector<std::string> started = gpu::pipelineStartLog();
+    REQUIRE(std::count(started.begin(), started.end(), "pbr-glossy-ssr") == 2);
+    CHECK(r.onDemandPipelinesPending() > 0); // in the background, and the frame did not wait for them
+    settlePipelines(*ctx, r);
+    REQUIRE(r.onDemandPipelinesPending() == 0);
+    gpu::clearPipelineStartLog();
+    REQUIRE(r.renderToImage(s, t, kWidth, kHeight).has_value());
+    const std::vector<std::string> again = gpu::pipelineStartLog();
+    CHECK(std::count(again.begin(), again.end(), "pbr-glossy-ssr") == 0);
     CHECK(ctx->errorCount() == 0);
 }
 

@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 #include <utility>
 
 namespace avgen::rendering {
@@ -354,11 +355,14 @@ void PostProcessor::runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPip
     // "post/motionblur" are separable and the chain's total is the sum of the "post/" prefix.
     pass.timestampWrites = timeline_ != nullptr ? timeline_->mark(stage_) : nullptr;
     pass.label = stage_; // ADR-3274: a cost of its own per stage
+    // ADR-3367: these two take their taps where something is out of focus or moves, and few elsewhere.
+    const std::string_view stage = stage_;
+    const gpu::RowCost cost = stage == "post/dof" || stage == "post/motionblur" ? gpu::RowCost::Uneven : gpu::RowCost::Even;
     gpu::encodePass(timeline_, encoder, pass, target.width, target.height, [&](wgpu::RenderPassEncoder& rp, bool) {
         rp.SetPipeline(pipeline);
         rp.SetBindGroup(0, group, 1, &offset);
         rp.Draw(3);
-    });
+    }, cost);
     ++stats_.passes;
 }
 
@@ -496,7 +500,7 @@ PostProcessor::PyramidResult PostProcessor::buildPyramid(wgpu::CommandEncoder& e
     // nothing of its own added -- blur, and nothing else. So the chain stops there and the
     // consumers magnify that level bilinearly, as they magnify level 0.
     const std::size_t first = std::min<std::size_t>(firstWeightedLevel(plan), down.size() - 1);
-    PyramidResult acc{down.back().view, down.back().width};
+    PyramidResult acc{.view = down.back().view, .width = down.back().width};
     for (int level = static_cast<int>(down.size()) - 2; level >= static_cast<int>(first); --level) {
         const auto& fine = down[static_cast<std::size_t>(level)];
         const auto& coarse = down[static_cast<std::size_t>(level) + 1];
@@ -510,7 +514,7 @@ PostProcessor::PyramidResult PostProcessor::buildPyramid(wgpu::CommandEncoder& e
         // already said which one this is.
         runPass(encoder, upsample_, target, acc.view, fine.view, nullptr, u);
         captureStage(std::string(tier) + "/up" + std::to_string(level), target);
-        acc = {target.view, target.width};
+        acc = {.view = target.view, .width = target.width};
     }
     return acc;
 }

@@ -50,6 +50,8 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"midi.remove_mapping", LiveShow::Never},
     {"midi.set_channel", LiveShow::Never},
     {"midi.remove_channel", LiveShow::Never},
+    {"harmony.set", LiveShow::Never}, // ADR-3398
+    {"harmony.remove", LiveShow::Never},
     {"modulation.set_route", LiveShow::Paused}, // ADR-2429
     {"modulation.remove", LiveShow::Paused},
     {"signal.create_source", LiveShow::Paused},
@@ -96,6 +98,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"project.create", LiveShow::Never},
     {"project.save", LiveShow::Never},
     {"project.save_as", LiveShow::Never},
+    {"project.export", LiveShow::Never}, // ADR-3413: a CPU job that copies the project
     {"project.open", LiveShow::Never},
     {"project.close", LiveShow::Never},
     {"world.generate", LiveShow::Never},
@@ -130,6 +133,13 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"shader.add", LiveShow::Never},    // compiles a new pipeline for the layer
     {"shader.set", LiveShow::Never},
     {"shader.remove", LiveShow::Never},
+    {"overlay.text", LiveShow::Never},
+    {"overlay.shape", LiveShow::Never},
+    {"overlay.picture", LiveShow::Never},
+    {"overlay.remove", LiveShow::Never},
+    {"look_picker.set", LiveShow::Never},
+    {"look_picker.remove", LiveShow::Never},
+    {"look_picker.save_favourite", LiveShow::Never},
     {"project.set_creative_direction", LiveShow::Never},   // ADR-3203: an edit of the project document, like document.patch
     {"project.write_creative_direction", LiveShow::Never}, // ADR-3203: the person's own typing and Keep
     {"project.approve", LiveShow::Never},           // ADR-3371: a change to the project's file
@@ -167,7 +177,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
 
 // The tools that change something and are still Safe, named so that adding one is a decision a reviewer sees:
 // the transport policy (not the clock), closing an open gesture, cancelling a job, the editor's view mode, a timeline fold.
-const std::set<std::string> kSafeAndMutating = {"transport.set_policy", "transaction.commit", "transaction.rollback",
+const std::set<std::string> kSafeAndMutating = {"look_picker.control", "transport.set_policy", "transaction.commit", "transaction.rollback",
                                                 "job.cancel", "view.set_mode",
                                                 "timeline.fold"}; // ADR-2971: folding is view state, no undo step
 

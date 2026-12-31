@@ -1,5 +1,7 @@
 #include "ui/shell/palette_logic.hpp"
 
+#include "app/project_package.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -136,15 +138,15 @@ std::vector<PaletteItem> paletteItems(std::string_view raw, const PaletteSources
     }
     if (others) {
         for (const std::filesystem::path& p : src.recent) {
-            const int score = std::max(paletteScore(p.stem().string(), q.text), paletteScore(p.string(), q.text) - 40);
+            const int score = std::max(paletteScore(app::package::shownName(p), q.text), paletteScore(p.string(), q.text) - 40);
             if (score <= 0) {
                 continue;
             }
             PaletteItem item;
             item.kind = PaletteKind::Recent;
             item.id = p.string();
-            item.label = p.stem().string();
-            item.detail = "Recent project · " + p.parent_path().filename().string();
+            item.label = app::package::shownName(p);
+            item.detail = "Recent project · " + app::package::shownFolder(p).filename().string();
             item.score = score * 2 + 500;
             out.push_back(std::move(item));
         }

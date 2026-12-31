@@ -47,7 +47,10 @@
 
 namespace avgen::comp {
 
-enum class LayerKind : std::uint8_t { Text, Shape };
+// Layer::madeBy of a layer the assistant's tools made (ADR-3393). Empty: a person's.
+inline constexpr std::string_view kMadeByAssistant = "assistant";
+
+enum class LayerKind : std::uint8_t { Text, Shape, Picture }; // Picture: ADR-3410
 [[nodiscard]] const char* layerKindName(LayerKind kind);
 [[nodiscard]] Result<LayerKind> layerKindFromName(std::string_view name);
 
@@ -115,6 +118,7 @@ struct LayerRun {
 };
 
 class GlyphAtlas;
+struct Picture;
 
 // Small JSON helpers the layer kinds share, so the vector conventions are stated once.
 [[nodiscard]] Result<glm::vec2> layerReadVec2(const nlohmann::json& j, const char* what);
@@ -133,6 +137,7 @@ public:
     // ---- identity and state (every layer kind has these) ----
     std::uint32_t id = 0;      // unique within the composition; the parameter path uses it
     std::string name = "Layer";
+    std::string madeBy;        // ADR-3393: who made it; empty for a person
     bool enabled = true;       // the eye toggle: off means the layer draws nothing
     BlendMode blend = BlendMode::Normal;
     double startTime = 0.0;    // seconds; the layer is absent before this
@@ -181,9 +186,21 @@ public:
     [[nodiscard]] virtual float unitScale(const Frame& frame) const = 0;
     // The layer's box in local units; the anchor is a fraction of this.
     [[nodiscard]] virtual glm::vec2 boxLocal() const = 0;
+    // The image it is drawn from, for a layer that is (ADR-3410); null for one that has none, or none yet.
+    [[nodiscard]] virtual std::shared_ptr<const Picture> picture() const { return nullptr; }
     // Bumped whenever something that invalidates cached geometry changes.
     [[nodiscard]] std::uint64_t geometryVersion() const { return geometryVersion_; }
     void markGeometryDirty() { ++geometryVersion_; }
+
+    // Where the layer's box is in the picture now, turned and scaled: fractions of the frame from its TOP left, as a
+    // shader's uv. A text layer's box is measured by the stack's build(). Glow and outline are not in it.
+    struct Bounds {
+        float left = 0.0f;
+        float top = 0.0f;
+        float right = 0.0f;
+        float bottom = 0.0f;
+    };
+    [[nodiscard]] Bounds onPicture(const Frame& frame) const;
 
     // ---- resolved (post-modulation) values ----
     [[nodiscard]] glm::vec2 resolvedPosition() const;
@@ -196,6 +213,9 @@ public:
     // ---- JSON ----
     [[nodiscard]] nlohmann::json toJson() const;
     [[nodiscard]] static Result<std::unique_ptr<Layer>> fromJson(const nlohmann::json& j);
+    // Takes everything `j` says but the id, in place: the parameters, and so what drives them, stay (ADR-3393). `j` is
+    // of this layer's kind.
+    [[nodiscard]] Result<void> assign(const nlohmann::json& j);
 
 protected:
     // The 2x2 and translation that take this layer's local units to target pixels this frame.

@@ -244,7 +244,9 @@ TEST_CASE("Render job readback ring matches the synchronous path frame for frame
     // was byte-identical to an interactive frame and differed from Offline. What this test is for
     // is the readback ring matching the synchronous path, not the tier, so it names the tier.
     auto engine = loadOffline(f.project);
-    rendering::SceneRenderer renderer(*ctx, shaders);
+    // The job draws with the shaders as a render draws them, so the renderer it is compared with does too.
+    gpu::ShaderLibrary renderShaders = shaders.forRenders();
+    rendering::SceneRenderer renderer(*ctx, renderShaders);
     REQUIRE(renderer.init().has_value());
     rendering::QualityTier jobTier = rendering::QualityTier::Offline;
     REQUIRE(rendering::qualityTierFromName(settings.tier, jobTier));
@@ -261,7 +263,7 @@ TEST_CASE("Render job readback ring matches the synchronous path frame for frame
         engine->update(time);
         const rendering::ShaderFrameInputs inputs{&engine->shaderLayers(),
                                                   engine->hasFrame() ? &engine->latestFrame() : nullptr,
-                                                  engine->barPhase()};
+                                                  engine->barPhase(), &engine->waveform()};
         auto image = renderer.renderToImage(engine->scene(), time, settings.width, settings.height, &inputs);
         REQUIRE(image.has_value());
         INFO("frame " << i);
@@ -311,7 +313,8 @@ TEST_CASE("Render job writes a scene-linear EXR sequence deterministically", "[g
     // The sync float readback agrees with the ring on frame 0.
     {
         auto engine = loadOffline(f.project);
-        rendering::SceneRenderer renderer(*ctx, shaders);
+        gpu::ShaderLibrary renderShaders = shaders.forRenders(); // as the job draws
+        rendering::SceneRenderer renderer(*ctx, renderShaders);
         REQUIRE(renderer.init().has_value());
         // ADR-147: at the job's tier, for the reason given on the ring test above.
         rendering::QualityTier jobTier = rendering::QualityTier::Offline;
@@ -326,7 +329,7 @@ TEST_CASE("Render job writes a scene-linear EXR sequence deterministically", "[g
         engine->update(time);
         const rendering::ShaderFrameInputs inputs{&engine->shaderLayers(),
                                                   engine->hasFrame() ? &engine->latestFrame() : nullptr,
-                                                  engine->barPhase()};
+                                                  engine->barPhase(), &engine->waveform()};
         auto image = renderer.renderToImageFloat(engine->scene(), time, settings.width, settings.height, &inputs);
         REQUIRE(image.has_value());
         CHECK(image->rgba.size() == 96u * 64u * 4u);
@@ -383,7 +386,7 @@ TEST_CASE("a scaled scene target still fills the output the caller asked for", "
         engine->update(time);
         const rendering::ShaderFrameInputs inputs{&engine->shaderLayers(),
                                                   engine->hasFrame() ? &engine->latestFrame() : nullptr,
-                                                  engine->barPhase()};
+                                                  engine->barPhase(), &engine->waveform()};
         auto image = renderer.renderToImage(engine->scene(), time, kW, kH, &inputs);
         REQUIRE(image.has_value());
         return std::pair{std::move(*image), renderer.stats()};

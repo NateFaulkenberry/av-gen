@@ -71,6 +71,8 @@ struct EditHost {
     std::function<session::Gate()> recutGate;
     // Go to for an editor in another workspace (Render, Advanced): switches to it.
     std::function<void(edit::Workspace)> openWorkspace;
+    // ADR-3398: draws the harmony group's wheel and its colours; a choice comes back through the function given.
+    std::function<void(const std::function<void(const std::string& path, float value)>&)> harmonyWheel;
 };
 
 class InspectEditor final : public inspect::EditorSurface {

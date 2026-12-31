@@ -1,6 +1,7 @@
 #include "ai/director_tools.hpp"
 #include "directing/reactivity_proposer.hpp"
 
+#include "api/answer_parts.hpp"
 #include "app/directing_context.hpp"
 #include "app/engine.hpp"
 #include "directing/compiler.hpp"
@@ -232,15 +233,34 @@ void registerDirectorTools(ToolRegistry& registry) {
         "The capability registry, generated from the scene: each character's activities (semantic names; "
         "whether each exists on its loaded rig and how long it plays), locomotion speeds and jump "
         "envelope; the camera vocabulary; event kinds and whether each renders deterministically; effect "
-        "types and instances. Ask before planning an action -- a capability not listed does not exist.",
-        schema::object({{"subject", schema::string("A character's id; omit for everything")}}),
+        "types and instances. Ask before planning an action -- a capability not listed does not exist. In a big scene "
+        "its long lists are cut short and named in `leftOut` as {part, shown, of}: pass that `part` to read one whole.",
+        schema::object({{"subject", schema::string("A character's id; omit for everything")},
+                        {"part", schema::string("One part of the registry, as leftOut gives it (/reactive)")},
+                        {"offset", schema::integer("With part: where to go on from, the last page's nextOffset", 0)}}),
         inspect(), [](const json& args, ToolContext& ctx) -> ToolResult {
             const directing::SceneFacts facts = app::sceneFactsFor(ctx.engine());
             const std::string subject = args.value("subject", std::string{});
             if (subject.empty()) {
                 json out = facts.capabilities.toJson();
                 out["setPieces"] = directing::setPieceCatalog(facts); // ADR-929: what a plan's setPieces may ask for
-                return ToolResult::ok(out, "the whole registry");
+                if (args.contains("part")) { // ADR-3420
+                    const std::string part = args.at("part").get<std::string>();
+                    auto read = api::readPart(out, part, static_cast<std::size_t>(std::max(0.0, args.value("offset", 0.0))));
+                    if (!read) {
+                        return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("the registry has no part '{}'", part),
+                                                   "give one from leftOut; without part, the whole registry", json{{"field", "part"}});
+                    }
+                    std::string summary = api::readAnswerSummary(*read);
+                    return ToolResult::ok(std::move(*read), std::move(summary));
+                }
+                std::vector<json> leftOut;
+                out = api::firstPart(out, 22'500, "", leftOut); // the most that fits one reply, as capability.list has it
+                if (leftOut.empty()) {
+                    return ToolResult::ok(out, "the whole registry");
+                }
+                out["leftOut"] = std::move(leftOut);
+                return ToolResult::ok(out, "the registry, its longest lists cut short: see leftOut");
             }
             const directing::CharacterCard* card = facts.capabilities.character(subject);
             if (card == nullptr) {

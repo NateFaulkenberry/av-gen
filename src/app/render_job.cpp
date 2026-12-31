@@ -20,6 +20,7 @@
 #include "gpu/readback.hpp"
 #include "gpu/work_slicer.hpp"
 #include "rendering/debug_visualizer.hpp"
+#include "scene/lit_foreseen.hpp"
 #include "params/modulation.hpp"
 #include "params/timeline.hpp"
 #include "scene/composition.hpp"
@@ -110,7 +111,7 @@ nlohmann::ordered_json materialManifest(const scene::Scene& scene) {
 
 RenderJob::RenderJob(gpu::Context& context, gpu::ShaderLibrary& shaders, std::unique_ptr<Engine> engine,
                      RenderSettings settings, std::filesystem::path baseDir)
-    : id_(nextJobId()), context_(context), shaders_(shaders), engine_(std::move(engine)), settings_(std::move(settings)),
+    : id_(nextJobId()), context_(context), shaders_(shaders.forRenders()), engine_(std::move(engine)), settings_(std::move(settings)),
       baseDir_(std::move(baseDir)) {}
 
 RenderJob::~RenderJob() {
@@ -175,9 +176,10 @@ Result<void> RenderJob::start() {
         const FrameTime t = engine_->tick(warmClock);
         engine_->setViewport(settings_.width, settings_.height);
         engine_->update(t);
+        warm.setForeseenLitFeatures(foreseenFeatures());
         const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
                                                   engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                  engine_->barPhase()};
+                                                  engine_->barPhase(), &engine_->waveform()};
         for (int i = 0; i < 2; ++i) {
             if (auto img = warm.renderToImage(engine_->scene(), t, settings_.width, settings_.height, &inputs); !img) {
                 if (auto r = frameWentThrough(warm); !r) {
@@ -219,7 +221,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                               : std::chrono::steady_clock::time_point::max();
     for (;;) {
         {
-            static const char* const names[] = {"start:setup",         "start:warm-renderer", "start:warm-engine",
+            static const char* const names[] = {"start:setup",         "start:compile",       "start:warm-renderer", "start:warm-engine",
                                                 "start:warm-submit",   "start:warm-wait",     "start:warm-compile",
                                                 "start:renderer",      "start:renderer-setup", "start:outputs",
                                                 "start:position",      "start:textures",      "start:started"};
@@ -234,8 +236,27 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (auto r = startSetup(); !r) {
                 return std::unexpected(r.error());
             }
-            stage_ = std::getenv("AVGEN_NO_WARMUP") == nullptr ? StartStage::WarmRenderer : StartStage::Renderer;
+            stage_ = StartStage::Prime;
             break;
+        case StartStage::Prime: {
+            // What a render's shaders compile to is not what the window's renderer already holds. Ask for all of it
+            // first and wait here, a step at a time, so that no renderer of this job compiles it on the window's thread.
+            if (!prime_) {
+                prime_ = std::make_unique<rendering::RendererPrime>(context_, shaders_);
+            }
+            const auto r = prime_->step();
+            if (!r) {
+                return std::unexpected(r.error());
+            }
+            if (*r == rendering::RendererPrime::State::Waiting) {
+                return false; // the window's frame goes next
+            }
+            if (*r == rendering::RendererPrime::State::Done) {
+                prime_.reset();
+                stage_ = std::getenv("AVGEN_NO_WARMUP") == nullptr ? StartStage::WarmRenderer : StartStage::Renderer;
+            }
+            break;
+        }
         case StartStage::WarmRenderer:
             // start()'s throwaway renderer, its init a part per step
             if (!warm_) {
@@ -249,6 +270,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (++initPart_ < rendering::SceneRenderer::kInitParts) {
                 break;
             }
+            warm_->slicer().adoptBook(*sliceBook_);
             // The job's tier and supersampling, set as `startRendererSetup` sets them: which material programs a frame
             // asks for (and so which ones this renderer compiles for the job's) depends on the tier.
             {
@@ -290,11 +312,17 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (!warm_->prepareTextures(engine_->scene(), mips_, deadline)) {
                 return false;
             }
+            if (warmFrames_ == 0) {
+                warm_->setForeseenLitFeatures(foreseenFeatures());
+            } else if (warmFrames_ == 1) {
+                // What the scene may draw later too, so that no frame of the job builds it on this thread.
+                warm_->prepareOnDemandPipelines(engine_->scene());
+            }
             // `start()`'s warm-up frame exactly (`renderToImage` is `render` into an RGBA8 target, submitted), without
             // its readback: the frame is thrown away, and only the pipelines it ran matter.
             const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
                                                       engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                      engine_->barPhase()};
+                                                      engine_->barPhase(), &engine_->waveform()};
             const gpu::TargetView target{warmTarget_.CreateView(), wgpu::TextureFormat::RGBA8Unorm, settings_.width,
                                          settings_.height};
             wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
@@ -336,6 +364,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                           "waits for them itself");
             }
             warm_->retainOnDemandPipelines(); // the job's own renderer asks for the same ones
+            *sliceBook_ = warm_->slicer().book();
             warm_.reset();
             warmTarget_ = nullptr;
             stage_ = StartStage::Renderer;
@@ -518,12 +547,17 @@ Result<void> RenderJob::startSetup() {
     }
     output_ = settings_.outputPath.is_absolute() ? settings_.outputPath : (baseDir_ / settings_.outputPath);
     output_ = output_.lexically_normal();
+    if (auto may = engine_->mayWriteInProject(output_); !may) {
+        return may;
+    }
     if (settings_.outputPath.empty()) {
         return avgen::fail("render output path is empty");
     }
     if (auto r = mayStart(); !r) {
         return r;
     }
+    sliceBook_->changed(); // ADR-3386: another job's costs are of another moment, and a new renderer cannot see that
+    sliceBook_->newRender(); // each pass may have one slow band forgiven again
     if (!settings_.take.empty()) { // ADR-3340
         if (!settings_.camera.film() || settings_.resume || windowed()) {
             return avgen::fail("a take is rendered whole, through the film's own camera");
@@ -627,11 +661,35 @@ Result<void> RenderJob::startRenderer() {
 }
 
 // The renderer's settings for this deliverable, after its init.
+std::uint32_t RenderJob::foreseenFeatures() const {
+    std::vector<std::string> driven;
+    for (const params::ModRoute& route : engine_->modulator().routes()) {
+        if (route.enabled) {
+            driven.push_back(route.target);
+        }
+    }
+    for (const params::Track& track : engine_->timeline().tracks()) {
+        if (track.enabled) {
+            driven.push_back(track.target);
+        }
+    }
+    for (const params::Cue& cue : engine_->timeline().cues()) {
+        if (const params::Preset* preset = engine_->presets().find(cue.preset)) {
+            for (const auto& [path, value] : preset->values) {
+                driven.push_back(path);
+            }
+        }
+    }
+    return rendering::foreseenLitFeatures(engine_->scene(), engine_->effects(), driven);
+}
+
 Result<void> RenderJob::startRendererSetup() {
     // ADR-2255: this renderer draws an offline deliverable, so it may be handed a traced frame (a hybrid job). It
     // changes nothing unless one is.
+    renderer_->slicer().adoptBook(*sliceBook_);
     renderer_->setOfflineDeliverable(true);
     renderer_->setSplitSubmissions(true); // ADR-2445: no one command buffer carries a whole heavy frame
+    renderer_->setForeseenLitFeatures(foreseenFeatures()); // headless and Studio renders alike
     // ADR-147 / §5.9: the tier the deliverable is rendered at. Without this the job ran at
     // whatever the renderer defaults to -- Realtime -- and a batch frame came out byte-identical
     // to an interactive one, so every promise the Offline tier makes (no temporal shortcut, no
@@ -931,6 +989,8 @@ Result<void> RenderJob::startOutputs() {
         video_ = std::move(*writer);
     }
 
+    framesFolder_.follow(framesFolder());
+
     // ADR-2393: a system whose standing spawns per lifetime exceed its pool overwrites its oldest live particles. It
     // renders (the Particle VFX Lab's `saturated` does this on purpose); the render says so, by name.
     for (const scene::ParticleSystem& s : engine_->scene().particles) {
@@ -1083,6 +1143,12 @@ void RenderJob::decodeNormalRoughness(gpu::ImageF& image) {
     }
 }
 
+std::filesystem::path RenderJob::framesFolder() const {
+    const std::filesystem::path made = isSequence(settings_.output) ? output_ : output_.parent_path();
+    const std::filesystem::path moved = framesFolder_.movedTo();
+    return moved.empty() || inTrash(moved) || moved.filename() != made.filename() ? made : moved;
+}
+
 void RenderJob::encoderLoop() {
     for (;;) {
         Pending item;
@@ -1101,7 +1167,7 @@ void RenderJob::encoderLoop() {
             // An AOV, whatever the beauty output is -- including a video, where the frame itself
             // has no file. `written_` counts it like any other unit of work, so a progress bar
             // that reaches the end still means the work is done.
-            r = assets::writeExr(settings_.aovFile(aovDir_, item.index, item.aov), item.imageF.width,
+            r = assets::writeExr(settings_.aovFile(framesFolder(), item.index, item.aov), item.imageF.width,
                                  item.imageF.height, item.imageF.rgba, item.aovHalf);
             if (!r) {
                 fail(fmt::format("frame {} aov {}: {}", item.index, item.aov, r.error().message));
@@ -1112,10 +1178,10 @@ void RenderJob::encoderLoop() {
             continue;
         }
         if (settings_.output == RenderOutput::PngSequence) {
-            r = assets::writePng(settings_.frameFile(output_, item.index), item.image.width, item.image.height,
+            r = assets::writePng(settings_.frameFile(framesFolder(), item.index), item.image.width, item.image.height,
                                  item.image.rgba);
         } else if (settings_.output == RenderOutput::ExrSequence) {
-            r = assets::writeExr(settings_.frameFile(output_, item.index), item.imageF.width, item.imageF.height,
+            r = assets::writeExr(settings_.frameFile(framesFolder(), item.index), item.imageF.width, item.imageF.height,
                                  item.imageF.rgba, true);
         } else {
             r = video_->writeFrame(item.image.rgba);
@@ -1746,7 +1812,7 @@ Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
     const FrameTime time = *advanced;
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                    engine_->barPhase()};
+                                                    engine_->barPhase(), &engine_->waveform()};
     wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
     const gpu::TargetView target{ldrView_, wgpu::TextureFormat::RGBA8Unorm, settings_.width, settings_.height};
     renderer_->setSimulateOnly(simulateOnly); // ADR-2235: the particle-only pre-roll frames draw nothing
@@ -1843,7 +1909,7 @@ Result<bool> RenderJob::renderOne() {
     }
     const rendering::ShaderFrameInputs shaderInputs{&engine_->shaderLayers(),
                                                     engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                  engine_->barPhase()};
+                                                  engine_->barPhase(), &engine_->waveform()};
     // The debug overlays, if `--debug-draw` asked for any. Built from the scene the frame is about
     // to be drawn from, so the lines are the same frame's as the pixels. An empty option set builds
     // nothing and costs a handful of branches, which is what a deliverable render pays.
@@ -2269,6 +2335,9 @@ void RenderJob::sampleGpuTime() {
 }
 
 Result<void> RenderJob::finish() {
+    if (renderer_) {
+        *sliceBook_ = renderer_->slicer().book();
+    }
     const gpu::WorkScope scope(context_, gpu::WorkDomain::Render); // ADR-3274
     if (ring_) {
         if (auto r = drain(true); !r) {
@@ -2334,9 +2403,9 @@ Result<void> RenderJob::finish() {
                 if (!unstable.is_discarded()) {
                     unstable["stable"] = false;
                     unstable["reason"] = "the scene's object set changed during the render";
-                    if (!api::writeFileAtomic(aovDir_ / "materials.json", unstable.dump(2) + "\n")) { // 113
+                    if (!api::writeFileAtomic(framesFolder() / "materials.json", unstable.dump(2) + "\n")) { // 113
                         // CA-017: the stable manifest would stay beside frames it does not describe
-                        fail("cannot rewrite '" + (aovDir_ / "materials.json").string() + "' as UNSTABLE");
+                        fail("cannot rewrite '" + (framesFolder() / "materials.json").string() + "' as UNSTABLE");
                     }
                 }
             }
@@ -2581,6 +2650,9 @@ void RenderJob::cancel() {
 }
 
 std::string RenderJob::startPhase() const {
+    if (stage_ == StartStage::Prime) {
+        return "compiling this render's shaders";
+    }
     return replay_.started() && !started_ ? replay_.describe(settings_.startSeconds) : std::string{};
 }
 

@@ -42,7 +42,7 @@ namespace avgen::api {
 // string reversal.
 [[nodiscard]] std::string mcpToolName(std::string_view name);
 
-[[nodiscard]] nlohmann::json toolCatalogue(const ai::ToolRegistry& registry);
+[[nodiscard]] nlohmann::json toolCatalogue(const ai::ToolRegistry& registry, bool unlistedToo = false);
 [[nodiscard]] nlohmann::json errorCatalogue();
 [[nodiscard]] nlohmann::json versionDocument();
 

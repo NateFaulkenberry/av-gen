@@ -136,6 +136,18 @@ public:
     // note track, on the live clock). `setup` must not be null.
     void publish(const SonicSetup& setup, const NoteTrack& notes, signals::SignalBus& bus, double seconds);
 
+    // notes.* alone, from `notes` at `seconds`: what a keyboard publishes when live input is off (ADR-3397).
+    struct NoteStep {
+        bool noteOn = false;
+        float onVelocity = 0.0f;
+        float midiMelodic = 0.0f;
+        float midiPitch = -1.0f;
+    };
+    NoteStep publishNotes(const SonicSetup& setup, const NoteTrack& notes, signals::SignalBus& bus, double seconds);
+
+    // Somebody else published notes.* up to `seconds`: the next publish looks back no further.
+    void skipNotes(double seconds) { lastPublish_ = seconds; }
+
     // Multiplies every medium- and slow-tier time constant (ADR-1025: the live panel's "smoothing"). 1 is the
     // character as specified, and is what the file path always uses.
     void setTimeScale(float scale) { timeScale_ = scale; }

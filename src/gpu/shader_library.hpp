@@ -32,6 +32,14 @@ public:
     [[nodiscard]] Result<std::filesystem::path> locate(const std::string& fileName) const;
     [[nodiscard]] const std::vector<std::filesystem::path>& searchDirs() const { return searchDirs_; }
 
+    // The same shaders as a render and a still draw them (ADR-3377): `kForRender` (shadows.wgsl) is true. A copy, so the
+    // live view's library, whose frame has no time for what that guards, is untouched.
+    [[nodiscard]] ShaderLibrary forRenders() const {
+        ShaderLibrary out(*this);
+        out.forRender_ = true;
+        return out;
+    }
+
     // Default search order: $AVGEN_SHADER_DIR, <executable dir>/shaders, <executable dir>/../shaders,
     // the compile-time source tree directory.
     static std::vector<std::filesystem::path> defaultSearchDirs(const std::filesystem::path& executablePath);
@@ -41,6 +49,7 @@ private:
 
     Context& context_;
     std::vector<std::filesystem::path> searchDirs_;
+    bool forRender_ = false;
 };
 
 } // namespace avgen::gpu

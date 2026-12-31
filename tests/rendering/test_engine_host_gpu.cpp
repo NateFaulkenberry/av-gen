@@ -18,11 +18,15 @@
 #include "audio/audio_file.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "support/synth.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 #include <nlohmann/json.hpp>
 
 #include <cmath>
@@ -31,7 +35,10 @@
 #include <algorithm>
 #include <chrono>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <regex>
+#include <sstream>
 #include <set>
 #include <thread>
 
@@ -817,6 +824,52 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
         CHECK(fs::exists(rig.root / "after-cancel.png"));
         WARN("second render after a cancel took " << since(second) << " ms; worst step " << worstStep << " ms");
     }
+    SECTION("a second render queued while the first one's shaders compile") {
+        const std::string first = startSequence("seq-e");
+        prepareFor(first, 500.0);
+        const std::string second = startSequence("seq-f");
+        const auto began = Clock::now();
+        while (!api::jobFinished(rig.session->jobs().get(second)->state)) {
+            step();
+            REQUIRE(since(began) < 600'000.0);
+        }
+        CHECK(rig.session->jobs().get(first)->state == api::JobState::Succeeded);
+        CHECK(rig.session->jobs().get(second)->state == api::JobState::Succeeded);
+    }
+    SECTION("a show starts before the shaders have been asked for") {
+        bool on = false;
+        rig.host->local().setShowState([&on] {
+            return on ? api::showStateFor(api::ShowFacts{.outputsOpen = 1, .transportPlaying = true}) : api::ShowState{};
+        });
+        const std::string id = startSequence("seq-g");
+        const std::size_t before = gpu::primesStarted();
+        on = true;
+        for (int i = 0; i < 120; ++i) {
+            step();
+        }
+        CHECK(gpu::primesStarted() == before); // nothing is compiled ahead while the show runs
+        CHECK_FALSE(api::jobFinished(rig.session->jobs().get(id)->state));
+        on = false;
+        const auto began = Clock::now();
+        while (!api::jobFinished(rig.session->jobs().get(id)->state)) {
+            step();
+            REQUIRE(since(began) < 600'000.0);
+        }
+        CHECK(rig.session->jobs().get(id)->state == api::JobState::Succeeded);
+        CHECK(gpu::primesStarted() > before);
+    }
+    SECTION("the status says what it waits for") {
+        const std::string id = startSequence("seq-h");
+        bool said = false;
+        const auto began = Clock::now();
+        while (!said && !api::jobFinished(rig.session->jobs().get(id)->state)) {
+            step();
+            said = rig.session->jobs().get(id)->phase == "preparing: compiling this render's shaders";
+            REQUIRE(since(began) < 600'000.0);
+        }
+        CHECK(said);
+        REQUIRE(rig.session->call("job.cancel", json{{"id", id}}).success);
+    }
     SECTION("the project closed") {
         const std::string id = startSequence("seq-b");
         prepareFor(id, 500.0); // the scene is small: its programs are ready within a couple of seconds
@@ -874,4 +927,134 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
     CHECK(worstStep < 1000.0);
     WARN("worst host step " << worstStep << " ms; " << slowSteps << " step(s) over 100 ms, " << slowTotal << " ms in all; load "
                                 << [] { double l[1] = {0.0}; return getloadavg(l, 1) > 0 ? l[0] : -1.0; }());
+}
+
+// A shader the compiler refuses: the job ends with the compiler's words; it does not wait for a pipeline for ever.
+TEST_CASE("engine host: a render whose shaders do not compile fails with the compiler's message",
+          "[gpu][api][jobs][first-render]") {
+    const fs::path shaders = coldShaderCopy("broken");
+    {
+        std::ofstream(shaders / "pbr_shade.wgsl", std::ios::app) << "\nconst kBroken: f32 = not_a_thing;\n";
+    }
+    GpuRig rig("broken", true, nullptr, shaders);
+    REQUIRE(rig.host->ensureDevice().has_value());
+    const std::string id = *rig.require("render.start", json{{"range", "0:1"}, {"fps", 24}, {"width", 160}, {"height", 90},
+                                                            {"output", "png"}, {"path", "broken-seq"}}).job;
+    const auto began = std::chrono::steady_clock::now();
+    while (!api::jobFinished(rig.session->jobs().get(id)->state)) {
+        (void)rig.host->stepJobs();
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        REQUIRE(std::chrono::steady_clock::now() - began < std::chrono::minutes(5));
+    }
+    const auto record = rig.session->jobs().get(id);
+    INFO(record->toJson().dump());
+    CHECK(record->state == api::JobState::Failed);
+    CHECK(record->toJson().dump().find("not_a_thing") != std::string::npos);
+}
+
+TEST_CASE("engine host: a feature a track or a route switches on partway through a render builds nothing on this thread",
+          "[gpu][api][jobs][litfeatures]") {
+    const fs::path glass = fs::path(AVGEN_GLASS_FIXTURE_DIR) / "glass.glb";
+    if (!fs::exists(glass)) {
+        SKIP("the glass fixture was not generated");
+    }
+    constexpr const char* kGlass = R"({
+  "format": "avgen-scene", "version": 1, "name": "jobs",
+  "camera": { "mode": 1, "position": [0.8, 1.5, 4.5], "target": [0.0, 1.0, 0.0], "fov": 45.0 },
+  "environment": { "background": [0.02, 0.02, 0.05] },
+  "lights": [ { "name": "key", "type": "directional", "direction": [-0.5, -0.7, -0.4], "intensity": 3.0 } ],
+  "nodes": [ { "name": "gate", "kind": "gltf", "asset": "glass.glb" },
+             { "name": "box", "kind": "procedural", "procedural": {
+                 "source": { "kind": "box", "size": [0.2, 0.2, 0.2] } } } ]
+})";
+    GpuRig rig("foreseen", true, kGlass);
+    fs::copy_file(glass, rig.root / "glass.glb", fs::copy_options::overwrite_existing);
+    json project;
+    std::ifstream(rig.root / "jobs.json") >> project;
+    // By a timeline step, or by a route from an oscillator that starts at zero and passes half at 0.5 s.
+    const bool routed = GENERATE(false, true);
+    CAPTURE(routed);
+    if (!routed) {
+        project["timeline"]["tracks"].push_back(json::parse(R"json({
+          "target": "scene/stylized", "component": -1, "enabled": true, "timeBase": "seconds",
+          "mode": "replace", "loopLength": 0.0,
+          "keys": [ { "time": 0.0, "value": [0.0], "interp": "step" }, { "time": 1.0, "value": [1.0], "interp": "step" } ]
+        })json"));
+    }
+    std::ofstream(rig.root / "jobs.json") << project.dump(1);
+    rig.require("project.open", json{{"path", (rig.root / "jobs.json").string()}, {"ifDirty", "discard"}});
+    if (routed) {
+        rig.require("signal.create_source", json{{"kind", "lfo"}, {"name", "rise"}});
+        rig.require("modulation.create", json{{"source", "lfo.rise"}, {"target", "scene/stylized"}, {"amount", 1.0}});
+    }
+
+    const api::CallResult r = rig.require("render.start", json{{"range", "0:2"}, {"fps", 12}, {"width", 320},
+                                                               {"height", 180}, {"output", "png"}, {"path", "seq"}});
+    REQUIRE(r.job.has_value());
+    bool watching = false;
+    for (;;) {
+        const auto rec = rig.session->jobs().get(*r.job);
+        REQUIRE(rec.has_value());
+        if (api::jobFinished(rec->state)) {
+            INFO(rec->toJson().dump());
+            REQUIRE(rec->state == api::JobState::Succeeded);
+            break;
+        }
+        if (!watching && rec->toJson().value("framesDone", 0) >= 1) {
+            watching = true;
+            gpu::clearPipelineStartLog();
+        }
+        (void)rig.host->stepJobs();
+    }
+    REQUIRE(watching);
+    std::string built;
+    for (const std::string& label : gpu::pipelineStartLog()) {
+        if (label.starts_with("pbr") || label.starts_with("entity") || label.find("compiled") != std::string::npos) {
+            built += label + " ";
+        }
+    }
+    INFO("built after the first frame: " << built);
+    CHECK(built.empty());
+}
+
+// A rehearsal draws the same project once for each take, with a new renderer each time. A pass nobody has measured is
+// drawn in bands with the window's thread waiting on each, so a take that forgets what the one before it measured
+// holds the window for that long again (hundreds of milliseconds, take after take). This scene has no march and no pass
+// near 40 ms: those are measured once in each take (ADR-3386).
+TEST_CASE("engine host: a rehearsal measures a pass once, not once for each of its takes",
+          "[gpu][api][jobs][adr1805]") {
+    GpuRig rig("rehearsal-measures-once", true);
+    rig.require("signal.create_source",
+                json{{"kind", "macro"},
+                     {"name", "rehearsed"},
+                     {"settings", {{"knobs", {{{"name", "rehearsedKnob"}, {"default", 0.0}}}}}}});
+    rig.require("midi.add_mapping", json{{"kind", "note"}, {"number", 60}, {"numberHigh", 83},
+                                         {"parameter", "macros/rehearsedKnob"}});
+    rig.require("modulation.create", json{{"source", "macro.rehearsedKnob"},
+                                          {"target", "camera/lens/focalLength"}, {"amount", 4.0}});
+    rig.require("project.set_live_mode", json{{"live", true}});
+
+    std::ostringstream logged;
+    const auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(logged);
+    const auto logger = spdlog::default_logger();
+    const auto level = logger->level();
+    logger->sinks().push_back(sink);
+    logger->set_level(spdlog::level::debug);
+    const json done = rig.run("rehearsal.run", json{{"sweep", true}});
+    logger->set_level(level);
+    logger->sinks().pop_back();
+    INFO(done.dump().substr(0, 2000));
+    REQUIRE(done.at("state") == "succeeded");
+
+    const std::string text = logged.str();
+    const std::regex line("measuring '([^']*)'");
+    std::map<std::string, int> measured;
+    for (std::sregex_iterator it(text.begin(), text.end(), line), end; it != end; ++it) {
+        ++measured[(*it)[1].str()];
+    }
+    REQUIRE_FALSE(measured.empty()); // the picture is large enough for passes to be measured
+    for (const auto& [label, times] : measured) {
+        INFO("pass '" << label << "'");
+        CHECK(times == 1);
+    }
 }

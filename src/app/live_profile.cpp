@@ -441,6 +441,7 @@ const std::vector<GpuCategoryRule>& gpuCategoryTable() {
         {"water", "geometry/opaque"},
         {"shadow", "shadows"},
         {"shadowmask", "shadows"},
+        {"shadowclose", "shadows"},
         {"clusters", "lighting"},
         {"ao", "lighting"},
         {"sdf", "SDF"},

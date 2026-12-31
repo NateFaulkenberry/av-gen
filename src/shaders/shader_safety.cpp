@@ -214,7 +214,7 @@ public:
             if (k.kind == TokenKind::Punct && k.text == "@" && i + 1 < t_.size() &&
                 (t_[i + 1].text == "group" || t_[i + 1].text == "binding")) {
                 error(k, "the engine declares every binding; read the scene with inputImage, the spectrum with "
-                         "audioSpectrum and your pass targets by name, and declare no @group or @binding");
+                         "audioSpectrum, the sound with audioWaveform and your pass targets by name, and declare no @group or @binding");
             }
             if (k.kind == TokenKind::Ident && k.text == "var" && i + 2 < t_.size() && t_[i + 1].text == "<" &&
                 (t_[i + 2].text == "storage" || t_[i + 2].text == "workgroup" || t_[i + 2].text == "uniform")) {
@@ -270,7 +270,8 @@ private:
                 error(t_[i], fmt::format("'{}' is not available in a surface shader; p.pixel is the size of a pixel on the "
                                          "surface in metres, for fading detail finer than it",
                                          name));
-            } else if (name.starts_with("texture") || name == "inputImage" || name == "audioSpectrum" || name == "linearSampler") {
+            } else if (name.starts_with("texture") || name == "inputImage" || name == "audioSpectrum" || name == "audioWaveform" ||
+                       name == "linearSampler") {
                 error(t_[i], fmt::format("'{}' is not available in a surface shader; the model's own textures are already in "
                                          "`base`, and sound reaches it through sys.audio, sys.beat and its INPUTS",
                                          name));

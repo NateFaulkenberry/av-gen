@@ -3,7 +3,7 @@
 #include "params/serialization.hpp"
 #include "scene/composition.hpp"
 
-#include "avgen_build_info.hpp"
+#include "core/build_info.hpp"
 
 #include <fmt/format.h>
 
@@ -19,11 +19,11 @@ nlohmann::json VersionInfo::toJson() const {
 const VersionInfo& version() {
     static const VersionInfo info = [] {
         VersionInfo v;
-        v.engine = kEngineVersion;
-        v.revision = AVGEN_GIT_REVISION;
-        v.branch = AVGEN_GIT_BRANCH;
-        v.buildType = AVGEN_BUILD_TYPE;
-        v.dirty = AVGEN_GIT_DIRTY != 0;
+        v.engine = build::version();
+        v.revision = build::revision();
+        v.branch = build::branch();
+        v.buildType = build::type();
+        v.dirty = build::dirty();
         v.api = kApiLevel;
         v.projectFormat = params::kProjectFormatVersion;
         v.sceneFormat = scene::Composition::kFormatVersion;

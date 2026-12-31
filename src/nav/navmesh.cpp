@@ -1,6 +1,6 @@
 #include "nav/navmesh.hpp"
 
-#include "avgen_build_info.hpp"
+#include "core/build_info.hpp"
 #include "core/log.hpp"
 #include <fmt/format.h>
 #include "pathtrace/snapshot.hpp"
@@ -196,10 +196,11 @@ std::uint64_t NavGeometry::hash() const {
 // What a cached mesh depends on beyond geometry and settings: the builder (this file's version), Recast's
 // version, and the engine build (its procedural generators and loaders make the geometry). A new build
 // therefore rebuilds once; a stale mesh is a silent correctness bug, a rebuild costs a second.
-constexpr const char* kNavBuilderVersion = "avgen-navmesh 2; recastnavigation 1.6.0; " AVGEN_GIT_REVISION;
+constexpr const char* kNavBuilderVersion = "avgen-navmesh 2; recastnavigation 1.6.0; ";
 
 std::uint64_t navBuilderSalt() {
-    return wordHash(0x3F84D5B5B5470917ull, kNavBuilderVersion, std::strlen(kNavBuilderVersion));
+    const std::string all = std::string(kNavBuilderVersion) + build::revision();
+    return wordHash(0x3F84D5B5B5470917ull, all.data(), all.size());
 }
 
 std::uint64_t NavMeshSettings::hash() const {

@@ -77,6 +77,11 @@ struct RenderHost {
     // Choose...: the app's file dialog (a folder for a sequence, a save file for a video); `done` gets the path, or is
     // not called when the dialog is cancelled.
     std::function<void(bool video, std::function<void(std::string)> done)> chooseOutput;
+    // Where a video goes that has no place of its own (Settings); empty: inside the project.
+    std::function<std::filesystem::path()> videosFolder;
+    // Lets the person's session write in a folder the person named here: picked in the dialog, or typed. Empty when it may;
+    // otherwise why not. Never an agent's session.
+    std::function<std::string(const std::filesystem::path& folder)> allowFolder;
     // ADR-186's limits lifted in the viewport too ("Viewport matches render"): the editor's own, not the project's.
     std::function<bool()> viewportMatchesRender;
     std::function<void(bool)> setViewportMatchesRender;
@@ -85,6 +90,8 @@ struct RenderHost {
     std::function<ViewportSuspension()> viewportSuspension;
     // The video backends this build has, in words ("native: ..., ffmpeg: ...").
     std::function<std::string()> videoBackends;
+    // ADR-3414: the project is not where it was and AV Gen has yet to follow it: the queue waits.
+    std::function<bool()> projectAway;
 };
 
 class RenderWorkspace {
@@ -100,6 +107,9 @@ public:
 
     // Sets the form up to render a recorded take as a video (ADR-3340).
     void useTake(const std::string& name);
+
+    // ADR-3414: the open project's folder was renamed or moved.
+    void projectMoved(const FolderMove& move);
 
     // Actions (the buttons run these).
     void renderNow();
@@ -124,8 +134,10 @@ private:
     void drawCard(const ResultCard& card);
     void refreshOutputs(studio::Clock::time_point now);
     void refreshRenderers();
+    void readOutputs();
     [[nodiscard]] ProjectRenderFacts facts() const { return host.facts ? host.facts() : ProjectRenderFacts{}; }
     [[nodiscard]] std::string stamp();
+    [[nodiscard]] std::filesystem::path videosFolder() const;
 
     session::SessionClient* client_;
     studio::StudioStore* store_;
@@ -137,7 +149,6 @@ private:
     std::string problem_;       // the form's own: what to change
     std::string callError_;     // the engine's answer to the last submit
     std::string callRecovery_;
-    std::string callCode_;
     bool callInFlight_ = false;
     // The job a submit returned, until the jobs list shows it (the feed re-lists a table 4 times a second): the queue
     // must not submit again in that gap.
@@ -146,7 +157,7 @@ private:
     std::uint64_t generation_ = 0;
     std::uint64_t stampSerial_ = 0;
     std::string lastStamp_;
-    char pathBuffer_[256] = {};
+    char pathBuffer_[1024] = {};
 
     // output.list
     nlohmann::json outputsJson_;

@@ -425,4 +425,19 @@ Report mergeReports(const std::vector<Report>& parts) {
     return out;
 }
 
+std::string judgeFrames(const FrameRun& run, const FrameLimits& limits) {
+    std::string over;
+    const auto add = [&](const std::string& what) { over += (over.empty() ? "" : "; ") + what; };
+    if (run.frames < limits.minFrames) {
+        add(fmt::format("only {} frames, at least {} expected", run.frames, limits.minFrames));
+    }
+    if (run.worstMs > limits.worstMs) {
+        add(fmt::format("the worst frame took {:.0f} ms, limit {:.0f}", run.worstMs, limits.worstMs));
+    }
+    if (run.over33 > limits.over33Share * static_cast<double>(run.frames)) {
+        add(fmt::format("{} of {} frames over 33 ms, limit {:.0f}%", run.over33, run.frames, limits.over33Share * 100.0));
+    }
+    return over;
+}
+
 } // namespace avgen::ui::e2e

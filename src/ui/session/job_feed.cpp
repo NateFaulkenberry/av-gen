@@ -81,6 +81,12 @@ bool JobFeed::refresh(bool relistAll) {
     return changed;
 }
 
+void JobFeed::readAgain() {
+    for (Slot& slot : sources_) {
+        slot.jobs.clear();
+    }
+}
+
 std::size_t JobFeed::unfinished() const {
     std::size_t n = 0;
     for (const JobEntry& e : merged_) {

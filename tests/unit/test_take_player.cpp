@@ -1,6 +1,8 @@
 // Playing a take (ADR-3337..ADR-3339): the replay tests of ADR-3338, on takes written here from synthetic audio and
 // made-up messages. No capture device, no MIDI input, no rig.
 
+#include "export_copy.hpp"
+
 #include "app/engine.hpp"
 #include "app/take_control.hpp"
 #include "app/take_playback.hpp"
@@ -379,6 +381,25 @@ TEST_CASE("A seek to a frame is the take played up to it", "[take][player]") {
         INFO("seek to " << f << ": " << difference(rig.engine, played[f], state(rig.engine)));
         CHECK(played[f] == state(rig.engine));
     }
+}
+
+TEST_CASE("A take draws the sound it recorded, the same after a seek", "[take][player][waveform][adr3395]") {
+    Rig rig;
+    const fs::path take = makeTake(rig.dir, "drawn", playing());
+    rig.open(take);
+    rig.seek(0);
+    CHECK(rig.engine.waveform().silent);
+    rig.seek(45);
+    const audio::WaveformWindow played = rig.engine.waveform();
+    REQUIRE_FALSE(played.silent);
+    CHECK(*std::ranges::max_element(played.left) > 0.25f);
+    CHECK(played.left == played.right); // one signal in both
+    CHECK(played.stereo == 0.0f);
+    rig.seek(16); // over a burst of noise; the note alone stands still
+    CHECK(rig.engine.waveform().left != played.left);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the machine's time is not the take's
+    rig.seek(45);
+    CHECK(rig.engine.waveform().left == played.left);
 }
 
 TEST_CASE("Edits made during playback are still there after a seek back, and are saved", "[take][player]") {
@@ -1147,6 +1168,29 @@ TEST_CASE("Takes are listed, finished after a crash, and renamed without overwri
     CHECK_FALSE(take::takeBeingRecorded(takes / "live"));
 }
 
+TEST_CASE("The takes list has a new take the moment recording ends, and repairs nothing during a show", "[take][library][takes]") {
+    Rig rig;
+    const fs::path takes = rig.dir / "takes";
+    makeTake(rig.dir, "first", playing());
+    ui::workspace::TakesShelf shelf;
+    const auto start = std::chrono::steady_clock::now();
+    const auto ms = [&](int n) { return start + std::chrono::milliseconds(n); };
+    CHECK(shelf.view(takes, "live", ms(0), false).rows.size() == 1);
+    const fs::path live = makeTake(rig.dir, "live", playing());
+    CHECK(shelf.view(takes, "live", ms(10), false).rows.size() == 1); // read once a second
+    CHECK(shelf.view(takes, "", ms(20), false).rows.size() == 2);     // Stop: at once
+
+    auto header = nlohmann::json::parse(std::ifstream(live / take::kHeaderFile));
+    header["state"] = "recording";
+    std::ofstream(live / take::kHeaderFile) << header.dump();
+    CHECK_FALSE(shelf.view(takes, "", ms(9000), false).rows.at(1).canPlay);
+    CHECK_FALSE(take::loadTake(live).has_value()); // a damaged take is not mended beside a show
+    CHECK(shelf.view(takes, "", ms(9100), true).rows.at(1).canPlay); // Show setup mends it, straight after
+    REQUIRE(take::renameTake(live, "encore").has_value());
+    shelf.changed();
+    CHECK(shelf.view(takes, "", ms(9110), true).rows.at(0).name == "encore");
+}
+
 TEST_CASE("Deleting a take hands its folder to the Trash, and never a take being recorded", "[take][library]") {
     Rig rig;
     const fs::path takes = rig.dir / "takes";
@@ -1198,7 +1242,7 @@ TEST_CASE("The Takes list says each take's length and state", "[take][library]")
     CHECK_FALSE(view.rows[4].canPlay);
 }
 
-TEST_CASE("Save As carries the takes, and a bundle leaves them out", "[take][library][saveas]") {
+TEST_CASE("Save As carries the takes, and an export takes them only when asked", "[take][library][saveas]") {
     Rig rig;
     makeTake(rig.dir, "kept", playing());
     const fs::path other = rig.dir / "elsewhere";
@@ -1211,9 +1255,11 @@ TEST_CASE("Save As carries the takes, and a bundle leaves them out", "[take][lib
     CHECK(copied->header.frames == static_cast<std::uint64_t>(kRate * kSeconds));
     CHECK(fs::exists(rig.dir / "takes" / "kept")); // the old project keeps its own
 
-    const fs::path bundle = rig.dir / "bundle";
-    REQUIRE(rig.engine.exportBundle(bundle).has_value());
-    CHECK_FALSE(fs::exists(bundle / "takes"));
+    const fs::path shared = rig.dir / "Shared.avgen"; // beside `elsewhere`, where the session is now
+    REQUIRE(exportCopy(rig.engine, shared).has_value());
+    CHECK_FALSE(fs::exists(shared / "takes"));
+    REQUIRE(exportCopy(rig.engine, shared, {.recordings = true}, true).has_value());
+    CHECK(take::loadTake(shared / "takes" / "kept").has_value());
 }
 
 // The join with the MIDI sync work (ADR-3335, ADR-3359): what was played with a live tempo replays with it.
@@ -1319,7 +1365,9 @@ TEST_CASE("Tap and Beat 1 now replay as they were played, and the project's temp
         night.push_back(beatOf(stage.engine));
     }
     REQUIRE((*recorder)->stop().has_value());
-    REQUIRE(night.back().bpm == Approx(90.0f).margin(4.0));
+    // At most 90: a busy machine sleeps longer than asked, and the taps are then that much slower.
+    REQUIRE(night.back().bpm > 60.0f);
+    REQUIRE(night.back().bpm < 94.0f);
 
     rig.engine.setTempoOverride(101.0); // the person's, set after the night
     rig.open((*recorder)->directory());

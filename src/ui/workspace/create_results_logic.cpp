@@ -1,12 +1,16 @@
 #include "ui/workspace/create_results_logic.hpp"
 
+#include "assets/small_copies.hpp"
+
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
+#include "ui/workspace/notes_model.hpp"
 
 #include <fmt/format.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -50,6 +54,72 @@ std::string actorAuthor(std::string_view role) {
     return agentAuthor(role);
 }
 
+namespace {
+// The picture kept in place of a result whose own file the clean-up removed: shown as a still, whatever it was.
+void showSmallCopy(ResultCard& c, std::string file) {
+    if (!c.small) {
+        for (const std::string* was : {&c.image, &c.video}) {
+            if (!was->empty() && (c.originals.empty() || c.originals.front() != *was)) {
+                c.originals.push_back(*was);
+            }
+        }
+    }
+    c.keptAt = assets::markedCopyTime(file);
+    c.kind = ResultKind::Still;
+    c.image = std::move(file);
+    c.imageHash.clear();
+    c.video.clear();
+    c.sequence = false;
+    c.present = true;
+    c.small = true;
+}
+
+std::string momentTitle(const std::string& clip, std::int64_t ms) { return fmt::format("{}, {:.2f} s", clip, static_cast<double>(ms) / 1000.0); }
+
+// A card for each marked moment of a removed clip after the first, which `c` shows.
+void addKeptMoments(std::vector<ResultCard>& out, ResultCard c, const std::vector<std::string>& files) {
+    if (!c.keptAt) {
+        out.push_back(std::move(c));
+        return;
+    }
+    const std::string job = c.job, title = c.title;
+    for (const std::string& file : files) {
+        const std::optional<std::int64_t> at = assets::markedCopyTime(file);
+        if (!at) {
+            continue;
+        }
+        ResultCard one = c;
+        showSmallCopy(one, file);
+        one.title = momentTitle(title, *at);
+        if (at != c.keptAt) {
+            one.originals.clear(); // the clip's names lead to the first card
+            one.clipJob = job;
+            one.job = fmt::format("{}@{}", job, *at);
+        }
+        out.push_back(std::move(one));
+    }
+}
+} // namespace
+
+bool noteOnCard(const Note& n, const ResultCard& c) {
+    if (onResult(n, c.job) && (!c.keptAt || !n.outputClipTime)) {
+        return true; // made on this very picture
+    }
+    return c.keptAt && n.outputClipTime && onResult(n, c.clipJob.empty() ? c.job : c.clipJob) &&
+           std::llround(*n.outputClipTime * 1000.0) == *c.keptAt;
+}
+
+std::string cardForNote(const Note& n, const std::vector<ResultGroup>& groups) {
+    for (const ResultGroup& g : groups) {
+        for (const ResultCard& c : g.cards) {
+            if (c.keptAt && noteOnCard(n, c)) {
+                return c.job;
+            }
+        }
+    }
+    return n.outputJob;
+}
+
 std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::filesystem::path& projectFolder,
                                           const std::function<bool(const std::filesystem::path&)>& exists) {
     std::vector<ResultCard> out;
@@ -73,10 +143,20 @@ std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::fi
                 (film ? c.video : c.image) = abs.string();
                 c.imageHash = film ? std::string() : p.sha256;
                 c.present = exists ? exists(abs) : true;
+                std::vector<std::string> kept;
+                if (!c.present) {
+                    // ADR-3385: an older preview may be kept small. One that is gone altogether has no card, as a render
+                    // that is gone has none.
+                    kept = assets::smallCopiesOf(projectFolder, abs);
+                    if (kept.empty()) {
+                        continue;
+                    }
+                    showSmallCopy(c, kept.front());
+                }
                 c.current = true;
                 c.iteration = it.id;
                 c.n = it.n;
-                out.push_back(std::move(c));
+                addKeptMoments(out, std::move(c), kept);
             }
         }
     }
@@ -223,7 +303,7 @@ std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolde
 
 bool ResultsPoll::due(const Facts& f, std::chrono::steady_clock::time_point now) {
     wanted_ = wanted_ || !f.known || f.generation != asked_.generation || f.iterations != asked_.iterations ||
-              f.outcomes != asked_.outcomes || f.unfinishedJobs < asked_.unfinishedJobs;
+              f.outcomes != asked_.outcomes || f.unfinishedJobs < asked_.unfinishedJobs || f.cleanups != asked_.cleanups;
     asked_ = f;
     if (f.show || (!wanted_ && !(f.visible && now - at_ > kEvery))) {
         return false;
@@ -308,6 +388,17 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
             c.image = str(*first, "path");
             c.imageHash = str(*first, "sha256");
         }
+        std::vector<std::string> kept;
+        for (std::size_t i = 0; !anyPresent && kept.empty() && i < files->size(); ++i) {
+            const nlohmann::json& f = (*files)[i];
+            if (const auto s = f.is_object() ? f.find("smallCopies") : f.end(); f.is_object() && s != f.end() && s->is_array()) {
+                for (const nlohmann::json& one : *s) {
+                    if (one.is_string()) {
+                        kept.push_back(one.get<std::string>());
+                    }
+                }
+            }
+        }
         // A render of one picture (a one-frame range written as PNG) is a still, not a clip of one frame: nothing to play.
         // Two or more PNGs stay a sequence, and a video stays a clip. It keeps its folder's name: every one would be
         // called frame_000000 otherwise.
@@ -328,7 +419,10 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
         if (c.title.empty()) {
             c.title = c.job;
         }
-        out.push_back(std::move(c));
+        if (!kept.empty()) { // after the title: it is the result's own, not the small copy's
+            showSmallCopy(c, kept.front());
+        }
+        addKeptMoments(out, std::move(c), kept);
     }
     return out;
 }
@@ -398,13 +492,14 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
         c.madeAt = parseIsoTime(c.at);
         const auto made = c.madeAt;
         const IterationWindow* owner = nullptr;
-        if (const auto a = attached.find(c.job); a != attached.end()) {
+        const std::string& job = c.clipJob.empty() ? c.job : c.clipJob; // a kept moment of a clip goes where the clip went
+        if (const auto a = attached.find(job); a != attached.end()) {
             for (const IterationWindow& w : windows) {
                 if (w.id == a->second.iteration) {
                     owner = &w;
                     c.moment = a->second.moment;
                     c.momentTime = a->second.time;
-                    c.title = a->second.moment;
+                    c.title = c.keptAt ? momentTitle(a->second.moment, *c.keptAt) : a->second.moment;
                 }
             }
         }
@@ -417,7 +512,7 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
                 }
             }
         }
-        if (const auto s = sources.find(c.job); s != sources.end() && c.author.empty()) {
+        if (const auto s = sources.find(job); s != sources.end() && c.author.empty()) {
             c.author = s->second == "Assistant" ? std::string("Orchestrator") : s->second;
         }
         if (owner != nullptr) {

@@ -44,7 +44,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        ok("project.create", json{{"path", "guidance"}, {"scene", "empty"}});
+        ok("project.create", json{{"path", "guidance/"}, {"scene", "empty"}});
         // An environment to patch into (the empty scene may not write one).
         ok("document.patch", json{{"document", "scene"},
                                   {"patch", json::array({{{"op", "add"}, {"path", "/environment"},

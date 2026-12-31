@@ -230,7 +230,7 @@ TEST_CASE("A repeating material through the art lane: the same files twice, and 
         return r.result;
     };
     s->pump();
-    const fs::path folder = ok("project.create", json{{"path", "wall"}, {"scene", "empty"}}).at("folder").get<std::string>();
+    const fs::path folder = ok("project.create", json{{"path", "wall/"}, {"scene", "empty"}}).at("folder").get<std::string>();
     std::vector<testsupport::GlbMesh> meshes(1);
     meshes[0].node = "slab";
     meshes[0].material = "Wall";

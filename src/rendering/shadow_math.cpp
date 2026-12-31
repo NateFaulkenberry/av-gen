@@ -390,6 +390,10 @@ std::uint32_t cascadeForDepth(float viewDepth, std::span<const float> splits) {
     return static_cast<std::uint32_t>(splits.size() - 1);
 }
 
+std::uint32_t cascadesFor(std::uint32_t level, std::uint32_t scene, std::uint32_t ceiling) {
+    return std::clamp(std::min(std::max(level, scene), ceiling), 1u, kMaxCascades);
+}
+
 ShadowViewReport reportView(const ShadowView& view, std::uint32_t index) {
     ShadowViewReport out;
     out.index = index;
@@ -417,11 +421,11 @@ ShadowViewReport reportView(const ShadowView& view, std::uint32_t index) {
     // thing from metres into the normalised depth the comparison happens in.
     out.worldBias = view.texelWorldSize * 2.0f + 0.005f;
     out.depthBias = out.worldBias / std::max(view.depthRange, 1e-3f);
-    // shaders/shadows.wgsl: `normal * (texelWorld * (1 + 2 * (1 - NdotL)) * 1.4 + light.shadowBias)`.
-    // At normal incidence the bracket is 1, so this is the floor of the offset; at grazing angles
-    // it reaches three times this. The light's own `shadowBias` is added on top and is not here,
-    // because it belongs to the light and this report is about the view.
-    out.normalOffset = view.texelWorldSize * 1.4f;
+    // shaders/shadows.wgsl: the least the lookup point is pushed off the surface, at normal incidence. One texel for a
+    // cascade (`CASCADE_PUSH_FLOOR`, ADR-3376), where the push only makes good what the bias above lacks; 1.4 for a
+    // spot, a cube face, and a cascade at High, which this report does not know. It grows as the light grazes the surface. The light's own `shadowBias` is added on top and
+    // is not here, because it belongs to the light and this report is about the view.
+    out.normalOffset = view.texelWorldSize * (view.cascade ? 1.0f : 1.4f);
     return out;
 }
 

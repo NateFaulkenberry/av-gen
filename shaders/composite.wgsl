@@ -27,6 +27,10 @@ struct ItemStyle {
 @group(0) @binding(2) var atlas: texture_2d<f32>;
 @group(0) @binding(3) var atlasSampler: sampler;
 
+// ADR-3410: the image of a picture layer, already multiplied by alpha. Bound for its draws only.
+@group(1) @binding(0) var picture: texture_2d<f32>;
+@group(1) @binding(1) var pictureSampler: sampler;
+
 struct VertexIn {
     @location(0) local: vec2<f32>,
     @location(1) uv: vec2<f32>,
@@ -123,4 +127,17 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     colour = over(colour, premul(vec4<f32>(style.accent.rgb, style.accent.a * accentAlpha)));
     colour = over(colour, premul(vec4<f32>(style.color.rgb, style.color.a * fillAlpha)));
     return colour;
+}
+
+@fragment
+fn fs_picture(in: VertexOut) -> @location(0) vec4<f32> {
+    // Half a level sharper than the plain choice: a logo is mostly drawn smaller than its file.
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
+    let texel = textureSampleGrad(picture, pictureSampler, in.uv, dx * 0.70710678, dy * 0.70710678);
+    // How much of this pixel is inside the image: a turned image has no steps along its edge.
+    let step = max(vec2<f32>(length(vec2<f32>(dx.x, dy.x)), length(vec2<f32>(dx.y, dy.y))), vec2<f32>(1e-9));
+    let inside = clamp(min(in.uv, vec2<f32>(1.0) - in.uv) / step + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+    let tint = items[in.item].color;
+    return vec4<f32>(texel.rgb * tint.rgb, texel.a) * (tint.a * inside.x * inside.y);
 }

@@ -80,6 +80,13 @@ std::optional<RowFacts> parseRowFacts(const nlohmann::json& p) {
     f.modulatable = p.value("modulatable", false);
     f.exposed = p.value("exposed", true);
     f.automated = p.value("automated", false);
+    if (const auto it = p.find("choices"); it != p.end() && it->is_array()) {
+        for (const auto& c : *it) {
+            if (c.is_object() && c.contains("value") && c.at("value").is_number_integer()) {
+                f.choices.emplace_back(c.at("value").get<int>(), c.value("name", std::string{}));
+            }
+        }
+    }
     if (const auto it = p.find("overridden"); it != p.end() && it->is_array()) {
         for (const auto& n : *it) {
             if (n.is_string()) {
@@ -199,6 +206,16 @@ std::vector<std::string> rowChoices(const std::string& path) {
     return {};
 }
 
+std::vector<std::pair<int, std::string>> rowChoices(const RowFacts& facts) {
+    std::vector<std::pair<int, std::string>> out = facts.choices;
+    if (out.empty()) {
+        for (std::string& name : rowChoices(facts.path)) {
+            out.emplace_back(static_cast<int>(out.size()), std::move(name));
+        }
+    }
+    return facts.base.size() == 1 ? out : std::vector<std::pair<int, std::string>>{};
+}
+
 std::string rowValueFormat(const std::string& path, const std::vector<float>& values) {
     float mag = 0.0f;
     for (const float v : values) {
@@ -233,10 +250,11 @@ RowView rowView(const RowFacts& f) {
     RowView v;
     v.label = readableLabel(f.label, f.path);
     v.base = formatRowValues(f.base);
-    if (const auto choices = rowChoices(f.path); !choices.empty() && f.base.size() == 1) {
-        const long i = std::lround(f.base[0]);
-        if (i >= 0 && static_cast<std::size_t>(i) < choices.size()) {
-            v.base = choices[static_cast<std::size_t>(i)];
+    if (const auto choices = rowChoices(f); !choices.empty()) {
+        for (const auto& [value, name] : choices) {
+            if (std::lround(f.base[0]) == value) {
+                v.base = name;
+            }
         }
     } else if (*rowUnitSuffix(f.path) != '\0') {
         v.base += rowUnitSuffix(f.path);

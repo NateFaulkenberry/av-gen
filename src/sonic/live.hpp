@@ -99,9 +99,12 @@ public:
     // How long a finished note is kept: long enough for every window in `ContextSettings`.
     explicit LiveNotes(const ContextSettings& settings = {});
 
-    void noteOn(double seconds, std::uint8_t channel, std::uint8_t key, float velocity);
+    void noteOn(double seconds, std::uint8_t channel, std::uint8_t key, float velocity, std::uint16_t device = 0);
     void noteOff(double seconds, std::uint8_t channel, std::uint8_t key);
-    void sustain(double seconds, std::uint8_t channel, bool down);
+    void sustain(double seconds, std::uint8_t channel, bool down, std::uint16_t device = 0);
+    // ADR-3419: a device went away or was switched off (control::kAllMidiDevices: every one). Its keys are let go
+    // and its pedal comes up; another device's keys stay.
+    void deviceGone(double seconds, std::uint16_t device);
     void allOff(double seconds, int channel = -1); // -1: every channel
     void clear();
 
@@ -121,6 +124,7 @@ private:
         std::uint8_t channel = 0;
         std::uint8_t key = 0;
         bool released = false; // the key is up but the pedal holds it
+        std::uint16_t device = 0;
     };
     NoteEvent* find(std::uint32_t id);
     void end(std::uint32_t id, double seconds);
@@ -128,6 +132,7 @@ private:
     NoteTrack track_;
     std::vector<Open> open_;
     std::array<bool, 16> pedal_{};
+    std::array<std::uint16_t, 16> pedalDevice_{}; // who put it down
     std::uint32_t nextId_ = 0;
     std::uint64_t received_ = 0;
     double horizon_;
@@ -181,11 +186,16 @@ public:
     void frame(const SonicSetup& setup, LiveTimbre* timbre, signals::SignalBus& bus, double frameSeconds,
                std::uint64_t frameNs, analysis::FeedProvider* feeds = nullptr);
 
+    // The keyboard alone (ADR-3397): no sound is stepped, and only notes.* is published, when `publish` says so.
+    const NoteTrack& frameNotes(const SonicSetup& setup, signals::SignalBus& bus, double frameSeconds, bool publish);
+
     void declare(signals::SignalBus& bus) { runtime_.declare(bus); }
     void setSmoothing(float scale) { runtime_.setTimeScale(scale); }
     void setControls(const ResponseControls& c) { runtime_.setControls(c); } // ADR-1062
     [[nodiscard]] const SonicRuntime& runtime() const { return runtime_; }
     [[nodiscard]] LiveNotes& notes() { return notes_; }
+    [[nodiscard]] const LiveNotes& notes() const { return notes_; }
+    [[nodiscard]] double lastPublish() const { return lastPublish_; }
     [[nodiscard]] Status status(double frameSeconds) const;
     // For the test: what the last `frame` stepped.
     [[nodiscard]] std::size_t lastStepped() const { return lastStepped_; }

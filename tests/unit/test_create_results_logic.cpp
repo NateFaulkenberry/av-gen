@@ -10,6 +10,7 @@
 #include "ui/workspace/render_logic.hpp"
 
 #include "ui/workspace/create_logic.hpp"
+#include "ui/workspace/create_thread_logic.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,6 +21,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 
 using namespace avgen;
 using namespace avgen::ui::workspace;
@@ -405,6 +408,8 @@ TEST_CASE("Create looks for new outputs every 15 s only on screen, and asks noth
     CHECK(asks(std::chrono::seconds(20)) == 0);
     f.unfinishedJobs = 0;
     CHECK(asks(std::chrono::seconds(120)) == 1); // a job finished
+    f.cleanups = 1;
+    CHECK(asks(std::chrono::seconds(120)) == 1); // a clean-up removed files
 
     f.show = true; // a show, whichever workspace is up
     f.visible = true;
@@ -425,4 +430,75 @@ TEST_CASE("a result whose standing is not known is neither current nor older", "
     REQUIRE(parsed.size() == 1);
     CHECK_FALSE(parsed[0].currentKnown);
     CHECK(standingOf(parsed[0]) == OutputStanding::Unknown);
+}
+
+// ADR-3385: a clip of the review set is listed by its job; its kept moments share the job's place and name.
+TEST_CASE("the kept moments of a review clip stay in its iteration, each under its own name", "[create][results][cleanup]") {
+    const std::string kMark = "/p/.avgen/studio/kept/mark-" + std::string(32, 'a') + "-";
+    json clip = file("/p/renders/review/it1-1.mp4", false);
+    clip["smallCopies"] = {kMark + "600.jpg", kMark + "900.jpg"};
+    const std::vector<IterationWindow> windows{{"it1", 1, *parseIsoTime("2026-12-06T09:00:00Z"), *parseIsoTime("2026-12-06T09:30:00Z")}};
+    const std::map<std::string, ResultAttachment> attached{{"r", {"it1", "chorus", 12.0}}};
+    // Rendered after the iteration's outcome, as the review set is.
+    const auto groups = groupResults(parseOutputs(json{{"outputs", {output("r", "sequence", "2026-12-06T10:00:00Z", {clip})}}}), windows,
+                                     ResultFilter::Everything, {}, attached);
+    REQUIRE(groups.size() == 1);
+    CHECK(groups[0].n == 1);
+    REQUIRE(groups[0].cards.size() == 2);
+    std::set<std::string> titles;
+    for (const ResultCard& c : groups[0].cards) {
+        titles.insert(c.title);
+        CHECK(c.moment == "chorus");
+    }
+    CHECK(titles == std::set<std::string>{"chorus, 0.60 s", "chorus, 0.90 s"});
+}
+
+// ADR-3385: what the clean-up left of an older result.
+TEST_CASE("a removed result shows the small copy that was kept, and says so; without one it is missing", "[create][results][cleanup]") {
+    const std::string kMark = "/p/.avgen/studio/kept/mark-" + std::string(32, 'a') + "-";
+    json kept = file("/p/renders/a.png", false, 0);
+    kept["smallCopies"] = {"/p/.avgen/studio/kept/pic-1.jpg"};
+    json clip = file("/p/renders/b.mp4", false);
+    clip["smallCopies"] = {kMark + "600.jpg", kMark + "900.jpg"};
+    const auto cards = parseOutputs(json{{"outputs", {output("a", "capture", "2026-12-06T10:00:00Z", {kept}),
+                                                      output("b", "sequence", "2026-12-06T10:00:00Z", {clip}),
+                                                      output("c", "capture", "2026-12-06T10:00:00Z", {file("/p/renders/c.png", false, 0)})}}});
+    REQUIRE(cards.size() == 4);
+    CHECK(cards[0].present);
+    CHECK(cards[0].small);
+    CHECK(cards[0].image == "/p/.avgen/studio/kept/pic-1.jpg");
+    CHECK(cards[1].present);
+    CHECK(cards[1].kind == ResultKind::Still); // the marked moment, not a clip that cannot play
+    CHECK(cards[1].image == kMark + "600.jpg");
+    CHECK(cards[1].video.empty());
+    CHECK(cards[1].job == "b");
+    CHECK(cards[2].present); // the second marked moment has a card of its own
+    CHECK(cards[2].small);
+    CHECK(cards[2].image == kMark + "900.jpg");
+    CHECK(cards[2].job != "b");
+    CHECK(cards[0].title == "a"); // the result's own name, not its small copy's
+    CHECK(cards[1].title == "b, 0.60 s");
+    CHECK(cards[2].title == "b, 0.90 s");
+    CHECK_FALSE(cards[3].present);
+    CHECK_FALSE(cards[3].small);
+
+    // Each shows the notes made at its moment, and a click on a note finds its picture.
+    Note early, late;
+    early.source = late.source = "result";
+    early.outputJob = late.outputJob = "b";
+    early.outputClipTime = 0.6;
+    late.outputClipTime = 0.9;
+    CHECK(noteOnCard(early, cards[1]));
+    CHECK_FALSE(noteOnCard(late, cards[1]));
+    CHECK(noteOnCard(late, cards[2]));
+    CHECK_FALSE(noteOnCard(early, cards[2]));
+    CHECK_FALSE(noteOnCard(late, cards[0]));
+    const std::vector<ResultGroup> groups{ResultGroup{"Other results", {}, 0, cards}};
+    CHECK(cardForNote(early, groups) == "b");
+    CHECK(cardForNote(late, groups) == cards[2].job);
+    Note fresh = early; // one made on the kept picture itself
+    fresh.outputJob = cards[2].job;
+    fresh.outputClipTime.reset();
+    CHECK(noteOnCard(fresh, cards[2]));
+    CHECK_FALSE(noteOnCard(fresh, cards[1]));
 }

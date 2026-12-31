@@ -9,6 +9,7 @@
 //   6. [.perf] its cost at 1080p, one volume and three.
 #include "core/log.hpp"
 #include "gpu/context.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "scene/scene.hpp"
@@ -21,12 +22,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -178,7 +182,132 @@ std::filesystem::path scratch(const char* name) {
     return dir;
 }
 
+// ADR-3384: a frame of smoke, drawn on the live tiers by a pipeline without the environment's self-shadow, the tornado
+// and the vortex. Two shaded balls and, when asked, a ground fog through them.
+scene::Scene smokeScene(bool withFog) {
+    scene::Scene s = emptyScene();
+    addLight(s, {-1.0f, -0.3f, -0.4f}, 6.0f);
+    scene::PunctualLight lamp; // one whose range ends inside the picture
+    lamp.type = scene::PunctualLight::Type::Point;
+    lamp.position = {-14.0f, 2.0f, 4.0f};
+    lamp.range = 12.0f;
+    lamp.intensity = 300.0f;
+    lamp.color = {1.0f, 0.4f, 0.1f};
+    lamp.volumetricStrength = 1.0f;
+    s.addLight(lamp);
+    addGrid(s, "ball", [](glm::vec3 c) { return std::max(0.0f, 1.0f - glm::length(c)); });
+    for (int i = 0; i < 2; ++i) {
+        Placed p;
+        p.centre = {static_cast<float>(i) * 16.0f - 8.0f, 0.0f, 0.0f};
+        p.size = glm::vec3(14.0f);
+        p.shadow = 1.0f;
+        p.grid = "ballDensity";
+        place(s, p, "ball" + std::to_string(i));
+    }
+    if (withFog) {
+        world::EffectInstance e = world::makeEffect(world::EffectKind::VolumetricFog, "bank");
+        e.vortex.field.radius = 30.0f;
+        e.vortex.field.thickness = 10.0f;
+        e.vortex.density = 0.6f;
+        e.vortex.emission = 0.2f;
+        e.vortex.scattering = 1.0f;
+        world::packMediumSlot(e, 1.0f, s.atmospherics.media[s.atmospherics.mediumCount++]);
+    }
+    return s;
+}
+
+float worstDifference(const gpu::ImageF& a, const gpu::ImageF& b) {
+    float worst = 0.0f;
+    for (std::uint32_t y = 0; y < kSize; ++y) {
+        for (std::uint32_t x = 0; x < kSize; ++x) {
+            const glm::vec3 d = glm::abs(rgbAt(a, x, y) - rgbAt(b, x, y));
+            worst = std::max({worst, d.r, d.g, d.b});
+        }
+    }
+    return worst;
+}
+
 } // namespace
+
+TEST_CASE("a frame of smoke is drawn without what it does not use, and is the same picture",
+          "[volume][gpu][adr3384]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    rendering::QualitySettings q = rendering::QualitySettings::forTier(rendering::QualityTier::High);
+    for (const bool withFog : {false, true}) {
+        INFO("with fog: " << withFog);
+        const scene::Scene s = smokeScene(withFog);
+        q.volumeSpecialised = true;
+        renderer.setQualitySettings(q);
+        const gpu::ImageF special = shot(renderer, s);
+        CHECK(renderer.stats().volume.smokeMarch);
+        CHECK_FALSE(renderer.stats().volume.plainMarch);
+        CHECK(renderer.stats().volume.placedShaded == 1);
+        q.volumeSpecialised = false;
+        renderer.setQualitySettings(q);
+        const gpu::ImageF general = shot(renderer, s);
+        CHECK_FALSE(renderer.stats().volume.smokeMarch);
+        CHECK(luma(meanOf(general, 20, 40, 76, 56)) > 0.02f); // two black frames are identical for free
+        CHECK(worstDifference(special, general) < 0.002f);    // under half a level of 255: rounding, never a shape
+        // and the shadow is in it: the same smoke unshaded is another picture
+        scene::Scene unshaded = s;
+        for (std::size_t slot = 0; slot < 2; ++slot) {
+            unshaded.atmospherics.media[slot].lane[4].z = 0.0f;
+        }
+        q.volumeSpecialised = true;
+        renderer.setQualitySettings(q);
+        CHECK(worstDifference(special, shot(renderer, unshaded)) > 0.01f);
+        CHECK(renderer.stats().volume.smokeMarch);
+    }
+    renderer.setQualitySettings(rendering::QualitySettings::forTier(rendering::QualityTier::Offline));
+    (void)shot(renderer, smokeScene(true));
+    CHECK_FALSE(renderer.stats().volume.smokeMarch); // an offline picture keeps the shader as it is written
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("a medium added to smoke, or taken away, while playing never waits for a pipeline or changes the rest",
+          "[volume][gpu][adr3384]") {
+    // The live editor's mode: the smoke's pipeline compiles behind the frames and the general one draws until it lands.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    renderer.setInteractivePipelineDeferral(true);
+    renderer.setQualitySettings(rendering::QualitySettings::forTier(rendering::QualityTier::High));
+    const scene::Scene smoke = smokeScene(false);
+    const auto land = [&] {
+        for (int i = 0; i < 6000 && renderer.volumes().pendingPipelines() > 0; ++i) {
+            ctx->processEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        REQUIRE(renderer.volumes().pendingPipelines() == 0);
+    };
+    const gpu::ImageF before = shot(renderer, smoke); // asked for, and drawn without waiting
+    CHECK_FALSE(renderer.stats().volume.smokeMarch);
+    land();
+    const gpu::ImageF after = shot(renderer, smoke);
+    CHECK(renderer.stats().volume.smokeMarch);
+    CHECK(worstDifference(before, after) < 0.002f); // no pop as it goes over
+
+    gpu::clearPipelineStartLog();
+    (void)shot(renderer, smokeScene(true)); // a fog beside it: the same pipeline
+    CHECK(renderer.stats().volume.smokeMarch);
+    scene::Scene stormy = smoke; // a vortex: the general one, in this frame
+    world::packMediumSlot(world::makeEffect(world::EffectKind::Vortex, "vortex"), 1.0f,
+                          stormy.atmospherics.media[stormy.atmospherics.mediumCount++]);
+    (void)shot(renderer, stormy);
+    CHECK_FALSE(renderer.stats().volume.smokeMarch);
+    const gpu::ImageF back = shot(renderer, smoke);
+    CHECK(renderer.stats().volume.smokeMarch);
+    CHECK(worstDifference(back, after) == 0.0f);
+    for (const std::string& label : gpu::pipelineStartLog()) { // nothing was compiled for any of it
+        INFO(label);
+        CHECK(label.find("volume") == std::string::npos);
+    }
+    CHECK(ctx->errorCount() == 0);
+}
 
 TEST_CASE("a coloured volume shows its colour where it stands and nothing outside its box",
           "[volume][gpu][adr3176]") {
@@ -307,6 +436,41 @@ TEST_CASE("a volume glows with no light in the scene, and its glow follows a tem
         INFO("hot " << hot.b << " cold " << cold.b);
         CHECK(hot.b > 0.02f);
         CHECK(cold.b < hot.b * 0.15f);
+    }
+    CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("smoke behind a lamp does not shade the light in front of it", "[volume][gpu][adr3384]") {
+    // A lamp in the middle of a box of thin smoke. What the left half gets from it cannot depend on what stands to the
+    // right of the lamp.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    const auto sceneWith = [](float behind) {
+        scene::Scene s = emptyScene();
+        scene::PunctualLight lamp;
+        lamp.type = scene::PunctualLight::Type::Point;
+        lamp.intensity = 200.0f;
+        lamp.volumetricStrength = 1.0f;
+        s.addLight(lamp);
+        addGrid(s, "smoke", [behind](glm::vec3 c) { return c.x > 0.3f ? behind : 0.1f; });
+        Placed p;
+        p.size = glm::vec3(14.0f);
+        p.shadow = 1.0f;
+        p.grid = "smokeDensity";
+        place(s, p, "smoke");
+        return s;
+    };
+    for (const rendering::QualityTier tier : {rendering::QualityTier::High, rendering::QualityTier::Offline}) {
+        INFO("tier " << static_cast<int>(tier));
+        renderer.setQualitySettings(rendering::QualitySettings::forTier(tier));
+        const auto left = [](const gpu::ImageF& i) { return luma(meanOf(i, 34, 40, 44, 56)); };
+        const float open = left(shot(renderer, sceneWith(0.1f)));
+        const float backed = left(shot(renderer, sceneWith(6.0f)));
+        INFO("thin smoke all through " << open << ", thick smoke behind the lamp " << backed);
+        CHECK(open > 0.005f);
+        CHECK(std::abs(backed - open) < open * 0.01f);
     }
     CHECK(ctx->errorCount() == 0);
 }

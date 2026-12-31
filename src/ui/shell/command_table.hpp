@@ -25,6 +25,7 @@ inline constexpr const char* kNewProject = "file.new_project";
 inline constexpr const char* kOpenProject = "file.open_project";
 inline constexpr const char* kSaveProject = "file.save_project";
 inline constexpr const char* kSaveProjectAs = "file.save_project_as";
+inline constexpr const char* kExportProject = "file.export_project";
 inline constexpr const char* kUndo = "edit.undo";
 inline constexpr const char* kRedo = "edit.redo";
 inline constexpr const char* kGoTo = "view.go_to";
@@ -35,6 +36,7 @@ inline constexpr const char* kNotifications = "view.notifications";
 inline constexpr const char* kResetWorkspace = "view.reset_workspace";
 inline constexpr const char* kSettings = "studio.settings";
 inline constexpr const char* kExit = "file.exit";
+inline constexpr const char* kAbout = "help.about"; // ADR-3415
 inline constexpr const char* kToggleTimelineGroup = "timeline.toggle_group"; // ADR-3012
 inline constexpr const char* kRevealTimelineTrack = "timeline.reveal_selected"; // ADR-3012
 } // namespace cmd

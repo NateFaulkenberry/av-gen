@@ -152,6 +152,7 @@ struct AudioInput::Impl {
 
     AnalysisStream stream{kAnalysisCapacity};
     std::vector<float> monoScratch; // kScratchFrames
+    StereoHistory history; // ADR-3395: the same sound, left and right, for drawing
 
     // ---- ADR-1521: the sources and the backend path ----
     struct Tap {
@@ -217,6 +218,15 @@ void AudioInput::Impl::capture(const float* in, std::uint32_t frameCount) {
     inTap.fetch_sub(1);
     const float g = gain.load(std::memory_order_relaxed);
     const float scale = g / static_cast<float>(channels);
+    history.begin(frameCount);
+    for (std::size_t f = 0; f < frameCount; ++f) {
+        const float* frame = in + f * channels;
+        float left = 0.0f;
+        float right = 0.0f;
+        foldToStereo(channels, [frame](std::size_t c) { return frame[c]; }, left, right);
+        history.put(f, left * g, right * g);
+    }
+    history.end();
     float blockPeak = 0.0f;
     std::uint32_t remaining = frameCount;
     const float* src = in;
@@ -289,6 +299,18 @@ void AudioInput::Impl::capturePlanar(const float* const* in, std::uint32_t chann
     const float g = gain.load(std::memory_order_relaxed);
     const bool chosen = !mainUsed.empty();
     const float scale = g / static_cast<float>(chosen ? mainUsed.size() : channelCount);
+    history.begin(frameCount);
+    for (std::size_t f = 0; f < frameCount; ++f) {
+        float left = 0.0f;
+        float right = 0.0f;
+        if (chosen) {
+            foldToStereo(mainUsed.size(), [&](std::size_t c) { return in[mainUsed[c]][f]; }, left, right);
+        } else {
+            foldToStereo(channelCount, [&](std::size_t c) { return in[c][f]; }, left, right);
+        }
+        history.put(f, left * g, right * g);
+    }
+    history.end();
     float blockPeak = 0.0f;
     std::uint32_t done = 0;
     while (done < frameCount) {
@@ -539,6 +561,7 @@ Result<void> AudioInput::open(const std::string& deviceName, std::uint32_t sampl
     s.peak.store(0.0f, std::memory_order_relaxed);
     // The producer is idle (device not started): the next samples start at frame 0.
     s.stream.markDiscontinuity(0);
+    s.history.clear();
     s.expectedSampleTime = -1.0;
     s.rebuildTaps(); // ADR-1521: the sources set before the open (release() cleared the last device's taps)
     s.blocks.store(0);
@@ -614,6 +637,10 @@ float AudioInput::lastPeak() const {
     return impl_->peak.load(std::memory_order_relaxed);
 }
 
+const StereoHistory& AudioInput::history() const {
+    return impl_->history;
+}
+
 AnalysisStream& AudioInput::analysisStream() {
     return impl_->stream;
 }
@@ -660,6 +687,7 @@ Result<void> AudioInput::openBackend(std::unique_ptr<CaptureBackend> backend) {
     s.callbackMean.store(0.0);
     s.callbackMax.store(0.0);
     s.stream.markDiscontinuity(0);
+    s.history.clear();
     s.expectedSampleTime = -1.0;
     s.rebuildTaps();
     if (auto r = s.backend->start(); !r) {

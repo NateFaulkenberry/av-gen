@@ -58,7 +58,7 @@ void rootEntries(std::vector<TypingEntry>& e) {
                           "drop"),
                   "ADR-330: the node edits a project makes to the scene file it names by path."));
     add(e, "/lights", untyped("The session's authored lights, when they differ from the scene file's."));
-    for (const char* key : {"cameraDirection", "staging", "states", "palette", "director", "worldMacros",
+    for (const char* key : {"cameraDirection", "staging", "states", "palette", "harmony", "director", "worldMacros",
                             "composition"}) {
         add(e, std::string("/") + key, untyped());
     }
@@ -163,6 +163,10 @@ void rootEntries(std::vector<TypingEntry>& e) {
                       "Status \"yours\" is the person's own text; \"draft\" is an assistant's. Written only when some "
                       "field has text. Not patchable: assistants use project.set_creative_direction."));
     }
+    add(e, "/lookPickers",
+        untyped("ADR-3391: pickers that choose looks and do not repeat one while there is another: slots (shader layers, "
+                "values of a parameter, a number in a range), triggers, seed and favourites. Written only when there is "
+                "one. Not patchable: look_picker.set and look_picker.remove write it."));
     add(e, "/approved",
         described(json{{"type", "array"},
                        {"items", object({{"id", string("\"a1\", \"a2\", ...")},

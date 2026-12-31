@@ -11,10 +11,16 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <unistd.h>
+
+#include <cstdlib>
+#include <filesystem>
+
 using namespace avgen;
 using namespace avgen::ui::workspace;
 using nlohmann::json;
 namespace us = avgen::ui::session;
+namespace fs = std::filesystem;
 
 TEST_CASE("The form builds render.start's arguments and sends only what was set", "[ui][render]") {
     RenderForm form;
@@ -271,6 +277,49 @@ TEST_CASE("Choose...: a path inside the project folder is kept relative to it", 
     CHECK(pathForForm("", "/p/film").empty());
 }
 
+TEST_CASE("Only a path the person named outside the project opens a folder", "[ui][render][render-folder]") {
+    std::string name = (fs::temp_directory_path() / "avgen-output-place-XXXXXX").string();
+    const fs::path home = fs::weakly_canonical(::mkdtemp(name.data()));
+    const fs::path film = home / "film";
+    const fs::path desktop = home / "Desktop";
+    fs::create_directories(film);
+    fs::create_directories(desktop / "frames");
+    const auto place = [&](const std::string& path, RenderOutputKind kind, bool persons = true) {
+        RenderForm form;
+        form.output = kind;
+        form.path = path;
+        form.personPath = persons ? path : "";
+        return outputPlace(form, film, home);
+    };
+    const auto video = RenderOutputKind::Video;
+    const auto frames = RenderOutputKind::Png;
+
+    const std::string mov = (desktop / "a.mov").string();
+    CHECK(place(mov, video).folder == desktop);
+    CHECK(place(mov, video).path == mov);
+    CHECK(place((desktop / "frames").string(), frames).folder == desktop / "frames");
+    CHECK(place((desktop / "frames").string() + "/", frames).folder == desktop / "frames");
+    CHECK(place((desktop / "new").string(), frames).folder == desktop / "new");
+    CHECK_FALSE(fs::exists(desktop / "new")); // asking makes nothing
+    CHECK(place("~/Desktop/a.mov", video).path == mov);
+    CHECK(place("~/Desktop/a.mov", video).folder == desktop);
+    CHECK(place("../Desktop/a.mov", video).path == mov);
+    CHECK(place("../Desktop/a.mov", video).folder == desktop);
+
+    // Inside the project, no path, or a path that is not the person's: as it was, and nothing opens.
+    for (const auto& p : {place("renders/a.mov", video), place((film / "a.mov").string(), video), place("", video),
+                          place("..frames", frames), place(mov, video, false)}) {
+        CHECK_FALSE(p.folder);
+        CHECK(p.problem.empty());
+    }
+    CHECK(place(mov, video, false).path == mov);
+
+    CHECK(place((desktop / "no" / "a.mov").string(), video).problem == "There is no folder " + (desktop / "no").string() + ".");
+    CHECK_FALSE(place((desktop / "no" / "a.mov").string(), video).folder);
+    std::error_code ec;
+    fs::remove_all(home, ec);
+}
+
 TEST_CASE("A take is rendered by name, whole, through the film's camera", "[ui][render][take]") {
     RenderForm form;
     form.take = "night one";
@@ -289,4 +338,31 @@ TEST_CASE("A take is rendered by name, whole, through the film's camera", "[ui][
     CHECK(built.label == "night one video, Raster");
     form.takeOffsetMs = 20.0;
     CHECK((*buildStartRequest(form, 0.0, "T").args)["offsetMs"] == 20.0);
+}
+
+TEST_CASE("a video with no place of its own goes to the folder in Settings", "[render][videos]") {
+    RenderForm form;
+    form.output = RenderOutputKind::Video;
+    CHECK(inVideosFolder(form, {}, "Tide", "T1").path.empty());
+    const RenderForm video = inVideosFolder(form, "/films", "Tide", "T1");
+    CHECK(video.path == "/films/Tide T1.mp4");
+    CHECK(outputPlace(video, "/work/Tide.avgen", {}).problem == "There is no folder /films.");
+    form.path = form.personPath = "renders/mine.mp4";
+    CHECK(inVideosFolder(form, "/films", "Tide", "T1").path == "renders/mine.mp4");
+    RenderForm frames;
+    frames.output = RenderOutputKind::Png;
+    CHECK(inVideosFolder(frames, "/films", "Tide", "T1").path.empty());
+}
+
+TEST_CASE("Renders that wait in the queue go with a renamed project", "[render][moved][follow]") {
+    RenderQueue q;
+    RenderForm inside;
+    inside.path = "/p/Show.avgen/renders/a.mp4";
+    RenderForm outside;
+    outside.path = "/p/Show.avgen-old/a.mp4"; // only begins like the project
+    q.add(inside, "inside");
+    q.add(outside, "outside");
+    q.projectMoved({"/p/Show.avgen", "/q/Late.avgen"});
+    CHECK(q.take()->form.path == "/q/Late.avgen/renders/a.mp4");
+    CHECK(q.take()->form.path == "/p/Show.avgen-old/a.mp4");
 }

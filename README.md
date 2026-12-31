@@ -67,7 +67,7 @@ python3 tools/make_test_audio.py /tmp/track.wav        # deterministic 120 BPM t
 ./build/debug/src/avgen --scene DamagedHelmet.glb --env studio.hdr --audio /tmp/track.wav --play
 ./build/debug/src/avgen --headless --audio /tmp/track.wav --frames 300 --fps 30 --capture out.png
 ./build/debug/src/avgen --project show.json --play                 # restores audio, scene, environment and everything else
-./build/debug/src/avgen --project show.json --export-bundle ./show_bundle   # self-contained folder
+./build/debug/src/avgen --project show.json --export-project ./Show.avgen   # a copy to share
 ./build/debug/src/avgen --project show.json --render renders/show.mov --codec prores422   # offline video
 ./build/debug/src/avgen --project show.json --render renders/frames --size 3840x2160 --fps 60 --range 10:20
 ./build/debug/src/avgen --project show.json --render renders/exr --format exr                  # scene-linear EXRs

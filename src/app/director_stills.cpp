@@ -169,7 +169,8 @@ Result<ShotStillsReport> renderShotStills(gpu::Context& context, gpu::ShaderLibr
     if (context.renderAborts() > 0) {
         return fail("stills: macOS stopped GPU work of this AV Gen; save the project and restart it to render again");
     }
-    rendering::SceneRenderer renderer(context, shaders);
+    gpu::ShaderLibrary forRenders = shaders.forRenders();
+    rendering::SceneRenderer renderer(context, forRenders);
     renderer.setSplitSubmissions(true);
     if (auto r = renderer.init(); !r) {
         return fail("stills: renderer: {}", r.error().message);
@@ -199,7 +200,7 @@ Result<ShotStillsReport> renderShotStills(gpu::Context& context, gpu::ShaderLibr
 namespace avgen::app {
 
 StillsSession::StillsSession(gpu::Context& context, gpu::ShaderLibrary& shaders, std::filesystem::path scratchDir)
-    : context_(context), shaders_(shaders), scratchDir_(std::move(scratchDir)) {}
+    : context_(context), shaders_(shaders.forRenders()), scratchDir_(std::move(scratchDir)) {}
 
 StillsSession::~StillsSession() {
     cancel_ = true;
@@ -334,7 +335,7 @@ void StillsSession::finishIfDone() {
     }
 }
 
-StillsSession::Progress StillsSession::step() {
+StillsSession::Progress StillsSession::step(bool mayCompile) {
     Progress p;
     std::unique_lock lock(mutex_);
     p.task = task_;
@@ -356,6 +357,34 @@ StillsSession::Progress StillsSession::step() {
             return p;
         }
         if (renderer_ == nullptr) {
+            // Its pipelines first, without this frame waiting for them.
+            auto state = rendering::RendererPrime::State::Waiting;
+            if (mayCompile) {
+                if (!prime_) {
+                    prime_ = std::make_unique<rendering::RendererPrime>(context_, shaders_);
+                }
+                const auto r = prime_->step();
+                if (!r) {
+                    prime_.reset();
+                    lock.lock();
+                    stage_ = Stage::Failed;
+                    error_ = r.error().message;
+                    cv_.notify_all();
+                    p.failed = true;
+                    p.phase = error_;
+                    return p;
+                }
+                state = *r;
+            }
+            if (state != rendering::RendererPrime::State::Done) {
+                lock.lock();
+                p.done = done_;
+                p.busy = true;
+                p.phase = "Preparing";
+                mainMs_ += since(start);
+                return p;
+            }
+            prime_.reset();
             renderer_ = std::make_unique<rendering::SceneRenderer>(context_, shaders_);
             renderer_->setSplitSubmissions(true);
             if (auto r = renderer_->init(); !r) {

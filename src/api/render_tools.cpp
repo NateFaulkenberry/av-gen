@@ -34,6 +34,7 @@
 #include "api/view_host.hpp"
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
+#include "assets/small_copies.hpp"
 #include "take/take_audio.hpp"
 #include "core/hash.hpp"
 #include "core/time.hpp"
@@ -543,6 +544,8 @@ json renderCameraJson(const RenderRequest& q) {
 
 namespace {
 
+constexpr std::uint64_t kMostAgentFrames = 120;
+
 ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& tool, RenderRequest request,
                   const fs::path& reported, const std::function<Result<void>(const fs::path&)>& amend = {}) {
     Session* session = ctx.session();
@@ -558,6 +561,20 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
     request.preRoll = args.value("preRoll", true); // ADR-2235
     if (!(request.fps > 0.0) || request.width == 0 || request.height == 0) {
         return ToolResult::failure(ToolErrorCode::InvalidArguments, "fps, width and height must be positive");
+    }
+    // ADR-3385: a folder of frames is some fifty times the size of a clip of them. Studio's own agents check motion on a
+    // clip; a person's render, a short run and frames the person asked for are never refused.
+    const bool wanted = args.value("deliverFrames", false);
+    const std::uint64_t asked = framesIn(request.startSeconds, request.endSeconds, request.fps);
+    if (tool == "render.start" && request.format != RenderFormat::Video && !wanted && asked > kMostAgentFrames &&
+        session->client().kind == ClientKind::StudioAgent) {
+        return ToolResult::failure(
+            ToolErrorCode::InvalidArguments,
+            fmt::format("{} frames as pictures is too many for a check (at most {})", asked, kMostAgentFrames),
+            "render a clip instead: output \"video\" with a .mp4 path, then look at it with footage.look (`consecutive`, `part`). A clip "
+            "loses about a tenth of the finest shimmer, so judge flicker smaller than a pixel on a few PNG frames of the worst "
+            "moment. If the person asked for the frames themselves, pass deliverFrames: true",
+            json{{"field", "output"}});
     }
     if (auto refused = cameraAndView(args, ctx, request)) {
         return std::move(*refused);
@@ -613,6 +630,9 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                     {"renderer", rendererName(request.renderer)},
                     {"pathtrace", traceJson(request)},
                     {"path", reported.string()}};
+    if (wanted) {
+        normalised["deliverFrames"] = true; // the clean-up leaves these alone
+    }
     // ADR-2163: what this job renders, fixed now: the documents as document.get hashes them, the revisions, the
     // engine, the session, the effective tier and the snapshot's own hash.
     std::error_code ec;
@@ -880,7 +900,7 @@ json openSceneHash(Host* host, const ai::CancelToken& cancel) {
     return hash;
 }
 
-ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool verify, std::size_t limit,
+ToolResult outputsUnder(const fs::path& under, const fs::path& project, const std::string& onlyJob, bool verify, std::size_t limit,
                         const std::function<json()>& sceneHash);
 
 // ADR-3362: the host thread only says which folder and which scene; the walk and the parsing are the caller's.
@@ -899,22 +919,23 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
                                        "pass under: a folder to search, or open a project", json{{"field", "under"}});
         }
     }
+    const fs::path project = ctx.paths().projectFolder();
     const std::string onlyJob = args.value("job", std::string{});
     const bool verify = args.value("verify", false);
     const std::size_t limit = static_cast<std::size_t>(std::max<std::int64_t>(1, args.value("limit", std::int64_t{200})));
     if (ctx.session() == nullptr) {
         app::Engine& engine = ctx.engine();
-        return outputsUnder(under, onlyJob, verify, limit, [&] {
+        return outputsUnder(under, project, onlyJob, verify, limit, [&] {
             return engine.composition() != nullptr ? json(documentHash(engine.composition()->toJson())) : json(nullptr);
         });
     }
-    auto rest = [under, onlyJob, verify, limit, host = &ctx.session()->host(), cancel = ctx.cancel()] {
-        return outputsUnder(under, onlyJob, verify, limit, [host, &cancel] { return openSceneHash(host, cancel); });
+    auto rest = [under, project, onlyJob, verify, limit, host = &ctx.session()->host(), cancel = ctx.cancel()] {
+        return outputsUnder(under, project, onlyJob, verify, limit, [host, &cancel] { return openSceneHash(host, cancel); });
     };
     return ctx.finishElsewhere(rest) ? ToolResult::ok(json::object(), "") : rest();
 }
 
-ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool verify, std::size_t limit,
+ToolResult outputsUnder(const fs::path& under, const fs::path& project, const std::string& onlyJob, bool verify, std::size_t limit,
                         const std::function<json()>& sceneHash) {
     std::vector<fs::path> manifests;
     std::error_code ec;
@@ -947,6 +968,12 @@ ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool 
                    {"present", fs::is_regular_file(file, ec)}};
             if (o.contains("frame")) {
                 f["frame"] = o["frame"];
+            }
+            if (!f["present"].get<bool>()) {
+                // ADR-3385: an older picture may be kept small, and a clip's marked moments as pictures.
+                if (const auto small = assets::smallCopiesOf(project, file); !small.empty()) {
+                    f["smallCopies"] = small;
+                }
             }
             if (verify) {
                 bool matches = false;
@@ -1126,7 +1153,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped "
         "key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the "
         "same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to "
-        "play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
+        "play a phrase; where the project's colours follow the chord, `harmony` lists each chord it heard and the colours it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
         "without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the "
         "project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, "
         "and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would "
@@ -1267,6 +1294,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"height", schema::integer("Pixels (default: the project's render height; a height alone sets the width the same way)", 1.0, 16384.0)},
                         {"output", schema::string("png or exr (a folder of frames) or video (a file)",
                                                   {"png", "exr", "video"})},
+                        {"deliverFrames", schema::boolean("The person asked for the frames themselves: Studio's agents may then "
+                                                          "render more than 120, and the clean-up leaves them alone. For a "
+                                                          "check of motion render a video and use footage.look")},
                         {"path", schema::string("The folder (png, exr) or movie file (video, .mp4 or .mov); relative "
                                                 "to the project folder; inside a write root")},
                         {"tier", schema::string("Quality tier (default: the project's, normally offline)",
@@ -1450,7 +1480,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "<file>.avgen-render.json for a capture or a video) with the job's id, request, provenance, outputs and "
         "hashes. Searches `under` (default: the open project's folder) up to six folders deep, skipping assets/, "
         "dot folders and visual-review/ (a reviewer's own pictures; name that folder in `under` to list them). `current` says whether the output shows the scene as it is now (its provenance's scene hash "
-        "equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read.",
+        "equals document.get's). `verify` re-hashes each file (`matches`); without it only the manifests are read. Studio's clean-up "
+        "removes older results: a file that is gone (`present` false) may have `smallCopies`, small JPEGs kept in its place.",
         schema::object({{"under", schema::string("A folder (or one manifest) to search; default the project folder")},
                         {"job", schema::string("Only this job id")},
                         {"verify", schema::boolean("Re-hash every file against its manifest (reads every output)")},
@@ -1468,7 +1499,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                        {"current", anything("true or false: made from the scene as it is now. null: not known "
                                                                              "(no scene is open, or it was edited during the show that is running)")},
                                                        {"files", schema::array(anything("{path, frame?, bytes, sha256, "
-                                                                                        "present, matches?}"),
+                                                                                        "present, matches?, smallCopies?}"),
                                                                                "Its files")},
                                                        {"lightSteps", anything("As the job's result; absent when it has none")},
                                                        {"lightRepeats", anything("As the job's result; absent when it has none")},

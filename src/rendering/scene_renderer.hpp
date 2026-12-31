@@ -93,7 +93,11 @@
 #include <unordered_set>
 #include <vector>
 
+namespace avgen::audio {
+struct WaveformWindow;
+}
 namespace avgen::gpu {
+struct PipelinePrime;
 struct BackgroundPipeline;
 }
 
@@ -101,6 +105,7 @@ namespace avgen::gpu {
 class Context;
 class ShaderLibrary;
 } // namespace avgen::gpu
+
 
 namespace avgen::rendering {
 
@@ -116,6 +121,7 @@ struct ShaderFrameInputs {
     // the `frame.beat.w` a material program reads. Not derived from the analysis frame's beat
     // count here, which counted the first tracked beat as beat 1 and put every bar on beat 4.
     float barPhase = 0.0f;
+    const audio::WaveformWindow* waveform = nullptr; // ADR-3395: for `audioWaveform`; null is silence
 };
 
 struct RenderStats {
@@ -666,6 +672,28 @@ struct TextureCompressionStats {
 // The mip chains of one state of a scene's textures, built on worker threads (ADR-3374).
 struct SceneMips;
 
+class SceneRenderer;
+
+// The pipelines a renderer of `shaders` will need, compiled before one is made, without the calling thread waiting for
+// any of them. A render's shaders compile to other pipelines than the live view's, so a render job stepped by a window's
+// frame loop, and the Director's stills, do this first.
+class RendererPrime {
+public:
+    enum class State : std::uint8_t { More, Waiting, Done }; // More: call again, there is asking left to do
+    RendererPrime(gpu::Context& context, gpu::ShaderLibrary& shaders);
+    ~RendererPrime();
+    // One part of a renderer's setup, or a look at the compiles. Fails with the compiler's message.
+    [[nodiscard]] Result<State> step();
+
+private:
+    gpu::Context& context_;
+    gpu::ShaderLibrary& shaders_;
+    std::unique_ptr<SceneRenderer> renderer_;
+    std::shared_ptr<gpu::PipelinePrime> prime_;
+    int part_ = 0;
+    std::chrono::steady_clock::time_point waitingSince_{};
+};
+
 class SceneRenderer {
 public:
     // ADR-3374, for a job stepped by a window's frame loop: the texture upload `render` would make for `scene`, in pieces.
@@ -685,6 +713,9 @@ public:
     // `init()` makes.
     static constexpr int kInitParts = 4;
     [[nodiscard]] Result<void> initPart(int part);
+    // `initPart` for a renderer that only asks for its pipelines and is thrown away (RendererPrime): call inside a
+    // `gpu::PipelinePrimeScope`. The renderer cannot draw.
+    [[nodiscard]] Result<void> primePart(int part) { return initPartImpl(part); }
     // (Re)creates the HDR target. Idempotent for equal sizes.
     [[nodiscard]] Result<void> resize(std::uint32_t width, std::uint32_t height);
     // Invalidates camera/model/AO temporal state after an in-place scene reload.
@@ -989,6 +1020,7 @@ public:
     [[nodiscard]] SkinningRenderer& skinning() { return *skinning_; } // ADR-086
     [[nodiscard]] AoRenderer& ambientOcclusion() { return *ao_; }     // ADR-034
     [[nodiscard]] ShadowMaskRenderer& shadowMask() { return *shadowMask_; } // ADR-087
+    [[nodiscard]] ShadowMaskRenderer& closeCasters() { return *closeCasters_; } // ADR-3376
     // Displays one auxiliary target full-screen instead of the shaded frame (ADR-035).
     void setAuxDebugView(AuxDebugView view) { auxDebugView_ = view; }
     // ADR-1492: the live editor's renderer computes the velocity target only when something reads it this frame --
@@ -1084,6 +1116,13 @@ public:
     // its other passes are cut only when they would hold the display up.
     void setLiveMarchTiming(bool on);
     [[nodiscard]] gpu::WorkSlicer& slicer() { return *slicer_; }
+    // ADR-3386: what the renderer cannot see for itself, given before each of the window's frames.
+    struct WorkContext {
+        std::uint64_t edits = 0;   // the project's authored revision
+        bool show = false;         // people are watching: only an edit has a pass measured again
+        bool besideRender = false; // a render of this process has the GPU too
+    };
+    void setWorkContext(const WorkContext& context) { workContext_ = context; }
     // ADR-3274: why the frame just encoded stopped part way, or empty. Its picture is incomplete and must not be used.
     [[nodiscard]] const std::string& stoppedWork() const;
     [[nodiscard]] bool stoppedTooHeavy() const; // a pass could not be made small enough (the GPU is fine)
@@ -1116,6 +1155,12 @@ public:
     void setInteractivePipelineDeferral(bool on);
     // The on-demand pipelines a frame under that deferral started that are still compiling (zero when none were).
     [[nodiscard]] std::size_t onDemandPipelinesPending() const;
+    // Renders only (never the live window): lit features in the mask from the first frame (foreseenLitFeatures).
+    void setForeseenLitFeatures(std::uint32_t mask) { foreseenLit_ = mask; }
+    // Starts the on-demand pipelines `scene` could need at any time, in its first frame or not (glass, glossy
+    // reflections, unlit and refractive surfaces), with the lit features seen so far. Under the deferral above: a render
+    // job's warm-up, after its first frame, so that its own renderer finds them built.
+    void prepareOnDemandPipelines(const scene::Scene& scene);
     // Keeps the finished ones alive on the device past this renderer, for the next renderer's identical request.
     void retainOnDemandPipelines();
     // ADR-1070, live only. A sky whose colours a performance routes (a chord painting the dusk)
@@ -1309,6 +1354,7 @@ private:
     }
     void updateEnvironment(const scene::Scene& scene);
     void updateSpectrum(const analysis::AnalysisFrame* frame);
+    void updateWaveform(const audio::WaveformWindow* window);
     Result<void> ensurePostTargets(std::uint32_t width, std::uint32_t height);
     wgpu::BindGroup tonemapBindGroupFor(const wgpu::TextureView& view);
     void ensureTonemapBindGroup();
@@ -1321,6 +1367,8 @@ private:
     gpu::Context& context_;
     gpu::ShaderLibrary& shaders_;
     std::unique_ptr<gpu::FrameTimeline> timeline_;
+    WorkContext workContext_;
+    bool liveWindow_ = false; // setLiveMarchTiming
     std::unique_ptr<gpu::WorkSlicer> slicer_; // ADR-3274: cuts the frame's passes; the timeline carries it to them
     // ADR-3274: a pass drawn in bands encodes its draws once per band; only the first band's are counted.
     class DrawCounters {
@@ -1365,8 +1413,10 @@ private:
     // music (a wave on the beat) costs one more variant once, not a variant switch every time it appears.
     std::uint32_t litFeaturesSeen_ = 0;
     std::uint64_t litFeaturesScene_ = 0;
+    std::uint32_t foreseenLit_ = 0; // setForeseenLitFeatures
     std::unique_ptr<AoRenderer> ao_;          // ADR-034
     std::unique_ptr<ShadowMaskRenderer> shadowMask_; // ADR-087
+    std::unique_ptr<ShadowMaskRenderer> closeCasters_; // ADR-3376
     std::unique_ptr<WaterRenderer> water_;           // ADR-099
     std::unique_ptr<EcosystemRenderer> ecosystem_;   // ADR-1200: the first Environment, after pass 1
     std::unique_ptr<AstralRenderer> astral_;         // ADR-1221: the Astral Forge, the second Environment
@@ -1446,6 +1496,8 @@ private:
     gpu::GpuTexture spectrum_;       // binCount x 1 RGBA16F audio spectrum for user shaders
     std::size_t spectrumBins_ = 0;
     std::vector<std::uint16_t> spectrumStaging_;
+    gpu::GpuTexture waveform_;       // ADR-3395: 2048 x 1 RGBA16F, made for the first frame with a layer
+    std::vector<std::uint16_t> waveformStaging_;
     std::uint32_t engineReloads_ = 0;
     scene::TextureId environmentTexture_ = scene::kInvalidTexture;
     const scene::Scene* environmentScene_ = nullptr;
@@ -1529,6 +1581,8 @@ private:
     wgpu::RenderPipeline entitySsrNoCull_;  // ADR-1820
     bool entitySsrFailed_ = false;
     std::uint32_t entitySsrFeatures_ = 0x3FFu;
+    std::array<std::shared_ptr<gpu::BackgroundPipeline>, 2> entitySsrBuilding_;
+    std::uint32_t entitySsrBuildingFeatures_ = 0;
     bool glossySsrLogged_ = false;
     bool waterLogged_ = false; // ADR-2020: the first frame's "water: K surface(s), C cinematic"
     bool glossySsrDrawn_ = false;

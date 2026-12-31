@@ -122,16 +122,10 @@ TEST_CASE("an engine agent asked for a pond makes real water, in one undoable st
 
 TEST_CASE("the capability list says water can be placed", "[integration][ai][water-tools]") {
     PondRig r;
-    const auto caps = r.plane.session().call("capability.list", json::object());
+    const auto caps = r.plane.session().call("capability.list", json{{"domain", "water"}});
     REQUIRE(caps.success);
-    bool seen = false;
-    for (const json& d : caps.result.at("domains")) {
-        if (d.at("id") == "water") {
-            seen = true;
-            CHECK(d.at("supported").get<bool>());
-            CHECK(d.dump().find("scene.create_water") != std::string::npos);
-            CHECK(d.dump().find("Not exposed in this pass") == std::string::npos);
-        }
-    }
-    CHECK(seen);
+    const json& d = caps.result.at("domain");
+    CHECK(d.at("supported").get<bool>());
+    CHECK(d.dump().find("scene.create_water") != std::string::npos);
+    CHECK(d.dump().find("Not exposed in this pass") == std::string::npos);
 }

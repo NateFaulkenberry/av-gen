@@ -55,6 +55,10 @@ Result<void> writePng(const std::filesystem::path& path, std::uint32_t width, st
                       std::span<const std::uint8_t> rgba);
 Result<std::vector<std::uint8_t>> encodePng(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> rgba);
 
+// JPEG from 8-bit RGBA (alpha ignored); `quality` 1 to 100.
+Result<void> writeJpeg(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height,
+                       std::span<const std::uint8_t> rgba, int quality);
+
 // Radiance HDR, float RGBA (alpha ignored). `rgba` must hold width * height * 4 floats.
 Result<void> writeHdr(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height,
                       std::span<const float> rgba);

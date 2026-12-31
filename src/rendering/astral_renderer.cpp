@@ -161,12 +161,48 @@ struct GodPalette {
 glm::vec3 unitLuma(glm::vec3 c) { return c / std::max(glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f)), 1e-4f); }
 GodPalette godPalette(int arch) {
     switch (arch) {
-    case 1: return {{0.80f, 0.97f, 1.12f}, {0.80f, 0.60f, 1.20f}, {0.35f, 0.90f, 1.15f}, {0.78f, 1.00f, 1.20f}, {0.92f, 0.76f, 1.20f}, {0.07f, 0.10f, 0.17f}};
-    case 2: return {{0.78f, 0.50f, 1.05f}, {1.25f, 0.22f, 0.18f}, {1.10f, 0.10f, 0.06f}, {0.74f, 0.42f, 1.12f}, {1.22f, 0.28f, 0.28f}, {0.11f, 0.02f, 0.06f}};
-    case 3: return {{0.55f, 1.15f, 0.78f}, {1.15f, 0.80f, 0.48f}, {0.20f, 1.05f, 0.50f}, {0.48f, 1.16f, 0.68f}, {1.22f, 0.80f, 0.42f}, {0.03f, 0.09f, 0.06f}};
-    case 4: return {{1.18f, 0.92f, 0.52f}, {1.10f, 0.95f, 0.68f}, {1.05f, 0.70f, 0.18f}, {1.28f, 0.94f, 0.40f}, {0.74f, 0.86f, 1.04f}, {0.11f, 0.08f, 0.04f}};
-    case 5: return {{1.15f, 0.80f, 0.75f}, {0.48f, 1.02f, 0.98f}, {0.28f, 1.02f, 0.92f}, {1.26f, 0.74f, 0.58f}, {0.52f, 1.06f, 1.02f}, {0.11f, 0.06f, 0.08f}};
-    default: return {{0.85f, 0.90f, 1.05f}, {0.78f, 0.58f, 1.12f}, {0.65f, 0.42f, 1.05f}, {1.0f, 1.0f, 1.03f}, {0.86f, 0.76f, 1.10f}, {0.08f, 0.08f, 0.13f}};
+    case 1:
+        return {.key = {0.80f, 0.97f, 1.12f},
+                .rim = {0.80f, 0.60f, 1.20f},
+                .eye = {0.35f, 0.90f, 1.15f},
+                .zoneA = {0.78f, 1.00f, 1.20f},
+                .zoneB = {0.92f, 0.76f, 1.20f},
+                .fog = {0.07f, 0.10f, 0.17f}};
+    case 2:
+        return {.key = {0.78f, 0.50f, 1.05f},
+                .rim = {1.25f, 0.22f, 0.18f},
+                .eye = {1.10f, 0.10f, 0.06f},
+                .zoneA = {0.74f, 0.42f, 1.12f},
+                .zoneB = {1.22f, 0.28f, 0.28f},
+                .fog = {0.11f, 0.02f, 0.06f}};
+    case 3:
+        return {.key = {0.55f, 1.15f, 0.78f},
+                .rim = {1.15f, 0.80f, 0.48f},
+                .eye = {0.20f, 1.05f, 0.50f},
+                .zoneA = {0.48f, 1.16f, 0.68f},
+                .zoneB = {1.22f, 0.80f, 0.42f},
+                .fog = {0.03f, 0.09f, 0.06f}};
+    case 4:
+        return {.key = {1.18f, 0.92f, 0.52f},
+                .rim = {1.10f, 0.95f, 0.68f},
+                .eye = {1.05f, 0.70f, 0.18f},
+                .zoneA = {1.28f, 0.94f, 0.40f},
+                .zoneB = {0.74f, 0.86f, 1.04f},
+                .fog = {0.11f, 0.08f, 0.04f}};
+    case 5:
+        return {.key = {1.15f, 0.80f, 0.75f},
+                .rim = {0.48f, 1.02f, 0.98f},
+                .eye = {0.28f, 1.02f, 0.92f},
+                .zoneA = {1.26f, 0.74f, 0.58f},
+                .zoneB = {0.52f, 1.06f, 1.02f},
+                .fog = {0.11f, 0.06f, 0.08f}};
+    default:
+        return {.key = {0.85f, 0.90f, 1.05f},
+                .rim = {0.78f, 0.58f, 1.12f},
+                .eye = {0.65f, 0.42f, 1.05f},
+                .zoneA = {1.0f, 1.0f, 1.03f},
+                .zoneB = {0.86f, 0.76f, 1.10f},
+                .fog = {0.08f, 0.08f, 0.13f}};
     }
 }
 
@@ -180,11 +216,16 @@ struct TierLevers {
 };
 TierLevers leversFor(std::uint32_t tier) {
     switch (std::min<std::uint32_t>(tier, 4)) {
-    case 0: return {1.0f, 20, true, true, true};
-    case 1: return {1.0f, 20, true, false, false};
-    case 2: return {0.7f, 12, true, false, false};
-    case 3: return {0.5f, 8, false, false, false};
-    default: return {0.33f, 0, false, false, false};
+    case 0:
+        return {.particles = 1.0f, .rayTaps = 20, .shards = true, .fullMarch = true, .exactSeek = true};
+    case 1:
+        return {.particles = 1.0f, .rayTaps = 20, .shards = true, .fullMarch = false, .exactSeek = false};
+    case 2:
+        return {.particles = 0.7f, .rayTaps = 12, .shards = true, .fullMarch = false, .exactSeek = false};
+    case 3:
+        return {.particles = 0.5f, .rayTaps = 8, .shards = false, .fullMarch = false, .exactSeek = false};
+    default:
+        return {.particles = 0.33f, .rayTaps = 0, .shards = false, .fullMarch = false, .exactSeek = false};
     }
 }
 
@@ -659,7 +700,7 @@ void AstralRenderer::encode(const EnvironmentFrame& frame) {
     stats_.tier = tier_;
     const TierLevers lv = leversFor(tier_);
 
-    ensureState(Config{a.particles, a.gridRes, a.gridSize});
+    ensureState(Config{.particles = a.particles, .gridRes = a.gridRes, .gridSize = a.gridSize});
     ensureTargets(frame.width, frame.height);
     const auto scaled = static_cast<std::uint32_t>(static_cast<double>(a.particles) * lv.particles * std::clamp(a.density, 0.05f, 1.0f));
     activeN_ = std::clamp<std::uint32_t>(scaled / 256 * 256, 65536u, a.particles);

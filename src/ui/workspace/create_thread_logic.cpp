@@ -288,6 +288,9 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
         out.push_back(std::move(r));
     };
     const auto name = [&](const std::string& account) {
+        if (account == ai::assistantWords(ai::AssistantKind::Gemini).id) {
+            return std::string("your Google account");
+        }
         const std::string l = label ? label(account) : std::string{};
         return l.empty() ? std::string("this account") : l;
     };
@@ -332,7 +335,7 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
         if (const auto pause = claude::pauseOf(*it.task); pause && !it.task->finished()) {
             row(ThreadRowKind::Status, "pause",
                 pause->reason == claude::Pause::Reason::Error
-                    ? std::string("Paused: Claude Code stopped with an error. The work so far is kept.")
+                    ? fmt::format("Paused: {} stopped with an error. The work so far is kept.", ai::assistantWords(pause->assistant).program)
                 : pause->reason == claude::Pause::Reason::SignIn
                     ? fmt::format("Paused: {} needs to sign in again.", name(pause->account))
                     : fmt::format("Paused: {} reached its {}.", name(pause->account), limitName(pause->rateLimitType)));
@@ -702,6 +705,7 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
         return r;
     };
     std::string previousAccount;
+    std::optional<ai::AssistantKind> previousAssistant;
     for (const Iteration& iteration : in.log->iterations()) {
         // ADR-2651: a conversation turn is chat: no section, no number; the person's words and the reply.
         const bool chat = isConversation(iteration);
@@ -722,20 +726,24 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
         }
 
         // An account switch between iterations: the conversation carries on, on the new account.
-        if (!it.account.empty() && !previousAccount.empty() && it.account != previousAccount) {
+        const bool otherAssistant = previousAssistant && *previousAssistant != it.assistant;
+        if (otherAssistant || (!it.account.empty() && !previousAccount.empty() && it.account != previousAccount)) {
             const std::string l = in.accountLabel ? in.accountLabel(it.account) : std::string{};
             ThreadRow r;
             r.kind = ThreadRowKind::Status;
             r.key = it.id + "/account";
             r.iteration = it.id;
             r.n = it.n;
-            r.text = fmt::format("Continues on {}: the account changed; the conversation carries over.",
-                                 l.empty() ? std::string("another account") : l);
+            r.text = otherAssistant // ADR-3400: each keeps its own conversation
+                         ? fmt::format("Continues with {}, which is told what was asked and done before.", ai::assistantWords(it.assistant).name)
+                         : fmt::format("Continues on {}: the account changed; the conversation carries over.",
+                                       l.empty() ? std::string("another account") : l);
             rows.push_back(std::move(r));
         }
         if (!it.account.empty()) {
             previousAccount = it.account;
         }
+        previousAssistant = it.assistant;
 
         // The notes sent with this iteration: listed under the message they went with (its first, unless they say), in the
         // order made.
@@ -1138,7 +1146,7 @@ HeaderState headerFor(const HeaderFacts& f) {
         h.chip = signIn ? "Sign-in needed" : failed ? "Paused: error" : "Paused: usage limit";
         h.role = ChipRole::Held;
         h.agents = "Orchestrator paused";
-        h.activity = signIn ? "Sign in again under Settings > Claude, then resume. Nothing is lost."
+        h.activity = signIn ? fmt::format("Sign in again under {}, then resume. Nothing is lost.", ai::assistantWords(f.pause->assistant).settings)
                      : failed ? "The work so far is kept. Resume, or stop and keep or undo it."
                             : (f.pause && !f.pause->message.empty() ? firstLine(f.pause->message)
                                                                     : std::string("The account reached its limit."));
@@ -1232,7 +1240,8 @@ LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std:
         return b;
     }
     b.shown = true;
-    std::string who = "This account";
+    const bool gemini = pause->assistant == ai::AssistantKind::Gemini;
+    std::string who = gemini ? "Your Google account" : "This account";
     for (const AccountChoice& a : accounts) {
         if (a.id == pause->account && !a.label.empty()) {
             who = a.label;
@@ -1241,7 +1250,7 @@ LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std:
     if (pause->reason == claude::Pause::Reason::SignIn) {
         b.title = fmt::format("{} needs to sign in again.", who);
     } else if (pause->reason == claude::Pause::Reason::Error) {
-        b.title = "Claude Code stopped with an error. The work so far is kept.";
+        b.title = fmt::format("{} stopped with an error. The work so far is kept.", ai::assistantWords(pause->assistant).program);
     } else {
         const std::string when = pause->resetsAt && reset ? reset(*pause->resetsAt) : std::string{};
         b.title = fmt::format("{} reached its {}{}.", who, limitName(pause->rateLimitType),
@@ -1266,6 +1275,12 @@ LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std:
     if (showActive) {
         // A show is running: nothing new starts in front of an audience. Stop keeps what is on screen.
         b.stopOnly = true;
+        return b;
+    }
+    if (gemini) {
+        // One account, and a request never moves to another assistant: the person signs in, or waits, and goes on.
+        b.signIn = pause->reason == claude::Pause::Reason::SignIn;
+        b.resume = b.stopKeep = b.stopUndo = true;
         return b;
     }
     for (const AccountChoice& a : accounts) {

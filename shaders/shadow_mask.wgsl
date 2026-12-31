@@ -24,6 +24,7 @@
 // bound, because the terms this pass computes read both through the frame group exactly as the
 // lit pass does. Group 1 is this pass's own and holds nothing but ShadowMaskUniforms.
 #include "common.wgsl"
+const kCloseCasters: bool = true; // ADR-3376
 #include "shadows.wgsl"
 
 struct ShadowMaskUniforms {
@@ -147,7 +148,11 @@ fn fs_shadow_mask(in: FsIn) -> @location(0) vec4<f32> {
     for (var i = 0u; i < covered; i = i + 1u) {
         let light = sceneLights[i];
         let toLight = -light.directionRange.xyz;
-        let v = shadowFactor(light, worldPos, normal, toLight, depth, rotation, taps);
+        // ADR-3376: the first look, and the second over it.
+        var v = shadowFactor(light, worldPos, normal, toLight, depth, rotation, taps);
+        if (v > 0.0) {
+            v = min(v, closeCasterFactor(light, worldPos, normal, toLight, depth, rotation));
+        }
         if (i == 0u) {
             out.r = v;
         } else if (i == 1u) {

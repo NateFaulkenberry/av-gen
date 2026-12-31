@@ -598,11 +598,16 @@ TEST_CASE("the shadow passes respond to shadow workload", "[.perf][profiler][gpu
     // this density the light arm measured three ticks, and the A/B's answer was then whichever of
     // 4/3, 5/3 and 8/3 the machine felt like that minute.
     scene::Scene one = geometryScene(200, 64, true);
-    one.environment.shadowCascades = 1;
     scene::Scene four = one;
     four.environment.shadowCascades = 4;
 
+    // one cascade is the ceiling's to set: a scene cannot go under its tier (ADR-3376)
+    const rendering::QualitySettings tier = renderer->qualitySettings();
+    rendering::QualitySettings single = tier;
+    single.cascadeCeiling = 1;
+    renderer->setQualitySettings(single);
     const Profile onePass = profile(*renderer, one, 512, 512);
+    renderer->setQualitySettings(tier);
     const Profile fourPass = profile(*renderer, four, 512, 512);
     INFO("1 cascade: " << onePass.stats.shadows.views << " views, "
                        << onePass.stats.geometry.shadow.triangles << " tris, "

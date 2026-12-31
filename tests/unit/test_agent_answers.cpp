@@ -10,6 +10,7 @@
 //   - asset.inspect on an .obj or .fbx said only "not a kind of asset this engine lists"; the recovery now says to
 //     convert it to .glb (the art agent can, in Blender).
 
+#include "ai/capabilities.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/file_access.hpp"
 #include "api/jobs.hpp"
@@ -158,6 +159,51 @@ TEST_CASE("Studio's agents: every default listing, and every page of one, fits o
     }
 }
 
+TEST_CASE("The list of what AV Gen can do comes in pages when it outgrows one reply", "[ai][tools][answers]") {
+    app::Engine engine(app::EngineMode::Offline);
+    ai::ControlPlane plane(engine, nullptr, studioLike());
+    plane.session().pump();
+    const json now = ai::capabilityAnswer(plane.session().tools(), engine, "");
+    json grown = now; // the same build with sixty more domains
+    for (int i = 0; i < 60; ++i) {
+        grown.at("domains").push_back({{"id", "later" + std::to_string(i)}, {"title", "Later"}, {"supported", true},
+                                       {"description", std::string(200, 'x')}, {"edits", {"later.do", "later.undo"}}});
+    }
+    REQUIRE(grown.dump().size() > api::kMcpAnswerBudgetChars);
+    std::vector<std::string> ids;
+    std::size_t offset = 0;
+    int pages = 0;
+    while (true) {
+        REQUIRE(++pages < 10);
+        const json page = ai::capabilityPage(grown, offset);
+        CHECK(page.dump().size() <= ai::kCapabilityPageChars);
+        CHECK(page.contains("features") == (offset == 0));
+        REQUIRE_FALSE(page.at("domains").empty());
+        for (const json& d : page.at("domains")) {
+            ids.push_back(d.at("id").get<std::string>());
+        }
+        if (page.at("nextOffset").is_null()) {
+            CHECK_FALSE(page.contains("moreDomains"));
+            break;
+        }
+        offset = page.at("nextOffset").get<std::size_t>();
+        CHECK(offset == ids.size());
+        CHECK(page.at("moreDomains").size() + ids.size() == grown.at("domains").size()); // one page names all of them
+        CHECK(page.at("moreDomains").at(0) == grown.at("domains").at(offset).at("id"));
+    }
+    CHECK(pages > 1);
+    REQUIRE(ids.size() == grown.at("domains").size());
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        CHECK(ids[i] == grown.at("domains").at(i).at("id").get<std::string>());
+    }
+    const json past = ai::capabilityPage(grown, 1000);
+    CHECK(past.at("domains").empty());
+    CHECK(past.at("nextOffset").is_null());
+    const json small = ai::capabilityPage(grown, 0, 10); // a budget nothing fits still moves on
+    CHECK(small.at("domains").size() == 1);
+    CHECK(small.at("nextOffset") == 1);
+}
+
 TEST_CASE("Studio's agents: every read tool's answer to no arguments fits one reply, or the shaper cuts it",
           "[ai][tools][answers][sweep]") {
     app::Engine engine(app::EngineMode::Offline);
@@ -193,16 +239,20 @@ TEST_CASE("The MCP shaper never hands over an answer bigger than one reply", "[a
     CHECK(shaped.at("content").at(0).at("text").get<std::string>().size() <= api::kMcpAnswerBudgetChars + 200);
     CHECK(envelope.at("success") == true); // what the call did is not changed by how much of it is sent
     CHECK(shaped.at("isError") == false);
-    CHECK(envelope.at("result").is_null());
+    // ADR-3420: the first part of the result, its short fields whole.
+    CHECK(envelope.at("result").at("applied") == true);
+    CHECK(envelope.at("result").at("total") == 7);
+    CHECK(envelope.at("result").at("items").get<std::string>().size() > 10'000);
     REQUIRE_FALSE(envelope.at("warnings").empty());
     const json& warning = envelope.at("warnings").back();
     CHECK(warning.at("code") == "ANSWER_TOO_LARGE");
     const std::string message = warning.at("message").get<std::string>();
     CHECK(message.find("limit") != std::string::npos);
     CHECK(message.find("offset") != std::string::npos);
-    // A cut answer still says what the call did: that it succeeded, and the result's yes/no and number fields.
+    // A cut answer still says what the call did, and what is missing.
     CHECK(message.find("succeeded") != std::string::npos);
-    CHECK(warning.at("result") == json({{"applied", true}, {"total", 7}}));
+    CHECK(warning.at("leftOut").at(0).at("part") == "/result/items");
+    CHECK(warning.at("leftOut").at(0).at("of") == api::kMcpAnswerBudgetChars * 3);
     api::CallResult refused;
     refused.success = false;
     refused.result = nullptr;

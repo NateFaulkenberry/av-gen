@@ -65,6 +65,8 @@ public:
     void closed();
     // The same project was loaded again (a take was played): keep the recovery copy and what is unsaved.
     void adopt();
+    // ADR-3414: the open project's folder has another name now, and the engine works there.
+    void moved(const FolderMove& move);
     // Something to tell the person, once.
     [[nodiscard]] std::optional<std::string> takeNotice();
     [[nodiscard]] const std::filesystem::path& recoveryWritten() const { return recovery_; }
@@ -136,6 +138,8 @@ private:
     std::shared_ptr<Job> job_;
     std::optional<std::string> notice_;
     bool toldChanged_ = false;
+    bool gone_ = false; // ADR-3414: the project's folder was gone at the last look
+    Conditions last_;
 };
 
 } // namespace avgen::app

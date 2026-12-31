@@ -52,7 +52,7 @@ TakePlayer::TakePlayer(Engine& engine, take::Take taken, TakePlayerOptions optio
     for (const take::TakeEvent& e : take_.events) {
         if (e.kind == take::TakeEventKind::Midi || e.kind == take::TakeEventKind::Osc ||
             e.kind == take::TakeEventKind::Transport || e.kind == take::TakeEventKind::Tempo ||
-            e.kind == take::TakeEventKind::BeatMark || e.kind == take::TakeEventKind::Set ||
+            e.kind == take::TakeEventKind::BeatMark || e.kind == take::TakeEventKind::Set || e.kind == take::TakeEventKind::Look ||
             e.kind == take::TakeEventKind::Scene) {
             events_.push_back({clock.nanos(e.hostNs), e});
         }
@@ -271,11 +271,51 @@ void TakePlayer::applySetup(const nlohmann::json& setup) {
         engine_.setLiveSonicSmoothing(setup.value("smoothing", 1.0f));
     }
 
+    // ADR-3392: the looks the take was played with, when it kept them; the pickers choose nothing. An older take's pickers
+    // choose for themselves, the same way every time it plays.
+    looks_.clear();
+    const auto looks = setup.find("looks");
+    engine_.lookPickers_.setRecorded(looks != setup.end() && looks->is_object());
+    if (looks != setup.end() && looks->is_object()) {
+        for (const auto& [name, look] : looks->items()) {
+            if (const params::LookPickerSpec* spec = engine_.lookPickers_.spec(name); spec != nullptr && look.is_object()) {
+                engine_.lookPickers_.showRecorded(name, spec->lookFromJson(look), 0.0f);
+                if (const auto fades = setup.find("fades"); fades != setup.end() && fades->is_object() && fades->contains(name)) {
+                    engine_.lookPickers_.resumeRecorded(name, fades->at(name));
+                }
+            }
+        }
+    }
+
     // Knobs that move a control channel and no parameter.
     for (const auto& [channel, value] : setup.value("controls", nlohmann::json::object()).items()) {
         if (value.is_number()) {
             engine_.controlSource().set(channel, value.get<float>());
         }
+    }
+}
+
+// ADR-3392: one slot of a recorded look; the last one of it shows the whole.
+void TakePlayer::showLook(const take::TakeEvent& e) {
+    const std::string_view text = e.textView();
+    const std::size_t a = text.find('\x1f');
+    const std::size_t b = a == std::string_view::npos ? a : text.find('\x1f', a + 1);
+    if (b == std::string_view::npos || e.argCount < 2) {
+        return;
+    }
+    const std::string picker(text.substr(0, a));
+    const std::string slot(text.substr(a + 1, b - a - 1));
+    nlohmann::json& look = looks_[picker];
+    if (e.argCount > 2) {
+        look[slot] = e.args[2];
+    } else {
+        look[slot] = std::string(text.substr(b + 1));
+    }
+    if (e.args[1] < 0.5f) {
+        if (const params::LookPickerSpec* spec = engine_.lookPickers_.spec(picker); spec != nullptr) {
+            engine_.lookPickers_.showRecorded(picker, spec->lookFromJson(look), e.args[0]);
+        }
+        looks_.erase(picker);
     }
 }
 
@@ -365,6 +405,10 @@ Result<void> TakePlayer::step() {
                 params::setBaseOf(*p, values);
                 write->last = params::baseOf(*p);
                 written_.insert(p->path());
+            }
+        } else if (e.kind == take::TakeEventKind::Look) {
+            if (nextEvent_ + 1 >= lastSwitch) {
+                showLook(e);
             }
         } else if (e.kind == take::TakeEventKind::Osc) {
             control::OscMessage m;
@@ -513,6 +557,7 @@ void TakePlayer::stop() {
     engine_.controlHub_.clock_.reset();     // and the take's count
     engine_.controlHub_.setPlayingMap(std::nullopt);
     engine_.takeRun_ = nullptr;
+    engine_.lookPickers_.setRecorded(false);
     engine_.controlHub_.deviceGeneration_ = ~0ull; // this machine's devices again
     engine_.controlHub_.mappingsChanged();
     if (away_) {

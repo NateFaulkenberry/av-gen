@@ -148,5 +148,9 @@ struct MidiReconcileStats {
 // Case-insensitive "name contains filter"; "" and "*" match everything.
 [[nodiscard]] bool midiFilterMatches(const std::string& filter, const std::string& name);
 [[nodiscard]] bool midiFilterIsWildcard(const std::string& filter);
+// ADR-3419: whether an open input takes a source that appears after it opened: any it does not have yet and its
+// filter matches, under a name filter as under "*".
+[[nodiscard]] bool midiTakesLateSource(bool open, bool alreadyConnected, const std::string& filter,
+                                       const std::string& name);
 
 } // namespace avgen::control::detail

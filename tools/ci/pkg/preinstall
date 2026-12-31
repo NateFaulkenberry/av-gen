@@ -1,0 +1,14 @@
+#!/bin/bash
+# Runs as root before the app is put in place. It only looks, and stops the installation when that is not safe.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+cd / || exit 1
+APP="/Applications/AV Gen.app"
+if [ -L "$APP" ] || { [ -e "$APP" ] && [ ! -d "$APP" ]; }; then
+    echo "AV Gen: $APP is a link or a file, not an app. Move it away and install again."
+    exit 1
+fi
+if ps -axo comm= | grep -Fxq "$APP/Contents/MacOS/avgen"; then
+    echo "AV Gen: it is running. Save, quit it, and install again."
+    exit 1
+fi
+exit 0

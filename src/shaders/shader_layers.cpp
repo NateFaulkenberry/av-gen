@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 namespace avgen::shaders {
@@ -14,6 +15,7 @@ const char* layerStageName(LayerStage stage) {
     case LayerStage::Post: return "post";
     case LayerStage::Late: return "late"; // ADR-1935
     case LayerStage::Surface: return "surface"; // ADR-3345
+    case LayerStage::Over: return "over"; // ADR-3394
     case LayerStage::Background: break;
     }
     return "background";
@@ -32,13 +34,22 @@ Result<LayerStage> layerStageFromName(const std::string& name) {
     if (name == "surface") { // ADR-3345
         return LayerStage::Surface;
     }
+    if (name == "over") { // ADR-3394
+        return LayerStage::Over;
+    }
     return fail("unknown shader stage '{}'", name);
 }
 
 namespace {
 
 // ADR-3345: a surface shader's body is a function of a point on a model, any other's a function of the picture.
+// ADR-3394: and one with an image input a function of a composition layer.
 Result<void> fitsStage(const ParsedShader& parsed, LayerStage stage) {
+    if (!parsed.description.surface && parsed.description.image.empty() == (stage == LayerStage::Over)) {
+        return stage == LayerStage::Over
+                   ? fail("'{}' has the stage over, which redraws a composition layer, and declares no input of TYPE image", parsed.description.name)
+                   : fail("'{}' reads the image '{}', a composition layer: its stage is over", parsed.description.name, parsed.description.image);
+    }
     if (parsed.description.surface == (stage == LayerStage::Surface)) {
         return {};
     }
@@ -171,6 +182,7 @@ void ShaderLayerSet::registerInputs(ShaderLayer& layer, const std::vector<std::v
             d.defaultValue = static_cast<int>(std::lround(component(input.defaultValue, 0, 0.0f)));
             d.hardMin = static_cast<int>(std::lround(component(input.minValue, 0, 0.0f)));
             d.hardMax = static_cast<int>(std::lround(component(input.maxValue, 0, 10.0f)));
+            d.choices = input.choices;
             param = &params_.add(std::move(d));
             break;
         }
@@ -224,6 +236,23 @@ void ShaderLayerSet::registerInputs(ShaderLayer& layer, const std::vector<std::v
         }
         layer.inputParams.push_back(param);
     }
+    if (layer.stage != LayerStage::Surface) { // ADR-3390
+        params::ParamDesc<float> d;
+        d.path = opacityPath(layer.name, desc);
+        d.label = "Opacity";
+        d.defaultValue = 1.0f;
+        d.hardMin = 0.0f;
+        d.hardMax = 1.0f;
+        layer.opacityParam = &params_.add(std::move(d));
+        layer.opacityParam->setBaseComponent(0, layer.keptOpacity);
+        layer.opacityParam->resetFinal();
+    }
+}
+
+std::string ShaderLayerSet::opacityPath(const std::string& name, const ShaderDescription& description) {
+    const bool taken = std::any_of(description.inputs.begin(), description.inputs.end(),
+                                   [](const auto& input) { return input.name == "opacity"; });
+    return "shader/" + name + (taken ? "/layerOpacity" : "/opacity");
 }
 
 void ShaderLayerSet::unregisterInputs(ShaderLayer& layer) {
@@ -231,6 +260,11 @@ void ShaderLayerSet::unregisterInputs(ShaderLayer& layer) {
         params_.remove(p->path());
     }
     layer.inputParams.clear();
+    if (layer.opacityParam != nullptr) {
+        layer.keptOpacity = layer.opacityParam->baseComponent(0);
+        params_.remove(layer.opacityParam->path());
+        layer.opacityParam = nullptr;
+    }
 }
 
 Result<void> ShaderLayerSet::repath(std::uint32_t id, const std::filesystem::path& path) {
@@ -379,6 +413,9 @@ void ShaderLayerSet::update(const FrameTime& time, const StdUniforms& base) {
             values.push_back(std::move(v));
         }
         packInputs(layer->parsed.description, layer->layout, values, layer->packedInputs);
+        // ADR-3390: a fade driven by a filter never quite reaches 0; below what any display shows, it is 0.
+        const float o = layer->opacityParam != nullptr ? layer->opacityParam->finalComponent(0) : 1.0f;
+        layer->opacity = std::isfinite(o) ? (o < 1e-4f ? 0.0f : std::min(o, 1.0f)) : 1.0f;
     }
 }
 
@@ -393,12 +430,16 @@ void ShaderLayerSet::detach() {
             layer->savedValues.push_back(std::move(v));
         }
         layer->inputParams.clear(); // the parameter set is about to be cleared; pointers die with it
+        if (layer->opacityParam != nullptr) {
+            layer->keptOpacity = layer->opacityParam->baseComponent(0);
+            layer->opacityParam = nullptr;
+        }
     }
 }
 
 void ShaderLayerSet::reattach() {
     for (auto& layer : layers_) {
-        if (!layer->inputParams.empty()) {
+        if (!layer->inputParams.empty() || layer->opacityParam != nullptr) {
             continue; // still attached
         }
         registerInputs(*layer, layer->savedValues.empty() ? nullptr : &layer->savedValues);
@@ -412,6 +453,9 @@ nlohmann::json ShaderLayerSet::toJson() const {
         nlohmann::json entry{{"path", layer->path.string()}, {"stage", layerStageName(layer->stage)}, {"enabled", layer->enabled}};
         if (layer->namedInProject) {
             entry["name"] = layer->name; // ADR-3186
+        }
+        if (layer->stage == LayerStage::Over) { // ADR-3394
+            entry["source"] = layer->source;
         }
         if (layer->stage == LayerStage::Surface) { // ADR-3345
             entry["node"] = layer->node;
@@ -445,6 +489,9 @@ Result<void> ShaderLayerSet::fromJson(const nlohmann::json& j) {
         }
         ShaderLayer* layer = find(*id);
         layer->enabled = entry.value("enabled", true);
+        if (*stage == LayerStage::Over && entry.contains("source") && entry["source"].is_number_unsigned()) { // ADR-3394
+            layer->source = entry["source"].get<std::uint32_t>();
+        }
         if (*stage == LayerStage::Surface) { // ADR-3345
             const auto text = [&](const char* key) {
                 return entry.contains(key) && entry[key].is_string() ? entry[key].get<std::string>() : std::string{};

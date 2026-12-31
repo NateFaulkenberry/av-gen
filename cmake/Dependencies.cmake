@@ -134,7 +134,9 @@ CPMAddPackage(
     URL "https://github.com/syoyo/tinyexr/archive/refs/tags/v3.2.0.tar.gz"
     URL_HASH SHA256=df2bd61124a35d8138f8b0bc22418a1d4fe33622c818e0e022f5522afc0821b0
     DOWNLOAD_ONLY YES)
-add_library(tinyexr STATIC EXCLUDE_FROM_ALL "${tinyexr_SOURCE_DIR}/deps/miniz/miniz.c")
+# Its bundled zstd (every symbol prefixed tinyexr_) reads Blender files, which are zstd-compressed (ADR-3385).
+add_library(tinyexr STATIC EXCLUDE_FROM_ALL "${tinyexr_SOURCE_DIR}/deps/miniz/miniz.c"
+                                            "${tinyexr_SOURCE_DIR}/deps/zstd/tinyexr_zstd.c")
 target_include_directories(tinyexr SYSTEM PUBLIC "${tinyexr_SOURCE_DIR}" "${tinyexr_SOURCE_DIR}/deps/miniz")
 target_compile_definitions(tinyexr PUBLIC
     TINYEXR_USE_MINIZ=1 TINYEXR_USE_STB_ZLIB=0 TINYEXR_USE_NANOZLIB=0 TINYEXR_USE_THREAD=0 TINYEXR_USE_OPENMP=0

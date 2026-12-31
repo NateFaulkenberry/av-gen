@@ -149,18 +149,22 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
         values = *g->snapBack();
     }
 
-    const std::vector<std::string> choices = rowChoices(facts.path);
-    if (editable && !choices.empty() && facts.components() == 1) {
+    const auto choices = rowChoices(facts);
+    if (editable && !choices.empty()) {
         // A choice among named options: one pick is one press, one write and one release, so one history entry.
         const long current = std::lround(values[0]);
-        const std::string shownName = current >= 0 && static_cast<std::size_t>(current) < choices.size()
-                                          ? choices[static_cast<std::size_t>(current)]
-                                          : std::string("?");
+        std::string shownName = std::to_string(current); // a route or a pad may leave it between two of them
+        for (const auto& [value, name] : choices) {
+            shownName = value == current ? name : shownName;
+        }
         ImGui::PushItemWidth(std::max(std::min(80.0f, ImGui::GetContentRegionAvail().x - 60.0f), ImGui::GetContentRegionAvail().x - 150.0f));
         if (ImGui::BeginCombo("##v", shownName.c_str())) {
-            for (std::size_t i = 0; i < choices.size(); ++i) {
-                if (ImGui::Selectable(choices[i].c_str(), static_cast<long>(i) == current) && static_cast<long>(i) != current) {
-                    const std::vector<float> picked{static_cast<float>(i)};
+            for (const auto& [value, name] : choices) {
+                ImGui::PushID(value);
+                const bool pick = ImGui::Selectable(name.c_str(), value == current) && value != current;
+                ImGui::PopID();
+                if (pick) {
+                    const std::vector<float> picked{static_cast<float>(value)};
                     if (g->press(env.editGate, "Set " + view.label, facts.path, facts.base, env.now)) {
                         g->drag(picked);
                         if (g->release(env.now)) {

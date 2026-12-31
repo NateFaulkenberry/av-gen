@@ -36,8 +36,19 @@ public:
     [[nodiscard]] bool enabled() const { return enabled_; }
     void setTuning(const SliceTuning& tuning) { tuning_ = tuning; }
     [[nodiscard]] const SliceTuning& baseTuning() const { return tuning_; }
-    // The tuning now in force: halved once macOS has stopped a buffer of this process.
-    [[nodiscard]] SliceTuning tuning() const { return context_.underPressure() ? tuning_.underPressure() : tuning_; }
+    // The tuning now in force: halved once macOS has stopped a buffer of this process, and for the window while a render of
+    // this process runs. Both at once halve it once.
+    [[nodiscard]] SliceTuning tuning() const {
+        return context_.underPressure() ? tuning_.underPressure() : besideRender_ ? tuning_.besideRender() : tuning_;
+    }
+    void setBesideRender(bool on) { besideRender_ = on; }
+    // ADR-3386: a frame begins, with what it shows. A change since the last one makes the passes it can make heavy be measured
+    // again (`ChangeWatch`, `SliceBook::changed`).
+    void watch(const ChangeWatch::Seen& now, double seconds, ChangeWatch::Place place) {
+        if (watch_.note(now, seconds, place)) {
+            book_.changed();
+        }
+    }
     // Tests: cut every pass, at this many rows a band (a multiple of `kBandRowStep`), whatever it costs. 0 is off.
     void forceRows(std::uint32_t rows) { forcedRows_ = rows; }
 
@@ -52,7 +63,8 @@ public:
 
     using Draw = std::function<void(wgpu::RenderPassEncoder&, bool first)>;
     void pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
-              std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw);
+              std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw,
+              RowCost cost = RowCost::Uneven);
     // Submits what `encoder` holds without waiting for it, and starts a new one.
     void cut(wgpu::CommandEncoder& encoder, std::string_view label);
     // The same, waited for and proved. False ends the frame's work.
@@ -66,26 +78,34 @@ public:
     [[nodiscard]] const std::string& failure() const { return failure_; }
     [[nodiscard]] bool tooHeavy() const { return tooHeavy_; } // ... the second kind: the GPU is fine
 
-    void learnWhole(std::string_view label, double pixels, double ms) { book_.learnWhole(label, pixels, ms); }
+    void learnWhole(std::string_view label, double pixels, double ms, std::uint32_t drawnAt) { book_.learnWhole(label, pixels, ms, drawnAt); }
     [[nodiscard]] const SliceBook& book() const { return book_; }
+    // What another slicer on this device measured, instead of measuring it again. It decides how passes are cut, never
+    // what they draw.
+    void adoptBook(const SliceBook& book) { book_ = book; }
 
     struct Stats {
         std::uint32_t slicedPasses = 0; // this frame
         std::uint32_t bands = 0;
         std::uint32_t cuts = 0;         // submissions without a wait
+        std::uint32_t waits = 0;        // submissions waited for
         double longestMs = 0.0;         // the longest waited piece
         std::string longestLabel;
+        std::string why;                // the first pass that was cut or submitted ahead of, and the cost it was expected to have
     };
     [[nodiscard]] const Stats& stats() const { return stats_; }
 
 private:
     void bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
-               std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe);
+               std::uint32_t width, std::uint32_t height, const Draw& draw, bool probe, RowCost cost);
+    void noteWhy(std::string_view label, std::uint32_t width, std::uint32_t height, RowCost cost);
     void fail(std::string why) { failure_ = std::move(why); }
 
     Context& context_;
     SliceBook book_;
     SliceTuning tuning_ = SliceTuning::render();
+    ChangeWatch watch_;
+    bool besideRender_ = false;
     bool enabled_ = false;
     std::uint32_t forcedRows_ = 0;
     double openMs_ = 0.0; // predicted work in the encoder being filled
@@ -96,10 +116,12 @@ private:
 };
 
 // One render pass of the frame, `width` by `height`. `timeline` may be null, and so may its slicer: then this is
-// BeginRenderPass, `draw`, End. The label is the descriptor's.
+// BeginRenderPass, `draw`, End. The label is the descriptor's. `cost` is Even only where
+// every pixel does a few reads, so what the picture shows cannot make some rows many times dearer (ADR-3367), and March where an
+// edit can multiply the steps (ADR-3386).
 template <typename Draw>
 void encodePass(FrameTimeline* timeline, wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc,
-                std::uint32_t width, std::uint32_t height, Draw&& draw) {
+                std::uint32_t width, std::uint32_t height, Draw&& draw, RowCost cost = RowCost::Uneven) {
     WorkSlicer* slicer = timeline != nullptr ? timeline->slicer() : nullptr;
     if (slicer == nullptr || !slicer->enabled()) {
         wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&desc);
@@ -110,7 +132,7 @@ void encodePass(FrameTimeline* timeline, wgpu::CommandEncoder& encoder, const wg
     const std::string_view label = desc.label.data == nullptr ? std::string_view("pass")
                                    : desc.label.length == WGPU_STRLEN ? std::string_view(desc.label.data)
                                                                       : std::string_view(desc.label.data, desc.label.length);
-    slicer->pass(encoder, desc, label, width, height, timeline, std::ref(draw));
+    slicer->pass(encoder, desc, label, width, height, timeline, std::ref(draw), cost);
 }
 
 } // namespace avgen::gpu

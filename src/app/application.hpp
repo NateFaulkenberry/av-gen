@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/cleanup_host.hpp"
 #include "app/profile_pause.hpp"
 #include "gpu/pipeline_compile.hpp"
 
@@ -16,6 +17,7 @@
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/picture_evenness.hpp"
+#include "app/present_limit.hpp"
 #include "platform/present_times.hpp"
 #include "app/live_drop_reason.hpp"
 #include "app/viewport_camera.hpp"
@@ -39,6 +41,7 @@
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
 #include "app/project_prepare.hpp"
+#include "app/project_export.hpp"
 #include "app/projection.hpp"
 #include "app/render_settings.hpp"
 #include "app/render_state.hpp"
@@ -48,6 +51,7 @@
 #include "ai/control_plane.hpp"
 #include "rendering/composition_renderer.hpp"
 #include "app/ui_script.hpp"
+#include "core/frame_laps.hpp"
 #include "core/phase_profiler.hpp"
 #include "rendering/debug_visualizer.hpp"
 #include "rendering/output_mapper.hpp"
@@ -68,6 +72,7 @@
 #include "ui/studio/set_list_view.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/studio/write_guard.hpp"
+#include "ui/shell/about.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
@@ -98,7 +103,7 @@
 #include <optional>
 #include "directing/compiler.hpp"
 #include "app/director_stills.hpp"
-#include "ui/workspace/takes_logic.hpp"
+#include "ui/workspace/takes_list.hpp"
 #include <map>
 #include <string>
 #include <utility>
@@ -133,7 +138,6 @@ struct AppOptions {
     std::optional<std::filesystem::path> scene;
     std::optional<std::filesystem::path> environment;
     std::optional<std::filesystem::path> composition; // scene file (avgen-scene JSON)
-    std::optional<std::filesystem::path> bundle;      // --export-bundle <dir>
     std::vector<std::pair<std::filesystem::path, bool>> shaders; // (file, isPost)
     std::optional<std::filesystem::path> project;      // load at start-up
     // ADR-066: compose a world from a recipe at start-up. The same path the World Builder
@@ -227,10 +231,11 @@ struct AppOptions {
     int liveTargetFps = 0;
     // --live-frame-cap <on|off> (ADR-1107): pace the live loop at the target. Unset = the setting.
     std::optional<bool> liveFrameCap;
-    // --live-vsync-align <on|off|ms> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on. A
-    // number is on with that much more room, for measuring how early a composited window's picture has to be done.
+    // --live-vsync-align <on|off|ms> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on, with
+    // the room the display needs learned from its pictures (ADR-3378). A number is that much fixed room instead, for
+    // measuring how early a picture has to be done.
     std::optional<bool> liveVsyncAlign;
-    double liveVsyncRoomMs = 0.0;
+    std::optional<double> liveVsyncRoomMs;
     // --live-late-latch <on|off> (ADR-1610): with live input, the UI is built before the engine update. Default on.
     std::optional<bool> liveLateLatch;
     // --adaptive-floor <scale>: the lowest scale the ladder may reach (ADR-1024). 0 = use the
@@ -426,6 +431,11 @@ struct AppOptions {
     // ADR-902: `--audit-routes <out.json>` loads --project headless (no window, no GPU), writes the
     // route/track/effect liveness report to the file ("-" = stdout) and exits.
     std::optional<std::filesystem::path> auditRoutes;
+    // ADR-3413: `--export-project <Name.avgen>`, with --project: a copy for sharing, headless with no GPU
+    // (app/project_export_cli.hpp). `exportOrder` is Studio's own export in a second process.
+    std::optional<std::filesystem::path> exportProject;
+    exporting::Boxes exportBoxes;
+    std::optional<std::filesystem::path> exportOrder;
     // ADR-927: `--propose-reactivity <out>`, with --project: the Director's default reactivity
     // proposal as a document a generator can read, edit and install; headless, no GPU.
     std::optional<std::filesystem::path> proposeReactivity;
@@ -516,6 +526,9 @@ private:
     // A file dropped on the window while Create shows an open project: it is an attachment for the next message, not
     // something to open. False when it is not (another workspace, no project folder, or a project file).
     bool attachDropped(const std::string& path);
+    // ADR-3412: a file handed to the app, by a drop on the window or by Finder. A project goes the way File > Open goes.
+    void takeHanded(const std::string& path);
+    std::vector<std::string> handedAtStart_; // arrived before Studio could open anything
     void servicePendingOpen();
     // The blocking half of `loadAny`.
     void performOpen(const std::filesystem::path& path);
@@ -695,6 +708,22 @@ private:
     std::unique_ptr<platform::VsyncClock> vsyncClock_;
     int vsyncDisplayIndex_ = -2;
     LiveLeadEstimate liveLead_;
+    core::FrameLaps laps_; // AVGEN_SLOW_FRAME_MS: where a slow frame went
+    double slowFrameProcessorWait_ = 0.0;
+    // ADR-3378: how early the compositor needs a picture, learned per window, display and full-screen state.
+    PresentLimit presentLimit_;
+    std::uint64_t liveFrame_ = 0; // the frame being drawn, numbered for its GPU time
+    double liveSubmittedMs_ = 0.0; // when it went to the GPU, on the host clock the display times are on
+    struct LimitFor {
+        const platform::PresentTimes* times = nullptr;
+        double refreshHz = 0.0;
+        int display = -2;
+        bool fullscreen = false;
+        std::uint64_t given = 0; // pictures handed over by the end of the last frame
+        double saidMs = 0.0;     // the limit the log last gave
+    } limitFor_;
+    void learnPresentLimit(const platform::Window* seen, const std::vector<platform::PresentTimes::Shown>& shown,
+                           double refreshHz);
     double lastVsyncShiftMs_ = 0.0;
     bool lastLateLatch_ = false; // ADR-1610: this frame built its UI before the update
     std::unique_ptr<std::ofstream> liveCaptureIndex_;
@@ -729,14 +758,10 @@ private:
     void serviceLiveQuality();
     Projection projection_;
     SetList setList_;                               // ADR-2425: the performer's own projects, in play order
-    std::vector<take::TakeSummary> takesFound_;     // what the last reading of the takes folder held
-    std::filesystem::path takesReadFolder_;
+    ui::workspace::TakesShelf takesShelf_;
     std::unique_ptr<TakePlayback> watching_;        // a take being played in Studio
     bool watchingClosedInput_ = false;              // live input was on, and comes back at Stop
     std::string watchProblem_;
-    std::chrono::steady_clock::time_point takesRead_{};
-    WarmLedger warmLedger_;                         // ADR-2425: the loads this machine has done (cold or warm)
-    std::int64_t exeStamp_ = 0;                     // the executable's modification time, one half of a warm stamp
     std::optional<ResponseCarry> carryResponse_;    // ADR-1063: the performer's response, across a switch
     std::optional<std::filesystem::path> resumePlayAfterSwitch_; // ADR-1342: the switched-to scene to start playing
     void switchLiveScene(int index);
@@ -744,10 +769,11 @@ private:
     // whose file is gone; otherwise switches. Returns whether it switched.
     bool cue(const CueRequest& request);
     void setListChanged();      // the list was edited: saved, the legacy panel's labels refreshed
-    void noteWarmProject();     // the open project is in the list and loaded: this machine has compiled it now
     [[nodiscard]] ui::studio::SetListView setListView() const;
     [[nodiscard]] std::filesystem::path takesFolder() const;
-    [[nodiscard]] ui::workspace::TakesView takesList(); // Show setup's list of the project's takes
+    [[nodiscard]] ui::workspace::TakesView takesList(); // the project's takes, for Show setup and Perform
+    [[nodiscard]] ui::workspace::TakesHost takesHost();
+    [[nodiscard]] std::string takePlayRefusal() const;
     // Watching a take (ADR-3337). `playTake` returns why it cannot, or nothing.
     [[nodiscard]] std::string playTake(const std::string& name);
     void serviceTakePlayback();
@@ -858,6 +884,7 @@ private:
     // ---- the Studio shell (ADR-2293/2294): menus, bars, workspaces, palette, and the command registry they bind ----
     ui::shell::CommandRegistry commands_;
     ui::shell::StudioShell shell_;
+    ui::shell::AboutDialog about_; // ADR-3415
     // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
     std::unique_ptr<ui::kit::ImageCache> imageCache_;
     std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures
@@ -879,6 +906,7 @@ private:
     [[nodiscard]] bool holdSceneFrame(double renderTime);
     // ADR-2398 (E-11): the Render workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::workspace::RenderWorkspace> render_;
+    [[nodiscard]] std::string allowPersonsFolder(const std::filesystem::path& folder);
     void initRenderWorkspace();
     // ADR-2416 (F-3): the Perform workspace: the controller is the only caller of setPerformanceMode, the port the
     // performer's controls write through (quiet during a show). Reset before the client the workspace calls through.
@@ -1003,6 +1031,7 @@ private:
     // Opens a lab's fixture with its overlay profile (`--open-sequence lab:`).
     std::function<void(const labs::LabDescriptor&)> openLab_;
     ui::studio::SurfaceState projectSurfaces_;
+    std::uint64_t seenExport_ = 0; // ADR-3413: the last export whose end was told
     std::unique_ptr<ui::ControlPanel> panel_;
 
     // ---- viewport interaction (ADR-068) --------------------------------------------------------
@@ -1240,6 +1269,12 @@ private:
     // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
+    // ADR-3400: the person's Antigravity CLI, and which assistant they chose. After `settings_` for the same reason.
+    std::unique_ptr<gemini::GeminiAccount> gemini_;
+    std::optional<std::string> installerAnswer_; // read once
+    [[nodiscard]] std::optional<ai::AssistantKind> chosenAssistant(); // empty: the person is asked
+    std::string chooseAssistant(ai::AssistantKind kind);              // "" when it is the one in use now, else why not
+    void applyGeminiSettings();
     std::unique_ptr<TakeControl> takes_; // made on first use
     std::uint64_t shellFrames_ = 0; // frames the Studio shell has drawn (for --capture-ui-open's timing)
     void serviceClaudeAccounts();
@@ -1270,8 +1305,21 @@ private:
     // ADR-3351: saving by itself. Only in a window a person is using; a scripted, measured or headless run never writes
     // unless a test sets `autosaveInScripted_`.
     void serviceAutosave();
+    // ADR-3385: the automatic clean-up of the project's old files. Only in a window a person is using, or while
+    // a test sets `cleanupQuietForTest_`.
+    void serviceCleanup();
+    [[nodiscard]] std::string workInProject() const;
+    // ADR-3414: goes on with the open project in its new place, with everything of this run that knows where it was.
+    [[nodiscard]] ui::studio::ProjectHooks::Followed followProject();
+    void serviceLookMemory(bool last = false);
+    std::shared_ptr<LookMemoryStore> lookMemory_;
+    bool lookMemoryShow_ = false;
+    double lookMemoryAt_ = 0.0;
+    std::uint64_t lookMemorySerial_ = 0;
     void restoreVersion(const std::string& name);
     std::unique_ptr<Autosaver> autosaver_;
+    std::unique_ptr<cleanup::CleanupHost> cleanup_;
+    std::optional<double> cleanupQuietForTest_;
     std::vector<std::filesystem::path> autosaveAppContent_; // projects under these are examples: copies only
     bool autosaveInScripted_ = false;
     double autosaveSecondsForTest_ = 0.0; // 0: the settings' minutes

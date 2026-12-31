@@ -50,6 +50,7 @@ File menu, the Modulation window's Shaders tab, or by dropping the file on the w
     {"NAME": "center","TYPE": "point2D", "DEFAULT": [0.5, 0.5]},
     {"NAME": "invert","TYPE": "bool", "DEFAULT": false},
     {"NAME": "steps", "TYPE": "long", "DEFAULT": 4, "MIN": 1, "MAX": 16},
+    {"NAME": "shape", "TYPE": "long", "VALUES": [0, 1, 2], "LABELS": ["Round", "Square", "Star"], "DEFAULT": 1},
     {"NAME": "flash", "TYPE": "event"}
   ],
   "PASSES": [
@@ -63,6 +64,9 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
     return previous;
 }
 ```
+
+Every layer but a surface shader also has `shader/<layer>/opacity` (ADR-3390), a fade the engine applies: at 1 the layer
+draws with the pipeline it always had, at 0 none of its passes run.
 
 What the engine provides to the body:
 
@@ -88,6 +92,11 @@ double-buffered so a pass may sample its own previous frame. The last pass must 
 can be modulated by any route (e.g. `audio.onset -> shader/plasma/flash`), are saved in projects
 and presets, and keep their values across hot reloads.
 
+A `long` may name its values, as ISF does: `VALUES` and `LABELS` in pairs (`LABELS` alone counts up from `MIN`). The
+Parameters window and the Inspector then show a list of the names, and `shader.list`, `shader.check` and `parameter.get`
+give them as `choices`. The value stays a whole number, so a route or a MIDI control moves it as before; with no `MIN` and
+`MAX` its range is the listed values'.
+
 **Stages.** Background layers draw full-screen inside the scene pass before geometry (depth
 write off, so geometry occludes them). Post layers read the HDR scene and write a ping-pong HDR
 target before tone mapping; several post layers chain in list order.
@@ -99,6 +108,11 @@ nearest texel of the depth buffer the scene pass stored; no prepass is needed. T
 particles, ribbons, clouds and fog write no depth. A background layer runs before the geometry and sees sky everywhere
 (the tools refuse one; opening a file warns). A layer without the key gets none of this and costs nothing more
 (ADR-3330).
+
+**A composition layer.** One input of TYPE `image` makes the layer an effect on one text or shape layer (stage `over`, project
+entry `"source": <layer id>`). `<NAME>` is a texture with that layer alone at the output's size, in display colours multiplied
+by their alpha; `mainImage` returns the same, drawn in the layer's place with its blend mode. `opacity` mixes from the plain
+layer (0) to the effect (1); several on one layer chain in list order (ADR-3394).
 
 **A model's surface.** A shader of the stage `surface` defines `fn surface(p: SurfacePoint, base: Surface) -> Surface`
 instead of `mainImage`, and its project entry names a `node` (a model file's) and, if it draws one of its materials only,

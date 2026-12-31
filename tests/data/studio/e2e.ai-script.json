@@ -516,6 +516,37 @@
       ]
     },
     {
+      "contains": "PACKAGE-RESULTS",
+      "turns": [
+        {
+          "text": "A still first.",
+          "toolCalls": [
+            {
+              "id": "pkg_still",
+              "name": "render.capture",
+              "arguments": {"path": "renders/package-still.png", "time": 0.0, "history": "seek", "width": 320, "height": 180}
+            }
+          ]
+        },
+        {
+          "text": "Now a clip.",
+          "toolCalls": [
+            {
+              "id": "pkg_clip",
+              "name": "render.start",
+              "arguments": {"path": "renders/package-clip.mp4", "range": "0:1", "fps": 12, "width": 256, "height": 144, "output": "video", "history": "seek"}
+            }
+          ]
+        },
+        {
+          "toolCalls": [{"id": "pkg_wait", "name": "job.wait", "arguments": {"id": "${pkg_clip:/job}", "timeoutMs": 60000}}]
+        },
+        {
+          "text": "Both are ready: package-still.png and package-clip.mp4."
+        }
+      ]
+    },
+    {
       "contains": "PLAYING-APART",
       "turns": [
         {

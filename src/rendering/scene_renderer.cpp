@@ -1,5 +1,6 @@
 #include "rendering/scene_renderer.hpp"
 
+#include "audio/waveform_window.hpp"
 #include "core/mip_prep.hpp"
 #include "rendering/face_culling.hpp"
 #include "rendering/lit_features.hpp"
@@ -109,13 +110,15 @@ MaterialCheck checkMaterial(const scene::Material& m) {
     const auto bad3 = [](const glm::vec3& v, const char* name) -> std::optional<MaterialCheck> {
         for (int i = 0; i < 3; ++i) {
             if (!std::isfinite(v[i])) {
-                return MaterialCheck{false, name, v[i]};
+                return MaterialCheck{.ok = false, .field = name, .value = v[i]};
             }
         }
         return std::nullopt;
     };
     const auto bad1 = [](float v, const char* name) -> std::optional<MaterialCheck> {
-        return std::isfinite(v) ? std::nullopt : std::optional<MaterialCheck>{MaterialCheck{false, name, v}};
+        return std::isfinite(v)
+                   ? std::nullopt
+                   : std::optional<MaterialCheck>{MaterialCheck{.ok = false, .field = name, .value = v}};
     };
     if (auto c = bad3(m.baseColor, "baseColor")) return *c;
     if (auto c = bad1(m.opacity, "opacity")) return *c;
@@ -223,6 +226,7 @@ SceneRenderer::SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders)
       skinning_(std::make_unique<SkinningRenderer>(context, shaders)),
       ao_(std::make_unique<AoRenderer>(context, shaders)),
       shadowMask_(std::make_unique<ShadowMaskRenderer>(context, shaders)),
+      closeCasters_(std::make_unique<ShadowMaskRenderer>(context, shaders, ShadowMaskRenderer::Use::Over)),
       water_(std::make_unique<WaterRenderer>()),
       ecosystem_(std::make_unique<EcosystemRenderer>()),
       astral_(std::make_unique<AstralRenderer>()),
@@ -276,6 +280,40 @@ Result<void> SceneRenderer::initPart(int part) {
         }
     }
     return part + 1 == kInitParts ? initTail() : Result<void>{};
+}
+
+RendererPrime::RendererPrime(gpu::Context& context, gpu::ShaderLibrary& shaders)
+    : context_(context), shaders_(shaders), prime_(std::make_shared<gpu::PipelinePrime>()) {}
+
+RendererPrime::~RendererPrime() = default;
+
+Result<RendererPrime::State> RendererPrime::step() {
+    if (part_ < SceneRenderer::kInitParts) {
+        if (!renderer_) {
+            renderer_ = std::make_unique<SceneRenderer>(context_, shaders_);
+        }
+        const gpu::PipelinePrimeScope scope(prime_);
+        if (auto r = renderer_->primePart(part_); !r) {
+            return std::unexpected(r.error());
+        }
+        if (++part_ == SceneRenderer::kInitParts) {
+            renderer_.reset();
+            waitingSince_ = std::chrono::steady_clock::now();
+        }
+        return State::More;
+    }
+    const bool compiling = gpu::primeCompiling(context_.device(), *prime_);
+    if (!prime_->failures.empty()) {
+        std::string all;
+        for (const std::string& f : prime_->failures) {
+            all += (all.empty() ? "" : "; ") + f;
+        }
+        return fail("a shader did not compile: {}", all);
+    }
+    if (compiling && std::chrono::steady_clock::now() - waitingSince_ < std::chrono::minutes(10)) {
+        return State::Waiting;
+    }
+    return State::Done; // after 10 minutes the renderer's own setup waits for what is left
 }
 
 Result<void> SceneRenderer::initPartImpl(int part) {
@@ -611,6 +649,9 @@ Result<void> SceneRenderer::initPart0() {
     if (auto r = shadows_->init(sizeof(FrameUniforms)); !r) {
         return r;
     }
+    if (auto r = closeCasters_->init(frameLayout_); !r) {
+        return r;
+    }
     if (auto r = shadowMask_->init(frameLayout_); !r) {
         return r;
     }
@@ -779,6 +820,7 @@ Result<void> SceneRenderer::initTail() {
     simulation_->setTimeline(timeline_.get());
     ao_->setTimeline(timeline_.get());
     shadowMask_->setTimeline(timeline_.get());
+    closeCasters_->setTimeline(timeline_.get());
     postProcessor_->setTimeline(timeline_.get());
     distortion_->setTimeline(timeline_.get());
     temporal_->setTimeline(timeline_.get()); // ADR-1066: the temporal passes were charged to post/meter
@@ -1284,12 +1326,14 @@ void SceneRenderer::rebuildFrameBindGroups() {
         return device.CreateBindGroup(&desc);
     };
     const wgpu::TextureView sceneDepth = linearDepth_.valid() ? linearDepth_.view : linearDepthDefault_.view;
+    // ADR-3376: at most one of the two is active, and `shadowMaskParams.x` says which.
+    const wgpu::TextureView& mask = closeCasters_->active() ? closeCasters_->output() : shadowMask_->output();
     frameBindGroup_ = make(frameUniforms_, shadows_->atlasView(), ao_->output(), sceneDepth,
-                           shadowMask_->output(), fogSkyMap_.view, "frame-bind-group");
+                           mask, fogSkyMap_.view, "frame-bind-group");
     // ADR-1603: the same group with the refraction copy, for the draws after it was taken.
     frameBindGroupRefract_ =
         refractionCopyView_ ? make(frameUniforms_, shadows_->atlasView(), ao_->output(), sceneDepth,
-                                   shadowMask_->output(), fogSkyMap_.view, "frame-bind-group-refract",
+                                   mask, fogSkyMap_.view, "frame-bind-group-refract",
                                    &refractionCopyView_)
                             : frameBindGroup_;
     // The prepass, the shadow passes, the linear-depth pass and the AO passes all write something
@@ -1379,14 +1423,38 @@ void SceneRenderer::setInteractivePipelineDeferral(bool on) {
     if (volumes_) {
         volumes_->setDeferredPipelines(on); // ADR-3383
     }
+    shaderStack_->setPrepares(on, kHdrFormat); // ADR-3390
 }
 
 std::size_t SceneRenderer::onDemandPipelinesPending() const {
-    std::size_t pending = (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0);
+    std::size_t pending = (procedurals_ ? procedurals_->pendingPipelines() : 0) + (volumes_ ? volumes_->pendingPipelines() : 0) +
+                          shaderStack_->pipelinesPending();
     for (const auto& slot : entityRefractBuilding_) {
         pending += slot && !slot->done ? 1 : 0;
     }
+    for (const auto& slot : entitySsrBuilding_) {
+        pending += slot && !slot->done ? 1 : 0;
+    }
     return pending;
+}
+
+void SceneRenderer::prepareOnDemandPipelines(const scene::Scene& scene) {
+    const std::uint32_t features = compiledMode_ != CompiledMaterialsMode::Off && !qualitySettings_.litGeneral
+                                       ? litFeaturesSeen_
+                                       : kAllLitFeatures;
+    if (std::any_of(scene.entities.begin(), scene.entities.end(),
+                    [](const scene::Entity& e) { return e.material.refraction.enabled(); })) {
+        static_cast<void>(ensureEntityRefractPipelines(features));
+    }
+    if (scene.environment.glossyReflections &&
+        std::any_of(scene.entities.begin(), scene.entities.end(), [](const scene::Entity& e) {
+            return e.material.program.empty() && !e.material.unlit && !e.material.toon.enabled() && e.surfaceShader == 0;
+        })) {
+        static_cast<void>(ensureEntitySsrPipelines(features));
+    }
+    if (procedurals_) {
+        procedurals_->prepareOnDemandPipelines(scene);
+    }
 }
 
 void SceneRenderer::retainOnDemandPipelines() {
@@ -1401,8 +1469,13 @@ void SceneRenderer::retainOnDemandPipelines() {
             gpu::retainPipeline(context_.device(), slot->pipeline);
         }
     }
-    for (const wgpu::RenderPipeline* made :
-         {&entityRefractCull_, &entityRefractNoCull_, &entityRefractDepth_, &entityRefractDepthCull_}) {
+    for (const auto& slot : entitySsrBuilding_) {
+        if (slot && slot->done && !slot->failed) {
+            gpu::retainPipeline(context_.device(), slot->pipeline);
+        }
+    }
+    for (const wgpu::RenderPipeline* made : {&entityRefractCull_, &entityRefractNoCull_, &entityRefractDepth_,
+                                             &entityRefractDepthCull_, &entitySsrCull_, &entitySsrNoCull_}) {
         if (*made) {
             gpu::retainPipeline(context_.device(), *made);
         }
@@ -1637,20 +1710,58 @@ Result<wgpu::RenderPipeline> SceneRenderer::createLitPipeline(const wgpu::Shader
 
 bool SceneRenderer::ensureEntitySsrPipelines(std::uint32_t litFeatures) {
     // ADR-1820: specialised to the scene's lit features (ADR-1815) as the opaque entities they draw over are.
-    if (entitySsrCull_ && entitySsrNoCull_ && entitySsrFeatures_ == litFeatures) {
+    // Pipelines for a smaller feature mask still draw the reflections while the ones for a grown mask are
+    // built.
+    const bool have = entitySsrCull_ && entitySsrNoCull_;
+    if (have && entitySsrFeatures_ == litFeatures) {
         return true;
     }
     if (entitySsrFailed_ || !pbrModule_ || !glossySsr_) {
         return false;
     }
+    const auto failed = [this](const std::string& why) {
+        entitySsrFailed_ = true;
+        log::warn("the glossy SSR pipelines failed ({}); no screen-space reflections (ADR-1820)", why);
+        return false;
+    };
+    if (entitySsrBuilding_[0]) {
+        for (const auto& slot : entitySsrBuilding_) {
+            if (!slot->done) {
+                return have;
+            }
+        }
+        for (const auto& slot : entitySsrBuilding_) {
+            if (slot->failed) {
+                const std::string why = slot->error;
+                entitySsrBuilding_ = {};
+                return failed(why);
+            }
+        }
+        entitySsrCull_ = entitySsrBuilding_[0]->pipeline;
+        entitySsrNoCull_ = entitySsrBuilding_[1]->pipeline;
+        entitySsrFeatures_ = entitySsrBuildingFeatures_;
+        entitySsrBuilding_ = {};
+        return true;
+    }
+    if (deferOnDemand_) { // ADR-1805: no reflections until they land
+        for (std::size_t i = 0; i < entitySsrBuilding_.size(); ++i) {
+            entitySsrBuilding_[i] = std::make_shared<gpu::BackgroundPipeline>();
+            const CompiledMaterialVariants::Start start =
+                [this, slot = entitySsrBuilding_[i]](const wgpu::RenderPipelineDescriptor& d) {
+                    gpu::startBackgroundRenderPipeline(context_.device(), &d, slot);
+                };
+            static_cast<void>(createLitPipeline(pbrModule_,
+                                                i == 0 ? LitVariant::OpaqueCull : LitVariant::OpaqueNoCull,
+                                                nullptr, false, &start, litFeatures, false, true));
+        }
+        entitySsrBuildingFeatures_ = litFeatures;
+        return have;
+    }
     entitySsrFeatures_ = litFeatures;
     auto a = createLitPipeline(pbrModule_, LitVariant::OpaqueCull, nullptr, false, nullptr, litFeatures, false, true);
     auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, false, nullptr, litFeatures, false, true);
     if (!a || !b) {
-        entitySsrFailed_ = true;
-        log::warn("the glossy SSR pipelines failed ({}); no screen-space reflections (ADR-1820)",
-                  (!a ? a : b).error().message);
-        return false;
+        return failed((!a ? a : b).error().message);
     }
     entitySsrCull_ = *a;
     entitySsrNoCull_ = *b;
@@ -2638,6 +2749,7 @@ QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shad
     q.cityDraft = q.cityDraft || city == DraftTreatment::Reduced; // ADR-2421
     if (shadows == DraftTreatment::Reduced) {
         q.cascadeCount = std::min(q.cascadeCount, 1u);
+        q.cascadeCeiling = 1; // a scene that asks for more does not get them in Draft (ADR-3376)
         q.shadowResolution = std::min(q.shadowResolution, 1024u);
         q.softShadows = false;
         q.shadowPcfTaps = std::min(q.shadowPcfTaps, 6u);
@@ -2789,8 +2901,11 @@ std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& sce
     const auto row = [&](const DraftDeclaration& d, std::string detail) {
         const DraftTreatment t = resolveDraftTreatment(d, draft_);
         if (t != DraftTreatment::Full) {
-            out.push_back({std::string(d.feature), std::string(d.label), t,
-                           t == DraftTreatment::StandIn ? std::string(d.standIn) : std::string(), std::move(detail)});
+            out.push_back({.feature = std::string(d.feature),
+                           .label = std::string(d.label),
+                           .treatment = t,
+                           .standIn = t == DraftTreatment::StandIn ? std::string(d.standIn) : std::string(),
+                           .detail = std::move(detail)});
         }
     };
     for (const EnvironmentRenderer* env : environments_) {
@@ -2984,6 +3099,7 @@ Result<void> SceneRenderer::reloadEngineShaders() {
             entityRefractDepthCull_ = nullptr;
             entityRefractFailed_ = false;
             entityRefractBuilding_ = {};
+            entitySsrBuilding_ = {};
             entitySsrCull_ = nullptr; // ADR-1820
             entitySsrNoCull_ = nullptr;
             entitySsrFailed_ = false;
@@ -3064,6 +3180,9 @@ Result<void> SceneRenderer::reloadEngineShaders() {
     if (auto r = postProcessor_->reload(); !r) {
         keep("post.wgsl", r);
     }
+    if (auto r = closeCasters_->reload(); !r) {
+        keep("shadow_mask.wgsl", r);
+    }
     if (auto r = shadowMask_->reload(); !r) {
         keep("shadow_mask.wgsl", r);
     }
@@ -3140,6 +3259,38 @@ void SceneRenderer::updateSpectrum(const analysis::AnalysisFrame* frame) {
     layout.rowsPerImage = 1;
     wgpu::Extent3D extent{static_cast<std::uint32_t>(bins), 1, 1};
     context_.queue().WriteTexture(&dst, spectrumStaging_.data(), spectrumStaging_.size() * 2, &layout, &extent);
+}
+
+void SceneRenderer::updateWaveform(const audio::WaveformWindow* window) {
+    constexpr std::size_t kSamples = audio::WaveformWindow::kSamples;
+    if (!waveform_.valid()) {
+        wgpu::TextureDescriptor desc{};
+        desc.label = "audio-waveform";
+        desc.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst;
+        desc.dimension = wgpu::TextureDimension::e2D;
+        desc.size = {static_cast<std::uint32_t>(kSamples), 1, 1};
+        desc.format = wgpu::TextureFormat::RGBA16Float;
+        waveform_.texture = context_.device().CreateTexture(&desc);
+        waveform_.view = waveform_.texture.CreateView();
+        waveform_.width = static_cast<std::uint32_t>(kSamples);
+        waveform_.height = 1;
+        waveform_.format = desc.format;
+        waveformStaging_.resize(kSamples * 4);
+    }
+    const std::uint16_t one = gpu::floatToHalf(1.0f);
+    for (std::size_t i = 0; i < kSamples; ++i) {
+        waveformStaging_[i * 4 + 0] = gpu::floatToHalf(window != nullptr ? window->left[i] : 0.0f);
+        waveformStaging_[i * 4 + 1] = gpu::floatToHalf(window != nullptr ? window->right[i] : 0.0f);
+        waveformStaging_[i * 4 + 2] = gpu::floatToHalf(window != nullptr ? window->mono[i] : 0.0f);
+        waveformStaging_[i * 4 + 3] = one;
+    }
+    wgpu::TexelCopyTextureInfo dst{};
+    dst.texture = waveform_.texture;
+    wgpu::TexelCopyBufferLayout layout{};
+    layout.bytesPerRow = static_cast<std::uint32_t>(kSamples * 8);
+    layout.rowsPerImage = 1;
+    wgpu::Extent3D extent{static_cast<std::uint32_t>(kSamples), 1, 1};
+    context_.queue().WriteTexture(&dst, waveformStaging_.data(), waveformStaging_.size() * 2, &layout, &extent);
 }
 
 Result<void> SceneRenderer::ensurePostTargets(std::uint32_t width, std::uint32_t height) {
@@ -3258,7 +3409,8 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
         out.maxScreenError = chain.maxScreenError;
         // Rung 0 is the source, so the selector's level index and this array agree without an
         // off-by-one anywhere: `levels[n - 1]` is what rung n draws.
-        out.rungs.push_back(LodRung{chain.sourceSurfaceArea, chain.sourceTriangles, 0.0f});
+        out.rungs.push_back(LodRung{
+            .surfaceArea = chain.sourceSurfaceArea, .triangles = chain.sourceTriangles, .error = 0.0f});
         for (std::size_t l = 0; l < chain.levels.size(); ++l) {
             const scene::MeshLodLevel& level = chain.levels[l];
             if (!level.mesh.valid() || level.mesh.indices.empty()) {
@@ -3280,7 +3432,8 @@ void SceneRenderer::uploadMeshes(const scene::Scene& scene) {
             gpu::writeBuffer(context_.queue(), rung.indices, 0, level.mesh.indices.data(), idesc.size);
             rung.indexCount = static_cast<std::uint32_t>(level.mesh.indices.size());
             out.levels.push_back(std::move(rung));
-            out.rungs.push_back(LodRung{level.surfaceArea, level.triangles, level.error});
+            out.rungs.push_back(LodRung{
+                .surfaceArea = level.surfaceArea, .triangles = level.triangles, .error = level.error});
         }
         if (out.levels.empty()) {
             out.rungs.clear();
@@ -3845,13 +3998,11 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
     sceneRadius = std::clamp(sceneRadius, 1.0f, std::max(scene.camera.farPlane, 2.0f));
 
     const double shadowMs = stats_.shadows.shadowMs;
-    // A scene may say how many cascades its scale needs; the tier says how many the machine can
-    // afford. The scene wins when it has an opinion, because a cascade's worth depends on how much
-    // world it has to cover.
+    // A scene may ask for more cascades than its tier, for a large view; never for fewer (ADR-3376). It used to replace
+    // the tier's count, so a scene that said 2 to save time in the editor had 2 in its final render as well.
     QualitySettings shadowQuality = qualitySettings_;
-    if (scene.environment.shadowCascades > 0) {
-        shadowQuality.cascadeCount = std::clamp(scene.environment.shadowCascades, 1u, 4u);
-    }
+    shadowQuality.cascadeCount =
+        cascadesFor(qualitySettings_.cascadeCount, scene.environment.shadowCascades, qualitySettings_.cascadeCeiling);
     // ADR-1867: a scene may ask for a finer shadow map than its tier; never a coarser one.
     if (scene.environment.shadowResolution > 0) {
         shadowQuality.shadowResolution = std::max(shadowQuality.shadowResolution,
@@ -4073,6 +4224,7 @@ void SceneRenderer::setSplitSubmissions(bool on) {
 }
 
 void SceneRenderer::setLiveMarchTiming(bool on) {
+    liveWindow_ = on;
     clouds_->setMarchLiveTiming(on);
     slicer_->setTuning(on ? gpu::SliceTuning::live() : gpu::SliceTuning::render());
 }
@@ -4192,6 +4344,12 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         temporalScene_ = &scene;
         temporalSceneIdentity_ = scene.identity;
     }
+    slicer_->setBesideRender(workContext_.besideRender);
+    slicer_->watch({workContext_.edits, scene.identity, scene.camera.cutSerial},
+                   std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+                   !liveWindow_         ? gpu::ChangeWatch::Place::Render
+                   : workContext_.show ? gpu::ChangeWatch::Place::Show
+                                       : gpu::ChangeWatch::Place::Window);
     // ADR-912: a cut. The scene says so by changing `camera.cutSerial`, and a cut is a
     // discontinuity of the PICTURE -- not of the world, so the particle pools stay -- which is
     // exactly `resetScreenHistory`: the previous view-projection and models (so this frame's
@@ -4295,8 +4453,17 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         shaderStack_->sync(*layerSet);
         updateSpectrum(shaderInputs->frame);
         shaderCtx.audioSpectrum = spectrum_.view;
+        if (!layerSet->layers().empty()) {
+            updateWaveform(shaderInputs->waveform);
+            shaderCtx.audioWaveform = waveform_.view;
+        }
         for (const auto& layer : layerSet->layers()) {
-            if (layer->enabled && layer->stage == shaders::LayerStage::Background) {
+            if (layer->enabled && layer->opacity <= 0.0f) { // ADR-3390: nothing of it runs, whatever its stage
+                if (auto* gpuLayer = shaderStack_->find(layer->id)) {
+                    gpuLayer->noteFadedOut();
+                }
+            }
+            if (layer->shown() && layer->stage == shaders::LayerStage::Background) {
                 if (auto* gpuLayer = shaderStack_->find(layer->id)) {
                     gpuLayer->renderPasses(encoder, *layer, shaderCtx);
                 }
@@ -4830,10 +4997,17 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                             scene.camera.farPlane);
         stats_.shadowMask = shadowMask_->stats();
         const bool on = shadowMask_->active();
-        frame.shadowMaskParams = glm::vec4(on ? 1.0f : 0.0f,
-                                           on ? static_cast<float>(stats_.shadowMask.lights) : 0.0f,
-                                           static_cast<float>(std::max(stats_.shadowMask.width, 1u)),
-                                           static_cast<float>(std::max(stats_.shadowMask.height, 1u)));
+        // ADR-3376: with no mask to take the second look at the cascades, a pass of its own does.
+        closeCasters_->update(hdr_.width(), hdr_.height(), qualitySettings_,
+                              !on && directionalCasts && shadows_->stats().cascades > 1,
+                              static_cast<std::uint32_t>(frame.lightCounts.x + 0.5f), scene.camera.effectiveFovY(), aspect,
+                              scene.camera.nearPlane, scene.camera.farPlane);
+        const bool close = closeCasters_->active();
+        const ShadowMaskStats& read = close ? closeCasters_->stats() : stats_.shadowMask;
+        frame.shadowMaskParams = glm::vec4(close ? 2.0f : on ? 1.0f : 0.0f,
+                                           on || close ? static_cast<float>(read.lights) : 0.0f,
+                                           static_cast<float>(std::max(read.width, 1u)),
+                                           static_cast<float>(std::max(read.height, 1u)));
     }
     // ADR-207/702: the surface waves (RenderStage::Material), already resolved and packed by whoever owns the scene. The
     // renderer copies them and never resolves them -- a source is a hero name or the camera's
@@ -5307,7 +5481,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             diagnostic.cullReason = "submitted";
         }
         ++objectIndex;
-        DrawItem out{offset, &entity, depth, skin};
+        DrawItem out{.offset = offset, .entity = &entity, .viewDepth = depth, .skin = skin};
         out.fxTwoSided = fxTwoSided;
         out.blendGlassRefracts = blendGlassRefracts;
         // A skinned mesh never has a chain (the builder declines them: every level re-orders the
@@ -5596,6 +5770,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             litFeaturesScene_ = scene.identity;
             litFeaturesSeen_ = 0;
         }
+        litFeaturesSeen_ |= foreseenLit_;
         litFeaturesSeen_ |= litFeaturesInUse(scene, frame, litItems,
                                              static_cast<std::uint32_t>(frame.lightCounts.y + 0.5f));
         const std::uint32_t litFeatures = qualitySettings_.litGeneral ? kAllLitFeatures : litFeaturesSeen_;
@@ -5718,7 +5893,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     const bool needsDepthPrepass = traced || refractionWanted || glossySsrActive || ao_->active() ||
                                    (qualitySettings_.contactShadows && scene.environment.contactShadows) ||
                                    scene.environment.depthPrepass || // ADR-1406
-                                   shadowMask_->encoded() || !scene.waters.empty() || shardsWantDepth ||
+                                   shadowMask_->encoded() || closeCasters_->encoded() || !scene.waters.empty() || shardsWantDepth ||
                                    std::any_of(environments_.begin(), environments_.end(), // ADR-1200: the seam
                                                [&](const EnvironmentRenderer* e) { return e->wants(scene); });
     // ---- water surfaces (ADR-099) ----
@@ -6022,7 +6197,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 return;
             }
             for (const auto& layer : layerSet->layers()) {
-                if (layer->enabled && layer->stage == shaders::LayerStage::Background) {
+                if (layer->shown() && layer->stage == shaders::LayerStage::Background) {
                     if (auto* gpuLayer = shaderStack_->find(layer->id)) {
                         gpuLayer->drawOutput(rp, kHdrFormat, false, *layer, shaderCtx);
                         stats_.drawCalls += first ? 1u : 0u;
@@ -6169,7 +6344,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                             lrp.SetBindGroup(0, frameBindGroupAux_);
                             lrp.SetBindGroup(1, linearDepthGroup_);
                             lrp.Draw(3);
-                        });
+                        }, gpu::RowCost::Even);
         ++stats_.state.pipelineBinds;
         stats_.state.bindGroupBinds += 2;
         // ADR-1820: the glossy SSR's min-depth pyramid, from the linear depth just resolved.
@@ -6187,6 +6362,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // Last of the prepass group: it wants the shadow atlas (drawn above) and the linear depth
         // (resolved just now), and the lit pass that follows wants it.
         shadowMask_->encode(encoder, frameBindGroupMask_);
+        closeCasters_->encode(encoder, frameBindGroupMask_);
     }
     stage(cpu.depthEncodeMs);
 
@@ -6877,7 +7053,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             return {};
         }
         for (const auto& layer : layerSet->layers()) {
-            if (!layer->enabled || layer->stage != which) {
+            if (!layer->shown() || layer->stage != which) {
                 continue;
             }
             auto* gpuLayer = shaderStack_->find(layer->id);
@@ -6907,9 +7083,18 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             // ADR-3274: a label per layer: one project's layers cost nothing alike
             const std::string cost = fmt::format("{} {}", which == shaders::LayerStage::Late ? "late-layer" : "post-layer", layer->id);
             pass.label = cost.c_str();
+            Result<void> under;
             gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
+                if (layer->opacity < 1.0f) { // ADR-3390: the layer over the picture it read
+                    if (auto r = shaderStack_->drawInput(rp, kHdrFormat, postCtx.inputImage); !r) {
+                        under = r;
+                    }
+                }
                 gpuLayer->drawOutput(rp, kHdrFormat, false, *layer, postCtx);
             });
+            if (!under) {
+                return under;
+            }
             ++stats_.drawCalls;
             finalHdr = post_[ping].colorView();
             hdrOutput_ = post_[ping].colorTexture();
@@ -7084,7 +7269,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         rp.SetPipeline(*pipeline);
         rp.SetBindGroup(0, finalHdr.Get() == hdr_.colorView().Get() ? tonemapBindGroup_ : tonemapBindGroupFor(finalHdr));
         rp.Draw(3);
-        });
+        }, gpu::RowCost::Even);
         ++stats_.drawCalls;
         ++stats_.triangles; // as the skybox above: a fullscreen triangle, not scene geometry
         ++stats_.state.pipelineBinds;
@@ -7255,8 +7440,91 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // ---- pass 3: the 2D composition over the finished picture (ADR-083) ----
     // Display-referred, after the tone map, loading the target rather than clearing it. Nothing
     // here knows what the scene was; that is the point.
-    if (overlay_ != nullptr) {
-        overlay_->encodeOverlay(encoder, target);
+    // ADR-3394: a shader layer of the stage over redraws one layer of it, at the output's size and in display colours.
+    {
+        struct Effects final : OverlayEffects {
+            const shaders::ShaderLayerSet* set = nullptr;
+            ShaderStack* stack = nullptr;
+            gpu::TransientPool* textures = nullptr;
+            gpu::FrameTimeline* timeline = nullptr;
+            ShaderFrameContext context;
+            std::vector<std::uint32_t> ran;
+            std::uint32_t drawn = 0;
+
+            [[nodiscard]] ShaderLayerGpu* on(const shaders::ShaderLayer& layer, std::uint32_t source) const {
+                if (layer.stage != shaders::LayerStage::Over || layer.source != source || !layer.shown()) {
+                    return nullptr;
+                }
+                ShaderLayerGpu* gpuLayer = stack->find(layer.id);
+                return gpuLayer != nullptr && gpuLayer->usable() && !gpuLayer->drawsError() ? gpuLayer : nullptr;
+            }
+            [[nodiscard]] bool affects(std::uint32_t source) const override {
+                return std::any_of(set->layers().begin(), set->layers().end(), [&](const auto& l) { return on(*l, source) != nullptr; });
+            }
+            [[nodiscard]] gpu::TransientPool& pool() override { return *textures; }
+            // Every one on this source, in the layers' order, each reading what the one before it made.
+            gpu::TransientTexture run(wgpu::CommandEncoder& encoder, std::uint32_t source, gpu::TransientTexture picture) override {
+                for (const auto& layer : set->layers()) {
+                    ShaderLayerGpu* gpuLayer = on(*layer, source);
+                    if (gpuLayer == nullptr) {
+                        continue;
+                    }
+                    ran.push_back(layer->id);
+                    ShaderFrameContext ctx = context;
+                    ctx.width = picture.width;
+                    ctx.height = picture.height;
+                    ctx.layerImage = picture.view;
+                    gpuLayer->renderPasses(encoder, *layer, ctx);
+                    const gpu::TransientTexture made = textures->acquire(picture.width, picture.height, kHdrFormat);
+                    wgpu::RenderPassColorAttachment color{};
+                    color.view = made.view;
+                    color.loadOp = wgpu::LoadOp::Clear;
+                    color.storeOp = wgpu::StoreOp::Store;
+                    color.clearValue = {0.0, 0.0, 0.0, 0.0};
+                    wgpu::RenderPassDescriptor pass{};
+                    const std::string cost = fmt::format("over-layer {}", layer->id);
+                    pass.label = cost.c_str();
+                    pass.colorAttachmentCount = 1;
+                    pass.colorAttachments = &color;
+                    pass.timestampWrites = timeline->mark("shaderlayer/over", gpu::FrameTimeline::PassKind::Render);
+                    gpu::encodePass(timeline, encoder, pass, picture.width, picture.height, [&](wgpu::RenderPassEncoder& rp, bool) {
+                        if (layer->opacity < 1.0f) { // ADR-3390: over what it read, which here is the layer itself
+                            if (auto r = stack->drawInput(rp, kHdrFormat, picture.view); !r) {
+                                log::error("shader layer '{}': {}", layer->name, r.error().message);
+                            }
+                        }
+                        gpuLayer->drawOutput(rp, kHdrFormat, false, *layer, ctx);
+                    });
+                    ++drawn;
+                    textures->release(picture);
+                    picture = made;
+                }
+                return picture;
+            }
+        } effects;
+        const bool any = overlay_ != nullptr && layerSet != nullptr &&
+                         std::any_of(layerSet->layers().begin(), layerSet->layers().end(),
+                                     [](const auto& l) { return l->stage == shaders::LayerStage::Over; });
+        if (any) {
+            effects.set = layerSet;
+            effects.stack = shaderStack_.get();
+            effects.textures = pool_.get();
+            effects.timeline = timeline_.get();
+            effects.context = shaderCtx;
+        }
+        if (overlay_ != nullptr) {
+            overlay_->encodeOverlay(encoder, target, any ? &effects : nullptr);
+        }
+        if (any) {
+            stats_.drawCalls += effects.drawn;
+            for (const auto& layer : layerSet->layers()) { // its source did not show: it starts over when that comes back
+                if (layer->stage == shaders::LayerStage::Over && std::find(effects.ran.begin(), effects.ran.end(), layer->id) == effects.ran.end()) {
+                    if (auto* gpuLayer = shaderStack_->find(layer->id)) {
+                        gpuLayer->noteFadedOut();
+                    }
+                }
+            }
+        }
     }
     timeline_->resolve(encoder);
     pool_->endFrame();
@@ -7401,7 +7669,10 @@ Result<wgpu::Texture> SceneRenderer::renderSubmitted(const scene::Scene& scene, 
     if (!texture) {
         return texture;
     }
-    gpu::TargetView target{texture->CreateView(), wgpu::TextureFormat::RGBA8Unorm, width, height};
+    gpu::TargetView target{.view = texture->CreateView(),
+                           .format = wgpu::TextureFormat::RGBA8Unorm,
+                           .width = width,
+                           .height = height};
     if (auto r = resize(width, height); !r) {
         return std::unexpected(r.error());
     }
@@ -7476,6 +7747,7 @@ void SceneRenderer::collectFrameTimings() {
     simulation_->collectTimings();
     ao_->collectTimings();
     shadowMask_->collectTimings();
+    closeCasters_->collectTimings();
     distortion_->collectTimings();
 
     stats_.gpuFrameMs = timeline_->frameMs();
@@ -7696,6 +7968,8 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
         owner->inheritedTemporal_ = inheritedTemporal_ != nullptr ? inheritedTemporal_ : &scene.temporal;
     }
     portalSource_ = owner;
+    owner->liveWindow_ = liveWindow_;
+    owner->setWorkContext(workContext_);
     if (direct != nullptr) {
         auto r = owner->render(encoder, *scene.portal.world, time, *direct);
         if (!r) log::warn("portal view: {}", r.error().message);
@@ -7710,7 +7984,10 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
         td.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
         portalTarget_ = context_.device().CreateTexture(&td);
     }
-    const gpu::TargetView target{portalTarget_.CreateView(), wgpu::TextureFormat::RGBA8Unorm, width, height};
+    const gpu::TargetView target{.view = portalTarget_.CreateView(),
+                                 .format = wgpu::TextureFormat::RGBA8Unorm,
+                                 .width = width,
+                                 .height = height};
     const bool wasPlain = owner->plain_;
     owner->plain_ = owner != portalRenderer_.get();
     auto r = owner->render(encoder, *scene.portal.world, time, target);

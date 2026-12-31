@@ -5,6 +5,7 @@
 #include "ai/delegation.hpp"
 #include "api/footage_tools.hpp"
 #include "core/log.hpp"
+#include "core/project_folder.hpp"
 #include "footage/footage.hpp"
 #include "seq/timeline_organise.hpp"
 #include "ui/edit_history.hpp"
@@ -316,6 +317,7 @@ void IterationLog::reset(app::JournalState journal, std::string runToken, std::s
         it.id = std::move(j.id);
         it.n = j.n;
         it.request = std::move(j.request);
+        it.assistant = ai::assistantKindOf(j.assistant);
         it.at = std::move(j.at);
         it.outcome = std::move(j.outcome);
         for (const app::JournalDecision& d : journal.decisions) {
@@ -378,6 +380,7 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
                                                      std::chrono::duration<double>(task->elapsedSeconds())))
                     : std::string(at);
         it.task = task;
+        it.assistant = task->assistant();
         it.account = account_;
         if (weeklyProbe_) {
             it.weeklyBefore = weeklyProbe_();
@@ -386,6 +389,7 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         rec.id = it.id;
         rec.n = it.n;
         rec.request = it.request;
+        rec.assistant = ai::assistantWords(it.assistant).id;
         rec.at = it.at;
         records.push_back(app::iterationRecord(rec));
         // The person's words, verbatim: what they typed (one record per message), or the prompt itself.
@@ -807,6 +811,7 @@ std::vector<studio::AgentTask> agentsProjection(const IterationLog& log, const L
         t.label = fmt::format("#{} {}", i->n, i->request);
         t.state = std::string(agentStateName(s, rolledBack(*i)));
         t.agent = "Assistant";
+        t.assistant = ai::assistantWords(i->assistant).name;
         t.needsYou = (s == IterationStatus::NeedsDecision || s == IterationStatus::HeldDecision ||
                       s == IterationStatus::ShowEnded)
                          ? 1
@@ -835,8 +840,16 @@ Gate sendGate(const ComposerFacts& f) {
     if (!f.hasPlane) {
         return {GateState::Hidden, "This build has no assistant", {}};
     }
+    switch (f.step) {
+    case AssistantStep::Choose: return {GateState::Disabled, "Choose Claude or Gemini first", {}};
+    case AssistantStep::SetUp: return {GateState::Disabled, f.about.problem, "Settings > Gemini"};
+    case AssistantStep::Notice: return {GateState::Disabled, "Read what goes to Google first", {}};
+    case AssistantStep::Project: return {GateState::Disabled, "Agree to send this project to Google first", {}};
+    case AssistantStep::None: break;
+    }
     if (!f.configured) {
-        return {GateState::Disabled, "Sign in to a Claude account first", "Settings > Claude"};
+        return {GateState::Disabled, f.assistant == ai::AssistantKind::Gemini ? "Set up Gemini first" : "Sign in to a Claude account first",
+                ai::assistantWords(f.assistant).settings};
     }
     if (!f.projectOpen) {
         return {GateState::Disabled, "Open a project first", {}};
@@ -965,6 +978,10 @@ std::filesystem::path copyReference(const std::filesystem::path& source, const s
     std::error_code ec;
     if (!fs::is_regular_file(source, ec)) {
         error = source.filename().string() + " is not a file";
+        return {};
+    }
+    if (auto there = projectFolderThere(folder); !there) {
+        error = there.error().message;
         return {};
     }
     const fs::path dir = folder / "references";
@@ -1169,22 +1186,50 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
     lastSession_ = journal.session ? journal.session->claudeSession + "\n" + journal.session->account : std::string{};
     if (plane != nullptr) {
         const bool folder = store != nullptr && store->session.projectOpen() && !store->session.project.folder.empty();
+        plane->allowProjectForGemini(std::nullopt); // `update` says when it may
         plane->setProject(folder ? std::filesystem::path(store->session.project.folder) : std::filesystem::path{},
-                          journal.session ? journal.session->claudeSession : std::string{});
+                          journal.session ? journal.session->claudeSession : std::string{}, journal.geminiSession);
         sessionGeneration_ = plane->conversation().generation;
-        // OQ6: a conversation whose transcript is lost is briefed afresh from this project's journal, read when needed.
-        plane->setPrimer([file = journalFile_] {
-            if (file.empty()) {
-                return std::string{};
-            }
-            auto read = app::readJournal(file);
-            return read ? app::journalPrimer(*read) : std::string{};
-        });
+        geminiGeneration_ = plane->geminiConversation().generation;
+        lastGemini_ = journal.geminiSession;
+        setBriefings();
     }
     review_.load(journal.reviewSet, journal.reviews);
     notes_.reset(std::move(journal.notes));
     log_.reset(std::move(journal), runToken_, std::move(foreign));
     waiting_.clear();
+}
+
+void CreateModel::setBriefings() {
+    // ADR-3400: what the other assistant did meanwhile. Without a journal the plane tells it from this run's requests.
+    plane->setHandover(journalFile_.empty() || !journalWritable_
+                           ? std::function<std::string(ai::AssistantKind)>{}
+                           : [file = journalFile_](ai::AssistantKind kind) {
+                                 auto read = app::readJournal(file);
+                                 return read ? app::journalHandover(*read, ai::assistantWords(kind).id) : std::string{};
+                             });
+    // OQ6: a conversation whose transcript is lost is briefed afresh from this project's journal, read when needed.
+    plane->setPrimer([file = journalFile_] {
+        if (file.empty()) {
+            return std::string{};
+        }
+        auto read = app::readJournal(file);
+        return read ? app::journalPrimer(*read) : std::string{};
+    });
+}
+
+void CreateModel::projectMoved(const FolderMove& move) {
+    if (!move.apply(journalFile_)) {
+        return;
+    }
+    for (Pending& p : pending_) {
+        move.apply(p.journal);
+    }
+    record(notes_.projectMoved(move));
+    if (plane != nullptr) {
+        plane->projectMoved(move.to);
+        setBriefings();
+    }
 }
 
 void CreateModel::append(const nlohmann::json& record) { write({record}, journalFile_, journalWritable_); }
@@ -1397,6 +1442,16 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
                       journalWritable_);
             }
         }
+        if (const ai::ClaudeConversation c = plane->geminiConversation(); c.generation != geminiGeneration_ && !c.claudeSession.empty()) {
+            geminiGeneration_ = c.generation;
+            if (c.claudeSession != lastGemini_) {
+                lastGemini_ = c.claudeSession;
+                write({app::geminiSessionRecord(c.claudeSession, at)}, journalFile_, journalWritable_);
+            }
+        }
+        plane->allowProjectForGemini(!store->session.projectOpen() || projectNeedsConsent()
+                                         ? std::nullopt
+                                         : std::optional(std::filesystem::path(store->session.project.folder)));
         // Messages it had not read when it ended or paused are held again, before any typed since; their notes are open again.
         std::vector<std::string> back;
         // (A message is returned by a change to its task, so nothing is looked for between changes.)
@@ -1448,7 +1503,7 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
     if (plane != nullptr) {
         if (const Iteration* n = log_.newest(); n != nullptr && n->task && !n->task->finished()) {
             live.byAgent = plane->liveByAgent(n->task->elapsedSeconds());
-            live.orchestratorModel = plane->claude().model;
+            live.orchestratorModel = plane->assistant() == ai::AssistantKind::Gemini ? plane->gemini().model : plane->claude().model;
             live.agentModels = agentModelsOf(plane);
         }
     }
@@ -1535,6 +1590,33 @@ bool CreateModel::sendWithWaiting(std::string draft, std::chrono::system_clock::
     return true;
 }
 
+const Iteration* CreateModel::lastForClaude() const {
+    const auto& its = log_.iterations();
+    for (auto it = its.rbegin(); it != its.rend(); ++it) {
+        if (it->assistant == ai::AssistantKind::Claude) {
+            return &*it;
+        }
+        // One that was refused before it was sent told Gemini nothing.
+        const bool worked = it->outcome ? it->outcome->state == "completed" || it->outcome->modelTurns > 0
+                                        : it->task != nullptr && it->task->outcome().iterations > 0;
+        if (worked) {
+            return nullptr;
+        }
+    }
+    return nullptr;
+}
+
+bool CreateModel::projectNeedsConsent() const {
+    const Iteration* last = lastForClaude();
+    return last != nullptr && last->id != consentedAfter_;
+}
+
+void CreateModel::consentProject() {
+    if (const Iteration* last = lastForClaude()) {
+        consentedAfter_ = last->id;
+    }
+}
+
 JournalFacts CreateModel::journalFacts() const {
     JournalFacts f;
     f.projectOpen = store != nullptr && store->session.projectOpen();
@@ -1548,10 +1630,22 @@ JournalFacts CreateModel::journalFacts() const {
 ComposerFacts CreateModel::composerFacts(bool hasText) const {
     ComposerFacts f;
     f.hasPlane = plane != nullptr;
-    f.configured = plane != nullptr && plane->configured();
     f.projectOpen = store != nullptr && store->session.projectOpen();
+    f.assistant = plane != nullptr ? plane->assistant() : ai::AssistantKind::Claude;
+    f.about = host.assistant ? host.assistant() : AssistantFacts{};
     const std::shared_ptr<ai::AgentTask> current = plane != nullptr ? plane->currentTask() : nullptr;
     f.taskRunning = current != nullptr && !current->finished();
+    if (!f.hasPlane || f.taskRunning) {
+        // Nothing is asked in the middle of a request: its Stop and its messages stay where they are.
+    } else if (f.about.ask) {
+        f.step = AssistantStep::Choose;
+    } else if (f.assistant == ai::AssistantKind::Gemini) {
+        f.step = !f.about.problem.empty()           ? AssistantStep::SetUp
+                 : !plane->gemini().noticeAccepted  ? AssistantStep::Notice
+                 : f.projectOpen && projectNeedsConsent() ? AssistantStep::Project
+                                                          : AssistantStep::None;
+    }
+    f.configured = plane != nullptr && f.step == AssistantStep::None && (plane->configured() || (f.assistant == ai::AssistantKind::Gemini && !f.projectOpen));
     f.takesMessages = f.taskRunning && runningHere() != nullptr && plane->takesMessages();
     f.hasText = hasText;
     f.waiting = waiting_.size();

@@ -100,7 +100,7 @@ struct Rig {
         REQUIRE(made.has_value());
         s = std::move(*made);
         s->pump();
-        ok("project.create", json{{"path", "gaps"}, {"scene", "empty"}});
+        ok("project.create", json{{"path", "gaps/"}, {"scene", "empty"}});
         addParams(engine);
         edits.attach(&engine);
         sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, s->transactionSink());

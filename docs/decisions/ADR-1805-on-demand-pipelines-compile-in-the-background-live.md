@@ -45,3 +45,43 @@ two depth passes) were still created on the calling thread, in Studio's renderer
 a rehearsal or a render on a machine that had not built them stopped the window for seconds. They now follow the same
 rule. Glass draws opaque until they land; when the lit feature mask grows, the older pipelines draw the glass while the
 new ones are built. A render job's own renderer still waits for what it draws with.
+
+## Addendum: glossy reflections
+
+The entities' glossy reflection pipelines follow the same rule: no reflections until they land, and the older pipelines
+go on while ones for a grown feature mask are built.
+
+## Addendum: a render builds at its start what it can switch on
+
+A render stepped by the window stopped it for about 2 s each time the lit features seen grew partway through: the wait
+for the new compiled material variants, then the glass and reflection pipelines. A render draws a snapshot, so what can
+switch on is known before its first frame: the scene, the effect list and the parameter paths its routes, timeline
+tracks and cues write (`scene/lit_foreseen.hpp`). Its warm-up now starts the mask with those features and builds the
+on-demand pipelines the scene could need. The live window is unchanged, and the mask still grows on first use for what
+cannot be read ahead.
+
+A feature counts only if it can show: a disabled effect or light, or a hidden entity, only when a driven path can
+enable it, and a material program only if the scene carries it. The reading is coarse in two places: any driven
+`/visible` path counts every hidden entity, and an effect whose trigger never fires is still counted.
+
+Known leftovers, still on the calling thread on first need, after start-up:
+
+- A lit feature that could not be read ahead (a sequence that swaps scenes, for one): the variant wait and the glass
+  and reflection pipelines, as above.
+- The textured lit pipelines (a material program that samples a texture), the portal pipeline, the traced-mode
+  resources, a tone-map, debug, composition, output or shader layer pipeline for a new target format or blend mode, the
+  temporal effects' own, a new latent particle shape's, and a shader reload.
+
+## Addendum: a rehearsal's takes share what was measured
+
+A rehearsal draws one project once for each take, with a new renderer each time, and each renderer measured its passes
+again: a pass with no known cost is drawn in bands, the calling thread waiting on each. That held the window for
+300 to 650 ms in every take. The takes of a rehearsal now share one book of pass costs (`SliceBook`), handed from each
+renderer to the next. It decides only how a pass is cut, and banded and whole passes are the same picture: the frame
+hashes of a rehearsal's takes are equal with and without it.
+
+Still on the calling thread: the first take's measuring (nothing is known yet), and 150 to 200 ms in the first frame of
+each later renderer (the sky's lighting maps, synchronous pipeline builds, uploads).
+
+A take may start in front of something dearer than the take before it ended on, so a march, and a pass expected above
+40 ms, is measured again once in each take (ADR-3386). The cheaper passes are not.
