@@ -6,6 +6,7 @@
 // read a warning passed alone and failed in the full suite. The guard also removes its own sink (not "the last one")
 // and puts the level back, on a failed REQUIRE too.
 
+#include "core/log.hpp"
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 
@@ -19,7 +20,7 @@ namespace avgen::test {
 class LogCapture {
 public:
     explicit LogCapture(spdlog::level::level_enum level = spdlog::level::warn)
-        : logger_(spdlog::default_logger()), previousLevel_(logger_->level()),
+        : logger_(initialisedLogger()), previousLevel_(logger_->level()),
           sink_(std::make_shared<spdlog::sinks::ostream_sink_mt>(stream_)) {
         sink_->set_level(level);
         if (logger_->level() > level) logger_->set_level(level);
@@ -37,6 +38,14 @@ public:
     [[nodiscard]] std::string str() const { return stream_.str(); }
 
 private:
+    // The engine makes its own default logger the first time anything asks it to (log::init). A capture taken before
+    // that would watch the logger it replaces and see nothing, in a test that happens to run first in its process.
+    static std::shared_ptr<spdlog::logger> initialisedLogger() {
+        const auto level = spdlog::get_level(); // init sets its own; the capture leaves the level as it found it
+        avgen::log::init();
+        spdlog::set_level(level);
+        return spdlog::default_logger();
+    }
     std::shared_ptr<spdlog::logger> logger_;
     spdlog::level::level_enum previousLevel_;
     mutable std::ostringstream stream_;
