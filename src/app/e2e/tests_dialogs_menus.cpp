@@ -364,6 +364,12 @@ void addDialogTests(std::vector<TestDef>& out) {
                       .waitFor("it is shown", [](Driver& d) { return d.windowOpen("What's New##whats-new"); }, "What's New", 3.0)
                       .check("it fits", [](Driver& d) { return insideWindow(d, ImGui::FindWindowByName("What's New##whats-new"), "What's New"); })
                       .capture("dialogs-whats-new")
+                      .check("it keeps its width",
+                             [](Driver&) -> std::optional<std::string> {
+                                 const ImGuiWindow* w = ImGui::FindWindowByName("What's New##whats-new");
+                                 return w != nullptr && w->Size.x >= 500.0f ? std::nullopt
+                                                                            : std::optional<std::string>("it shrank to its narrowest line");
+                             })
                       .click("Close", exactly("What's New##whats-new", "Close"))
                       .waitFor("closed", [](Driver& d) { return !d.windowOpen("What's New##whats-new"); }, "What's New to close", 3.0)
                       .take());
