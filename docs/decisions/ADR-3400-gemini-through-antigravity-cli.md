@@ -101,6 +101,8 @@ checks the folder before a launch and refuses without it, and a new conversation
 **`files.list` and `files.search`** give a Gemini role the looking around that Claude Code has in Glob and Grep. They follow the
 session's path policy and are given to a Gemini session only. They and `agent.*` are unlisted in the registry: no tool list, count
 or capability that Claude can ask for names them, so Claude's tools and answers stay as they were.
+They go only into the open project and the folders the person listed. Downloads, which the session reads so that a file there
+can be brought into the project, is not looked into by them unless it is listed, as for Claude and for agy's own `read_file`.
 
 **`web.read_page`** does the same for WebFetch, which agy has no working equivalent of (ADR-3430).
 
