@@ -18,6 +18,7 @@
 #include "assets/small_copies.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -123,6 +124,7 @@ struct Plan {
     // Blender sources that stay and whose links were not given. The plan is not whole until there are none: read them,
     // add them to Facts::links and plan again.
     std::vector<std::string> unread;
+    std::size_t folderLookups = 0; // how many folder names a written path was tried as: the work a test bounds
     [[nodiscard]] std::uint64_t bytesBefore() const;
     [[nodiscard]] std::uint64_t bytesAfter() const; // a small copy counted as kSmallCopyBytes
     [[nodiscard]] const Item* find(std::string_view path) const;
@@ -132,7 +134,8 @@ using assets::kSmallCopies;
 using assets::markedCopyName;
 using assets::smallCopyName;
 
-[[nodiscard]] Plan planCleanup(const Facts& facts, Level level);
+// `stop` is asked all the way through; once it says true the plan is refused as "stopped" and names nothing.
+[[nodiscard]] Plan planCleanup(const Facts& facts, Level level, const std::function<bool()>& stop = {});
 
 // The round a moment falls in: the last one that had started; 0 before the first.
 [[nodiscard]] int roundAt(const std::vector<Round>& rounds, std::int64_t seconds);

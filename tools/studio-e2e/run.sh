@@ -19,8 +19,9 @@
 # Takes the machine's GPU lock itself (tools/gpu-lock.sh), once, for the whole run. Every Studio it starts has a
 # scratch HOME, preferences folder, projects and TMPDIR under the output folder, the fake `claude` (never an account),
 # and the OS file dialogs answered by the test; nothing of the person's is read or written, and no output device is
-# opened. Studio processes: one at Home (startup, project workflows, Home regressions) and one with a disposable copy
-# of a fixture project (everything else), each only when the filter selects a test for it.
+# opened. Studio processes: one at Home (startup, project workflows, Home regressions), one started by a package as a
+# double click in Finder starts it, and one with a disposable copy of a fixture project (everything else), each only
+# when the filter selects a test for it.
 #
 # Out: report.md (read this), report.json, <group>/report.json, <group>/captures/*.png (FAIL-* on every failure),
 # <group>/studio.log, <group>/inventory/*.tsv. Exit 0 when nothing failed (known defects are EXPECTED FAIL, not
@@ -67,7 +68,8 @@ FAKE_CLAUDE="$BUILD/tests/avgen_fake_claude"
 FAKE_BLENDER="$BUILD/tests/avgen_fake_blender_mcp"
 FAKE_HYTHON="$BUILD/tests/fake-houdini/bin/hython" # the stand-in for Houdini's hython (ADR-3092)
 
-# Which tests run where: the Home process gets the tests tagged "home", the project process the rest.
+# Which tests run where: the Home process gets the tests tagged "home", the one started by a package the
+# tests tagged "handed", the project process the rest.
 "$APP" --e2e-list > "$OUT/tests.txt" 2>/dev/null
 selects() { # group -> does the filter select any test in it?
   [ "$("$APP" --e2e-count "$FILTER" "$1" 2>/dev/null)" != 0 ]
@@ -116,6 +118,11 @@ run_group() { # group, extra avgen args...
 FAILED=0
 if selects home; then
   run_group home --ai-script "$ROOT/tests/data/studio/e2e.ai-script.json" || FAILED=1
+fi
+if selects handed; then
+  mkdir -p "$OUT/Handed.avgen"
+  cp "$ROOT/examples/audio-response-lab/audio-response-lab.json" "$ROOT/examples/audio-response-lab/audio-response-lab.scene.json" "$OUT/Handed.avgen/"
+  AVGEN_E2E_OPEN="$OUT/Handed.avgen" run_group handed || FAILED=1
 fi
 if selects project; then
   # A disposable copy of the fixture: the Audio Response Lab example (procedural, no third-party asset) plus one CC0
