@@ -324,6 +324,10 @@ void MidiMonitor::push(const MidiMessage& m, double seconds, std::uint16_t match
                 continue;
             }
             Row merged = candidate;
+            merged.repeated = merged.repeated || midiRawValue(candidate.message) == midiRawValue(m);
+            merged.low = std::min(merged.low, midiRawValue(m));
+            merged.high = std::max(merged.high, midiRawValue(m));
+            merged.seen.set(m.data2 & 0x7F);
             merged.message = m;
             merged.seconds = seconds;
             ++merged.repeats;
@@ -342,11 +346,145 @@ void MidiMonitor::push(const MidiMessage& m, double seconds, std::uint16_t match
         head_ = (head_ + 1) % kCapacity; // full: the oldest row goes
     }
     row = Row{seconds, m, 1, matched, ignored};
+    row.low = row.high = midiRawValue(m);
+    row.seen.set(m.data2 & 0x7F);
 }
 
 void MidiMonitor::clear() {
     head_ = 0;
     size_ = 0;
+}
+
+std::uint16_t midiRawValue(const MidiMessage& m) {
+    switch (m.kind) {
+    case MidiKind::PitchBend:
+    case MidiKind::Nrpn:
+    case MidiKind::Rpn: return m.value14;
+    default: return m.data2;
+    }
+}
+
+namespace {
+
+// An endless knob sends how far it turned, not where it is: small steps either side of 0/128 (two's complement), of 64
+// (offset) or of 0 and 64 (sign and magnitude), and the same step again and again.
+void readEncoder(const std::bitset<128>& seen, bool repeated, MidiRecentControl& out) {
+    bool up = false;     // 1..7
+    bool below = false;  // 57..63
+    bool above = false;  // 65..71
+    bool down = false;   // 121..127
+    for (std::size_t v = 0; v < seen.size(); ++v) {
+        if (!seen.test(v)) {
+            continue;
+        }
+        if (v >= 1 && v <= 7) {
+            up = true;
+        } else if (v >= 57 && v <= 63) {
+            below = true;
+        } else if (v >= 65 && v <= 71) {
+            above = true;
+        } else if (v >= 121) {
+            down = true;
+        } else {
+            return;
+        }
+    }
+    const bool twos = !below && !above;
+    const bool offset = !up && !down;
+    const bool sign = !below && !down;
+    if (!repeated || !(twos || offset || sign)) {
+        return;
+    }
+    out.endless = true;
+    // Named only when what was heard fits one of them. A lone 127 is also what a button sends.
+    if (twos && down && !(seen.count() == 1 && seen.test(127))) {
+        out.encoder = "relative-2c";
+    } else if (offset && below) {
+        out.encoder = "relative-offset";
+    } else if (sign && up && above) {
+        out.encoder = "relative-sign";
+    }
+}
+
+} // namespace
+
+std::vector<MidiRecentControl> midiRecentControls(const MidiMonitor& monitor, double now, double within) {
+    struct Gathered {
+        MidiRecentControl control;
+        std::bitset<128> seen{};
+        bool repeated = false;
+        bool hasValue = false;
+    };
+    std::vector<Gathered> found;
+    for (std::size_t back = monitor.size(); back > 0; --back) { // newest first
+        const MidiMonitor::Row& row = monitor.row(back - 1);
+        if (now - row.seconds > within) {
+            continue;
+        }
+        MidiMessage m = row.message;
+        const bool release = m.kind == MidiKind::NoteOff;
+        std::uint16_t number = 0;
+        switch (m.kind) {
+        case MidiKind::ControlChange:
+            if (m.data1 == 0 || m.data1 == 32 || m.data1 >= 120 || (m.flags & kMidiNrpnPart) != 0) {
+                continue;
+            }
+            number = m.data1;
+            break;
+        case MidiKind::NoteOff: m.kind = MidiKind::NoteOn; [[fallthrough]];
+        case MidiKind::NoteOn:
+        case MidiKind::PolyPressure: number = m.data1; break;
+        case MidiKind::Nrpn:
+        case MidiKind::Rpn: number = m.param; break;
+        case MidiKind::PitchBend:
+        case MidiKind::ChannelPressure: break;
+        default: continue;
+        }
+        auto it = std::find_if(found.begin(), found.end(), [&](const Gathered& g) {
+            const MidiMessage& p = g.control.message;
+            const std::uint16_t other = p.kind == MidiKind::Nrpn || p.kind == MidiKind::Rpn ? p.param
+                                        : p.kind == MidiKind::PitchBend || p.kind == MidiKind::ChannelPressure
+                                            ? std::uint16_t{0}
+                                            : std::uint16_t{p.data1};
+            return p.kind == m.kind && p.device == m.device && p.channel == m.channel && other == number;
+        });
+        if (it == found.end()) {
+            Gathered g;
+            g.control.message = m;
+            g.control.seconds = row.seconds;
+            g.control.held = m.kind == MidiKind::NoteOn && !release;
+            g.control.switchedOff = row.ignored;
+            found.push_back(g);
+            it = found.end() - 1;
+        }
+        if (release) {
+            continue; // a release says nothing about how hard
+        }
+        Gathered& g = *it;
+        const std::uint16_t raw = midiRawValue(row.message);
+        if (!g.hasValue) {
+            g.control.value = raw;
+            g.control.low = row.low;
+            g.control.high = row.high;
+            g.hasValue = true;
+        } else {
+            // Uncoalesced, a repeat is two rows of one value.
+            g.repeated = g.repeated || (row.repeats == 1 && row.low == g.control.low && row.high == g.control.low);
+            g.control.low = std::min(g.control.low, row.low);
+            g.control.high = std::max(g.control.high, row.high);
+        }
+        g.repeated = g.repeated || row.repeated;
+        g.seen |= row.seen;
+    }
+    std::vector<MidiRecentControl> out;
+    out.reserve(found.size());
+    for (Gathered& g : found) {
+        if (g.control.message.kind == MidiKind::ControlChange) {
+            readEncoder(g.seen, g.repeated, g.control);
+        }
+        out.push_back(g.control);
+    }
+    return out;
 }
 
 std::string midiMessageDescription(const MidiMessage& m) {

@@ -22170,6 +22170,98 @@
       "annotations": {
         "destructive": false,
         "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "What the person moved on their MIDI devices lately, newest first, one entry per control: `controls` (knobs, faders, wheels, buttons) and, apart from them, `keys` (notes and key pressure). `kind`, `number` and `midiChannel` are what midi.add_mapping takes; a kind with `mappable: false` is for the person to learn in the MIDI panel. `value`, `lowest` and `highest` are as sent (0 to 127, pitch wheel 0 to 16383). `endless` is a relative knob: map it with `encoder` (absent: ask them to turn it both ways and read again). `mappedTo` lists what already uses it and who made that. It reads what has already arrived and does not wait: ask the person to move the control, then call it.",
+      "domain": "midi",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "withinSeconds": {
+            "description": "How far back to look (default 30)",
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "midi_recent_controls",
+      "name": "midi.recent_controls",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "controls": {
+            "description": "Newest first",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "devices": {
+            "description": "The devices listened to",
+            "items": {
+              "description": "A device's name",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "keys": {
+            "description": "Newest first",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "listening": {
+            "description": "A connected device is being listened to",
+            "type": "boolean"
+          },
+          "note": {
+            "description": "Why there is nothing, or cannot be; empty otherwise",
+            "type": "string"
+          },
+          "withinSeconds": {
+            "description": "How far back this looked",
+            "type": "number"
+          }
+        },
+        "required": [
+          "controls",
+          "keys",
+          "listening",
+          "devices",
+          "withinSeconds",
+          "note"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "See which MIDI control was just moved"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
         "executionClass": "rebind",
         "expensive": false,
         "idempotent": false,
