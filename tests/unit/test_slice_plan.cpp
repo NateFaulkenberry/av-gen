@@ -593,10 +593,9 @@ TEST_CASE("A slow band forgiven before the measuring paused is still forgiven wh
     CHECK(on.next().begin == walk.next().begin);
     CHECK(on.next().end == walk.next().end);
     CHECK(on.forgave()); // so what the pass costs is not learned from this walk
-    on.done(1.0);
     CHECK_FALSE(on.stuck());
     on.done(14000.0);
-    CHECK(on.stuck()); // a second one is the pass
+    CHECK(on.stuck()); // a second smallest band as slow: it is the pass
 }
 
 TEST_CASE("A pass half measured before a change starts again", "[gpu][slices][adr1805]") {
