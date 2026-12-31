@@ -13,7 +13,7 @@ from rig import frame, rot
 
 LEGS = ("thigh", "knee")
 FIST = 0.45  # a hand closed further than this holds something, or is meant as a fist
-BROAD = 0.12  # metres: what is narrower than a hand both ways is held and not lain on
+BROAD, THIN = 0.12, 0.05  # metres: what is narrower than a hand both ways, or as thin as a rail, is held and not lain on
 
 
 def skins(char, s):
@@ -128,7 +128,7 @@ def rests(char, h, curl):
             return False
         size, n = char.things[m["hands"][1][0]]["size"], [abs(x) for x in m["normal"]]
         across = [x for i, x in enumerate(size) if i != n.index(max(n))]
-        return max(across) >= BROAD and not char.things[m["hands"][1][0]].get("gives")
+        return max(across) >= BROAD and min(across) >= THIN and not char.things[m["hands"][1][0]].get("gives")
     return h.get("on") in LEGS and "palm" not in h
 
 

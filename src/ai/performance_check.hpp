@@ -244,6 +244,7 @@ struct HandRest {
     float outward = 0.0f; // degrees the fingers point away from the middle of the body, from straight ahead; on its own leg only
     float offLeg = 0.0f;  // the same from the way the thigh goes
     bool ownLeg = false;
+    bool seated = false; // a body that stands bent over props itself with the fingers outward, as one does
 };
 [[nodiscard]] Result<std::vector<HandRest>> measureRests(const Palm& body, std::span<const HandAtRest> hands, std::span<const RestLeg> legs,
                                                          std::span<const std::pair<std::string, StageBox>> things);

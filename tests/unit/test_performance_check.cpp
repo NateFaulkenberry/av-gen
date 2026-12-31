@@ -782,6 +782,7 @@ struct Lap {
     float tips = 0.0f; // degrees they point down
     float roll = 0.0f; // degrees about the fingers
     float thumb = 0.0f; // metres the thumb goes under the hand
+    float feet = 0.4f; // metres they are in front of the hips
 };
 const std::vector<ai::RestLeg> kThighs{{{"the left thigh", {"thigh.l", "t1.l", "t2.l", "t3.l", "t4.l", "t5.l", "t6.l"}}, "knee.l", "L"},
                                        {{"the right thigh", {"thigh.r", "t1.r", "t2.r", "t3.r", "t4.r", "t5.r", "t6.r"}}, "knee.r", "R"}};
@@ -796,6 +797,7 @@ std::vector<RigJoint> lapped() {
         }
         out.push_back({std::string("knee") + s, thigh, {0.0f, 0.0f, 0.4f}});
     }
+    out.push_back({"foot.l", 0, {0.1f, 0.05f, 0.0f}});
     const int hand = static_cast<int>(out.size());
     out.push_back({"hand.l", 0, {0.1f, 0.56f, 0.1f}});
     out.push_back({"index.l", hand, {-0.03f, 0.0f, 0.09f}});
@@ -821,6 +823,8 @@ LapClip lapClip(const std::string& name, const std::function<Lap(double)>& way) 
                 p[j].rotation = glm::angleAxis(glm::radians(lap.down), x);
             } else if (joints[j].name == "hips") {
                 p[j].position.y = lap.hips;
+            } else if (joints[j].name == "foot.l") {
+                p[j].position.z = lap.feet;
             } else if (joints[j].name == "hand.l") {
                 p[j].position = lap.hand + glm::vec3(0.0f, lap.rides ? lap.hips : 0.0f, 0.0f);
                 p[j].rotation = glm::angleAxis(glm::radians(lap.out), glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(glm::radians(lap.tips), x) *
@@ -835,6 +839,7 @@ LapClip lapClip(const std::string& name, const std::function<Lap(double)>& way) 
     out.made.clip = "act";
     out.made.frames = 91;
     out.made.seconds = 3.0;
+    out.made.feet = {{"L", {"foot.l"}}};
     return out;
 }
 ai::PerformanceReport restsOf(const std::string& name, const std::function<Lap(double)>& way, std::vector<ai::HandAtRest> hands = leftHand(),
@@ -880,6 +885,7 @@ TEST_CASE("a hand that rests is read off the skins: on its palm, or on its thumb
     const auto edge = restsOf("edge", lies({.hand = {0.1f, 0.09f, 0.18f}, .roll = 85.0f}));
     REQUIRE(codes(edge) == Codes{"hand_rest"});
     CHECK(edge.findings.front().what.contains("on its edge"));
+    CHECK(restsOf("bent_over", lies({.out = 35.0f, .feet = 0.05f})).findings.empty()); // it stands and leans on its knees
     CHECK(restsOf("in", lies({.out = -20.0f})).findings.empty()); // inward is how a hand lies in a lap
 
     // What is meant, held in the air, in motion, or on a leg that stands is no rest.
@@ -904,11 +910,11 @@ TEST_CASE("a hand that rests is read off the skins: on its palm, or on its thumb
 
 TEST_CASE("a hand that holds the body as it sits down and leaves too early is found", "[ai][performance][adr3422]") {
     // Hips from 0.9 to 0.5 m between 0.5 and 1.5 s; the hand is on the seat beside them from 1.2 s until it comes up.
-    const auto sits = [](const std::string& name, double leaves, float low = 0.48f, float to = 0.5f) {
+    const auto sits = [](const std::string& name, double leaves, float low = 0.48f, float to = 0.5f, float feet = 0.4f) {
         const LapClip clip = lapClip(name, [&](double t) {
             const float u = eased(t, 0.5, 1.5);
             const float h = 0.9f - (0.4f * eased(t, 0.6, 1.2)) - (0.02f * (1.0f - eased(t, 1.0, 1.2)));
-            return Lap{.hips = 0.9f + ((to - 0.9f) * u), .down = 80.0f * (1.0f - u), .hand = {0.35f, std::max(h, low) + (0.2f * eased(t, leaves, leaves + 0.7)), 0.0f}, .rides = false};
+            return Lap{.hips = 0.9f + ((to - 0.9f) * u), .down = 80.0f * (1.0f - u), .hand = {0.35f, std::max(h, low) + (0.2f * eased(t, leaves, leaves + 0.7)), 0.0f}, .rides = false, .feet = feet};
         });
         ai::PerformanceReport report;
         const auto r = ai::findEarlyHands(report, clip.glb, clip.made, leftHand(), kThighs);
@@ -923,5 +929,6 @@ TEST_CASE("a hand that holds the body as it sits down and leaves too early is fo
     CHECK(codes(sits("as_it_lands", 1.45)) == std::set<std::string>{"hand_early"});
     CHECK(sits("settled", 2.0).findings.empty());
     CHECK(sits("never_down", 1.2, 0.8f).findings.empty());
+    CHECK(sits("crouches", 1.2, 0.48f, 0.5f, 0.05f).findings.empty()); // its hips are over its feet: nothing it sits on
     CHECK(sits("only_dips", 1.2, 0.48f, 0.8f).findings.empty()); // it did not come down far enough to be a sit
 }

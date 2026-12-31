@@ -863,7 +863,7 @@ TEST_CASE("Real headless Blender: a hand that rests lies on its palm, on a bench
         most = std::max(most, apart);
     }
     INFO("from " << least << " to " << most << " degrees");
-    CHECK(most - least < 6.0f);
+    CHECK(most - least < 0.5f); // 2.5 when it follows the forearm
     // A palm of its own is set down by what of it is lowest, as before: on the thumb, and the check says so.
     const json own{{"on", "thigh"}, {"palm", {0, -1, 0}}, {"fingers", {0.55, 0, -0.84}}};
     const Stage::Take stands = sits(own);

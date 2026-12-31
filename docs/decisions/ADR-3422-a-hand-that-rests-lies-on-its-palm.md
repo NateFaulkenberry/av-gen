@@ -42,5 +42,5 @@ standing on its thumb, and a hand that left the bench before the body had sat do
 An agent hears of a hand on its thumb from the check and not from the person who watches the film. A take somebody
 approved can now have findings it did not have; it stays as it is until somebody makes it anew.
 
-A thing narrower than 12 cm both ways is held: a hand on it is not laid flat and not measured. Where the thumb
+A thing narrower than 12 cm both ways, thinner than 5 cm one way, or one that gives way is held: a hand on it is not laid flat and not measured. Where the thumb
 lies under the hand in the model itself and has no bone, it cannot be moved, and the check says that the hand rests on it.

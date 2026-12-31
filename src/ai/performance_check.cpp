@@ -93,6 +93,9 @@ constexpr float kRestOut = 20.0f;      // fingers out from straight ahead ...
 constexpr float kRestOffLeg = 8.0f;    // ... and from the leg they lie on
 constexpr float kLevelThigh = 0.7f;    // the sine of how far a thigh may be from level
 constexpr float kBroad = 0.12f;        // metres: what is narrower is held and not lain on
+constexpr float kThin = 0.05f;
+constexpr float kRestAway = 110.0f;    // degrees: a palm that looks away from the thing carries it, or only touches it
+constexpr float kSitBehind = 0.25f;    // metres the hips of a seated body are behind its feet; one that crouches has them over the feet
 constexpr float kSitDrop = 0.2f;       // how far the hips come down in a sit
 constexpr double kSettle = 0.3;        // seconds a body that has sat down takes to be at rest
 constexpr float kBesideSeat = 0.03f;   // a wrist lower than this over the hips is down at the seat
@@ -1658,6 +1661,29 @@ std::optional<float> over(const glm::vec3& p, const glm::vec3& up, const HandSki
     return best;
 }
 
+std::vector<std::size_t> anklesOf(const MadeTake& made, const scene::Skeleton& skeleton) {
+    std::vector<std::size_t> out;
+    for (const auto& [side, foot] : made.feet) {
+        if (const int ankle = foot.empty() ? -1 : skeleton.find(foot.front()); ankle >= 0) {
+            out.push_back(static_cast<std::size_t>(ankle));
+        }
+    }
+    return out;
+}
+
+// How far the hips are from over the nearer foot and from over the middle of the feet, along the floor: next to nothing for a body that stands, crouches,
+// lunges or has its feet wide apart, a thigh's length for one that sits.
+float besideFeet(const std::vector<glm::mat4>& pose, const std::vector<std::size_t>& ankles, const glm::vec3& hips) {
+    float least = std::numeric_limits<float>::max();
+    glm::vec3 middle(0.0f);
+    for (const std::size_t ankle : ankles) {
+        const glm::vec3 d = glm::vec3(pose[ankle][3]) - hips;
+        middle += d / static_cast<float>(ankles.size());
+        least = std::min(least, std::hypot(d.x, d.z));
+    }
+    return ankles.empty() ? least : std::min(least, std::hypot(middle.x, middle.z));
+}
+
 float middleOf(std::vector<float> v) { return v.empty() ? std::numeric_limits<float>::quiet_NaN() : median(std::move(v)); }
 
 } // namespace
@@ -1724,6 +1750,8 @@ Result<std::vector<HandRest>> measureRests(const Palm& body, std::span<const Han
             std::vector<float> palm, fingers, thumb, tilt, outward, offLeg;
         };
         std::vector<std::optional<Open>> open(surfaces);
+        std::vector<std::size_t> seatedFor(surfaces, 0); // moments of the rest that is open in which the body sits
+        const std::vector<std::size_t> ankles = anklesOf(*body.made, skeleton);
         std::vector<glm::vec3> before(surfaces, glm::vec3(std::numeric_limits<float>::quiet_NaN()));
         const auto close = [&](std::size_t k) {
             if (open[k] && open[k]->rest.to - open[k]->rest.from >= kRestFor) {
@@ -1734,9 +1762,11 @@ Result<std::vector<HandRest>> measureRests(const Palm& body, std::span<const Han
                 r.tilt = middleOf(open[k]->tilt);
                 r.outward = middleOf(open[k]->outward);
                 r.offLeg = middleOf(open[k]->offLeg);
+                r.seated = !open[k]->offLeg.empty() && 2 * seatedFor[k] > open[k]->offLeg.size();
                 out.push_back(std::move(r));
             }
             open[k].reset();
+            seatedFor[k] = 0;
         };
         double timeBefore = 0.0;
         for (const double t : momentsBetween(0.0, body.made->seconds, body.made->fps / 3.0)) {
@@ -1773,7 +1803,7 @@ Result<std::vector<HandRest>> measureRests(const Palm& body, std::span<const Han
                 } else {
                     StageBox box = things[k - legs.size()].second;
                     const glm::vec3 gone = box.gone(t);
-                    level = level && std::max(box.size.x, box.size.z) >= kBroad;
+                    level = level && std::max(box.size.x, box.size.z) >= kBroad && std::min(box.size.x, box.size.z) >= kThin && glm::length(box.gives) < 1.0e-6f;
                     under = skinOf(box);
                     for (glm::vec3& p : under.points) {
                         p += gone;
@@ -1844,6 +1874,7 @@ Result<std::vector<HandRest>> measureRests(const Palm& body, std::span<const Han
                     const glm::vec3 ahead = glm::cross(left, glm::vec3(0.0f, 1.0f, 0.0f));
                     const auto out_ = [&](const glm::vec3& v) { return glm::degrees(std::atan2(side * glm::dot(v, left), glm::dot(v, ahead))); };
                     o.outward.push_back(out_(fingers));
+                    seatedFor[k] += besideFeet(pose, ankles, 0.5f * (glm::vec3(pose[thighs[k].joint][3]) + glm::vec3(pose[thighs[1 - k].joint][3]))) > kSitBehind * body.made->unit ? 1 : 0;
                     o.offLeg.push_back(std::remainder(out_(fingers) - out_(along), 360.0f));
                 }
             }
@@ -1871,6 +1902,9 @@ void findRests(PerformanceReport& report, const MadeTake& made, std::span<const 
             one["fingersOutDegrees"] = std::round(r.outward);
         }
         all.push_back(std::move(one));
+        if (std::isfinite(r.tilt) && r.tilt > kRestAway) {
+            continue;
+        }
         const float limit = kRestAir * made.unit;
         const float air = std::max(std::isfinite(r.palm) ? r.palm : -1.0f, std::isfinite(r.fingers) ? r.fingers : -1.0f);
         const float least = std::min(std::isfinite(r.palm) ? r.palm : 1.0f, std::isfinite(r.fingers) ? r.fingers : 1.0f);
@@ -1888,7 +1922,7 @@ void findRests(PerformanceReport& report, const MadeTake& made, std::span<const 
         if (!what.empty() && said.insert("hand_rest" + r.hand + r.on).second) {
             report.findings.push_back({"hand_rest", std::move(what), r.from, r.joint});
         }
-        if (r.ownLeg && std::isfinite(r.outward) && r.outward > kRestOut && r.offLeg > kRestOffLeg && said.insert("hand_out" + r.hand).second) {
+        if (r.ownLeg && r.seated && std::isfinite(r.outward) && r.outward > kRestOut && r.offLeg > kRestOffLeg && said.insert("hand_out" + r.hand).second) {
             report.findings.push_back({"hand_out",
                                        fmt::format("{} lies on {} with its fingers {:.0f} degrees out from the body, {}: a hand in the lap points along the leg and a little "
                                                    "inward, with the elbow down. Say \"on\": \"thigh\" or \"knee\" without `fingers` and `elbow`. If it is meant, say \"flat\": false",
@@ -1924,6 +1958,7 @@ Result<void> findEarlyHands(PerformanceReport& report, const fs::path& glb, cons
     }
     const auto model = sample(rig, *clip, made.fps, made.frames);
     const std::size_t frames = model.size();
+    const std::vector<std::size_t> ankles = anklesOf(made, rig.skeleton);
     std::vector<float> high(frames); // of the hips' joints
     std::vector<bool> sits(frames);
     for (std::size_t f = 0; f < frames; ++f) {
@@ -1933,7 +1968,11 @@ Result<void> findEarlyHands(PerformanceReport& report, const fs::path& glb, cons
             high[f] += model[f][hip][3].y / static_cast<float>(thighs.size());
             level = std::min(level, std::abs(d.y) / std::max(glm::length(d), 1.0e-6f));
         }
-        sits[f] = level < kLevelThigh;
+        glm::vec3 hips(0.0f);
+        for (const auto& thigh : thighs) {
+            hips += glm::vec3(model[f][thigh[0]][3]) / static_cast<float>(thighs.size());
+        }
+        sits[f] = level < kLevelThigh && besideFeet(model[f], ankles, hips) > kSitBehind * made.unit;
     }
     const auto count = [&](double seconds) { return static_cast<std::size_t>(std::lround(seconds * made.fps)); };
     for (std::size_t f = 1; f < frames; ++f) {
