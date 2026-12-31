@@ -472,6 +472,11 @@ class Character:
                     if not into:
                         break
                     self.overlap = {**self.overlap, **{f: self.overlap.get(f, 0) + 1 for f in into}}
+                    # strokes that hardly run together stop harder than the keys do: such a reach goes from key to key
+                    for parts in self.flows[s]:
+                        at = [int(round(b * self.fps)) for _, b, _ in parts[:-1]]
+                        if any(ways.OVERLAP[self.overlap.get(f, 0)] < 0.5 for f in at):
+                            self.overlap.update({f: len(ways.OVERLAP) - 1 for f in at})
             else:
                 self._arm(s)
         if self.lead_root:

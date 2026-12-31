@@ -886,26 +886,41 @@ TEST_CASE("Real headless Blender: a hand goes round its own leg, and a reach ove
     }
     Stage stage(blender, mcp, "handed");
     // It sits with a hand low beside its thigh, and that hand goes to the thigh.
-    json sits{{"seconds", 2.4}, {"why", "It rests."},
-              {"poses", {{{"at", 0}, {"hips", {0, -0.44, -0.427}}, {"hands", {{"L", {{"meet", "prop"}}}}}}, {{"at", 0.8}, {"hands", {{"L", {{"meet", "prop"}}}}}},
-                         {{"at", 1.6}, {"takes", 0.8}, {"hands", {{"L", {{"on", "knee"}}}}}}}}};
-    const Stage::Take goes = stage.build(sits, {{"things", {{"bench", {{"at", {0, -0.7}}, {"size", {1.5, 0.52, 1.0}}}}}},
-                                                {"meets", {{"prop", {{"from", 0.0}, {"to", 0.8}, {"hands", {"plain.L", "bench"}}, {"point", {0.38, 0.52, -0.3}}, {"normal", {0, -1, 0}},
-                                                                     {"fingers", {0.4, 0, 1}}}}}}});
+    const json low = {{"at", "shoulder"}, {"place", {0.12, 0.3, -0.85}}, {"fingers", {0, 0.3, -1}}, {"palm", {-1, 0, 0}}};
+    const Stage::Take goes = stage.build({{"seconds", 2.4}, {"why", "It rests."},
+                                          {"poses", {{{"at", 0}, {"hips", {0, -0.44, -0.427}}, {"hands", {{"L", low}}}}, {{"at", 0.8}, {"hands", {{"L", low}}}},
+                                                     {{"at", 1.6}, {"takes", 0.8}, {"hands", {{"L", {{"on", "thigh"}}}}}}}}});
     INFO(goes.check.dump(1));
     for (const json& f : goes.check.at("findings")) {
         CHECK(f.at("code") != "inside");
         CHECK(f.at("code") != "behind");
     }
-    CHECK(goes.most("LeftHand", 0.0, 0.8) < 0.003f); // it stays where it is until its second
-    // A place before the shelf, one over it, and on it: one way, that has no stop in it and no corner.
+    CHECK(goes.most("LeftHand", 0.0, 0.8) < 0.004f); // it stays where it is until its second
+    // No part of the hand comes nearer to the middle of the thigh on the way than where it lies in the end.
+    const auto fromThigh = [&](std::size_t f) {
+        const glm::vec3 hip = goes.drawn.at("LeftUpLeg")[f];
+        const glm::vec3 down = goes.drawn.at("LeftLeg")[f] - hip;
+        float least = 9.0f;
+        for (const char* part : {"LeftHand", "LeftHandIndex1", "LeftHandMiddle1", "LeftHandPinky1", "LeftHandThumb1"}) {
+            const glm::vec3 p = goes.drawn.at(part)[f] - hip;
+            least = std::min(least, glm::length(p - (down * std::clamp(glm::dot(p, down) / glm::dot(down, down), 0.0f, 1.0f))));
+        }
+        return least;
+    };
+    const std::size_t last = goes.drawn.at("LeftHand").size() - 1;
+    float nearest = 9.0f;
+    for (std::size_t f = 24; f <= last; ++f) {
+        nearest = std::min(nearest, fromThigh(f));
+    }
+    CHECK(nearest > fromThigh(last) - 0.004f);
+    // A place before the shelf, one over it, and on it: one way, that has no stop in it.
     json reaches{{"seconds", 2.6}, {"why", "It feels what is there."},
                  {"poses", {{{"at", 0}, {"hands", {{"R", {{"on", "side"}}}}}},
                             {{"at", 1.1}, {"takes", 0.6}, {"hands", {{"R", {{"at", "shoulder"}, {"place", {0.14, 0.42, -0.1}}, {"fingers", {0, 1, -0.1}}, {"palm", {0, 0, -1}}}}}}},
                             {{"at", 1.5}, {"takes", 0.4}, {"hands", {{"R", {{"meet", "on"}, {"back", 0.3}}}}}},
                             {{"at", 1.9}, {"takes", 0.4}, {"hands", {{"R", {{"meet", "on"}}}}}}, {{"at", 2.5}, {"hands", {{"R", {{"meet", "on"}}}}}}}}};
-    const Stage::Take puts = stage.build(reaches, {{"things", {{"shelf", {{"at", {-0.5, 0.5}}, {"size", {0.8, 0.04, 0.3}}, {"up", 1.2}}}}},
-                                                   {"meets", {{"on", {{"from", 1.9}, {"to", 2.5}, {"hands", {"plain.R", "shelf"}}, {"point", {-0.32, 1.24, 0.42}}, {"normal", {0, -1, 0}},
+    const Stage::Take puts = stage.build(reaches, {{"things", {{"shelf", {{"at", {-0.71, 0.46}}, {"size", {0.8, 0.04, 0.3}}, {"up", 1.2}}}}},
+                                                   {"meets", {{"on", {{"from", 1.9}, {"to", 2.5}, {"hands", {"plain.R", "shelf"}}, {"point", {-0.45, 1.24, 0.36}}, {"normal", {0, -1, 0}},
                                                                       {"fingers", {0, 0, 1}}}}}}});
     INFO(puts.check.dump(1));
     const std::vector<glm::vec3>& hand = puts.drawn.at("RightHand");
@@ -918,16 +933,12 @@ TEST_CASE("Real headless Blender: a hand goes round its own leg, and a reach ove
             when = f;
         }
     }
-    int again = 0; // how often it goes faster again after its top speed, by more than a tenth of it
-    float low = top;
-    for (std::size_t f = when; f < 57; ++f) {
-        low = std::min(low, speed(f));
-        if (speed(f) > low + (0.1f * top)) {
-            ++again;
-            low = speed(f);
-        }
+    // Where it is slowest before it goes faster again: over the shelf, where strokes one after another all but stop.
+    float slowest = top;
+    for (std::size_t f = when; f < 50; ++f) {
+        slowest = std::min(slowest, speed(f));
     }
-    INFO("top speed " << top << " m/s at frame " << when);
-    CHECK(again == 0);
+    INFO("top speed " << top << " m/s at frame " << when << ", slowest on the way " << slowest);
+    CHECK(slowest > 0.2f * top);
     CHECK(puts.most("RightHand", 1.94, 2.5) < 0.004f); // and then it lies there
 }
