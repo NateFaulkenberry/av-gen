@@ -98,9 +98,10 @@ struct Inside {
     std::string joint;
     float depth = 0.0f; // metres
     double at = 0.0;
-    float gives = 0.060f; // deeper than this is a fault, ...
-    double from = 0.0;    // ... and it is one from here ...
-    double to = 0.0;      // ... to here
+    float gives = 0.060f;  // deeper than this is a fault, and where it is less than that only with a good part of the hand in there
+    bool through = false;  // in a leg: it is a fault, ...
+    double from = 0.0;     // ... from here ...
+    double to = 0.0;       // ... to here
 };
 // `known`: every joint with a part to play. Skin on another joint, a twist bone's say, then counts as that of the nearest of them above it; without
 // `known` it is nobody's.

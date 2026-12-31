@@ -30,7 +30,8 @@ out for each of those moves too, so a long reach moved the body as little as thr
   where the hand turns back, as in a wave, is not passed over.
 - **The body has its part in a reach once**, by its whole length.
 - **The check:** a hand is in a leg from 25 mm on and a forearm, which has a sleeve, from 40, looked at on every frame
-  near it. The finding says from when to when. The trunk and the head keep 60 mm: fur and sleeves lie there.
+  near it, and then only with a fifth of it in there: a thumb that brushes the leg a hand hangs beside is as deep as a
+  hand that goes through. From 60 mm on it is a fault with any part. The finding says from when to when. The trunk and the head keep 60 mm: fur and sleeves lie there.
 - **No check for a mechanical move.** A stop on the way is right in a wave, an offer or a fright, and nothing in the
   numbers tells those from a bad reach. The skill says what to look for instead.
 - Both are for performances made the new way only. One that was published before is built again as it was.
@@ -42,3 +43,5 @@ out for each of those moves too, so a long reach moved the body as little as thr
   little; the check reads the drawn one.
 - A thick hand that comes to a thing close to its edge can still slow down much over it: there is no room for the bow.
   A place further in, or one higher over it, gives room.
+- Takes published before are not touched, but many would be told of a hand in a leg if they were checked again: about
+  half of 88 looked at. Those measured a second way do have the hand in there, mostly for a few frames or by 30 to 50 mm.

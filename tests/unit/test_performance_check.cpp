@@ -487,17 +487,19 @@ TEST_CASE("a hand that goes into the body is found, and how deep", "[ai][perform
 }
 
 TEST_CASE("a hand that goes through its own leg on the way is found, though a hand is thin and is out again", "[ai][performance][adr3441]") {
-    // The boxes here are 6 cm wide, about as thick as a hand: nowhere is it 60 mm deep. It goes from in front of the thigh to behind it.
+    // The boxes here are 6 cm wide, about as thick as a hand: nowhere is it 60 mm deep. It goes from in front of the thigh to behind it. The leg is two
+    // boxes beside each other, so that a hand can be in it by more than a corner.
     const auto through = [](float beside) {
         return [beside](double t) {
             auto p = atEase(t);
             const float u = std::clamp((static_cast<float>(t) - 0.7f) / 0.6f, 0.0f, 1.0f);
-            p[biped::HandL].position = p[biped::ThighL].position + glm::vec3(0.03f + beside, 0.03f, 0.23f - (0.40f * u)) - p[biped::Spine].position - p[biped::ArmL].position;
+            p[biped::ShinL].position = glm::vec3(0.05f, 0.0f, 0.0f);
+            p[biped::HandL].position = p[biped::ThighL].position + glm::vec3(0.025f + beside, 0.03f, 0.23f - (0.40f * u)) - p[biped::Spine].position - p[biped::ArmL].position;
             return p;
         };
     };
     const std::vector<ai::BodyPart> arms{{"the left hand", {"hand.l"}}};
-    const std::vector<ai::BodyPart> body{{.name = "the left leg", .joints = {"thigh.l"}, .gives = 0.015f}};
+    const std::vector<ai::BodyPart> body{{.name = "the left leg", .joints = {"thigh.l", "shin.l"}, .gives = 0.015f}};
     const auto measure = [&](const std::string& name, float beside) {
         const auto glb = writeRigGlb("through_" + name, biped::joints(), {clipOf("act", through(beside), 61)});
         const auto made = ai::readMadeTake(notesOf("act", through(beside), 61));
@@ -519,6 +521,7 @@ TEST_CASE("a hand that goes through its own leg on the way is found, though a ha
     CHECK(hit.findings.front().at > 0.7);
     CHECK(hit.findings.front().at < 1.3);
     CHECK(measure("beside", 0.25f).findings.empty());
+    CHECK(measure("edge", 0.055f).findings.empty()); // only its edge goes into the leg
 }
 
 TEST_CASE("a hand that hangs behind its own leg is found, and one beside it or swinging past is not", "[ai][performance][adr3299]") {

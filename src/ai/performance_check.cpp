@@ -48,6 +48,7 @@ constexpr float kShake = 0.0005f;
 constexpr float kShakeShare = 0.12f;
 constexpr double kShakeFor = 0.5; // ... for this long in all
 constexpr float kInside = 0.060f;
+constexpr float kThroughShare = 0.2f; // of a hand or a forearm in a leg: more than a thumb or an edge that lies against it (ADR-3441)
 constexpr float kBehind = 0.35f;     // of a hand's skin, behind the leg it hangs at ...
 constexpr double kBehindFor = 0.25; // ... for this long: a hand that swings past is there for less
 constexpr float kStretch = 0.001f;
@@ -1221,6 +1222,18 @@ Result<std::vector<Inside>> measureInside(const fs::path& glb, const MadeTake& m
                 }
                 return deep;
             };
+            // How much of it is in there at a moment, 0..1. A thumb that brushes the leg a hand hangs beside is as deep as a hand that goes through it.
+            const auto share = [&](double t) {
+                const HandSkin arm = all[a].skin(t);
+                const HandSkin solid = all[arms.size() + b].skin(t);
+                const std::size_t skip = std::max<std::size_t>(1, arm.points.size() / 60);
+                std::size_t in = 0;
+                std::size_t of = 0;
+                for (std::size_t i = 0; i < arm.points.size(); i += skip, ++of) {
+                    in += within(arm.points[i], solid) ? 1 : 0;
+                }
+                return of == 0 ? 0.0f : static_cast<float>(in) / static_cast<float>(of);
+            };
             const float limit = one.gives * made.unit;
             const std::vector<double> coarse = momentsBetween(0.0, made.seconds, made.fps / 3.0);
             std::vector<double> near;
@@ -1233,19 +1246,18 @@ Result<std::vector<Inside>> measureInside(const fs::path& glb, const MadeTake& m
                     near.push_back(t);
                 }
             }
-            bool in = false;
             for (const double t : momentsBetween(0.0, made.seconds, made.fps)) {
                 if (std::ranges::none_of(near, [&](double n) { return std::abs(n - t) < 3.5 / made.fps; })) {
                     continue;
                 }
-                if (const float deep = deepest(t, 0.0f); deep > limit) {
-                    one.from = in ? one.from : t;
+                if (const float deep = deepest(t, 0.0f); deep > kInside * made.unit || (deep > limit && share(t) > kThroughShare)) {
+                    one.from = one.through ? one.from : t;
                     one.to = t;
-                    in = true;
-                    if (deep > one.depth) {
+                    if (deep > one.depth || !one.through) {
                         one.depth = deep;
                         one.at = t;
                     }
+                    one.through = true;
                 }
             }
             if (one.depth > 0.0f) {
@@ -1261,7 +1273,7 @@ void findInside(PerformanceReport& report, const MadeTake& made, std::span<const
     report.measured["insideMm"] = found.empty() ? 0.0f : std::round(found.front().depth * 1000.0f);
     std::size_t said = 0;
     for (const Inside& i : found) { // the deepest first
-        if (i.depth <= i.gives * made.unit || said == 4) {
+        if ((i.gives < kInside ? !i.through : i.depth <= i.gives * made.unit) || said == 4) {
             continue;
         }
         ++said;
