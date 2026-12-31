@@ -578,6 +578,63 @@ bool CreateWorkspace::attachFiles(const std::vector<std::string>& paths) {
     return true;
 }
 
+bool CreateWorkspace::pasteAttachment() {
+    if (pasteboard == nullptr) {
+        return false;
+    }
+    const platform::PasteboardContents contents = pasteboard->look();
+    const PasteKind kind = pasteKind(contents);
+    if (kind == PasteKind::Text) {
+        return false;
+    }
+    if (!canAttach()) {
+        status_ = "Save the project first to paste a picture.";
+        return true;
+    }
+    status_.clear();
+    if (kind == PasteKind::Files) {
+        std::vector<std::string> paths;
+        for (const std::filesystem::path& file : pictureFiles(contents.files)) {
+            paths.push_back(file.string());
+        }
+        (void)attachFiles(paths);
+        return true;
+    }
+    const Result<platform::PasteboardPicture> picture = pasteboard->picture();
+    if (!picture) {
+        status_ = "The picture on the clipboard could not be read.";
+        return true;
+    }
+    Attached a;
+    a.copy = writePastedPicture(*picture, store->session.project.folder, status_);
+    if (a.copy.empty()) {
+        return true;
+    }
+    a.name = a.copy.filename().string();
+    a.relative = "references/" + a.name;
+    a.id = nextAttachId_++;
+    attached_.push_back(std::move(a));
+    return true;
+}
+
+bool CreateWorkspace::pasteFromMenu() {
+    if (pasteboard == nullptr) {
+        return false;
+    }
+    if (pasteAttachment()) {
+        focusComposer_ = true;
+        return true;
+    }
+    const std::string text = pasteboard->look().text;
+    if (text.empty()) {
+        return false;
+    }
+    draft_ += text;
+    focusComposer_ = true;
+    cursorToEnd_ = true;
+    return true;
+}
+
 void CreateWorkspace::pollUnpacking() {
     using namespace std::chrono_literals;
     for (auto it = attached_.begin(); it != attached_.end();) {
@@ -2342,6 +2399,18 @@ void CreateWorkspace::drawComposer() {
         std::string* text;
         bool* toEnd;
     } box{&draft_, &cursorToEnd_};
+    // ADR-3423: Cmd+V with a picture on the clipboard. Looked at before the field reads the key: when the picture is taken,
+    // the key is locked away from the field, which would otherwise paste the address a browser puts beside it.
+    if (pictureKeyHeld_ && !ImGui::IsKeyDown(ImGuiKey_V)) {
+        pictureKeyHeld_ = false;
+    }
+    if (!pictureKeyHeld_ && ImGui::GetActiveID() == ImGui::GetID("##message") &&
+        ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) { // Ctrl is Cmd here (ConfigMacOSXBehaviors)
+        pictureKeyHeld_ = pasteAttachment();
+    }
+    if (pictureKeyHeld_) {
+        ImGui::SetKeyOwner(ImGuiKey_V, ImGui::GetID("##message-paste"), ImGuiInputFlags_LockThisFrame);
+    }
     const bool entered = ImGui::InputTextMultiline(
         "##message", draft_.data(), draft_.capacity() + 1, ImVec2(boxW, h),
         ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_EnterReturnsTrue |

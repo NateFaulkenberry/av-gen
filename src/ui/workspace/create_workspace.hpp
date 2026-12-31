@@ -126,6 +126,8 @@ public:
     std::function<void(const std::filesystem::path& file)> reveal;
     // The native multi-file picker (Application): calls back with every path chosen, none on Cancel.
     std::function<void(std::function<void(std::vector<std::string>)>)> pickFiles;
+    // ADR-3423: the clipboard, for Cmd+V in the message box; null: text only, as ImGui pastes it.
+    platform::Pasteboard* pasteboard = nullptr;
     // ADR-3422: whether the agents can work on the open project, asked each frame; unset: they can.
     std::function<AgentAccess()> agentAccess;
     std::function<void()> importOutside; // Overview's "Import all"
@@ -244,6 +246,12 @@ public:
     // audio); anything else is copied into the project's references/. Each shows as a chip until the message is sent.
     // False when nothing could be attached (no project folder yet).
     bool attachFiles(const std::vector<std::string>& paths);
+    // ADR-3423: what the clipboard holds is attached, when that is a picture or picture files. False: it is for the
+    // message box as text.
+    bool pasteAttachment();
+    // Edit > Paste while Create shows: a picture is attached, words are added to the message. False: the clipboard has
+    // neither.
+    bool pasteFromMenu();
     // Whether a dropped file would be taken as an attachment: a project with a folder is open.
     [[nodiscard]] bool canAttach() const;
     // The chips, as project-relative paths (empty while a file is still being imported or unpacked). An attached archive
@@ -366,6 +374,7 @@ private:
     int noteEnterSeen_ = -1;       // `NotesController::enteredAt` already acted on
     bool cursorToEnd_ = false;     // the message box's cursor goes to the end of what is in it
     bool focusComposer_ = false;
+    bool pictureKeyHeld_ = false; // Cmd+V pasted a picture and V is still down: its repeats are not text
     bool detailsOpen_ = false;
     std::string status_;
     // ADR-3088: an archive being unpacked off the main thread. `cancel` stops it; the result is taken once `ready`.

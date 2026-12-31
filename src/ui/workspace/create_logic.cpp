@@ -1,6 +1,8 @@
 #include "ui/workspace/create_logic.hpp"
 
 #include "ai/file_access.hpp"
+#include "assets/image.hpp"
+#include <cstdio>
 
 #include "ai/agent_roles.hpp"
 #include "ai/control_plane.hpp"
@@ -1024,6 +1026,85 @@ std::filesystem::path uniqueAttachmentPath(const std::filesystem::path& dir, con
         candidate = dir / (base.stem().string() + "-" + std::to_string(n) + base.extension().string());
     }
     return candidate;
+}
+
+std::vector<std::filesystem::path> pictureFiles(const std::vector<std::filesystem::path>& files) {
+    static constexpr std::array<std::string_view, 9> kPictures{".png",  ".jpg", ".jpeg", ".gif", ".webp",
+                                                               ".bmp",  ".tif", ".tiff", ".heic"};
+    std::vector<std::filesystem::path> out;
+    for (const std::filesystem::path& f : files) {
+        std::string ext = f.extension().string();
+        std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (std::ranges::find(kPictures, ext) != kPictures.end()) {
+            out.push_back(f);
+        }
+    }
+    return out;
+}
+
+PasteKind pasteKind(const platform::PasteboardContents& c) {
+    // Copied files first: Finder also puts the file's name there as words, and its icon as a picture.
+    if (!c.files.empty()) {
+        return pictureFiles(c.files).empty() ? PasteKind::Text : PasteKind::Files;
+    }
+    if (!c.picture) {
+        return PasteKind::Text;
+    }
+    const auto first = c.text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        return PasteKind::Picture;
+    }
+    const std::string text = c.text.substr(first, c.text.find_last_not_of(" \t\r\n") - first + 1);
+    const bool address = text.find_first_of(" \t\r\n") == std::string::npos &&
+                         (text.starts_with("http://") || text.starts_with("https://") || text.starts_with("file://") ||
+                          text.starts_with("data:") || text.starts_with("blob:"));
+    return address || text == c.urlName ? PasteKind::Picture : PasteKind::Text;
+}
+
+std::filesystem::path writePastedPicture(const platform::PasteboardPicture& picture, const std::filesystem::path& folder,
+                                         std::string& error) {
+    namespace fs = std::filesystem;
+    const auto header = assets::imageSizeFromMemory(picture.bytes);
+    if (!header) {
+        error = "The picture on the clipboard could not be read.";
+        return {};
+    }
+    if (picture.bytes.size() > kPastedPictureBytes ||
+        std::uint64_t(header->width) * header->height > kPastedPicturePixels) {
+        error = "That picture is too large to attach.";
+        return {};
+    }
+    if (auto there = projectFolderThere(folder); !there) {
+        error = there.error().message;
+        return {};
+    }
+    const fs::path dir = folder / "references";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        error = "Could not save the pasted picture in this project.";
+        return {};
+    }
+    for (int n = 1; n < 100000; ++n) {
+        const std::string stem = "Pasted picture " + std::to_string(n);
+        if (std::ranges::any_of(std::array{".png", ".jpg", ".gif"},
+                                [&](const char* ext) { return fs::exists(fs::symlink_status(dir / (stem + ext), ec)); })) {
+            continue;
+        }
+        const fs::path target = dir / (stem + "." + picture.extension);
+        std::FILE* out = std::fopen(target.c_str(), "wbx"); // never over anything, never through a link
+        if (out == nullptr) {
+            break;
+        }
+        const bool whole = std::fwrite(picture.bytes.data(), 1, picture.bytes.size(), out) == picture.bytes.size();
+        if (std::fclose(out) != 0 || !whole) {
+            fs::remove(target, ec);
+            break;
+        }
+        return target;
+    }
+    error = "Could not save the pasted picture in this project.";
+    return {};
 }
 
 std::filesystem::path copyReference(const std::filesystem::path& source, const std::filesystem::path& folder,

@@ -22,6 +22,7 @@
 
 #include "ai/agent_task.hpp"
 #include "assets/archive_extract.hpp"
+#include "platform/pasteboard.hpp"
 #include "app/workspace_journal.hpp"
 #include "ui/ai_panel_logic.hpp"
 #include "ui/workspace/review_set_logic.hpp"
@@ -374,6 +375,19 @@ void nameIterationEdits(const IterationLog& log, EditHistory& history, std::set<
 // on a failure `error` says why and the path is empty.
 [[nodiscard]] std::filesystem::path copyReference(const std::filesystem::path& source, const std::filesystem::path& folder,
                                                   std::string& error);
+// ADR-3423: what Cmd+V does with what is on the clipboard.
+enum class PasteKind : std::uint8_t { Text, Files, Picture };
+// Copied picture files are attached. A picture with no words of its own is attached (a screenshot, a browser's Copy Image,
+// also when it brings only the picture's address); where there are words, the words are pasted.
+[[nodiscard]] PasteKind pasteKind(const platform::PasteboardContents& contents);
+// The files of `files` that are pictures, by their name.
+[[nodiscard]] std::vector<std::filesystem::path> pictureFiles(const std::vector<std::filesystem::path>& files);
+// Writes a pasted picture as `<folder>/references/Pasted picture N.<ext>`, the first N not in use. On a refusal (too large,
+// not a picture, the folder cannot be written) nothing is left and `error` says why.
+inline constexpr std::size_t kPastedPictureBytes = 100u * 1024u * 1024u;
+inline constexpr std::uint64_t kPastedPicturePixels = 8192ull * 8192ull; // what AV Gen decodes of a reference picture
+[[nodiscard]] std::filesystem::path writePastedPicture(const platform::PasteboardPicture& picture,
+                                                       const std::filesystem::path& folder, std::string& error);
 // ADR-3088: an attached archive (assets::isArchiveFile). Copied into `<folder>/references/` as copyReference does, then
 // unpacked from that copy into `references/<archive name>/` (`-2`, `-3`... when taken; never over anything). On a
 // refusal (a zip bomb, zip-slip, too many files...) neither the copy nor a folder is left and the message says why.

@@ -2140,6 +2140,29 @@ void Application::initStudioShell() {
     };
     create_->worldGeneration = [this] { return engine_ != nullptr ? engine_->projectGeneration() : 0; };
     create_->registerCommands();
+    // ADR-3423: the message box takes pictures from the clipboard, by Cmd+V and by Edit > Paste.
+#ifdef __APPLE__
+    pasteboard_ = platform::systemPasteboard();
+#endif
+    create_->pasteboard = pasteboard_.get();
+    if (const ui::shell::Command* paste = commands_.find("edit.paste"); paste != nullptr) {
+        const std::function<void()> objects = paste->run;
+        const std::function<ui::session::Gate()> gate = paste->gate;
+        const auto inCreate = [this] {
+            return store_->workspace.current == ui::shell::WorkspaceId::Create && create_->canAttach();
+        };
+        (void)commands_.rebind("edit.paste", [this, objects, gate, inCreate] {
+            if (inCreate() && create_->pasteFromMenu()) {
+                return;
+            }
+            if (objects && (!gate || gate().enabled())) {
+                objects();
+            }
+        }, [gate, inCreate] {
+            // The clipboard is not read to say whether the item is enabled: only when it is chosen.
+            return inCreate() || !gate ? ui::session::Gate::ok() : gate();
+        });
+    }
     initInspectWorkspace();
     initRenderWorkspace();
     initInspectEditor();

@@ -914,6 +914,7 @@ private:
     std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures
     std::unique_ptr<ui::kit::ImageCache> viewerImageCache_; // C1: large slots for the result viewer's pictures
     // ADR-2278 (A2): the Create workspace; reset before the store and the control plane it points at.
+    std::unique_ptr<platform::Pasteboard> pasteboard_; // ADR-3423: before create_, which reads it
     std::unique_ptr<ui::workspace::CreateWorkspace> create_;
     // ADR-2365..2368 (A3, D1): the Inspect workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::inspect::InspectWorkspace> inspect_;
