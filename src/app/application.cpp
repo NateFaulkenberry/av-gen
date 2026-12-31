@@ -6150,6 +6150,18 @@ bool Application::attachDropped(const std::string& path) {
     return create_->attachFiles({path});
 }
 
+void Application::takeHandedFiles(const std::vector<std::string>& arrived) {
+    handedAtStart_.insert(handedAtStart_.end(), arrived.begin(), arrived.end());
+    // Studio refuses to open anything until it knows what is open. With the shaders kept from an earlier run, a double
+    // clicked project arrives on the first frame, before that: it waits, as one that arrives while they compile does.
+    if (store_ != nullptr && !store_->session.known) {
+        return;
+    }
+    for (const std::string& path : std::exchange(handedAtStart_, {})) {
+        takeHanded(path);
+    }
+}
+
 void Application::takeHanded(const std::string& path) {
     std::error_code ec;
     const bool recipe = world::isRecipeFile(path);
@@ -9308,13 +9320,7 @@ int Application::runLive() {
         if (quitting_) {
             break;
         }
-        if (!handedAtStart_.empty() && (store_ == nullptr || store_->session.known)) {
-            events.droppedFiles.insert(events.droppedFiles.begin(), handedAtStart_.begin(), handedAtStart_.end());
-            handedAtStart_.clear();
-        }
-        for (const auto& dropped : events.droppedFiles) {
-            takeHanded(dropped);
-        }
+        takeHandedFiles(events.droppedFiles);
         if (window_->minimised()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
@@ -9653,9 +9659,7 @@ int Application::runLive() {
             // This frame's surface is already configured and its image already acquired, so a
             // resize that arrives now is next frame's business.
             pendingResize_ = pendingResize_ || late.resized;
-            for (const std::string& dropped : late.droppedFiles) {
-                takeHanded(dropped);
-            }
+            takeHandedFiles(late.droppedFiles);
             prof.add(kPhEvents,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lateStart).count());
             if (events.quit) {
