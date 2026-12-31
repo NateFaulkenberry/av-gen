@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 
 namespace avgen::ui::shell {
 
@@ -25,6 +26,13 @@ void WhatsNewDialog::open(std::vector<WhatsNewEntry> entries, std::string before
 void WhatsNewDialog::draw(kit::ModalPolicy& modals) {
     if (!kit::beginDialog(&modals, kModal, kSheet, wanted_, 520.0f)) {
         return;
+    }
+    // The list knows its height a few frames after it opens; the dialog is centred with the height it then has.
+    frames_ = ImGui::IsWindowAppearing() ? 0 : frames_ + 1;
+    if (frames_ < 5) {
+        const ImVec2 middle = ImGui::GetMainViewport()->GetCenter();
+        const ImVec2 size = ImGui::GetWindowSize();
+        ImGui::SetWindowPos(ImVec2(std::floor(middle.x - size.x * 0.5f), std::floor(middle.y - size.y * 0.5f)));
     }
     if (entries_.empty()) {
         kit::muted("This copy has no list of changes. A downloaded AV Gen has one.", true);

@@ -39,6 +39,7 @@ public:
 
 private:
     bool wanted_ = false;
+    int frames_ = 0; // since it opened
     std::vector<WhatsNewEntry> entries_;
     std::string before_;
 };

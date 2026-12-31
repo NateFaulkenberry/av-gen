@@ -11,8 +11,9 @@ any commit), and "Whats-new: none" hides it. Only main's own line is read. Needs
 import argparse, json, os, re, subprocess, sys
 
 NUMBER = "src/api/engine_version.hpp"
-# Work on the project itself, not on the app. Code names say the same: a::b, a_b, a/b, `a`, a.cpp.
+# Work on the project itself, not on the app. Code names say the same: a::b, a_b, a/b, `a`, a.cpp, and so does a commit's id.
 INSIDE = re.compile(r"\b(tests?|tested|testing|ci|e2e|docs?|documentation|branch|wip|adrs?|refactor\w*|sanitizers?|main)\b|::|\w_\w|\w/\w|`"
+                    r"|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b"
                     r"|\.(cpp|hpp|mm|sh|py|ya?ml|json|md|wgsl|cmake)\b", re.I)
 
 

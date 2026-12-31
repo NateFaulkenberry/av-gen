@@ -22,7 +22,7 @@ class Titles(unittest.TestCase):
             self.assertEqual(whats_new.sentence(title, ""), text)
         for title in ("Merge: two Studio tests set themselves up properly", "Merge: the big update into the installer branch",
                       "Merge origin/main into integrate/share", "Merge feat/installer into integrate/share", "WIP: autosave",
-                      "Merge: CI has 150 minutes", "Merge: parameter.set_x takes a list", "Merge: application.cpp is split",
+                      "Merge: CI has 150 minutes", "Merge: df7964713", "Merge: parameter.set_x takes a list", "Merge: application.cpp is split",
                       "Generated tool files: look pickers", "Merge: "):
             self.assertIsNone(whats_new.sentence(title, ""), title)
 
