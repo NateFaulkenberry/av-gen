@@ -7,16 +7,24 @@
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
 #include "scene/composition.hpp"
+#include "ui/edit/effects_logic.hpp"
 #include "ui/edit/inspector_sections.hpp"
+#include "ui/edit/param_tree.hpp"
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/kit/row_session.hpp"
 #include "ui/session/gesture_transaction.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "world/effects/effect_params.hpp"
+#include "world/effects/effect_registry.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
+#include <map>
+#include <set>
 
 using namespace avgen;
 using nlohmann::json;
@@ -404,4 +412,142 @@ TEST_CASE("Every parameter the engine registers has a readable name", "[ui][edit
         ++checked;
     }
     CHECK(checked > 100);
+}
+
+// ---- one value, one name (ADR-3443) -----------------------------------------------------------------------------------
+
+namespace {
+
+// A row as a selection's sections show it.
+struct ShownRow {
+    std::string path;
+    std::string heading; // its group's
+    std::string label;
+    bool part = false;   // one value of many parts of an object, a row for each part under the value's name
+};
+
+std::string lowered(std::string s) {
+    for (char& c : s) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+std::string withoutUnit(const std::string& s) { return lowered(s.substr(0, s.find(" ("))); }
+
+// Two names say the same when they do, or when one is the other with what its heading says before it.
+bool sameName(const std::string& a, const std::string& b) {
+    const std::string x = withoutUnit(a);
+    const std::string y = withoutUnit(b);
+    return x == y || x.ends_with(" " + y) || y.ends_with(" " + x);
+}
+
+} // namespace
+
+TEST_CASE("A value is found by every name it is shown under, and has one name", "[ui][edit][inspector][param-tree][adr3443]") {
+    app::Engine engine{app::EngineMode::Offline};
+    REQUIRE(engine.loadFile(lightsScene()).has_value());
+    // One effect of every kind.
+    std::vector<world::EffectInstance> effects;
+    for (const world::EffectSchema* schema : world::effectSchemas()) {
+        world::EffectInstance e;
+        e.kind = schema->kind;
+        e.id = "effect" + std::to_string(effects.size());
+        effects.push_back(e);
+    }
+    REQUIRE(effects.size() > 5);
+    params::ParameterSet effectParams;
+    (void)world::registerEffectParameters(effectParams, effects);
+
+    std::vector<ed::ParamEntry> entries;
+    std::set<std::string> present;
+    const auto add = [&](const std::string& path, const std::string& label) {
+        if (present.insert(path).second) {
+            entries.push_back({path, label});
+        }
+    };
+    for (const auto* p : engine.params().ordered()) {
+        add(p->path(), p->label());
+    }
+    for (const auto* p : effectParams.ordered()) {
+        add(p->path(), p->label());
+    }
+    for (const std::string& path : ed::environmentPaths()) {
+        add(path, path.substr(path.rfind('/') + 1)); // as the engine labels what nobody named
+    }
+    std::vector<std::string> light;
+    for (const char* leaf : {"enabled", "intensity", "color", "temperature", "tint", "position", "azimuth", "elevation", "range",
+                             "innerCone", "outerCone", "width", "height", "radius", "castsShadow", "shadowStrength", "angularSize",
+                             "shadowBias", "contactShadow", "volumetric"}) {
+        light.push_back("lights/Lamp/" + std::string(leaf));
+        add(light.back(), leaf);
+    }
+    for (const char* leaf : {"position", "rotation", "scale", "visible", "journey/distance"}) {
+        add("nodes/Meadow/" + std::string(leaf), std::string(leaf).substr(std::string(leaf).rfind('/') + 1));
+    }
+    std::vector<std::string> material;
+    for (const char* leaf : {"roughness", "fungi/emissiveFieldAmount", "reeds/emissiveFieldAmount"}) {
+        material.push_back("nodes/Meadow/" + std::string(leaf));
+        add(material.back(), std::string(leaf).ends_with("FieldAmount") ? "light wave" : leaf);
+    }
+    const ed::ParamTree tree = ed::ParamTree::build(entries);
+
+    std::vector<ShownRow> rows;
+    const auto take = [&](const ed::InspectorSection& section) {
+        for (const ed::Group& g : section.groups) {
+            for (const ed::RowSpec& r : g.rows) {
+                if (r.path == g.gate) {
+                    continue; // the heading's switch
+                }
+                const auto e = std::find_if(entries.begin(), entries.end(), [&](const ed::ParamEntry& p) { return p.path == r.path; });
+                REQUIRE(e != entries.end());
+                rows.push_back({r.path, g.title, r.label.empty() ? avgen::ui::kit::readableLabel(e->label, r.path) : r.label,
+                                r.path.ends_with("emissiveFieldAmount")});
+            }
+        }
+    };
+    take(ed::environmentSection([](const std::string&) { return false; }));
+    take(ed::cameraSection(1, false, tree.under("camera/")));
+    for (const char* type : {"directional", "spot", "rect"}) {
+        take(ed::lightSection("Lamp", type, light));
+    }
+    take(ed::nodeSection("Meadow"));
+    take(ed::materialSection("Meadow", material));
+    for (const world::EffectInstance& e : effects) {
+        for (const ed::EffectRow& r : ed::effectRows(e)) {
+            if (!r.path.ends_with("/enabled")) {
+                rows.push_back({r.path, "", avgen::ui::kit::readableLabel(r.label, r.path), false}); // as its row does
+            }
+        }
+    }
+    REQUIRE(rows.size() > 150);
+
+    const auto finds = [&](const std::string& words, const std::string& path) {
+        ed::TreeLinesOptions o;
+        o.search = words;
+        for (const ed::TreeLine& l : ed::treeLines(tree, o).lines) {
+            if (l.kind == ed::TreeLine::Kind::Value ? l.row.path == path : l.gate == path) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::map<std::string, std::string> named; // path -> the tree's name
+    for (const auto& v : tree.values()) {
+        named[v.path] = v.label;
+    }
+    for (const ShownRow& r : rows) {
+        INFO(r.path << ": \"" << r.heading << "\" > \"" << r.label << "\", in the tree \"" << named[r.path] << "\"");
+        CHECK(finds(r.label, r.path));
+        CHECK(finds(r.path, r.path));
+        CHECK(finds(named[r.path], r.path));
+        if (r.heading == "Wind" || r.part) {
+            CHECK(finds(r.heading + " " + r.label, r.path)); // read with its heading
+        }
+        if (!r.part) {
+            CHECK(sameName(r.label, named[r.path]));
+        }
+    }
+    // The ones that were reported.
+    CHECK(finds("fog density", "scene/volumeDensity"));
+    CHECK(finds("fog", "scene/volumeDensity"));
 }

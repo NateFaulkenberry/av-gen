@@ -29,6 +29,12 @@ lines in view are drawn, and only their values are read.
 
 **Said once.** A row's label leaves out what its headings say. The path is in the tooltip and in the row's menu.
 
+**One name.** A value a section names better than the engine does (`edit::curatedName`: the environment's, a light's, an
+object's) has that name in the tree and the pickers too, whole enough to stand alone: "Fog height falloff", "Wind speed". An
+effect's values carry their schema's labels as parameters, so they are the same everywhere. A search finds a value by any
+name it is shown under, the engine's own word for it and its path. The film's camera is "Main camera", the cameras somebody
+placed are "Other cameras".
+
 **The switch is in the heading.** A group's `enabled` is a box on its heading's line, and off it dims the group's rows.
 
 **One set of columns** for every row and heading at any depth: label, control, reset, key. When the panel is too narrow

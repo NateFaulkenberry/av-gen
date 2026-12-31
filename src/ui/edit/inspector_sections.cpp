@@ -1,11 +1,13 @@
 #include "ui/edit/inspector_sections.hpp"
 
+#include "ui/edit/param_tree.hpp"
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/ui_logic.hpp"
 
 #include <algorithm>
 #include <array>
 #include <map>
+#include <span>
 
 namespace avgen::ui::edit {
 
@@ -121,10 +123,10 @@ InspectorSection nodeSection(const std::string& node) {
     s.title = "Placement";
     Group g;
     g.rows.push_back(row(p + "position"));
-    g.rows.push_back(row(p + "rotation", "Rotation (degrees)"));
+    g.rows.push_back(row(p + "rotation", curatedName(p + "rotation")));
     g.rows.push_back(row(p + "scale"));
     g.rows.push_back(row(p + "visible"));
-    g.rows.push_back(row(p + "journey/distance", "Journey anchor"));
+    g.rows.push_back(row(p + "journey/distance", curatedName(p + "journey/distance")));
     s.groups.push_back(std::move(g));
     return s;
 }
@@ -266,6 +268,9 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
             if (have(r.path)) { // `r.path` is a leaf here; made absolute below
                 RowSpec full = r;
                 full.path = prefix + r.path;
+                if (full.label.empty()) {
+                    full.label = curatedName(full.path);
+                }
                 g.rows.push_back(std::move(full));
             }
         }
@@ -276,7 +281,7 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
     };
 
     add("Emission",
-        {row("intensity", intensityLabel(type), {}, true), row("color", "Colour"), row("temperature", "Temperature"),
+        {row("intensity", intensityLabel(type), {}, true), row("color"), row("temperature"),
          row("tint")},
         "Colour and temperature multiply: 6500 K is neutral and leaves the colour alone.");
     std::string where;
@@ -286,7 +291,7 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
     if (type == "directional") {
         where += " A directional light's position does not shade; it is where the gizmo sits.";
     }
-    add("Placement", {row("position"), row("azimuth", "Azimuth (deg)"), row("elevation", "Elevation (deg)")}, where);
+    add("Placement", {row("position"), row("azimuth"), row("elevation")}, where);
     std::string shape;
     if (type == "spot") {
         shape = "The renderer clamps both cone angles at 90 degrees.";
@@ -296,8 +301,7 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
         shape = "A range of 0 is no cutoff: the inverse square is the falloff.";
     }
     add("Shape",
-        {row("range", "Range (m)"), row("innerCone", "Inner cone (deg)"), row("outerCone", "Outer cone (deg)"),
-         row("width", "Width (m)"), row("height", "Height (m)"), row("radius", "Radius (m)")},
+        {row("range"), row("innerCone"), row("outerCone"), row("width"), row("height"), row("radius")},
         shape);
     std::string shadow = "Angular size is the source's apparent diameter and drives the penumbra.";
     if (type == "directional") {
@@ -306,10 +310,9 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
         shadow += " An area light shadows through a cube map and competes for the same eight shadow views.";
     }
     add("Shadows",
-        {row("castsShadow", "Cast shadows"), row("shadowStrength", "Shadow strength"), row("angularSize", "Angular size (deg)"),
-         row("shadowBias", "Shadow bias"), row("contactShadow", "Contact shadow")},
+        {row("castsShadow"), row("shadowStrength"), row("angularSize"), row("shadowBias"), row("contactShadow")},
         shadow);
-    add("Atmosphere", {row("volumetric", "In-scatter")}, "How much this light lights the fog.");
+    add("Atmosphere", {row("volumetric")}, "How much this light lights the fog.");
 
     // Anything the engine registered that the table does not know: shown, never dropped.
     std::set<std::string> shown;
@@ -391,15 +394,15 @@ constexpr EnvRow kSkyAndFog[] = {
     {"scene/fogColor", "Fog colour", "The colour of the air. Fog takes sky overrides it with the sky's colour in the far distance.", false},
     {"scene/fogSky", "Fog takes sky",
      "At 1 the far distance fades into the sky behind it, aurora included, instead of into the fog colour.", false},
-    {"scene/fogSkyDistance", "Sky from (m)", "Where the fog has become the sky: nearer air keeps the fog colour. 0 is automatic.", false},
+    {"scene/fogSkyDistance", "Fog takes sky from (m)", "Where the fog has become the sky: nearer air keeps the fog colour. 0 is automatic.", false},
     {"scene/fogHeight", "Fog height (m)", "", false},
-    {"scene/fogHeightFalloff", "Horizon falloff", "", false},
-    {"scene/fogUpperDensity", "Upper density", "", false},
-    {"scene/fogHeightCurve", "Height curve", "", false},
-    {"scene/fogGroundFollow", "Follow ground",
+    {"scene/fogHeightFalloff", "Fog height falloff", "", false},
+    {"scene/fogUpperDensity", "Fog upper density", "", false},
+    {"scene/fogHeightCurve", "Fog height curve", "", false},
+    {"scene/fogGroundFollow", "Fog follows ground",
      "0 is the flat plane at Fog height; 1 measures that height from the ground under each point. Inert in a scene with no terrain.", false},
-    {"scene/fogPooling", "Pool in valleys",
-     "The layer pools in the basins. At 1 it is measured from the basins alone and Follow ground has no effect.", false},
+    {"scene/fogPooling", "Fog pools in valleys",
+     "The layer pools in the basins. At 1 it is measured from the basins alone and Fog follows ground has no effect.", false},
     {"scene/horizonDensity", "Horizon density", "The air grows denser with distance from the eye: 1 doubles it a kilometre out.", false},
     {"scene/volumeShadowSteps", "Fog shadow steps",
      "A bank lights from a direction and casts a shaft. The cost scales with how many lights light the fog: about +10 ms per light at 4 steps.", false},
@@ -416,7 +419,7 @@ constexpr EnvRow kSkyAndFog[] = {
 // legacy Environment panel did not.
 constexpr EnvRow kSky[] = {
     {"env/sky/enabled", "Sky", "", false},
-    {"env/sky/background", "Sky as background", "", false},
+    {"env/sky/background", "Show sky as background", "", false},
     {"env/sky/zenithColor", "Zenith colour", "", false},
     {"env/sky/horizonColor", "Horizon colour", "", false},
     {"env/sky/groundColor", "Ground colour", "", false},
@@ -433,8 +436,8 @@ constexpr EnvRow kSky[] = {
 };
 
 constexpr EnvRow kWind[] = {
-    {"scene/windSpeed", "Speed", "", false},
-    {"scene/windDirection", "Direction (radians)", "", false},
+    {"scene/windSpeed", "Wind speed", "", false},
+    {"scene/windDirection", "Wind direction (radians)", "", false},
     {"scene/wind/gustAmount", "Gust amount", "", false},
     {"scene/wind/gustScale", "Gust scale (m)", "", false},
     {"scene/wind/gustSpeed", "Gust speed (m/s)", "", false},
@@ -450,7 +453,54 @@ constexpr EnvRow kWind[] = {
 
 constexpr const char* kWindGate = "scene/wind/enabled";
 
+struct LeafName {
+    std::string_view leaf;
+    std::string_view name;
+};
+constexpr LeafName kLightNames[] = {
+    {"color", "Colour"},          {"azimuth", "Azimuth (deg)"},      {"elevation", "Elevation (deg)"},
+    {"range", "Range (m)"},       {"innerCone", "Inner cone (deg)"}, {"outerCone", "Outer cone (deg)"},
+    {"width", "Width (m)"},       {"height", "Height (m)"},          {"radius", "Radius (m)"},
+    {"castsShadow", "Cast shadows"}, {"angularSize", "Angular size (deg)"}, {"volumetric", "In-scatter"},
+};
+constexpr LeafName kNodeNames[] = {{"rotation", "Rotation (degrees)"}, {"journey/distance", "Journey anchor"}};
+
 } // namespace
+
+std::string curatedName(std::string_view path) {
+    // What is left of an object's or a light's path after its name.
+    const auto leafUnder = [&](std::string_view root) -> std::string_view {
+        if (!startsWith(path, root)) {
+            return {};
+        }
+        const std::size_t slash = path.find('/', root.size());
+        return slash == std::string_view::npos ? std::string_view{} : path.substr(slash + 1);
+    };
+    const auto find = [](std::span<const LeafName> names, std::string_view leaf) -> std::string {
+        const auto at = std::find_if(names.begin(), names.end(), [&](const LeafName& n) { return n.leaf == leaf; });
+        return at == names.end() ? std::string{} : std::string(at->name);
+    };
+    if (const std::string_view leaf = leafUnder("lights/"); !leaf.empty()) {
+        return find(kLightNames, leaf);
+    }
+    if (const std::string_view leaf = leafUnder("nodes/"); !leaf.empty()) {
+        return find(kNodeNames, leaf);
+    }
+    if (startsWith(path, "scene/") || startsWith(path, "env/")) {
+        for (const std::span<const EnvRow> table : {std::span<const EnvRow>(kSkyAndFog), std::span<const EnvRow>(kSky), std::span<const EnvRow>(kWind)}) {
+            for (const EnvRow& r : table) {
+                if (path == r.path) {
+                    return r.label;
+                }
+            }
+        }
+    }
+    return {};
+}
+
+std::string_view curatedExtraWords(std::string_view path) {
+    return startsWith(path, "lights/") && path.ends_with("/intensity") ? " (lux) (cd) (nits)" : "";
+}
 
 std::vector<std::string> environmentPaths() {
     std::vector<std::string> out;
@@ -478,7 +528,7 @@ InspectorSection environmentSection(const std::function<bool(const std::string&)
         g.title = title;
         for (std::size_t i = 0; i < n; ++i) {
             if (!missing(rows[i].path)) {
-                g.rows.push_back(row(rows[i].path, rows[i].label, rows[i].note, rows[i].log));
+                g.rows.push_back(row(rows[i].path, withoutHeadings(rows[i].label, {title}), rows[i].note, rows[i].log));
             }
         }
         return g;

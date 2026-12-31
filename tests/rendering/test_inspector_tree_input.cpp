@@ -382,12 +382,12 @@ TEST_CASE("Inspector: a heading opens in place, and the headings beside it stay"
     Screen screen(rig);
     REQUIRE(ready(rig, screen));
     REQUIRE(screen.until([&] { return screen.shows("Post-processing"); }));
-    CHECK(screen.shows("Camera"));
+    CHECK(screen.shows("Main camera"));
     CHECK(screen.shows("Environment"));
     REQUIRE(screen.clickItem(kInspector, "Post-processing"));
     INFO(shownNow());
     REQUIRE(screen.until([&] { return screen.shows("Bloom"); }));
-    CHECK(screen.shows("Camera")); // still there: nothing to go back to
+    CHECK(screen.shows("Main camera")); // still there: nothing to go back to
     for (const e2e::Item& it : inspectorItems()) {
         INFO(it.label);
         CHECK(it.shown() != "Back");
@@ -401,10 +401,10 @@ TEST_CASE("Inspector: a heading opens in place, and the headings beside it stay"
         CHECK_FALSE(it.shown().starts_with("Bloom "));
     }
     // A second group opens beside it; a click on the heading closes it again.
-    REQUIRE(screen.clickItem(kInspector, "Camera"));
+    REQUIRE(screen.clickItem(kInspector, "Main camera"));
     screen.frames(4);
     CHECK(screen.shows("Post-processing"));
-    REQUIRE(screen.clickItem(kInspector, "Camera"));
+    REQUIRE(screen.clickItem(kInspector, "Main camera"));
     screen.frames(4);
     CHECK(screen.shows("Intensity"));
     REQUIRE(screen.clickItem(kInspector, "Bloom"));
@@ -430,7 +430,7 @@ TEST_CASE("Inspector: every value is reached by scrolling, and only the rows in 
     INFO("rows drawn " << drawn);
     CHECK(drawn < 60);
     std::set<std::string> seen;
-    const ImVec2 over = screen.centreOf(kInspector, "Camera");
+    const ImVec2 over = screen.centreOf(kInspector, "Main camera");
     for (int i = 0; i < 400; ++i) {
         const std::size_t before = seen.size();
         for (const e2e::Item& it : inspectorItems()) {
@@ -446,25 +446,28 @@ TEST_CASE("Inspector: every value is reached by scrolling, and only the rows in 
     // The last top-level heading is at the end of the same list.
     CHECK(seen.contains("Environment"));
     CHECK(seen.size() > 40);
-    CHECK_FALSE(screen.shows("Camera")); // scrolled away
+    CHECK_FALSE(screen.shows("Main camera")); // scrolled away
 }
 
 TEST_CASE("Inspector: a search opens its matches where they are, and clearing it brings the tree back", "[ui][inspect][inspector-tree][adr3443]") {
     Rig rig;
     Screen screen(rig);
     REQUIRE(ready(rig, screen));
-    REQUIRE(screen.clickItem(kInspector, "Camera"));
+    REQUIRE(screen.clickItem(kInspector, "Main camera"));
     screen.frames(6);
     searchFor(screen, "bloom threshold");
     INFO(shownNow());
     REQUIRE(screen.until([&] { return screen.shows("Threshold"); }));
     CHECK(screen.shows("Post-processing"));
     CHECK(screen.shows("Bloom"));
-    CHECK_FALSE(screen.shows("Camera"));
+    CHECK_FALSE(screen.shows("Main camera"));
     screen.key(ImGuiKey_Escape);
-    REQUIRE(screen.until([&] { return screen.shows("Camera"); }));
+    REQUIRE(screen.until([&] { return screen.shows("Main camera"); }));
     CHECK_FALSE(screen.shows("Threshold")); // closed as it was
     CHECK_FALSE(screen.shows("Bloom"));
+    // By the name the Environment's section gives it, which is the name it has here.
+    searchFor(screen, "fog density");
+    REQUIRE(screen.until([&] { return screen.shows("Fog density"); }));
 }
 
 TEST_CASE("Inspector: the key mark adds a key at the playhead and then shows it", "[ui][inspect][inspector-tree][adr3443]") {

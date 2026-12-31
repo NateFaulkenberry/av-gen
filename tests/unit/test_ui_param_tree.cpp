@@ -55,7 +55,7 @@ ed::TreeLines open(const ed::ParamTree& tree, std::set<std::string> keys, const 
 
 TEST_CASE("The tree's first level has names and an order a person works in", "[ui][edit][param-tree][adr3443]") {
     const ed::ParamTree tree = ed::ParamTree::build(entries());
-    CHECK(text(open(tree, {})) == std::vector<std::string>{"+ Camera 3", "+ Post-processing 6", "+ Environment 3", "+ Objects 5", "+ Zebra 1"});
+    CHECK(text(open(tree, {})) == std::vector<std::string>{"+ Main camera 3", "+ Post-processing 6", "+ Environment 3", "+ Objects 5", "+ Zebra 1"});
     CHECK(tree.has("post/bloom/enabled"));
     CHECK_FALSE(tree.has("post/bloom"));
 }
@@ -63,7 +63,7 @@ TEST_CASE("The tree's first level has names and an order a person works in", "[u
 TEST_CASE("Groups open inside groups, and a row never says what its headings say", "[ui][edit][param-tree][adr3443]") {
     const ed::ParamTree tree = ed::ParamTree::build(entries());
     const ed::TreeLines lines = open(tree, {"post", "post/bloom", "env"});
-    CHECK(text(lines) == std::vector<std::string>{"+ Camera 3", "- Post-processing 6", "  Exposure", "  - Bloom 3", "    Intensity",
+    CHECK(text(lines) == std::vector<std::string>{"+ Main camera 3", "- Post-processing 6", "  Exposure", "  - Bloom 3", "    Intensity",
                                                   "    Threshold", "  + Grade 2", "- Environment 3", "  Journey distance", "  + Fog 2",
                                                   "+ Objects 5", "+ Zebra 1"});
     // The switch is in the heading, and what it switches knows it.
@@ -76,7 +76,7 @@ TEST_CASE("Groups open inside groups, and a row never says what its headings say
 TEST_CASE("Objects keep the names they were given, in number order, and can be selected", "[ui][edit][param-tree][adr3443]") {
     const ed::ParamTree tree = ed::ParamTree::build(entries());
     const ed::TreeLines lines = open(tree, {"nodes", "nodes/Fern 2"});
-    CHECK(text(lines) == std::vector<std::string>{"+ Camera 3", "+ Post-processing 6", "+ Environment 3", "- Objects 5", "  - Fern 2 4",
+    CHECK(text(lines) == std::vector<std::string>{"+ Main camera 3", "+ Post-processing 6", "+ Environment 3", "- Objects 5", "  - Fern 2 4",
                                                   "    Position", "    + Wind 3", "  + Fern 10 1", "+ Zebra 1"});
     CHECK(lines.lines[4].owner.kind == ed::OwnerKind::Node);
     CHECK(lines.lines[4].owner.name == "Fern 2");
@@ -111,5 +111,5 @@ TEST_CASE("Inside one object the open headings are said for objects in general",
 
 TEST_CASE("Two rows of one group never read the same", "[ui][edit][param-tree][adr3443]") {
     const ed::ParamTree tree = ed::ParamTree::build({{"water/waveHeight", "Height"}, {"water/bankHeight", "Height"}});
-    CHECK(text(open(tree, {"water"})) == std::vector<std::string>{"- Water 2", "  Wave height", "  Bank height"});
+    CHECK(text(open(tree, {"water"})) == std::vector<std::string>{"- Water 2", "  Height", "  Bank height"});
 }

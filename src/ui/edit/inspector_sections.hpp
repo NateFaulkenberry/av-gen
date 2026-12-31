@@ -78,6 +78,13 @@ struct Owner {
 // "scene/..." -> Environment. A path with a different root has no owner.
 [[nodiscard]] Owner ownerOf(std::string_view path);
 
+// The one name of a value that the engine's own label says badly or not at all, whole enough to stand alone ("Fog height
+// (m)", "Wind speed"): what a selection's sections call it, less what their headings say, and what the tree of every value
+// calls it. "" = the engine's label is the name.
+[[nodiscard]] std::string curatedName(std::string_view path);
+// Words a section adds to that name for some of the values it stands for (a light's unit), for a search; "" = none.
+[[nodiscard]] std::string_view curatedExtraWords(std::string_view path);
+
 // ---- the node ------------------------------------------------------------------------------------------------------
 
 [[nodiscard]] std::string nodePrefix(const std::string& node); // "nodes/<node>/"

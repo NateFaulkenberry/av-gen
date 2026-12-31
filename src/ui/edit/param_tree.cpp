@@ -3,6 +3,8 @@
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/ui_logic.hpp"
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -72,8 +74,8 @@ struct Root {
     std::string_view title;
 };
 constexpr Root kRoots[] = {
-    {"camera", "Camera"},
-    {"cameras", "Cameras"},
+    {"camera", "Main camera"},
+    {"cameras", "Other cameras"},
     {"post", "Post-processing"},
     {"temporal", "Temporal"},
     {"scene", "Scene"},
@@ -273,6 +275,10 @@ ParamTree ParamTree::build(const std::vector<ParamEntry>& entries) {
         for (int up = static_cast<int>(i); up >= 0; up = t.groups_[static_cast<std::size_t>(up)].parent) {
             headings.insert(headings.begin(), t.groups_[static_cast<std::size_t>(up)].title);
         }
+        std::vector<std::string> said = headings; // what a row under them need not say
+        if (rootOf(g.key) == "camera") {
+            said.emplace_back("Camera");
+        }
         std::string above;
         for (const std::string& h : headings) {
             above += " " + h;
@@ -280,10 +286,14 @@ ParamTree ParamTree::build(const std::vector<ParamEntry>& entries) {
         std::map<std::string, int> used;
         const auto name = [&](int v) {
             Value& value = t.values_[static_cast<std::size_t>(v)];
-            const std::string said = value.label;
+            const std::string readable = kit::readableLabel(value.label, value.path);
+            const std::string curated = curatedName(value.path);
             const std::string& fold = folded[static_cast<std::size_t>(v)];
-            value.label = withoutHeadings(fold.empty() ? kit::readableLabel(said, value.path) : fold, headings);
-            value.words = lower(value.path + " " + said + " " + value.label + above);
+            const std::string& whole = !curated.empty() ? curated : (fold.empty() ? readable : fold);
+            // Every name the value is shown under: this one, a selection's section's, the engine's and the path.
+            value.words = lower(fmt::format("{} {} {} {} {}{}{}", value.path, value.label, readable, fold, whole,
+                                            curatedExtraWords(value.path), above));
+            value.label = withoutHeadings(whole, said);
         };
         if (g.gate >= 0) {
             name(g.gate);
@@ -293,10 +303,11 @@ ParamTree ParamTree::build(const std::vector<ParamEntry>& entries) {
             name(v);
             ++used[t.values_[static_cast<std::size_t>(v)].label];
         }
-        // Two rows of a group never read the same: the name in the path tells them apart.
+        // Two rows of a group never read the same: the first keeps the name, the name in the path tells the others apart.
+        std::set<std::string> kept;
         for (const int v : g.values) {
             Value& value = t.values_[static_cast<std::size_t>(v)];
-            if (used[value.label] > 1) {
+            if (used[value.label] > 1 && !kept.insert(value.label).second) {
                 value.label = kit::humaniseName(std::string(parameterLeaf(value.path)));
             }
         }

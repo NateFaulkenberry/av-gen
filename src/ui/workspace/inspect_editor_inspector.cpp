@@ -263,7 +263,7 @@ void InspectEditor::drawInspectorHeader(const edit::Owner& subject) {
             name = subject.name;
             kind = "camera";
         } else {
-            name = "Camera";
+            name = "Main camera";
             kind = "the film's camera";
         }
         break;
