@@ -141,7 +141,9 @@ class App(unittest.TestCase):
         # The library loads, which without the extra permission it would not (so the check above can fail).
         self.assertEqual(run(signed + "/Contents/MacOS/avgen", library).stdout, "loaded\n")
         subprocess.run(["codesign", "--force", "--options", "runtime", "--sign", "-", signed], check=True, stderr=subprocess.DEVNULL)
-        self.assertIn("different Team IDs", run(signed + "/Contents/MacOS/avgen", library).stdout)
+        # A Mac with System Integrity Protection off, as GitHub's are, checks nobody's libraries: there it loads either way.
+        if "status: enabled" in run("csrutil", "status").stdout:
+            self.assertIn("different Team IDs", run(signed + "/Contents/MacOS/avgen", library).stdout)
 
     def test_only_the_rehearsal_has_it(self):
         with open(HERE + "/../../cmake/avgen.entitlements") as f:
