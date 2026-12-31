@@ -847,8 +847,6 @@ Gate sendGate(const ComposerFacts& f) {
     switch (f.step) {
     case AssistantStep::Choose: return {GateState::Disabled, "Choose Claude or Gemini first", {}};
     case AssistantStep::SetUp: return {GateState::Disabled, f.about.problem, "Settings > Gemini"};
-    case AssistantStep::Notice: return {GateState::Disabled, "Read what goes to Google first", {}};
-    case AssistantStep::Project: return {GateState::Disabled, "Agree to send this project to Google first", {}};
     case AssistantStep::None: break;
     }
     if (!f.configured) {
@@ -1327,7 +1325,6 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
     lastSession_ = journal.session ? journal.session->claudeSession + "\n" + journal.session->account : std::string{};
     if (plane != nullptr) {
         const bool folder = store != nullptr && store->session.projectOpen() && !store->session.project.folder.empty();
-        plane->allowProjectForGemini(std::nullopt); // `update` says when it may
         plane->setProject(folder ? std::filesystem::path(store->session.project.folder) : std::filesystem::path{},
                           journal.session ? journal.session->claudeSession : std::string{}, journal.geminiSession);
         sessionGeneration_ = plane->conversation().generation;
@@ -1590,9 +1587,6 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
                 write({app::geminiSessionRecord(c.claudeSession, at)}, journalFile_, journalWritable_);
             }
         }
-        plane->allowProjectForGemini(!store->session.projectOpen() || projectNeedsConsent()
-                                         ? std::nullopt
-                                         : std::optional(std::filesystem::path(store->session.project.folder)));
         // Messages it had not read when it ended or paused are held again, before any typed since; their notes are open again.
         std::vector<std::string> back;
         // (A message is returned by a change to its task, so nothing is looked for between changes.)
@@ -1731,33 +1725,6 @@ bool CreateModel::sendWithWaiting(std::string draft, std::chrono::system_clock::
     return true;
 }
 
-const Iteration* CreateModel::lastForClaude() const {
-    const auto& its = log_.iterations();
-    for (auto it = its.rbegin(); it != its.rend(); ++it) {
-        if (it->assistant == ai::AssistantKind::Claude) {
-            return &*it;
-        }
-        // One that was refused before it was sent told Gemini nothing.
-        const bool worked = it->outcome ? it->outcome->state == "completed" || it->outcome->modelTurns > 0
-                                        : it->task != nullptr && it->task->outcome().iterations > 0;
-        if (worked) {
-            return nullptr;
-        }
-    }
-    return nullptr;
-}
-
-bool CreateModel::projectNeedsConsent() const {
-    const Iteration* last = lastForClaude();
-    return last != nullptr && last->id != consentedAfter_;
-}
-
-void CreateModel::consentProject() {
-    if (const Iteration* last = lastForClaude()) {
-        consentedAfter_ = last->id;
-    }
-}
-
 JournalFacts CreateModel::journalFacts() const {
     JournalFacts f;
     f.projectOpen = store != nullptr && store->session.projectOpen();
@@ -1781,12 +1748,9 @@ ComposerFacts CreateModel::composerFacts(bool hasText) const {
     } else if (f.about.ask) {
         f.step = AssistantStep::Choose;
     } else if (f.assistant == ai::AssistantKind::Gemini) {
-        f.step = !f.about.problem.empty()           ? AssistantStep::SetUp
-                 : !plane->gemini().noticeAccepted  ? AssistantStep::Notice
-                 : f.projectOpen && projectNeedsConsent() ? AssistantStep::Project
-                                                          : AssistantStep::None;
+        f.step = !f.about.problem.empty() ? AssistantStep::SetUp : AssistantStep::None;
     }
-    f.configured = plane != nullptr && f.step == AssistantStep::None && (plane->configured() || (f.assistant == ai::AssistantKind::Gemini && !f.projectOpen));
+    f.configured = plane != nullptr && f.step == AssistantStep::None && plane->configured();
     f.takesMessages = f.taskRunning && runningHere() != nullptr && plane->takesMessages();
     f.hasText = hasText;
     f.waiting = waiting_.size();

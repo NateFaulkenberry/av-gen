@@ -3,7 +3,6 @@
 #include "ui/workspace/change_set_logic.hpp"
 #include "ui/workspace/create_claude.hpp"
 #include "ai/gemini_roles.hpp"
-#include "ui/google_notice.hpp"
 #include "ui/workspace/create_usage_logic.hpp"
 #include "ui/workspace/drawing_export.hpp"
 #include "ui/studio/project_assets.hpp"
@@ -2279,26 +2278,9 @@ void CreateWorkspace::drawAssistantStep(const ComposerFacts& facts) {
                 openSettings();
             }
             break;
-        case AssistantStep::Notice:
-            googleNotice();
-            if (primary("Agree and use Gemini") && acceptGoogleNotice) {
-                acceptGoogleNotice();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Google's terms") && openGoogleTerms) {
-                openGoogleTerms();
-            }
-            break;
-        case AssistantStep::Project:
-            title("This project's chat, notes and pictures will now go to Google.");
-            ImGui::TextWrapped("Until now Claude worked on it. Claude's chat stays as it is. Gemini is told what was asked and done.");
-            if (primary("Continue with Gemini")) {
-                model_.consentProject();
-            }
-            break;
         case AssistantStep::None: break;
         }
-        if ((facts.step == AssistantStep::Notice || facts.step == AssistantStep::Project || facts.step == AssistantStep::SetUp) && facts.about.claudeToo) {
+        if (facts.step == AssistantStep::SetUp && facts.about.claudeToo) {
             ImGui::SameLine();
             if (ImGui::Button("Use Claude instead")) {
                 choose(ai::AssistantKind::Claude);

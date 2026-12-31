@@ -110,9 +110,7 @@ public:
     // ADR-3400: Gemini beside Claude. `chooseAssistant` says why it could not ("" when it is now the one in use).
     std::function<AssistantFacts()> assistantFacts;
     std::function<std::string(ai::AssistantKind)> chooseAssistant;
-    std::function<void()> acceptGoogleNotice;
     std::function<void()> signInGemini;
-    std::function<void()> openGoogleTerms;
 
     // C1 notes (ADR-2277 amendment): what the notes need from Studio. `openNote` is D1's hook (ADR-2368): the note's node,
     // opened in Inspect. `pickViewport` asks the viewport's id target for the node under (u, v) of the picture; Studio

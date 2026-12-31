@@ -290,8 +290,6 @@ enum class AssistantStep : std::uint8_t {
     None,
     Choose,  // Claude or Gemini
     SetUp,   // Gemini: agy is missing, too old or signed out (`ComposerFacts::problem`)
-    Notice,  // Gemini: what goes to Google
-    Project, // Gemini: this project went to Claude until now
 };
 // What Create cannot see itself: the settings, and the person's agy.
 struct AssistantFacts {
@@ -521,9 +519,6 @@ public:
     [[nodiscard]] std::uint64_t journalWrites() const { return journalWrites_; }
     [[nodiscard]] JournalFacts journalFacts() const;
     [[nodiscard]] ComposerFacts composerFacts(bool hasText) const;
-    // ADR-3400: Claude had this project last and the person has not said that it may go to Google now.
-    [[nodiscard]] bool projectNeedsConsent() const;
-    void consentProject();
     // Bumps on every project reset.
     [[nodiscard]] std::uint64_t resets() const { return resets_; }
     // C1: the project's review set and what it has rendered (read from the journal when the project is adopted).
@@ -591,8 +586,6 @@ private:
     std::string lastSession_;
     std::string lastGemini_;            // ADR-3400: as those two, for Gemini's conversation
     std::uint64_t geminiGeneration_ = 0;
-    [[nodiscard]] const Iteration* lastForClaude() const; // Claude's newest iteration, when Gemini has not worked since
-    std::string consentedAfter_;        // the iteration of Claude's the person agreed after
     std::uint64_t sessionGeneration_ = 0;
 };
 

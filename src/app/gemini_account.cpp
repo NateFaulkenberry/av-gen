@@ -63,8 +63,7 @@ json GeminiSettings::toJson() const {
     return {{"executable", executable},
             {"model", model},
             {"effort", effort},
-            {"agents", {{"engine", choiceJson(engine)}, {"art", choiceJson(art)}, {"reviewer", choiceJson(reviewer)}, {"atOnce", atOnce}}},
-            {"noticeAccepted", noticeAccepted}};
+            {"agents", {{"engine", choiceJson(engine)}, {"art", choiceJson(art)}, {"reviewer", choiceJson(reviewer)}, {"atOnce", atOnce}}}};
 }
 
 GeminiSettings GeminiSettings::fromJson(const json& doc) {
@@ -89,7 +88,6 @@ GeminiSettings GeminiSettings::fromJson(const json& doc) {
             out.atOnce = std::clamp(n->get<int>(), claude::kAgentsAtOnceMin, claude::kAgentsAtOnceMax);
         }
     }
-    out.noticeAccepted = flagOr(doc, "noticeAccepted", false);
     return out;
 }
 
@@ -304,7 +302,7 @@ void GeminiAccount::poll(std::chrono::steady_clock::time_point now) {
     if (first_.running() && (first_.poll() || now >= firstUntil_)) {
         endFirstRun(!first_.running() && first_.exitCode() == 0);
     }
-    if (firstRun_ == FirstRun::Unknown && state_ == SignIn::SignedIn && settings_.noticeAccepted && !version_.running() &&
+    if (firstRun_ == FirstRun::Unknown && state_ == SignIn::SignedIn && inUse && inUse() && !version_.running() &&
         !binary_.tooOldFor(kMinimumVersion)) {
         startFirstRun(now);
     }

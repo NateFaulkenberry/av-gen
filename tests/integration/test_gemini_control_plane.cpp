@@ -79,7 +79,6 @@ struct Studio {
         plane.setReadableFolders({rig.shelf.string()}, rig.access());
         plane.setGemini(setup());
         plane.setProject(rig.project);
-        plane.allowProjectForGemini(rig.project);
         REQUIRE(plane.setAssistant(ai::AssistantKind::Gemini));
     }
     ~Studio() { plane.shutdown(); }
@@ -90,7 +89,6 @@ struct Studio {
         s.signer = gemini::kFakeSigned;
         s.home = rig.home;
         s.effort = "low";
-        s.noticeAccepted = true;
         s.usageDir = rig.root / "usage";
         s.limitGrace = std::chrono::milliseconds{1500};
         s.extraEnvironment = {{"AVGEN_FAKE_AGY_SCRIPT", rig.scriptFile().string()}, {"AVGEN_FAKE_AGY_LOG", rig.logFile().string()}};
@@ -210,27 +208,6 @@ TEST_CASE("Gemini works on the project through AV Gen's tools, as one undo", "[i
     CHECK_FALSE(fs::exists(s.runs().string() + ".lock"));
 }
 
-TEST_CASE("Nothing starts and nothing is sent before the person agreed to what goes to Google", "[integration][ai][gemini][gemini-plane][security]") {
-    Studio s("plane_agree");
-    s.rig.script(turns({turn("hello")}));
-    ai::GeminiSetup setup = s.setup();
-    setup.noticeAccepted = false;
-    s.plane.setGemini(setup);
-    auto task = s.plane.submit("hello");
-    REQUIRE(s.ends(task, ai::TaskState::Failed));
-    CHECK(has(task->outcome().error, "Google"));
-
-    s.plane.setGemini(s.setup());
-    s.plane.allowProjectForGemini(std::nullopt); // this project was not agreed to
-    task = s.plane.submit("hello");
-    REQUIRE(s.ends(task, ai::TaskState::Failed));
-    CHECK(has(task->outcome().error, "this project"));
-    CHECK(s.rig.records("start").empty());
-
-    s.plane.allowProjectForGemini(s.rig.project);
-    CHECK(s.ends(s.plane.submit("hello"), ai::TaskState::Completed));
-}
-
 TEST_CASE("A first step that took far too much is in the log, once", "[integration][ai][gemini][gemini-plane]") {
     Studio s("heavy");
     s.rig.script(turns({turn("one", json::array(), json{{"inputTokens", 65000}}), turn("two", json::array(), json{{"inputTokens", 65000}})}));
@@ -278,10 +255,6 @@ TEST_CASE("Gemini goes on with its conversation when the project's folder is ren
     const fs::path now = s.rig.project.parent_path() / "Renamed.avgen";
     fs::rename(s.rig.project, now);
     s.plane.projectMoved(now);
-    // What the person agreed to holds for the project they agreed to it for, and Studio says anew where that is.
-    REQUIRE(s.ends(s.plane.submit("two"), ai::TaskState::Failed));
-    CHECK(s.rig.records("conversation").size() == 1);
-    s.plane.allowProjectForGemini(now);
     REQUIRE(s.ends(s.plane.submit("two"), ai::TaskState::Completed));
     const auto runs = s.rig.records("conversation");
     REQUIRE(runs.size() == 2);

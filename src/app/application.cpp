@@ -1837,7 +1837,6 @@ void Application::applyGeminiSettings() {
                                  {g.art.enabled, g.art.model, g.art.effort},
                                  g.atOnce,
                                  {g.reviewer.enabled, g.reviewer.model, g.reviewer.effort}};
-    setup.noticeAccepted = g.noticeAccepted;
     if (!prefs.empty()) {
         setup.usageDir = prefs / "gemini" / "usage";
     }
@@ -2118,11 +2117,6 @@ void Application::initStudioShell() {
         return f;
     };
     create_->chooseAssistant = [this](ai::AssistantKind kind) { return chooseAssistant(kind); };
-    create_->acceptGoogleNotice = [this] {
-        settings_.gemini.noticeAccepted = true;
-        settings_.assistant = ai::assistantWords(ai::AssistantKind::Gemini).id;
-        saveSettings();
-    };
     create_->signInGemini = [this] {
         if (gemini_ == nullptr) {
             return;
@@ -2131,7 +2125,6 @@ void Application::initStudioShell() {
             log::warn("gemini: {}", r.error().message);
         }
     };
-    create_->openGoogleTerms = [] { (void)SDL_OpenURL(gemini::kTermsUrl); };
     create_->agentAccess = [this] { return agentAccess(); };
     create_->importOutside = [this] {
         if (projectUi_ != nullptr) {
@@ -5464,6 +5457,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             const char* searchPath = std::getenv("PATH");
             gemini_ = std::make_unique<gemini::GeminiAccount>(prefs / "gemini", settings_.gemini, searchPath != nullptr ? searchPath : "",
                                                               home != nullptr ? std::filesystem::path(home) : std::filesystem::path{});
+            gemini_->inUse = [this] { return ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini; };
             gemini_->openInTerminal = [](const std::filesystem::path& file) {
                 claude::Launch open;
                 open.executable = "/usr/bin/open";
