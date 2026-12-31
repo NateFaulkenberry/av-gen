@@ -55,6 +55,10 @@ namespace avgen::ui {
 class EditHistory;
 } // namespace avgen::ui
 
+namespace avgen::ai {
+struct FileAccessEnv;
+}
+
 namespace avgen::ui::workspace {
 
 // The command ids the workspace registers (the palette, Cmd+Enter, the card's buttons).
@@ -327,6 +331,8 @@ struct AgentAccess {
     bool importable = false;  // ... and Import into Project would bring at least one of them in
 };
 [[nodiscard]] AgentAccess agentAccessFor(const ProjectAccessFacts& facts);
+// Whether `folder`, links followed, is or is inside a place no agent may read (`env`: whose Mac this is).
+[[nodiscard]] bool folderClosedToAgents(const std::filesystem::path& folder, const ai::FileAccessEnv& env);
 // "3 files are outside this project, so the agents may not be able to open them." ("" for none).
 [[nodiscard]] std::string outsideFilesLine(std::size_t files);
 // Of the project's outside files, those the agents cannot read anyway. `listed` is the first of them (absolute paths, with

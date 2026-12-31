@@ -1042,6 +1042,12 @@ std::vector<std::filesystem::path> pictureFiles(const std::vector<std::filesyste
     return out;
 }
 
+bool folderClosedToAgents(const std::filesystem::path& folder, const ai::FileAccessEnv& env) {
+    std::error_code ec;
+    const std::filesystem::path real = std::filesystem::weakly_canonical(folder, ec);
+    return ai::ClosedPlaces(ai::deniedReadPaths(env)).holds(ec ? folder : real);
+}
+
 PasteKind pasteKind(const platform::PasteboardContents& c) {
     // Copied files first: Finder also puts the file's name there as words, and its icon as a picture.
     if (!c.files.empty()) {

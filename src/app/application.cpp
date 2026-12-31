@@ -6181,10 +6181,8 @@ ui::workspace::AgentAccess Application::agentAccess() {
     const std::string& folder = store_->session.project.folder;
     if (folder != accessFolder_) {
         accessFolder_ = folder;
-        const ai::FileAccessEnv env = ai::currentFileAccessEnv(platform::preferencesDirectory());
-        std::error_code ec;
-        const std::filesystem::path real = std::filesystem::weakly_canonical(folder, ec);
-        accessFolderClosed_ = ai::ClosedPlaces(ai::deniedReadPaths(env)).holds(ec ? std::filesystem::path(folder) : real);
+        accessFolderClosed_ = ui::workspace::folderClosedToAgents(
+            folder, ai::currentFileAccessEnv(platform::preferencesDirectory()));
     }
     ui::workspace::ProjectAccessFacts facts;
     facts.gone = state.gone;

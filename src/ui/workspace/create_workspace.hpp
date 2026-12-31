@@ -374,6 +374,8 @@ private:
     int noteEnterSeen_ = -1;       // `NotesController::enteredAt` already acted on
     bool cursorToEnd_ = false;     // the message box's cursor goes to the end of what is in it
     bool focusComposer_ = false;
+    std::string menuPaste_;       // words from Edit > Paste, put in the box when it is next drawn
+    bool endEdit_ = false;        // the box's words were changed from outside: its own copy of them is let go
     bool pictureKeyHeld_ = false; // Cmd+V pasted a picture and V is still down: its repeats are not text
     bool detailsOpen_ = false;
     std::string status_;

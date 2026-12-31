@@ -629,9 +629,7 @@ bool CreateWorkspace::pasteFromMenu() {
     if (text.empty()) {
         return false;
     }
-    draft_ += text;
-    focusComposer_ = true;
-    cursorToEnd_ = true;
+    menuPaste_ += text;
     return true;
 }
 
@@ -1091,6 +1089,8 @@ void CreateWorkspace::update() {
             carryComposer();
         } else {
             draft_.clear();
+            menuPaste_.clear();
+            endEdit_ = true;
             for (Attached& a : attached_) {
                 if (a.unpacking) { // ADR-3088: never wait for an unpacking here; it is cancelled and its result deleted
                     a.unpacking->cancel.store(true);
@@ -2386,6 +2386,20 @@ void CreateWorkspace::drawComposer() {
         noteFocus_ = false;
         focusComposer_ = true;
         cursorToEnd_ = true;
+    }
+    // A field being typed in keeps its own copy of the words, and would write it back over a change made here: it is told
+    // to read them again.
+    if (endEdit_ || !menuPaste_.empty()) {
+        if (!menuPaste_.empty()) {
+            draft_ += menuPaste_;
+            menuPaste_.clear();
+            focusComposer_ = true;
+            cursorToEnd_ = true;
+        }
+        if (ImGuiInputTextState* typing = ImGui::GetInputTextState(ImGui::GetID("##message"))) {
+            typing->ReloadUserBufAndMoveToEnd();
+        }
+        endEdit_ = false;
     }
     if (focusComposer_) {
         ImGui::SetKeyboardFocusHere();
