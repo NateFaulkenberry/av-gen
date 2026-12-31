@@ -148,7 +148,7 @@ void TakeWriter::audioGap(std::uint64_t frames) noexcept {
 
 bool TakeWriter::event(const TakeEvent& e) noexcept {
     // A device's name may be cut; its id may not (no separator left means the cut fell inside the id).
-    if (e.truncated && (e.kind == TakeEventKind::Osc || e.kind == TakeEventKind::Set || e.kind == TakeEventKind::Look ||
+    if (e.truncated && (e.kind == TakeEventKind::Osc || e.kind == TakeEventKind::Set ||
                         (e.kind == TakeEventKind::Device && e.textView().find('\x1f') == std::string_view::npos))) {
         refusedAddresses_.fetch_add(1, std::memory_order_relaxed);
         return false;

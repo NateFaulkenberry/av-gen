@@ -13,6 +13,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <atomic>
 #include <functional>
 #include <filesystem>
 #include <memory>
@@ -147,6 +148,10 @@ public:
     // Called, at most every 30 ms, between the waited pieces of a render's frame: the window's host keeps its events
     // moving there. Never called for the window's own frames.
     void setPieceHook(std::function<void()> hook) { pieceHook_ = std::move(hook); }
+    // Tests: a waited piece this says true to counts as one macOS did not run. It is given the piece's label.
+    void setLosePieceForTest(std::function<bool(std::string_view)> lose) { losePiece_ = std::move(lose); }
+    // The buffers `submit` and `runChecked` sent.
+    [[nodiscard]] std::uint64_t submissions() const { return submissions_; }
     static constexpr std::uint64_t kExecutionStampBytes = 8;
     [[nodiscard]] bool deviceLost() const { return deviceLost_; }
 
@@ -213,6 +218,8 @@ private:
     std::uint64_t renderAborts_ = 0;
     wgpu::Buffer pieceStamp_; // runChecked's read-back, one at a time
     std::function<void()> pieceHook_;
+    std::function<bool(std::string_view)> losePiece_; // setLosePieceForTest
+    std::atomic<std::uint64_t> submissions_{0};
     std::chrono::steady_clock::time_point pieceHookAt_{};
 };
 

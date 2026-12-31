@@ -46,6 +46,7 @@
 #include "app/render_settings.hpp"
 #include "app/render_state.hpp"
 #include "app/settings.hpp"
+#include "app/updates/updates.hpp"
 #include "labs/case.hpp"
 #include "labs/lab.hpp"
 #include "ai/control_plane.hpp"
@@ -73,6 +74,7 @@
 #include "ui/studio/store.hpp"
 #include "ui/studio/write_guard.hpp"
 #include "ui/shell/about.hpp"
+#include "ui/shell/whats_new.hpp"
 #include "ui/shell/commands.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
@@ -526,7 +528,14 @@ private:
     // A file dropped on the window while Create shows an open project: it is an attachment for the next message, not
     // something to open. False when it is not (another workspace, no project folder, or a project file).
     bool attachDropped(const std::string& path);
+    // ADR-3425: whether the agents can work on the open project, for Create's message box.
+    [[nodiscard]] ui::workspace::AgentAccess agentAccess();
+    std::string accessFolder_; // the folder `accessFolderClosed_` was asked of
+    bool accessFolderClosed_ = false;
+    std::string accessOutsideKey_;
+    ui::workspace::AgentAccess accessOutside_;
     // ADR-3412: a file handed to the app, by a drop on the window or by Finder. A project goes the way File > Open goes.
+    void takeHandedFiles(const std::vector<std::string>& arrived);
     void takeHanded(const std::string& path);
     std::vector<std::string> handedAtStart_; // arrived before Studio could open anything
     void servicePendingOpen();
@@ -885,11 +894,28 @@ private:
     ui::shell::CommandRegistry commands_;
     ui::shell::StudioShell shell_;
     ui::shell::AboutDialog about_; // ADR-3415
+    ui::shell::WhatsNewDialog whatsNew_; // ADR-3418
+    std::string versionBefore_; // the version this person had before this one, or empty
+    void noticeNewVersion();
+    // ADR-3417 (application_updates.cpp): updates in the background.
+    std::unique_ptr<updates::Updates> updates_;
+    std::string appFolder_;                  // the .app this runs from, or empty
+    std::string reopen_;                     // the project to open after Restart to Update
+    double nextUpdateTick_ = 0.0;
+    double othersLookedAt_ = 0.0;
+    bool othersOpen_ = false;
+    bool updatesHeldForShow_ = false;
+    bool startCounts_ = false; // this start is still one that could turn out to have failed (going_back.hpp)
+    double startedAt_ = 0.0;   // seconds it has run
+    void initUpdates();
+    void serviceUpdates();
+    void restartToUpdate();
     // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
     std::unique_ptr<ui::kit::ImageCache> imageCache_;
     std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures
     std::unique_ptr<ui::kit::ImageCache> viewerImageCache_; // C1: large slots for the result viewer's pictures
     // ADR-2278 (A2): the Create workspace; reset before the store and the control plane it points at.
+    std::unique_ptr<platform::Pasteboard> pasteboard_; // ADR-3423: before create_, which reads it
     std::unique_ptr<ui::workspace::CreateWorkspace> create_;
     // ADR-2365..2368 (A3, D1): the Inspect workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::inspect::InspectWorkspace> inspect_;
@@ -1311,11 +1337,6 @@ private:
     [[nodiscard]] std::string workInProject() const;
     // ADR-3414: goes on with the open project in its new place, with everything of this run that knows where it was.
     [[nodiscard]] ui::studio::ProjectHooks::Followed followProject();
-    void serviceLookMemory(bool last = false);
-    std::shared_ptr<LookMemoryStore> lookMemory_;
-    bool lookMemoryShow_ = false;
-    double lookMemoryAt_ = 0.0;
-    std::uint64_t lookMemorySerial_ = 0;
     void restoreVersion(const std::string& name);
     std::unique_ptr<Autosaver> autosaver_;
     std::unique_ptr<cleanup::CleanupHost> cleanup_;

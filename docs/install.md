@@ -12,7 +12,7 @@ production.
    one is explained first, and you can say no to any of them.
 
 You can start with the first and add to it later. For either one you also choose the assistant that builds scenes from
-your words: Claude, Gemini (new), both, or none. Everything you do by hand works without one.
+your words: Claude, Gemini, both, or none. Everything you do by hand works without one.
 
 ## With a double-click
 
@@ -69,12 +69,34 @@ for them. Do not get around a failed minimum requirement without their yes.
 | | |
 |---|---|
 | Start | open **AV Gen** in Applications, or `avgen` in Terminal (built it yourself: the icon on the Desktop) |
-| Update | `avgen update` |
+| Update | by itself (below), or `avgen update` |
+| Go back to the version before | `avgen previous` |
 | Add Blender, Houdini, BlackHole or an assistant | `avgen setup`, or run the installer again |
 | Change the assistant | `avgen assistant` |
 | Check | `avgen check` |
 | First scene, sound, MIDI, playing live | `avgen guide` |
 | Uninstall | `avgen uninstall`: a checklist of what is on this Mac; you choose what goes |
+
+### Updates by themselves
+
+The downloaded AV Gen looks for a newer version once a day, prepares it in the background and installs it **when you quit**. A notice says
+when one is ready; *Restart to Update* does it at once and opens your project again. Nothing is downloaded or installed during a show or a
+render, and a crash on stage brings back the same version.
+
+- **What is sent:** a request to GitHub for the list of versions, and for the download. GitHub sees your internet address and the
+  time, and the name "AVGen-Updater". Nothing about you, your Mac or your projects.
+- **What is checked:** AV Gen's own update signature, and Apple's signature and check. A download that fails is thrown away.
+- **Switch it off:** Settings > General > Updates. Help > Check for Updates still works, and asks before it downloads.
+- **Where it works:** in Applications, for an account that may replace the app. It never asks for a password. If it can't update itself,
+  Settings says why.
+
+### Going back
+
+The version you had is kept when a new one takes its place. If a new version stops twice while starting, AV Gen offers to go back. If it
+can't even do that, type `avgen previous` in Terminal. The version you went back from is not installed again by itself; the next one is.
+
+Going back changes no project. A project saved by a newer version says so before it opens: an older AV Gen can lose what it does
+not know when it saves, so save a copy.
 
 ### Adding something later
 
@@ -83,14 +105,14 @@ of AV Gen is on the list too, and so is "Go through everything again".
 
 `avgen assistant` changes the assistant. An assistant you had stays on the Mac; `avgen uninstall` can remove it.
 
-### Letting Claude keep it up to date
+### Letting Claude do it
 
 Start `claude` in Terminal and say:
 
 > Run `avgen update`. If there is a new version, tell me in plain words what changed and ask me before you
 > install it. Tell me when it is ready.
 
-Quit AV Gen first. The download is checked before it replaces anything, and if the new version does not start,
+`avgen update` only ever installs a higher version than the one you have. Quit AV Gen first. The download is checked before it replaces anything, and if the new version does not start,
 the one you had comes back.
 
 If you build AV Gen yourself, the same command fetches the new code and rebuilds it. It never overwrites changes
@@ -109,10 +131,11 @@ You read this before anything is installed or signed in, and nothing happens wit
 assistants, you accept each one separately.
 
 **Claude, from Anthropic.** Your messages, notes and attached files, pictures of your scene, and any file Claude reads are
-sent to Anthropic, under the terms of your account. Claude can read the open project and `Documents/AV Gen`, and folders
-you add in Settings > Claude > Readable folders.
+sent to Anthropic, under the terms of your account. Claude can read the open project and `Documents/AV Gen`, `Downloads` for
+files to bring into the project, and folders you add in Settings > Claude > Readable folders. It can search and read web pages,
+and download pictures, models and textures from them into your project.
 
-**Gemini, from Google (new).** It works through Antigravity CLI, Google's command-line tool, with your Google account.
+**Gemini, from Google.** It works through Antigravity CLI, Google's command-line tool, with your Google account.
 
 - **Leaves your Mac:** your messages, notes and attached files, pictures of your scene, and any file Gemini reads are sent
   to Google, under its Antigravity terms, which you accept by using it: [antigravity.google/terms](https://antigravity.google/terms).
@@ -122,7 +145,8 @@ you add in Settings > Claude > Readable folders.
   antigravity-support@google.com for that). Google asks you not to submit anything confidential.
 - **Turning that off:** run `agy` in Terminal, type `/config` and switch off Enable Telemetry. Google still uses your data to
   run the service, handle feedback and keep it safe. Google doesn't say whether people can still view it.
-- **What it can read:** the open project and `Documents/AV Gen`, and folders you add in Settings > Gemini > Readable folders.
+- **Folders it can read:** your project and `Documents/AV Gen`, and `Downloads` for files to bring into the project. You can
+  add or remove folders in Settings > Gemini > Readable folders. Passwords, keys and sign-in folders stay closed.
 - **Kept on your Mac:** Antigravity CLI keeps its own copy of the chats and pictures in `~/.gemini`.
 - **Set up once:** after you agree and sign in, AV Gen starts Antigravity CLI once in an empty folder so that it can make its own
   files. No message is sent to Gemini.
@@ -130,7 +154,8 @@ you add in Settings > Claude > Readable folders.
   be paused in AV Gen until it has been checked. Your chat stays.
 - **Changes and scripts:** it edits the open project, and writes and runs scripts in Blender and Houdini, closed off from your
   other files and the internet. Substance 3D Painter runs with fixed steps instead, without that wall.
-- **The web:** it can search, and it can't open pages.
+- **The web:** it can search the web, read public web pages, and download pictures, models and textures into your project.
+  The address of a page it opens goes to that site. AV Gen fetches each page and shows its site in the chat.
 - You must be 18 or older, in a country where Google offers it. A free account works. Personal plans have usage limits. A work
   or school account works only if its administrator has set Antigravity up.
 
@@ -150,5 +175,6 @@ you add in Settings > Claude > Readable folders.
 - **A self-built copy has two extras** the download leaves out: the denoiser for path-traced pictures and the
   Beat This! beat finder.
 - **Projects in Finder.** A project is one item, `Name.avgen`, and a double click opens it once AV Gen is installed. For a
-  self-built copy, run `tools/self_built_app.sh` in the AV Gen folder first, and again after each build.
+  self-built copy, run `tools/self_built_app.sh` in the AV Gen folder first, and again after each build. macOS then asks
+  again for Documents and the microphone. With an Apple Developer ID certificate on your Mac, add `--sign`, and it asks once.
 - **A company-managed Mac** may block Homebrew, new apps or audio drivers. Ask whoever manages it.

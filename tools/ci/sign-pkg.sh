@@ -1,12 +1,12 @@
 #!/bin/bash
 # Makes the double-click installer, AV-Gen-Installer.pkg, from the app tools/ci/sign-app.sh signed, signs and notarizes it,
-# and adds it to preview.json.
+# and adds it to latest.json.
 #
 #   tools/ci/sign-pkg.sh <handoff-dir> <signed-dir>      <handoff-dir>: meta.json
 #                                                        <signed-dir>: sign-app.sh's output; the package goes beside it
 #
-# AVGEN_SIGN_IDENTITY=-   no certificate, no Apple, for branches and local tests. preview.json's pkgTeamId is empty, and
-#                         tools/ci/publish-preview.sh refuses to publish such a package.
+# AVGEN_SIGN_IDENTITY=-   no certificate, no Apple, for branches and local tests. latest.json's pkgTeamId is empty, and
+#                         tools/ci/publish.sh refuses to publish such a package.
 # otherwise               Needs, in the environment: MACOS_INSTALLER_P12 (base64), MACOS_INSTALLER_P12_PASSWORD,
 #                         MACOS_INSTALLER_IDENTITY ("Developer ID Installer: ..."), APPLE_ID, APPLE_APP_PASSWORD, APPLE_TEAM_ID.
 #                         The certificate goes into a keychain made for this run, which is deleted on exit.
@@ -20,8 +20,8 @@ HERE="$(cd "$(dirname "$0")" && pwd -P)"
 NAME=AV-Gen-Installer.pkg
 die() { echo "sign-pkg: FAIL: $*" >&2; exit 1; }
 source "$HERE/signing-keychain.sh"
-[ -s "$HANDOFF/meta.json" ] && [ -s "$OUT/preview.json" ] || die "no meta.json in $HANDOFF or no preview.json in $OUT (sign-app.sh runs first)"
-field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$OUT/preview.json" "$1"; }
+[ -s "$HANDOFF/meta.json" ] && [ -s "$OUT/latest.json" ] || die "no meta.json in $HANDOFF or no latest.json in $OUT (sign-app.sh runs first)"
+field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$OUT/latest.json" "$1"; }
 
 WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/avgen-sign-pkg.XXXXXX")"
 [ -d "$WORK" ] || die "no work folder"
@@ -35,7 +35,7 @@ cleanup() {
 trap cleanup EXIT
 
 archive="$OUT/$(field file)"
-[ "$(shasum -a 256 "$archive" | awk '{print $1}')" = "$(field sha256)" ] || die "the archive is not the one preview.json names"
+[ "$(shasum -a 256 "$archive" | awk '{print $1}')" = "$(field sha256)" ] || die "the archive is not the one latest.json names"
 ditto -x -k "$archive" "$WORK/app"
 APP="$WORK/app/AV Gen.app"
 
@@ -70,7 +70,7 @@ else
 fi
 
 mv -f "$WORK/$NAME" "$OUT/$NAME"
-python3 - "$OUT/preview.json" "$OUT/$NAME" "$TEAM" <<'PY'
+python3 - "$OUT/latest.json" "$OUT/$NAME" "$TEAM" <<'PY'
 import hashlib, json, os, sys
 manifest_file, package, team = sys.argv[1:]
 manifest = json.load(open(manifest_file))

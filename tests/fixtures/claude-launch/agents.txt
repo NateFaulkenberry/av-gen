@@ -132,7 +132,7 @@ run folder mode 700
       }
     ],
     "model": "sonnet",
-    "prompt": "<5936 bytes 721ad155d40ef069>",
+    "prompt": "<5935 bytes 95b7bad04625dd05>",
     "skills": [
       "avgen-studio:scene-authoring",
       "avgen-studio:art-handoff",

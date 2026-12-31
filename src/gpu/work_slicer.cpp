@@ -93,6 +93,7 @@ void WorkSlicer::setEnabled(bool on) { enabled_ = on || std::getenv("AVGEN_SLICE
 
 void WorkSlicer::beginFrame() {
     openMs_ = 0.0;
+    budget_.beginFrame();
     failure_.clear();
     tooHeavy_ = false;
     stats_ = Stats{};
@@ -140,8 +141,8 @@ void WorkSlicer::noteWhy(std::string_view label, std::uint32_t width, std::uint3
 void WorkSlicer::pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDescriptor& desc, std::string_view label,
                       std::uint32_t width, std::uint32_t height, FrameTimeline* timeline, const Draw& draw,
                       RowCost cost) {
-    if (failed()) {
-        return; // the frame is lost: nothing heavy is added to it
+    if (failed() || paused()) {
+        return; // the frame is lost, or goes on in the next one: nothing heavy is added to it
     }
     const SliceTuning t = tuning();
     const double pixels = static_cast<double>(width) * height;
@@ -180,6 +181,10 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
         return;
     }
     BandWalk walk = book_.walk(label, width, height, t, cost, probe);
+    if (probe) {
+        walk = budget_.walk(label, width, height, book_.changes(), walk);
+    }
+    bool first = true; // a pass an earlier frame began starts further down, with the pass's own load operations all the same
     BandPass pass(desc);
     ++stats_.slicedPasses;
     const auto drawBand = [&](BandWalk::Band b, bool first) {
@@ -203,12 +208,13 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
         if (walk.restIsCheap()) {
             // the rest stays in the frame's encoder, and the frame's own checks answer for it
             const double left = walk.wholeMs() - walk.totalMs();
-            drawBand(walk.rest(), false);
+            drawBand(walk.rest(), first);
             openMs_ += std::max(left, 0.0);
             break;
         }
         const BandWalk::Band b = walk.next();
-        drawBand(b, b.begin == 0);
+        drawBand(b, first);
+        first = false;
         if (!cutAndWait(encoder, fmt::format("{} rows {}-{} of {}", label, b.begin, b.end, height))) {
             return;
         }
@@ -225,6 +231,12 @@ void WorkSlicer::bands(wgpu::CommandEncoder& encoder, const wgpu::RenderPassDesc
             log::error("[gpu] {}", failure_);
             return;
         }
+        if (probe && budget_.stopsAfter(lastPieceMs_, label, width, height, book_.changes(), walk)) {
+            return;
+        }
+    }
+    if (probe) {
+        budget_.measured();
     }
     if (walk.forgave()) {
         return; // the slow band's time is missing from the walk's: the pass is measured again

@@ -363,11 +363,15 @@ params::liveness::SignalFacts SceneLivenessFacts::signal(std::string_view name) 
     } else if (in_.judgeSilence && !in_.hasAudio && !in_.hasTempo && startsWith("beat.")) {
         facts.silentBecause = fmt::format("the project has no audio and no tempo, so '{}' never moves", name);
     }
+    if (in_.judgeLiveSignals && startsWith("chord.") && !in_.liveInputRunning && !in_.hasSongNotes && !in_.chordHearsKeys) {
+        facts.liveOnlyBecause = fmt::format("'{}' moves only while a keyboard is played in Studio: a render has none, and the "
+                                            "project has no song notes, so it holds still", name);
+    }
     const bool notes = startsWith("notes.");
     const bool contactHit = (!in_.contactHits[0].empty() && (name == "response.low" || name == "response.lowEnv")) ||
                             (!in_.contactHits[1].empty() && (name == "response.onset" || name == "response.onsetEnv"));
     if (in_.judgeLiveSignals && !contactHit && (notes || startsWith("response.") || startsWith("sonic.") || startsWith("timbre.")) &&
-        !in_.liveInputRunning && !(notes ? in_.hasSongNotes || in_.harmonyHearsKeys : in_.hasSongCharacter)) {
+        !in_.liveInputRunning && !(notes ? in_.hasSongNotes : in_.hasSongCharacter)) {
         const std::string_view source = notes ? "MIDI notes" : "the live audio input";
         if (!in_.projectLive) {
             facts.silentBecause = fmt::format(

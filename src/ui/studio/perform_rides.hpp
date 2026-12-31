@@ -14,6 +14,7 @@
 #include "ui/studio/performer_controls.hpp"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace avgen::ui::studio {
@@ -22,7 +23,7 @@ namespace avgen::ui::studio {
 [[nodiscard]] bool performerControlInProject(PerformerControl id);
 
 struct RideChange {
-    PerformerControl id = PerformerControl::Gain;
+    PerformerControl id = PerformerControl::Gain; // of the seven; one of the project's own is named by its label
     double before = 0.0; // when the show began
     double after = 0.0;  // now
     std::string label;   // "Gain"
@@ -47,6 +48,7 @@ private:
         double value;
     };
     std::vector<Remembered> start_;
+    std::vector<std::pair<params::PerformControl, double>> project_; // ADR-3421: the project's own controls
     bool active_ = false;
 };
 

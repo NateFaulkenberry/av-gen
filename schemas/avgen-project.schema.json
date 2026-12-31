@@ -2122,9 +2122,6 @@
     "format": {
       "const": "avgen-project"
     },
-    "harmony": {
-      "x-avgen-untyped": true
-    },
     "heroes": {
       "description": "The session's heroes, when they differ from the scene file's.",
       "x-avgen-untyped": true
@@ -2137,14 +2134,11 @@
       "description": "ADR-1100: the live block.",
       "x-avgen-untyped": true
     },
-    "lookPickers": {
-      "description": "ADR-3391: pickers that choose looks and do not repeat one while there is another: slots (shader layers, values of a parameter, a number in a range), triggers, seed and favourites. Written only when there is one. Not patchable: look_picker.set and look_picker.remove write it.",
-      "x-avgen-untyped": true
-    },
     "outputs": {
       "x-avgen-untyped": true
     },
     "palette": {
+      "description": "Named sets of colours and the parameters they colour (ADR-1043): {states: [{name, colors: {role: [r, g, b]}}], bindings: [{role, target}], selector: {select, transition, hold, lock, advance}}. With `selector` the state is chosen whole by palette/select (a number from 0) and fades over palette/transition seconds; a route may move it.",
       "x-avgen-untyped": true
     },
     "parameters": {
@@ -2159,6 +2153,51 @@
     "pathtrace": {
       "description": "ADR-366.",
       "x-avgen-untyped": true
+    },
+    "performControls": {
+      "description": "ADR-3421: the project's own controls on the Perform page, in order, at most 32. What is moved there is not undone, is kept in a take, and is asked about when the show ends.",
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "as": {
+            "description": "Default slider. A button is 1 while it is held down and 0 otherwise.",
+            "enum": [
+              "slider",
+              "switch",
+              "button",
+              "choices"
+            ],
+            "type": "string"
+          },
+          "choices": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "number"
+                }
+              },
+              "type": "object",
+              "x-avgen-unknownKeys": "refuse"
+            },
+            "type": "array"
+          },
+          "label": {
+            "description": "Its name on the page.",
+            "type": "string"
+          },
+          "parameter": {
+            "description": "The parameter it moves: one number.",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "x-avgen-unknownKeys": "refuse"
+      },
+      "type": "array"
     },
     "presets": {
       "x-avgen-untyped": true

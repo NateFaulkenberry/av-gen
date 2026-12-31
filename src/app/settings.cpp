@@ -86,7 +86,13 @@ json AppSettings::toJson() const {
                          {"autosaveMinutes", studio.autosaveMinutes},
                          {"cleanup", studio.cleanup},
                          {"cleanupKeep", cleanup::levelName(studio.cleanupKeep)},
-                         {"videosFolder", studio.videosFolder}};
+                         {"videosFolder", studio.videosFolder},
+                         {"lastVersion", studio.lastVersion}};
+    doc["updates"] = json{{"automatic", studio.updates.automatic},
+                          {"lastCheck", studio.updates.lastCheck},
+                          {"noticed", studio.updates.noticed},
+                          {"reopen", studio.updates.reopen},
+                          {"reopenFor", studio.updates.reopenFor}};
     doc["live"] = json{{"audioInput", live.audioInput}, {"midiInput", live.midiInput}, {"smoothing", live.smoothing}};
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
@@ -243,6 +249,27 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         if (const auto videos = st->find("videosFolder"); videos != st->end() && videos->is_string() &&
                                                           std::filesystem::path(videos->get<std::string>()).is_absolute()) {
             out.studio.videosFolder = videos->get<std::string>();
+        }
+        if (const auto last = st->find("lastVersion"); last != st->end() && last->is_string()) {
+            out.studio.lastVersion = last->get<std::string>();
+        }
+    }
+    if (const auto up = doc.find("updates"); up != doc.end() && up->is_object()) { // ADR-3417
+        updates::Memory& m = out.studio.updates;
+        if (const auto on = up->find("automatic"); on != up->end() && on->is_boolean()) {
+            m.automatic = on->get<bool>();
+        }
+        if (const auto at = up->find("lastCheck"); at != up->end() && at->is_number_integer()) {
+            m.lastCheck = std::max<std::int64_t>(0, at->get<std::int64_t>());
+        }
+        if (const auto said = up->find("noticed"); said != up->end() && said->is_string()) {
+            m.noticed = said->get<std::string>();
+        }
+        if (const auto open = up->find("reopen"); open != up->end() && open->is_string()) {
+            m.reopen = open->get<std::string>();
+        }
+        if (const auto by = up->find("reopenFor"); by != up->end() && by->is_string()) {
+            m.reopenFor = by->get<std::string>();
         }
     }
     if (const auto lv = doc.find("live"); lv != doc.end() && lv->is_object()) {

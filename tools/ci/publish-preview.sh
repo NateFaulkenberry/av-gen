@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Puts a built app (tools/package_app.sh, tools/ci/sign-app.sh) on the rolling pre-release `preview`, which the installer reads at
-# releases/download/preview/preview.json.
+# Puts a built app (tools/package_app.sh, tools/ci/sign-app.sh) on the rolling pre-release `preview` (ADR-3416).
 #
-#   tools/ci/publish-preview.sh [--dry-run] <package-dir>      <package-dir> holds preview.json and the archive
+#   tools/ci/publish-preview.sh [--dry-run] <package-dir>      <package-dir> holds latest.json and the archive
+#
+# AV Gen 0.3.77, the first version out, asks releases/download/preview/preview.json for the next one and knows no other address. So
+# that address always has the newest version, also when each has a release of its own (publish.sh). preview.json is latest.json
+# under its old name.
 #
 # Needs GH_TOKEN and GITHUB_REPOSITORY. --dry-run does every check and reads the release, and changes nothing.
 #
@@ -16,47 +19,13 @@ dir="${1:?usage: publish-preview.sh [--dry-run] <package-dir>}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY=owner/name}"
 TAG=preview
 KEEP=3
-die() { echo "publish-preview: $*" >&2; exit 1; }
-change() { if [[ $dry == 1 ]]; then echo "dry run, not done: $*"; else "$@"; fi; }
-
-manifest="$dir/preview.json"
-[[ -s "$manifest" ]] || die "no $manifest"
-field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$manifest" "$1"; }
-file="$(field file)"; commit="$(field commit)"; sha="$(field sha256)"; size="$(field size)"; date="$(field date)"
-[[ "$file" =~ ^AV-Gen-[0-9]{8}-[0-9a-f]{9}-arm64\.zip$ ]] || die "unexpected archive name '$file'"
-[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "unexpected commit '$commit'"
-[[ -s "$dir/$file" ]] || die "no $dir/$file"
-[[ "$(shasum -a 256 "$dir/$file" | awk '{print $1}')" == "$sha" ]] || die "$file does not match the manifest's sha256"
-[[ "$(wc -c < "$dir/$file" | tr -d ' ')" == "$size" ]] || die "$file does not match the manifest's size"
-
-# For real, only a signed, notarized build that carries its installer. (A dry run passes, and says what is missing.)
-refuse() { [[ $dry == 1 ]] || die "$1"; echo "publish-preview: note: $1; publishing for real would fail"; }
-[[ "$(field version)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || refuse "version $(field version) is not a published kind (cmake/GitRevision.cmake)"
-[[ -n "$(field teamId)" ]] || refuse "$file is not signed with a Developer ID"
-unzip -Z1 "$dir/$file" | grep -x 'AV Gen.app/Contents/Resources/install.sh' >/dev/null || refuse "$file has no install.sh"
-
-# The double-click installer (tools/ci/sign-pkg.sh). Without its certificate there is none, and the app is published alone.
-optional() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$manifest" "$1"; }
-build="$(optional build)"
-pkg="$(optional pkgFile)"
-PKG=AV-Gen-Installer.pkg
-others="$(find "$dir" -name '*.pkg' ! -name "${pkg:-none}")"
-[[ -z "$others" ]] || die "a package preview.json does not name: $others"
-if [[ -n "$pkg" ]]; then
-    [[ "$pkg" == "$PKG" ]] || die "unexpected package name '$pkg'"
-    [[ -s "$dir/$pkg" ]] || die "no $dir/$pkg"
-    [[ "$(shasum -a 256 "$dir/$pkg" | awk '{print $1}')" == "$(field pkgSha256)" ]] || die "$pkg does not match the manifest's pkgSha256"
-    [[ "$(wc -c < "$dir/$pkg" | tr -d ' ')" == "$(field pkgSize)" ]] || die "$pkg does not match the manifest's pkgSize"
-    # The file itself is asked, not only the manifest: an unsigned package is never published.
-    team="$(field teamId)"
-    if [[ -z "$team" || "$(field pkgTeamId)" != "$team" ]]; then refuse "$pkg is not signed with a Developer ID Installer certificate"
-    else "$(cd "$(dirname "$0")" && pwd -P)/check-pkg.sh" "$dir/$pkg" "$team" || refuse "$pkg did not pass its check"; fi
-else # an earlier signed package stays: it installs, and avgen update brings its app up to date
-    echo "::warning title=No double-click installer::this build has no $PKG (its certificate is not set up); the app is published without it"
-fi
+me=publish-preview
+source "$(dirname "$0")/package-checks.sh"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
+mkdir "$work/out"
+cp "$manifest" "$work/out/preview.json"
 
 exists=0
 if gh release view "$TAG" --repo "$repo" --json assets > "$work/release.json" 2> "$work/err"; then
@@ -82,7 +51,7 @@ if [[ $exists == 1 ]] && python3 -c 'import json,sys; sys.exit(0 if any(a["name"
     # The number that keeps an older build from replacing a newer app must rise with every build (tools/package_app.sh).
     was="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("build", ""))' "$work/preview.json")"
     if [[ -n "$was" && ( -z "$build" || "$(printf '%s\n%s\n' "$was" "$build" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" == "$was" ) ]]; then
-        die "this build's number (${build:-none}) is not higher than the published one's ($was): Macs would take it for an older build"
+        refuse "this build's number (${build:-none}) is not higher than the published one's ($was): Macs would take it for an older build"
     fi
     echo "publish-preview: replacing $current ($relation)"
 fi
@@ -125,7 +94,7 @@ if [[ $exists == 0 ]]; then
 fi
 change gh release upload "$TAG" "$dir/$file" --repo "$repo" --clobber
 [[ -z "$pkg" ]] || change gh release upload "$TAG" "$dir/$pkg" --repo "$repo" --clobber
-change gh release upload "$TAG" "$manifest" --repo "$repo" --clobber
+change gh release upload "$TAG" "$work/out/preview.json" --repo "$repo" --clobber
 if [[ $exists == 1 ]]; then
     change gh release edit "$TAG" --repo "$repo" --prerelease --latest=false --notes-file "$work/notes.md"
     # The tag follows the build, so the release page's source archive is the source of what it offers.

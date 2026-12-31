@@ -216,4 +216,40 @@ private:
     bool mayForgive_ = true;
 };
 
+// ADR-1805: how long one frame may go on measuring unknown passes. For a frame whose picture is thrown away (a render's
+// warm-up): once the time is spent the frame stops, its other passes are not drawn, and the next frame goes on from the same
+// row. The pieces are the ones a frame without a budget sends; only the frame they go out in differs.
+//
+// The next frame draws everything before that row again, so a pass is always measured behind the passes it reads. The pass
+// that was stopped lacks its upper rows in that frame, so the frame ends with it: nothing is measured behind half a picture.
+class MeasureBudget {
+public:
+    void set(double ms) { budgetMs_ = ms; } // 0: no limit
+    [[nodiscard]] double limitMs() const { return budgetMs_; }
+    void beginFrame();
+    // The walk for a pass that must be measured now: where an earlier frame left it, or `fresh`. `changes` is the book's.
+    [[nodiscard]] BandWalk walk(std::string_view label, std::uint32_t width, std::uint32_t height, std::uint32_t changes,
+                                BandWalk fresh);
+    // A band of that pass was drawn, in `ms`. True: the frame stops here. Every frame draws at least one, so it ends.
+    [[nodiscard]] bool stopsAfter(double ms, std::string_view label, std::uint32_t width, std::uint32_t height,
+                                  std::uint32_t changes, const BandWalk& walk);
+    void measured(); // the last rows of that pass were drawn
+    // The frame stopped with passes left to draw, so another is needed.
+    [[nodiscard]] bool paused() const { return paused_; }
+
+private:
+    struct Left {
+        std::string label;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        std::uint32_t changes = 0;
+        BandWalk walk;
+    };
+    double budgetMs_ = 0.0;
+    double spentMs_ = 0.0;
+    bool resumed_ = false; // the pass being measured lacks its upper rows in this frame
+    bool paused_ = false;
+    std::optional<Left> left_;
+};
+
 } // namespace avgen::gpu

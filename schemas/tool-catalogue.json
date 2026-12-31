@@ -7420,7 +7420,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Make a signal source: a value that moves by itself, which a modulation route can then drive any parameter from. Use it for a flicker, a pulse, a wobble or a breath, instead of keying the parameter by hand: create the source, then modulation.create from its signal (named in `outputs`) to the parameter. Its name is lower-case letters, digits and _, and no two sources share a name. A noise or random source is seeded (from its name unless you give `seed`), so it plays the same every time, and a noise, lfo or timeline source lands where a play would after a seek; a random or envelope source depends on the events before it, so a seek starts it over. Settings and parameters not named keep their defaults; a name this kind does not have, or a value outside its range, is refused. The kinds:\n- lfo: a repeating wave of time. Signals lfo.<name> (0 to 1) and lfo.<name>.bipolar (-1 to 1). Breathing, pulsing, swaying.\n  settings: shape: sine, triangle, saw, square or samplehold (a new level each cycle).\n  parameters: rate (0 to 100, default 0.5): cycles per second; phase (0 to 1, default 0): where in the cycle it starts; pulseWidth (0 to 1, default 0.5): the share of a square wave that is high; beatSync (true or false, default false): true: cycle on the music's beats, beatsPerCycle each; needs a tempo; beatsPerCycle (0.25 to 16, default 1): beats in one cycle when beatSync is on.\n- noise: a smooth random wander, the same every play. Signal noise.<name> (0 to 1). Flicker, shimmer, wobble, drift.\n  settings: seed: whole number 0 to 4294967295; the same seed always gives the same wander (default: from the name).\n  parameters: rate (0.01 to 100, default 1): how many new random points per second; higher is busier; smoothness (0 to 1, default 1): 0 jumps between points, 1 glides between them.\n- random: a new random value each time its trigger fires. Signal random.<name> (0 to 1).\n  settings: cycle: 0 to 64; above 1 it steps through that many even levels in turn instead of drawing at random; seed: whole number 0 to 4294967295 (default: from the name); trigger: the event signal that draws a new value (default audio.onset).\n  parameters: slewMs (0 to 5000, default 0): milliseconds to glide to each new value; 0 jumps.\n- envelope: a hit-shaped rise and fall each time its trigger fires. Signal env.<name> (0 to 1).\n  settings: trigger: the event signal that fires it (default audio.onset).\n  parameters: attackMs (0 to 60000, default 10): milliseconds to rise to 1; decayMs (0 to 60000, default 150): milliseconds to fall to the sustain level; sustain (0 to 1, default 0.4): the level held after the decay; holdMs (0 to 60000, default 100): milliseconds held at the sustain level; releaseMs (0 to 60000, default 300): milliseconds to fall to 0.\n- timeline: a curve you key by time, or hits at times. Signal timeline.<name> (0 to 1).\n  settings: keys: [{time (seconds), value, interp: step, linear or smooth}], replaced whole; loopLength: seconds, 0 or more; 0 does not loop; mode: value (the keys are a curve) or event (each key above 0 is a one-frame hit).\n  parameters: offset (-3600 to 3600, default 0): seconds the keys are shifted by; scale (0.01 to 100, default 1): speed of the keys' time.\n- macro: named knobs that fan out through routes. Signals macro.<knob> (0 to 1).\n  settings: knobs: [{name, default 0 to 1}], replaced whole; each knob is the parameter macros/<name> and the signal macro.<name>.\n  parameters: none (a knob's value is the parameter macros/<knob>).",
+      "description": "Make a signal source: a value that moves by itself, which a modulation route can then drive any parameter from. Use it for a flicker, a pulse, a wobble or a breath, instead of keying the parameter by hand: create the source, then modulation.create from its signal (named in `outputs`) to the parameter. Its name is lower-case letters, digits and _, and no two sources share a name. A noise or random source is seeded (from its name unless you give `seed`), so it plays the same every time, and a noise, lfo or timeline source lands where a play would after a seek; a random or envelope source depends on the events before it, so a seek starts it over. Settings and parameters not named keep their defaults; a name this kind does not have, or a value outside its range, is refused. The kinds:\n- lfo: a repeating wave of time. Signals lfo.<name> (0 to 1) and lfo.<name>.bipolar (-1 to 1). Breathing, pulsing, swaying.\n  settings: shape: sine, triangle, saw, square or samplehold (a new level each cycle).\n  parameters: rate (0 to 100, default 0.5): cycles per second; phase (0 to 1, default 0): where in the cycle it starts; pulseWidth (0 to 1, default 0.5): the share of a square wave that is high; beatSync (true or false, default false): true: cycle on the music's beats, beatsPerCycle each; needs a tempo; beatsPerCycle (0.25 to 1024, default 1): beats in one cycle when beatSync is on.\n- noise: a smooth random wander, the same every play. Signal noise.<name> (0 to 1). Flicker, shimmer, wobble, drift.\n  settings: seed: whole number 0 to 4294967295; the same seed always gives the same wander (default: from the name).\n  parameters: rate (0.01 to 100, default 1): how many new random points per second; higher is busier; smoothness (0 to 1, default 1): 0 jumps between points, 1 glides between them.\n- random: a new random value each time its trigger fires, or with `steps` one of that many choices. Signal random.<name> (0 to 1); with steps also random.<name>.0, .1 and on: how much each choice shows, for the opacity of layers in that order.\n  settings: cycle: 0 to 64; above 1 it steps through that many even levels in turn instead of drawing at random; fadeSeconds: with steps: the seconds one choice takes to fade into the next, 0 to 600; seed: whole number 0 to 4294967295 (default: from the name); start: the choice it begins with, from 0; steps: 2 to 64: choose one of that many instead, never the last one again; the value is k / (steps - 1); 0 for any value; trigger: the signal that draws a new value (default audio.onset): an event, or a level as it rises past 0.5, such as macro.<knob> or a square lfo with beatSync, which is every so many beats.\n  parameters: slewMs (0 to 5000, default 0): milliseconds to glide to each new value; 0 jumps.\n- envelope: a hit-shaped rise and fall each time its trigger fires. Signal env.<name> (0 to 1).\n  settings: trigger: the event signal that fires it (default audio.onset).\n  parameters: attackMs (0 to 60000, default 10): milliseconds to rise to 1; decayMs (0 to 60000, default 150): milliseconds to fall to the sustain level; sustain (0 to 1, default 0.4): the level held after the decay; holdMs (0 to 60000, default 100): milliseconds held at the sustain level; releaseMs (0 to 60000, default 300): milliseconds to fall to 0.\n- timeline: a curve you key by time, or hits at times. Signal timeline.<name> (0 to 1).\n  settings: keys: [{time (seconds), value, interp: step, linear or smooth}], replaced whole; loopLength: seconds, 0 or more; 0 does not loop; mode: value (the keys are a curve) or event (each key above 0 is a one-frame hit).\n  parameters: offset (-3600 to 3600, default 0): seconds the keys are shifted by; scale (0.01 to 100, default 1): speed of the keys' time.\n- macro: named knobs that fan out through routes. Signals macro.<knob> (0 to 1).\n  settings: knobs: [{name, default 0 to 1}], replaced whole; each knob is the parameter macros/<name> and the signal macro.<name>.\n  parameters: none (a knob's value is the parameter macros/<knob>).",
       "domain": "signal",
       "inputSchema": {
         "additionalProperties": false,
@@ -21197,548 +21197,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Make a look picker, or change one: something that changes the show's look by itself and does not repeat itself. Use it when a set should keep evolving for hours, or when the person asks for variety without choosing every look. A look is one choice for each `slot`. A slot of kind `layers` chooses among shader layers and crossfades between them by their opacity (an option with no layer shows none of them; leave the layers switched on). Kind `values` chooses a value for one parameter from a list (a palette's palette/select, a harmony wheel, a blend mode; it is cut unless `blend`). Kind `range` draws a number between `min` and `max`. At each trigger it draws `candidates` looks and takes the one least like the recent ones; a look among the last `noRepeat` is never shown again while there is an unused one. Triggers: `triggers` [{signal, threshold}], any signal of signals.list rising through its threshold (beat.phrasePulse, section.change, a MIDI pad's control signal); `every` seconds; `everyBars`; or keys on the timeline parameter picker/<name>/next. `minHold` is the least seconds between changes, `transition` how long one takes, `startOn` now, beat or bar. Options take `weight` (0: only by hand), `family` (alike ones: seldom twice running) and `energy` 0..1, which `energy` {signal, bias} matches to the music. `start` is the first look. In a song the looks are a function of the seed and the song: a scrub and a render show what the play shows. With live input it remembers earlier shows. To change a picker give its name and only the fields that change; `slots`, `triggers` and `favourites` are replaced whole. One undo step. `dryRun` changes nothing.",
-      "domain": "look_picker",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "candidates": {
-            "description": "Looks drawn at each change, to choose from (default 12)",
-            "maximum": 64.0,
-            "minimum": 1.0,
-            "type": "integer"
-          },
-          "dryRun": {
-            "description": "Check only; change nothing",
-            "type": "boolean"
-          },
-          "energy": {
-            "description": "{signal, bias 0..1}: prefer options whose energy is near the signal; null for none"
-          },
-          "every": {
-            "description": "Change after this many seconds (0: no timer)",
-            "minimum": 0.0,
-            "type": "number"
-          },
-          "everyBars": {
-            "description": "Change after this many bars (0: no)",
-            "maximum": 1024.0,
-            "minimum": 0.0,
-            "type": "integer"
-          },
-          "favourites": {
-            "description": "Looks to go to by hand",
-            "items": {
-              "description": "{name, look}"
-            },
-            "type": "array"
-          },
-          "hold": {
-            "description": "Starts held: nothing changes by itself",
-            "type": "boolean"
-          },
-          "keepMemory": {
-            "description": "With live input, remember the looks of earlier shows (default true)",
-            "type": "boolean"
-          },
-          "minHold": {
-            "description": "The least seconds a look stays (default 8)",
-            "minimum": 0.0,
-            "type": "number"
-          },
-          "name": {
-            "description": "The picker (at most 40 characters)",
-            "type": "string"
-          },
-          "noRepeat": {
-            "description": "A look among the last this many is not shown again (default 24)",
-            "maximum": 256.0,
-            "minimum": 1.0,
-            "type": "integer"
-          },
-          "seed": {
-            "description": "Another seed is another evening",
-            "minimum": 0.0,
-            "type": "integer"
-          },
-          "slots": {
-            "description": "What a look is made of; needed for a new picker",
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "blend": {
-                  "description": "Kind values: move to the value over the transition instead of at once",
-                  "type": "boolean"
-                },
-                "kind": {
-                  "description": "What it chooses",
-                  "enum": [
-                    "layers",
-                    "values",
-                    "range"
-                  ],
-                  "type": "string"
-                },
-                "locked": {
-                  "description": "Starts locked: it stays as it is while the others change",
-                  "type": "boolean"
-                },
-                "max": {
-                  "description": "Kind range: the most",
-                  "type": "number"
-                },
-                "min": {
-                  "description": "Kind range: the least",
-                  "type": "number"
-                },
-                "name": {
-                  "description": "The slot's name (at most 40 characters)",
-                  "type": "string"
-                },
-                "options": {
-                  "description": "Kinds layers and values: what there is to choose from",
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "energy": {
-                        "description": "The energy of the music it suits, 0 to 1",
-                        "maximum": 1.0,
-                        "minimum": 0.0,
-                        "type": "number"
-                      },
-                      "family": {
-                        "description": "Options of one family are alike",
-                        "type": "string"
-                      },
-                      "layer": {
-                        "description": "Kind layers: the shader layer; left out, none of the slot's layers shows",
-                        "type": "string"
-                      },
-                      "name": {
-                        "description": "Its name in the slot (left out: the layer's name, or the value)",
-                        "type": "string"
-                      },
-                      "value": {
-                        "description": "Kind values: a number, or a list of one number per component"
-                      },
-                      "weight": {
-                        "description": "How often it is drawn against the others (default 1; 0: only by hand)",
-                        "minimum": 0.0,
-                        "type": "number"
-                      }
-                    },
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "parameter": {
-                  "description": "Kinds values and range: the parameter it drives",
-                  "type": "string"
-                },
-                "steps": {
-                  "description": "Kind range: two numbers in one step count as the same (default 8)",
-                  "maximum": 256.0,
-                  "minimum": 1.0,
-                  "type": "integer"
-                },
-                "weight": {
-                  "description": "How much of a look this slot is, when two are compared (default 1)",
-                  "minimum": 0.0,
-                  "type": "number"
-                },
-                "whole": {
-                  "description": "Kind range: whole numbers only (set by itself for a parameter that takes only those)",
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "name",
-                "kind"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "start": {
-            "description": "The first look, {slot: option or number}; null lets it pick"
-          },
-          "startOn": {
-            "description": "When a change begins (default now)",
-            "enum": [
-              "now",
-              "beat",
-              "bar"
-            ],
-            "type": "string"
-          },
-          "transition": {
-            "description": "Seconds a look takes to come in (default 4)",
-            "maximum": 120.0,
-            "minimum": 0.0,
-            "type": "number"
-          },
-          "triggers": {
-            "description": "Signals that change the look",
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "signal": {
-                  "description": "A signal of signals.list",
-                  "type": "string"
-                },
-                "threshold": {
-                  "description": "Default 0.5",
-                  "type": "number"
-                }
-              },
-              "required": [
-                "signal"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
-      "mcpName": "look_picker_set",
-      "name": "look_picker.set",
-      "outputSchema": {
-        "additionalProperties": true,
-        "properties": {
-          "changed": {
-            "description": "The project was changed",
-            "type": "boolean"
-          },
-          "created": {
-            "description": "It was not there before",
-            "type": "boolean"
-          },
-          "dryRun": {
-            "description": "Nothing was changed",
-            "type": "boolean"
-          },
-          "looks": {
-            "description": "How many different looks it can make",
-            "type": "integer"
-          },
-          "name": {
-            "description": "The picker",
-            "type": "string"
-          },
-          "picker": {
-            "description": "The picker as the project now has it"
-          },
-          "warnings": {
-            "description": "What may not do what you expect",
-            "items": {
-              "description": "in words",
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "name",
-          "created",
-          "changed",
-          "dryRun",
-          "picker",
-          "looks",
-          "warnings"
-        ],
-        "type": "object"
-      },
-      "since": 4,
-      "title": "Make or change a look picker"
-    },
-    {
-      "annotations": {
-        "destructive": false,
-        "deterministic": false,
-        "executionClass": "read",
-        "expensive": false,
-        "idempotent": true,
-        "liveShow": "safe",
-        "mutatesProject": false,
-        "mutatesSession": false,
-        "permissions": [],
-        "readOnly": true,
-        "requirements": [],
-        "requiresApproval": false,
-        "requiresAudioThread": false,
-        "requiresMainThread": true,
-        "requiresRenderThread": false,
-        "supportsCancellation": false,
-        "supportsProgress": false,
-        "undoable": false
-      },
-      "description": "The project's look pickers: each one's definition, and in `now` the look that shows, whether it is held, its locked slots, whether a change is waiting for its beat, and whether the looks follow the song (the same at every play) or are live. `parameters` are the ones a MIDI mapping or a timeline key can move: next (a button), hold, favourite, transition, minHold and lock/<slot>. They are the performer's: a save does not keep them.",
-      "domain": "look_picker",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "type": "object"
-      },
-      "mcpName": "look_picker_list",
-      "name": "look_picker.list",
-      "outputSchema": {
-        "additionalProperties": true,
-        "properties": {
-          "pickers": {
-            "description": "The pickers",
-            "items": {
-              "description": "{name, looks, picker, now: {look, hold, locked, waiting, follows, remembered}, parameters, warnings}"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "pickers"
-        ],
-        "type": "object"
-      },
-      "since": 4,
-      "title": "List the look pickers"
-    },
-    {
-      "annotations": {
-        "destructive": true,
-        "deterministic": false,
-        "executionClass": "rebind",
-        "expensive": false,
-        "idempotent": false,
-        "liveShow": "never",
-        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
-        "mutatesProject": true,
-        "mutatesSession": false,
-        "permissions": [],
-        "readOnly": false,
-        "requirements": [],
-        "requiresApproval": false,
-        "requiresAudioThread": false,
-        "requiresMainThread": true,
-        "requiresRenderThread": false,
-        "supportsCancellation": false,
-        "supportsProgress": false,
-        "undoable": true
-      },
-      "description": "Take a look picker out of the project. What it drove goes back to its own values: every layer it chose among shows at its own opacity, so switch off the ones that should not. One undo step.",
-      "domain": "look_picker",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "description": "The picker",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
-      "mcpName": "look_picker_remove",
-      "name": "look_picker.remove",
-      "outputSchema": {
-        "additionalProperties": true,
-        "properties": {
-          "changed": {
-            "description": "The project was changed",
-            "type": "boolean"
-          },
-          "name": {
-            "description": "The picker",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "changed"
-        ],
-        "type": "object"
-      },
-      "since": 4,
-      "title": "Remove a look picker"
-    },
-    {
-      "annotations": {
-        "destructive": false,
-        "deterministic": false,
-        "executionClass": "rebind",
-        "expensive": false,
-        "idempotent": false,
-        "liveShow": "never",
-        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
-        "mutatesProject": true,
-        "mutatesSession": false,
-        "permissions": [],
-        "readOnly": false,
-        "requirements": [],
-        "requiresApproval": false,
-        "requiresAudioThread": false,
-        "requiresMainThread": true,
-        "requiresRenderThread": false,
-        "supportsCancellation": false,
-        "supportsProgress": false,
-        "undoable": true
-      },
-      "description": "Keep a look of a picker under a name in the project, to go back to with look_picker.control or a MIDI pad on picker/<name>/favourite (its number in the list). Without `look` it is the one that shows now. A name that is there is replaced. One undo step.",
-      "domain": "look_picker",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "favourite": {
-            "description": "The favourite's name (left out: \"Look 1\", \"Look 2\", ...)",
-            "type": "string"
-          },
-          "look": {
-            "description": "{slot: option or number}; a slot left out stays as it is when the favourite is called"
-          },
-          "name": {
-            "description": "The picker (left out: the only one)",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "mcpName": "look_picker_save_favourite",
-      "name": "look_picker.save_favourite",
-      "outputSchema": {
-        "additionalProperties": true,
-        "properties": {
-          "favourite": {
-            "description": "Its name",
-            "type": "string"
-          },
-          "look": {
-            "description": "The look"
-          },
-          "name": {
-            "description": "The picker",
-            "type": "string"
-          },
-          "number": {
-            "description": "Its number in the list, from 1",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "name",
-          "favourite",
-          "number",
-          "look"
-        ],
-        "type": "object"
-      },
-      "since": 4,
-      "title": "Save a favourite look"
-    },
-    {
-      "annotations": {
-        "destructive": false,
-        "deterministic": false,
-        "executionClass": "session",
-        "expensive": false,
-        "idempotent": false,
-        "liveShow": "safe",
-        "mutatesProject": false,
-        "mutatesSession": true,
-        "permissions": [],
-        "readOnly": false,
-        "requirements": [],
-        "requiresApproval": false,
-        "requiresAudioThread": false,
-        "requiresMainThread": true,
-        "requiresRenderThread": false,
-        "supportsCancellation": false,
-        "supportsProgress": false,
-        "undoable": false
-      },
-      "description": "What a performer does with a look picker, now: `next` brings another look, `hold` and `release` stop and restart its own changes, `lock` and `unlock` keep one `slot` as it is, `favourite` goes to a saved look by name or number, `forget` empties its memory of the looks shown. The project is not changed. While a song plays, any of these takes the picker over: it goes on from there by itself until the playhead is moved, and then the song's looks are back.",
-      "domain": "look_picker",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "description": "What to do",
-            "enum": [
-              "next",
-              "hold",
-              "release",
-              "lock",
-              "unlock",
-              "favourite",
-              "forget"
-            ],
-            "type": "string"
-          },
-          "favourite": {
-            "description": "favourite: its name, or its number from 1"
-          },
-          "name": {
-            "description": "The picker (left out: the only one)",
-            "type": "string"
-          },
-          "slot": {
-            "description": "lock and unlock: the slot",
-            "type": "string"
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "type": "object"
-      },
-      "mcpName": "look_picker_control",
-      "name": "look_picker.control",
-      "outputSchema": {
-        "additionalProperties": true,
-        "properties": {
-          "action": {
-            "description": "What was done; a look begins to come in on the next frame",
-            "type": "string"
-          },
-          "name": {
-            "description": "The picker",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "action"
-        ],
-        "type": "object"
-      },
-      "since": 4,
-      "title": "Play a look picker"
-    },
-    {
-      "annotations": {
-        "destructive": false,
-        "deterministic": false,
-        "executionClass": "rebind",
-        "expensive": false,
-        "idempotent": false,
-        "liveShow": "never",
-        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
-        "mutatesProject": true,
-        "mutatesSession": false,
-        "permissions": [],
-        "readOnly": false,
-        "requirements": [],
-        "requiresApproval": false,
-        "requiresAudioThread": false,
-        "requiresMainThread": true,
-        "requiresRenderThread": false,
-        "supportsCancellation": false,
-        "supportsProgress": false,
-        "undoable": true
-      },
-      "description": "Put words over the finished picture (an artist's name, a title, a wordmark), or change some already there: give its name and only the fields that change. It draws over any scene, in Perform, on the projection and in renders. Sizes are fractions of the picture's height, so it looks the same at any resolution. Every value is a parameter, layers/<id>/<field>, given in the answer: a route, a MIDI mapping, a timeline key or a look picker moves it, so it can pulse with the bass or fade. A font that is not installed is refused, with the nearest names. Words that sequence.add_overlay made belong to the sequence: document.patch {document: project} changes those, under /sequence/overlays, not this. One undo step. `dryRun` changes nothing.",
+      "description": "Put words over the finished picture (an artist's name, a title, a wordmark), or change some already there: give its name and only the fields that change. It draws over any scene, in Perform, on the projection and in renders. Sizes are fractions of the picture's height, so it looks the same at any resolution. Every value is a parameter, layers/<id>/<field>, given in the answer: a route, a MIDI mapping or a timeline key moves it, so it can pulse with the bass or fade. A font that is not installed is refused, with the nearest names. Words that sequence.add_overlay made belong to the sequence: document.patch {document: project} changes those, under /sequence/overlays, not this. One undo step. `dryRun` changes nothing.",
       "domain": "overlay",
       "inputSchema": {
         "additionalProperties": false,
@@ -22711,6 +22170,98 @@
       "annotations": {
         "destructive": false,
         "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "What the person moved on their MIDI devices lately, newest first, one entry per control: `controls` (knobs, faders, wheels, buttons) and, apart from them, `keys` (notes and key pressure). `kind`, `number` and `midiChannel` are what midi.add_mapping takes; a kind with `mappable: false` is for the person to learn in the MIDI panel. `value`, `lowest` and `highest` are as sent (0 to 127, pitch wheel 0 to 16383). `endless` is a relative knob: map it with `encoder` (absent: ask them to turn it both ways and read again). `mappedTo` lists what already uses it and who made that. It reads what has already arrived and does not wait: ask the person to move the control, then call it.",
+      "domain": "midi",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "withinSeconds": {
+            "description": "How far back to look (default 30)",
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "midi_recent_controls",
+      "name": "midi.recent_controls",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "controls": {
+            "description": "Newest first",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "devices": {
+            "description": "The devices listened to",
+            "items": {
+              "description": "A device's name",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "keys": {
+            "description": "Newest first",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "listening": {
+            "description": "A connected device is being listened to",
+            "type": "boolean"
+          },
+          "note": {
+            "description": "Why there is nothing, or cannot be; empty otherwise",
+            "type": "string"
+          },
+          "withinSeconds": {
+            "description": "How far back this looked",
+            "type": "number"
+          }
+        },
+        "required": [
+          "controls",
+          "keys",
+          "listening",
+          "devices",
+          "withinSeconds",
+          "note"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "See which MIDI control was just moved"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
         "executionClass": "rebind",
         "expensive": false,
         "idempotent": false,
@@ -23392,406 +22943,6 @@
       },
       "since": 4,
       "title": "Remove a control channel"
-    },
-    {
-      "annotations": {
-        "destructive": false,
-        "deterministic": false,
-        "executionClass": "read",
-        "expensive": false,
-        "idempotent": true,
-        "liveShow": "safe",
-        "mutatesProject": false,
-        "mutatesSession": false,
-        "permissions": [],
-        "readOnly": true,
-        "requirements": [],
-        "requiresApproval": false,
-        "requiresAudioThread": false,
-        "requiresMainThread": true,
-        "requiresRenderThread": false,
-        "supportsCancellation": false,
-        "supportsProgress": false,
-        "undoable": false
-      },
-      "description": "The colours that follow the chord being played: the project's 12-colour wheels, how they change, what they colour, the wheels that come with AV Gen, and the chord and its three colours now.",
-      "domain": "harmony",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "type": "object"
-      },
-      "mcpName": "harmony_get",
-      "name": "harmony.get",
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "builtInWheels": {
-            "description": "{id, name, about}",
-            "items": {
-              "additionalProperties": true,
-              "properties": {},
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "harmony": {
-            "additionalProperties": true,
-            "description": "The project's harmony block, null when it has none",
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "missingTargets": {
-            "description": "Targets nothing in this scene answers to: they colour nothing",
-            "items": {
-              "description": "A path",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "now": {
-            "additionalProperties": true,
-            "description": "{chord, confidence, root, third, fifth}; held back while the person plays and an assistant works",
-            "type": [
-              "object",
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "harmony",
-          "missingTargets"
-        ],
-        "type": "object"
-      },
-      "since": 4,
-      "title": "Read the harmony colours"
-    },
-    {
-      "annotations": {
-        "destructive": false,
-        "deterministic": false,
-        "executionClass": "rebind",
-        "expensive": false,
-        "idempotent": false,
-        "liveShow": "never",
-        "liveShowWhy": "it changes what the audience's hardware and music drive",
-        "mutatesProject": true,
-        "mutatesSession": false,
-        "permissions": [],
-        "readOnly": false,
-        "requirements": [],
-        "requiresApproval": false,
-        "requiresAudioThread": false,
-        "requiresMainThread": true,
-        "requiresRenderThread": false,
-        "supportsCancellation": false,
-        "supportsProgress": false,
-        "undoable": true
-      },
-      "description": "Make the project's colours follow the chord being played, or change how they do. A wheel has one colour for each of the twelve notes; the root, third and fifth of the chord held pick three of them, and `bind` puts those on lights, materials, fog, shader layer inputs or palette roles. The notes are the keyboard's, or the project's MIDI file while no key is held. One note counts as a root with its major third and fifth; notes that make no clear chord keep the one before. The first call makes the block (the wheel of fifths unless `wheels` says otherwise). harmony/root, harmony/third and harmony/fifth are the colours now, and the signals chord.root, chord.minor, chord.confidence, chord.change and harmony.<color>.<r|g|b> can drive routes. What is not named stays. Try it with rehearsal.run and a few chords as `notes`: `harmony` in its answer lists each chord and its colours. One undo step.",
-      "domain": "harmony",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "bind": {
-            "description": "Add these to what it colours; one on the same target and component is replaced",
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "color": {
-                  "description": "Which note of the chord",
-                  "enum": [
-                    "root",
-                    "third",
-                    "fifth"
-                  ],
-                  "type": "string"
-                },
-                "component": {
-                  "description": "One component of the target; omit for all",
-                  "maximum": 2.0,
-                  "minimum": 0.0,
-                  "type": "integer"
-                },
-                "gain": {
-                  "description": "Multiplies the colour (above 1 for something that glows)",
-                  "maximum": 1000.0,
-                  "minimum": 0.0,
-                  "type": "number"
-                },
-                "mode": {
-                  "description": "replace (the default) or multiply what the parameter holds",
-                  "enum": [
-                    "replace",
-                    "multiply"
-                  ],
-                  "type": "string"
-                },
-                "target": {
-                  "description": "A parameter's path (parameter.search): a light's colour, a material's, the fog's, a shader layer's colour input shader/<layer>/<input>; or palette/role/<name>, a role of the project palette",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "color",
-                "target"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "bindings": {
-            "description": "Everything it colours, replacing what it coloured",
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "color": {
-                  "description": "Which note of the chord",
-                  "enum": [
-                    "root",
-                    "third",
-                    "fifth"
-                  ],
-                  "type": "string"
-                },
-                "component": {
-                  "description": "One component of the target; omit for all",
-                  "maximum": 2.0,
-                  "minimum": 0.0,
-                  "type": "integer"
-                },
-                "gain": {
-                  "description": "Multiplies the colour (above 1 for something that glows)",
-                  "maximum": 1000.0,
-                  "minimum": 0.0,
-                  "type": "number"
-                },
-                "mode": {
-                  "description": "replace (the default) or multiply what the parameter holds",
-                  "enum": [
-                    "replace",
-                    "multiply"
-                  ],
-                  "type": "string"
-                },
-                "target": {
-                  "description": "A parameter's path (parameter.search): a light's colour, a material's, the fog's, a shader layer's colour input shader/<layer>/<input>; or palette/role/<name>, a role of the project palette",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "color",
-                "target"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "hold": {
-            "description": "The least seconds between two changes, so fast playing never flashes",
-            "maximum": 600.0,
-            "minimum": 0.0,
-            "type": "number"
-          },
-          "idle": {
-            "description": "When nothing is played: keep the last colours, or go to the `rest` ones, which it then needs",
-            "enum": [
-              "keep",
-              "rest"
-            ],
-            "type": "string"
-          },
-          "idleAfter": {
-            "description": "Seconds of silence before it goes to rest",
-            "maximum": 3600.0,
-            "minimum": 0.0,
-            "type": "number"
-          },
-          "lock": {
-            "description": "Stay on the colours there are, whatever is played",
-            "type": "boolean"
-          },
-          "rest": {
-            "description": "Root, third and fifth at rest",
-            "items": {
-              "anyOf": [
-                {
-                  "items": {
-                    "minimum": 0,
-                    "type": "number"
-                  },
-                  "maxItems": 3,
-                  "minItems": 3,
-                  "type": "array"
-                },
-                {
-                  "type": "string"
-                }
-              ],
-              "description": "Linear [r, g, b], or #rrggbb"
-            },
-            "maxItems": 3,
-            "minItems": 3,
-            "type": "array"
-          },
-          "source": {
-            "description": "What the chord is found in. notes: the keyboard, or the project's MIDI file",
-            "enum": [
-              "notes"
-            ],
-            "type": "string"
-          },
-          "transition": {
-            "description": "Seconds a change of chord takes",
-            "maximum": 60.0,
-            "minimum": 0.0,
-            "type": "number"
-          },
-          "unbind": {
-            "description": "Stop colouring these targets",
-            "items": {
-              "description": "A target",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "wheel": {
-            "description": "The one shown, from 0. Also the parameter harmony/wheel, for a knob, a track or a route",
-            "maximum": 63.0,
-            "minimum": 0.0,
-            "type": "integer"
-          },
-          "wheelTransition": {
-            "description": "Seconds a change of wheel takes",
-            "maximum": 600.0,
-            "minimum": 0.0,
-            "type": "number"
-          },
-          "wheels": {
-            "description": "Every wheel of the project, replacing the ones there are. Each has `builtIn` or `colors`",
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "builtIn": {
-                  "description": "A wheel that comes with AV Gen (harmony.get lists them)",
-                  "type": "string"
-                },
-                "colors": {
-                  "description": "Twelve colours of your own, C first, a semitone apart",
-                  "items": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "minimum": 0,
-                          "type": "number"
-                        },
-                        "maxItems": 3,
-                        "minItems": 3,
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      }
-                    ],
-                    "description": "Linear [r, g, b], or #rrggbb"
-                  },
-                  "maxItems": 12,
-                  "minItems": 12,
-                  "type": "array"
-                },
-                "name": {
-                  "description": "What the person sees in the list",
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "mcpName": "harmony_set",
-      "name": "harmony.set",
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "harmony": {
-            "additionalProperties": true,
-            "description": "The project's harmony block, null when it has none",
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "missingTargets": {
-            "description": "Targets nothing in this scene answers to: they colour nothing",
-            "items": {
-              "description": "A path",
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "harmony",
-          "missingTargets"
-        ],
-        "type": "object"
-      },
-      "since": 4,
-      "title": "Colour the scene by harmony"
-    },
-    {
-      "annotations": {
-        "destructive": true,
-        "deterministic": false,
-        "executionClass": "rebind",
-        "expensive": false,
-        "idempotent": false,
-        "liveShow": "never",
-        "liveShowWhy": "it changes what the audience's hardware and music drive",
-        "mutatesProject": true,
-        "mutatesSession": false,
-        "permissions": [],
-        "readOnly": false,
-        "requirements": [],
-        "requiresApproval": false,
-        "requiresAudioThread": false,
-        "requiresMainThread": true,
-        "requiresRenderThread": false,
-        "supportsCancellation": false,
-        "supportsProgress": false,
-        "undoable": true
-      },
-      "description": "Take the harmony out of the project. What it coloured goes back to its own colours. One undo step.",
-      "domain": "harmony",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "type": "object"
-      },
-      "mcpName": "harmony_remove",
-      "name": "harmony.remove",
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "removed": {
-            "description": "There was one",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "removed"
-        ],
-        "type": "object"
-      },
-      "since": 4,
-      "title": "Remove the harmony colours"
     }
   ],
   "version": 1

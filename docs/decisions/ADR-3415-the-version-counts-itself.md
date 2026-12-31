@@ -16,7 +16,7 @@ number macOS and the installer compared was the commit's date and time, which go
 2. **All commits are counted, not only main's own line.** Merge main into a branch and move main to the branch, and main's own
    line gets shorter; a newer main always contains the older one, so the whole count only rises. It jumps by a merge's size.
 3. **What cannot be a published build says so:** `+local` (changed files, or a commit that is not on origin/main), `+shallow`,
-   `+nogit`. `publish-preview.sh` refuses all three.
+   `+nogit`. `publish.sh` refuses all three.
 4. **CFBundleVersion is the same number.** Test copies with a date there count as older.
 5. **A commit recompiles one small file.** `build_info.cpp` alone includes the generated header; everything else calls
    `core/build_info.hpp` or `api::version()`. Before, `application.cpp` and `navmesh.cpp` were compiled again for each commit.

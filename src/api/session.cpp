@@ -296,10 +296,8 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerMaterialTools(registry);
     registerWaterTools(registry);
     registerShaderTools(registry);
-    registerLookPickerTools(registry);
     registerOverlayTools(registry); // ADR-3393
     registerLiveTools(registry);
-    registerHarmonyTools(registry);
 }
 
 // ---- life cycle --------------------------------------------------------------------------------------

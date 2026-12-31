@@ -210,7 +210,8 @@ It opens no device and starts nothing: the person chooses the audio input in Sho
 controller, note, pitch wheel or pressure to a parameter, a macro knob or a control channel (`midi.set_channel`
 declares one, and routes read it as `control.<name>`). `midi.add_key_mappings` maps a note range key by key, each
 note to its own target, and `modulation.create_many` creates up to 512 routes at once; both are one undo step and all or
-nothing. `midi.list_mappings` says whose each mapping is; the person's are
+nothing. `midi.recent_controls` says which control the person just moved.
+`midi.list_mappings` says whose each mapping is; the person's are
 changed only by id, and devices, OSC, app actions and the controller rig are not reachable. A route from a signal that
 cannot run in the project is `dead` or `hazard`, with the reason.
 

@@ -73,6 +73,11 @@ T& T::home() {
     def_.tags.emplace_back("home");
     return *this;
 }
+T& T::handed() {
+    def_.handed = true;
+    def_.tags.emplace_back("handed");
+    return *this;
+}
 T& T::step(std::string name, StepFn fn, double timeout) {
     def_.steps.push_back(Step{std::move(name), std::move(fn), timeout, 0.0});
     return *this;
@@ -234,9 +239,14 @@ Driver::Driver(Application& app, std::string filter, fs::path outDir)
             tests_.push_back(std::move(t));
         }
     }
+    // What a double click in Finder does to Studio while it starts: the event is there before the first frame looks for one.
+    if (const std::string package = envOr("AVGEN_E2E_OPEN"); !package.empty()) {
+        (void)openFromFinder(package);
+        phase_ = 0;
+    }
     report_.run = filter_ + (group.empty() ? std::string() : " (" + group + ")");
     // A typo is reported once, by the Home process (or by the only process).
-    for (const std::string& unknown : group == "project" ? std::vector<std::string>{} : ui::e2e::unknownTerms(filter_, tags)) {
+    for (const std::string& unknown : !group.empty() && group != "home" ? std::vector<std::string>{} : ui::e2e::unknownTerms(filter_, tags)) {
         ui::e2e::TestResult r;
         r.id = "filter." + unknown;
         r.category = "filter";
@@ -1995,7 +2005,7 @@ int runListCommand() {
 }
 
 bool inGroup(const TestDef& t, const std::string& group) {
-    return group.empty() || (group == "home") == t.home;
+    return group.empty() || group == (t.handed ? "handed" : t.home ? "home" : "project");
 }
 
 int runCountCommand(const std::string& filter, const std::string& group) {

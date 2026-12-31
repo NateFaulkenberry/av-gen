@@ -40,13 +40,31 @@ The scene itself needs a small part of that. Nobody wants to sort it by hand.
 - **Two settings**, for the person only: on or off (on), and how much to keep. All three levels keep the current round and
   everything in use, approved or marked.
   - Least: one clip and a few small pictures of the round before.
-  - Balanced: also a few small pictures of the round before that, two clips from all older rounds, the round before's data and
+  - Balanced: also a few small pictures of the round before that, two clips from all older rounds (finished renders first), the round before's data and
     what its scripts name (not pictures), and unused materials.
   - More: the last three rounds' pictures and clips as made, and a few small pictures and two clips of each older round.
-- **The clip kept of a round** is the most complete one. Clips within a tenth of the round's longest count as full-length; of
-  those a final goes before a check at the live picture's quality, then the larger picture, then the newest. Shorter ones
-  follow by length. A clip's length is the frames it holds, not the range asked for. Of older rounds, each round's best is
-  weighed before a second one of any round.
+- **A working file that names another keeps it.** Every JSON file and glTF under `art/` that stays is read as the tools that
+  wrote it read it: a character's `character.json` names its model, a hand-off names its maps and mesh, a recipe its
+  pictures. A name that could mean several files keeps them all. In a working file a pattern with no folder
+  (`frame_{:06d}.png`) means the files beside it.
+- **Takes of a performance stay**, all of `art/performances/`: a take is never written over, and publishing reads the
+  published ones again.
+- **A source script keeps what it reads.** A script under `art/src/` stays for good, so the arrays (`.npz`, `.npy`, `.pkl`),
+  meshes (`.obj`) and texture maps it names, or that are in a folder it names, stay however old they are. So do any picture and
+  Blender file under `art/` it names by file name or pattern, unless the line plainly writes it (`render.filepath`, `.save(`,
+  `imwrite`, `-o`).
+- **A `data:` address is never a path.** It holds the file itself. A written folder is only looked for as deep as the
+  project's folders go, so a long string costs no more than a short one.
+- **Planning can be stopped.** `planCleanup` and the reading of Blender files ask all the way through, so closing or
+  changing the project and quitting do not wait for a plan.
+- **A finished render** of a project is a clip at the largest picture size it has two of, at least nine tenths as long as the
+  second longest of those: a long test at a small size or one unusual render does not say what full length is. A render far
+  longer than that still stays beside the others (Balanced and More).
+- **The clip kept of a round** is a finished render if it has one, else the most complete one. Clips within a tenth of the
+  round's longest count as full-length; of those a final goes before a check at the live picture's quality, then the larger
+  picture, then the newest. Shorter ones follow by length. A clip's length is the frames it holds, not the range asked for.
+  The clips of older rounds are the two newest finished renders; where there are fewer, each round's best is weighed before a
+  second one of any round.
 - **Small copies** are JPEGs of at most 1280 pixels in `.avgen/studio/kept`. The results panel and `output.list`
   (`smallCopies`) show them in place of the original. A marked clip leaves a picture of each marked moment, each
   with a card and its own notes. The clip itself stays when a moment cannot be told or a note on it is not sent yet.

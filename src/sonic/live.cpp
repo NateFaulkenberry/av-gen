@@ -346,19 +346,6 @@ void LiveSonic::frame(const SonicSetup& setup, LiveTimbre* timbre, signals::Sign
     lastPublish_ = frameSeconds;
 }
 
-const NoteTrack& LiveSonic::frameNotes(const SonicSetup& setup, signals::SignalBus& bus, double frameSeconds,
-                                       bool publish) {
-    frameSeconds = std::max(frameSeconds, lastPublish_ + 1e-6);
-    const NoteTrack& track = notes_.at(frameSeconds);
-    if (publish) {
-        runtime_.publishNotes(setup, track, bus, frameSeconds);
-    } else {
-        runtime_.skipNotes(frameSeconds);
-    }
-    lastPublish_ = frameSeconds;
-    return track;
-}
-
 LiveSonic::Status LiveSonic::status(double frameSeconds) const {
     Status s = status_;
     s.held = notes_.held();

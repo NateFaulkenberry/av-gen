@@ -163,13 +163,11 @@ TEST_CASE("every writer of a parameter final is a kind the Inspector can name", 
     //   params/parameter_set.cpp -> resets finals; it establishes the base rather than modulating
     //   ui/edit_history.cpp    -> an undo. A user action, not an influence on a running scene.
     //   params/palette.cpp     -> Kind::Palette (ADR-1043, the project palette's bindings)
-    //   params/harmony_palette.cpp -> Kind::Harmony (ADR-3397, the chord's colours)
     //   app/engine.cpp         -> the seek's control replay (ADR-1573) puts back the source knobs' finals as the
     //                             routes left them on the frame before the landing. The writer is still the
     //                             routes (Kind::Route); the replay only restores what they wrote.
     //   scene/composition_contact.cpp -> holds the finals back while the contact world is set up from the authored
     //                             values, and puts them back as they were (ADR-3231). It influences nothing.
-    //   app/look_pickers.cpp   -> Kind::LookPicker (ADR-3392: a slot's parameter, a layer's opacity)
     // World macros do not appear because a macro writes through routes.
     //   stage/staging.cpp      -> Kind::Entity *and* Kind::Staging. A scenario (ADR-210) drives a
     //                             body through `entity::DirectorMotion`, which the entity branch
@@ -183,8 +181,7 @@ TEST_CASE("every writer of a parameter final is a kind the Inspector can name", 
     const std::set<std::string> known{
         "params/modulation.cpp", "params/timeline.cpp", "entity/entity.cpp",
         "params/parameter_set.cpp", "ui/edit_history.cpp", "stage/staging.cpp", "params/palette.cpp",
-        "params/harmony_palette.cpp",
-        "app/engine.cpp", "app/look_pickers.cpp", "scene/composition_contact.cpp", "scene/composition.cpp", // ADR-2223: the navigated crowd's members (Influence::Kind::Crowd)
+        "app/engine.cpp", "scene/composition_contact.cpp", "scene/composition.cpp", // ADR-2223: the navigated crowd's members (Influence::Kind::Crowd)
     };
     std::vector<std::string> unexpected;
     std::set_difference(writers.begin(), writers.end(), known.begin(), known.end(),
@@ -203,6 +200,24 @@ TEST_CASE("every writer of a parameter final is a kind the Inspector can name", 
 // commercial work -- two separate facts, the second not implied by the first, which is exactly the
 // shape of obligation someone drops while tidying. The assertion is on the exact line, because a
 // paraphrase satisfies a reader and not the request.
+// ADR-3395. `ShaderFrameInputs::waveform` may be null, which is silence, so a picture that is not given the sound still
+// compiles and draws a flat line. Taking the chord's colours out dropped it from all of Studio's own pictures while the
+// renders kept it, and no test noticed.
+TEST_CASE("every picture the app draws is given the sound", "[hygiene]") {
+    const std::regex inputs(R"(ShaderFrameInputs\s+\w+\s*\{([^;]*)\};)");
+    int seen = 0;
+    for (const auto& file : filesUnder(std::filesystem::path(AVGEN_SOURCE_DIR) / "src" / "app", {".cpp"})) {
+        std::ifstream in(file);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        for (std::sregex_iterator it(text.begin(), text.end(), inputs), end; it != end; ++it) {
+            ++seen;
+            INFO(file.filename().string() << ": " << (*it)[0].str());
+            CHECK((*it)[1].str().find("waveform()") != std::string::npos);
+        }
+    }
+    CHECK(seen >= 9);
+}
+
 TEST_CASE("the credits a published work must carry are still there", "[hygiene]") {
     const std::filesystem::path root(AVGEN_SOURCE_DIR);
 

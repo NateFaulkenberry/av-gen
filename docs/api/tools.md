@@ -22,12 +22,10 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [environment](#environment) (2)
 - [field](#field) (2)
 - [footage](#footage) (4)
-- [harmony](#harmony) (3)
 - [job](#job) (4)
 - [lighting](#lighting) (1)
-- [look_picker](#look_picker) (5)
 - [material](#material) (2)
-- [midi](#midi) (7)
+- [midi](#midi) (8)
 - [modulation](#modulation) (6)
 - [nav](#nav) (8)
 - [output](#output) (1)
@@ -1138,52 +1136,6 @@ The person's take on the left and the character on the right in one silent film,
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"footage","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
 
-## harmony
-
-### `harmony.get`: Read the harmony colours
-
-MCP name `harmony_get`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
-
-The colours that follow the chord being played: the project's 12-colour wheels, how they change, what they colour, the wheels that come with AV Gen, and the chord and its three colours now.
-
-Input: none.
-
-Output schema: `{"additionalProperties":false,"properties":{"builtInWheels":{"description":"{id, name, about}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"harmony":{"additionalProperties":true,"description":"The project's harmony block, null when it has none","type":["object","null"]},"missingTargets":{"description":"Targets nothing in this scene answers to: they colour nothing","items":{"description":"A path","type":"string"},"type":"array"},"now":{"additionalProperties":true,"description":"{chord, confidence, root, third, fifth}; held back while the person plays and an assistant works","type":["object","string","null"]}},"required":["harmony","missingTargets"],"type":"object"}`
-
-### `harmony.set`: Colour the scene by harmony
-
-MCP name `harmony_set`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
-
-Make the project's colours follow the chord being played, or change how they do. A wheel has one colour for each of the twelve notes; the root, third and fifth of the chord held pick three of them, and `bind` puts those on lights, materials, fog, shader layer inputs or palette roles. The notes are the keyboard's, or the project's MIDI file while no key is held. One note counts as a root with its major third and fifth; notes that make no clear chord keep the one before. The first call makes the block (the wheel of fifths unless `wheels` says otherwise). harmony/root, harmony/third and harmony/fifth are the colours now, and the signals chord.root, chord.minor, chord.confidence, chord.change and harmony.<color>.<r|g|b> can drive routes. What is not named stays. Try it with rehearsal.run and a few chords as `notes`: `harmony` in its answer lists each chord and its colours. One undo step.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `bind` | array of object |  |  | Add these to what it colours; one on the same target and component is replaced |
-| `bindings` | array of object |  |  | Everything it colours, replacing what it coloured |
-| `hold` | number |  | >= 0.0, <= 600.0 | The least seconds between two changes, so fast playing never flashes |
-| `idle` | string, one of `keep`, `rest` |  |  | When nothing is played: keep the last colours, or go to the `rest` ones, which it then needs |
-| `idleAfter` | number |  | >= 0.0, <= 3600.0 | Seconds of silence before it goes to rest |
-| `lock` | boolean |  |  | Stay on the colours there are, whatever is played |
-| `rest` | array of any |  |  | Root, third and fifth at rest |
-| `source` | string, one of `notes` |  |  | What the chord is found in. notes: the keyboard, or the project's MIDI file |
-| `transition` | number |  | >= 0.0, <= 60.0 | Seconds a change of chord takes |
-| `unbind` | array of string |  |  | Stop colouring these targets |
-| `wheel` | integer |  | >= 0.0, <= 63.0 | The one shown, from 0. Also the parameter harmony/wheel, for a knob, a track or a route |
-| `wheelTransition` | number |  | >= 0.0, <= 600.0 | Seconds a change of wheel takes |
-| `wheels` | array of object |  |  | Every wheel of the project, replacing the ones there are. Each has `builtIn` or `colors` |
-
-Output schema: `{"additionalProperties":false,"properties":{"harmony":{"additionalProperties":true,"description":"The project's harmony block, null when it has none","type":["object","null"]},"missingTargets":{"description":"Targets nothing in this scene answers to: they colour nothing","items":{"description":"A path","type":"string"},"type":"array"}},"required":["harmony","missingTargets"],"type":"object"}`
-
-### `harmony.remove`: Remove the harmony colours
-
-MCP name `harmony_remove`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, destructive, undoable.
-
-Take the harmony out of the project. What it coloured goes back to its own colours. One undo step.
-
-Input: none.
-
-Output schema: `{"additionalProperties":false,"properties":{"removed":{"description":"There was one","type":"boolean"}},"required":["removed"],"type":"object"}`
-
 ## job
 
 ### `job.status`: Job status
@@ -1250,87 +1202,6 @@ Input: none.
 
 Output schema: `{"additionalProperties":true,"properties":{"lights":{"description":"The lights the scene draws","items":{"description":"{name, type, intensity, color, temperatureK, position, direction, range, castsShadow, parameters?}"},"type":"array"}},"required":["lights"],"type":"object"}`
 
-## look_picker
-
-### `look_picker.set`: Make or change a look picker
-
-MCP name `look_picker_set`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
-
-Make a look picker, or change one: something that changes the show's look by itself and does not repeat itself. Use it when a set should keep evolving for hours, or when the person asks for variety without choosing every look. A look is one choice for each `slot`. A slot of kind `layers` chooses among shader layers and crossfades between them by their opacity (an option with no layer shows none of them; leave the layers switched on). Kind `values` chooses a value for one parameter from a list (a palette's palette/select, a harmony wheel, a blend mode; it is cut unless `blend`). Kind `range` draws a number between `min` and `max`. At each trigger it draws `candidates` looks and takes the one least like the recent ones; a look among the last `noRepeat` is never shown again while there is an unused one. Triggers: `triggers` [{signal, threshold}], any signal of signals.list rising through its threshold (beat.phrasePulse, section.change, a MIDI pad's control signal); `every` seconds; `everyBars`; or keys on the timeline parameter picker/<name>/next. `minHold` is the least seconds between changes, `transition` how long one takes, `startOn` now, beat or bar. Options take `weight` (0: only by hand), `family` (alike ones: seldom twice running) and `energy` 0..1, which `energy` {signal, bias} matches to the music. `start` is the first look. In a song the looks are a function of the seed and the song: a scrub and a render show what the play shows. With live input it remembers earlier shows. To change a picker give its name and only the fields that change; `slots`, `triggers` and `favourites` are replaced whole. One undo step. `dryRun` changes nothing.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `candidates` | integer |  | >= 1.0, <= 64.0 | Looks drawn at each change, to choose from (default 12) |
-| `dryRun` | boolean |  |  | Check only; change nothing |
-| `energy` | any |  |  | {signal, bias 0..1}: prefer options whose energy is near the signal; null for none |
-| `every` | number |  | >= 0.0 | Change after this many seconds (0: no timer) |
-| `everyBars` | integer |  | >= 0.0, <= 1024.0 | Change after this many bars (0: no) |
-| `favourites` | array of any |  |  | Looks to go to by hand |
-| `hold` | boolean |  |  | Starts held: nothing changes by itself |
-| `keepMemory` | boolean |  |  | With live input, remember the looks of earlier shows (default true) |
-| `minHold` | number |  | >= 0.0 | The least seconds a look stays (default 8) |
-| `name` | string | yes |  | The picker (at most 40 characters) |
-| `noRepeat` | integer |  | >= 1.0, <= 256.0 | A look among the last this many is not shown again (default 24) |
-| `seed` | integer |  | >= 0.0 | Another seed is another evening |
-| `slots` | array of object |  |  | What a look is made of; needed for a new picker |
-| `start` | any |  |  | The first look, {slot: option or number}; null lets it pick |
-| `startOn` | string, one of `now`, `beat`, `bar` |  |  | When a change begins (default now) |
-| `transition` | number |  | >= 0.0, <= 120.0 | Seconds a look takes to come in (default 4) |
-| `triggers` | array of object |  |  | Signals that change the look |
-
-Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The project was changed","type":"boolean"},"created":{"description":"It was not there before","type":"boolean"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"looks":{"description":"How many different looks it can make","type":"integer"},"name":{"description":"The picker","type":"string"},"picker":{"description":"The picker as the project now has it"},"warnings":{"description":"What may not do what you expect","items":{"description":"in words","type":"string"},"type":"array"}},"required":["name","created","changed","dryRun","picker","looks","warnings"],"type":"object"}`
-
-### `look_picker.list`: List the look pickers
-
-MCP name `look_picker_list`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
-
-The project's look pickers: each one's definition, and in `now` the look that shows, whether it is held, its locked slots, whether a change is waiting for its beat, and whether the looks follow the song (the same at every play) or are live. `parameters` are the ones a MIDI mapping or a timeline key can move: next (a button), hold, favourite, transition, minHold and lock/<slot>. They are the performer's: a save does not keep them.
-
-Input: none.
-
-Output schema: `{"additionalProperties":true,"properties":{"pickers":{"description":"The pickers","items":{"description":"{name, looks, picker, now: {look, hold, locked, waiting, follows, remembered}, parameters, warnings}"},"type":"array"}},"required":["pickers"],"type":"object"}`
-
-### `look_picker.remove`: Remove a look picker
-
-MCP name `look_picker_remove`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, destructive, undoable.
-
-Take a look picker out of the project. What it drove goes back to its own values: every layer it chose among shows at its own opacity, so switch off the ones that should not. One undo step.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `name` | string | yes |  | The picker |
-
-Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The project was changed","type":"boolean"},"name":{"description":"The picker","type":"string"}},"required":["name","changed"],"type":"object"}`
-
-### `look_picker.save_favourite`: Save a favourite look
-
-MCP name `look_picker_save_favourite`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
-
-Keep a look of a picker under a name in the project, to go back to with look_picker.control or a MIDI pad on picker/<name>/favourite (its number in the list). Without `look` it is the one that shows now. A name that is there is replaced. One undo step.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `favourite` | string |  |  | The favourite's name (left out: "Look 1", "Look 2", ...) |
-| `look` | any |  |  | {slot: option or number}; a slot left out stays as it is when the favourite is called |
-| `name` | string |  |  | The picker (left out: the only one) |
-
-Output schema: `{"additionalProperties":true,"properties":{"favourite":{"description":"Its name","type":"string"},"look":{"description":"The look"},"name":{"description":"The picker","type":"string"},"number":{"description":"Its number in the list, from 1","type":"integer"}},"required":["name","favourite","number","look"],"type":"object"}`
-
-### `look_picker.control`: Play a look picker
-
-MCP name `look_picker_control`. Class `session`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesSession.
-
-What a performer does with a look picker, now: `next` brings another look, `hold` and `release` stop and restart its own changes, `lock` and `unlock` keep one `slot` as it is, `favourite` goes to a saved look by name or number, `forget` empties its memory of the looks shown. The project is not changed. While a song plays, any of these takes the picker over: it goes on from there by itself until the playhead is moved, and then the song's looks are back.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `action` | string, one of `next`, `hold`, `release`, `lock`, `unlock`, `favourite`, `forget` | yes |  | What to do |
-| `favourite` | any |  |  | favourite: its name, or its number from 1 |
-| `name` | string |  |  | The picker (left out: the only one) |
-| `slot` | string |  |  | lock and unlock: the slot |
-
-Output schema: `{"additionalProperties":true,"properties":{"action":{"description":"What was done; a look begins to come in on the next frame","type":"string"},"name":{"description":"The picker","type":"string"}},"required":["name","action"],"type":"object"}`
-
 ## material
 
 ### `material.list`: List material controls
@@ -1381,6 +1252,18 @@ The project's and the scene's MIDI mappings and named control channels. `madeBy`
 Input: none.
 
 Output schema: `{"additionalProperties":false,"properties":{"audioInput":{"description":"The audio input that is open","type":["string","null"]},"channels":{"description":"Declared control channels: {name, signal, rest, pickup, mappings}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"live":{"description":"The project is a live project","type":"boolean"},"liveInputRunning":{"description":"Live signals are being computed in this session","type":"boolean"},"mappings":{"description":"Every mapping","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["mappings","channels","live","liveInputRunning","audioInput"],"type":"object"}`
+
+### `midi.recent_controls`: See which MIDI control was just moved
+
+MCP name `midi_recent_controls`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
+
+What the person moved on their MIDI devices lately, newest first, one entry per control: `controls` (knobs, faders, wheels, buttons) and, apart from them, `keys` (notes and key pressure). `kind`, `number` and `midiChannel` are what midi.add_mapping takes; a kind with `mappable: false` is for the person to learn in the MIDI panel. `value`, `lowest` and `highest` are as sent (0 to 127, pitch wheel 0 to 16383). `endless` is a relative knob: map it with `encoder` (absent: ask them to turn it both ways and read again). `mappedTo` lists what already uses it and who made that. It reads what has already arrived and does not wait: ask the person to move the control, then call it.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `withinSeconds` | number |  | >= 1.0, <= 600.0 | How far back to look (default 30) |
+
+Output schema: `{"additionalProperties":false,"properties":{"controls":{"description":"Newest first","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"devices":{"description":"The devices listened to","items":{"description":"A device's name","type":"string"},"type":"array"},"keys":{"description":"Newest first","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"listening":{"description":"A connected device is being listened to","type":"boolean"},"note":{"description":"Why there is nothing, or cannot be; empty otherwise","type":"string"},"withinSeconds":{"description":"How far back this looked","type":"number"}},"required":["controls","keys","listening","devices","withinSeconds","note"],"type":"object"}`
 
 ### `midi.add_mapping`: Add a MIDI mapping
 
@@ -1750,7 +1633,7 @@ Output schema: `{"additionalProperties":false,"properties":{"outputs":{"descript
 
 MCP name `overlay_text`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
 
-Put words over the finished picture (an artist's name, a title, a wordmark), or change some already there: give its name and only the fields that change. It draws over any scene, in Perform, on the projection and in renders. Sizes are fractions of the picture's height, so it looks the same at any resolution. Every value is a parameter, layers/<id>/<field>, given in the answer: a route, a MIDI mapping, a timeline key or a look picker moves it, so it can pulse with the bass or fade. A font that is not installed is refused, with the nearest names. Words that sequence.add_overlay made belong to the sequence: document.patch {document: project} changes those, under /sequence/overlays, not this. One undo step. `dryRun` changes nothing.
+Put words over the finished picture (an artist's name, a title, a wordmark), or change some already there: give its name and only the fields that change. It draws over any scene, in Perform, on the projection and in renders. Sizes are fractions of the picture's height, so it looks the same at any resolution. Every value is a parameter, layers/<id>/<field>, given in the answer: a route, a MIDI mapping or a timeline key moves it, so it can pulse with the bass or fade. A font that is not installed is refused, with the nearest names. Words that sequence.add_overlay made belong to the sequence: document.patch {document: project} changes those, under /sequence/overlays, not this. One undo step. `dryRun` changes nothing.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -2988,12 +2871,12 @@ MCP name `signal_create_source`. Class `rebind`. Permissions: none. Requires: no
 Make a signal source: a value that moves by itself, which a modulation route can then drive any parameter from. Use it for a flicker, a pulse, a wobble or a breath, instead of keying the parameter by hand: create the source, then modulation.create from its signal (named in `outputs`) to the parameter. Its name is lower-case letters, digits and _, and no two sources share a name. A noise or random source is seeded (from its name unless you give `seed`), so it plays the same every time, and a noise, lfo or timeline source lands where a play would after a seek; a random or envelope source depends on the events before it, so a seek starts it over. Settings and parameters not named keep their defaults; a name this kind does not have, or a value outside its range, is refused. The kinds:
 - lfo: a repeating wave of time. Signals lfo.<name> (0 to 1) and lfo.<name>.bipolar (-1 to 1). Breathing, pulsing, swaying.
   settings: shape: sine, triangle, saw, square or samplehold (a new level each cycle).
-  parameters: rate (0 to 100, default 0.5): cycles per second; phase (0 to 1, default 0): where in the cycle it starts; pulseWidth (0 to 1, default 0.5): the share of a square wave that is high; beatSync (true or false, default false): true: cycle on the music's beats, beatsPerCycle each; needs a tempo; beatsPerCycle (0.25 to 16, default 1): beats in one cycle when beatSync is on.
+  parameters: rate (0 to 100, default 0.5): cycles per second; phase (0 to 1, default 0): where in the cycle it starts; pulseWidth (0 to 1, default 0.5): the share of a square wave that is high; beatSync (true or false, default false): true: cycle on the music's beats, beatsPerCycle each; needs a tempo; beatsPerCycle (0.25 to 1024, default 1): beats in one cycle when beatSync is on.
 - noise: a smooth random wander, the same every play. Signal noise.<name> (0 to 1). Flicker, shimmer, wobble, drift.
   settings: seed: whole number 0 to 4294967295; the same seed always gives the same wander (default: from the name).
   parameters: rate (0.01 to 100, default 1): how many new random points per second; higher is busier; smoothness (0 to 1, default 1): 0 jumps between points, 1 glides between them.
-- random: a new random value each time its trigger fires. Signal random.<name> (0 to 1).
-  settings: cycle: 0 to 64; above 1 it steps through that many even levels in turn instead of drawing at random; seed: whole number 0 to 4294967295 (default: from the name); trigger: the event signal that draws a new value (default audio.onset).
+- random: a new random value each time its trigger fires, or with `steps` one of that many choices. Signal random.<name> (0 to 1); with steps also random.<name>.0, .1 and on: how much each choice shows, for the opacity of layers in that order.
+  settings: cycle: 0 to 64; above 1 it steps through that many even levels in turn instead of drawing at random; fadeSeconds: with steps: the seconds one choice takes to fade into the next, 0 to 600; seed: whole number 0 to 4294967295 (default: from the name); start: the choice it begins with, from 0; steps: 2 to 64: choose one of that many instead, never the last one again; the value is k / (steps - 1); 0 for any value; trigger: the signal that draws a new value (default audio.onset): an event, or a level as it rises past 0.5, such as macro.<knob> or a square lfo with beatSync, which is every so many beats.
   parameters: slewMs (0 to 5000, default 0): milliseconds to glide to each new value; 0 jumps.
 - envelope: a hit-shaped rise and fall each time its trigger fires. Signal env.<name> (0 to 1).
   settings: trigger: the event signal that fires it (default audio.onset).

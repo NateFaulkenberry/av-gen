@@ -4249,7 +4249,7 @@ SceneRenderer::DrawCounters::~DrawCounters() {
 }
 
 void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder, const char* endedSegment) {
-    if (!splitSubmissions_) {
+    if (!splitSubmissions_ || slicer_->failed()) { // a frame that lost a piece sends nothing after it (ADR-3274)
         return;
     }
     wgpu::CommandBuffer commands = context_.finishStamped(encoder, endedSegment);
@@ -4302,6 +4302,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         uploadTracedFrame(*tracedFrame);
     }
+    // ADR-3274: before the portal's world is drawn, because a piece lost there ends this frame too.
+    slicer_->beginFrame();
     // ADR-1879: a portal's destination world, drawn first into its own target so this frame can composite it. Once
     // the camera has crossed, the destination's renderer draws the frame itself (its own post chain: the worlds share
     // the post settings) and nothing of this world is drawn -- three nested worlds would otherwise all render.
@@ -4328,12 +4330,14 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     busy_ = true;
     if (portalOn) {
         (void)encodePortalView(encoder, scene, time, target.width, target.height);
+        if (slicer_->failed()) {
+            return {}; // `stoppedWork()` says so, as for a piece of this world's
+        }
     }
     // Open this frame's timestamp timeline before anything is encoded: the first pass to mark
     // itself also writes the frame origin, and every later pass's cost is the interval from the
     // previous pass's end to its own.
     timeline_->beginFrame();
-    slicer_->beginFrame(); // ADR-3274
     if (gpu::frameinput::enabled()) {
         static std::uint64_t renderCalls = 0; // one diagnostic line per render call (AVGEN_FRAME_INPUT_HASH)
         gpu::frameinput::beginFrame(renderCalls++);

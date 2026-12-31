@@ -20,7 +20,6 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/autosave.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/autosaver.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
-    "${CMAKE_SOURCE_DIR}/src/app/look_pickers.cpp" # ADR-3392: the look pickers
     "${CMAKE_SOURCE_DIR}/src/app/engine_text_block.cpp" # ADR-3393: words over the picture
     # ADR-902: `avgen --audit-routes` -- an offline engine and a report, no GPU, so it is checked here.
     "${CMAKE_SOURCE_DIR}/src/app/route_audit_cli.cpp"
@@ -219,6 +218,10 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/shell/commands.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/command_table.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/about_text.cpp" # ADR-3415
+    "${CMAKE_SOURCE_DIR}/src/ui/shell/whats_new_text.cpp" # ADR-3418
+    "${CMAKE_SOURCE_DIR}/src/app/updates/updates.cpp" # ADR-3417
+    "${CMAKE_SOURCE_DIR}/src/app/updates/place.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/updates/going_back.cpp" # ADR-3418
     "${CMAKE_SOURCE_DIR}/src/ui/shell/palette_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/status_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/shell/account_menu_logic.cpp" # ADR-2298
@@ -234,6 +237,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/demo_run.cpp" # ADR-2520: the acceptance demos' step bookkeeping
     "${CMAKE_SOURCE_DIR}/src/ui/e2e/e2e_logic.cpp" # ADR-2690: the Studio E2E suite's matching, layout checks, report
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/claude_notice.cpp" # ADR-3424
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/change_set_logic.cpp"
     # ADR-2360 (C0.3): the Create frame's thread, results and Claude Code seam; the kit's image cache; the usage meter.
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/create_claude.cpp"
@@ -456,7 +460,6 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/engine_save_as.cpp" # ADR-3278: Save As
         "${CMAKE_SOURCE_DIR}/src/app/autosave.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
-        "${CMAKE_SOURCE_DIR}/src/app/look_pickers.cpp" # ADR-3392: the look pickers
         "${CMAKE_SOURCE_DIR}/src/app/engine_text_block.cpp" # ADR-3393: words over the picture
         "${CMAKE_SOURCE_DIR}/src/app/transport.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/recent_files.cpp"

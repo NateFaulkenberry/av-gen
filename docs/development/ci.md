@@ -146,7 +146,7 @@ they are skipped, and the Jobs table says so.
   files and the beat model only, no home paths, system libraries only, macOS 26.0, finds its own files, analyses a short song),
   then an ad-hoc rehearsal of
   signing, of the double-click installer and a dry run of publishing. Before the build it checks `install.sh` with stand-ins
-  for every tool (`tools/ci/test_installer.py`) and what may be published (`tools/ci/test_publish.py`). No secret reaches it. It adds no time to the test jobs.
+  for every tool (`tools/ci/test_installer.py`) and what may be published (`tools/ci/test_publish.py`, `tools/ci/test_app_changed.py`). No secret reaches it. It adds no time to the test jobs.
   It runs on the `xcode-27` image with Xcode 27.3, unlike every test job: Apple's music analysis helper compiles only
   with the macOS 27 SDK. `XCODE_VERSION` and `DEVELOPER_DIR` are set in the job.
 - **App on macOS 26** (`app-floor`): starts that app on `macos-26`, the oldest macOS it promises, and analyses a short
@@ -163,21 +163,55 @@ they are skipped, and the Jobs table says so.
   (`tools/ci/build-pkg.sh`, pages and scripts in `tools/ci/pkg/`), then signs, notarizes and staples it. It needs a second
   certificate, **Developer ID Installer**: `MACOS_INSTALLER_P12` (base64), `MACOS_INSTALLER_P12_PASSWORD` and
   `MACOS_INSTALLER_IDENTITY` in the `release` environment. With any of them missing the run says so, and the app is signed
-  and published without it. An unsigned package is never published: `publish-preview.sh` asks the file itself
+  and published without it. An unsigned package is never published: `package-checks.sh` asks the file itself
   (`tools/ci/check-pkg.sh`). The app's `CFBundleVersion` is its version, which rises with every commit of main (ADR-3415), so
   a package never replaces a newer app with an older one; publishing refuses a build whose number does not rise.
   Gemini is offered by the script and the package when `OFFER_GEMINI=1` at the top of `install.sh`.
-- **Publish** (`publish`): the one job with `contents: write`, with no signing secret. It runs only while the
-  repository variable `PUBLISH_PREVIEW` is `true`; without it main signs and notarizes, and publishes nothing. It replaces the rolling
-  pre-release `preview` (`tools/ci/publish-preview.sh`): the archive first, then the installer package, `preview.json` last, the last 3 archives
-  kept, and an older commit's late run changes nothing. Then it downloads the build again and checks it
-  (`tools/ci/verify-download.sh`).
-  The `preview` tag follows the build when GitHub allows it. It refuses the Actions token a tag on a commit whose
-  `.github/workflows/` differ from main's newest commit (a later push changed a workflow while this run was going). The
-  run then warns and still publishes; on the very first publish the release is created with its tag on main's newest
-  commit. Only the tag (and the release page's source archive) is behind: `preview.json` and the notes name the commit
-  built. Remedy: the next publish moves the tag, or move it by hand with `git push -f origin <commit>:refs/tags/preview`.
+- **Update feed** (a step of `sign`): `tools/ci/sign-feed.sh` writes `appcast.xml`, the file AV Gen reads to find a newer version, and
+  signs it and the app's archive with the update key (the secret `SPARKLE_ED_KEY` in the `release` environment). It then checks both with the public key
+  in `resources/update-public-key.txt`, which is also in the app. Without the key there is no feed, and only a preview can be published.
+  [Making the update key](#making-the-update-key) is done once, by the owner.
+- **Is there a new app?** (`changed`): compares the commit with the highest version published. When only paths in
+  `tools/ci/not-in-app.txt` differ (tests, CI, most documents), signing and publishing are skipped and the work goes out with the
+  next version. Anything not on the list counts as the app.
+- **Publish** (`publish`, `tools/ci/publish.sh`, ADR-3416): the one job with `contents: write`, with no signing secret. Each version is
+  a GitHub release of its own, `v0.3.142`, with the app, the installer package and `latest.json`. It is a draft until every file is on it and
+  compared, and then becomes public and "Latest" in one step. The installer reads `releases/latest/download/latest.json`. Then it is
+  downloaded again and checked (`tools/ci/verify-download.sh`). The newest 10 releases keep their files.
+  A number that is not higher than every release so far is refused, and an older commit's late run changes nothing.
+  GitHub refuses the Actions token a tag on a commit whose `.github/workflows/` differ from main's newest. Then that commit is not
+  published, with a warning, and the run of the later push publishes instead.
+
+  *The preview.* `tools/ci/publish-preview.sh` replaces the rolling pre-release `preview`: the archive first, then the package, `preview.json`
+  last. AV Gen 0.3.77 came out before there were releases of their own. Its `avgen update` knows only this address, so the preview
+  is replaced with every release too, and that takes those people to a version that updates itself. The `.pkg` link in
+  `docs/install.md` goes there as well, because it is always there. The installer asks Latest first and the preview when there is none.
+  The `preview` tag follows the build when GitHub allows it; `preview.json` and the notes name the commit built.
+
+  *The two switches* are repository variables (Settings > Secrets and variables > Actions > Variables). `PUBLISH_PREVIEW` at `true`: main
+  replaces the preview only, no key needed. `PUBLISH_UPDATES` at `true`: a release for each version, and the preview. With neither, main
+  signs and notarizes, and publishes nothing.
+
+  *Taking a bad version back.* 1. Set `PUBLISH_UPDATES` and `PUBLISH_PREVIEW` to `false`. 2. On the Releases page open the last good release, Edit, tick "Set as
+  the latest release", Update. Open the release `preview`, Edit, and remove `preview.json` and `AV-Gen-Installer.pkg`. From then on nobody is offered the bad one. Leave its release and tag where they are. 3. Repair or revert it on
+  main and set the switches back: the repaired build has a higher number, so it also reaches those who have the bad one.
 - **Report:** a Linux job that merges each job's `result.json` into the run summary.
+
+### Making the update key
+
+Once, on the owner's Mac, in Terminal, in a checkout of the repository. Nobody else runs these, and the private key is never
+pasted into a chat, an issue or a file in the repository.
+
+1. Make the key. The private half goes into a file only you can read, the public half into the repository:
+   `swift tools/ci/ed25519.swift new ~/avgen-update-key > resources/update-public-key.txt`
+2. Give the private half to GitHub, for the signing job only:
+   `gh secret set SPARKLE_ED_KEY --env release < ~/avgen-update-key`
+3. Keep a backup: `pbcopy < ~/avgen-update-key`, paste it into your password manager as "AV Gen update key", then copy something else.
+4. When the backup is saved, delete the file: `rm ~/avgen-update-key`
+5. Commit and push `resources/update-public-key.txt`. The public half is not secret.
+
+**If the key is lost,** installed copies can never update by themselves again: everyone downloads the installer once, made with a new key.
+**If it leaks,** do the same steps again and tell people to do that. The thief alone could not make an update: AV Gen also asks for Apple's signature by our team.
 
 A same-repository pull request doesn't run CI a second time: its branch push already did, and
 GitHub shows those checks on the PR. Only a PR from a fork gets its own `pull_request` run, with

@@ -10,6 +10,8 @@
 
 #include <cmath>
 #include <memory>
+#include <set>
+#include <string>
 #include <nlohmann/json.hpp>
 #include <vector>
 
@@ -902,4 +904,86 @@ TEST_CASE("Random with a cycle steps evenly and alternates at a cycle of 2", "[s
     CHECK(got[4] == 0.0f);
     CHECK_FALSE(step.settingsFromJson(json{{"cycle", -1}}).has_value());
     CHECK_FALSE(RandomSource("x").settingsToJson().contains("cycle"));
+}
+
+TEST_CASE("Random with steps never chooses the last one again and fades with no dip", "[sources][random][adr3421]") {
+    Fixture f;
+    const SignalId knob = f.bus.declare("macro.next");
+    RandomSource world("world", "macro.next", 7);
+    REQUIRE(world.settingsFromJson(json{{"trigger", "macro.next"}, {"steps", 6}, {"start", 3}, {"fadeSeconds", 2.0}}).has_value());
+    world.attach(f.bus, f.params);
+    REQUIRE(world.outputs().size() == 7);
+    // A pulse at 0, which a knob shows a step late, and one with a song's first beat: neither is a change.
+    const auto step = [&](double dt) { world.update(f.bus, at(0.0, dt)); };
+    const auto shown = [&](int k) { return f.signal(("random.world." + std::to_string(k)).c_str()); };
+    const auto chosen = [&] { return static_cast<int>(std::lround(f.signal("random.world") * 5.0f)); };
+    step(0.0);
+    for (const float level : {1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f}) {
+        f.bus.set(knob, level);
+        step(0.2);
+        CHECK(chosen() == 3);
+    }
+    CHECK(shown(3) == 1.0f);
+    std::set<int> seen;
+    int last = 3;
+    for (int change = 0; change < 60; ++change) {
+        f.bus.set(knob, 0.0f);
+        step(0.1);
+        f.bus.set(knob, 1.0f);
+        step(0.1);
+        CHECK(chosen() != last);
+        if (change % 3 != 1) { // the fade before it was over, so it only begins to show
+            CHECK(shown(chosen()) < 0.05f);
+        }
+        last = chosen();
+        seen.insert(last);
+        const int frames = change % 3 == 0 ? 7 : 25; // some are cut short by the next
+        for (int i = 0; i < frames; ++i) {
+            step(0.1);
+            float covered = 0.0f; // layers over one another, in order
+            for (int k = 0; k < 6; ++k) {
+                covered = covered * (1.0f - shown(k)) + shown(k);
+            }
+            CHECK_THAT(covered, WithinAbs(1.0, 1e-4));
+        }
+        if (frames == 25) {
+            for (int k = 0; k < 6; ++k) {
+                CHECK(shown(k) == (k == last ? 1.0f : 0.0f)); // exactly: a layer at 0 is not drawn
+            }
+        }
+    }
+    CHECK(seen.size() == 6);
+
+    // Its place, given to another, goes on alike; one that chooses among others takes no notice.
+    f.bus.set(knob, 0.0f);
+    step(0.1);
+    f.bus.set(knob, 1.0f);
+    step(0.1);
+    step(0.5);
+    RandomSource twin("twin", "macro.next", 7);
+    REQUIRE(twin.settingsFromJson(world.settingsToJson()).has_value());
+    twin.attach(f.bus, f.params);
+    twin.resumeAt(json::parse(world.position().dump()));
+    for (const float level : {1.0f, 0.0f, 1.0f, 1.0f}) {
+        f.bus.set(knob, level);
+        step(0.3);
+        twin.update(f.bus, at(0.0, 0.3));
+        CHECK(f.signal("random.twin") == f.signal("random.world"));
+        for (int k = 0; k < 6; ++k) {
+            CHECK_THAT(f.signal(("random.twin." + std::to_string(k)).c_str()), WithinAbs(shown(k), 1e-5));
+        }
+    }
+    const json place = twin.position();
+    REQUIRE(twin.settingsFromJson(json{{"steps", 4}}).has_value());
+    CHECK(twin.trigger() == "macro.next"); // what is not named stays
+    twin.resumeAt(place);
+    CHECK(twin.position().at("count") == 0);
+
+    for (const json& bad : {json{{"steps", 1}}, json{{"steps", 65}}, json{{"steps", 3}, {"start", 3}}, json{{"steps", 3}, {"cycle", 2}},
+                            json{{"steps", 3}, {"fadeSeconds", -1.0}}}) {
+        INFO(bad.dump());
+        CHECK_FALSE(RandomSource("x").settingsFromJson(bad).has_value());
+    }
+    CHECK_FALSE(RandomSource("x").settingsToJson().contains("steps"));
+    CHECK(RandomSource("x").position().is_null());
 }

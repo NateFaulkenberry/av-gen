@@ -72,6 +72,10 @@ public:
     // source that publishes them, whatever order the rack lists them in -- an envelope triggered by
     // an event-mode timeline must see this frame's event, not miss it by being listed first.
     [[nodiscard]] virtual bool readsTriggers() const { return false; }
+    // ADR-3421: where a source that counts stands, for one that has to go on from there: a take started in the middle of
+    // a show, and a jump in a live set, which has no song to count again from. Null for a source that has none.
+    [[nodiscard]] virtual nlohmann::json position() const;
+    virtual void resumeAt(const nlohmann::json& position);
 
     [[nodiscard]] std::string parameterPrefix() const { return "sources/" + name_ + "/"; }
 
@@ -184,7 +188,11 @@ private:
 
 // Output: "random.<name>" in 0..1: a new uniform value on every trigger event (sample & hold),
 // slewed towards the target over slewMs. Deterministic: the k-th trigger since reset yields the
-// k-th value of the seeded sequence.
+// k-th value of the seeded sequence. A trigger that is a level fires as it rises past 0.5 (ADR-3421).
+//
+// ADR-3421: with `steps` N it chooses one of N things instead, never the one it chose last: the value is k / (N - 1),
+// and "random.<name>.<k>" (k from 0) is how much of thing k shows, faded over `fadeSeconds`. Put on the opacity of N
+// layers drawn in that order, each covering the ones under it, they cross over with no dip; one that is gone is 0.
 class RandomSource final : public Source {
 public:
     explicit RandomSource(std::string name, std::string trigger = "audio.onset", std::uint32_t seed = 1);
@@ -198,12 +206,33 @@ public:
     [[nodiscard]] std::vector<std::string> outputs() const override;
     [[nodiscard]] bool readsTriggers() const override { return true; }
 
+    [[nodiscard]] nlohmann::json position() const override; // null without steps
+    void resumeAt(const nlohmann::json& position) override;
+
     void setTrigger(std::string trigger);
     [[nodiscard]] const std::string& trigger() const { return trigger_; }
+    [[nodiscard]] std::uint32_t steps() const { return steps_; }
 
 private:
+    [[nodiscard]] float valueOf(std::uint32_t step) const { return static_cast<float>(step) / static_cast<float>(steps_ - 1); }
+    void choose();
+    void fade(double dt);
+
     std::string trigger_;
     std::uint32_t seed_;
+    std::uint32_t steps_ = 0; // ADR-3421: 0 = a value, not a choice
+    std::uint32_t start_ = 0;
+    float fadeSeconds_ = 0.0f;
+    std::uint32_t step_ = 0;
+    std::vector<float> from_;   // the shares the fade under way began at; they add up to 1
+    std::vector<float> shares_; // and stand at
+    double faded_ = 0.0;        // seconds of it
+    std::vector<SignalId> shown_;
+    bool high_ = false;  // the level the trigger had
+    // A level that rises in the first moment is where things stood: a pulse that is high at 0, a knob that shows a step
+    // late, a song's first beat.
+    static constexpr double kSettled = 1.0;
+    double heard_ = 0.0; // seconds the trigger has been read
     // ADR-2103: > 1 = not random: the k-th trigger gives step (k mod cycle) of `cycle` even steps over [0, 1], so a
     // cycle of 2 alternates 0, 1, 0, 1 (two groups answering a snare in turn). 0 = the seeded sequence.
     std::uint32_t cycle_ = 0;

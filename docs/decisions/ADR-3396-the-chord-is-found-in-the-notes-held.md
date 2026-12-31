@@ -1,5 +1,7 @@
 # ADR-3396: The chord is found in the notes held
 
+Status: accepted; amended by ADR-3421 (what it finds are signals of every project)
+
 ## Decision
 
 `sonic::findChord(held, before)` gives a root, a third, a fifth and a confidence from the loudness of each pitch class, the

@@ -23,6 +23,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.environ.get("INSTALL_SH", os.path.join(ROOT, "install.sh"))
 A, B, BAD = "a" * 40, "b" * 40, "c" * 40
+VERSION = {A: "0.0.9", B: "0.0.10", BAD: "0.0.11"}
 OTHER_TOOLS = ("brew", "git", "gh", "xcode-select", "xcrun", "uv", "claude", "agy")  # the last three: only when a check puts them there
 SECRET = "somebody@example.com"  # what `agy login --status` prints: it must never be shown or kept
 
@@ -31,7 +32,7 @@ STUB_C = """
 #include <string.h>
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "--check-install")) { puts("{}"); return BAD; }
-    puts("avgen 0.0.1");
+    puts("avgen " VERSION);
     return 0;
 }
 """
@@ -101,15 +102,15 @@ def make_app(where, commit, bad=0):
     source = os.path.join(where, "stub.c")
     with open(source, "w") as f:
         f.write(STUB_C)
-    subprocess.run(["cc", "-DBAD=%d" % bad, source, "-o", app + "/Contents/MacOS/avgen"], check=True)
+    subprocess.run(["cc", "-DBAD=%d" % bad, '-DVERSION="%s"' % VERSION[commit], source, "-o", app + "/Contents/MacOS/avgen"], check=True)
     os.remove(source)
     with open(app + "/Contents/Info.plist", "w") as f:
         f.write('<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.avgen.avgen</string>'
                 "<key>CFBundleExecutable</key><string>avgen</string><key>CFBundlePackageType</key><string>APPL</string>"
-                "<key>CFBundleShortVersionString</key><string>0.0.1</string><key>CFBundleVersion</key><string>0.0.1</string>"
-                "</dict></plist>")
+                "<key>CFBundleShortVersionString</key><string>%s</string><key>CFBundleVersion</key><string>%s</string>"
+                "</dict></plist>" % (VERSION[commit], VERSION[commit]))
     with open(app + "/Contents/Resources/VERSION.json", "w") as f:
-        json.dump({"engine": "0.0.1", "revision": commit[:12]}, f)
+        json.dump({"engine": VERSION[commit], "revision": commit[:12]}, f)
     shutil.copy(SCRIPT, app + "/Contents/Resources/install.sh")
     subprocess.run(["codesign", "--force", "--sign", "-", app], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return app
@@ -125,16 +126,21 @@ class Bench(unittest.TestCase):
         for commit, bad in ((A, 0), (B, 0), (BAD, 1)):
             rel = os.path.join(cls.shared, commit[0])
             work = rel + "-app"
-            os.makedirs(rel)
+            latest, own = rel + "/latest/download", rel + "/download/v" + VERSION[commit]  # as GitHub lays them out
+            os.makedirs(latest)
+            os.makedirs(own)
             os.makedirs(work)
             make_app(work, commit, bad)
             name = "AV-Gen-20261229-%s-arm64.zip" % commit[:9]
-            subprocess.run(["ditto", "-c", "-k", "--keepParent", "AV Gen.app", os.path.join(rel, name)], cwd=work, check=True)
-            with open(os.path.join(rel, name), "rb") as f:
+            subprocess.run(["ditto", "-c", "-k", "--keepParent", "AV Gen.app", os.path.join(own, name)], cwd=work, check=True)
+            with open(os.path.join(own, name), "rb") as f:
                 data = f.read()
-            with open(rel + "/preview.json", "w") as f:
-                json.dump({"version": "0.0.1", "commit": commit, "date": "29 Dec 2026", "file": name, "size": len(data),
+            with open(latest + "/latest.json", "w") as f:
+                json.dump({"version": VERSION[commit], "commit": commit, "date": "29 Dec 2026", "file": name, "size": len(data),
                            "sha256": hashlib.sha256(data).hexdigest(), "minMacOS": "26.0", "teamId": ""}, f)
+            # Before any version had a release of its own, only the preview (tools/ci/publish-preview.sh).
+            shutil.copytree(own, rel + "-only-preview/download/preview")
+            shutil.copy(latest + "/latest.json", rel + "-only-preview/download/preview/preview.json")
 
     @classmethod
     def tearDownClass(cls):
@@ -238,7 +244,7 @@ esac""")
     def env(self):
         return {"HOME": self.p("home"), "PATH": self.p("bin") + ":/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": self.p("tmp"),
                 "BENCH": self.d, "LANG": "en_US.UTF-8", "AVGEN_NO_PICTURE": "1", "TERM": "xterm-256color",
-                "AVGEN_RELEASE_URL": "file://" + os.path.join(self.shared, self.release[0])}
+                "AVGEN_RELEASES_URL": "file://" + os.path.join(self.shared, self.release[0])}
 
     def once(self, *args):
         r = subprocess.run(self.argv(args), env=self.env(), cwd=self.p("home"), stdin=subprocess.DEVNULL,
@@ -479,6 +485,58 @@ class Later(Bench):
         self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
         self.assert_no_other_tools()
 
+    def test_going_back_and_forward(self):
+        self.agent(self.ONLY)
+        _, rc, text = self.agent({}, "previous")
+        self.assertEqual(rc, 1)
+        self.assertIn("No version from before", text)
+        self.release = B
+        self.agent({"update_now": "yes"}, "update")
+        version = "Applications/AV Gen.app/Contents/Resources/VERSION.json"
+        asked, rc, text = self.agent({"go_back": "no"}, "previous")
+        self.assertEqual((asked, rc), (["go_back"], 0), text)
+        self.assertIn(B[:12], self.get(version))
+        asked, rc, text = self.agent({"go_back": "yes"}, "previous")
+        self.assertEqual((asked, rc), (["go_back"], 0), text)
+        self.assertIn(A[:12], self.get(version))
+        self.assertEqual(self.get("home/.avgen-install/held-back").strip(), "0.0.10")
+        # Asked for by hand, the update says which one it is, and still does it.
+        asked, rc, text = self.agent({"update_now": "yes"}, "update")
+        self.assertEqual((asked, rc), (["update_now"], 0), text)
+        self.assertIn("went back from", text)
+        self.assertIn(B[:12], self.get(version))
+
+    def test_a_damaged_kept_version_is_not_put_back(self):
+        self.agent(self.ONLY)
+        self.release = B
+        self.agent({"update_now": "yes"}, "update")
+        with open(self.p("home/.avgen-install/previous/AV Gen.app/Contents/MacOS/avgen"), "a") as f:
+            f.write("x")
+        _, rc, text = self.agent({"go_back": "yes"}, "previous")
+        self.assertEqual(rc, 1, text)
+        self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
+
+    def test_a_lower_version_is_never_put_over_a_higher_one(self):
+        self.release = B
+        self.agent(self.ONLY)
+        self.release = A  # B was taken back
+        for command in ("update", "install"):
+            asked, rc, text = self.agent(self.ONLY, *([command] if command == "update" else []))
+            self.assertNotIn("update_now", asked)
+            self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"), text)
+        self.assertNotIn("update", re.findall(r"^  \[.\] ([\w-]+):", text, re.M))
+
+    def test_only_a_preview_is_out(self):
+        env = self.env
+        self.env = lambda: dict(env(), AVGEN_RELEASES_URL="file://" + os.path.join(self.shared, self.release[0] + "-only-preview"))
+        self.agent(self.ONLY)
+        self.assertIn(A[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
+        self.release = B
+        _, rc, text = self.agent({"update_now": "yes"}, "update")
+        self.assertEqual(rc, 0, text)
+        self.assertIn("releases/tag/preview", text)
+        self.assertIn(B[:12], self.get("Applications/AV Gen.app/Contents/Resources/VERSION.json"))
+
     def test_an_app_put_there_by_hand_is_known_by_its_own_version(self):
         shutil.copytree(os.path.join(self.shared, "a-app/AV Gen.app"), self.app())
         _, rc, text = self.agent({}, "update")
@@ -565,6 +623,35 @@ class FromPackage(Bench):
         _, rc, text = self.agent({}, "update")
         self.assertIn("up to date", text)
 
+    def test_app_only_makes_the_projects_folder(self):
+        rc, text = self.once("from-package", "app")
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(os.listdir(self.p("home/Documents/AV Gen")), [])
+
+    def test_a_projects_folder_that_is_there_is_left_alone(self):
+        self.put("home/Documents/AV Gen/Harbour.avgen/project.json", "{}")
+        folder = self.p("home/Documents/AV Gen")
+        os.chmod(folder, 0o700)
+        before = os.stat(folder)
+        self.assertEqual(self.once("from-package", "app")[0], 0)
+        after = os.stat(folder)
+        self.assertEqual((after.st_ino, after.st_mode, after.st_mtime_ns), (before.st_ino, before.st_mode, before.st_mtime_ns))
+        self.assertEqual(self.get("home/Documents/AV Gen/Harbour.avgen/project.json"), "{}")
+
+    def test_a_documents_folder_that_refuses_does_not_stop_the_installation(self):
+        os.makedirs(self.p("home/Documents"))
+        os.chmod(self.p("home/Documents"), 0o500)
+        self.addCleanup(os.chmod, self.p("home/Documents"), 0o700)
+        rc, text = self.once("from-package", "app")
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(os.listdir(self.p("home/Documents")), [])
+        self.assertEqual(self.get("home/.avgen-install/way").strip(), "app")
+        self.assertTrue(os.access(self.p("home/.local/bin/avgen"), os.X_OK))
+
+    def test_a_rehearsal_makes_no_projects_folder(self):
+        self.assertEqual(self.once("--rehearse", "from-package", "app")[0], 0)
+        self.assertFalse(os.path.exists(self.p("home/Documents")))
+
     def test_app_again_keeps_everything(self):
         self.put("home/.avgen-install/setup", "everything\n")
         self.once("from-package", "app")
@@ -636,12 +723,21 @@ class Assistant(Bench):
         self.assertFalse(os.path.exists(self.p("home/.local/bin/claude")))
         self.assertEqual(self.get("home/.avgen-install/assistant").strip(), "none")
 
-    def test_gemini_is_offered_as_new_and_nothing_is_picked_for_the_person(self):
+    def test_gemini_is_offered_and_nothing_is_picked_for_the_person(self):
         asked, rc, text = self.agent({}, "--set", "setup=only")
         self.assertEqual((asked, rc), (["assistant"], 10))
         self.assertIn("answers: claude | gemini | both | none", text)
-        self.assertRegex(text, "Gemini.*from Google. New in AV Gen")
+        self.assertRegex(text, "Gemini.*from Google. It needs a Google account")
         self.assertRegex(text, "Claude.*from Anthropic")
+
+    def test_nothing_is_called_new(self):
+        texts = [SCRIPT, os.path.join(ROOT, "docs/install.md")]
+        for where, _, names in os.walk(os.path.join(ROOT, "tools/ci/pkg")):
+            texts += [os.path.join(where, n) for n in names if not n.startswith(".")]
+        self.assertGreaterEqual(len(texts), 8)
+        for name in texts:
+            with open(name, encoding="utf-8", errors="replace") as f:
+                self.assertNotRegex(f.read(), r"(?i)new in AV Gen|\(new\)", name)
 
     def test_gemini_can_be_left_out(self):
         self.put("install.sh", self.get("install.sh").replace("\nOFFER_GEMINI=1 ", "\nOFFER_GEMINI=0 "))
@@ -746,8 +842,8 @@ class Gemini(Bench):
             asked, rc, text = self.agent(answers, *cmd, *extra)
             self.assertEqual((asked[-1], rc), ("accept_gemini", 10), text)
             before = text.split("@@ASK accept_gemini")[0]
-            for said in ("are sent to Google", "antigravity.google/terms", "New in AV Gen" if name != "list" else "new in AV Gen", "staff and contractors may view it", "Google keeps this until you ask it to delete it", "Enable Telemetry", "anything confidential",
-                         "Passwords, keys and sign-in folders stay closed", "scripts in Blender and Houdini", "it can't open pages"):
+            for said in ("are sent to Google", "antigravity.google/terms", "It works through Antigravity CLI", "staff and contractors may view it", "Google keeps this until you ask it to delete it", "Enable Telemetry", "anything confidential",
+                         "Passwords, keys and sign-in folders stay closed", "scripts in Blender and Houdini", "read public web pages"):
                 self.assertIn(said, before)
             self.assertIn("@@ASK accept_gemini (accept)", text)
             self.assertNotIn("suggested", text.split("@@ASK accept_gemini")[1])
@@ -831,7 +927,7 @@ class Adding(Bench):
         asked, rc, text = self.agent({})
         self.assertEqual((asked, rc), (["add"], 10), text)
         self.assertEqual(self.ids(text), ["claude", "gemini", "blender", "houdini", "blackhole", "adobe", "again"])
-        self.assertIn("AV Gen 0.0.1 (aaaaaaaaa)", text)
+        self.assertIn("AV Gen 0.0.9 (aaaaaaaaa)", text)
         asked, rc, text = self.agent({"add": "none"})
         self.assertEqual((asked, rc), (["add"], 0), text)
         self.untouched()

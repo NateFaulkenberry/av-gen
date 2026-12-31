@@ -2,7 +2,6 @@
 #include "app/song_providers.hpp"
 #include "gpu/work_slicer.hpp"
 #include "app/live_audio_policy.hpp"
-#include "ui/harmony_controls.hpp"
 #include "ui/midi_input_setting.hpp"
 #include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
@@ -19,6 +18,7 @@
 #include "take/take_reader.hpp"
 #include "app/demo_driver.hpp" // ADR-2520: ~Application destroys the demo driver
 #include "app/e2e/studio_e2e.hpp" // ADR-2690: and the E2E driver
+#include "ai/file_access.hpp"
 #include "ai/studio_plugin.hpp"
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
@@ -86,6 +86,7 @@
 #include "rendering/debug_visualizer.hpp"
 #include "app/world_builder.hpp"
 #include "app/director_stills.hpp"
+#include "app/updates/going_back.hpp"
 #include "ui/control_panel.hpp"
 
 #include <imgui.h>
@@ -1574,9 +1575,16 @@ Application::~Application() {
     // Destruction order matters: UI before GPU context, renderer before context, window last.
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
+    if (updates_ != nullptr) { // ADR-3417: a prepared version installs when this process has ended
+        othersLookedAt_ = 0.0;
+        (void)updates_->quitting();
+        updates_.reset();
+        if (std::exchange(startCounts_, false)) {
+            updates::startedWell(updates::keptFolder()); // it came as far as an ordinary quit
+        }
+    }
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     cleanup_.reset(); // ADR-3385: stops between two files
-    serviceLookMemory(true);
     if (autosaver_ != nullptr) {
         autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
         autosaver_.reset();   // before the engine it watches
@@ -1829,7 +1837,6 @@ void Application::applyGeminiSettings() {
                                  {g.art.enabled, g.art.model, g.art.effort},
                                  g.atOnce,
                                  {g.reviewer.enabled, g.reviewer.model, g.reviewer.effort}};
-    setup.noticeAccepted = g.noticeAccepted;
     if (!prefs.empty()) {
         setup.usageDir = prefs / "gemini" / "usage";
     }
@@ -2110,11 +2117,6 @@ void Application::initStudioShell() {
         return f;
     };
     create_->chooseAssistant = [this](ai::AssistantKind kind) { return chooseAssistant(kind); };
-    create_->acceptGoogleNotice = [this] {
-        settings_.gemini.noticeAccepted = true;
-        settings_.assistant = ai::assistantWords(ai::AssistantKind::Gemini).id;
-        saveSettings();
-    };
     create_->signInGemini = [this] {
         if (gemini_ == nullptr) {
             return;
@@ -2123,8 +2125,37 @@ void Application::initStudioShell() {
             log::warn("gemini: {}", r.error().message);
         }
     };
-    create_->openGoogleTerms = [] { (void)SDL_OpenURL(gemini::kTermsUrl); };
+    create_->agentAccess = [this] { return agentAccess(); };
+    create_->importOutside = [this] {
+        if (projectUi_ != nullptr) {
+            (void)projectUi_->importOutside({});
+        }
+    };
+    create_->worldGeneration = [this] { return engine_ != nullptr ? engine_->projectGeneration() : 0; };
     create_->registerCommands();
+    // ADR-3423: the message box takes pictures from the clipboard, by Cmd+V and by Edit > Paste.
+#ifdef __APPLE__
+    pasteboard_ = platform::systemPasteboard();
+#endif
+    create_->pasteboard = pasteboard_.get();
+    if (const ui::shell::Command* paste = commands_.find("edit.paste"); paste != nullptr) {
+        const std::function<void()> objects = paste->run;
+        const std::function<ui::session::Gate()> gate = paste->gate;
+        const auto inCreate = [this] {
+            return store_->workspace.current == ui::shell::WorkspaceId::Create && create_->canAttach();
+        };
+        (void)commands_.rebind("edit.paste", [this, objects, gate, inCreate] {
+            if (inCreate() && create_->pasteFromMenu()) {
+                return;
+            }
+            if (objects && (!gate || gate().enabled())) {
+                objects();
+            }
+        }, [gate, inCreate] {
+            // The clipboard is not read to say whether the item is enabled: only when it is chosen.
+            return inCreate() || !gate ? ui::session::Gate::ok() : gate();
+        });
+    }
     initInspectWorkspace();
     initRenderWorkspace();
     initInspectEditor();
@@ -2135,6 +2166,16 @@ void Application::initStudioShell() {
     commands_.rebind(ui::shell::cmd::kResetWorkspace, [this] { shell_.resetWorkspace(); });
     commands_.rebind(ui::shell::cmd::kSettings, [this] { shell_.openSettings(); });
     commands_.rebind(ui::shell::cmd::kAbout, [this] { about_.open(); });
+    commands_.rebind(ui::shell::cmd::kWhatsNew,
+                     [this] {
+                         if (updates_ != nullptr && !updates_->ready().news.empty()) { // of the version that is waiting
+                             whatsNew_.open(ui::shell::parseWhatsNew(updates_->ready().news), api::version().engine);
+                             return;
+                         }
+                         whatsNew_.open(ui::shell::loadWhatsNew(executablePath_), versionBefore_);
+                     });
+    noticeNewVersion();
+    initUpdates();
     commands_.rebind(ui::shell::cmd::kExit,
                      [this] { requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; }); });
     // The command line's workspace, for the first project to open (and scratch work in Advanced with none).
@@ -3079,9 +3120,6 @@ void Application::initInspectEditor() {
     edit_->edits = &edits_;
     inspect_->editor = edit_.get();
     ui::workspace::EditHost& h = edit_->host;
-    h.harmonyWheel = [this](const std::function<void(const std::string&, float)>& choose) { // ADR-3398
-        ui::drawHarmonyWheel(*engine_, [&](const params::IParameter& p, float value) { choose(p.path(), value); });
-    };
     h.transport = [this] {
         const TransportSnapshot s = engine_->transport().snapshot();
         ui::edit::TransportFacts f;
@@ -3994,6 +4032,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.saving = engine_->savePending();
     shell_.draw(host, facts);
     about_.draw(shell_.modals(), aboutFacts());
+    whatsNew_.draw(shell_.modals());
     drawTakePlayback();
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
@@ -4047,6 +4086,10 @@ void Application::initProjectExperience() {
     };
     hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
     hooks.followProject = [this] { return followProject(); };
+    hooks.newerVersionOf = [](const std::filesystem::path& file) {
+        const auto doc = readJsonFile(file); // ADR-3068: kept for the open that follows
+        return doc != nullptr ? updates::savedByNewer(*doc, api::version().engine) : std::string();
+    };
     hooks.adoptRecovered = [this](const std::filesystem::path& project) { engine_->adoptRecovered(project); };
     hooks.setAside = [](const std::filesystem::path& project, const std::filesystem::path& copy) {
         // Kept with the earlier versions, so passing it over loses nothing.
@@ -4528,32 +4571,6 @@ void Application::serviceCleanup() {
     }
 }
 
-// ADR-3392: what the look pickers have shown, written to AV Gen's own folder when no show runs, and never into the project.
-void Application::serviceLookMemory(bool last) {
-    if (lookMemory_ == nullptr || engine_ == nullptr) {
-        return;
-    }
-    if (!last) {
-        const bool show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active ||
-                          (store_ != nullptr && store_->show.performanceMode);
-        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        const bool ended = std::exchange(lookMemoryShow_, show) && !show;
-        if (show || (!ended && now - lookMemoryAt_ < 10.0)) {
-            return;
-        }
-        lookMemoryAt_ = now;
-        const std::uint64_t serial = engine_->lookPickers().keptSerial();
-        if (serial == lookMemorySerial_ && !ended && !lookMemory_->unwritten()) {
-            return;
-        }
-        lookMemorySerial_ = serial;
-    }
-    engine_->keepLookMemory();
-    if (auto r = lookMemory_->write(); !r) {
-        log::warn("look memory: {}", r.error().message);
-    }
-}
-
 void Application::serviceIterationAutosave() {
     if (ai_ == nullptr || projectUi_ == nullptr || store_ == nullptr) {
         return;
@@ -4816,6 +4833,22 @@ void Application::serviceClaudeAccounts() {
             }
         }
     }
+}
+
+// ADR-3418: the first start of a higher version says so once.
+void Application::noticeNewVersion() {
+    const std::string& now = api::version().engine;
+    std::string& last = settings_.studio.lastVersion;
+    if (last == now) {
+        return;
+    }
+    if (ui::shell::versionRose(last, now)) {
+        versionBefore_ = last;
+        store_->notify({.title = "AV Gen is now " + now, .source = "AV Gen", .actionCommand = ui::shell::cmd::kWhatsNew},
+                       std::chrono::steady_clock::now());
+    }
+    last = now;
+    saveSettings();
 }
 
 void Application::saveSettings() {
@@ -5231,11 +5264,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // empty queue check -- ADR-065's rule that an optional subsystem must not degrade normal
         // operation when idle.
         settingsPath_ = AppSettings::pathIn(prefs);
-        if (options_.frames < 0 && options_.uiScript.empty() && !options_.captureUi && options_.uiAb.empty() && !settingsPath_.empty()) {
-            // ADR-3392: before a project is opened, which reads its pickers' memory
-            lookMemory_ = std::make_shared<LookMemoryStore>(settingsPath_.parent_path() / "look-memory");
-            engine_->setLookMemoryStore(lookMemory_);
-        }
         {
             api::SessionOptions session = ai::studioSessionOptions();
             session.policy = api::HostPolicy::Live;
@@ -5429,6 +5457,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             const char* searchPath = std::getenv("PATH");
             gemini_ = std::make_unique<gemini::GeminiAccount>(prefs / "gemini", settings_.gemini, searchPath != nullptr ? searchPath : "",
                                                               home != nullptr ? std::filesystem::path(home) : std::filesystem::path{});
+            gemini_->inUse = [this] { return ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini; };
             gemini_->openInTerminal = [](const std::filesystem::path& file) {
                 claude::Launch open;
                 open.executable = "/usr/bin/open";
@@ -6138,12 +6167,70 @@ void Application::applyShare(const std::string& kind, const std::string& name) {
 // shorter is `world::scatter` being threaded, which is a third of it.
 //
 // Before the first frame there is no panel and nothing to paint on, so start-up opens immediately.
+ui::workspace::AgentAccess Application::agentAccess() {
+    if (projectUi_ == nullptr || store_ == nullptr || !store_->session.projectOpen() || store_->session.project.folder.empty()) {
+        return {}; // Home, or work that was never saved
+    }
+    const ui::studio::AppState state = projectUi_->appState();
+    const std::string& folder = store_->session.project.folder;
+    if (folder != accessFolder_) {
+        accessFolder_ = folder;
+        accessFolderClosed_ = ui::workspace::folderClosedToAgents(
+            folder, ai::currentFileAccessEnv(platform::preferencesDirectory()));
+    }
+    ui::workspace::ProjectAccessFacts facts;
+    facts.gone = state.gone;
+    facts.followsWhen = projectUi_->followsWhen();
+    facts.closed = accessFolderClosed_;
+    facts.readOnly = state.readOnly;
+    ui::workspace::AgentAccess access = ui::workspace::agentAccessFor(facts);
+    if (!access.blocked.empty() || state.externalCount.value_or(0) == 0) {
+        return access;
+    }
+    // Looked at again only when the list or the readable folders change: both take the disk.
+    std::string key = folder + "\n" + std::to_string(*state.externalCount);
+    for (const ui::studio::AssetItem& item : state.external) {
+        key += "\n" + item.path;
+    }
+    for (const std::string& entry : settings_.claude.readableFolders) {
+        key += "\n" + entry;
+    }
+    if (key != accessOutsideKey_) {
+        accessOutsideKey_ = key;
+        std::vector<ui::workspace::OutsideFile> listed;
+        for (const ui::studio::AssetItem& item : state.external) {
+            listed.push_back({item.path, item.kind == "audio" || item.kind == "audioClip" || item.kind == "stem"});
+        }
+        std::vector<std::filesystem::path> readable = autosaveAppContent_; // what ships with the app
+        if (ai_ != nullptr) {
+            const std::vector<std::filesystem::path> folders = ai_->readAccessNow().folders;
+            readable.insert(readable.end(), folders.begin(), folders.end());
+        }
+        accessOutside_ = ui::workspace::withOutsideFiles({}, listed, *state.externalCount, readable);
+    }
+    access.outside = accessOutside_.outside;
+    access.importable = accessOutside_.importable;
+    return access;
+}
+
 bool Application::attachDropped(const std::string& path) {
     if (create_ == nullptr || store_ == nullptr || store_->workspace.current != ui::shell::WorkspaceId::Create ||
         !create_->canAttach() || ui::studio::importKindOf(path) == ui::studio::ImportKind::Project) {
         return false;
     }
     return create_->attachFiles({path});
+}
+
+void Application::takeHandedFiles(const std::vector<std::string>& arrived) {
+    handedAtStart_.insert(handedAtStart_.end(), arrived.begin(), arrived.end());
+    // Studio refuses to open anything until it knows what is open. With the shaders kept from an earlier run, a double
+    // clicked project arrives on the first frame, before that: it waits, as one that arrives while they compile does.
+    if (store_ != nullptr && !store_->session.known) {
+        return;
+    }
+    for (const std::string& path : std::exchange(handedAtStart_, {})) {
+        takeHanded(path);
+    }
 }
 
 void Application::takeHanded(const std::string& path) {
@@ -9298,18 +9385,13 @@ int Application::runLive() {
         // this line, because `requestClose` runs the action immediately when it is not dirty.
         if (events.quit) {
             stopTakePlayback(); // the prompt is about the person's project, not the take's
+            quitting_ = quitting_ || (updates_ != nullptr && updates_->state() == updates::Updates::State::Restarting); // answered
             requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
         }
         if (quitting_) {
             break;
         }
-        if (!handedAtStart_.empty() && (store_ == nullptr || store_->session.known)) {
-            events.droppedFiles.insert(events.droppedFiles.begin(), handedAtStart_.begin(), handedAtStart_.end());
-            handedAtStart_.clear();
-        }
-        for (const auto& dropped : events.droppedFiles) {
-            takeHanded(dropped);
-        }
+        takeHandedFiles(events.droppedFiles);
         if (window_->minimised()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
@@ -9648,9 +9730,7 @@ int Application::runLive() {
             // This frame's surface is already configured and its image already acquired, so a
             // resize that arrives now is next frame's business.
             pendingResize_ = pendingResize_ || late.resized;
-            for (const std::string& dropped : late.droppedFiles) {
-                takeHanded(dropped);
-            }
+            takeHandedFiles(late.droppedFiles);
             prof.add(kPhEvents,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lateStart).count());
             if (events.quit) {
@@ -9826,6 +9906,7 @@ int Application::runLive() {
         laps_.lap("assistant");
         // ADR-2268: the operator session's frame, after the host queue it shares with the assistant has been pumped.
         serviceOperatorSession();
+        serviceUpdates();
         if (engine_->saveWritten()) {
             engine_->finishSave(); // the files are there, or the write failed: the flow that asked hears it below
         }
@@ -9835,7 +9916,6 @@ int Application::runLive() {
         }
         serviceAutosave();
         serviceCleanup();
-        serviceLookMemory();
 
         laps_.lap("project and autosave");
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:

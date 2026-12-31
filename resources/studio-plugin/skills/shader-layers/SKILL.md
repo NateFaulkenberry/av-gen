@@ -63,17 +63,20 @@ the path; a shader with an input of its own called `opacity` has it at `layerOpa
 
 ## Looks that change by themselves
 
-`look_picker.set` makes a picker that changes the show's look on a signal, a timer or bars and does not repeat itself. Use it
-rather than keying many opacities by hand.
+A `random` source with `steps` chooses one of that many things each time its trigger fires, never the last one again. Use one
+per part of the look, all on one trigger, rather than keying many opacities by hand. Nothing remembers past looks: with a few
+parts there are so many combinations that nobody sees one come back.
 
-- One slot of kind `layers` lists the layers to cross between; leave every one of them switched on and at opacity 1. Other
-  slots vary with it: `values` for a list (`palette/select`, a mode), `range` for a number (a layer's twist or scale).
-- More combinations is what makes it last: 6 layers, 5 palettes and a range are hundreds. With fewer looks than `noRepeat`
-  they come round; the answer's `warnings` say so.
-- Give options that resemble each other one `family`, and dark or busy ones an `energy`, with `energy: {signal, bias}`.
-- For a song, trigger on `beat.phrasePulse` or `section.change`, with `minHold` so a busy passage does not flicker, and
-  `startOn: "bar"`. Then `render.capture` two or three moments: a scrub shows what the play shows.
-- For a particular look at a particular moment, key `picker/<name>/favourite` on the timeline (step keys).
+- The trigger: `signal.create_source {kind: "lfo", name: "bars16", settings: {shape: "square"}, parameters: {beatSync: true,
+  beatsPerCycle: 64, pulseWidth: 0.05}}` rises every 16 bars of four. To give the person a "next look" key too, make a macro
+  knob `next`, route `lfo.bars16` to `macros/next` (`op: max`), and trigger on `macro.next`; a MIDI key maps to `macros/next`.
+- The worlds: `signal.create_source {kind: "random", name: "world", settings: {trigger: "macro.next", steps: 4, fadeSeconds: 8}}`,
+  then route `random.world.0` to the opacity of the lowest of the layers, `random.world.1` to the next one up, and so on, each
+  `op: replace`, `amount: 1`. In that order they cross with no dip, and one that is gone costs nothing.
+- The rest: another `random` source with its own number of steps for each. `random.<name>` runs from 0 to 1: `amount` is the
+  highest value, so 5 palettes on `palette/select` is `steps: 5`, `amount: 4`. Without `steps` it is any value in between.
+- What a new world reads should be set when it starts to show, so give such sources no fade.
+- `render.capture` two or three moments of a song: a scrub shows what the play shows.
 
 ## Words
 
@@ -84,8 +87,7 @@ layer never changes them; one written for them does (below).
 
 - `overlay.list` first: a layer of the person's stays as it is unless they ask for it. Its `box` is the place on the picture
   (0 to 1 from the top left, as `uv` is), so a layer can put a glow or an ornament behind the words.
-- Every value is a parameter (`layers/<id>/opacity`, `/scale`, `/glow`): route a signal to it, key it, or name it in a look
-  picker's `values`.
+- Every value is a parameter (`layers/<id>/opacity`, `/scale`, `/glow`): route a signal to it, or key it.
 - Look at the frame after: words over a bright part need an outline, a shadow or a plate.
 
 ### An effect on the words
@@ -100,8 +102,8 @@ A shader that declares one input of TYPE `image` redraws one of those layers, wo
   a little to `.a`.
 - **`opacity` means something else here: it is how much of the effect shows. At 0 the words are plain, at 1 they are the
   effect alone.** To hide the words set the text layer's own opacity (`layers/<id>/opacity`).
-- For a choice of effects, add each on the same words and list them in one look picker slot of kind `layers`: it shows one
-  and crosses to the next. Two at once apply in order, the second to what the first made.
+- For a choice of effects, add each on the same words and route a `random` source's steps to their opacities (above): it shows
+  one and crosses to the next. Two at once apply in order, the second to what the first made.
 - It follows the layer when that is moved, restyled or renamed. While the layer is hidden the shader does not run.
 
 A slice glitch: the words are cut in rows that jump sideways, with a coloured edge. `strength` 0 leaves them whole, so drive
@@ -399,8 +401,8 @@ fn surface(p: SurfacePoint, base: Surface) -> Surface {
 `ringMetres`, `speed` and the point suit the model's own size: check them in the preview. Changing `speed` or `ringMetres`
 while it plays makes the rings jump; drive `steepness` and `glow` with the music, and leave those two alone.
 
-The sound as an oscilloscope line, equally thick where it is steep (post or late); route `audio.stereo` to `height`, or a
-colour that follows the chord (`harmony.set`) to `tint`:
+The sound as an oscilloscope line, equally thick where it is steep (post or late); route `audio.stereo` to `height`, or bind
+`tint` to a palette that follows the chord (the scene-authoring skill):
 
 ```wgsl
 /*{ "DESCRIPTION": "The sound as a line of one thickness",

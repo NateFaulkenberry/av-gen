@@ -257,6 +257,40 @@ TEST_CASE("The Help menu names the version, and About explains it", "[ui][shell]
     CHECK(aboutBuiltFrom(f) == "Built from 4f31c02ab9de.");
 }
 
+// ---- ADR-3418: Help > What's New ----
+
+#include "ui/shell/whats_new.hpp"
+
+TEST_CASE("What's New reads the package's list and nothing else", "[ui][shell][whats-new]") {
+    const auto entries = parseWhatsNew(R"({"version":"0.3.9","entries":[
+        {"version":"0.3.9","date":"2026-12-30","text":"Grass bends."},
+        {"version":"0.3.x","date":"2026-12-30","text":"no number"},
+        {"version":"0.3.8","date":"2026-12-29","text":"a line\nbreak"},
+        {"version":"0.3.8","date":"2026-12-29"}, 7,
+        {"version":"0.3.7","date":"2026-12-28","text":"Takes can be trimmed."}]})");
+    REQUIRE(entries.size() == 2);
+    CHECK(entries[0].text == "Grass bends.");
+    CHECK(entries[1].version == "0.3.7");
+    CHECK(parseWhatsNew("").empty());
+    CHECK(parseWhatsNew("[]").empty());
+    CHECK(parseWhatsNew(R"({"entries":"no"})").empty());
+    CHECK(avgen::ui::shell::loadWhatsNew("/nonexistent/MacOS/avgen").empty());
+}
+
+TEST_CASE("Versions compare as numbers, and only a higher published one is news", "[ui][shell][whats-new]") {
+    CHECK(compareVersions("0.3.9", "0.3.10") == -1);
+    CHECK(compareVersions("0.4.0", "0.3.900") == 1);
+    CHECK(compareVersions("0.3.9+local", "0.3.9") == 0);
+    CHECK_FALSE(compareVersions("0.3", "0.3.1").has_value());
+    CHECK_FALSE(compareVersions("0.3.1.2", "0.3.1").has_value());
+    CHECK_FALSE(compareVersions("0.3.-1", "0.3.1").has_value());
+    CHECK_FALSE(compareVersions("0.3.99999999999", "0.3.1").has_value());
+    CHECK(versionRose("0.3.9", "0.3.10"));
+    CHECK_FALSE(versionRose("", "0.3.10"));            // a first start
+    CHECK_FALSE(versionRose("0.3.10", "0.3.9"));       // went back
+    CHECK_FALSE(versionRose("0.3.9", "0.3.10+local")); // built here
+}
+
 // ---- ADR-2294: Studio's command table ------------------------------------------------------------------------------
 
 #include "ui/shell/command_table.hpp"

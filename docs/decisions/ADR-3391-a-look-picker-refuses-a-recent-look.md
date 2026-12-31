@@ -1,6 +1,6 @@
 # ADR-3391: A look picker refuses a recent look
 
-Status: accepted
+Status: superseded by ADR-3421
 
 ## Context
 

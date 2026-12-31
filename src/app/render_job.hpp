@@ -372,6 +372,9 @@ private:
     std::shared_ptr<rendering::SceneMips> mips_;
     FrameTime warmTime_{};
     int warmFrames_ = 0;
+    int warmPieces_ = 0;        // yielding: the frames that stopped part-way, measuring (ADR-1805)
+    bool warmWaited_ = false;   // yielding: the warm-up drew before some of its programs were compiled
+    bool warmMeasured_ = false; // yielding: it drew once more after that
     std::chrono::steady_clock::time_point warmCompileBegan_{}; // yielding: when the warm-up's variants were first waited on
     wgpu::Texture warmTarget_;
     std::optional<wgpu::Future> gpuIdle_; // yielding: the newest submission's queue-done future

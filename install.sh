@@ -8,6 +8,7 @@
 #   bash install.sh --rehearse   walk through every screen as if nothing were installed; changes nothing
 #   bash install.sh check        check an installation
 #   bash install.sh update       fetch the newest version if there is one
+#   bash install.sh previous     go back to the version before the last update
 #   bash install.sh guide        first scene, audio and MIDI, playing live, tips
 #   bash install.sh uninstall    choose what to remove; folders go to the Trash
 #   bash install.sh --agent      for Claude Code: asks one question at a time (docs/install.md)
@@ -21,8 +22,8 @@ export LC_CTYPE=en_US.UTF-8
 
 REPO_URL="https://github.com/NateFaulkenberry/av-gen.git"
 ISSUES_URL="https://github.com/NateFaulkenberry/av-gen/issues"
-RELEASES_PAGE="https://github.com/NateFaulkenberry/av-gen/releases/tag/preview"
-RELEASE_URL="${AVGEN_RELEASE_URL:-https://github.com/NateFaulkenberry/av-gen/releases/download/preview}" # ci.yml puts each passing build here
+RELEASES_PAGE="https://github.com/NateFaulkenberry/av-gen/releases/latest"
+RELEASES_URL="${AVGEN_RELEASES_URL:-https://github.com/NateFaulkenberry/av-gen/releases}" # ci.yml puts each passing build here
 BLENDER_MCP_REPO="https://projects.blender.org/lab/blender_mcp"
 BLENDER_MCP_COMMIT="ff54e4d8f6b09502f2f466189cca0e52b4a91643"
 HYTHON="/Applications/Houdini/Current/Frameworks/Houdini.framework/Versions/Current/Resources/bin/hython"
@@ -548,8 +549,8 @@ assistant_choice() {
     gap
     if [ $OFFER_GEMINI = 1 ]; then
         say "1  ${B}Claude${R}, from Anthropic. It needs a paid Claude plan or an Anthropic Console account."
-        say "2  ${B}Gemini${R}, from Google. New in AV Gen. It needs a Google account: a free one works, and Google"
-        say "   limits how much you can use it each week."
+        say "2  ${B}Gemini${R}, from Google. It needs a Google account: a free one works, and Google limits how much"
+        say "   you can use it each week."
         say "3  ${B}Both${R}"
         say "4  ${B}None for now${R}"
         gap
@@ -726,16 +727,17 @@ claude_step() {
     say "${B}What Claude can see and do inside AV Gen${R}"
     say "• ${B}Leaves your Mac:${R} your messages, notes and attached files, pictures of your scene, and"
     say "  any file Claude reads are sent to Anthropic, under the terms of your Claude account."
-    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen. You can add more in"
-    say "  Settings > Claude > Readable folders. Passwords, keys and Claude's own sign-in folder stay"
-    say "  closed."
+    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen, and Downloads for files to bring"
+    say "  into the project. You can add or remove folders in Settings > Claude > Readable folders."
+    say "  Passwords, keys and Claude's own sign-in folder stay closed."
     say "• ${B}Changes it makes:${R} it edits the open project and writes 3D files into that project."
     say "  It has no general file editing and no Terminal. Undo works, but keep copies."
     say "• ${B}Scripts:${R} it writes and runs scripts in Blender and Houdini, closed off from your other"
     say "  files and the internet. If you have Substance 3D Painter, it runs with fixed steps instead,"
     say "  without that wall."
-    say "• ${B}The web:${R} it can search and read web pages. A page can contain text that tries to"
-    say "  mislead it, so check results and don't leave private files in the folders above."
+    say "• ${B}The web:${R} it can search and read web pages, and download pictures, models and textures"
+    say "  from them into your project. A page can contain text that tries to mislead it, so check"
+    say "  results and don't leave private files in the folders above."
     say "• It makes mistakes, and it can work for a long time and use your allowance while you are away."
     gap
     if ! yes_no accept_claude "Do you accept these risks and want to use Claude in AV Gen?" no accept; then
@@ -818,10 +820,10 @@ cp \"\$t/antigravity\" \"$HOME/.local/bin/.agy.new\"; mv \"$HOME/.local/bin/.agy
 gemini_step() {
     step "Gemini"
     say "You describe a scene and Gemini builds it: the scene, the 3D models, how it follows the music."
-    say "This is new in AV Gen. It works through Antigravity CLI (agy), Google's command-line tool, with"
-    say "your Google account. You must be 18 or older, in a country where Google offers it. A free account"
-    say "works. Personal plans have usage limits, and large scenes can use a lot of them. A work or school"
-    say "account works only if its administrator has set Antigravity up."
+    say "It works through Antigravity CLI (agy), Google's command-line tool, with your Google account. You"
+    say "must be 18 or older, in a country where Google offers it. A free account works. Personal plans"
+    say "have usage limits, and large scenes can use a lot of them. A work or school account works only if"
+    say "its administrator has set Antigravity up."
     gap
     say "${B}What Gemini can see and do inside AV Gen${R}"
     say "• ${B}Leaves your Mac:${R} your messages, notes and attached files, pictures of your scene, and"
@@ -835,14 +837,16 @@ gemini_step() {
     say "• ${B}Turning that off:${R} run ${B}agy${R} in Terminal, type /config and switch off Enable Telemetry. Google"
     say "  still uses your data to run the service, handle feedback and keep it safe. Google doesn't say"
     say "  whether people can still view it."
-    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen. You can add or remove folders in"
-    say "  Settings > Gemini > Readable folders. Passwords, keys and sign-in folders stay closed."
+    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen, and Downloads for files to bring"
+    say "  into the project. You can add or remove folders in Settings > Gemini > Readable folders."
+    say "  Passwords, keys and sign-in folders stay closed."
     say "• ${B}Changes it makes:${R} it edits the open project. Undo works, but keep copies."
     say "• ${B}Scripts:${R} it writes and runs scripts in Blender and Houdini, closed off from your other files"
     say "  and the internet. If you have Substance 3D Painter, it runs with fixed steps instead, without"
     say "  that wall."
-    say "• ${B}The web:${R} it can search the web, and it can't open pages. What it finds can contain text that"
-    say "  tries to mislead it, so check results and don't leave private files in the folders above."
+    say "• ${B}The web:${R} it can search the web, read public web pages, and download pictures, models and"
+    say "  textures into your project. The address of a page it opens goes to that site. A page can contain"
+    say "  text that tries to mislead it, so check results and don't leave private files in the folders above."
     say "• It makes mistakes, and it can work for a long time and use your allowance while you are away."
     gap
     if ! yes_no accept_gemini "Do you accept these risks and want to use Gemini in AV Gen?" no accept; then
@@ -1059,26 +1063,47 @@ build_step() {
 
 # ---- set up -------------------------------------------------------------------------------------------------------
 
-# The ready-built app. preview.json names the newest archive, its size and its checksum.
-newest() { # reads it into N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS
-    local m="$ST/preview.json" k
+# The ready-built app. latest.json names the newest version, its archive, its size and its checksum. The archive is taken from
+# that version's own release, so a publish in between cannot mix two. While no version has a release of its own, the preview has it.
+newest() { # reads it into N_VERSION N_FILE N_SHA N_COMMIT N_DATE N_SIZE N_OS, and where it is into N_BASE N_NEWS
+    local m="$ST/latest.json" k rc=0
     rm -f "$m"
-    curl -fsSL --connect-timeout 10 --retry 2 -m 60 "$RELEASE_URL/preview.json" -o "$m" 2>/dev/null || return 1
+    curl -fsSL --connect-timeout 10 --retry 2 -m 60 "$RELEASES_URL/latest/download/latest.json" -o "$m" 2>/dev/null || rc=$?
+    [ $rc != 0 ] || [ -s "$m" ] || rc=22 # macOS's curl can end well without a file
+    N_BASE=""
+    case $rc in
+    0) ;;
+    22 | 37) # not there
+        N_BASE="$RELEASES_URL/download/preview"
+        curl -fsSL --connect-timeout 10 --retry 2 -m 60 "$N_BASE/preview.json" -o "$m" 2>/dev/null || return 1 ;;
+    *) return 1 ;;
+    esac
     [ -s "$m" ] || return 1
-    for k in file sha256 commit date size minMacOS; do plutil -extract $k raw -o - "$m" >/dev/null 2>&1 || return 1; done
+    for k in version file sha256 commit date size minMacOS; do plutil -extract $k raw -o - "$m" >/dev/null 2>&1 || return 1; done
     N_FILE=$(plutil -extract file raw -o - "$m") N_SHA=$(plutil -extract sha256 raw -o - "$m") N_COMMIT=$(plutil -extract commit raw -o - "$m")
     N_DATE=$(plutil -extract date raw -o - "$m") N_SIZE=$(plutil -extract size raw -o - "$m") N_OS=$(plutil -extract minMacOS raw -o - "$m")
+    N_VERSION=$(plutil -extract version raw -o - "$m")
+    case "$N_VERSION" in *[!0-9.]* | *.*.*.* | .* | *.) return 1 ;; *.*.*) ;; *) return 1 ;; esac
     case "$N_FILE$N_SHA$N_COMMIT$N_SIZE" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+    N_NEWS=preview
+    [ -n "$N_BASE" ] || N_BASE="$RELEASES_URL/download/v$N_VERSION" N_NEWS="v$N_VERSION"
+}
+newer_out() { # is the published version higher than the one in place? One that was taken back can leave a lower one there.
+    local v
+    app_has "$N_COMMIT" && return 1
+    v=$(plutil -extract engine raw -o - "$APP/Contents/Resources/VERSION.json" 2>/dev/null)
+    v=${v%%+*}
+    [ -z "$v" ] || ! at_least "$v" "$N_VERSION"
 }
 put_app() { # the new app takes the old one's place; the old one waits in $ST/previous
     if [ -d "$APP" ] && [ ! -w "$APP" ]; then stop "This account may not replace $APP. Ask an administrator of this Mac to open the newest AV Gen Installer: $RELEASES_PAGE"; fi
     if pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run this again."; fi
     local notarized="spctl --assess --type execute \"\$n\"
 [ \"\$(codesign -dvv \"\$n\" 2>&1 | sed -n 's/^TeamIdentifier=//p')\" = $TEAM_ID ] || { echo 'This app was not signed by AV Gen.'; exit 1; }"
-    case "$RELEASE_URL" in file://*) notarized=true ;; esac # a tester's own local build has no Apple signature
+    case "$RELEASES_URL" in file://*) notarized=true ;; esac # a tester's own local build has no Apple signature
     job download "Download AV Gen ($((N_SIZE / 1000000)) MB)" "set -e
 w=\"$ST/new\"; n=\"\$w/AV Gen.app\"; rm -rf \"\$w\"; mkdir -p \"\$w\" \"$(dirname "$APP")\"
-curl -fL --retry 3 \"$RELEASE_URL/$N_FILE\" -o \"\$w/a.zip\"
+curl -fL --retry 3 \"$N_BASE/$N_FILE\" -o \"\$w/a.zip\"
 [ \"\$(shasum -a 256 < \"\$w/a.zip\" | cut -d' ' -f1)\" = \"$N_SHA\" ] || { echo 'The download is damaged: its checksum is wrong.'; exit 1; }
 ditto -x -k \"\$w/a.zip\" \"\$w\"
 codesign --verify --deep --strict \"\$n\"
@@ -1101,7 +1126,7 @@ download_step() {
         [ $SETUP = everything ] || stop "AV Gen cannot be downloaded right now. Check the internet connection and run this again. Still stuck: $ISSUES_URL"
         stop "The ready-built app cannot be downloaded right now. Check the internet connection and try again, or run this again and choose to build it. Still stuck: $ISSUES_URL"
     fi
-    if [ -x "$BIN" ] && app_has "$N_COMMIT"; then good "AV Gen is here and up to date"; return; fi
+    if [ -x "$BIN" ] && ! newer_out; then good "AV Gen is here and up to date"; return; fi
     at_least "$(sw_vers -productVersion)" "$N_OS" || stop "This version needs macOS $N_OS or newer."
     put_app || stop "The download did not finish. Run the installer again. If it keeps failing: $ISSUES_URL"
     good "In $APP"
@@ -1118,7 +1143,7 @@ make_command() { # the avgen command
 #!/bin/bash
 # AV Gen launcher, written by install.sh
 export PATH="\$HOME/.local/bin:/opt/homebrew/bin:\$PATH"
-case "\${1:-}" in setup | assistant | update | check | guide | uninstall) exec bash "$SELF" "\$@" ;; esac
+case "\${1:-}" in setup | assistant | update | previous | check | guide | uninstall) exec bash "$SELF" "\$@" ;; esac
 $start
 exec "$BIN" "\$@"
 EOF
@@ -1437,9 +1462,10 @@ update_app() {
     newest || stop "The update could not be looked up. Check the internet connection."
     local old
     old=$(plutil -extract revision raw -o - "$APP/Contents/Resources/VERSION.json" 2>/dev/null || cat "$ST/commit" 2>/dev/null)
-    if app_has "$N_COMMIT"; then good "AV Gen is up to date."; flush; return; fi
-    say "There is a new version, from $N_DATE ($((N_SIZE / 1000000)) MB)."
-    [ -z "$old" ] || say "What changed: https://github.com/NateFaulkenberry/av-gen/compare/${old:0:9}...${N_COMMIT:0:9}"
+    if ! newer_out; then good "AV Gen is up to date."; flush; return; fi
+    [ "$(cat "$ST/held-back" 2>/dev/null)" != "$N_VERSION" ] || warn "$N_VERSION is the version you went back from."
+    say "There is a new version, $N_VERSION, from $N_DATE ($((N_SIZE / 1000000)) MB)."
+    say "What changed: https://github.com/NateFaulkenberry/av-gen/releases/tag/$N_NEWS"
     at_least "$(sw_vers -productVersion)" "$N_OS" || stop "It needs macOS $N_OS or newer. The version you have stays."
     ask_update || return 0
     put_app || stop "The download did not finish. The version you have is unchanged."
@@ -1451,6 +1477,38 @@ update_app() {
         stop "The new version did not work on this Mac, so the one you had is back. Please tell us: $ISSUES_URL"
     fi
     good "AV Gen is updated."
+    flush
+}
+
+version_of() { plutil -extract engine raw -o - "$1/Contents/Resources/VERSION.json" 2>/dev/null; }
+
+go_back() { # the version before, for when the new one does not start. AV Gen offers the same by itself (src/app/updates/going_back.cpp)
+    find_way
+    [ $WAY = app ] || stop "You built this copy, so its versions are in $DIR: git log shows them."
+    local kept="$ST/previous/AV Gen.app" now before
+    before=$(version_of "$kept")
+    [ -n "$before" ] || stop "No version from before is kept on this Mac."
+    now=$(version_of "$APP")
+    say "You have AV Gen ${now:-(unknown)}. The version kept from before is $before."
+    dim "Your projects are not changed. One that you saved with the newer version may hold things the older one does not know: save it as a copy."
+    rm -f "$ST/answers/go_back"
+    [ -z "${SET_BACK:-}" ] || save go_back "$SET_BACK"
+    yes_no go_back "Go back to $before?" yes || return 0
+    if pgrep -x avgen >/dev/null; then stop "AV Gen is running. Save, quit it, and run this again."; fi
+    codesign --verify --deep --strict "$kept" 2>/dev/null || stop "The kept version is damaged. Download AV Gen again: $RELEASES_PAGE"
+    [ ! -e "$APP" ] || [ -w "$APP" ] || stop "This account may not replace $APP. Ask an administrator of this Mac."
+    rm -rf "$ST/newer"
+    [ ! -e "$APP" ] || mv "$APP" "$ST/newer" || stop "macOS did not let Terminal replace the app. System Settings > Privacy & Security > App Management: turn Terminal on, then try again."
+    if ! mv "$kept" "$APP"; then
+        [ ! -e "$ST/newer" ] || mv "$ST/newer" "$APP"
+        stop "The version before could not be put back. Nothing was changed."
+    fi
+    [ ! -e "$ST/newer" ] || mv "$ST/newer" "$kept"
+    # That version is not offered again; the next one is.
+    if [ -n "$now" ] && ! at_least "$before" "${now%%+*}"; then printf '%s\n' "$now" > "$ST/held-back"; else rm -f "$ST/held-back"; fi
+    rm -f "$ST/starting"
+    plutil -extract revision raw -o - "$APP/Contents/Resources/VERSION.json" > "$ST/commit" 2>/dev/null
+    good "AV Gen $before is back."
     flush
 }
 
@@ -1694,7 +1752,7 @@ EOF
         [ $REHEARSE = 1 ] || brewed --formula uv || to_trash "$HOME/.local/bin/uvx"
         brew_remove uv uv formula uv "$HOME/.local/bin/uv"
     fi
-    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/commit" "$ST/way" "$ST/setup" "$ST/going" "$ST/answers/setup" "$ST/assistant" "$ST/answers/assistant"; }
+    chosen app-ready && drop "AV Gen" "$APP" "$ST/previous/AV Gen.app" && { [ $REHEARSE = 1 ] || rm -f "$ST/held-back" "$ST/starting" "$ST/commit" "$ST/way" "$ST/setup" "$ST/going" "$ST/answers/setup" "$ST/assistant" "$ST/answers/assistant"; }
     chosen app && drop "AV Gen's code" "$DIR"
     chosen projects && drop "your projects" "$PROJECTS"
     if [ $REHEARSE = 0 ] && ! chosen homebrew && [ -f "$HOME/.zprofile" ] && /usr/bin/grep -q '# AV Gen installer$' "$HOME/.zprofile" && [ ! -e "$LAUNCHER" ]; then
@@ -1756,7 +1814,7 @@ find_missing() {
         here "AV Gen ${v:-}${c:+ (${c:0:9})}"
         if [ $WAY = build ]; then item update 0 "Look for a newer AV Gen and build it" ""
         elif ! newest; then dim "·  Whether there is a newer one could not be looked up."
-        elif ! app_has "$N_COMMIT"; then item update 0 "Update AV Gen" "from $N_DATE, $((N_SIZE / 1000000)) MB"; fi
+        elif newer_out; then item update 0 "Update AV Gen" "to $N_VERSION, from $N_DATE, $((N_SIZE / 1000000)) MB"; fi
     fi
     MISSING=0
     v=$(claude_bin)
@@ -1881,7 +1939,9 @@ from_package() { # app | everything | add | claude | gemini | both | blackhole
             [ -n "$SETUP" ] || { SETUP=only; keep_setup; }
             echo app > "$ST/way"
             rm -f "$ST/going"
-            make_command ;;
+            make_command
+            # Last, and only a help: macOS may guard Documents, and the installation does not depend on it.
+            [ $REHEARSE = 1 ] || [ -d "$PROJECTS" ] || mkdir -p "$PROJECTS" 2>/dev/null || true ;;
         everything)
             SETUP=everything
             keep_setup
@@ -1895,7 +1955,7 @@ from_package() { # app | everything | add | claude | gemini | both | blackhole
     esac
 }
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 main() {
     local a k part=""
@@ -1911,7 +1971,7 @@ main() {
         a=$1
         shift
         case "$a" in
-            install | check | update | guide | uninstall) CMD=$a ;;
+            install | check | update | previous | guide | uninstall) CMD=$a ;;
             setup) case "${1:-}" in only | everything) CHOSEN=1 SETUP=$1; save setup "$1"; shift ;; add) ADD=1; shift ;; esac ;;
             agreed) AGREED=1 ;;
             from-package)
@@ -1929,6 +1989,7 @@ main() {
                 k=${1%%=*}
                 case "$k" in *[!a-z_]* | "") stop "--set needs name=value" ;; esac
                 [ "$k" = update_now ] && SET_UPDATE=${1#*=}
+                [ "$k" = go_back ] && SET_BACK=${1#*=}
                 save "$k" "${1#*=}"
                 # An assistant picked again after an earlier no: its risks are asked again.
                 case "$k" in assistant | add) for part in claude gemini; do [ "$(saved accept_$part)" != no ] || rm -f "$ST/answers/accept_$part"; done; part="" ;; esac
@@ -1953,6 +2014,7 @@ main() {
         from-package) from_package "$part"; exit 0 ;;
         check) find_way; [ "$SETUP" = only ] || brew_env; check_all; flush; [ $PROBLEMS = 0 ]; exit $? ;;
         update) update; exit 0 ;;
+        previous) go_back; exit 0 ;;
         guide) find_way; first_run; guide; flush; exit 0 ;;
         uninstall) uninstall; exit 0 ;;
         assistant) find_way; logo; change_assistant; exit 0 ;;

@@ -18,6 +18,7 @@
 #include "app/interactive_resolution.hpp"
 #include "app/music_runtime.hpp"
 #include "app/offline_worker.hpp"
+#include "sonic/chord_listener.hpp"
 #include "sonic/live.hpp"
 #include "sonic/signal_events.hpp"
 #include "sonic/sonic_runtime.hpp"
@@ -50,9 +51,8 @@
 #include "params/approved_list.hpp"
 #include "params/creative_direction.hpp"
 #include "params/modulation.hpp"
-#include "app/look_pickers.hpp"
-#include "params/harmony_palette.hpp"
 #include "params/palette.hpp"
+#include "params/perform_controls.hpp"
 #include "params/parameter_set.hpp"
 #include "params/performance_layer.hpp"
 #include "params/preset.hpp"
@@ -182,6 +182,7 @@ struct SignalClock {
     bool hasFrame = false;
     MusicRuntime music;             // music.* (ADR-073); its detector is history
     sonic::SonicRuntime sonic;      // sonic.*, timbre.*, notes.* (ADR-1020); the character is history
+    sonic::ChordListener chord;     // chord.* (ADR-3421): what it has heard is history
     // The beat clock (ADR-896). `clockBeats` is its position, 0 at the clock's first beat. With an
     // analysed grid it is a pure function of the second (`analysis::clockBeatsAt`); live input and a
     // MIDI clock extrapolate it per render frame from the tempo (ADR-012), resynchronised whenever
@@ -1560,6 +1561,8 @@ public:
     // ADR-3203: the project's creative direction (five short texts; "creativeDirection" is a snapshot-only block, so
     // document.patch cannot write it and only `project.set_creative_direction` and the person's own route do).
     [[nodiscard]] const params::CreativeDirection& creativeDirection() const { return creativeDirection_; }
+    // ADR-3421: the parameters the project puts on the Perform page.
+    [[nodiscard]] const std::vector<params::PerformControl>& performControls() const { return performControls_; }
     // ADR-3371: what the person has approved ("approved" in the project file). No snapshot, undo or patch carries it; the
     // approval tools own it. `setApproved` marks the project edited when the list changed.
     [[nodiscard]] const params::ApprovedList& approved() const { return approved_; }
@@ -1669,7 +1672,11 @@ public:
     // to (a control, an entity, an envelope or a random source) is reset by the seek and keeps the statistical tier.
     [[nodiscard]] bool routeReplaysOnSeek(const params::ModRoute& r);
     // ADR-1168: replay the sources, the scene states and the routes from zero to `target` (seekSeconds calls it).
-    void replayControl(double target);
+    void replayControl(double target, bool whole);
+    [[nodiscard]] bool songAlone() const;
+    [[nodiscard]] bool paletteRouted() const;
+    [[nodiscard]] bool countsFromStart() const;
+    void resetSources();
 
     // ---- the interactive seek (ADR-084's policy, applied to the playhead) ---------------------
     //
@@ -1776,23 +1783,14 @@ public:
     // ---- accessors for UI / renderer / tests ----
     [[nodiscard]] const scene::Scene& scene() const { return controller_->scene(); }
     [[nodiscard]] const params::Palette& palette() const { return palette_; } // ADR-1043
-    // ADR-3392: the project's look pickers.
-    [[nodiscard]] LookPickers& lookPickers() { return lookPickers_; }
-    [[nodiscard]] const LookPickers& lookPickers() const { return lookPickers_; }
-    // Where the looks shown live are remembered from one session to the next (null: nowhere, as in a test or a render).
-    void setLookMemoryStore(std::shared_ptr<LookMemoryStore> store) { lookMemory_ = std::move(store); }
-    void keepLookMemory(); // hands the store what this project has shown
-    [[nodiscard]] bool lookSignalInSong(std::string_view signal); // whether a song's looks can hear it
-    bool saveFavouriteLook(std::string_view picker); // the look that shows: an edit of the project
-    void setLookPickers(std::vector<params::LookPickerSpec> specs);
-    [[nodiscard]] const params::HarmonyPalette& harmony() const { return harmony_; } // ADR-3397
-    // The project hears the keyboard for its harmony though live input is off. No device is opened for it: these are the
-    // messages of the ports that are open anyway.
-    [[nodiscard]] bool harmonyHearsKeys() const {
-        return !harmony_.empty() && !liveSonic_.running() && (mode_ == EngineMode::Live || takeRun_ != nullptr);
+    // ADR-3421: the chord being played (root -1 before any): the keys while one is held, else the song's notes.
+    [[nodiscard]] const sonic::ChordListener& chord() const { return clock_.chord; }
+    // The keyboard is heard for it though live input is off. No device is opened: these are the messages of the ports
+    // that are open anyway.
+    [[nodiscard]] bool chordHearsKeys() const {
+        return !liveSonic_.running() && (mode_ == EngineMode::Live || takeRun_ != nullptr);
     }
-    // The colours there are were played on the keys, and are nothing the project holds.
-    [[nodiscard]] bool harmonyPlayed() const { return harmonyFromKeys_; }
+    [[nodiscard]] bool chordPlayed() const { return chordFromKeys_; } // it came from the keys, and is nothing the project holds
 
     // ---- distance detail policy (ADR-186) ------------------------------------------------------
     //
@@ -2016,6 +2014,7 @@ private:
     rendering::EditorDraft editorDraft_; // ADR-2203
     seq::TimelineGroups timelineGroups_;   // ADR-2900
     params::CreativeDirection creativeDirection_; // ADR-3203
+    std::vector<params::PerformControl> performControls_; // ADR-3421
     params::ApprovedList approved_;               // ADR-3371
     std::uint64_t approvedChanges_ = 0;
     std::optional<music::SongAnswers> songAnalysis_; // ADR-3204
@@ -2083,36 +2082,19 @@ private:
     StateMachine states_;
     // ADR-1043: the project palette (empty unless the project has a "palette" block).
     params::Palette palette_;
-    // ADR-3397: the colours that follow the chord played (empty unless the project has a "harmony" block). The notes are
-    // the live keys while any is held, else the project's notes file. With live input off the keys are heard by
-    // `harmonyKeys_`, a session without sound on its own clock.
-    params::HarmonyPalette harmony_;
-    std::size_t harmonyReported_ = 0;
-    sonic::LiveSonic harmonyKeys_;
-    const TakeRun* harmonyTake_ = nullptr;
-    double harmonySeconds_ = 0.0;  // of the keys' clock, whichever session hears them
-    double harmonyDelta_ = 0.0;    // since the frame before, on it
-    double harmonyRender_ = std::numeric_limits<double>::quiet_NaN(); // the song's instant of the last step
-    sonic::HeldNotes harmonyHeld_;
-    bool harmonyFromKeys_ = false; // the colours there are came from the live keys, not from the song
-    bool harmonyKeysHeld_ = false;
-    void hearHarmonyKeys();                 // before this frame's MIDI is drained
-    void publishHarmony(double renderTime); // after notes.*, before the routes
-    void stepHarmony(double renderTime);    // after the routes
-    void replayHarmony(double seconds);     // a seek
-    void clearHarmony();
-    [[nodiscard]] nlohmann::json harmonyBlockJson() const;
-    [[nodiscard]] Result<void> applyHarmonyBlock(const nlohmann::json& value);
+    // ADR-3421: chord.*. With live input off the keys are heard by `chordKeys_`, a session without sound on its own clock.
+    sonic::LiveSonic chordKeys_;
+    const TakeRun* chordTake_ = nullptr;
+    double chordSeconds_ = 0.0; // of the keys' clock, whichever session hears them
+    double chordDelta_ = 0.0;   // since the frame before, on it
+    double chordRender_ = std::numeric_limits<double>::quiet_NaN(); // the song's instant of the last step
+    bool chordFromKeys_ = false;
+    bool chordKeysHeld_ = false;
+    void hearChordKeys();                 // before this frame's MIDI is drained
+    void publishChord(double renderTime); // after notes.*, before the routes
+    void hearSongChord(sonic::ChordListener& chord, signals::SignalBus& bus, double seconds, double dt) const; // one step
+    void seekChord(double seconds);       // a seek that replays no signals
     std::size_t paletteReported_ = 0;
-    // ADR-3392
-    LookPickers lookPickers_;
-    std::shared_ptr<LookMemoryStore> lookMemory_;
-    nlohmann::json lookPickersUnread_; // a block this build could not read, saved as it is
-    [[nodiscard]] nlohmann::json lookPickersBlockJson() const;
-    void clearLookPickers();
-    class LookSignals;
-    std::unique_ptr<LookSongSignals> lookSignals_;
-    [[nodiscard]] LookFrame lookFrame(double seconds, double dt, bool step);
     std::vector<WorldMacro> worldMacros_;
     WorldDirector director_;
     std::vector<LookPreset> looks_;

@@ -47,7 +47,11 @@ const std::map<std::string, std::string>& settingMeaning() {
     static const std::map<std::string, std::string> m{
         {"lfo/shape", "sine, triangle, saw, square or samplehold (a new level each cycle)"},
         {"noise/seed", "whole number 0 to 4294967295; the same seed always gives the same wander (default: from the name)"},
-        {"random/trigger", "the event signal that draws a new value (default audio.onset)"},
+        {"random/trigger", "the signal that draws a new value (default audio.onset): an event, or a level as it rises past 0.5, such as "
+                           "macro.<knob> or a square lfo with beatSync, which is every so many beats"},
+        {"random/steps", "2 to 64: choose one of that many instead, never the last one again; the value is k / (steps - 1); 0 for any value"},
+        {"random/start", "the choice it begins with, from 0"},
+        {"random/fadeSeconds", "with steps: the seconds one choice takes to fade into the next, 0 to 600"},
         {"random/seed", "whole number 0 to 4294967295 (default: from the name)"},
         {"random/cycle", "0 to 64; above 1 it steps through that many even levels in turn instead of drawing at random"},
         {"envelope/trigger", "the event signal that fires it (default audio.onset)"},
@@ -86,7 +90,9 @@ const std::map<std::string, std::string>& kindMeaning() {
                 "pulsing, swaying."},
         {"noise", "noise: a smooth random wander, the same every play. Signal noise.<name> (0 to 1). Flicker, shimmer, "
                   "wobble, drift."},
-        {"random", "random: a new random value each time its trigger fires. Signal random.<name> (0 to 1)."},
+        {"random", "random: a new random value each time its trigger fires, or with `steps` one of that many choices. Signal "
+                   "random.<name> (0 to 1); with steps also random.<name>.0, .1 and on: how much each choice shows, for the "
+                   "opacity of layers in that order."},
         {"envelope", "envelope: a hit-shaped rise and fall each time its trigger fires. Signal env.<name> (0 to 1)."},
         {"timeline", "timeline: a curve you key by time, or hits at times. Signal timeline.<name> (0 to 1)."},
         {"macro", "macro: named knobs that fan out through routes. Signals macro.<knob> (0 to 1)."},
@@ -132,7 +138,7 @@ std::set<std::string> settingKeys(const std::string& kind) {
         }
     }
     if (kind == "random") {
-        keys.insert("cycle");
+        keys.insert({"cycle", "steps", "start", "fadeSeconds"});
     }
     return keys;
 }

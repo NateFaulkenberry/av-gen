@@ -1,6 +1,7 @@
 #include "ui/workspace/perform_workspace.hpp"
 
-#include "ui/harmony_controls.hpp"
+#include "app/engine.hpp"
+#include "params/parameter.hpp"
 #include "ui/live_tempo_row.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -152,6 +153,11 @@ void PerformWorkspace::ended() {
         return;
     }
     live_ = false;
+    for (const params::PerformControl& c : port_->projectControls()) {
+        if (c.kind == params::PerformControlKind::Button) {
+            (void)port_->writeProject(c.parameter, 0.0); // one still held down
+        }
+    }
     port_->quiet = false;
     closeTakes();
     if (store_->workspace.current == shell::WorkspaceId::Perform) {
@@ -629,13 +635,7 @@ void PerformWorkspace::drawControls() {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
         ImGui::SetTooltip("Every control above back to its default (gain 0 dB, smoothing 1x, the response at neutral).");
     }
-    drawLooks();
-    ImGui::Spacing();
-    drawHarmony(port_->engine(), [this](const params::IParameter& p, float value) { // ADR-3398
-        if (const auto id = studio::performerControlFor(p.path())) {
-            (void)controls_.set(*id, static_cast<double>(value));
-        }
-    });
+    drawProjectControls();
     ImGui::Spacing();
     // F-10: one line about the assistant. No button: it resumes from Create, after Perform.
     const std::string line = studio::performAgentLine(store_->agents);
@@ -652,67 +652,59 @@ void PerformWorkspace::drawControls() {
     }
 }
 
-// The look pickers (ADR-3392). Next, Hold, the locks and a favourite are the performance's: they leave the project saved.
-// Save favourite is an edit of it.
-void PerformWorkspace::drawLooks() {
-    app::Engine& engine = port_->engine();
-    app::LookPickers& pickers = engine.lookPickers();
-    const std::vector<app::LookPickerStatus> all = pickers.status();
-    for (const app::LookPickerStatus& s : all) {
-        const params::LookPickerSpec spec = *pickers.spec(s.name);
-        ImGui::PushID(("look." + s.name).c_str());
-        ImGui::Spacing();
-        heading(all.size() == 1 ? "Looks" : fmt::format("Looks: {}", s.name).c_str());
-        if (ImGui::Button("Next")) {
-            (void)pickers.next(s.name);
-        }
-        ImGui::SameLine();
-        bool hold = s.hold;
-        if (ImGui::Checkbox("Hold", &hold)) {
-            (void)pickers.setHold(s.name, hold);
-        }
-        ImGui::SameLine();
-        const bool saved = std::any_of(spec.favourites.begin(), spec.favourites.end(),
-                                       [&](const params::LookFavourite& f) { return params::sameLook(spec, f.look, s.look); });
-        ImGui::BeginDisabled(saved || spec.favourites.size() >= params::kMaxLookFavourites);
-        if (ImGui::Button("Save favourite")) {
-            (void)engine.saveFavouriteLook(s.name);
+void PerformWorkspace::drawProjectControls() {
+    const std::vector<params::PerformControl> controls = port_->projectControls();
+    if (controls.empty()) {
+        return;
+    }
+    ImGui::Spacing();
+    heading("Project controls");
+    for (const params::PerformControl& c : controls) {
+        const std::optional<double> now = port_->readProject(c.parameter);
+        const auto write = [&](float v) { (void)port_->writeProject(c.parameter, static_cast<double>(v)); };
+        float v = static_cast<float>(now.value_or(0.0));
+        ImGui::PushID(c.parameter.c_str());
+        ImGui::BeginDisabled(!now);
+        if (c.kind == params::PerformControlKind::Button) {
+            (void)ImGui::Button(c.label.c_str());
+            if (ImGui::IsItemActivated()) {
+                write(1.0f);
+            } else if (ImGui::IsItemDeactivated()) {
+                write(0.0f);
+            }
+        } else {
+            ImGui::AlignTextToFramePadding();
+            muted(c.label, false);
+            ImGui::SameLine(std::max(96.0f, ImGui::CalcTextSize(c.label.c_str()).x + 24.0f));
+            ImGui::SetNextItemWidth(-1.0f);
+            if (c.kind == params::PerformControlKind::Switch) {
+                bool on = v >= 0.5f;
+                if (ImGui::Checkbox("##v", &on)) {
+                    write(on ? 1.0f : 0.0f);
+                }
+            } else if (c.kind == params::PerformControlKind::Choices) {
+                const int chosen = c.choiceAt(v);
+                if (ImGui::BeginCombo("##v", now ? c.text(v).c_str() : "not in this project")) {
+                    for (int i = 0; i < static_cast<int>(c.choices.size()); ++i) {
+                        ImGui::PushID(i);
+                        const params::PerformChoice& choice = c.choices[static_cast<std::size_t>(i)];
+                        if (ImGui::Selectable(choice.name.c_str(), i == chosen)) {
+                            write(choice.value);
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+            } else {
+                const params::IParameter* p = port_->engine().params().find(c.parameter);
+                const float lo = now ? p->softMin(0) : 0.0f;
+                const float hi = now ? p->softMax(0) : 1.0f;
+                if (ImGui::SliderFloat("##v", &v, lo, hi, now ? "%.2f" : "not in this project", ImGuiSliderFlags_NoRoundToFormat)) {
+                    write(v);
+                }
+            }
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(s.remembered < 2);
-        if (ImGui::Button("Reset memory")) {
-            (void)pickers.forget(s.name);
-        }
-        ImGui::EndDisabled();
-        for (std::size_t i = 0; i < spec.slots.size() && i < s.look.size() && i < s.locked.size(); ++i) {
-            const params::LookSlot& slot = spec.slots[i];
-            const params::LookValue& v = s.look[i];
-            ImGui::PushID(static_cast<int>(i));
-            bool lock = s.locked[i];
-            if (ImGui::Checkbox("Lock", &lock)) {
-                (void)pickers.setLocked(s.name, slot.name, lock);
-            }
-            ImGui::SameLine();
-            muted(slot.name, false);
-            ImGui::SameLine();
-            ImGui::TextUnformatted((v.option >= 0 ? slot.options[static_cast<std::size_t>(v.option)].name
-                                    : v.number    ? fmt::format("{:.3g}", *v.number)
-                                                  : std::string())
-                                       .c_str());
-            ImGui::PopID();
-        }
-        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-        for (std::size_t i = 0; i < spec.favourites.size(); ++i) {
-            const params::LookFavourite& f = spec.favourites[i];
-            const float width = ImGui::CalcTextSize(f.name.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-            if (i > 0 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width < right) {
-                ImGui::SameLine();
-            }
-            if (ImGui::Button(fmt::format("{}###favourite.{}", f.name, i).c_str())) {
-                (void)pickers.go(s.name, f.look);
-            }
-        }
         ImGui::PopID();
     }
 }

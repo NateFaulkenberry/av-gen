@@ -5,12 +5,14 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
 using avgen::gpu::BandWalk;
+using avgen::gpu::MeasureBudget;
 using avgen::gpu::ChangeWatch;
 using avgen::gpu::RowCost;
 using avgen::gpu::SliceBook;
@@ -478,4 +480,134 @@ TEST_CASE("The window works in smaller pieces beside a render", "[gpu][slices][a
     const auto d = draw(1080, 0.0, beside, 4.0, [](std::uint32_t) { return 200.0 / 1080.0; });
     CHECK(d.covered == 1080);
     CHECK(d.longest < 50.0);
+}
+
+namespace {
+
+// A frame of three unmeasured passes, drawn as the slicer draws them. What a pass is sent in must not depend on the budget.
+struct MeasuredFrame {
+    struct Pass {
+        const char* label;
+        std::uint32_t height;
+        double topRowMs;
+        double lowRowMs; // the lower half's
+    };
+    struct Piece {
+        std::string label;
+        std::uint32_t begin = 0;
+        std::uint32_t end = 0;
+        bool operator==(const Piece&) const = default;
+    };
+    static constexpr std::uint32_t kWidth = 1920;
+    std::vector<Pass> passes{{"depth", 1080, 0.02, 0.05}, {"scene", 1080, 0.1, 0.9}, {"tone", 1080, 0.002, 0.002}};
+    SliceTuning tuning = SliceTuning::render();
+    SliceBook book;
+    MeasureBudget budget;
+    std::vector<Piece> pieces;        // every waited piece, in order
+    std::vector<double> frameMs;      // the measuring in each frame
+    std::vector<std::string> behind;  // passes measured in a frame after one that lacked its upper rows
+
+    // True when the frame was drawn to its end.
+    bool draw() {
+        budget.beginFrame();
+        double spent = 0.0;
+        std::string half;
+        for (const Pass& p : passes) {
+            if (budget.paused()) {
+                break;
+            }
+            if (book.decide(p.label, kWidth, p.height, tuning) != SliceBook::How::Probe) {
+                continue; // drawn again, and nothing is learned
+            }
+            if (!half.empty()) {
+                behind.push_back(p.label);
+            }
+            BandWalk walk = budget.walk(p.label, kWidth, p.height, book.changes(), BandWalk(p.height, 0.0, tuning));
+            bool stopped = false;
+            if (walk.next().begin > 0) {
+                half = p.label;
+            }
+            while (!walk.finished() && !walk.restIsCheap()) {
+                const BandWalk::Band b = walk.next();
+                double ms = 1.0;
+                for (std::uint32_t y = b.begin; y < b.end; ++y) {
+                    ms += y < p.height / 2 ? p.topRowMs : p.lowRowMs;
+                }
+                pieces.push_back({p.label, b.begin, b.end});
+                walk.done(ms);
+                spent += ms;
+                if (budget.stopsAfter(ms, p.label, kWidth, p.height, book.changes(), walk)) {
+                    stopped = true;
+                    break;
+                }
+            }
+            if (!stopped) {
+                budget.measured();
+                book.learnBands(p.label, static_cast<double>(kWidth) * p.height, walk.wholeMs(), walk.peakRowMs(), kWidth);
+            }
+        }
+        frameMs.push_back(spent);
+        return !budget.paused();
+    }
+};
+
+} // namespace
+
+TEST_CASE("Measuring spread over frames sends the same pieces, and holds no frame for long", "[gpu][slices][adr1805]") {
+    MeasuredFrame inOne;
+    REQUIRE(inOne.draw());
+    REQUIRE(inOne.frameMs.front() > 400.0); // what a rehearsal's first take waited for in one step
+
+    MeasuredFrame spread;
+    spread.budget.set(80.0);
+    int frames = 1;
+    while (!spread.draw()) {
+        REQUIRE(++frames < 50);
+    }
+    CHECK(frames > 3);
+    CHECK(spread.pieces == inOne.pieces);
+    for (const char* label : {"depth", "scene", "tone"}) {
+        const double pixels = 1920.0 * 1080.0;
+        CHECK(spread.book.predict(label, pixels) == inOne.book.predict(label, pixels));
+        CHECK(spread.book.peakRowMs(label, 1920, 1080) == inOne.book.peakRowMs(label, 1920, 1080));
+    }
+    for (const double ms : spread.frameMs) {
+        CHECK(ms < 80.0 + spread.tuning.sliceAboveMs); // the budget, and the piece that spent it
+    }
+    CHECK(spread.behind.empty());
+}
+
+TEST_CASE("A slow band forgiven before the measuring paused is still forgiven when it goes on", "[gpu][slices][adr1805]") {
+    const SliceTuning tuning = SliceTuning::render();
+    SliceBook book;
+    MeasureBudget budget;
+    budget.set(80.0);
+    budget.beginFrame();
+    BandWalk walk = budget.walk("march", 1920, 1080, book.changes(), book.walk("march", 1920, 1080, tuning, RowCost::March, true));
+    walk.done(14000.0);
+    REQUIRE(walk.forgave());
+    book.forgive("march", 1920.0 * 1080.0);
+    REQUIRE(budget.stopsAfter(14000.0, "march", 1920, 1080, book.changes(), walk));
+    budget.beginFrame();
+    BandWalk on = budget.walk("march", 1920, 1080, book.changes(), book.walk("march", 1920, 1080, tuning, RowCost::March, true));
+    CHECK(on.next().begin == walk.next().begin);
+    CHECK(on.next().end == walk.next().end);
+    CHECK(on.forgave()); // so what the pass costs is not learned from this walk
+    CHECK_FALSE(on.stuck());
+    on.done(14000.0);
+    CHECK(on.stuck()); // a second smallest band as slow: it is the pass
+}
+
+TEST_CASE("A pass half measured before a change starts again", "[gpu][slices][adr1805]") {
+    MeasuredFrame f;
+    f.budget.set(10.0);
+    while (f.pieces.empty() || f.pieces.back().label != "scene") {
+        REQUIRE_FALSE(f.draw());
+    }
+    f.book.changed();
+    static_cast<void>(f.draw());
+    // the first piece of that frame is a thin one at the top, not the next rows of the picture before the change
+    const auto top = std::count_if(f.pieces.begin(), f.pieces.end(),
+                                   [](const MeasuredFrame::Piece& p) { return p.label == "scene" && p.begin == 0; });
+    CHECK(top == 2);
 }

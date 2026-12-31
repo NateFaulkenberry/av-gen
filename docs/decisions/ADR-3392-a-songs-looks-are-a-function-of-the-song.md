@@ -1,6 +1,6 @@
 # ADR-3392: A song's looks are a function of the song
 
-Status: accepted
+Status: superseded by ADR-3421
 
 ## Context
 

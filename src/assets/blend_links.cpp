@@ -100,7 +100,7 @@ struct StreamFree {
 
 } // namespace
 
-Result<std::vector<std::string>> blendFileNames(const std::filesystem::path& file) {
+Result<std::vector<std::string>> blendFileNames(const std::filesystem::path& file, const std::function<bool()>& stop) {
     const std::unique_ptr<std::FILE, Closer> in(std::fopen(file.c_str(), "rb"));
     if (!in) {
         return fail("cannot open '{}'", file.filename().string());
@@ -123,6 +123,9 @@ Result<std::vector<std::string>> blendFileNames(const std::filesystem::path& fil
     const std::string_view head(raw.data(), n);
     if (head.starts_with("BLENDER")) {
         while (n > 0) {
+            if (stop && stop()) {
+                return fail("stopped");
+            }
             feed({raw.data(), n});
             n = std::fread(raw.data(), 1, raw.size(), in.get());
         }
@@ -132,6 +135,9 @@ Result<std::vector<std::string>> blendFileNames(const std::filesystem::path& fil
         bool first = true;
         std::size_t state = 1;
         while (n > 0) {
+            if (stop && stop()) {
+                return fail("stopped");
+            }
             AvgenZstdIn src{raw.data(), n, 0};
             bool full = false;
             while (src.pos < src.size || full) {

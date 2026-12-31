@@ -103,6 +103,7 @@ struct TestDef {
     std::vector<Step> cleanup;
     bool keepPopups = false; // the test leaves a popup up on purpose (never, so far)
     bool home = false;       // runs in the Studio started at Home (no --project); the rest run with the fixture project
+    bool handed = false;     // runs in the Studio that macOS starts with a double-clicked package (AVGEN_E2E_OPEN)
 };
 
 // Building tests: `T t("nav.x", "nav", "..."); t.click(...); t.check(...); out.push_back(t.take());`
@@ -115,6 +116,7 @@ public:
     T& tag(std::string tag);
     T& knownDefect(std::string branch);
     T& home(); // runs in the Home process
+    T& handed(); // runs in the process started by a package
     T& step(std::string name, StepFn fn, double timeout = 10.0);
     T& timed(std::string name, StepFn fn, double budgetMs, double timeout = 10.0);
     T& cleanup(std::string name, StepFn fn, double timeout = 10.0);
@@ -140,7 +142,7 @@ private:
 // `avgen --e2e-list`: every test, its category and tags. `avgen --e2e-merge <dir>`: the report.json files under <dir>
 // (one per Studio process the runner started) made into <dir>/report.md and report.json; exit 8 on any failure.
 int runListCommand();
-// `avgen --e2e-count <filter> <home|project>`: how many tests the filter selects in that process (the runner skips a
+// `avgen --e2e-count <filter> <home|handed|project>`: how many tests the filter selects in that process (the runner skips a
 // process with none).
 int runCountCommand(const std::string& filter, const std::string& group);
 [[nodiscard]] bool inGroup(const TestDef& t, const std::string& group);

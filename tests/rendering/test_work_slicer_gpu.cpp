@@ -496,6 +496,43 @@ TEST_CASE("a cheap frame is drawn whole once its passes are known", "[gpu][rende
     CHECK(ctx->errorCount() == 0);
 }
 
+TEST_CASE("a frame with a measuring budget stops when it is spent, and the next goes on", "[gpu][renderer][slices][adr1805]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const scene::Scene s = drawKindsScene();
+    const auto made = [&](double budgetMs) {
+        auto r = std::make_unique<rendering::SceneRenderer>(*ctx, shaders);
+        REQUIRE(r->init().has_value());
+        r->setSplitSubmissions(true);
+        r->slicer().forceRows(0);
+        r->slicer().setMeasureBudget(budgetMs);
+        return r;
+    };
+    const auto draw = [&](rendering::SceneRenderer& r) {
+        FrameTime t{};
+        t.renderTime = 1.0;
+        REQUIRE(r.renderToImage(s, t, 960, 540).has_value());
+        return r.slicer().stats();
+    };
+    auto inOne = made(0.0);
+    const auto all = draw(*inOne);
+    REQUIRE_FALSE(inOne->slicer().paused());
+    REQUIRE(all.slicedPasses > 8);
+
+    auto spread = made(0.001); // any band spends it, so no frame measures past the first pass that needs a second one
+    int frames = 0;
+    std::uint32_t most = 0;
+    do {
+        REQUIRE(++frames < 400);
+        most = std::max(most, draw(*spread).slicedPasses);
+    } while (spread->slicer().paused());
+    INFO(all.slicedPasses << " passes and " << all.waits << " waits in one frame; spread, " << frames << " frames of at most " << most);
+    CHECK(frames > 8);
+    CHECK(most < all.slicedPasses / 2);
+    CHECK(draw(*spread).slicedPasses <= 1); // everything is known: a pass at the edge of a limit may still be cut
+    CHECK(ctx->errorCount() == 0);
+}
+
 TEST_CASE("a size not drawn before starts with a thin band, and only the first time", "[gpu][renderer][slices][adr3274]") {
     auto ctx = makeContext();
     if (!ctx->capabilities().timestampQuery) {
@@ -604,6 +641,65 @@ TEST_CASE("a frame after a cut is the picture it was without the slicer", "[gpu]
     const std::vector<float> without = draw(false);
     REQUIRE(with.size() == without.size());
     CHECK(std::memcmp(with.data(), without.data(), with.size() * sizeof(float)) == 0);
+}
+
+TEST_CASE("a frame that loses a piece sends nothing after it, in whichever world the piece was", "[gpu][slices][portal][adr3274]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 640, H = 360; // large enough for unmeasured passes to be waited for
+    scene::Scene here = testing::denseEntityGrid(5);
+    scene::Scene there = testing::denseEntityGrid(3);
+    scene::Scene third = testing::denseEntityGrid(2);
+    struct Case {
+        const char* what;
+        bool portal, nested, crossed;
+    };
+    const Case c = GENERATE(Case{"no portal", false, false, false}, Case{"a portal", true, false, false},
+                            Case{"a portal in a portal", true, true, false}, Case{"a crossed portal", true, false, true},
+                            Case{"a crossed portal to a portal", true, true, true});
+    CAPTURE(c.what);
+    here.portal.world = c.portal ? &there : nullptr;
+    here.portal.crossed = c.crossed;
+    there.portal.world = c.nested ? &third : nullptr;
+
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    REQUIRE(renderer.resize(W, H).has_value());
+    renderer.setSplitSubmissions(true);
+    renderer.slicer().forceRows(0);
+    // The innermost world is drawn first, so the frame's first pieces are its own.
+    std::uint64_t atLoss = 0;
+    int pieces = 0;
+    ctx->setLosePieceForTest([&](std::string_view) {
+        if (++pieces != 2) {
+            return false;
+        }
+        atLoss = ctx->submissions();
+        return true;
+    });
+    wgpu::TextureDescriptor td{};
+    td.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc;
+    td.size = {W, H, 1};
+    td.format = wgpu::TextureFormat::RGBA8Unorm;
+    const wgpu::Texture texture = ctx->device().CreateTexture(&td);
+    const gpu::TargetView target{.view = texture.CreateView(), .format = td.format, .width = W, .height = H};
+    FrameTime t{};
+    wgpu::CommandEncoder encoder = ctx->device().CreateCommandEncoder();
+    REQUIRE(renderer.render(encoder, here, t, target).has_value()); // the caller asks `stoppedWork()`
+    REQUIRE(atLoss > 0);
+    CHECK(pieces == 2);
+    CHECK(ctx->submissions() == atLoss);
+    CHECK_FALSE(renderer.stoppedWork().empty());
+
+    // Only that frame: the next one is drawn whole.
+    ctx->setLosePieceForTest({});
+    t.frameIndex = 1;
+    t.renderTime = 1.0 / 30.0;
+    encoder = ctx->device().CreateCommandEncoder();
+    REQUIRE(renderer.render(encoder, here, t, target).has_value());
+    CHECK(renderer.stoppedWork().empty());
+    CHECK(ctx->submissions() > atLoss);
+    ctx->clearErrors();
 }
 
 TEST_CASE("a waited piece says whether it ran", "[gpu][slices][adr3274]") {

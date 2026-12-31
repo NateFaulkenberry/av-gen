@@ -5,7 +5,7 @@
 #
 # <dir> (outside every git checkout, and without an earlier run's stage/ or handoff/) receives stage/AV Gen.app, and
 # handoff/unsigned.zip + handoff/meta.json, which tools/ci/sign-app.sh turns into the signed, notarized archive and
-# preview.json. Signing is not done here.
+# latest.json. Signing is not done here.
 #
 # The app carries the Beat This! beat model when models/beat_this holds it (tools/models/fetch_beat_this.py), and Apple's
 # music analysis helper when the macOS SDK is 27 or newer. It works without either. --require-music makes a package
@@ -16,7 +16,7 @@
 #      -DAVGEN_BUILD_TESTS=OFF -DAVGEN_BUNDLE_ID=com.avgen.avgen, without Open Image Denoise;
 #   2. `cmake --install` (cmake/Install.cmake and InstallApp.cmake are the layout);
 #   3. the allow-list: every file is one the build made, a byte-for-byte copy of a file git tracks, or the beat model
-#      with the weights the app accepts. A developer's
+#      with the weights the app accepts, or a file of the pinned Sparkle release. A developer's
 #      assets/ holds purchased packs, and this is the check that they cannot ride along;
 #   4. no source root, CPM cache or home directory in the programs, and only system libraries;
 #   5. macOS 26.0, and a copy in a folder of its own, with a scrubbed environment, finds all its files.
@@ -85,13 +85,47 @@ number="${version%%+*}"
 for key in CFBundleVersion CFBundleShortVersionString; do
     plutil -replace "$key" -string "$number" "$APP/Contents/Info.plist"
 done
+# Where updates come from and what they must be signed with (ADR-3417). Only here, so a copy built from source has none of it.
+# Without the public key the app says that updates are not set up yet, and does nothing.
+python3 - "$APP/Contents/Info.plist" "$ROOT/resources/update-public-key.txt" <<'PY'
+import base64, os, plistlib, sys
+path, key_file = sys.argv[1:]
+info = plistlib.load(open(path, "rb"))
+info.update({
+    "SUFeedURL": "https://github.com/NateFaulkenberry/av-gen/releases/latest/download/appcast.xml",
+    "SUVerifyUpdateBeforeExtraction": True,
+    "SURequireSignedFeed": True,
+    "SURequireFeedBundleIdentifier": True,
+    "SUSignedFeedFailureExpirationInterval": 0,
+    "SUAllowsPackageUpdates": False,
+    "SUEnableAutomaticChecks": False,  # when to look is AV Gen's own decision
+    "SUEnableSystemProfiling": False,
+})
+if os.path.exists(key_file):
+    key = open(key_file).read().strip()
+    if len(base64.b64decode(key, validate=True)) != 32:
+        sys.exit("package_app: FAIL: resources/update-public-key.txt is not an Ed25519 public key")
+    info["SUPublicEDKey"] = key
+else:
+    print("  note: no resources/update-public-key.txt; this app does not update itself")
+plistlib.dump(info, open(path, "wb"))
+PY
 [ "$version" = "$number" ] || echo "package_app: WARNING: version $version cannot be published (cmake/GitRevision.cmake says why)" >&2
+
+python3 "$ROOT/tools/ci/whats_new.py" > "$RES/whats-new.json" # Help > What's New (ADR-3418)
 
 step "3. allow-list"
 bad=0
 [ "$(ls -A "$STAGE")" = "AV Gen.app" ] || die "something was installed beside AV Gen.app: $(ls -A "$STAGE")"
-links="$(find "$APP" -type l)"
-[ -z "$links" ] || die "symlinks in the app: $links"
+SPARKLE="$(sed -n 's/^AVGEN_SPARKLE_DIR:INTERNAL=//p' "$BUILD/CMakeCache.txt")"
+[ -d "$SPARKLE/Sparkle.framework" ] || die "no Sparkle in $BUILD"
+links="$(cd "$APP/Contents" && find . -type l -exec sh -c 'echo "$1 -> $(readlink "$1")"' _ {} \; | LC_ALL=C sort)"
+F=./Frameworks/Sparkle.framework
+[ "$links" = "$F/Autoupdate -> Versions/Current/Autoupdate
+$F/Resources -> Versions/Current/Resources
+$F/Sparkle -> Versions/Current/Sparkle
+$F/Updater.app -> Versions/Current/Updater.app
+$F/Versions/Current -> B" ] || die "links in the app other than Sparkle's own: $links"
 while IFS= read -r -d '' f; do
     rel="${f#"$APP"/Contents/}"
     src=""
@@ -117,13 +151,20 @@ while IFS= read -r -d '' f; do
             cmp -s "$ROOT/${rel#Resources/}" "$f" || { echo "  differs from the fetched model: $rel"; bad=1; }
             continue ;;
         Resources/install.sh) src="install.sh" ;;
+        Frameworks/Sparkle.framework/Versions/B/*) # pinned by checksum (cmake/Sparkle.cmake), not tracked
+            cmp -s "$SPARKLE/${rel#Frameworks/}" "$f" || { echo "  differs from the pinned Sparkle: $rel"; bad=1; }
+            continue ;;
+        Resources/whats-new.json)
+            python3 "$ROOT/tools/ci/whats_new.py" | cmp -s - "$f" || { echo "  not the list of this commit: $rel"; bad=1; }
+            continue ;;
         *) echo "  not in the layout: $rel"; bad=1; continue ;;
     esac
     git -C "$ROOT" ls-files --error-unmatch -- "$src" >/dev/null 2>&1 || { echo "  not a tracked file: $rel"; bad=1; }
     cmp -s "$ROOT/$src" "$f" || { echo "  differs from the tracked file: $rel"; bad=1; }
 done < <(find "$APP" -type f -print0)
 [ "$bad" = 0 ] || die "the app has files outside the layout (cmake/InstallApp.cmake)"
-for need in Info.plist MacOS/avgen Resources/VERSION.json Resources/THIRD-PARTY.md Resources/LICENSE \
+for need in Info.plist MacOS/avgen Resources/VERSION.json Resources/whats-new.json Resources/THIRD-PARTY.md Resources/LICENSE \
+            Frameworks/Sparkle.framework/Versions/B/{Sparkle,Autoupdate,Updater.app/Contents/MacOS/Updater,Resources/Info.plist} \
             Resources/Assets.car Resources/AVGen.icns \
             Resources/docs/api/README.md Resources/schemas/tool-catalogue.json \
             Resources/studio-plugin/.claude-plugin/plugin.json Resources/assets/manifest.json; do
@@ -175,6 +216,7 @@ for program in "$APP/Contents/MacOS/"*; do
         fi
     done
     nonsys="$(otool -L "$program" | tail -n +2 | awk '$1 !~ "^/usr/lib/" && $1 !~ "^/System/" {print $1}')"
+    [ "$(basename "$program")" != avgen ] || nonsys="$(grep -vx '@rpath/Sparkle.framework/Versions/B/Sparkle' <<< "$nonsys" || true)"
     [ -z "$nonsys" ] || die "$(basename "$program") links non-system libraries: $nonsys"
     echo "  ok: $(basename "$program")"
 done
@@ -206,7 +248,7 @@ cat "$RES/VERSION.json"
 
 step "6. hand-off"
 mkdir -p "$OUT/handoff"
-# The commit's date in UTC: compact in the archive's name, plain text in preview.json.
+# The commit's date in UTC: compact in the archive's name, plain text in latest.json.
 python3 - "$RES/VERSION.json" "$OUT/handoff/meta.json" "$(git -C "$ROOT" rev-parse HEAD)" \
     "$(TZ=UTC git -C "$ROOT" show -s --date=format-local:%Y%m%d --format=%cd HEAD)" \
     "$(LC_ALL=C TZ=UTC git -C "$ROOT" show -s --date='format-local:%-d %b %Y' --format=%cd HEAD)" <<'PY'

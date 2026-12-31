@@ -437,6 +437,7 @@ Context::CheckedRun Context::runChecked(wgpu::CommandEncoder& encoder, std::stri
     wgpu::CommandBuffer commands = encoder.Finish();
     const auto began = std::chrono::steady_clock::now();
     queue_.Submit(1, &commands);
+    ++submissions_;
     bool mapped = false;
     const wgpu::Future future =
         pieceStamp_.MapAsync(wgpu::MapMode::Read, 0, kExecutionStampBytes, wgpu::CallbackMode::WaitAnyOnly,
@@ -458,6 +459,9 @@ Context::CheckedRun Context::runChecked(wgpu::CommandEncoder& encoder, std::stri
         pieceStamp_.Destroy(); // the pending map completes as aborted, here, while `mapped` is still in scope
         (void)waitFor(future, 1'000'000'000ull);
         pieceStamp_ = nullptr;
+    }
+    if (losePiece_ && losePiece_(label)) {
+        run.ran = false;
     }
     if (!run.ran) {
         reportNotExecuted(fmt::format("{}, after {:.0f} ms", label, run.ms));
@@ -585,6 +589,7 @@ void Context::submit(wgpu::CommandBuffer& commands) {
     static const bool eager = std::getenv("AVGEN_LEDGER_EAGER") != nullptr;
     const auto began = std::chrono::steady_clock::now();
     queue_.Submit(1, &commands);
+    ++submissions_;
     if (eager) {
         waitForQueue();
         std::string label;

@@ -85,3 +85,22 @@ each later renderer (the sky's lighting maps, synchronous pipeline builds, uploa
 
 A take may start in front of something dearer than the take before it ended on, so a march, and a pass expected above
 40 ms, is measured again once in each take (ADR-3386). The cheaper passes are not.
+
+## Addendum: the measuring is spread over the window's frames
+
+The first take still measured every pass inside one warm-up frame, the window's thread waiting on each band: 640 to
+1,050 ms. The warm-up's picture is thrown away, so that frame need not be drawn to its end. A yielding job's warm-up now
+stops once it has measured for a set time (`kWarmMeasureMs`), lets the window draw, and draws the same frame again, going
+on from the row it had reached (`gpu::MeasureBudget`).
+
+What does not change: the pieces. Each unmeasured pass starts with the same thin band, one piece is waited for before the
+next is sent, and what is learned is the same. Everything before that row is drawn again in each frame, never skipped: a
+march behind a missing depth would look cheap. A pass begun in an earlier frame lacks its upper rows, so the frame ends
+with it and nothing is measured behind it.
+
+When programs or pipelines were still compiling, the warm-up drew stand-ins and left some passes out (a glass's own). It
+draws once more when they are ready, and measures the passes it had left out and the dear ones, so that the job's own
+frames meet none that nobody measured.
+
+What stays: every step draws the frame's known passes again, so no step is shorter than that. A render that does not yield
+(the command line) measures in one go, as before. A portal's other world has its own renderer, which has no budget.

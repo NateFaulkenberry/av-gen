@@ -44,7 +44,7 @@ PY
 mkdir -p "$W/root" "$W/parts" "$W/resources" "$W/s-app"
 ditto "$APP" "$W/root/AV Gen.app"
 # root:admin and group-writable, as macOS's own Applications folder is: an administrator can update it without a
-# password (avgen update), and nobody else can change it.
+# password (avgen update), and nobody else can change it. pkg/postinstall then gives it to the administrator who installs it.
 chmod -R u+rwX,g+rwX,o+rX,o-w "$W/root/AV Gen.app"
 pkgbuild --analyze --root "$W/root" "$W/parts.plist" >/dev/null
 # Always this place, and always replaced, whatever the version there says.
@@ -79,7 +79,7 @@ productbuild --distribution "$W/distribution.xml" --resources "$W/resources" --p
 # What is in it is what went in.
 pkgutil --expand-full "$W/out.pkg" "$W/check"
 codesign --verify --deep --strict "$W/check/app.pkg/Payload/AV Gen.app" || die "the app's signature does not survive the package"
-diff -r "$APP" "$W/check/app.pkg/Payload/AV Gen.app" >/dev/null || die "the app in the package is not the app given"
+diff -r --no-dereference "$APP" "$W/check/app.pkg/Payload/AV Gen.app" >/dev/null || die "the app in the package is not the app given"
 mkdir -p "$(dirname "$OUT")"
 mv -f "$W/out.pkg" "$OUT"
 echo "build-pkg: $OUT (not signed), version $version, commit ${commit:0:9}"

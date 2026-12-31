@@ -11,6 +11,7 @@
 #include "core/error.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,7 @@ namespace avgen::assets {
 
 inline constexpr std::string_view kBlendThing = "thing:";
 // Errors: cannot open or read, not a Blender file, damaged compression.
-[[nodiscard]] Result<std::vector<std::string>> blendFileNames(const std::filesystem::path& file);
+// `stop` is asked between the parts of a large file; once true the read fails.
+[[nodiscard]] Result<std::vector<std::string>> blendFileNames(const std::filesystem::path& file, const std::function<bool()>& stop = {});
 
 } // namespace avgen::assets
