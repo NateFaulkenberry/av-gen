@@ -1131,6 +1131,9 @@ public:
     // audio ring), the spline table, the ADR-032 grid simulation's step, the particle frame context and the particle
     // emit / simulate / compact / glow passes -- and returns before the depth prepass, any raster, the clouds, the
     // volumes, post and the portal view. A render job's particle-only pre-roll frames; nothing is drawn.
+    // ADR-3441: off while this renderer draws a frame whose missing cloud history is not the film's own (the first
+    // drawn frame of a mid-film pre-roll, a warm-up): that frame marches once, as before.
+    void setHistoryConvergence(bool on) { historyConvergence_ = on; }
     void setSimulateOnly(bool on) { simulateOnly_ = on; }
     [[nodiscard]] bool simulateOnly() const { return simulateOnly_; }
     [[nodiscard]] bool offlineDeliverable() const { return offlineDeliverable_; }
@@ -1369,6 +1372,7 @@ private:
     std::unique_ptr<gpu::FrameTimeline> timeline_;
     WorkContext workContext_;
     bool liveWindow_ = false; // setLiveMarchTiming
+    bool historyConvergence_ = true; // ADR-3441
     std::unique_ptr<gpu::WorkSlicer> slicer_; // ADR-3274: cuts the frame's passes; the timeline carries it to them
     // ADR-3274: a pass drawn in bands encodes its draws once per band; only the first band's are counted.
     class DrawCounters {

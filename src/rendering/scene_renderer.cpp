@@ -6912,6 +6912,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         envFrame.cameraPos = glm::vec3(frame.cameraPos);
         envFrame.cameraForward = glm::vec3(frame.cameraForward);
         envFrame.historyValid = havePrevViewProj_; // ADR-2100
+        envFrame.convergeHistory = historyConvergence_; // ADR-3441
+        envFrame.live = liveWindow_;
+        envFrame.show = workContext_.show;
         for (EnvironmentRenderer* env : environments_) {
             if (env->wants(scene)) {
                 env->encode(envFrame);
@@ -7973,6 +7976,7 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
     }
     portalSource_ = owner;
     owner->liveWindow_ = liveWindow_;
+    owner->historyConvergence_ = historyConvergence_; // ADR-3441
     owner->setWorkContext(workContext_);
     if (direct != nullptr) {
         auto r = owner->render(encoder, *scene.portal.world, time, *direct);

@@ -66,6 +66,11 @@ struct EnvironmentFrame {
     // ADR-2100: false on a discontinuity of the picture (the first frame, a seek, a cut, a scene swap), so an
     // environment that accumulates across frames drops its history exactly when the renderer's own temporal passes do.
     bool historyValid = false;
+    // ADR-3441: an environment with no history may converge it on this one instant (the clouds' rounds). Off for a
+    // frame whose missing history is not the film's (a range's first pre-roll frame, a warm-up frame).
+    bool convergeHistory = false;
+    bool live = false; // a window's frames: a longer one is seen
+    bool show = false; // people are watching: no frame is made longer
 };
 
 class EnvironmentRenderer {

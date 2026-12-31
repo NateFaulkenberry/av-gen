@@ -182,6 +182,7 @@ Result<void> RenderJob::start() {
         engine_->setViewport(settings_.width, settings_.height);
         engine_->update(t);
         warm.setForeseenLitFeatures(foreseenFeatures());
+        warm.setHistoryConvergence(false); // ADR-3441: a thrown-away picture
         const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
                                                   engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
                                                   engine_->barPhase(), &engine_->waveform()};
@@ -300,6 +301,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             // The pipelines a frame makes on demand (the unlit surfaces' fast path, refraction) start in the
             // background too, instead of the warm-up frame waiting for each on this thread.
             warm_->setInteractivePipelineDeferral(true);
+            warm_->setHistoryConvergence(false); // ADR-3441: a thrown-away picture
             stage_ = StartStage::WarmEngine;
             break;
         case StartStage::WarmEngine:
@@ -1562,6 +1564,17 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps, double
     return out;
 }
 
+namespace {
+
+// ADR-3441: whether pre-roll frame `i` may converge a missing cloud history. The first frame a mid-film pre-roll draws
+// has none only because the pre-roll starts there -- a play-through has one -- so it marches once, as it did; a
+// pre-roll that starts at the film's own first frame converges it, as a render from 0 does.
+bool preRollConverges(std::uint32_t i, std::uint32_t simFrames, double preStart, double fps) {
+    return i != simFrames || (simFrames == 0 && preStart * fps < 0.5);
+}
+
+} // namespace
+
 Result<std::uint32_t> RenderJob::temporalPreRoll() {
     // AVGEN_NO_TEMPORAL_PREROLL=1 is the measurement arm: the render before ADR-1932 (as AVGEN_NO_WARMUP is for the
     // pipeline warm-up). It exists so the test can show the pre-roll is what makes a range agree. The user's opt-out
@@ -1606,8 +1619,8 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     if (!settings_.preRoll) {
         preRollSkipped_ = true;
         log::warn("render: pre-roll SKIPPED (--no-pre-roll / preRoll: false): the range opens without the history a "
-                  "render from 0 has -- clouds unconverged, particles born before {:.3f}s missing, the first frame "
-                  "drawn as a cut. A quick preview, not the film's frames.",
+                  "render from 0 has -- particles born before {:.3f}s missing, the first frame drawn as a cut (no motion "
+                  "blur from the frame before). A quick preview, not the film's frames.",
                   settings_.startSeconds);
         return 0u; // the caller seeks to the start, as for a pre-roll of 0
     }
@@ -1684,7 +1697,7 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
         return frames;
     }
     for (std::uint32_t i = 0; i < frames; ++i) {
-        if (auto r = renderDiscarded(i < simFrames); !r) {
+        if (auto r = renderDiscarded(i < simFrames, preRollConverges(i, simFrames, preStart, settings_.fps)); !r) {
             return std::unexpected(r.error());
         }
     }
@@ -1828,7 +1841,7 @@ Result<FrameTime> RenderJob::advance() {
     return time;
 }
 
-Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
+Result<void> RenderJob::renderDiscarded(bool simulateOnly, bool converge) {
     const auto advanced = advance();
     if (!advanced) {
         return std::unexpected(advanced.error());
@@ -1840,7 +1853,9 @@ Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
     wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
     const gpu::TargetView target{ldrView_, wgpu::TextureFormat::RGBA8Unorm, settings_.width, settings_.height};
     renderer_->setSimulateOnly(simulateOnly); // ADR-2235: the particle-only pre-roll frames draw nothing
+    renderer_->setHistoryConvergence(converge); // ADR-3441
     auto rendered = renderer_->render(encoder, engine_->scene(), time, target, &shaderInputs);
+    renderer_->setHistoryConvergence(true);
     renderer_->setSimulateOnly(false);
     if (!rendered) {
         return rendered;
@@ -2532,7 +2547,10 @@ bool RenderJob::step(int maxFrames, double budgetSeconds) {
                 }
                 break;
             }
-            if (auto r = renderDiscarded(preRollRendered_ < preRollSim_); !r) {
+            if (auto r = renderDiscarded(preRollRendered_ < preRollSim_,
+                                         preRollConverges(preRollRendered_, preRollSim_, preRollStartSeconds_,
+                                                          settings_.fps));
+                !r) {
                 fail(r.error().message);
                 cancelled_ = true;
                 break;

@@ -701,6 +701,25 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     const bool historyUsable = temporal && historyValid_ && f.historyValid && f.haveCamera && now >= lastTime_ &&
                                now - lastTime_ < 0.5;
 
+    // ADR-3441: with no history to blend, this one frame marches and resolves several times over. A window converges
+    // only a scene it has not drawn (a start), never during a show: a seek, a cut or a resize there is left to the
+    // frames that follow, so no frame of a running picture is made longer.
+    const bool firstOfScene = f.scene->identity != seenScene_;
+    seenScene_ = f.scene->identity;
+    const bool converge = temporal && !standIn && !historyUsable && f.haveCamera && f.convergeHistory &&
+                          (!f.live || (!f.show && firstOfScene));
+    int rounds = 1;
+    if (converge) {
+        // AVGEN_CLOUD_CONVERGE_ROUNDS=n: a measurement arm (1 = the one raw march there was before)
+        const char* v = std::getenv("AVGEN_CLOUD_CONVERGE_ROUNDS");
+        rounds = std::clamp(v != nullptr ? std::atoi(v) : kCloudConvergeRounds, 1, 256);
+    }
+    lastRounds_ = rounds;
+    // ADR-3441: a window's frames held at one instant (a frozen clock) used to blend one jittered march into the
+    // history until only it was left; their jitter goes on moving instead. A render never draws an instant twice.
+    parkedSteps_ = f.live && historyUsable && now == lastTime_ ? parkedSteps_ + 1 : 0;
+    const std::uint32_t nonce = f.time.frameNonce() + 8u * static_cast<std::uint32_t>(parkedSteps_);
+
     CloudUniformGpu u{};
     const float ext = c.extinction * c.density;
     u.light = glm::vec4(glm::normalize(c.lightDirection), c.lightIntensity);
@@ -739,7 +758,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     const glm::vec3 offset = c.drift * static_cast<float>(std::fmod(now, 100000.0));
     u.drift = glm::vec4(offset, static_cast<float>(now));
     // ADR-2111: two per-frame jitters (the march's step offset, the light taps' offset) from the frame nonce
-    const glm::vec2 jitter = cloudFrameJitter(f.time.frameNonce());
+    const glm::vec2 jitter = cloudFrameJitter(nonce);
     u.frameInfo = glm::vec4(jitter.x, historyUsable ? std::clamp(c.temporal, 0.0f, 0.97f) : 0.0f,
                             static_cast<float>(mw), static_cast<float>(mh));
     u.prevViewProj = historyUsable ? lastViewProj_ : f.viewProj;
@@ -841,7 +860,6 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
             u.vx5 = glm::vec4(v.column, v.columnDensity, 6.283185307f / std::max(v.columnPitch, 1.0f), v.wind);
         }
     }
-    gpu::writeBuffer(context_->queue(), uniforms_, 0, &u, sizeof(u));
     // ADR-2380: what this march depends on -- the uniforms (less the per-frame jitter and history weight, and last
     // frame's camera; the drift's clock is in them, so a playing frame always marches), this frame's camera and the
     // march's size. When it matches the last march and that march has converged (kAmortizeSettle frames of the
@@ -852,10 +870,11 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     constexpr int kAmortizeSettle = 8;
     constexpr int kAmortizeRefresh = 8;
     bool reuse = false;
-    if (amortize) {
+    if (amortize && !converge) {
         CloudUniformGpu keyed = u;
         keyed.frameInfo = glm::vec4(0.0f, 0.0f, keyed.frameInfo.z, keyed.frameInfo.w);
         keyed.prevViewProj = glm::mat4(0.0f);
+        keyed.heroSpan.w = 0.0f; // ADR-3441: the light jitter, per frame like the step's
         std::uint64_t marchKey = 1469598103934665603ull;
         const auto mix = [&marchKey](const void* p, std::size_t n) {
             const auto* b = static_cast<const unsigned char*>(p);
@@ -915,6 +934,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         bg.entries = entries.data();
         return device.CreateBindGroup(&bg);
     };
+    bool marked = true; // ADR-3441: the rounds before the last are not timestamped (the query set is finite)
     const auto pass = [&](const char* label, const std::vector<wgpu::TextureView>& targets, bool load,
                           const wgpu::RenderPipeline& pipeline, const wgpu::BindGroup& bindGroup,
                           std::uint32_t rowBegin = 0, std::uint32_t rowEnd = 0) {
@@ -928,8 +948,9 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         }
         wgpu::RenderPassDescriptor rp{};
         rp.label = label;
-        rp.timestampWrites =
-            f.timeline != nullptr ? f.timeline->mark(label, gpu::FrameTimeline::PassKind::Render) : nullptr;
+        rp.timestampWrites = f.timeline != nullptr && marked
+                                 ? f.timeline->mark(label, gpu::FrameTimeline::PassKind::Render)
+                                 : nullptr;
         rp.colorAttachmentCount = colours.size();
         rp.colorAttachments = colours.data();
         if (rowEnd <= rowBegin && std::string_view(label) != "clouds") { // ADR-3274: the resolve and the composite
@@ -954,6 +975,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     // ADR-2380: nothing the march depends on has changed and it has converged: composite the cached result
     lastMarchSkipped_ = reuse;
     if (reuse) {
+        gpu::writeBuffer(context_->queue(), uniforms_, 0, &u, sizeof(u));
         const wgpu::TextureView cached = temporal && historyValid_ ? historyView_[historyIndex_] : marchColorView_;
         lastViewProj_ = f.viewProj;
         lastTime_ = now;
@@ -1001,134 +1023,163 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     std::uint32_t bands = standIn ? 1u : cloudMarchBands(mw, mh, mq.steps, mq.lightSteps, budget);
     const std::uint64_t marchUnits = static_cast<std::uint64_t>(mw) * mh * static_cast<std::uint64_t>(std::max(mq.steps, 1)) *
                                      static_cast<std::uint64_t>(1 + std::max(mq.lightSteps, 0));
-    // ADR-2710: a band is also cut to a time, not only to a budget of work. The rows through the clouds' far reach cost
-    // many times the average, so a band of average work can run for 100 ms or more, and the OS kills a command buffer
-    // that holds the GPU that long while anything else (the display, another process) is waiting for it. The edges are
-    // placed so each band's predicted time is the target: the cost of every row is learned from the bands of the
-    // frames before (the camera moves a little in a frame, so the last frame's cost by row predicts this one's).
-    // ADR-3064: live, a march the work budget keeps to one band is one pass in the frame's buffer, never waited on: a waited
-    // submission costs ~11 ms however little it holds (Neon Dreams at Emergency: a one-row band "took" 11.5 ms), so a
-    // live frame timed like a render's spent 200 ms where it had spent 66. Only a march heavy enough for the budget to
-    // band it is timed, and that one starts on an idle queue (below) so the first band's time is its own.
-    const bool timed = bandTargetMs_ > 0.0 && !standIn && (!liveTiming_ || bands > 1);
-    lastMarchTimed_ = timed;
-    bool haveProfile = false;
-    std::vector<std::uint32_t> edges; // timed: band b is rows [edges[b], edges[b + 1])
-    if (timed) {
-        haveProfile = rowMs_.size() == mh;
-        if (rowMs_.size() != mh) {
-            // no profile for this height yet: an even cost per row, from a budget of 2^22 units (ADR-2885). The rows are not
-            // even: through dense cloud the top rows of a low, upward-looking camera cost 3x the average, and a first band of
-            // 2^24 units took 63 to 76 ms against its 25 ms target (a GPU hang one run in three at that camera).
-            const double first = std::max(1.0, std::ceil(static_cast<double>(marchUnits) / static_cast<double>(1ull << 22)));
-            rowMs_.assign(mh, static_cast<float>(bandTargetMs_ * first / static_cast<double>(std::max(mh, 1u))));
-        }
-        edges.push_back(0);
-        double filled = 0.0;
-        for (std::uint32_t y = 0; y < mh; ++y) {
-            if (filled > 0.0 && filled + rowMs_[y] > bandTargetMs_) {
-                edges.push_back(y);
-                filled = 0.0;
-            }
-            filled += rowMs_[y];
-        }
-        edges.push_back(mh);
-        // never fewer bands than the work budget asks for
-        while (edges.size() - 1 < bands && edges.size() - 1 < mh) {
-            std::size_t widest = 0;
-            for (std::size_t i = 0; i + 1 < edges.size(); ++i) {
-                if (edges[i + 1] - edges[i] > edges[widest + 1] - edges[widest]) {
-                    widest = i;
-                }
-            }
-            if (edges[widest + 1] - edges[widest] < 2) {
-                break;
-            }
-            edges.insert(edges.begin() + static_cast<std::ptrdiff_t>(widest) + 1, (edges[widest] + edges[widest + 1]) / 2);
-        }
-        bands = static_cast<std::uint32_t>(edges.size() - 1);
-    }
-    // ADR-3274: each band is proved before the next is submitted; one that did not run ends the frame's work.
-    gpu::WorkSlicer* slicer = f.timeline != nullptr ? f.timeline->slicer() : nullptr;
-    if (slicer != nullptr && (slicer->failed() || slicer->paused())) {
-        return;
-    }
-    if (timed && liveTiming_) { // ADR-3064: on an idle queue
-        wgpu::CommandBuffer before = context_->finishStamped(*f.encoder, "before clouds march");
-        context_->submit(before);
-        context_->waitForQueue();
-        *f.encoder = device.CreateCommandEncoder();
-    }
-    lastMarchBands_ = bands;
-    if (bands <= 1 && !timed) {
-        pass("clouds", {marchColorView_, marchDepthView_}, false, standIn ? standIn_ : march_, marchGroup);
-    } else {
-        double slowest = 0.0;
-        for (std::uint32_t b = 0; b < bands; ++b) {
-            const auto y0 = timed ? edges[b] : static_cast<std::uint32_t>(static_cast<std::uint64_t>(mh) * b / bands);
-            const auto y1 = timed ? edges[b + 1] : static_cast<std::uint32_t>(static_cast<std::uint64_t>(mh) * (b + 1) / bands);
-            pass("clouds", {marchColorView_, marchDepthView_}, b > 0, march_, marchGroup, y0, y1);
-            if (b + 1 < bands || timed) {
-                // this band is the encoder's last work since the split before it: submit it and wait, so the next
-                // starts on an idle queue (and, timed, so its wall time is the band's own)
-                double ms = 0.0;
-                const std::string name = fmt::format("clouds march band {}/{}", b + 1, bands);
-                if (slicer != nullptr) {
-                    if (!slicer->cutAndWait(*f.encoder, name)) {
-                        historyValid_ = false;
-                        return;
-                    }
-                    ms = slicer->lastPieceMs();
-                } else {
-                    const gpu::Context::CheckedRun run = context_->runChecked(*f.encoder, name);
-                    ms = run.ms;
-                    *f.encoder = device.CreateCommandEncoder();
-                }
-                slowest = std::max(slowest, ms);
-                if (timing) {
-                    std::fprintf(stderr, "[segment]   clouds march band %u/%u rows %u-%u of %u: %.1f ms%s\n", b + 1, bands, y0, y1, mh, ms,
-                                 timed && haveProfile ? "" : " (no profile)");
-                }
-                if (timed) {
-                    // the measured time keeps the band's rows in the shape they had, and rises at once or falls slowly
-                    double had = 0.0;
-                    for (std::uint32_t y = y0; y < y1; ++y) {
-                        had += rowMs_[y];
-                    }
-                    for (std::uint32_t y = y0; y < y1; ++y) {
-                        const double share = had > 0.0 ? rowMs_[y] / had : 1.0 / static_cast<double>(y1 - y0);
-                        const double now = ms * share;
-                        rowMs_[y] = static_cast<float>(now > rowMs_[y] ? now : 0.7 * rowMs_[y] + 0.3 * now);
-                    }
-                }
-            }
-        }
-        lastBandMaxMs_ = timed ? slowest : lastBandMaxMs_;
-    }
-
-    if (timing) {
-        std::fprintf(stderr, "[segment]   clouds.march bands=%u (march %ux%u)\n", bands, mw, mh);
-    }
-    cut("clouds.march");
-    // 2. the temporal resolve (into the history slot not written last frame)
+    // ADR-3441: one round, or several on this one instant: the same march and resolve, the jitter of the frames that
+    // would have come before it (the last round is this frame's own), averaged evenly. Each round is submitted and
+    // finished before the next writes its uniforms, so a submission holds no more than a frame's march does.
     wgpu::TextureView result = marchColorView_;
-    if (temporal) {
-        const int write = 1 - historyIndex_;
-        // with no usable history the resolve reads the march itself (weight 0), so the slot is still written
-        const wgpu::TextureView& prev = historyUsable ? historyView_[historyIndex_] : marchColorView_;
-        pass("clouds.resolve", {historyView_[write]}, false, resolve_,
-             group("clouds-resolve", resolveLayout_,
-                   {bufferEntry(0, frameBuf), bufferEntry(1, uniforms_), viewEntry(2, marchColorView_),
-                    viewEntry(3, marchDepthView_), viewEntry(4, prev), samplerEntryOf(5, clampSampler_)}));
-        historyIndex_ = write;
-        result = historyView_[write];
-        historyValid_ = true;
-    } else {
-        historyValid_ = false;
-    }
+    const std::uint32_t leastBands = bands;
+    for (int round = 0; round < rounds; ++round) {
+        const bool last = round + 1 == rounds;
+        if (rounds > 1) {
+            const glm::vec2 j = cloudFrameJitter(nonce - 8u * static_cast<std::uint32_t>(rounds - 1 - round));
+            u.frameInfo.x = j.x;
+            u.heroSpan.w = j.y;
+            u.frameInfo.y = static_cast<float>(round) / static_cast<float>(round + 1);
+            u.prevViewProj = f.viewProj;
+        }
+        gpu::writeBuffer(context_->queue(), uniforms_, 0, &u, sizeof(u));
+        marked = last;
+        bands = leastBands;
+        // ADR-2710: a band is also cut to a time, not only to a budget of work. The rows through the clouds' far reach cost
+        // many times the average, so a band of average work can run for 100 ms or more, and the OS kills a command buffer
+        // that holds the GPU that long while anything else (the display, another process) is waiting for it. The edges are
+        // placed so each band's predicted time is the target: the cost of every row is learned from the bands of the
+        // frames before (the camera moves a little in a frame, so the last frame's cost by row predicts this one's).
+        // ADR-3064: live, a march the work budget keeps to one band is one pass in the frame's buffer, never waited on: a waited
+        // submission costs ~11 ms however little it holds (Neon Dreams at Emergency: a one-row band "took" 11.5 ms), so a
+        // live frame timed like a render's spent 200 ms where it had spent 66. Only a march heavy enough for the budget to
+        // band it is timed, and that one starts on an idle queue (below) so the first band's time is its own.
+        const bool timed = bandTargetMs_ > 0.0 && !standIn && (!liveTiming_ || bands > 1);
+        lastMarchTimed_ = timed;
+        bool haveProfile = false;
+        std::vector<std::uint32_t> edges; // timed: band b is rows [edges[b], edges[b + 1])
+        if (timed) {
+            haveProfile = rowMs_.size() == mh;
+            if (rowMs_.size() != mh) {
+                // no profile for this height yet: an even cost per row, from a budget of 2^22 units (ADR-2885). The rows are not
+                // even: through dense cloud the top rows of a low, upward-looking camera cost 3x the average, and a first band of
+                // 2^24 units took 63 to 76 ms against its 25 ms target (a GPU hang one run in three at that camera).
+                const double first = std::max(1.0, std::ceil(static_cast<double>(marchUnits) / static_cast<double>(1ull << 22)));
+                rowMs_.assign(mh, static_cast<float>(bandTargetMs_ * first / static_cast<double>(std::max(mh, 1u))));
+            }
+            edges.push_back(0);
+            double filled = 0.0;
+            for (std::uint32_t y = 0; y < mh; ++y) {
+                if (filled > 0.0 && filled + rowMs_[y] > bandTargetMs_) {
+                    edges.push_back(y);
+                    filled = 0.0;
+                }
+                filled += rowMs_[y];
+            }
+            edges.push_back(mh);
+            // never fewer bands than the work budget asks for
+            while (edges.size() - 1 < bands && edges.size() - 1 < mh) {
+                std::size_t widest = 0;
+                for (std::size_t i = 0; i + 1 < edges.size(); ++i) {
+                    if (edges[i + 1] - edges[i] > edges[widest + 1] - edges[widest]) {
+                        widest = i;
+                    }
+                }
+                if (edges[widest + 1] - edges[widest] < 2) {
+                    break;
+                }
+                edges.insert(edges.begin() + static_cast<std::ptrdiff_t>(widest) + 1, (edges[widest] + edges[widest + 1]) / 2);
+            }
+            bands = static_cast<std::uint32_t>(edges.size() - 1);
+        }
+        // ADR-3274: each band is proved before the next is submitted; one that did not run ends the frame's work.
+        gpu::WorkSlicer* slicer = f.timeline != nullptr ? f.timeline->slicer() : nullptr;
+        if (slicer != nullptr && (slicer->failed() || slicer->paused())) {
+            return;
+        }
+        if (timed && liveTiming_) { // ADR-3064: on an idle queue
+            wgpu::CommandBuffer before = context_->finishStamped(*f.encoder, "before clouds march");
+            context_->submit(before);
+            context_->waitForQueue();
+            *f.encoder = device.CreateCommandEncoder();
+        }
+        lastMarchBands_ = bands;
+        if (bands <= 1 && !timed) {
+            pass("clouds", {marchColorView_, marchDepthView_}, false, standIn ? standIn_ : march_, marchGroup);
+        } else {
+            double slowest = 0.0;
+            for (std::uint32_t b = 0; b < bands; ++b) {
+                const auto y0 = timed ? edges[b] : static_cast<std::uint32_t>(static_cast<std::uint64_t>(mh) * b / bands);
+                const auto y1 = timed ? edges[b + 1] : static_cast<std::uint32_t>(static_cast<std::uint64_t>(mh) * (b + 1) / bands);
+                pass("clouds", {marchColorView_, marchDepthView_}, b > 0, march_, marchGroup, y0, y1);
+                if (b + 1 < bands || timed) {
+                    // this band is the encoder's last work since the split before it: submit it and wait, so the next
+                    // starts on an idle queue (and, timed, so its wall time is the band's own)
+                    double ms = 0.0;
+                    const std::string name = fmt::format("clouds march band {}/{}", b + 1, bands);
+                    if (slicer != nullptr) {
+                        if (!slicer->cutAndWait(*f.encoder, name)) {
+                            historyValid_ = false;
+                            return;
+                        }
+                        ms = slicer->lastPieceMs();
+                    } else {
+                        const gpu::Context::CheckedRun run = context_->runChecked(*f.encoder, name);
+                        ms = run.ms;
+                        *f.encoder = device.CreateCommandEncoder();
+                    }
+                    slowest = std::max(slowest, ms);
+                    if (timing) {
+                        std::fprintf(stderr, "[segment]   clouds march band %u/%u rows %u-%u of %u: %.1f ms%s\n", b + 1, bands, y0, y1, mh, ms,
+                                     timed && haveProfile ? "" : " (no profile)");
+                    }
+                    if (timed) {
+                        // the measured time keeps the band's rows in the shape they had, and rises at once or falls slowly
+                        double had = 0.0;
+                        for (std::uint32_t y = y0; y < y1; ++y) {
+                            had += rowMs_[y];
+                        }
+                        for (std::uint32_t y = y0; y < y1; ++y) {
+                            const double share = had > 0.0 ? rowMs_[y] / had : 1.0 / static_cast<double>(y1 - y0);
+                            const double now = ms * share;
+                            rowMs_[y] = static_cast<float>(now > rowMs_[y] ? now : 0.7 * rowMs_[y] + 0.3 * now);
+                        }
+                    }
+                }
+            }
+            lastBandMaxMs_ = timed ? slowest : lastBandMaxMs_;
+        }
+
+        if (timing) {
+            std::fprintf(stderr, "[segment]   clouds.march bands=%u (march %ux%u)\n", bands, mw, mh);
+        }
+        cut("clouds.march");
+        // 2. the temporal resolve (into the history slot not written last frame)
+        if (temporal) {
+            const int write = 1 - historyIndex_;
+            // with no usable history the resolve reads the march itself (weight 0), so the slot is still written
+            const wgpu::TextureView& prev = historyUsable || round > 0 ? historyView_[historyIndex_] : marchColorView_;
+            pass("clouds.resolve", {historyView_[write]}, false, resolve_,
+                 group("clouds-resolve", resolveLayout_,
+                       {bufferEntry(0, frameBuf), bufferEntry(1, uniforms_), viewEntry(2, marchColorView_),
+                        viewEntry(3, marchDepthView_), viewEntry(4, prev), samplerEntryOf(5, clampSampler_)}));
+            historyIndex_ = write;
+            result = historyView_[write];
+            historyValid_ = true;
+        } else {
+            historyValid_ = false;
+        }
+        cut("clouds.resolve");
+        if (!last) {
+            const std::string name = fmt::format("clouds converge {}/{}", round + 1, rounds);
+            if (slicer != nullptr) {
+                if (!slicer->cutAndWait(*f.encoder, name)) {
+                    historyValid_ = false;
+                    return;
+                }
+            } else {
+                static_cast<void>(context_->runChecked(*f.encoder, name));
+                *f.encoder = device.CreateCommandEncoder();
+            }
+        }
+    } // ADR-3441: the rounds
     lastViewProj_ = f.viewProj;
     lastTime_ = now;
-    cut("clouds.resolve");
 
     // 3. the upsample, composited into HDR
     airColourView_ = result; // ADR-2581

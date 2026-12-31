@@ -394,7 +394,7 @@ private:
     // from 0 (no rendering) and handed to the particle renderer, so a range's slots, seeds and draw order are a render
     // from 0's.
     [[nodiscard]] Result<void> applySpawnBase(double atSeconds);
-    [[nodiscard]] Result<void> renderDiscarded(bool simulateOnly = false);
+    [[nodiscard]] Result<void> renderDiscarded(bool simulateOnly = false, bool converge = true);
     // ADR-2235: a discarded frame has no readback to throttle it, so nothing held the CPU back -- a 43-frame pre-roll
     // queued every frame on the GPU at once and the range's first readback waited behind all of them, past the
     // ring's 10 s timeout (Neon Dreams at 1080p: "readback ring: timed out waiting for frame 0"). Each discarded
