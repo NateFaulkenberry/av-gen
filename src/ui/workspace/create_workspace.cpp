@@ -3,7 +3,6 @@
 #include "ui/workspace/change_set_logic.hpp"
 #include "ui/workspace/create_claude.hpp"
 #include "ai/gemini_roles.hpp"
-#include "ui/google_notice.hpp"
 #include "ui/workspace/create_usage_logic.hpp"
 #include "ui/workspace/drawing_export.hpp"
 #include "ui/studio/project_assets.hpp"
@@ -578,6 +577,61 @@ bool CreateWorkspace::attachFiles(const std::vector<std::string>& paths) {
     return true;
 }
 
+bool CreateWorkspace::pasteAttachment() {
+    if (pasteboard == nullptr) {
+        return false;
+    }
+    const platform::PasteboardContents contents = pasteboard->look();
+    const PasteKind kind = pasteKind(contents);
+    if (kind == PasteKind::Text) {
+        return false;
+    }
+    if (!canAttach()) {
+        status_ = "Save the project first to paste a picture.";
+        return true;
+    }
+    status_.clear();
+    if (kind == PasteKind::Files) {
+        std::vector<std::string> paths;
+        for (const std::filesystem::path& file : pictureFiles(contents.files)) {
+            paths.push_back(file.string());
+        }
+        (void)attachFiles(paths);
+        return true;
+    }
+    const Result<platform::PasteboardPicture> picture = pasteboard->picture();
+    if (!picture) {
+        status_ = "The picture on the clipboard could not be read.";
+        return true;
+    }
+    Attached a;
+    a.copy = writePastedPicture(*picture, store->session.project.folder, status_);
+    if (a.copy.empty()) {
+        return true;
+    }
+    a.name = a.copy.filename().string();
+    a.relative = "references/" + a.name;
+    a.id = nextAttachId_++;
+    attached_.push_back(std::move(a));
+    return true;
+}
+
+bool CreateWorkspace::pasteFromMenu() {
+    if (pasteboard == nullptr) {
+        return false;
+    }
+    if (pasteAttachment()) {
+        focusComposer_ = true;
+        return true;
+    }
+    const std::string text = pasteboard->look().text;
+    if (text.empty()) {
+        return false;
+    }
+    menuPaste_ += text;
+    return true;
+}
+
 void CreateWorkspace::pollUnpacking() {
     using namespace std::chrono_literals;
     for (auto it = attached_.begin(); it != attached_.end();) {
@@ -654,6 +708,111 @@ void CreateWorkspace::drawAttachments() {
             return;
         }
         ImGui::PopID();
+    }
+}
+
+void CreateWorkspace::carryComposer() {
+    namespace fs = std::filesystem;
+    const fs::path folder = store->session.project.folder;
+    for (auto it = attached_.begin(); it != attached_.end();) {
+        std::error_code ec;
+        const fs::path now = it->relative.empty() ? fs::path{} : folder / it->relative;
+        if (!now.empty() && !fs::exists(now, ec) && !it->copy.empty()) {
+            fs::create_directories(now.parent_path(), ec);
+            fs::copy_file(it->copy, now, fs::copy_options::none, ec); // the copy left this folder out
+        }
+        if (now.empty() || !fs::exists(now, ec)) {
+            // An import still running answers for the old folder; a file that did not come over is not named.
+            if (it->unpacking) {
+                it->unpacking->cancel.store(true);
+                abandoned_.push_back(std::move(it->unpacking));
+            }
+            status_ = it->name + " did not come with the copy: attach it again";
+            it = attached_.erase(it);
+            continue;
+        }
+        // Removing the chip removes what is in this project, never the original's.
+        if (!it->copy.empty()) {
+            it->copy = now;
+        }
+        if (!it->unpacked.empty()) {
+            it->unpacked = folder / "references" / it->unpacked.filename();
+        }
+        ++it;
+    }
+}
+
+std::string CreateWorkspace::accessLine() const {
+    if (!access_.blocked.empty()) {
+        return access_.blocked;
+    }
+    if (access_.outside == 0 || store == nullptr) {
+        return {};
+    }
+    const auto it = outsideDismissed_.find(store->session.project.file);
+    return it != outsideDismissed_.end() && it->second == access_.outside ? std::string{} : outsideFilesLine(access_.outside);
+}
+
+float CreateWorkspace::accessLineHeight() const {
+    const std::string line = accessLine();
+    if (line.empty()) {
+        return 0.0f;
+    }
+    // One row; in a narrow column the words take their own rows and the buttons the next.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float icon = ImGui::CalcTextSize(kit::icon::kWarning).x + style.ItemSpacing.x;
+    const float buttons = access_.blocked.empty()
+                              ? ImGui::CalcTextSize("Import into Project").x + ImGui::CalcTextSize(kit::icon::kClose).x +
+                                    style.FramePadding.x * 4.0f + style.ItemSpacing.x * 2.0f
+                              : ImGui::CalcTextSize("Save a Copy...").x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
+    if (icon + ImGui::CalcTextSize(line.c_str()).x + buttons <= width) {
+        return ImGui::GetFrameHeightWithSpacing();
+    }
+    return ImGui::CalcTextSize(line.c_str(), nullptr, false, width - icon).y + style.ItemSpacing.y +
+           ImGui::GetFrameHeightWithSpacing();
+}
+
+void CreateWorkspace::drawAccessLine() {
+    const std::string line = accessLine();
+    if (line.empty()) {
+        return;
+    }
+    const Palette& p = palette();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const bool oneRow = accessLineHeight() <= ImGui::GetFrameHeightWithSpacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(kit::icon::kWarning);
+    ImGui::SameLine();
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(line.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+    if (oneRow) {
+        ImGui::SameLine();
+    }
+    if (!access_.blocked.empty()) {
+        if (access_.offerSaveCopy && commands != nullptr) {
+            const shell::Command* c = commands->find(shell::cmd::kSaveProjectAs);
+            const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
+            if (c != nullptr && kit::gatedButton("Save a Copy...", commands->gateOf(*c, ctx))) {
+                (void)commands->invoke(c->id, ctx);
+            }
+        }
+        if (!access_.offerSaveCopy || commands == nullptr) {
+            ImGui::NewLine();
+        }
+        return;
+    }
+    if (access_.importable && importOutside) {
+        if (ImGui::Button("Import into Project")) {
+            importOutside();
+        }
+        ImGui::SameLine();
+    }
+    if (ImGui::Button(fmt::format("{}##outside-dismiss", kit::icon::kClose).c_str())) {
+        outsideDismissed_[store->session.project.file] = access_.outside;
     }
 }
 
@@ -913,6 +1072,10 @@ void CreateWorkspace::update() {
     model_.store = store;
     notes_.client = client;
     notes_.images = images;
+    access_ = agentAccess ? agentAccess() : AgentAccess{};
+    if (!model_.host.blocked) {
+        model_.host.blocked = [this] { return access_.blocked; };
+    }
     const auto now = std::chrono::system_clock::now();
     model_.update(now);
     notes_.update();
@@ -920,15 +1083,21 @@ void CreateWorkspace::update() {
         seenResets_ = model_.resets();
         notes_.reset();
         selectedId_.clear();
-        draft_.clear();
         status_.clear();
-        for (Attached& a : attached_) {
-            if (a.unpacking) { // ADR-3088: never wait for an unpacking here; it is cancelled and its result deleted
-                a.unpacking->cancel.store(true);
-                abandoned_.push_back(std::move(a.unpacking));
+        if (worldGeneration && seenWorld_ == worldGeneration() && canAttach()) {
+            carryComposer();
+        } else {
+            draft_.clear();
+            menuPaste_.clear();
+            endEdit_ = true;
+            for (Attached& a : attached_) {
+                if (a.unpacking) { // ADR-3088: never wait for an unpacking here; it is cancelled and its result deleted
+                    a.unpacking->cancel.store(true);
+                    abandoned_.push_back(std::move(a.unpacking));
+                }
             }
+            attached_.clear();
         }
-        attached_.clear();
         detailsOpen_ = false;
         expanded_.clear();
         stepsFilter_.clear();
@@ -948,6 +1117,9 @@ void CreateWorkspace::update() {
         resultNames_ = {};
         namesFor_ = ~std::uint64_t{0};
         scrollToJob_.clear();
+    }
+    if (worldGeneration) {
+        seenWorld_ = worldGeneration();
     }
     // A capture's scripted messages: each as the person's, once nothing runs.
     if (!scriptedSends_.empty()) {
@@ -1362,7 +1534,7 @@ void CreateWorkspace::drawThreadRegion() {
                                                               : (composerBoxH_ > 0.0f ? composerBoxH_
                                                                                        : ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f) +
                             ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 4.0f +
-                            (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
+                            (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f) + accessLineHeight() +
                             // ADR-2451: the weekly guard's two lines (the sentence, then its buttons) sit above the box
                             (!weeklyPrompt_.empty() && !facts.taskRunning
                                  ? ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing()
@@ -2106,26 +2278,9 @@ void CreateWorkspace::drawAssistantStep(const ComposerFacts& facts) {
                 openSettings();
             }
             break;
-        case AssistantStep::Notice:
-            googleNotice();
-            if (primary("Agree and use Gemini") && acceptGoogleNotice) {
-                acceptGoogleNotice();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Google's terms") && openGoogleTerms) {
-                openGoogleTerms();
-            }
-            break;
-        case AssistantStep::Project:
-            title("This project's chat, notes and pictures will now go to Google.");
-            ImGui::TextWrapped("Until now Claude worked on it. Claude's chat stays as it is. Gemini is told what was asked and done.");
-            if (primary("Continue with Gemini")) {
-                model_.consentProject();
-            }
-            break;
         case AssistantStep::None: break;
         }
-        if ((facts.step == AssistantStep::Notice || facts.step == AssistantStep::Project || facts.step == AssistantStep::SetUp) && facts.about.claudeToo) {
+        if (facts.step == AssistantStep::SetUp && facts.about.claudeToo) {
             ImGui::SameLine();
             if (ImGui::Button("Use Claude instead")) {
                 choose(ai::AssistantKind::Claude);
@@ -2189,6 +2344,7 @@ void CreateWorkspace::drawComposer() {
     const float lineH = ImGui::GetTextLineHeight();
     const float h = composerBoxHeight(draftTextH_ + lineH, lineH, style.FramePadding.y, ImGui::GetWindowHeight());
     composerBoxH_ = h;
+    drawAccessLine();
     drawAttachments();
     // Attach files: a model or sound joins the project; the rest is kept in its references/ (notes and results: later).
     ImGui::BeginGroup();
@@ -2213,6 +2369,20 @@ void CreateWorkspace::drawComposer() {
         focusComposer_ = true;
         cursorToEnd_ = true;
     }
+    // A field being typed in keeps its own copy of the words, and would write it back over a change made here: it is told
+    // to read them again.
+    if (endEdit_ || !menuPaste_.empty()) {
+        if (!menuPaste_.empty()) {
+            draft_ += menuPaste_;
+            menuPaste_.clear();
+            focusComposer_ = true;
+            cursorToEnd_ = true;
+        }
+        if (ImGuiInputTextState* typing = ImGui::GetInputTextState(ImGui::GetID("##message"))) {
+            typing->ReloadUserBufAndMoveToEnd();
+        }
+        endEdit_ = false;
+    }
     if (focusComposer_) {
         ImGui::SetKeyboardFocusHere();
         focusComposer_ = false;
@@ -2225,6 +2395,18 @@ void CreateWorkspace::drawComposer() {
         std::string* text;
         bool* toEnd;
     } box{&draft_, &cursorToEnd_};
+    // ADR-3423: Cmd+V with a picture on the clipboard. Looked at before the field reads the key: when the picture is taken,
+    // the key is locked away from the field, which would otherwise paste the address a browser puts beside it.
+    if (pictureKeyHeld_ && !ImGui::IsKeyDown(ImGuiKey_V)) {
+        pictureKeyHeld_ = false;
+    }
+    if (!pictureKeyHeld_ && ImGui::GetActiveID() == ImGui::GetID("##message") &&
+        ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) { // Ctrl is Cmd here (ConfigMacOSXBehaviors)
+        pictureKeyHeld_ = pasteAttachment();
+    }
+    if (pictureKeyHeld_) {
+        ImGui::SetKeyOwner(ImGuiKey_V, ImGui::GetID("##message-paste"), ImGuiInputFlags_LockThisFrame);
+    }
     const bool entered = ImGui::InputTextMultiline(
         "##message", draft_.data(), draft_.capacity() + 1, ImVec2(boxW, h),
         ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_EnterReturnsTrue |

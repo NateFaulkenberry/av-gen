@@ -107,6 +107,7 @@ private:
     void drawClaudeAgents(); // ADR-2451: Settings > Claude > Agents
     void drawFilmReader();   // ADR-3296: Settings > Filmed takes
     void drawClaudeFolders(); // ADR-3085: Settings > Claude > Readable folders
+    void drawClaudeNotice();  // ADR-3424
     void drawAdvanced();
 
     Section section_ = Section::General;

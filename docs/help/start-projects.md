@@ -63,6 +63,15 @@ name, those of matching size first, and — when a hash was stored — only a ca
 match. A successful relink is reported as a warning, naming both paths. A file that cannot be found
 is reported as missing and **the rest of the project still loads**.
 
+## When the agents can't work in a project
+
+The agents can work in the open project's folder, wherever it is, with three exceptions: the folder can't be changed, the project
+was moved or deleted while it was open, or the folder is in a place AV Gen keeps agents out of. Create then says so above the
+message box and **Send** is off. What you type stays. **Save a Copy...** saves the project somewhere else, and you can send at once.
+
+If the project uses files that are outside its folder, a line says how many. You can still send. **Import into Project** brings
+audio in.
+
 ## Export for Sharing
 
 **File ▸ Export for Sharing...** makes a copy of the project to give to someone: one item, `Name.avgen`. Choose its name and

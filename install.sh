@@ -549,8 +549,8 @@ assistant_choice() {
     gap
     if [ $OFFER_GEMINI = 1 ]; then
         say "1  ${B}Claude${R}, from Anthropic. It needs a paid Claude plan or an Anthropic Console account."
-        say "2  ${B}Gemini${R}, from Google. New in AV Gen. It needs a Google account: a free one works, and Google"
-        say "   limits how much you can use it each week."
+        say "2  ${B}Gemini${R}, from Google. It needs a Google account: a free one works, and Google limits how much"
+        say "   you can use it each week."
         say "3  ${B}Both${R}"
         say "4  ${B}None for now${R}"
         gap
@@ -727,16 +727,17 @@ claude_step() {
     say "${B}What Claude can see and do inside AV Gen${R}"
     say "• ${B}Leaves your Mac:${R} your messages, notes and attached files, pictures of your scene, and"
     say "  any file Claude reads are sent to Anthropic, under the terms of your Claude account."
-    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen. You can add more in"
-    say "  Settings > Claude > Readable folders. Passwords, keys and Claude's own sign-in folder stay"
-    say "  closed."
+    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen, and Downloads for files to bring"
+    say "  into the project. You can add or remove folders in Settings > Claude > Readable folders."
+    say "  Passwords, keys and Claude's own sign-in folder stay closed."
     say "• ${B}Changes it makes:${R} it edits the open project and writes 3D files into that project."
     say "  It has no general file editing and no Terminal. Undo works, but keep copies."
     say "• ${B}Scripts:${R} it writes and runs scripts in Blender and Houdini, closed off from your other"
     say "  files and the internet. If you have Substance 3D Painter, it runs with fixed steps instead,"
     say "  without that wall."
-    say "• ${B}The web:${R} it can search and read web pages. A page can contain text that tries to"
-    say "  mislead it, so check results and don't leave private files in the folders above."
+    say "• ${B}The web:${R} it can search and read web pages, and download pictures, models and textures"
+    say "  from them into your project. A page can contain text that tries to mislead it, so check"
+    say "  results and don't leave private files in the folders above."
     say "• It makes mistakes, and it can work for a long time and use your allowance while you are away."
     gap
     if ! yes_no accept_claude "Do you accept these risks and want to use Claude in AV Gen?" no accept; then
@@ -819,10 +820,10 @@ cp \"\$t/antigravity\" \"$HOME/.local/bin/.agy.new\"; mv \"$HOME/.local/bin/.agy
 gemini_step() {
     step "Gemini"
     say "You describe a scene and Gemini builds it: the scene, the 3D models, how it follows the music."
-    say "This is new in AV Gen. It works through Antigravity CLI (agy), Google's command-line tool, with"
-    say "your Google account. You must be 18 or older, in a country where Google offers it. A free account"
-    say "works. Personal plans have usage limits, and large scenes can use a lot of them. A work or school"
-    say "account works only if its administrator has set Antigravity up."
+    say "It works through Antigravity CLI (agy), Google's command-line tool, with your Google account. You"
+    say "must be 18 or older, in a country where Google offers it. A free account works. Personal plans"
+    say "have usage limits, and large scenes can use a lot of them. A work or school account works only if"
+    say "its administrator has set Antigravity up."
     gap
     say "${B}What Gemini can see and do inside AV Gen${R}"
     say "• ${B}Leaves your Mac:${R} your messages, notes and attached files, pictures of your scene, and"
@@ -836,14 +837,16 @@ gemini_step() {
     say "• ${B}Turning that off:${R} run ${B}agy${R} in Terminal, type /config and switch off Enable Telemetry. Google"
     say "  still uses your data to run the service, handle feedback and keep it safe. Google doesn't say"
     say "  whether people can still view it."
-    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen. You can add or remove folders in"
-    say "  Settings > Gemini > Readable folders. Passwords, keys and sign-in folders stay closed."
+    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen, and Downloads for files to bring"
+    say "  into the project. You can add or remove folders in Settings > Gemini > Readable folders."
+    say "  Passwords, keys and sign-in folders stay closed."
     say "• ${B}Changes it makes:${R} it edits the open project. Undo works, but keep copies."
     say "• ${B}Scripts:${R} it writes and runs scripts in Blender and Houdini, closed off from your other files"
     say "  and the internet. If you have Substance 3D Painter, it runs with fixed steps instead, without"
     say "  that wall."
-    say "• ${B}The web:${R} it can search the web, and it can't open pages. What it finds can contain text that"
-    say "  tries to mislead it, so check results and don't leave private files in the folders above."
+    say "• ${B}The web:${R} it can search the web, read public web pages, and download pictures, models and"
+    say "  textures into your project. The address of a page it opens goes to that site. A page can contain"
+    say "  text that tries to mislead it, so check results and don't leave private files in the folders above."
     say "• It makes mistakes, and it can work for a long time and use your allowance while you are away."
     gap
     if ! yes_no accept_gemini "Do you accept these risks and want to use Gemini in AV Gen?" no accept; then
@@ -1936,7 +1939,9 @@ from_package() { # app | everything | add | claude | gemini | both | blackhole
             [ -n "$SETUP" ] || { SETUP=only; keep_setup; }
             echo app > "$ST/way"
             rm -f "$ST/going"
-            make_command ;;
+            make_command
+            # Last, and only a help: macOS may guard Documents, and the installation does not depend on it.
+            [ $REHEARSE = 1 ] || [ -d "$PROJECTS" ] || mkdir -p "$PROJECTS" 2>/dev/null || true ;;
         everything)
             SETUP=everything
             keep_setup

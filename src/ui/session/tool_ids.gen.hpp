@@ -217,6 +217,7 @@ inline constexpr ToolId overlay_list{.name = "overlay.list", .domain = "overlay"
 inline constexpr ToolId overlay_remove{.name = "overlay.remove", .domain = "overlay", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId project_set_live_mode{.name = "project.set_live_mode", .domain = "project", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 inline constexpr ToolId midi_list_mappings{.name = "midi.list_mappings", .domain = "midi", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId midi_recent_controls{.name = "midi.recent_controls", .domain = "midi", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId midi_add_mapping{.name = "midi.add_mapping", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 inline constexpr ToolId midi_set_mapping{.name = "midi.set_mapping", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 inline constexpr ToolId midi_remove_mapping{.name = "midi.remove_mapping", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
@@ -225,7 +226,7 @@ inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 211> kAll{
+inline constexpr std::array<ToolId, 212> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -431,6 +432,7 @@ inline constexpr std::array<ToolId, 211> kAll{
     overlay_remove,
     project_set_live_mode,
     midi_list_mappings,
+    midi_recent_controls,
     midi_add_mapping,
     midi_set_mapping,
     midi_remove_mapping,

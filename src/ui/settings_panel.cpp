@@ -7,6 +7,7 @@
 #include "app/interactive_resolution.hpp"
 #include "app/claude_accounts.hpp"
 #include "ai/gemini_roles.hpp"
+#include "ui/claude_notice.hpp"
 #include "ui/google_notice.hpp"
 #include "app/settings.hpp"
 #include "ui/kit/fonts.hpp"
@@ -672,6 +673,41 @@ void SettingsPanel::drawClaude() {
                         "or a token: Claude Code keeps each account's sign-in in that account's own folder.");
     drawClaudeAgents();
     drawClaudeFolders();
+    drawClaudeNotice();
+}
+
+// ADR-3424: the last two sections of the page. Nothing here is agreed to or switches anything.
+void SettingsPanel::drawClaudeNotice() {
+    namespace cl = ui::anthropic;
+    const auto items = [](const std::vector<std::pair<std::string, std::string>>& text) {
+        for (const auto& [heading, words] : text) {
+            ImGui::Spacing();
+            kit::strong(heading.c_str());
+            ImGui::TextWrapped("%s", words.c_str());
+        }
+        ImGui::Spacing();
+    };
+    sectionHeading(cl::kSentTitle);
+    items(cl::sentText());
+    // A button that does not fit beside the one before it goes under it.
+    const auto link = [this](const char* label, const char* url, bool first) {
+        if (!first) {
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float wide = ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f;
+            const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+            if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + wide <= right) {
+                ImGui::SameLine();
+            }
+        }
+        if (ImGui::Button(label) && openUrl) {
+            openUrl(url);
+        }
+    };
+    link("Privacy settings", cl::kPrivacyUrl, true);
+    link("Anthropic's terms", cl::kConsumerTermsUrl, false);
+    link("Terms for organizations", cl::kCommercialTermsUrl, false);
+    sectionHeading(cl::kAbilitiesTitle);
+    items(cl::abilitiesText());
 }
 
 void SettingsPanel::drawClaudeFolders() {
@@ -1109,14 +1145,6 @@ void SettingsPanel::drawGemini() {
         gemini->refresh();
     }
 
-    // ---- what goes to Google ----
-    sectionHeading("What goes to Google");
-    googleNotice();
-    changed |= ImGui::Checkbox("I have read this and agree", &gs.noticeAccepted);
-    if (ImGui::Button("Google's terms") && openUrl) {
-        openUrl(gm::kTermsUrl);
-    }
-
     // ---- agents ----
     sectionHeading("Agents", "The orchestrator can hand work to these");
     if (ImGui::BeginTable("##gemini-agents", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) {
@@ -1160,6 +1188,13 @@ void SettingsPanel::drawGemini() {
     }
     drawArtApps(gs.art.enabled);
     drawClaudeFolders();
+
+    // ---- what goes to Google ----
+    sectionHeading("What goes to Google");
+    googleNotice();
+    if (ImGui::Button("Google's terms") && openUrl) {
+        openUrl(gm::kTermsUrl);
+    }
 }
 
 void SettingsPanel::poll() {

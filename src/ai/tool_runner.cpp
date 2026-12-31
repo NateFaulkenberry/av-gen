@@ -2,6 +2,7 @@
 #include "ai/approval_tools.hpp"
 
 #include "ai/director_tools.hpp"
+#include "ai/web_tools.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "core/log.hpp"
@@ -41,7 +42,10 @@ json refusal(ToolErrorCode code, std::string message, std::string recovery = {})
 
 // A short subject for a call, for the thread's activity row: the first of the usual "which thing" arguments, then its
 // value when it is a scalar ("fog.color -> [1, 0.6, 0.3]"). Cut at 72 bytes on a character boundary.
-std::string callTarget(const json& arguments) {
+std::string callTarget(const std::string& tool, const json& arguments) {
+    if (isWebTool(tool)) {
+        return readingAddress(arguments); // whole: it is where something could be sent out
+    }
     if (!arguments.is_object()) {
         return {};
     }
@@ -450,11 +454,11 @@ void ToolRunner::runOne(Pending& pending, bool art) {
         Activity a;
         a.kind = ActivityKind::ToolStarted;
         a.title = call.tool;
-        a.detail = definition != nullptr ? definition->definition.title : "unknown tool";
+        a.detail = isWebTool(call.tool) ? readingWords(call.arguments) : definition != nullptr ? definition->definition.title : "unknown tool";
         a.iteration = turn_.load(std::memory_order_relaxed);
         a.agent = call.role;
         a.delegation = delegation;
-        a.target = callTarget(call.arguments);
+        a.target = callTarget(call.tool, call.arguments);
         a.mutates = definition != nullptr && definition->definition.annotations.mutatesProject;
         a.dryRun = dryRun;
         task->append(std::move(a));
@@ -482,7 +486,7 @@ void ToolRunner::runOne(Pending& pending, bool art) {
         a.iteration = turn_.load(std::memory_order_relaxed);
         a.agent = call.role;
         a.delegation = delegation;
-        a.target = callTarget(call.arguments);
+        a.target = callTarget(call.tool, call.arguments);
         a.mutates = definition != nullptr && definition->definition.annotations.mutatesProject;
         a.dryRun = dryRun;
         task->append(std::move(a));

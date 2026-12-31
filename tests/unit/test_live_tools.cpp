@@ -2,6 +2,7 @@
 // No device is opened: MIDI bytes are injected (ControlHub::injectMidi) and the audio input, where a case needs one, is
 // the synthetic capture backend standing in for the input the person opens.
 
+#include "ai/agent_roles.hpp"
 #include "ai/transaction.hpp"
 #include "api/session.hpp"
 #include "app/ai_edit_sink.hpp"
@@ -1476,4 +1477,206 @@ TEST_CASE("a person's own reads never wait for the copy, and show what is played
         CHECK(r.result.dump().find("held back") == std::string::npos);
     }
     CHECK(rig.engine.seenCopiesStarted() == copies);
+}
+
+// ---- midi.recent_controls (ADR-3440): what the person is touching ----------------------------------------------------
+
+namespace {
+
+void send(Rig& rig, std::initializer_list<std::uint8_t> bytes, const std::string& device = "Desk") {
+    const std::vector<std::uint8_t> b(bytes);
+    rig.engine.control().injectMidi(b, device);
+    rig.frames(1);
+}
+
+json recent(Rig& rig, const json& args = json::object()) { return rig.ok("midi.recent_controls", args); }
+
+} // namespace
+
+TEST_CASE("one knob moved is one control, in the words a mapping takes", "[live-tools][midi][adr3440]") {
+    Rig rig;
+    send(rig, {0xB2, 74, 40});
+    send(rig, {0xB2, 74, 12});
+    send(rig, {0xB2, 74, 100});
+    send(rig, {0xB2, 74, 90});
+    const json read = recent(rig);
+    CHECK(read.at("listening") == true);
+    CHECK(read.at("devices") == json::array({"Desk"}));
+    CHECK(read.at("note") == "");
+    CHECK(read.at("keys").empty());
+    REQUIRE(read.at("controls").size() == 1);
+    const json& c = read.at("controls").at(0);
+    CHECK(c.at("kind") == "cc");
+    CHECK(c.at("number") == 74);
+    CHECK(c.at("midiChannel") == 3);
+    CHECK(c.at("device") == "Desk");
+    CHECK(c.at("value") == 90);
+    CHECK(c.at("lowest") == 12);
+    CHECK(c.at("highest") == 100);
+    CHECK(c.at("endless") == false);
+    CHECK(c.at("mappable") == true);
+    CHECK(c.at("mappedTo").empty());
+    CHECK(c.at("secondsAgo").get<double>() < 5.0);
+}
+
+TEST_CASE("two knobs moved are two controls, the newest first", "[live-tools][midi][adr3440]") {
+    Rig rig;
+    send(rig, {0xB0, 20, 1});
+    send(rig, {0xB0, 21, 2});
+    send(rig, {0xB0, 20, 3}); // moved last
+    send(rig, {0xE0, 0, 96}); // the pitch wheel
+    const json controls = recent(rig).at("controls");
+    REQUIRE(controls.size() == 3);
+    CHECK(controls.at(0).at("kind") == "pitchBend");
+    CHECK(controls.at(0).at("value") == 96 * 128);
+    CHECK_FALSE(controls.at(0).contains("number"));
+    CHECK(controls.at(1).at("number") == 20);
+    CHECK(controls.at(1).at("lowest") == 1);
+    CHECK(controls.at(1).at("highest") == 3);
+    CHECK(controls.at(2).at("number") == 21);
+}
+
+TEST_CASE("keys are apart from knobs, and system messages are not listed", "[live-tools][midi][adr3440]") {
+    Rig rig;
+    send(rig, {0x90, 60, 80});  // held
+    send(rig, {0x90, 62, 40});
+    send(rig, {0x80, 62, 0});   // let go
+    send(rig, {0xD0, 55});      // pressure of the held key
+    send(rig, {0xB0, 74, 10});
+    send(rig, {0xF8});          // clock
+    send(rig, {0xFE});          // active sensing
+    send(rig, {0xFA});          // start
+    send(rig, {0xB0, 0, 1});    // bank select
+    send(rig, {0xC0, 5});       // program change
+    send(rig, {0xB0, 123, 0});  // all notes off
+    const json read = recent(rig);
+    REQUIRE(read.at("controls").size() == 1);
+    CHECK(read.at("controls").at(0).at("number") == 74);
+    const json& keys = read.at("keys");
+    REQUIRE(keys.size() == 3);
+    CHECK(keys.at(0).at("kind") == "pressure");
+    CHECK(keys.at(1).at("kind") == "note");
+    CHECK(keys.at(1).at("number") == 62);
+    CHECK(keys.at(1).at("held") == false);
+    CHECK(keys.at(1).at("value") == 40);
+    CHECK(keys.at(2).at("number") == 60);
+    CHECK(keys.at(2).at("held") == true);
+}
+
+TEST_CASE("with no device, or nothing moved lately, the answer says so", "[live-tools][midi][adr3440]") {
+    Rig rig;
+    json read = recent(rig);
+    CHECK(read.at("listening") == false);
+    CHECK(read.at("devices").empty());
+    CHECK(read.at("controls").empty());
+    CHECK(read.at("note").get<std::string>().find("No MIDI device") != std::string::npos);
+
+    send(rig, {0xB0, 74, 10});
+    control::MidiMonitor& monitor = rig.engine.control().monitor();
+    const control::MidiMessage moved = monitor.row(monitor.size() - 1).message;
+    monitor.clear();
+    monitor.push(moved, rig.engine.control().clockSeconds() - 100.0, 0, false);
+    read = recent(rig);
+    CHECK(read.at("listening") == true);
+    CHECK(read.at("controls").empty());
+    CHECK(read.at("note") == "Nothing was moved in the last 30 seconds.");
+    CHECK(recent(rig, {{"withinSeconds", 600}}).at("controls").size() == 1);
+
+    rig.engine.control().injectMidiRemoval("Desk");
+    rig.frames();
+    CHECK(recent(rig).at("listening") == false);
+}
+
+TEST_CASE("a control that is already mapped says to what, and by whom", "[live-tools][midi][adr3440]") {
+    Rig rig;
+    const std::string theirs = rig.learn(74, "macros/drive");
+    send(rig, {0xB0, 74, 10});
+    send(rig, {0xB0, 75, 10});
+    const json controls = recent(rig).at("controls");
+    REQUIRE(controls.size() == 2);
+    CHECK(controls.at(0).at("mappedTo").empty());
+    const json& mapped = controls.at(1).at("mappedTo");
+    REQUIRE(mapped.size() == 1);
+    CHECK(mapped.at(0).at("id") == theirs);
+    CHECK(mapped.at(0).at("target") == "macros/drive");
+    CHECK(mapped.at(0).at("madeBy") == "person");
+}
+
+TEST_CASE("an endless knob is told from a knob with ends", "[live-tools][midi][adr3440]") {
+    const auto one = [](std::initializer_list<int> values) {
+        Rig rig;
+        for (const int v : values) {
+            send(rig, {0xB0, 30, static_cast<std::uint8_t>(v)});
+        }
+        return recent(rig).at("controls").at(0);
+    };
+    CHECK(one({1, 1, 127, 127}).at("encoder") == "relative-2c");
+    CHECK(one({65, 65, 63}).at("encoder") == "relative-offset");
+    CHECK(one({1, 1, 65, 66}).at("encoder") == "relative-sign");
+    const json oneWay = one({1, 1, 1});
+    CHECK(oneWay.at("endless") == true);
+    CHECK_FALSE(oneWay.contains("encoder")); // two kinds send this
+    CHECK(one({1, 2, 3, 4, 5}).at("endless") == false); // a knob near the bottom of its travel
+    CHECK(one({62, 66, 67}).at("endless") == false);    // a knob turned fast through the middle
+    CHECK(one({127, 0, 127, 0}).at("endless") == false); // a button
+
+    control::MidiMonitor monitor; // the panel's "every message" view keeps one row each
+    monitor.setCoalesce(false);
+    control::MidiMessage m;
+    m.kind = control::MidiKind::ControlChange;
+    m.data1 = 30;
+    m.data2 = 127;
+    monitor.push(m, 1.0, 0, false);
+    m.data2 = 1;
+    monitor.push(m, 1.1, 0, false);
+    monitor.push(m, 1.2, 0, false);
+    const auto found = control::midiRecentControls(monitor, 2.0, 30.0);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].endless);
+    CHECK(found[0].encoder == "relative-2c");
+    CHECK(found[0].low == 1);
+    CHECK(found[0].high == 127);
+}
+
+TEST_CASE("a knob moved while an agent works is heard, and still changes nothing saved", "[live-tools][midi][adr3440]") {
+    Apart rig;
+    rig.look();
+    rig.cc(1, 127);
+    REQUIRE(rig.engine.playingApart());
+    // Answered at the first ask: it reads the controller, not the copy of the project without the playing.
+    CHECK(rig.s->call("midi.recent_controls", json::object()).success);
+    const json read = recent(rig);
+    REQUIRE(read.at("controls").size() == 1);
+    CHECK(read.at("controls").at(0).at("number") == 1);
+    CHECK(read.at("controls").at(0).at("value") == 127);
+    CHECK(read.at("controls").at(0).at("mappedTo").at(0).at("target") == "macros/drive");
+    CHECK(rig.engine.playingApart());
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+}
+
+TEST_CASE("the knob being touched is mapped to a new macro from the tool's own answer", "[live-tools][midi][adr3440]") {
+    Rig rig;
+    send(rig, {0xB4, 74, 3});
+    const json c = recent(rig).at("controls").at(0);
+    rig.ok("signal.create_source",
+           {{"kind", "macro"}, {"name", "made"}, {"settings", {{"knobs", json::array({{{"name", "glow"}}})}}}});
+    rig.ok("midi.add_mapping", {{"kind", c.at("kind")},
+                                {"number", c.at("number")},
+                                {"midiChannel", c.at("midiChannel")},
+                                {"parameter", "macros/glow"},
+                                {"curve", "linear"}});
+    send(rig, {0xB4, 74, 127});
+    rig.frames();
+    CHECK(rig.base("macros/glow") == Approx(1.0f));
+    CHECK(recent(rig).at("controls").at(0).at("mappedTo").at(0).at("madeBy") == "assistant");
+}
+
+TEST_CASE("the reviewer is not given the recent controls, the orchestrator and engine agent are",
+          "[live-tools][midi][adr3440]") {
+    ai::ToolRegistry tools;
+    api::registerLiveTools(tools);
+    REQUIRE(tools.find("midi.recent_controls") != nullptr);
+    CHECK(ai::roleMayCall("avgen", "midi.recent_controls", tools));
+    CHECK(ai::roleMayCall("engine", "midi.recent_controls", tools));
+    CHECK_FALSE(ai::roleMayCall(ai::kReviewerRole, "midi.recent_controls", tools));
 }

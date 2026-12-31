@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A local HTTPS server for the reference.fetch_image and reference.fetch_file tests: never the real internet.
+"""A local HTTPS server for the reference.fetch_image, reference.fetch_file and web.read_page tests: never the real internet.
 
 usage: fetch_test_server.py CERT KEY FILES_DIR PORT_FILE LOG_FILE
 
@@ -9,6 +9,8 @@ Listens on 127.0.0.1 on a free port (written to PORT_FILE once listening). Serve
   /setcookie             302 to /ok.png with a Set-Cookie header (the client must not send it back)
   /big                   30 MB streamed with no Content-Length
   /big-declared          a Content-Length of 30 MB
+  /as?type=T&file=NAME   NAME with exactly the Content-Type T ("" sends none)
+  /slow                  headers, and then a byte a second
   /zip/KIND              a .zip made here (reference.fetch_file): ok, slip (an entry "../evil.bvh"), abs (an entry
                          "/tmp/evil.bvh"), nomodel (text only)
 Every request's path and headers are appended to LOG_FILE as one JSON line.
@@ -20,6 +22,7 @@ import json
 import ssl
 import sys
 import struct
+import time
 import urllib.parse
 import zipfile
 import zlib
@@ -112,6 +115,26 @@ def main():
             elif path.startswith("/chain/"):
                 n = int(path.split("/")[2])
                 self.send(302, headers={"Location": "/chain/%d" % (n + 1)})
+            elif path == "/as":
+                want = urllib.parse.parse_qs(url.query, keep_blank_values=True)
+                with open(files_dir + "/" + want["file"][0].replace("/", ""), "rb") as f:
+                    body = f.read()
+                try:
+                    self.send(200, body, {"Content-Type": want["type"][0]} if want["type"][0] else {})
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                    self.close_connection = True  # a client that wants no more of it
+            elif path == "/slow":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    for _ in range(60):
+                        self.wfile.write(b"<p>")
+                        time.sleep(1)
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                    pass
+                self.close_connection = True
             elif path == "/setcookie":
                 self.send(302, headers={"Location": "/ok.png", "Set-Cookie": "session=secret; Path=/"})
             elif path == "/big":

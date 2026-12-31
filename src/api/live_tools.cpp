@@ -3,6 +3,7 @@
 //   project.set_live_mode   `sonic.live`, on or off. Turning it on switches live input on as signals only: no capture
 //                           device is opened, no MIDI input chosen and no transport started (the person does those).
 //   midi.list_mappings      every mapping of the project and the scene, with who made it and whether it applies.
+//   midi.recent_controls    what the person moved lately (the live monitor), in midi.add_mapping's words.
 //   midi.add_mapping        a CC, note, note range, pitch bend or pressure to a parameter, a macro knob or a control
 //   midi.set_mapping        channel.
 //   midi.remove_mapping
@@ -31,6 +32,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <vector>
@@ -248,6 +250,103 @@ std::vector<const control::MidiBinding*> takenOver(const control::ControlMap& be
         }
     }
     return out;
+}
+
+// ---- what the person is touching -------------------------------------------------------------------------------------
+
+constexpr double kRecentSeconds = 30.0;
+
+json recentJson(const app::Engine& engine, const control::MidiRecentControl& c, double now) {
+    const app::ControlHub& hub = engine.control();
+    const control::MidiMessage& m = c.message;
+    const std::vector<control::MidiDeviceSlot>& devices = hub.midiDevices();
+    using K = control::MidiKind;
+    json j{{"midiChannel", m.channel + 1},
+           {"device", m.device < devices.size() ? devices[m.device].name : std::string()},
+           {"secondsAgo", std::round(std::max(0.0, now - c.seconds) * 10.0) / 10.0},
+           {"value", c.value},
+           {"lowest", c.low},
+           {"highest", c.high}};
+    bool mappable = true;
+    switch (m.kind) {
+    case K::ControlChange: j["kind"] = "cc"; j["number"] = m.data1; break;
+    case K::NoteOn: j["kind"] = "note"; j["number"] = m.data1; j["held"] = c.held; break;
+    case K::PolyPressure: j["kind"] = "polyPressure"; j["number"] = m.data1; break;
+    case K::PitchBend: j["kind"] = "pitchBend"; break;
+    case K::ChannelPressure: j["kind"] = "pressure"; break;
+    default:
+        j["kind"] = m.kind == K::Rpn ? "rpn" : "nrpn";
+        j["number"] = m.param;
+        mappable = false;
+        break;
+    }
+    j["mappable"] = mappable;
+    if (m.kind == K::ControlChange) {
+        j["endless"] = c.endless;
+        if (!c.encoder.empty()) {
+            j["encoder"] = c.encoder;
+        }
+    }
+    if (m.device < devices.size() && !devices[m.device].connected) {
+        j["disconnected"] = true;
+    }
+    if (c.switchedOff) {
+        j["switchedOff"] = true;
+    }
+    json mapped = json::array();
+    const control::MidiBinding source = control::midiBindingFromMessage(m, devices, false, false, false);
+    for (const control::MidiBinding* b : control::midiCollisions(hub.activeMap(), engine.midiSceneKey(), source)) {
+        mapped.push_back(json{{"id", b->id}, {"target", targetText(b->target)}, {"madeBy", madeBy(*b)}});
+    }
+    j["mappedTo"] = std::move(mapped);
+    return j;
+}
+
+ToolResult recentControls(const json& args, ai::ToolContext& ctx) {
+    app::Engine& engine = ctx.engine();
+    const app::ControlHub& hub = engine.control();
+    const double within = args.value("withinSeconds", kRecentSeconds);
+    const double now = hub.clockSeconds();
+    json controls = json::array();
+    json keys = json::array();
+    for (const control::MidiRecentControl& c : control::midiRecentControls(hub.monitor(), now, within)) {
+        const control::MidiKind k = c.message.kind;
+        const bool key = k == control::MidiKind::NoteOn || k == control::MidiKind::PolyPressure ||
+                         k == control::MidiKind::ChannelPressure;
+        (key ? keys : controls).push_back(recentJson(engine, c, now));
+    }
+    json devices = json::array();
+    bool connected = false;
+    for (const control::MidiDeviceSlot& d : hub.midiDevices()) {
+        if (d.connected) {
+            connected = true;
+            if (hub.deviceEnabled(static_cast<std::uint16_t>(&d - hub.midiDevices().data()))) {
+                devices.push_back(d.name);
+            }
+        }
+    }
+    const bool listening = !devices.empty();
+    std::string note;
+    if (engine.takeRun() != nullptr) {
+        note = "A recorded take is playing: what is moved now is not heard. Stop it first.";
+    } else if (!listening && connected) {
+        note = "Every connected MIDI device is switched off on this machine (MIDI panel).";
+    } else if (!listening && hub.status().midiOpen) {
+        note = "No MIDI device is connected.";
+    } else if (!listening) {
+        note = "No MIDI device is being listened to in this session: nothing that is moved is heard. The person "
+               "connects one and switches MIDI on in the MIDI panel.";
+    } else if (controls.empty() && keys.empty()) {
+        note = fmt::format("Nothing was moved in the last {} seconds.", within);
+    }
+    const std::string summary = fmt::format("{} control(s) and {} key(s) moved lately", controls.size(), keys.size());
+    json out{{"controls", std::move(controls)},
+             {"keys", std::move(keys)},
+             {"listening", listening},
+             {"devices", std::move(devices)},
+             {"withinSeconds", within},
+             {"note", note}};
+    return ToolResult::ok(std::move(out), note.empty() ? summary : note);
 }
 
 // The control map with `map`'s mappings and channels, installed through the one block writer.
@@ -731,6 +830,25 @@ void registerLiveTools(ai::ToolRegistry& registry) {
                      {"audioInput", openInput(engine)}};
             return ToolResult::ok(std::move(out), summary);
         });
+
+    addTool(
+        registry, "midi.recent_controls", "See which MIDI control was just moved",
+        "What the person moved on their MIDI devices lately, newest first, one entry per control: `controls` (knobs, "
+        "faders, wheels, buttons) and, apart from them, `keys` (notes and key pressure). `kind`, `number` and "
+        "`midiChannel` are what midi.add_mapping takes; a kind with `mappable: false` is for the person to learn in "
+        "the MIDI panel. `value`, `lowest` and `highest` are as sent (0 to 127, pitch wheel 0 to 16383). `endless` "
+        "is a relative knob: map it with `encoder` (absent: ask them to turn it both ways and read again). `mappedTo` "
+        "lists what already uses it and who made that. It reads what has already arrived and does not wait: ask the "
+        "person to move the control, then call it.",
+        schema::object({{"withinSeconds", schema::number("How far back to look (default 30)", 1.0, 600.0)}}),
+        schema::object({{"controls", schema::array(schema::object(json::object(), {}, true), "Newest first")},
+                        {"keys", schema::array(schema::object(json::object(), {}, true), "Newest first")},
+                        {"listening", schema::boolean("A connected device is being listened to")},
+                        {"devices", schema::array(schema::string("A device's name"), "The devices listened to")},
+                        {"withinSeconds", schema::number("How far back this looked")},
+                        {"note", schema::string("Why there is nothing, or cannot be; empty otherwise")}},
+                       {"controls", "keys", "listening", "devices", "withinSeconds", "note"}),
+        readAnnotations(), recentControls);
 
     addTool(
         registry, "midi.add_mapping", "Add a MIDI mapping",
