@@ -110,9 +110,7 @@ public:
     // ADR-3400: Gemini beside Claude. `chooseAssistant` says why it could not ("" when it is now the one in use).
     std::function<AssistantFacts()> assistantFacts;
     std::function<std::string(ai::AssistantKind)> chooseAssistant;
-    std::function<void()> acceptGoogleNotice;
     std::function<void()> signInGemini;
-    std::function<void()> openGoogleTerms;
 
     // C1 notes (ADR-2277 amendment): what the notes need from Studio. `openNote` is D1's hook (ADR-2368): the note's node,
     // opened in Inspect. `pickViewport` asks the viewport's id target for the node under (u, v) of the picture; Studio
@@ -126,6 +124,14 @@ public:
     std::function<void(const std::filesystem::path& file)> reveal;
     // The native multi-file picker (Application): calls back with every path chosen, none on Cancel.
     std::function<void(std::function<void(std::vector<std::string>)>)> pickFiles;
+    // ADR-3423: the clipboard, for Cmd+V in the message box; null: text only, as ImGui pastes it.
+    platform::Pasteboard* pasteboard = nullptr;
+    // ADR-3422: whether the agents can work on the open project, asked each frame; unset: they can.
+    std::function<AgentAccess()> agentAccess;
+    std::function<void()> importOutside; // Overview's "Import all"
+    // Moves when the world is replaced (a project opened or made). Save As does not move it, so what is in the message box
+    // stays there for the copy.
+    std::function<std::uint64_t()> worldGeneration;
 
     explicit CreateWorkspace(std::string runToken);
 
@@ -231,11 +237,19 @@ public:
         return out;
     }
     [[nodiscard]] float composerBoxHeightNow() const { return composerBoxH_; }
+    // ADR-3422: what the line above the message box says now ("": no line).
+    [[nodiscard]] std::string accessLine() const;
 
     // Files attached to the next message. A model or audio file goes in through the project's import tools (assets/models,
     // audio); anything else is copied into the project's references/. Each shows as a chip until the message is sent.
     // False when nothing could be attached (no project folder yet).
     bool attachFiles(const std::vector<std::string>& paths);
+    // ADR-3423: what the clipboard holds is attached, when that is a picture or picture files. False: it is for the
+    // message box as text.
+    bool pasteAttachment();
+    // Edit > Paste while Create shows: a picture is attached, words are added to the message. False: the clipboard has
+    // neither.
+    bool pasteFromMenu();
     // Whether a dropped file would be taken as an attachment: a project with a folder is open.
     [[nodiscard]] bool canAttach() const;
     // The chips, as project-relative paths (empty while a file is still being imported or unpacked). An attached archive
@@ -257,6 +271,10 @@ private:
     // Undo steps for drawings that were sent, or whose result is gone, are taken out of the history (no dead steps).
     void pruneDrawingUndo(const std::set<std::string>* presentJobs);
     void drawAttachments();
+    void drawAccessLine();
+    [[nodiscard]] float accessLineHeight() const;
+    // The same world under another name (Save As): the words and the attached files go with it.
+    void carryComposer();
     void removeAttachment(std::size_t index);
     [[nodiscard]] const Iteration* selected() const;
     [[nodiscard]] std::string accountLabel(const std::string& id) const;
@@ -344,6 +362,9 @@ private:
     CreateModel model_;
     NotesController notes_;
     std::uint64_t seenResets_ = 0;
+    AgentAccess access_;
+    std::optional<std::uint64_t> seenWorld_;
+    std::map<std::string, std::size_t> outsideDismissed_; // by project file: the count that was put away
     // Panel-local state, cleared on a project reset.
     std::string selectedId_; // the iteration Details shows; empty: the newest
     std::string draft_; // as typed or pasted, however long (the field grows it through a resize callback)
@@ -351,6 +372,9 @@ private:
     int noteEnterSeen_ = -1;       // `NotesController::enteredAt` already acted on
     bool cursorToEnd_ = false;     // the message box's cursor goes to the end of what is in it
     bool focusComposer_ = false;
+    std::string menuPaste_;       // words from Edit > Paste, put in the box when it is next drawn
+    bool endEdit_ = false;        // the box's words were changed from outside: its own copy of them is let go
+    bool pictureKeyHeld_ = false; // Cmd+V pasted a picture and V is still down: its repeats are not text
     bool detailsOpen_ = false;
     std::string status_;
     // ADR-3088: an archive being unpacked off the main thread. `cancel` stops it; the result is taken once `ready`.

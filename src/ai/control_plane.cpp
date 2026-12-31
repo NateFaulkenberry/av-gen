@@ -196,11 +196,6 @@ GeminiSetup ControlPlane::gemini() const {
     return geminiSetup_;
 }
 
-void ControlPlane::allowProjectForGemini(std::optional<fs::path> folder) {
-    const std::lock_guard lock(configMutex_);
-    geminiProject_ = std::move(folder);
-}
-
 void ControlPlane::setHandover(std::function<std::string(AssistantKind)> handover) {
     const std::lock_guard lock(configMutex_);
     handover_ = std::move(handover);
@@ -279,12 +274,6 @@ std::string ControlPlane::unconfiguredReason(AssistantKind kind) const {
     if (kind == AssistantKind::Gemini) {
         if (geminiSetup_.executable.empty()) {
             return "Antigravity CLI is not installed";
-        }
-        if (!geminiSetup_.noticeAccepted) {
-            return "you have not agreed yet to what goes to Google";
-        }
-        if (geminiProject_ != project_) {
-            return "you have not agreed yet to sending this project to Google";
         }
         return relay_.empty() ? "this session cannot reach the engine from Gemini" : std::string{};
     }

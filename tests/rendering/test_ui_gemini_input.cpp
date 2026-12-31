@@ -1,13 +1,15 @@
-// ADR-3400: choosing Gemini, agreeing to what goes to Google and sending, by REAL ImGui mouse and keyboard input through the
+// ADR-3400: choosing Gemini and sending, and the notices at the bottom of Settings, by REAL ImGui mouse and keyboard input through the
 // real Create workspace and the real Settings panel. Headless ImGui: no window, no GPU. agy and Claude Code are the stand-ins.
 
 #include "ai/control_plane.hpp"
+#include "app/claude_accounts.hpp"
 #include "app/engine.hpp"
 #include "app/gemini_account.hpp"
 #include "app/job_system.hpp"
 #include "app/settings.hpp"
 #include "integration/fake_claude_rig.hpp"
 #include "integration/gemini_rig.hpp"
+#include "rendering/ui_picture.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/settings_panel.hpp"
 #include "ui/studio/store.hpp"
@@ -15,10 +17,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <fmt/format.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <thread>
@@ -41,13 +45,18 @@ public:
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         REQUIRE(ui::kit::loadFonts());
     }
-    ~Screen() { ImGui::DestroyContext(ctx_); }
+    ~Screen() {
+        look.close();
+        ImGui::DestroyContext(ctx_);
+    }
     Screen(const Screen&) = delete;
     Screen& operator=(const Screen&) = delete;
     std::function<void()> body;
+    testui::Picture look;
 
     void frame() {
         ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+        look.newFrame();
         ImGui::NewFrame();
         if (logging_) {
             ImGui::LogToBuffer();
@@ -58,6 +67,10 @@ public:
             ImGui::LogFinish();
         }
         ImGui::Render();
+        if (look.isOpen()) {
+            look.draw();
+            return;
+        }
         for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
             if (t->Status == ImTextureStatus_WantCreate || t->Status == ImTextureStatus_WantUpdates) {
                 t->SetTexID(static_cast<ImTextureID>(1));
@@ -166,6 +179,7 @@ struct Studio {
     app::AppSettings settings;
     app::gemini::GeminiAccount account;
     ui::SettingsPanel panel;
+    std::optional<app::claude::ClaudeAccounts> accounts; // for the Claude page: no PATH, so no real claude is found
     std::optional<ai::AssistantKind> chosen = ai::AssistantKind::Claude;
     bool claudeToo = true;
     Screen screen;
@@ -180,11 +194,9 @@ struct Studio {
         create.commands = &commands;
         create.assistantFacts = [this] { return ws::AssistantFacts{!chosen, {}, false, claudeToo}; };
         create.chooseAssistant = [this](ai::AssistantKind k) { return choose(k); };
-        create.acceptGoogleNotice = [this] {
-            settings.gemini.noticeAccepted = true;
-            apply();
-        };
         create.registerCommands();
+        accounts.emplace(gem.root / "claude-prefs", settings.claude, std::vector<std::string>{}, gem.home);
+        panel.claude = &*accounts;
         panel.settings = &settings;
         panel.gemini = &account;
         panel.assistantInUse = [this] { return chosen; };
@@ -202,7 +214,6 @@ struct Studio {
         s.signer = gemini::kFakeSigned;
         s.home = gem.home;
         s.effort = "low";
-        s.noticeAccepted = settings.gemini.noticeAccepted;
         s.usageDir = gem.root / "usage";
         s.extraEnvironment = {{"AVGEN_FAKE_AGY_SCRIPT", gem.scriptFile().string()}, {"AVGEN_FAKE_AGY_LOG", gem.logFile().string()}};
         plane.setGemini(s);
@@ -250,7 +261,7 @@ json say(std::string text) { return {{"mcp", true}, {"ids", true}, {"turns", jso
 
 } // namespace
 
-TEST_CASE("Create: choosing Gemini, agreeing to what goes to Google, and the first message, by hand", "[ui][gemini][gemini-ui][real-input]") {
+TEST_CASE("Create: choosing Gemini and the first message, by hand, with nothing to agree to", "[ui][gemini][gemini-ui][real-input]") {
     Studio s("ui_first");
     s.gem.script(say("Hello from the stand-in."));
     s.chosen.reset();
@@ -261,16 +272,10 @@ TEST_CASE("Create: choosing Gemini, agreeing to what goes to Google, and the fir
 
     REQUIRE(s.screen.click("assistant-step", "Use Gemini"));
     CHECK(s.plane.assistant() == ai::AssistantKind::Gemini);
+    CHECK(s.gem.records("conversation").empty()); // choosing sends nothing
     std::string words = s.screen.words();
-    CHECK(has(words, "What Gemini can see and do inside AV Gen"));
-    CHECK(has(words, "are sent to Google"));
-    s.send("hello");
-    CHECK(s.plane.currentTask() == nullptr);
-    CHECK(s.gem.records("conversation").empty());
-
-    REQUIRE(s.screen.click("assistant-step", "Agree and use Gemini"));
-    CHECK(s.settings.gemini.noticeAccepted);
-    CHECK_FALSE(has(s.screen.words(), "What Gemini can see and do"));
+    CHECK_FALSE(has(words, "What Gemini can see and do"));
+    CHECK_FALSE(has(words, "agree"));
     s.send("hello");
     REQUIRE(s.plane.currentTask() != nullptr);
     REQUIRE(s.until([&] { return s.plane.currentTask()->finished(); }));
@@ -285,36 +290,23 @@ TEST_CASE("Create: choosing Gemini, agreeing to what goes to Google, and the fir
     CHECK_FALSE(has(words, "Claude"));
 }
 
-TEST_CASE("Create: a project Claude worked on asks before it goes to Google, by hand", "[ui][gemini][gemini-ui][real-input]") {
+TEST_CASE("Create: a project Claude worked on goes on with Gemini without a question, by hand", "[ui][gemini][gemini-ui][real-input]") {
     Studio s("ui_project");
     s.claude.script({fake::Turn{"Blue."}});
     s.gem.script(say("Wide."));
-    s.settings.gemini.noticeAccepted = true;
-    s.apply();
     s.send("paint it blue");
     REQUIRE(s.plane.currentTask() != nullptr);
     REQUIRE(s.until([&] { return s.plane.currentTask()->finished(); }));
+    CHECK(s.gem.records("conversation").empty());
     CHECK(s.choose(ai::AssistantKind::Gemini).empty());
     s.screen.frames(4);
-    CHECK(has(s.screen.words(), "This project's chat, notes and pictures will now go to Google."));
+    CHECK_FALSE(has(s.screen.words(), "will now go to Google"));
     const auto before = s.plane.currentTask();
     s.send("make it wide");
-    CHECK(s.plane.currentTask() == before);
-
-    SECTION("and Claude stays one press away") {
-        REQUIRE(s.screen.click("assistant-step", "Use Claude instead"));
-        CHECK(s.plane.assistant() == ai::AssistantKind::Claude);
-        CHECK_FALSE(has(s.screen.words(), "will now go to Google"));
-        CHECK(s.gem.records("conversation").empty());
-    }
-    SECTION("and goes on with Gemini when the person says so") {
-        REQUIRE(s.screen.click("assistant-step", "Continue with Gemini"));
-        s.send("make it wide");
-        REQUIRE(s.plane.currentTask() != before);
-        REQUIRE(s.until([&] { return s.plane.currentTask()->finished(); }));
-        REQUIRE(s.gem.records("user").size() == 1);
-        CHECK(has(s.gem.records("user")[0].value("text", ""), "paint it blue"));
-    }
+    REQUIRE(s.plane.currentTask() != before);
+    REQUIRE(s.until([&] { return s.plane.currentTask()->finished(); }));
+    REQUIRE(s.gem.records("user").size() == 1);
+    CHECK(has(s.gem.records("user")[0].value("text", ""), "paint it blue"));
 }
 
 TEST_CASE("Settings: the assistant is chosen by hand, not while a request runs", "[ui][gemini][gemini-ui][real-input]") {
@@ -334,8 +326,69 @@ TEST_CASE("Settings: the assistant is chosen by hand, not while a request runs",
     CHECK(s.plane.assistant() == ai::AssistantKind::Gemini);
     CHECK(s.chosen == ai::AssistantKind::Gemini);
 
-    CHECK_FALSE(s.plane.gemini().noticeAccepted);
-    REQUIRE(s.screen.click("settings-content", "I have read this and agree"));
-    CHECK(s.settings.gemini.noticeAccepted);
-    CHECK(s.plane.gemini().noticeAccepted);
+
+    // The notice is for reading: nothing to tick, nothing held back.
+    const std::string words = s.screen.words();
+    CHECK(has(words, "What goes to Google"));
+    CHECK_FALSE(has(words, "I have read this"));
+    CHECK(words.find("Readable folders") < words.find("What goes to Google"));
+}
+
+TEST_CASE("Settings: the Claude page ends with what goes to Anthropic and what Claude can do", "[ui][gemini][gemini-ui][real-input][claude-notice]") {
+    Studio s("ui_claude_page");
+    s.panel.show(ui::SettingsPanel::Section::Claude);
+    s.screen.body = [&] { s.drawSettings(); };
+    ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 6000.0f); // the whole page at once: only what is drawn is read
+    s.screen.frames(4);
+    const std::string words = s.screen.words();
+    INFO(words);
+    const std::size_t folders = words.find("Readable folders");
+    const std::size_t sent = words.find("What goes to Anthropic");
+    const std::size_t can = words.find("What Claude can see and do inside AV Gen");
+    REQUIRE(folders != std::string::npos);
+    REQUIRE(sent != std::string::npos);
+    REQUIRE(can != std::string::npos);
+    CHECK(folders < sent);
+    CHECK(sent < can);
+    CHECK(has(words, "Privacy settings"));
+    CHECK(has(words, "Anthropic's terms"));
+    CHECK(has(words, "Terms for organizations"));
+    CHECK_FALSE(has(words, "agree"));
+    CHECK(s.gem.records("conversation").empty());
+}
+
+// `[.settings-notices-look]` (hidden): the bottom of both assistants' pages, at Settings' usual size and narrow, both themes.
+// AVGEN_LOOK_DIR=<folder> avgen_render_tests '[settings-notices-look]'.
+TEST_CASE("Settings: pictures of the notices", "[.settings-notices-look]") {
+    const char* out = std::getenv("AVGEN_LOOK_DIR");
+    REQUIRE(out != nullptr);
+    using Section = ui::SettingsPanel::Section;
+    for (const bool light : {false, true}) {
+        for (const auto& [name, width] : {std::pair{"usual", 640.0f}, std::pair{"narrow", 440.0f}}) {
+            for (const auto& [page, section] : {std::pair{"claude", Section::Claude}, std::pair{"gemini", Section::Gemini}}) {
+                Studio s("look_settings");
+                s.panel.show(section);
+                ImGui::GetIO().DisplaySize = ImVec2(width, 560.0f);
+                s.screen.body = [&] { s.drawSettings(); };
+                s.screen.look.open(light);
+                s.screen.frames(6);
+                ImGui::GetIO().AddMousePosEvent(width * 0.7f, 280.0f);
+                for (int i = 0; i < 80; ++i) {
+                    ImGui::GetIO().AddMouseWheelEvent(0.0f, -5.0f);
+                    s.screen.frame();
+                }
+                s.screen.frames(6);
+                const auto file = [&](const char* part) {
+                    return fs::path(out) / fmt::format("settings-{}-{}-{}-{}.png", page, name, light ? "light" : "dark", part);
+                };
+                s.screen.look.save(file("bottom"));
+                for (int i = 0; i < 5; ++i) {
+                    ImGui::GetIO().AddMouseWheelEvent(0.0f, 4.0f);
+                    s.screen.frame();
+                }
+                s.screen.frames(6);
+                s.screen.look.save(file("above"));
+            }
+        }
+    }
 }

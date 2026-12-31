@@ -1,5 +1,9 @@
 #include "ui/workspace/create_logic.hpp"
 
+#include "ai/file_access.hpp"
+#include "assets/image.hpp"
+#include <cstdio>
+
 #include "ai/agent_roles.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/delegation.hpp"
@@ -843,8 +847,6 @@ Gate sendGate(const ComposerFacts& f) {
     switch (f.step) {
     case AssistantStep::Choose: return {GateState::Disabled, "Choose Claude or Gemini first", {}};
     case AssistantStep::SetUp: return {GateState::Disabled, f.about.problem, "Settings > Gemini"};
-    case AssistantStep::Notice: return {GateState::Disabled, "Read what goes to Google first", {}};
-    case AssistantStep::Project: return {GateState::Disabled, "Agree to send this project to Google first", {}};
     case AssistantStep::None: break;
     }
     if (!f.configured) {
@@ -853,6 +855,9 @@ Gate sendGate(const ComposerFacts& f) {
     }
     if (!f.projectOpen) {
         return {GateState::Disabled, "Open a project first", {}};
+    }
+    if (!f.blocked.empty()) {
+        return {GateState::Disabled, f.blocked, {}};
     }
     const bool running = f.taskRunning && !(f.takesMessages && f.openNotes > 0); // notes alone can go to one that reads now
     if (!f.hasText && (running || (f.waiting == 0 && f.openNotes == 0))) {
@@ -866,10 +871,59 @@ SendAction sendAction(const ComposerFacts& f) {
 }
 
 bool flushWaiting(const ComposerFacts& f, std::optional<IterationStatus> last) {
-    if (f.waiting == 0 || !f.hasPlane || !f.configured || !f.projectOpen || f.taskRunning || f.showActive || !last) {
+    if (f.waiting == 0 || !f.hasPlane || !f.configured || !f.projectOpen || f.taskRunning || f.showActive || !f.blocked.empty() || !last) {
         return false;
     }
     return *last == IterationStatus::Done || *last == IterationStatus::Failed;
+}
+
+AgentAccess agentAccessFor(const ProjectAccessFacts& f) {
+    AgentAccess out;
+    if (f.gone && !f.followsWhen.empty()) {
+        // AV Gen goes on there by itself: a copy is not the thing to do.
+        out.blocked = "The agents can't work here until " + f.followsWhen + ": this project was moved.";
+        return out;
+    }
+    out.blocked = f.gone       ? "The agents can't work here: this project was moved or deleted."
+                  : f.closed   ? "The agents can't work here: AV Gen keeps them out of this folder."
+                  : f.readOnly ? "The agents can't work here: this folder can't be changed."
+                               : "";
+    out.offerSaveCopy = !out.blocked.empty();
+    return out;
+}
+
+std::string outsideFilesLine(std::size_t files) {
+    if (files == 0) {
+        return {};
+    }
+    return files == 1 ? std::string("1 file is outside this project, so the agents may not be able to open it.")
+                      : std::to_string(files) + " files are outside this project, so the agents may not be able to open them.";
+}
+
+AgentAccess withOutsideFiles(AgentAccess access, const std::vector<OutsideFile>& listed, std::size_t total,
+                             const std::vector<std::filesystem::path>& readable) {
+    if (!access.blocked.empty()) {
+        return access; // nothing is sent, and nothing could be brought in
+    }
+    const auto resolved = [](const std::filesystem::path& p) {
+        std::error_code ec;
+        const std::filesystem::path r = std::filesystem::weakly_canonical(p, ec);
+        return ec ? p.lexically_normal() : r;
+    };
+    std::vector<std::filesystem::path> roots;
+    for (const std::filesystem::path& r : readable) {
+        roots.push_back(resolved(r));
+    }
+    access.outside = total > listed.size() ? total - listed.size() : 0;
+    for (const OutsideFile& f : listed) {
+        const std::filesystem::path file = resolved(f.path);
+        if (std::ranges::any_of(roots, [&](const auto& root) { return ai::pathWithin(file, root); })) {
+            continue;
+        }
+        ++access.outside;
+        access.importable = access.importable || f.importable;
+    }
+    return access;
 }
 
 Gate stopGate(const ComposerFacts& f) {
@@ -970,6 +1024,91 @@ std::filesystem::path uniqueAttachmentPath(const std::filesystem::path& dir, con
         candidate = dir / (base.stem().string() + "-" + std::to_string(n) + base.extension().string());
     }
     return candidate;
+}
+
+std::vector<std::filesystem::path> pictureFiles(const std::vector<std::filesystem::path>& files) {
+    static constexpr std::array<std::string_view, 9> kPictures{".png",  ".jpg", ".jpeg", ".gif", ".webp",
+                                                               ".bmp",  ".tif", ".tiff", ".heic"};
+    std::vector<std::filesystem::path> out;
+    for (const std::filesystem::path& f : files) {
+        std::string ext = f.extension().string();
+        std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (std::ranges::find(kPictures, ext) != kPictures.end()) {
+            out.push_back(f);
+        }
+    }
+    return out;
+}
+
+bool folderClosedToAgents(const std::filesystem::path& folder, const ai::FileAccessEnv& env) {
+    std::error_code ec;
+    const std::filesystem::path real = std::filesystem::weakly_canonical(folder, ec);
+    return ai::ClosedPlaces(ai::deniedReadPaths(env)).holds(ec ? folder : real);
+}
+
+PasteKind pasteKind(const platform::PasteboardContents& c) {
+    // Copied files first: Finder also puts the file's name there as words, and its icon as a picture.
+    if (!c.files.empty()) {
+        return pictureFiles(c.files).empty() ? PasteKind::Text : PasteKind::Files;
+    }
+    if (!c.picture) {
+        return PasteKind::Text;
+    }
+    const auto first = c.text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        return PasteKind::Picture;
+    }
+    const std::string text = c.text.substr(first, c.text.find_last_not_of(" \t\r\n") - first + 1);
+    const bool address = text.find_first_of(" \t\r\n") == std::string::npos &&
+                         (text.starts_with("http://") || text.starts_with("https://") || text.starts_with("file://") ||
+                          text.starts_with("data:") || text.starts_with("blob:"));
+    return address || text == c.urlName ? PasteKind::Picture : PasteKind::Text;
+}
+
+std::filesystem::path writePastedPicture(const platform::PasteboardPicture& picture, const std::filesystem::path& folder,
+                                         std::string& error) {
+    namespace fs = std::filesystem;
+    const auto header = assets::imageSizeFromMemory(picture.bytes);
+    if (!header) {
+        error = "The picture on the clipboard could not be read.";
+        return {};
+    }
+    if (picture.bytes.size() > kPastedPictureBytes ||
+        std::uint64_t(header->width) * header->height > kPastedPicturePixels) {
+        error = "That picture is too large to attach.";
+        return {};
+    }
+    if (auto there = projectFolderThere(folder); !there) {
+        error = there.error().message;
+        return {};
+    }
+    const fs::path dir = folder / "references";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        error = "Could not save the pasted picture in this project.";
+        return {};
+    }
+    for (int n = 1; n < 100000; ++n) {
+        const std::string stem = "Pasted picture " + std::to_string(n);
+        if (std::ranges::any_of(std::array{".png", ".jpg", ".gif"},
+                                [&](const char* ext) { return fs::exists(fs::symlink_status(dir / (stem + ext), ec)); })) {
+            continue;
+        }
+        const fs::path target = dir / (stem + "." + picture.extension);
+        std::FILE* out = std::fopen(target.c_str(), "wbx"); // never over anything, never through a link
+        if (out == nullptr) {
+            break;
+        }
+        const bool whole = std::fwrite(picture.bytes.data(), 1, picture.bytes.size(), out) == picture.bytes.size();
+        if (std::fclose(out) != 0 || !whole) {
+            fs::remove(target, ec);
+            break;
+        }
+        return target;
+    }
+    error = "Could not save the pasted picture in this project.";
+    return {};
 }
 
 std::filesystem::path copyReference(const std::filesystem::path& source, const std::filesystem::path& folder,
@@ -1186,7 +1325,6 @@ void CreateModel::adoptProject(std::set<std::string> foreign) {
     lastSession_ = journal.session ? journal.session->claudeSession + "\n" + journal.session->account : std::string{};
     if (plane != nullptr) {
         const bool folder = store != nullptr && store->session.projectOpen() && !store->session.project.folder.empty();
-        plane->allowProjectForGemini(std::nullopt); // `update` says when it may
         plane->setProject(folder ? std::filesystem::path(store->session.project.folder) : std::filesystem::path{},
                           journal.session ? journal.session->claudeSession : std::string{}, journal.geminiSession);
         sessionGeneration_ = plane->conversation().generation;
@@ -1449,9 +1587,6 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
                 write({app::geminiSessionRecord(c.claudeSession, at)}, journalFile_, journalWritable_);
             }
         }
-        plane->allowProjectForGemini(!store->session.projectOpen() || projectNeedsConsent()
-                                         ? std::nullopt
-                                         : std::optional(std::filesystem::path(store->session.project.folder)));
         // Messages it had not read when it ended or paused are held again, before any typed since; their notes are open again.
         std::vector<std::string> back;
         // (A message is returned by a change to its task, so nothing is looked for between changes.)
@@ -1590,33 +1725,6 @@ bool CreateModel::sendWithWaiting(std::string draft, std::chrono::system_clock::
     return true;
 }
 
-const Iteration* CreateModel::lastForClaude() const {
-    const auto& its = log_.iterations();
-    for (auto it = its.rbegin(); it != its.rend(); ++it) {
-        if (it->assistant == ai::AssistantKind::Claude) {
-            return &*it;
-        }
-        // One that was refused before it was sent told Gemini nothing.
-        const bool worked = it->outcome ? it->outcome->state == "completed" || it->outcome->modelTurns > 0
-                                        : it->task != nullptr && it->task->outcome().iterations > 0;
-        if (worked) {
-            return nullptr;
-        }
-    }
-    return nullptr;
-}
-
-bool CreateModel::projectNeedsConsent() const {
-    const Iteration* last = lastForClaude();
-    return last != nullptr && last->id != consentedAfter_;
-}
-
-void CreateModel::consentProject() {
-    if (const Iteration* last = lastForClaude()) {
-        consentedAfter_ = last->id;
-    }
-}
-
 JournalFacts CreateModel::journalFacts() const {
     JournalFacts f;
     f.projectOpen = store != nullptr && store->session.projectOpen();
@@ -1640,17 +1748,15 @@ ComposerFacts CreateModel::composerFacts(bool hasText) const {
     } else if (f.about.ask) {
         f.step = AssistantStep::Choose;
     } else if (f.assistant == ai::AssistantKind::Gemini) {
-        f.step = !f.about.problem.empty()           ? AssistantStep::SetUp
-                 : !plane->gemini().noticeAccepted  ? AssistantStep::Notice
-                 : f.projectOpen && projectNeedsConsent() ? AssistantStep::Project
-                                                          : AssistantStep::None;
+        f.step = !f.about.problem.empty() ? AssistantStep::SetUp : AssistantStep::None;
     }
-    f.configured = plane != nullptr && f.step == AssistantStep::None && (plane->configured() || (f.assistant == ai::AssistantKind::Gemini && !f.projectOpen));
+    f.configured = plane != nullptr && f.step == AssistantStep::None && plane->configured();
     f.takesMessages = f.taskRunning && runningHere() != nullptr && plane->takesMessages();
     f.hasText = hasText;
     f.waiting = waiting_.size();
     f.openNotes = notes_.openCount();
     f.showActive = store != nullptr && store->show.active;
+    f.blocked = host.blocked ? host.blocked() : std::string{};
     return f;
 }
 

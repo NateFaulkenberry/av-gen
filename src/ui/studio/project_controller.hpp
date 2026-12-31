@@ -186,6 +186,8 @@ public:
     // when it has finished; a save that fails drops them and says why.
     [[nodiscard]] bool saving() const { return writing_.ticket != nullptr; }
     [[nodiscard]] AppState appState(bool compiling = false) const;
+    // ADR-3414: the project is gone from where it was opened and AV Gen goes on in its new place when this is so ("": not).
+    [[nodiscard]] const std::string& followsWhen() const { return followsWhen_; }
     [[nodiscard]] HomeModel home() const;
     [[nodiscard]] const ProjectSettings& settings() const { return settings_; }
     void setManualOnly(bool on);

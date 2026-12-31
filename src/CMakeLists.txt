@@ -187,10 +187,11 @@ if(AVGEN_PLATFORM_SOURCES AND TARGET avgen_gpu)
     avgen_set_warnings(avgen_platform)
     if(APPLE)
         set_source_files_properties(platform/power.mm platform/present_times.mm platform/trash.mm
-                                    platform/launch_arguments.mm
+                                    platform/launch_arguments.mm platform/pasteboard.mm
                                     PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         target_link_libraries(avgen_platform PUBLIC "-framework IOKit" "-framework Foundation"
-                              "-framework Metal" "-framework QuartzCore")
+                              "-framework Metal" "-framework QuartzCore"
+                              "-framework AppKit" "-framework ImageIO" "-framework CoreGraphics")
     endif()
 endif()
 

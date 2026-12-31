@@ -117,14 +117,13 @@ sign in again sooner. When a request can't go on because of that, Studio asks ag
 says so: it pauses with "Sign in again" when agy had started, and otherwise says to sign in under Settings > Gemini and send the
 message again.
 
-**The person chooses, and agrees first.** One assistant is in use, chosen in Settings or in Create; Claude unless the person
+**The person chooses.** One assistant is in use, chosen in Settings or in Create; Claude unless the person
 says otherwise. It cannot change while a request runs or is paused. Each assistant keeps its own conversation in the project's
 journal (`session` for Claude, as before; `geminiSession` for Gemini), and an iteration's record says `"assistant": "gemini"`
 when Gemini was asked. With its next request an assistant is told what the other was asked and did since.
 
-Before the first message to Gemini a person reads what goes to Google and agrees, once. A project Claude worked on last asks
-again, because its chat, notes and pictures then go to another company. The control plane holds both: nothing that starts a
-request can pass them. There is no such notice for Claude, by the owner's decision.
+Nothing is asked in the app before a message goes: agreeing happens in the installer, and Settings says what goes to Google
+(ADR-3424). Nothing goes to Google unless Gemini is the assistant in use.
 
 Studio asks `agy login --status` for its exit code and drops what it prints. It does that only when Gemini is in use or its
 page of Settings is open. "Sign in" opens Terminal with `agy login`.
@@ -151,7 +150,7 @@ versions and settings only and never relax a rule. Without it, a new setting tha
 
 **An agy that has never run is started once without the sandbox.** When agy first starts it writes `installation_id`, `builtin/`, `config/`
 and its state in its own folder, all of which the sandbox closes; without them it doesn't start (seen with 1.6.6 on a clean virtual
-Mac). `agy login` does not make them. So after the person has agreed and signed in, the installer or Studio starts it once: `/config` only, which reaches no model, in an
+Mac). `agy login` does not make them. So once the person has signed in, the installer, or Studio when Gemini is the assistant in use, starts it once: `/config` only, which reaches no model, in an
 empty temporary folder, with no project, for at most 30 seconds. What it prints is dropped; the log says whether it worked. No wall
 is opened for it, and it is what happens when a person starts agy themselves. If it fails, the person is asked to do that.
 
@@ -161,7 +160,7 @@ not touched. Only Gemini models are offered, and paid credits are off (`"useG1Cr
 ## The two real runs
 
 On 2026-12-30, agy 1.6.5, Gemini Helium Low, each time a new empty scratch project and one message. A temporary test case drove
-the real control plane, session, hook and relay, because only Create can record the agreement for a project.
+the real control plane, session, hook and relay, because then only Create could record the agreement for a project.
 
 1. *A question about the scene.* Answered from the short summary Studio sends, it seems: no tool was called. 10,672 tokens in, 203
    out, none cached, 6 s.
