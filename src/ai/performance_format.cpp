@@ -171,7 +171,7 @@ bool parallel(const json& a, const json& b) {
 json hand(Reader& r, const json& h, const std::string& where, const std::map<std::string, std::pair<double, double>>* meets) {
     json out = json::object();
     if (h.is_object() && h.contains("meet")) {
-        if (r.object(h, where, {"meet", "back", "elbow"})) {
+        if (r.object(h, where, {"meet", "back", "elbow", "flat"})) {
             const std::string name = h["meet"].is_string() ? h["meet"].get<std::string>() : std::string{};
             if (meets == nullptr || !meets->contains(name)) {
                 r.problem(where + ".meet", fmt::format("'{}' is not a meeting this hand is in", shortText(name, 60)));
@@ -180,17 +180,24 @@ json hand(Reader& r, const json& h, const std::string& where, const std::map<std
             out["meet"] = name;
             r.numberInto(out, h, "back", where, 0.0, 2.0);
             r.directionInto(out, h, "elbow", where);
+            r.flagInto(out, h, "flat", where);
         }
         return out;
     }
     const bool on = h.is_object() && h.contains("on");
-    if (!r.object(h, where, on ? std::vector<std::string>{"on", "fingers", "palm", "elbow", "side"}
-                               : std::vector<std::string>{"at", "place", "anchor", "fingers", "palm", "elbow"})) {
+    if (!r.object(h, where, on ? std::vector<std::string>{"on", "fingers", "palm", "elbow", "side", "along", "flat"}
+                               : std::vector<std::string>{"at", "place", "anchor", "fingers", "palm", "elbow", "flat"})) {
         return out;
     }
     if (on) {
         r.wordInto(out, h, "on", where, performanceHandSpots());
         r.wordInto(out, h, "side", where, {"L", "R"});
+        if (h.contains("along")) {
+            if (h["on"] != "thigh" && h["on"] != "knee") {
+                r.problem(where + ".along", "is how far up the thigh a hand lies, for `on` \"thigh\" or \"knee\"");
+            }
+            r.numberInto(out, h, "along", where, 0.0, 1.0);
+        }
     } else {
         std::vector<std::string> landmarks = kLandmarks;
         for (const std::string& l : kLandmarks) {
@@ -207,6 +214,7 @@ json hand(Reader& r, const json& h, const std::string& where, const std::map<std
     r.directionInto(out, h, "fingers", where);
     r.directionInto(out, h, "palm", where);
     r.directionInto(out, h, "elbow", where);
+    r.flagInto(out, h, "flat", where);
     if (!on && out.contains("fingers") != out.contains("palm")) {
         r.problem(where, "gives `fingers` without `palm`, or `palm` without `fingers`; a hand's turn needs both");
     } else if (out.contains("fingers") && out.contains("palm") && parallel(out["fingers"], out["palm"])) {

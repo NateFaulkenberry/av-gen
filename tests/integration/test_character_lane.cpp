@@ -34,7 +34,7 @@ namespace {
 constexpr const char* kBody = R"PY(
 import bpy, math
 from mathutils import Vector
-def make(out, names, size, loose, aside=0.0, hand=0.88):
+def make(out, names, size, loose, aside=0.0, hand=0.88, fingers=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.render.fps = 30
     D = bpy.data.armatures.new("rig"); arm = bpy.data.objects.new("rig", D)
@@ -47,6 +47,11 @@ def make(out, names, size, loose, aside=0.0, hand=0.88):
         P["hand" + s] = ((0.74 * x, 0, 1.45), (hand * x, 0, 1.45), "fore" + s)
         P["thigh" + s] = ((0.1 * x, 0, 0.92), (0.1 * x, -0.02, 0.5), "root"); P["shin" + s] = ((0.1 * x, -0.02, 0.5), (0.1 * x, 0, 0.09), "thigh" + s)
         P["foot" + s] = ((0.1 * x, 0, 0.09), (0.1 * x, -0.13, 0.03), "shin" + s); P["toe" + s] = ((0.1 * x, -0.13, 0.03), (0.1 * x, -0.2, 0.03), "foot" + s)
+        if fingers:  # and a thumb that stands straight out of the palm
+            P["hand" + s] = ((0.74 * x, 0, 1.45), (0.84 * x, 0, 1.45), "fore" + s)
+            for n, y in (("index", -0.027), ("middle", 0.0), ("pinky", 0.027)):
+                P[n + s] = ((0.84 * x, y, 1.438), (0.93 * x, y, 1.438), "hand" + s)
+            P["thumb" + s] = ((0.79 * x, -0.02, 1.44), (0.80 * x, -0.02, 1.375), "hand" + s)
     bpy.ops.object.mode_set(mode="EDIT")
     for n, (h, t, p) in P.items():
         b = D.edit_bones.new(names[n]); b.head, b.tail = Vector(h) * k, Vector(t) * k
@@ -58,6 +63,7 @@ def make(out, names, size, loose, aside=0.0, hand=0.88):
         a, b = Vector(h) * k, Vector(t) * k
         bpy.ops.mesh.primitive_cube_add(size=1, location=(a + b) / 2)
         o = bpy.context.active_object; d = b - a; w = (0.24 if n in ("root", "spine", "chest") else 0.05) * k
+        if n[:-1] in ("index", "middle", "pinky", "thumb"): w = 0.026 * k
         o.scale = [max(abs(x), w if i != 1 else min(w, 0.14 * k)) for i, x in enumerate(d)]
         if n[:-1] in ("foot", "toe"): o.scale[2] = 0.05 * k; o.location.z = 0.03 * k
         bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
@@ -87,12 +93,14 @@ plain = {"root": "Hips", "spine": "Spine", "chest": "Chest", "head": "Head"}
 odd = {"root": "c_pelvis", "spine": "c_spine_01", "chest": "c_spine_02", "head": "c_head"}
 for s, w, l in (("L", "Left", "l"), ("R", "Right", "r")):
     for n, a, b in (("arm", "Arm", "upperarm"), ("fore", "ForeArm", "lowerarm"), ("hand", "Hand", "hand"), ("thigh", "UpLeg", "thigh"), ("shin", "Leg", "calf"),
-                    ("foot", "Foot", "foot"), ("toe", "ToeBase", "ball")):
+                    ("foot", "Foot", "foot"), ("toe", "ToeBase", "ball"),
+                    ("index", "HandIndex1", "index_01"), ("middle", "HandMiddle1", "middle_01"), ("pinky", "HandPinky1", "pinky_01"), ("thumb", "HandThumb1", "thumb_01")):
         plain[n + s] = w + a; odd[n + s] = b + "_" + l
 make(AVGEN_OUT + "/plain.glb", plain, 1.0, False)
 make(AVGEN_OUT + "/odd.glb", odd, 0.01, True)
 make(AVGEN_OUT + "/aside.glb", plain, 1.0, False, 0.3)
 make(AVGEN_OUT + "/long.glb", plain, 1.0, False, 0.0, 1.10)
+make(AVGEN_OUT + "/handed.glb", plain, 1.0, False, fingers=True)
 result = {}
 )PY";
 
@@ -586,7 +594,7 @@ struct Stage {
     fs::path project;
     ai::ArtLane lane;
     int built = 0;
-    Stage(const char* blender, const char* mcp) : root(fs::weakly_canonical(fs::temp_directory_path()) / fmt::format("avgen_character_hands_{}", ::getpid())), project(root / "proj") {
+    explicit Stage(const char* blender, const char* mcp, const std::string& body = "plain") : root(fs::weakly_canonical(fs::temp_directory_path()) / fmt::format("avgen_character_hands_{}", ::getpid())), project(root / "proj") {
         fs::create_directories(project / "references");
         ai::ArtLaneConfig c;
         c.home = fs::weakly_canonical(std::getenv("HOME"));
@@ -598,7 +606,7 @@ struct Stage {
         INFO(lane.status().reason);
         REQUIRE(lane.status().available);
         call("blender.run", {{"code", kBody}});
-        fs::rename(project / "art/out/plain.glb", project / "references/plain.glb");
+        fs::rename(project / "art/out" / (body + ".glb"), project / "references/plain.glb");
         call("character.inspect", {{"model", "references/plain.glb"}, {"name", "plain"}, {"skin", {"Skin"}}});
     }
     ~Stage() {
@@ -794,4 +802,60 @@ TEST_CASE("Real headless Blender: the body has a part in what a hand does unless
     CHECK(looks.yaw("Chest", 1.7) < -8.0f); // the chest turns too
     const Stage::Take ahead = touches({{"look", "ahead"}});
     CHECK(std::abs(ahead.yaw("Head", 1.7)) < std::abs(looks.yaw("Head", 1.7)) - 15.0f);
+}
+
+TEST_CASE("Real headless Blender: a hand that rests lies on its palm, on a bench and in the lap", "[.blender][ai][art][character][adr3422]") {
+    const char* blender = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcp = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (blender == nullptr || mcp == nullptr) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    Stage stage(blender, mcp, "handed");
+    const auto of = [](const Stage::Take& take) {
+        std::set<std::string> out;
+        for (const json& f : take.check.at("findings")) {
+            if (const auto code = f.at("code").get<std::string>(); code.starts_with("hand_")) {
+                out.insert(code);
+            }
+        }
+        return out;
+    };
+    // It sits all along, with the right hand on the bench and the left on its leg as `left` says.
+    const auto sits = [&](const json& left, const json& more = json::object(), const json& right = {{"meet", "prop"}}) {
+        json p{{"seconds", 2.0}, {"why", "It has sat down."},
+               {"poses", {{{"at", 0}, {"hips", {0, -0.44, -0.427}}, {"hands", {{"L", left}, {"R", right}}}}, {{"at", 1.9}, {"hands", {{"L", left}, {"R", right}}}}}}};
+        p["poses"][0].update(more);
+        return stage.build(p, {{"things", {{"bench", {{"at", {0, -0.7}}, {"size", {1.5, 0.42, 1.0}}}}}},
+                               {"meets", {{"prop", {{"from", 0.0}, {"to", 1.9}, {"hands", {"plain.R", "bench"}}, {"point", {-0.38, 0.42, -0.36}}, {"normal", {0, -1, 0}}, {"fingers", {-0.4, 0, 1}}}}}}});
+    };
+    for (const char* spot : {"thigh", "knee"}) {
+        const Stage::Take lies = sits({{"on", spot}});
+        INFO(spot << " " << lies.check.dump(1));
+        CHECK(of(lies).empty());
+        int seen = 0;
+        for (const json& one : lies.check.at("measured").at("handsAtRest")) {
+            seen += one.at("on") == "the left thigh" || one.at("on") == "'bench'" ? 1 : 0;
+            CHECK(one.at("tiltDegrees").get<double>() < 25.0);
+            CHECK(one.at("palmMm").get<double>() < 15.0);
+            CHECK(one.at("fingersMm").get<double>() < 15.0);
+            if (one.contains("fingersOutDegrees")) {
+                CHECK(one.at("fingersOutDegrees").get<double>() < 10.0);
+                CHECK(one.at("fingersOutDegrees").get<double>() > -40.0);
+            }
+        }
+        CHECK(seen >= 2);
+        CHECK(lies.most("LeftHand", 0.1, 1.9) < 0.003f);
+    }
+    // A palm of its own is set down by what of it is lowest, as before: on the thumb, and the check says so.
+    const json own{{"on", "thigh"}, {"palm", {0, 0, -1}}, {"fingers", {0.7, 0.7, 0}}};
+    const Stage::Take stands = sits(own);
+    INFO(stands.check.dump(1));
+    CHECK(of(stands).contains("hand_rest"));
+    CHECK(of(stands).contains("hand_out"));
+    // Unless it is meant: said so, or a fist.
+    json meant = own;
+    meant["flat"] = false;
+    CHECK(of(sits(meant)).empty());
+    CHECK(of(sits(own, {{"curl", {{"L", 0.9}, {"R", 0.9}}}})).empty());
+    CHECK(of(sits({{"on", "hip"}}, json::object(), {{"meet", "prop"}, {"flat", false}})).empty());
 }

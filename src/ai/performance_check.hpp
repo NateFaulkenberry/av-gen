@@ -63,7 +63,7 @@ struct MadeTake {
 [[nodiscard]] Result<MadeTake> readMadeTake(const nlohmann::json& doc);
 
 struct PerformanceFinding {
-    std::string code;   // foot_slide, foot_moves, turn, jump, shake, inside, behind, stretch, floor, reach, gaze, face, loop, length, engine, meet, through
+    std::string code;   // foot_slide, foot_moves, turn, jump, shake, inside, behind, stretch, floor, reach, gaze, face, loop, length, engine, meet, through, hand_rest, hand_out, hand_early
     std::string what;   // for a person, with the numbers
     double at = 0.0;    // the second of the worst of it
     std::string joint;
@@ -214,6 +214,45 @@ struct StageBox {
 [[nodiscard]] Result<PalmMeeting::Moment> measureThrough(const Palm& body, const StageBox& box);
 // How far apart, or into each other, two palms may be and still look as if they touch: the same as the scene's own contact log uses.
 [[nodiscard]] float palmReach(float height);
+
+// A hand that rests on something (ADR-3422): on the upper side of a thigh that is about level, or on top of a thing of the stage. Read off the skins, so
+// it finds a rest in a clip as well as in a pose.
+struct HandAtRest {
+    std::string side;               // "L" or "R"
+    BodyPart hand;                  // the hand and its fingers without the thumb; the first joint is the hand
+    std::vector<std::string> thumb; // may be none
+    std::string index;              // the first joints of the fingers, as in ArmJoints
+    std::string middle;
+    std::string pinky;
+    std::vector<std::pair<double, double>> meant; // when the performance itself asks for a hand that does not lie flat
+};
+struct RestLeg {
+    BodyPart thigh; // the first joint is the hip
+    std::string knee;
+    std::string side;
+};
+struct HandRest {
+    std::string hand; // "the left hand"
+    std::string on;
+    std::string joint;
+    double from = 0.0;
+    double to = 0.0;
+    float palm = 0.0f;    // metres of air under the palm, the least there is; below 0 it is in
+    float fingers = 0.0f; // the same under the outer part of the fingers
+    float thumb = 0.0f;
+    float tilt = 0.0f;    // degrees between where the palm looks and the surface
+    float outward = 0.0f; // degrees the fingers point away from the middle of the body, from straight ahead; on its own leg only
+    float offLeg = 0.0f;  // the same from the way the thigh goes
+    bool ownLeg = false;
+};
+[[nodiscard]] Result<std::vector<HandRest>> measureRests(const Palm& body, std::span<const HandAtRest> hands, std::span<const RestLeg> legs,
+                                                         std::span<const std::pair<std::string, StageBox>> things);
+// Adds what of it a person would see: a hand on its thumb, its edge or its fingertips, and fingers that point out from the leg.
+void findRests(PerformanceReport& report, const MadeTake& made, std::span<const HandRest> found);
+
+// A hand low beside a body that sits down holds it up. Adds one that comes up before the hips are down and at rest (ADR-3422).
+[[nodiscard]] Result<void> findEarlyHands(PerformanceReport& report, const std::filesystem::path& glb, const MadeTake& made, std::span<const HandAtRest> hands,
+                                          std::span<const RestLeg> legs);
 
 // The clips of a file and their lengths, as the engine reads them.
 [[nodiscard]] Result<std::map<std::string, double>> clipLengths(const std::filesystem::path& glb);

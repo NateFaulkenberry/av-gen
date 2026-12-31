@@ -245,3 +245,20 @@ TEST_CASE("many problems are told, but not without end", "[ai][performance][adr3
     }
     CHECK(ai::checkPerformance(p, kRules).problems.size() == 21);
 }
+
+TEST_CASE("a hand that rests can be told not to lie flat, and how far up the leg", "[ai][performance][adr3422]") {
+    json p = good();
+    p["poses"][0]["hands"]["L"] = {{"on", "thigh"}, {"along", 0.5}, {"flat", false}};
+    p["poses"][0]["hands"]["R"]["flat"] = false;
+    const auto r = ai::checkPerformance(p, kRules);
+    INFO(fmt::format("{}", fmt::join(r.problems, "\n")));
+    REQUIRE(r.problems.empty());
+    const json& hands = r.value.at("poses").at(0).at("hands");
+    CHECK(hands.at("L").at("along") == 0.5);
+    CHECK(hands.at("L").at("flat") == false);
+    CHECK(hands.at("R").at("flat") == false);
+    for (const json& hand : {json{{"on", "thigh"}, {"along", 2}}, json{{"on", "belly"}, {"along", 0.5}}, json{{"on", "thigh"}, {"flat", 0}}}) {
+        p["poses"][0]["hands"]["L"] = hand;
+        CHECK_FALSE(ai::checkPerformance(p, kRules).problems.empty());
+    }
+}

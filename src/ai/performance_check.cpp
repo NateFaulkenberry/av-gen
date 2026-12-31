@@ -82,6 +82,22 @@ constexpr float kHipsPart = 0.015f;   // ... the hips somewhere else, or ...
 constexpr float kTurnPart = 4.0f;     // ... the chest or the head turned, degrees
 constexpr double kPartAround = 0.25;  // seconds before the hand sets off and after it arrives that count
 
+// A hand at rest (ADR-3422). Metres of a body with 0.9 m legs, and degrees.
+constexpr double kRestFor = 0.35;      // seconds it lies there
+constexpr float kRestStill = 0.06f;    // a second, on what it lies on: slower is lying
+constexpr float kRestNear = 0.02f;     // the nearest of it to what it lies on ...
+constexpr float kRestDeep = 0.06f;     // ... and deeper than this it is in it, which `inside` says
+constexpr float kRestAir = 0.018f;     // under the palm or the fingers
+constexpr float kRestTilt = 40.0f;
+constexpr float kRestOut = 20.0f;      // fingers out from straight ahead ...
+constexpr float kRestOffLeg = 8.0f;    // ... and from the leg they lie on
+constexpr float kLevelThigh = 0.7f;    // the sine of how far a thigh may be from level
+constexpr float kBroad = 0.12f;        // metres: what is narrower is held and not lain on
+constexpr float kSitDrop = 0.2f;       // how far the hips come down in a sit
+constexpr double kSettle = 0.3;        // seconds a body that has sat down takes to be at rest
+constexpr float kBesideSeat = 0.03f;   // a wrist lower than this over the hips is down at the seat
+constexpr float kHandUp = 0.05f;       // it has left
+
 struct Loaded {
     scene::Scene scene;
     [[nodiscard]] const scene::SkinnedRig& rig() const { return scene.rigs.front(); }
@@ -1609,6 +1625,361 @@ Result<void> findStillBody(PerformanceReport& report, const fs::path& glb, const
                                            "or the head have a part in it: a pose that says nothing about them lets them join by themselves. If the stillness is meant, say so with "
                                            "\"body\": 0",
                                            who, most, when));
+    }
+    return {};
+}
+
+namespace {
+
+// Metres over a surface's skin of a place, looking down along `up`; none where nothing is under it.
+std::optional<float> over(const glm::vec3& p, const glm::vec3& up, const HandSkin& skin) {
+    std::optional<float> best;
+    for (const auto& f : skin.faces) {
+        const glm::vec3& a = skin.points[f[0]];
+        const glm::vec3 ab = skin.points[f[1]] - a;
+        const glm::vec3 ac = skin.points[f[2]] - a;
+        const glm::vec3 h = glm::cross(up, ac);
+        const float d = glm::dot(ab, h);
+        if (std::abs(d) < 1.0e-12f) {
+            continue;
+        }
+        const glm::vec3 s = p - a;
+        const float u = glm::dot(s, h) / d;
+        const glm::vec3 q = glm::cross(s, ab);
+        const float v = glm::dot(up, q) / d;
+        if (u < 0.0f || v < 0.0f || u + v > 1.0f) {
+            continue;
+        }
+        const float height = -glm::dot(ac, q) / d; // to the face from `p`, down is above 0
+        if (!best || height < *best) {             // the upper side: the face the least far down, or the most above
+            best = height;
+        }
+    }
+    return best;
+}
+
+float middleOf(std::vector<float> v) { return v.empty() ? std::numeric_limits<float>::quiet_NaN() : median(std::move(v)); }
+
+} // namespace
+
+Result<std::vector<HandRest>> measureRests(const Palm& body, std::span<const HandAtRest> hands, std::span<const RestLeg> legs,
+                                           std::span<const std::pair<std::string, StageBox>> things) {
+    const auto palmFor = [&](const std::vector<std::string>& joints) {
+        Palm p = body;
+        p.joint = joints.empty() ? std::string{} : joints.front();
+        p.joints = joints;
+        return p;
+    };
+    std::vector<Palm> thighPalms;
+    thighPalms.reserve(legs.size());
+    std::vector<Posed> thighs;
+    for (const RestLeg& leg : legs) {
+        thighPalms.push_back(palmFor(leg.thigh.joints));
+        auto one = posed(thighPalms.back());
+        if (!one) {
+            return std::unexpected(one.error());
+        }
+        thighs.push_back(std::move(*one));
+    }
+    const auto unit = [](const glm::vec3& v) { return v / std::max(glm::length(v), 1.0e-9f); };
+    const float size = body.made->unit * body.scale;
+    std::vector<HandRest> out;
+    for (const HandAtRest& hand : hands) {
+        const Palm handPalm = palmFor(hand.hand.joints);
+        const auto own = posed(handPalm);
+        if (!own) {
+            return std::unexpected(own.error());
+        }
+        const Palm thumbPalm = palmFor(hand.thumb);
+        std::optional<Posed> thumb;
+        if (!hand.thumb.empty()) {
+            if (auto t = posed(thumbPalm)) { // a hand can have a joint there and no skin on it
+                thumb = std::move(*t);
+            }
+        }
+        const scene::Skeleton& skeleton = own->loaded->rig().skeleton;
+        std::vector<glm::mat4> rest;
+        scene::poseToModel(skeleton, scene::restPose(skeleton), rest);
+        const auto restAt = [&](const std::string& name) -> std::optional<glm::vec3> {
+            const int j = skeleton.find(name);
+            return j < 0 ? std::nullopt : std::optional(glm::vec3(rest[static_cast<std::size_t>(j)][3]));
+        };
+        const float side = hand.side == "L" ? 1.0f : -1.0f;
+        const auto index = restAt(hand.index);
+        const auto middle = restAt(hand.middle);
+        const auto pinky = restAt(hand.pinky);
+        if (!middle) {
+            continue; // where such a hand's fingers point cannot be read
+        }
+        const glm::vec3 wristAtRest(rest[own->joint][3]);
+        const glm::vec3 fingersAtRest = unit(*middle - wristAtRest);
+        std::optional<glm::vec3> palmAtRest;
+        if (index && pinky && glm::length(*index - *pinky) > 1.0e-5f) {
+            palmAtRest = unit(glm::cross(fingersAtRest, *index - *pinky) * side);
+        }
+        const glm::quat restTurn = glm::inverse(turnOf(rest[own->joint]));
+        const std::size_t surfaces = legs.size() + things.size();
+        struct Open {
+            HandRest rest;
+            std::vector<float> palm, fingers, thumb, tilt, outward, offLeg;
+        };
+        std::vector<std::optional<Open>> open(surfaces);
+        std::vector<glm::vec3> before(surfaces, glm::vec3(std::numeric_limits<float>::quiet_NaN()));
+        const auto close = [&](std::size_t k) {
+            if (open[k] && open[k]->rest.to - open[k]->rest.from >= kRestFor) {
+                HandRest r = open[k]->rest;
+                r.palm = middleOf(open[k]->palm);
+                r.fingers = middleOf(open[k]->fingers);
+                r.thumb = middleOf(open[k]->thumb);
+                r.tilt = middleOf(open[k]->tilt);
+                r.outward = middleOf(open[k]->outward);
+                r.offLeg = middleOf(open[k]->offLeg);
+                out.push_back(std::move(r));
+            }
+            open[k].reset();
+        };
+        double timeBefore = 0.0;
+        for (const double t : momentsBetween(0.0, body.made->seconds, body.made->fps / 3.0)) {
+            const glm::mat4 stage = own->stage(t);
+            const std::vector<glm::mat4> pose = own->pose(t);
+            const auto at = [&](std::size_t j) { return glm::vec3(stage * pose[j][3]); };
+            const glm::vec3 wrist = at(own->joint);
+            const glm::quat turn = turnOf(stage) * turnOf(pose[own->joint]) * restTurn;
+            const glm::vec3 fingers = turn * fingersAtRest;
+            const HandSkin skin = own->skin(t);
+            const HandSkin thumbSkin = thumb ? thumb->skin(t) : HandSkin{};
+            const bool meant = std::ranges::any_of(hand.meant, [&](const auto& span) { return t >= span.first - 1.0e-6 && t <= span.second + 1.0e-6; });
+            for (std::size_t k = 0; k < surfaces; ++k) {
+                const bool leg = k < legs.size();
+                glm::vec3 up(0.0f, 1.0f, 0.0f);
+                glm::vec3 local(0.0f);
+                glm::vec3 along(0.0f);
+                HandSkin under;
+                bool level = !meant;
+                if (leg) {
+                    const int knee = skeleton.find(legs[k].knee);
+                    if (knee < 0) {
+                        return fail("no joint '{}'", legs[k].knee);
+                    }
+                    const glm::vec3 hip = at(thighs[k].joint);
+                    along = unit(at(static_cast<std::size_t>(knee)) - hip);
+                    level = level && std::abs(along.y) < kLevelThigh;
+                    up = unit(up - along * along.y);
+                    local = glm::vec3(glm::inverse(stage * pose[thighs[k].joint]) * glm::vec4(wrist, 1.0f)) *
+                            glm::length(glm::vec3((stage * pose[thighs[k].joint])[0]));
+                    if (level && glm::length(wrist - hip) < 3.0f * glm::length(at(static_cast<std::size_t>(knee)) - hip)) {
+                        under = thighs[k].skin(t);
+                    }
+                } else {
+                    StageBox box = things[k - legs.size()].second;
+                    const glm::vec3 gone = box.gone(t);
+                    level = level && std::max(box.size.x, box.size.z) >= kBroad;
+                    under = skinOf(box);
+                    for (glm::vec3& p : under.points) {
+                        p += gone;
+                    }
+                    local = wrist - gone;
+                }
+                const float gone = glm::length(local - before[k]);
+                const bool still = t > timeBefore && gone <= kRestStill * size * static_cast<float>(t - timeBefore); // false on the first
+                before[k] = local;
+                const glm::vec3 flat = unit(fingers - up * glm::dot(fingers, up));
+                float lo = std::numeric_limits<float>::max();
+                float hi = -lo;
+                for (const glm::vec3& p : skin.points) {
+                    lo = std::min(lo, glm::dot(p - wrist, flat));
+                    hi = std::max(hi, glm::dot(p - wrist, flat));
+                }
+                constexpr float kNone = std::numeric_limits<float>::max();
+                float palmAir = kNone;
+                float fingerAir = kNone;
+                float thumbAir = kNone;
+                if (level && still && !under.faces.empty()) {
+                    const std::size_t skip = std::max<std::size_t>(1, skin.points.size() / 160);
+                    for (std::size_t i = 0; i < skin.points.size(); i += skip) {
+                        const float u = (glm::dot(skin.points[i] - wrist, flat) - lo) / std::max(hi - lo, 1.0e-6f);
+                        if (u > 0.5f && u < 0.65f) {
+                            continue;
+                        }
+                        if (const auto h = over(skin.points[i], up, under)) {
+                            float& to = u <= 0.5f ? palmAir : fingerAir;
+                            to = std::min(to, *h);
+                        }
+                    }
+                    for (std::size_t i = 0; i < thumbSkin.points.size(); i += std::max<std::size_t>(1, thumbSkin.points.size() / 60)) {
+                        if (const auto h = over(thumbSkin.points[i], up, under)) {
+                            thumbAir = std::min(thumbAir, *h);
+                        }
+                    }
+                }
+                const float least = std::min({palmAir, fingerAir, thumbAir});
+                if (least > kRestNear * size || least < -kRestDeep * size) {
+                    close(k);
+                    continue;
+                }
+                if (!open[k]) {
+                    open[k] = Open{};
+                    open[k]->rest.hand = hand.hand.name;
+                    open[k]->rest.on = leg ? legs[k].thigh.name : fmt::format("'{}'", things[k - legs.size()].first);
+                    open[k]->rest.joint = hand.hand.joints.front();
+                    open[k]->rest.from = t;
+                    open[k]->rest.ownLeg = leg && legs[k].side == hand.side;
+                }
+                Open& o = *open[k];
+                o.rest.to = t;
+                const auto keep = [](std::vector<float>& to, float v) {
+                    if (v < kNone) {
+                        to.push_back(v);
+                    }
+                };
+                keep(o.palm, palmAir);
+                keep(o.fingers, fingerAir);
+                keep(o.thumb, thumbAir);
+                if (palmAtRest) {
+                    o.tilt.push_back(glm::degrees(std::acos(std::clamp(-glm::dot(turn * *palmAtRest, up), -1.0f, 1.0f))));
+                }
+                if (o.rest.ownLeg && legs.size() == 2) {
+                    const glm::vec3 across = (at(thighs[k].joint) - at(thighs[1 - k].joint)) * side; // to the body's left
+                    const glm::vec3 left = unit(glm::vec3(across.x, 0.0f, across.z));
+                    const glm::vec3 ahead = glm::cross(left, glm::vec3(0.0f, 1.0f, 0.0f));
+                    const auto out_ = [&](const glm::vec3& v) { return glm::degrees(std::atan2(side * glm::dot(v, left), glm::dot(v, ahead))); };
+                    o.outward.push_back(out_(fingers));
+                    o.offLeg.push_back(std::remainder(out_(fingers) - out_(along), 360.0f));
+                }
+            }
+            timeBefore = t;
+        }
+        for (std::size_t k = 0; k < surfaces; ++k) {
+            close(k);
+        }
+    }
+    std::ranges::sort(out, {}, &HandRest::from);
+    return out;
+}
+
+void findRests(PerformanceReport& report, const MadeTake& made, std::span<const HandRest> found) {
+    json all = json::array();
+    const auto rounded = [](float metres) { return std::isfinite(metres) ? json(std::round(metres * 1000.0f)) : json(); };
+    std::set<std::string> said;
+    for (const HandRest& r : found) {
+        json one{{"hand", r.hand}, {"on", r.on}, {"from", std::round(r.from * 100.0) / 100.0}, {"to", std::round(r.to * 100.0) / 100.0}, {"palmMm", rounded(r.palm)},
+                 {"fingersMm", rounded(r.fingers)}, {"thumbMm", rounded(r.thumb)}};
+        if (std::isfinite(r.tilt)) {
+            one["tiltDegrees"] = std::round(r.tilt);
+        }
+        if (std::isfinite(r.outward)) {
+            one["fingersOutDegrees"] = std::round(r.outward);
+        }
+        all.push_back(std::move(one));
+        const float limit = kRestAir * made.unit;
+        const float air = std::max(std::isfinite(r.palm) ? r.palm : -1.0f, std::isfinite(r.fingers) ? r.fingers : -1.0f);
+        const float least = std::min(std::isfinite(r.palm) ? r.palm : 1.0f, std::isfinite(r.fingers) ? r.fingers : 1.0f);
+        const std::string when = fmt::format("from {:.1f} to {:.1f} s", r.from, r.to);
+        const char* mend = "Lay it down: on a leg say \"on\": \"thigh\" or \"knee\" without a `palm`, on a thing use a meeting whose `normal` points into it, and leave "
+                           "`curl` low. If it is meant, say \"flat\": false on that hand";
+        std::string what;
+        if (std::isfinite(r.tilt) && r.tilt > kRestTilt) {
+            what = fmt::format("{} rests on {} on its edge, {}: the palm is turned {:.0f} degrees away from what it lies on. {}", r.hand, r.on, when, r.tilt, mend);
+        } else if (air > limit) {
+            const bool thumb = std::isfinite(r.thumb) && r.thumb < least - 0.004f * made.unit;
+            const char* part = thumb ? "its thumb" : r.fingers < r.palm ? "its fingertips" : "the heel of the hand";
+            what = fmt::format("{} stands on {} on {}, {}, with {} under the {}. {}", r.hand, part, r.on, when, mm(air), r.fingers < r.palm ? "palm" : "fingers", mend);
+        }
+        if (!what.empty() && said.insert("hand_rest" + r.hand + r.on).second) {
+            report.findings.push_back({"hand_rest", std::move(what), r.from, r.joint});
+        }
+        if (r.ownLeg && std::isfinite(r.outward) && r.outward > kRestOut && r.offLeg > kRestOffLeg && said.insert("hand_out" + r.hand).second) {
+            report.findings.push_back({"hand_out",
+                                       fmt::format("{} lies on {} with its fingers {:.0f} degrees out from the body, {}: a hand in the lap points along the leg and a little "
+                                                   "inward, with the elbow down. Say \"on\": \"thigh\" or \"knee\" without `fingers` and `elbow`. If it is meant, say \"flat\": false",
+                                                   r.hand, r.on, r.outward, when),
+                                       r.from, r.joint});
+        }
+    }
+    report.measured["handsAtRest"] = std::move(all);
+}
+
+Result<void> findEarlyHands(PerformanceReport& report, const fs::path& glb, const MadeTake& made, std::span<const HandAtRest> hands, std::span<const RestLeg> legs) {
+    auto loaded = load(glb);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    const scene::SkinnedRig& rig = (*loaded)->rig();
+    const scene::AnimationClip* clip = findClip(rig, made.clip);
+    if (clip == nullptr) {
+        return fail("the file has no clip '{}'", made.clip);
+    }
+    const auto joint = [&](const std::string& name) { return rig.skeleton.find(name); };
+    std::vector<std::array<std::size_t, 2>> thighs;
+    for (const RestLeg& leg : legs) {
+        const int hip = joint(leg.thigh.joints.empty() ? std::string{} : leg.thigh.joints.front());
+        const int knee = joint(leg.knee);
+        if (hip < 0 || knee < 0) {
+            return fail("no joint '{}'", leg.knee);
+        }
+        thighs.push_back({static_cast<std::size_t>(hip), static_cast<std::size_t>(knee)});
+    }
+    if (thighs.empty()) {
+        return {};
+    }
+    const auto model = sample(rig, *clip, made.fps, made.frames);
+    const std::size_t frames = model.size();
+    std::vector<float> high(frames); // of the hips' joints
+    std::vector<bool> sits(frames);
+    for (std::size_t f = 0; f < frames; ++f) {
+        float level = 1.0f;
+        for (const auto& [hip, knee] : thighs) {
+            const glm::vec3 d = glm::vec3(model[f][knee][3]) - glm::vec3(model[f][hip][3]);
+            high[f] += model[f][hip][3].y / static_cast<float>(thighs.size());
+            level = std::min(level, std::abs(d.y) / std::max(glm::length(d), 1.0e-6f));
+        }
+        sits[f] = level < kLevelThigh;
+    }
+    const auto count = [&](double seconds) { return static_cast<std::size_t>(std::lround(seconds * made.fps)); };
+    for (std::size_t f = 1; f < frames; ++f) {
+        // The hips are down: seated, no lower for a while to come, and from well above.
+        const std::size_t later = std::min(frames - 1, f + count(0.4));
+        const auto lowest = std::min_element(high.begin() + static_cast<std::ptrdiff_t>(f), high.begin() + static_cast<std::ptrdiff_t>(later) + 1);
+        const std::size_t since = f > count(1.5) ? f - count(1.5) : 0;
+        const float from = *std::max_element(high.begin() + static_cast<std::ptrdiff_t>(since), high.begin() + static_cast<std::ptrdiff_t>(f));
+        if (!sits[f] || later == f || high[f] - *lowest > 0.01f * made.unit || from - high[f] < kSitDrop * made.unit) {
+            continue;
+        }
+        const std::size_t settled = std::min(frames - 1, f + count(kSettle));
+        for (const HandAtRest& hand : hands) {
+            const int h = joint(hand.hand.joints.empty() ? std::string{} : hand.hand.joints.front());
+            if (h < 0) {
+                continue;
+            }
+            const auto at = [&](std::size_t g) { return model[g][static_cast<std::size_t>(h)][3].y; };
+            std::size_t low = since;
+            for (std::size_t g = since; g <= f; ++g) {
+                low = at(g) <= at(low) ? g : low;
+            }
+            if (at(low) > high[f] + kBesideSeat * made.unit) {
+                continue; // it never was down at the seat
+            }
+            for (std::size_t g = low; g <= settled; ++g) {
+                if (at(g) - at(low) <= kHandUp * made.unit) {
+                    continue;
+                }
+                const double leaves = static_cast<double>(g) / made.fps;
+                const double down = static_cast<double>(f) / made.fps;
+                report.findings.push_back({"hand_early",
+                                           fmt::format("{} comes up at {:.2f} s, {}: a hand that is down at the seat carries the body until it sits. Keep it there, in a meeting with the "
+                                                       "seat, to {:.1f} s or later, then lift one hand after the other, 0.7 s or more for each",
+                                                       hand.hand.name, leaves,
+                                                       leaves < down ? fmt::format("and the hips are only down at {:.2f} s", down)
+                                                                     : fmt::format("only {:.2f} s after the hips are down", leaves - down),
+                                                       down + kSettle + 0.2),
+                                           leaves, hand.hand.joints.front()});
+                break;
+            }
+        }
+        f = settled; // the next time it sits down
+        while (f < frames && sits[f]) {
+            ++f;
+        }
     }
     return {};
 }

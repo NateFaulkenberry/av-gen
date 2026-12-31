@@ -46,7 +46,8 @@ constexpr int kMostTakes = 999;
 constexpr const char* kLiveWhy = "Blender makes it, and a show needs the whole machine";
 
 const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "hover", "turn", "jump", "shake", "head_step", "arm_turn", "wrist", "elbow", "elbow_round", "arms_part",
-                                         "inside", "behind", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
+                                         "inside", "behind", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through",
+                                         "hand_rest", "hand_out", "hand_early"};
 const std::vector<std::string> kRoles = [] {
     std::vector<std::string> out{"hips", "neck", "head"};
     for (const char* s : {"L", "R"}) {
@@ -774,6 +775,47 @@ std::vector<std::pair<double, double>> stillOnPurpose(const json& spec) {
     return out;
 }
 
+// From when to when a hand is asked for that does not lie flat: said so, closed to a fist, or on the hip (ADR-3422).
+std::vector<std::pair<double, double>> notFlat(const json& spec, const std::string& side) {
+    std::vector<std::pair<double, double>> out;
+    constexpr double kFist = 0.45; // as FIST in lying.py
+    double curl = 0.0;
+    json hand = json::object();
+    bool was = false;
+    for (const json& p : spec.value("poses", json::array())) {
+        const double at = p.at("at").get<double>();
+        if (const auto c = p.find("curl"); c != p.end()) {
+            curl = c->is_object() ? c->value(side, curl) : c->get<double>();
+        }
+        if (const json hands = p.value("hands", json::object()); hands.contains(side)) {
+            hand = hands.at(side);
+        }
+        const bool now = !hand.value("flat", true) || curl > kFist || hand.value("on", std::string{}) == "hip";
+        if (now && !was) {
+            out.emplace_back(at - p.value("takes", 0.7), kPerformanceMaxSeconds);
+        } else if (!now && was) {
+            out.back().second = at;
+        }
+        was = now;
+    }
+    return out;
+}
+
+std::vector<HandAtRest> handsAtRest(const Character& who, const json& spec) {
+    std::vector<HandAtRest> out;
+    for (const ArmJoints& arm : armsOf(who)) {
+        HandAtRest one{.side = arm.side, .hand = {arm.side == "L" ? "the left hand" : "the right hand", {arm.hand}}, .thumb = {}, .index = arm.index, .middle = arm.middle,
+                       .pinky = arm.pinky, .meant = notFlat(spec, arm.side)};
+        for (const auto& [part, bone] : who.roles.at("joints").items()) {
+            if (part.ends_with("." + arm.side) && part.size() > 2 && std::isdigit(static_cast<unsigned char>(part[part.size() - 3])) != 0) {
+                (part.starts_with("thumb") ? one.thumb : one.hand.joints).push_back(bone.get<std::string>());
+            }
+        }
+        out.push_back(std::move(one));
+    }
+    return out;
+}
+
 // The take alone, and against the others of its stage.
 Measured measureTake(const Project& project, const Take& take, const std::string& who, const std::string& name) {
     Measured out;
@@ -821,10 +863,32 @@ Measured measureTake(const Project& project, const Take& take, const std::string
             out.report.notes.push_back(fmt::format("whether the body has a part in what the hands do cannot be measured: {}", held.error().message));
         }
     }
+    const json things = take.stage.is_object() ? take.stage.value("things", json::object()) : json::object();
+    {
+        const std::vector<HandAtRest> hands = handsAtRest(body, take.spec);
+        std::vector<RestLeg> legs;
+        for (const HandAndLeg& leg : handsAndLegs(body)) {
+            legs.push_back({leg.thigh, leg.knee, leg.left ? "L" : "R"});
+        }
+        std::vector<std::pair<std::string, StageBox>> boxes;
+        for (const auto& [thing, box] : things.items()) {
+            boxes.emplace_back(thing, boxOf(box));
+        }
+        const json alone{{"at", json::array({0.0, 0.0})}, {"heading", take.made.facing}, {"scale", 1.0}};
+        Palm stands = palmOf(take, body, "L", take.stage.is_object() ? take.stage.at("place").at(who) : alone);
+        stands.known = known;
+        if (const auto rests = measureRests(stands, hands, legs, boxes)) {
+            findRests(out.report, take.made, *rests);
+        } else {
+            out.report.notes.push_back(fmt::format("how the hands rest cannot be measured: {}", rests.error().message));
+        }
+        if (const auto early = findEarlyHands(out.report, take.glb, take.made, hands, legs); !early) {
+            out.report.notes.push_back(fmt::format("whether a hand holds the body as it sits down cannot be measured: {}", early.error().message));
+        }
+    }
     if (!take.stage.is_object()) {
         return out;
     }
-    const json things = take.stage.value("things", json::object());
     json through = json::object();
     for (const auto& [thing, box] : things.items()) { // a body leaning on a wall is not to be in it
         constexpr float kThrough = 0.01f;
