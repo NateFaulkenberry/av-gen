@@ -37,6 +37,8 @@ TEST_CASE("Gemini's guard: only the three tools, and only a call it can read", "
             CHECK_FALSE(ask(t.get<std::string>(), json{{"Path", (r.project / "notes.txt").string()}}).empty());
         }
     }
+    // agy's own page reader stays shut, and the refusal names AV Gen's.
+    CHECK(ask("read_url_content", json{{"Url", "https://example.org/"}}).find("web_read_page") != std::string::npos);
     CHECK_FALSE(ask("call_mcp_tool", json{{"ServerName", "other"}, {"ToolName", "x"}}).empty());
     CHECK_FALSE(ask("call_mcp_tool", json{{"ToolName", "x"}}).empty());
     CHECK_FALSE(ask("call_mcp_tool", json{{"ServerName", json::array({"avgen"})}}).empty());

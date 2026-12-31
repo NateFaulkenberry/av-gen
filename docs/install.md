@@ -152,7 +152,7 @@ you add in Settings > Claude > Readable folders.
   be paused in AV Gen until it has been checked. Your chat stays.
 - **Changes and scripts:** it edits the open project, and writes and runs scripts in Blender and Houdini, closed off from your
   other files and the internet. Substance 3D Painter runs with fixed steps instead, without that wall.
-- **The web:** it can search, and it can't open pages.
+- **The web:** it can search, and read public pages. AV Gen fetches each page and shows its site in the chat.
 - You must be 18 or older, in a country where Google offers it. A free account works. Personal plans have usage limits. A work
   or school account works only if its administrator has set Antigravity up.
 

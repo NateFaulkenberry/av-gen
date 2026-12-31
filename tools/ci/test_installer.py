@@ -805,7 +805,7 @@ class Gemini(Bench):
             self.assertEqual((asked[-1], rc), ("accept_gemini", 10), text)
             before = text.split("@@ASK accept_gemini")[0]
             for said in ("are sent to Google", "antigravity.google/terms", "New in AV Gen" if name != "list" else "new in AV Gen", "staff and contractors may view it", "Google keeps this until you ask it to delete it", "Enable Telemetry", "anything confidential",
-                         "Passwords, keys and sign-in folders stay closed", "scripts in Blender and Houdini", "it can't open pages"):
+                         "Passwords, keys and sign-in folders stay closed", "scripts in Blender and Houdini", "it can search and read web pages"):
                 self.assertIn(said, before)
             self.assertIn("@@ASK accept_gemini (accept)", text)
             self.assertNotIn("suggested", text.split("@@ASK accept_gemini")[1])

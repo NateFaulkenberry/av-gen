@@ -1,6 +1,7 @@
 #include "ui/workspace/create_thread_logic.hpp"
 
 #include "ai/control_plane.hpp"
+#include "ai/web_tools.hpp"
 
 #include <fmt/format.h>
 
@@ -156,7 +157,7 @@ void noteFailure(LiveEvent& e, const ai::Activity& a) {
     }
     e.dryRun = a.dryRun;
     e.error = a.detail.empty() ? a.title : a.detail;
-    e.failTitle = a.title.empty() ? std::string("A step failed") : a.title;
+    e.failTitle = a.title.empty() ? std::string("A step failed") : a.title == ai::kWebReadTool ? std::string("A web page was not read") : a.title;
 }
 
 // A failure the thread shows as its own row (a refused dry run is the agent checking an edit, and stays a step).
