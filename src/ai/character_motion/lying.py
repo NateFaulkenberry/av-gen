@@ -214,6 +214,32 @@ def flat_on(char, s, point, f, n, back=0.0):
     return point - n * (hand["deep"] + back) - f * hand["middle"], turn @ f0, turn @ n0
 
 
+def same_leg(char, s, a, b, curl):
+    """Whether a hand told `a` and then `b` lies on the same leg both times."""
+    both = "on" in a and "on" in b and rests(char, a, curl) and rests(char, b, curl)
+    return both and a.get("side", s) == b.get("side", s)
+
+
+def with_leg(char, s, slides):
+    """A hand that slides along a leg is turned as the leg is, all the way: left to the arm, its fingers go into a leg that lifts meanwhile."""
+    H = char.S["hand." + s]
+    for a, b, leg in slides:
+        i, j = max(int(math.floor(a * char.fps)), 0), min(int(math.ceil(b * char.fps)), len(H) - 1)
+        T = char.S[leg]
+        if j - i < 2:
+            continue
+        inside = lambda f: (Matrix(T[f]).to_quaternion().inverted() @ Matrix(H[f]).to_quaternion())
+        q0, q1 = inside(i), inside(j)
+        q1 = -q1 if q0.dot(q1) < 0 else q1
+        before = np.linalg.inv(H[i:j + 1])
+        for f in range(i + 1, j):
+            u = (f - i) / (j - i)
+            H[f, :3, :3] = np.array((Matrix(T[f]).to_quaternion() @ q0.slerp(q1, u * u * (3 - 2 * u))).to_matrix())
+        for r, _, _, side in char.finger_bones:
+            if side == s:
+                char.S[r][i:j + 1] = H[i:j + 1] @ before @ char.S[r][i:j + 1]
+
+
 def flatten(char, s, spans):
     """Lays the fingers down while the hand lies, over what `curl` made of them: they are open just before it is there and close after it has left."""
     S = char.S
@@ -241,3 +267,57 @@ def flatten(char, s, spans):
             now = (Matrix(before[g]).to_quaternion().inverted() @ Matrix(was[r][g]).to_quaternion())
             q = now.slerp(flat if now.dot(flat) >= 0 else -flat, float(w[g]))
             S[r][g] = np.array(Matrix(S[up][g]) @ Matrix.Translation(inside.to_translation()) @ q.to_matrix().to_4x4())
+
+
+def keep_out(char, s, before=0.35, after=0.5, most=15.0):
+    """Coming down on a thing and leaving it, a hand turns to where it goes next, and its fingertips would go into what it lay on: it is bent up at the
+    wrist for as long as that is so."""
+    import acting
+    skin = None
+    for m in getattr(char, "meets", {}).values():
+        if m["hands"][0] != [char.name, s] or m["hands"][1][1] or char.things[m["hands"][1][0]].get("gives"):
+            continue
+        if not any(a - 0.1 < m["to"] and b > m["from"] for a, b in char.lies.get(s, ())):
+            continue
+        if skin is None:
+            skin = {r: np.array([p[:] for p in v]) for r, v in skins(char, s).items() if r in char.S}
+            skin = {r: (np.c_[v, np.ones(len(v))] @ np.array((char.ctl.matrix_world @ char.rest[r]).inverted()).T) for r, v in skin.items()}
+        thing, H = char.things[m["hands"][1][0]], char.S["hand." + s]
+        box = Matrix.Translation(acting.on_stage((thing["at"][0], thing.get("up", 0.0), thing["at"][1]))) @ Matrix.Rotation(math.radians(thing.get("heading", 0.0)), 4, "Z")
+        wide = np.array([0.5 * thing["size"][0], 0.5 * thing["size"][2]])
+        out = -acting.on_stage(m["normal"])
+        if out.normalized().z < 0.9:  # on a wall the arm brings it, and takes it away, square to it
+            continue
+        fingers = ["hand." + s] + [x for x, _, _, side in char.finger_bones if side == s]
+        bent = np.zeros((len(H), 3))  # each frame's turn about the wrist, as an axis times an angle
+        for f in range(max(0, int((m["from"] - before) * char.fps)), min(len(H), int((m["to"] + after) * char.fps) + 1)):
+            if m["from"] * char.fps <= f <= m["to"] * char.fps:
+                continue
+            to = box.inverted() @ char.stage @ acting.gone(char, f)
+            turn, up, size = np.array(to), (to.to_3x3().inverted() @ Vector((0, 0, 1))).normalized(), to.to_scale()[0]
+            w, Q = Vector(H[f, :3, 3]), Quaternion()
+            P = np.concatenate([v @ char.S[r][f].T for r, v in skin.items()])[:, :3] - np.array(w)
+            for _ in range(3):
+                now = P @ np.array(Q.to_matrix()).T
+                L = np.c_[now + np.array(w), np.ones(len(now))] @ turn.T
+                deep = np.where((np.abs(L[:, :2]) < wide).all(1), (thing["size"][1] - L[:, 2]) / size, 0.0)
+                deep[deep > 0.5 * thing["size"][1] / size] = 0.0
+                i = int(deep.argmax())
+                arm = Vector(now[i])
+                flat = arm - up * arm.dot(up)
+                if deep[i] * char.unit < 0.002 or flat.length < 0.02 * char.arm_len:
+                    break
+                Q = Quaternion(flat.cross(up).normalized(), min(math.atan2(deep[i], flat.length), math.radians(most) / 3)) @ Q
+            bent[f] = Q.to_exponential_map()
+        if not bent.any():
+            continue
+        # begun before it is needed and gone after it, so nothing flicks
+        much = np.pad(np.linalg.norm(bent, axis=1), 3)
+        bent = np.stack([bent[f + int(much[f:f + 7].argmax()) - 3] if much[f:f + 7].any() else bent[f] for f in range(len(H))])
+        k = np.exp(-0.5 * (np.arange(-4, 5) / 2.0) ** 2)
+        bent = np.stack([np.convolve(np.pad(bent[:, a], 4, mode="edge"), k / k.sum(), "valid") for a in range(3)], 1)
+        for f in np.flatnonzero(np.linalg.norm(bent, axis=1) > 1e-4):
+            w = Vector(H[f, :3, 3])
+            M = np.array(Matrix.Translation(w) @ Quaternion(Vector(bent[f])).to_matrix().to_4x4() @ Matrix.Translation(-w))
+            for r in fingers:
+                char.S[r][f] = M @ char.S[r][f]

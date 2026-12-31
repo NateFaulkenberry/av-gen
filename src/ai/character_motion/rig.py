@@ -466,13 +466,16 @@ class Character:
                     self._steady_arm(s, again=True)
             if self.lies.get(s):
                 import lying
+                lying.with_leg(self, s, self.slides.get(s, ()))
                 lying.flatten(self, s, self.lies.get(s, ()))
+                lying.keep_out(self, s)
         if self.lead_root:
             self._carry()
         return n
 
     way = 2  # 1: as performances were made before ADR-3387, for one that was approved then and is built again
     lies = {}  # {side: [(first second, last)]}: when a hand rests on something, as `acting.poses` has it (`lying`)
+    slides = {}  # {side: [(first second, last, leg)]}: when it goes from one place to another of the leg it lies on
     cleared = {}  # {side: how far its hand was moved on each frame}
     rough = False  # a pass that only looks where everybody is: `clear` waits for the last
     clear = ()  # [(first second, last)]: a clip's hands and forearms are kept out of the body there

@@ -620,6 +620,7 @@ def poses(char, spec, name, P=None):
         write_(t, value)
     char.asked, char.told, old_body = [], {}, None
     shut, sits, lies = {s: 0.0 for s, _ in SIDES}, {}, {s: [] for s, _ in SIDES}  # how closed each hand is, whether its leg is a seated one, and from when to when it lies on something
+    slides = {s: [] for s, _ in SIDES}  # from when to when it goes from one place to another of the leg it lies on, and which leg
     char.moves, holds = [], {}  # what each hand is told to do, for the body's part in it; and what it does now
     for p in spec.get("poses", []):
         t = p["at"]
@@ -664,6 +665,9 @@ def poses(char, spec, name, P=None):
                         "thing": gone(char, int(round(t * char.fps))).inverted() @ char.stage.inverted() @ (on_stage(m["point"]) + given(char.things.get(m["hands"][1][0]), t))
                         if thing and not h.get("back") and holds.get(s) != h else None})
                 stays = holds.get(s) == p["hands"][s]
+                if lies[s] and lies[s][-1][1] is None and not stays and lying.same_leg(char, s, holds[s], p["hands"][s], shut[s]):  # it slides along the leg, and lies all the while
+                    slides[s].append((leaves(t, p, was[("hand", s)][0]) + was[("hand", s)][1][1], t + char.HAND_LAG, "thigh." + holds[s].get("side", s)))
+                    stays = True
                 if lies[s] and lies[s][-1][1] is None and not stays:
                     lies[s][-1][1] = leaves(t, p, was[("hand", s)][0]) + was[("hand", s)][1][1]
                 h = hand(s, p["hands"][s], t)
@@ -687,6 +691,7 @@ def poses(char, spec, name, P=None):
         spans.append([t, p.get("lead", 0.0), spec["seconds"], keep["look"], mul(keep["head"])])
         before = t
     char.lies = {s: [(a, spec["seconds"] + 1 if b is None else b) for a, b in v] for s, v in lies.items()}
+    char.slides = slides
     gaze(char, spans)
     char.ease(("neck", "head"), spec["seconds"])
     return a

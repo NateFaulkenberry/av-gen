@@ -122,6 +122,8 @@ degrees. Left and right are the character's own. Three angles are always `[pitch
 - on the body, found on this body's own skin: `knee`, `thigh`, `hip`, `belly`, `chest`, `chin`, `mouth`, `brow`, `head_side`, `head_back`. `"side": "R"` puts a
   left hand on the right knee. Check `touch` from the inspection: knees need a bent body. On the `hip`, long fingers point down the outside of the leg by themselves (`curl` 0 keeps them out of
   it); going there and leaving, give the hand a place out to the side on the way.
+  A hand on a `thigh` or `knee` lies on its palm: thumb beside it, fingers straight. When the body sits, the fingers go forward along the leg and a little inward and the elbow hangs
+  beside the body; leave `fingers`, `palm` and `elbow` out for that. `"along"`, 0 at the knee to 1 at the hip, says how far up the leg it lies.
 - in the air: `side` (hanging), `front`, `offer` (palm up), `stop` (palm out), `point`, `wide`, `raised`.
 
 or anywhere: `{"at": "shoulder", "place": [out, forward, up], "fingers": [0, 1, 0.3], "palm": [0, 0, -1]}`. `out` is away from the body's
@@ -177,8 +179,12 @@ hand cannot get there, bring the two closer, move the point nearer the shorter o
 
 **A hand on a thing** (a wall, a table, a rock) is a meeting too, and then one character in the `cast` is enough. `things`: `{"wall": {"at": [x, z], "size": [wide, high, deep], "up": 0, "heading": 0}}`,
 a box where the scene has the surface; the meeting's `hands` are `["ann.L", "wall"]`, `point` is on the surface and `normal` points INTO it. The hand lies still from `from` to `to` while the body
-leans and ducks under it. Each hand has its own meeting; one a little later than the other, on and off, looks alive. Stand near: a hand rests with the elbow bent.
+leans and ducks under it. On anything as broad as a hand it lies on its palm by itself, with the thumb beside it. Each hand has its own meeting; one a little later than the other, on and off, looks alive. Stand near: a hand rests with the elbow bent.
 Measured: how far the hand is from the thing, in it, and how far it slid (`meet`), and whether the body goes into the thing anywhere (`through`). `performance.actor` says where the boxes are in the scene.
+**A hand that rests is flat unless you say otherwise.** A fist (`curl` over 0.45), a hand on the `hip`, or `"flat": false` on that hand (leaning on fingertips, on an edge, on
+knuckles) is taken as meant, and is no finding.
+**Sitting down on the hands:** one meeting with the seat for each hand. Both begin while the hips still go down, once the arms are long enough to reach the seat, and end 0.4 s or more
+after the hips are down and the breath is out. Then one hand goes to its leg, and the other 0.4 s later, each with `takes` of 0.7 or more.
 Give it `"things": {"wall": "<the scene's node>"}` and the scene knows of each touch: a light, a sound or spores can answer it, and `contact.explain` says how near the hand came.
 A thing it picks up is two meetings, on a thing where it lies and on one where it is put down (or handed over): name the same node for both and add
 `"carry": ["<node>"]`, and it goes with the hand in between. The measuring leaves both boxes in place for the whole take (`through`), so take the hand away from them and not back through them.
@@ -220,11 +226,12 @@ on poses of your own. The motion's source, licence and credit go into your repor
 - `motion` with `from` and `to` round a transition: is there a preparation, does anything pass through the body?
 - Compare with the last take before you change more. One change at a time.
 
-The measuring finds broken things: feet that slide, snaps, a joint that jumps in one frame (`jump`) or shakes (`shake`; a `tremble` layer is known to be meant), an arm in the body (`inside`), a hand that hangs behind its own leg or through it (`behind`), an arm that does what no arm can (`arm_turn`, `wrist`, `elbow`, `elbow_round`), two arms that part between two mirrored poses (`arms_part`), a head whose turning steps in one frame (`head_step`), a foot that stands over the floor (`hover`), stretched limbs, skin in the floor, hands that miss, a face turned away from what it should `look` at. **A clean measurement
+The measuring finds broken things: feet that slide, snaps, a joint that jumps in one frame (`jump`) or shakes (`shake`; a `tremble` layer is known to be meant), an arm in the body (`inside`), a hand that hangs behind its own leg or through it (`behind`), an arm that does what no arm can (`arm_turn`, `wrist`, `elbow`, `elbow_round`), two arms that part between two mirrored poses (`arms_part`), a head whose turning steps in one frame (`head_step`), a foot that stands over the floor (`hover`), stretched limbs, skin in the floor, hands that miss, a hand that rests on its thumb, its edge or its fingertips (`hand_rest`), a hand in the lap whose fingers point out from the leg (`hand_out`), a hand that leaves the seat before the body has sat down (`hand_early`), a face turned away from what it should `look` at. **A clean measurement
 does not say the acting is good.** A note that a hand moved and nothing else did means a dead arm: leave the body out of that pose, or write its part. Mend a finding, or accept it by name when publishing only if it is meant or cannot be seen, and say so. A hand
 that misses is too far away, or folded up against its own shoulder: move the trunk, or choose another place. A foot that slides under a clip: keep its `legs`, or use `path` with `pace`. A joint that turns too fast: give that move longer
 (`takes`), bend an almost straight arm or leg a little before it, or fade a clip in and out with `influence`; `strike` excuses a turn only within 0.2 s of its pose; a snap inside a clip that is meant (a punch) is accepted by name when
-you publish. An `arm_turn` or a `wrist` means the pose asks for a palm the arm cannot
+you publish. For `hand_rest` and `hand_out`, take your own `palm`, `fingers` and `elbow` away and let it lie by itself; `handsAtRest` in what was
+measured lists every rest with the air under palm and fingers. An `arm_turn` or a `wrist` means the pose asks for a palm the arm cannot
 show from there: turn `palm` or `fingers`, or give another `elbow`. A foot that jumps took a step in one frame: the source shuffled there, give the feet poses of their own or cut round it. A filmed clip that shakes wants
 `smooth`, one that hovers `ground`, one whose arm goes through it `clear`, one with a hand bent back `wrists`. Then look at EVERY frame of each fast part (`sequence` with `every` 0.0333): spaced stills hide a one-frame fault, and a viewer sees it.
 
