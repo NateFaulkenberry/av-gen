@@ -25,7 +25,8 @@ out for each of those moves too, so a long reach moved the body as little as thr
   where the hand is held or lies, so places and seconds stay as posed.
 - **`flow`.** Moves that follow each other without a pause, one of which only passes over a thing (`back`), are one
   reach. The wrist's way is the sum of their strokes, each with a soft start and end and begun before the one before
-  has ended. How far they overlap is found for each place on the way: as far as the hand stays out of the thing. A place
+  has ended. How far they overlap is found for each place on the way: as far as the hand stays out of the thing (3 mm). Where
+  they would overlap by less than half, the reach goes from key to key as before: such strokes stop harder. A place
   where the hand turns back, as in a wave, is not passed over.
 - **The body has its part in a reach once**, by its whole length.
 - **The check:** a hand is in a leg from 25 mm on and a forearm, which has a sleeve, from 40, looked at on every frame
@@ -39,3 +40,5 @@ out for each of those moves too, so a long reach moved the body as little as thr
 - A reach arrives a few frames before its second and rests there: it slows down for longer.
 - The clearing goes by the resting skin of each leg, moved with its bone. At a much bent hip the drawn skin differs a
   little; the check reads the drawn one.
+- A thick hand that comes to a thing close to its edge can still slow down much over it: there is no room for the bow.
+  A place further in, or one higher over it, gives room.
