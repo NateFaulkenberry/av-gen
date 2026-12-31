@@ -43,7 +43,7 @@ def laid(char, s):
     for r, name, i, side_ in char.finger_bones:
         if side_ == s:
             chains.setdefault(name, []).append(r)
-    skin, placed, turns, thumb = skins(char, s), {}, {}, []
+    skin, placed, turns, thumb = skins(char, s), {}, {}, chains.get("thumb", [])
     placed["hand." + s] = Matrix.Identity(4)
 
     def put(chain, ways):
@@ -56,20 +56,30 @@ def laid(char, s):
             out[r] = Matrix.Translation(at) @ d.rotation_difference(way).to_matrix().to_4x4() @ Matrix.Translation(-b.head_local)
             before = out[r]
         return out
-    for name, chain in chains.items():
-        bones = [char.ctl.data.bones[r] for r in chain]
-        if name == "thumb":
-            a = math.radians(35)
-            thumb = chain
-            placed.update(put(chain, [f * math.cos(a) + side * math.sin(a)] * len(chain)))
-        else:
-            ways = [b.tail_local - b.head_local for b in bones]
-            placed.update(put(chain, [(d - n * d.dot(n)).normalized() for d in ways]))
+
+    def straight(bend):
+        """The fingers straight, bent back at the knuckles by so many degrees."""
+        up = Quaternion(f.cross(-n).normalized(), math.radians(bend))
+        for name, chain in chains.items():
+            if name != "thumb":
+                ways = [char.ctl.data.bones[r].tail_local - char.ctl.data.bones[r].head_local for r in chain]
+                placed.update(put(chain, [up @ (d - n * d.dot(n)).normalized() for d in ways]))
     points = lambda rs: [placed[r] @ p - wrist for r in rs for p in skin.get(r, [])]
-    own = points([r for r in placed if r not in thumb])
-    if len(own) < 4:  # no skin to go by: the wrist's own bone
-        own = [f * hb.length * u + side * v * 0.2 * hb.length for u in (0, 1) for v in (-1, 1)]
-    under, deep = underside(own, f, n)
+    best = None
+    for bend in range(0, 27, 2):  # a thick heel tilts the palm, and the fingers give at the knuckles: as far as leaves little air under the hand, and no further than looks easy
+        straight(bend)
+        own = points([r for r in placed if r not in thumb])
+        if len(own) < 4:  # no skin to go by: the wrist's own bone
+            own = [f * hb.length * u + side * v * 0.2 * hb.length for u in (0, 1) for v in (-1, 1)]
+        under, deep = underside(own, f, n)
+        air = hollow(own, f, under, deep) + 4e-5 / char.unit * bend * bend
+        if best is None or air < best[0]:
+            best = air, bend, own, under, deep
+    _, bend, own, under, deep = best
+    straight(bend)
+    if thumb:
+        a = math.radians(35)
+        placed.update(put(thumb, [(d - under * d.dot(under)).normalized() for d in [f * math.cos(a) + side * math.sin(a)]] * len(thumb)))
     for _ in range(8):  # the thumb is beside the hand and carries none of it
         low = max((p.dot(under) for p in points(thumb)), default=-1e9) - deep
         if low <= 0:
@@ -87,6 +97,13 @@ def laid(char, s):
     out = {"turns": turns, "bones": (f, n), "under": under, "way": way, "deep": deep, "middle": 0.5 * (min(along) + max(along)), "tips": max(along), "skin": own + points(thumb)}
     char.laid[s] = out
     return out
+
+
+def hollow(points, f, under, deep, parts=8):
+    """The most air under a hand that lies on that side, of the parts of its length."""
+    along, low = np.array([p.dot(f) for p in points]), np.array([deep - p.dot(under) for p in points])
+    part = np.minimum((parts * (along - along.min()) / max(float(np.ptp(along)), 1e-9)).astype(int), parts - 1)
+    return max((float(low[part == i].min()) for i in range(1, parts) if (part == i).any()), default=0.0)
 
 
 def underside(points, f, n, most=35.0):

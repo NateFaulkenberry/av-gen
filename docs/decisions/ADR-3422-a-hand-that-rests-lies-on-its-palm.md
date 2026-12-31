@@ -22,7 +22,8 @@ standing on its thumb, and a hand that left the bench before the body had sat do
 
 ## Decision
 
-- **A resting hand is laid down, not lowered.** While it lies, the thumb goes beside it and the fingers go straight. The
+- **A resting hand is laid down, not lowered.** While it lies, the thumb goes beside it, along the surface, and the
+  fingers go straight, bent back a little at the knuckles where a thick heel would otherwise hold the palm in the air. The
   side it then lies on is found from its own skin (the flat side of its hull nearest to where the palm looks), and that
   side is laid on the surface under it, tilted or not. Fingers open just before it is there and close after it has left.
 - **On a seated leg** the fingers go along the thigh and a little inward and the elbow hangs beside the body. How far the
