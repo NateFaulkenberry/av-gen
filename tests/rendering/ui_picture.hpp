@@ -49,6 +49,8 @@ public:
         texture_ = gpu_->device().CreateTexture(&t);
     }
     [[nodiscard]] bool isOpen() const { return gpu_ != nullptr; }
+    // For a case whose pictures need real textures (the image cache's sink).
+    [[nodiscard]] avgen::gpu::Context& context() { return *gpu_; }
     // Before the context is destroyed.
     void close() {
         if (gpu_) {
