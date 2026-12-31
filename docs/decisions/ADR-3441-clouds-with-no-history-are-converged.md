@@ -12,7 +12,7 @@ window was as bad in the end: every draw blended the same jitter until only that
 
 ## Decision
 
-- A frame with no cloud history runs the march and the resolve `kCloudConvergeRounds` (16) times on that one instant,
+- A frame with no cloud history runs the march and the resolve `kCloudConvergeRounds` (12) times on that one instant,
   with the jitter of the frames that would have come before it, averaged evenly. The last round is the frame's own. No
   engine update and no other pass is repeated. Each round is submitted and finished before the next, with the march's
   own banding, so no submission holds more than one frame's march does.
@@ -33,5 +33,5 @@ MEASURED
 ## Consequences
 
 The first frames of existing scenes with clouds change (the owner accepts this). `preRoll: false` now lacks only the
-particles born before the start and the motion blur into the first frame. A converged frame costs up to 16 marches,
+particles born before the start and the motion blur into the first frame. A converged frame costs up to 12 marches,
 once. Not covered: clouds with `temporal: 0` (they have no history by choice), and the cut inside a window.

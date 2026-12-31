@@ -81,7 +81,7 @@ inline constexpr std::uint32_t kCloudNoiseSize = 64;
 [[nodiscard]] const std::vector<std::uint8_t>& cloudNoiseVolume();
 
 // ADR-3441: the rounds of march and resolve a cloud with no history is converged over, in one frame. Measured: see the ADR.
-inline constexpr int kCloudConvergeRounds = 16;
+inline constexpr int kCloudConvergeRounds = 12;
 
 class CloudRenderer final : public EnvironmentRenderer {
 public:
