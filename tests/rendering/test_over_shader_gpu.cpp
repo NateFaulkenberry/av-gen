@@ -263,10 +263,14 @@ TEST_CASE("a render has the redrawn words that the show has", "[gpu][composition
     REQUIRE(offline.has_value());
     app::Engine engine(app::EngineMode::Offline);
     REQUIRE(engine.loadProject("show.json").has_value());
+    gpu::ShaderLibrary renderShaders = rig.library->forRenders(); // as the job draws
+    rendering::SceneRenderer renderer(*rig.ctx, renderShaders);
+    REQUIRE(renderer.init().has_value());
+    renderer.setOverlay(rig.compositor.get());
     rendering::QualityTier tier = rendering::QualityTier::Offline;
     REQUIRE(rendering::qualityTierFromName(engine.renderSettings().tier, tier));
-    rig.renderer->setQuality(tier);
-    rig.renderer->setOfflineDeliverable(true);
+    renderer.setQuality(tier);
+    renderer.setOfflineDeliverable(true);
     engine.setViewport(160, 90);
     const auto at = [&](double seconds) {
         FixedStepClock clock(30.0);
@@ -275,7 +279,7 @@ TEST_CASE("a render has the redrawn words that the show has", "[gpu][composition
         engine.update(time);
         rig.compositor->setInput(&engine.layers(), engine.timelineClock().seconds);
         const rendering::ShaderFrameInputs inputs{&engine.shaderLayers(), nullptr};
-        auto image = rig.renderer->renderToImage(engine.scene(), time, 160, 90, &inputs);
+        auto image = renderer.renderToImage(engine.scene(), time, 160, 90, &inputs);
         REQUIRE(image.has_value());
         return std::move(*image);
     };

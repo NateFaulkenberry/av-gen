@@ -29,7 +29,7 @@ arg dontAsk
 arg --permission-prompts
 arg none
 arg --append-system-prompt
-arg <21633 bytes dc8c00fc289bac9c>
+arg <22089 bytes 3501285ee3730ec9>
 arg --add-dir
 arg <ROOT>/projects/Tide
 arg --add-dir
@@ -132,7 +132,7 @@ run folder mode 700
       }
     ],
     "model": "sonnet",
-    "prompt": "<5651 bytes e0874f0c3a3d91ae>",
+    "prompt": "<5936 bytes 721ad155d40ef069>",
     "skills": [
       "avgen-studio:scene-authoring",
       "avgen-studio:art-handoff",
@@ -183,7 +183,7 @@ run folder mode 700
       }
     ],
     "model": "opus",
-    "prompt": "<5399 bytes 70cb976435b36ee5>",
+    "prompt": "<5701 bytes 21ee7e6677cc8ea7>",
     "tools": [
       "mcp__avgen-reviewer__*",
       "Read",

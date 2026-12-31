@@ -593,8 +593,10 @@ TEST_CASE("project.export writes only where the session may, and never over anyt
 TEST_CASE("One export runs at a time, the sheet's or the assistant's, and job.cancel stops it", "[export][tools]") {
     ToolRig rig("tool_one");
     auto& exporter = exporting::Exporter::shared();
+    std::atomic<bool> entered{false};
     std::atomic<bool> stopped{false};
     exporter.setRunner([&](const exporting::Order&, const exporting::Hooks& h) -> Result<exporting::Report> {
+        entered = true;
         h.progress(0.4, "Copying");
         while (!h.stop->load()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -611,6 +613,13 @@ TEST_CASE("One export runs at a time, the sheet's or the assistant's, and job.ca
     REQUIRE_FALSE(second.success);
     CHECK(second.error->code == ai::ToolErrorCode::Busy);
     CHECK_FALSE(exporter.start({}, nullptr).has_value()); // the sheet's
+    // Cancel an export that is under way: a job cancelled before its thread has started never reaches the runner, and on a
+    // busy machine that thread can be slow to start.
+    for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+         !entered && std::chrono::steady_clock::now() < until;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    REQUIRE(entered);
     REQUIRE(rig.s->call("job.cancel", json{{"id", *started.job}}).success);
     CHECK(rig.wait(started).at("state") == "cancelled");
     CHECK(stopped);

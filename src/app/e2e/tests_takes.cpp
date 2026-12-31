@@ -544,7 +544,12 @@ void addTakeTests(std::vector<TestDef>& out) {
         t.capture("takes-in-perform").key("Escape", "Escape").frames("settle", 10);
         showUntouched(t, "after Escape");
         openTakes(t);
-        t.click("outside the list", byPartOfId(kPerform, "Leave Perform")).frames("settle", 10);
+        // At the button's place, not on the item: ImGui gives nothing under an open popup a hover.
+        t.step("outside the list", [](Driver& d) {
+             const auto* i = d.items().find(byPartOfId(kPerform, "Leave Perform"));
+             return i == nullptr ? StepResult::fail("there is no Leave Perform")
+                                 : d.clickAt((i->rect.x0 + i->rect.x1) * 0.5f, (i->rect.y0 + i->rect.y1) * 0.5f);
+         }).frames("settle", 10);
         showUntouched(t, "after a click on Leave Perform, outside the list");
         openTakes(t);
         t.key("record with the list open", "Cmd+Shift+R")

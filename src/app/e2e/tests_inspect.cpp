@@ -182,7 +182,10 @@ std::optional<std::string> framedOn(Driver& d, const std::string& node) {
                            "(object radius {:.2f} m)",
                            node, off, s.radius);
     }
-    if (dist < s.radius * 0.9f || dist > s.radius * 12.0f) {
+    // The app frames nothing as if it were smaller than half a metre (Application::frameSelectionNow), so a tiny object is
+    // judged by that radius.
+    const float framed = std::max(s.radius, 0.5f);
+    if (dist < framed * 0.9f || dist > framed * 12.0f) {
         return fmt::format("the camera is {:.2f} m from \"{}\" (radius {:.2f} m): not a sensible framing distance", dist,
                            node, s.radius);
     }

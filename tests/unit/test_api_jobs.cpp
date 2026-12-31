@@ -1239,10 +1239,13 @@ TEST_CASE("engine host jobs: a job waits for the machine lock a live process hol
 TEST_CASE("engine host jobs: job.wait blocks the caller, never the host; calls stay answered while a job runs",
           "[api][jobs][needs-lock]") {
     Rig rig("offhost");
-    rig.stats.frameSleepMs = 20; // 40 frames: about 0.8 s of "GPU"
+    // The job cannot finish until the test lets it (a hybrid frame whose trace is held), so what is asked below is asked
+    // while it runs and while the wait blocks, however slow the machine. No time limit: a slow answer is not a blocked one.
+    rig.stats.traceHold = true;
     std::thread hostThread([&] { rig.host->run(*rig.session); });
-    const api::CallResult started =
-        rig.session->call("render.start", json{{"range", "0:1"}, {"fps", 40}, {"output", "png"}, {"path", "slow"}});
+    const api::CallResult started = rig.session->call(
+        "render.start", json{{"range", "0:0.5"}, {"fps", 4}, {"output", "png"}, {"path", "slow"}, {"renderer", "hybrid"},
+                             {"pathtrace", {{"samples", 8}}}});
     REQUIRE(started.success);
     std::atomic<bool> waitDone{false};
     json waited;
@@ -1250,23 +1253,23 @@ TEST_CASE("engine host jobs: job.wait blocks the caller, never the host; calls s
         waited = rig.session->call("job.wait", json{{"id", *started.job}, {"timeoutMs", 20'000}}).result;
         waitDone = true;
     });
-    // While the waiter blocks and the job renders, a read is answered, promptly, by the host.
-    int answeredWhileRunning = 0;
-    for (int i = 0; i < 20 && !waitDone; ++i) {
-        const auto t0 = std::chrono::steady_clock::now();
+    // While the waiter blocks and the job renders, reads are answered by the host. A host blocked by the wait answers
+    // nothing until the wait has given up, and then this sees that it has.
+    int answeredWhileWaiting = 0;
+    for (int i = 0; i < 20; ++i) {
         const api::CallResult s = rig.session->call("job.status", json{{"id", *started.job}});
         const api::CallResult p = rig.session->call("parameter.get", json{{"paths", json::array({"camera/fov"})}});
-        const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        REQUIRE(s.success);
-        REQUIRE(p.success);
-        if (s.result.at("state") == "running") {
-            ++answeredWhileRunning;
-            CHECK(ms < 500.0);
+        CHECK(s.success);
+        CHECK(p.success);
+        if (s.success && s.result.at("state") == "running" && !waitDone) {
+            ++answeredWhileWaiting;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
+    CHECK(answeredWhileWaiting >= 10);
+    CHECK_FALSE(waitDone.load());
+    rig.stats.traceHold = false;
     waiter.join();
-    CHECK(answeredWhileRunning > 0);
     CHECK(waited.at("state") == "succeeded");
     rig.host->stop();
     hostThread.join();

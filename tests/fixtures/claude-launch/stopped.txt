@@ -29,7 +29,7 @@ arg dontAsk
 arg --permission-prompts
 arg none
 arg --append-system-prompt
-arg <20009 bytes dce8e5268aaee388>
+arg <20465 bytes 6d46130b1dcf5cd1>
 arg --add-dir
 arg <ROOT>/projects/Tide
 arg --agents
@@ -123,7 +123,7 @@ run folder mode 700
       }
     ],
     "model": "sonnet",
-    "prompt": "<5651 bytes e0874f0c3a3d91ae>",
+    "prompt": "<5936 bytes 721ad155d40ef069>",
     "tools": [
       "mcp__avgen-engine__*",
       "Read",
@@ -167,7 +167,7 @@ run folder mode 700
       }
     ],
     "model": "opus",
-    "prompt": "<5399 bytes 70cb976435b36ee5>",
+    "prompt": "<5701 bytes 21ee7e6677cc8ea7>",
     "tools": [
       "mcp__avgen-reviewer__*",
       "Read",
