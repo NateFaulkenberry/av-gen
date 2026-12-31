@@ -58,10 +58,23 @@ void rootEntries(std::vector<TypingEntry>& e) {
                           "drop"),
                   "ADR-330: the node edits a project makes to the scene file it names by path."));
     add(e, "/lights", untyped("The session's authored lights, when they differ from the scene file's."));
-    for (const char* key : {"cameraDirection", "staging", "states", "palette", "harmony", "director", "worldMacros",
+    for (const char* key : {"cameraDirection", "staging", "states", "director", "worldMacros",
                             "composition"}) {
         add(e, std::string("/") + key, untyped());
     }
+    add(e, "/palette",
+        untyped("Named sets of colours and the parameters they colour (ADR-1043): {states: [{name, colors: {role: [r, g, b]}}], "
+                "bindings: [{role, target}], selector: {select, transition, hold, lock, advance}}. With `selector` the state is chosen "
+                "whole by palette/select (a number from 0) and fades over palette/transition seconds; a route may move it."));
+    add(e, "/performControls",
+        described(arrayOf(object({{"parameter", string("The parameter it moves: one number.")},
+                                  {"label", string("Its name on the page.")},
+                                  {"as", oneOfNames(std::vector<std::string>{"slider", "switch", "button", "choices"},
+                                                    "Default slider. A button is 1 while it is held down and 0 otherwise.")},
+                                  {"choices", arrayOf(object({{"name", string()}, {"value", number()}}, "refuse"))}},
+                                 "refuse")),
+                  "ADR-3421: the project's own controls on the Perform page, in order, at most 32. What is moved there is not undone, "
+                  "is kept in a take, and is asked about when the show ends."));
     {
         // Only what an actor's clip cue holds is described; every other key of the block is still open.
         const auto open = [](json properties) { return json{{"type", "object"}, {"properties", std::move(properties)}}; };
@@ -163,10 +176,6 @@ void rootEntries(std::vector<TypingEntry>& e) {
                       "Status \"yours\" is the person's own text; \"draft\" is an assistant's. Written only when some "
                       "field has text. Not patchable: assistants use project.set_creative_direction."));
     }
-    add(e, "/lookPickers",
-        untyped("ADR-3391: pickers that choose looks and do not repeat one while there is another: slots (shader layers, "
-                "values of a parameter, a number in a range), triggers, seed and favourites. Written only when there is "
-                "one. Not patchable: look_picker.set and look_picker.remove write it."));
     add(e, "/approved",
         described(json{{"type", "array"},
                        {"items", object({{"id", string("\"a1\", \"a2\", ...")},

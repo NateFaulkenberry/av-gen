@@ -16,7 +16,6 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -71,8 +70,6 @@ private:
     [[nodiscard]] Result<void> begin(); // the project as loaded -> the take's first frame not yet drawn
     [[nodiscard]] Result<void> step();
     void applySetup(const nlohmann::json& setup); // mappings, toggles, values and knobs of the open project
-    void showLook(const take::TakeEvent& e);
-    std::map<std::string, nlohmann::json> looks_; // ADR-3392: looks whose slots are still being read, by picker
     [[nodiscard]] Result<void> switchTo(const Switch& to);
 
     Engine& engine_;

@@ -13,13 +13,19 @@ bool performerControlInProject(PerformerControl id) { return id != PerformerCont
 
 void ShowRides::begin(const PerformerPort& port) {
     start_.clear();
-    for (std::size_t i = 0; i < kRiddenControls; ++i) {
+    for (std::size_t i = 0; i < kPerformerControls; ++i) {
         const PerformerControl id = performerControlAt(i);
         if (!performerControlInProject(id)) {
             continue;
         }
         if (const auto v = port.read(id)) {
             start_.push_back({id, *v});
+        }
+    }
+    project_.clear();
+    for (params::PerformControl& c : port.projectControls()) {
+        if (const auto v = port.readProject(c.parameter)) {
+            project_.emplace_back(std::move(c), *v);
         }
     }
     active_ = true;
@@ -41,6 +47,17 @@ std::vector<RideChange> ShowRides::changes(const PerformerPort& port) const {
         c.text = fmt::format("{}: {} to {}", spec.label, performerText(spec, r.value), performerText(spec, *now));
         out.push_back(std::move(c));
     }
+    for (const auto& [control, before] : project_) {
+        const auto now = port.readProject(control.parameter);
+        if (now && std::abs(*now - before) > kRideEpsilon) {
+            RideChange c;
+            c.before = before;
+            c.after = *now;
+            c.label = control.label;
+            c.text = fmt::format("{}: {} to {}", control.label, control.text(static_cast<float>(before)), control.text(static_cast<float>(*now)));
+            out.push_back(std::move(c));
+        }
+    }
     return out;
 }
 
@@ -48,10 +65,14 @@ void ShowRides::putBack(PerformerPort& port) const {
     for (const Remembered& r : start_) {
         (void)port.write(r.id, r.value);
     }
+    for (const auto& [control, value] : project_) {
+        (void)port.writeProject(control.parameter, value);
+    }
 }
 
 void ShowRides::end() {
     start_.clear();
+    project_.clear();
     active_ = false;
 }
 

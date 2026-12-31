@@ -419,23 +419,33 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
 
 ### Colours that follow the chord
 
-When the person plays, or the project has a MIDI file, `harmony.set` colours the scene by the chord: one colour for each
-of the twelve notes on a wheel, and the chord's root, third and fifth pick three of them.
+`chord.root` (C 0 to B 11), `chord.minor` (0 or 1), `chord.fifth` (6, 7 or 8 semitones), `chord.confidence` and the event
+`chord.change` are in every project. The notes are the person's keyboard, or the project's MIDI file while no key is held.
+What a chord looks like is the project's: a palette with a state for each root, chosen by a route.
 
-- `harmony.get` lists the wheels that come with AV Gen, what is there now and the chord. `harmony.set` with `bind`, a list
-  of `{color, target}`, puts `root`, `third` or `fifth` on a light, a material, the fog or a shader layer's colour input
-  (`shader/<layer>/<input>`). It needs no routes.
-- Give the root the largest thing (the key light or the fog), the third and fifth the accents. Leave most of the scene
-  its own colour: if everything follows the chord, nothing stands out.
-- For a look of its own write a wheel: twelve `colors` from C up, a semitone apart. Neighbouring notes may be close in
-  colour; notes a fifth apart sound together often, so choose those to look well together. Several wheels in one
-  project are looks the person switches between with `harmony/wheel`.
-- `transition` is how long a change takes, `hold` the least time between two. Start at 0.8 and 0.5; for fast playing
-  raise `hold` to a bar. Colours that change many times a second are flashing.
-- Then `rehearsal.run` with a few chords as `notes` (each held for a second or more): `harmony` in the answer lists every
-  chord with its colours. If two chords the piece uses look alike, move those colours apart.
+```json
+{"op": "add", "path": "/palette", "value": {
+  "states": [{"name": "C", "colors": {"key": [0.9, 0.3, 0.2], "accent": [0.2, 0.5, 0.9]}},
+             {"name": "C sharp", "colors": {"key": [0.9, 0.5, 0.2], "accent": [0.2, 0.3, 0.9]}}],
+  "bindings": [{"role": "key", "target": "lights/sun/color"}, {"role": "accent", "target": "shader/lines/tint"}],
+  "selector": {"select": 0, "transition": 0.8}}}
+```
+
+- Write it with `document.patch {document: "project"}`, twelve states from C up (two are shown), then `modulation.create {source:
+  "chord.root", target: "palette/select", op: "replace", amount: 1}`. For minor chords add twelve more states and a second route,
+  `chord.minor` to `palette/select`, `op: add`, `amount: 12`.
+- `palette/transition` is how long a change takes. Below about 0.5 s fast playing flashes.
+- Give one role the largest thing (the key light or the fog) and the others the accents. Leave most of the scene its own
+  colour: if everything follows the chord, nothing stands out.
+- Then `rehearsal.run` with a few chords as `notes`, each held for a second or more: `chords` in the answer lists what was heard.
 - Chords are found in notes only, never in sound. For a song without a MIDI file say so, and offer sections or energy
   instead.
+
+### The person's own controls in Perform
+
+`performControls` in the project puts parameters on the Perform page: `[{"parameter": "macros/next", "label": "Next look", "as":
+"button"}]`, with `as` slider, switch, button or choices (`choices: [{name, value}]`). Write it with `document.patch {document:
+"project"}`. Keep it to what the person will move in a show, and name each in their words.
 
 ## Files you can read
 

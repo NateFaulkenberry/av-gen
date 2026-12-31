@@ -140,6 +140,18 @@ All events, all 0 to 1: `music.beat`, `music.downbeat`, `music.bar`, `music.phra
 `music.section`, `music.energyRise`, `music.energyDrop`, `music.build`, `music.break`,
 `music.drop`, `music.impact`. See [Beats and structure](help://audio/beats).
 
+## The chord
+
+From the keys being held, or the project's MIDI file while none is. Chords are not found in sound.
+
+| Signal | Range | Event | Meaning |
+|---|---|---|---|
+| `chord.root` | 0 – 11 | | the root, from C (0) to B (11) |
+| `chord.minor` | 0 – 1 | | 1 for a minor chord |
+| `chord.fifth` | 6 – 8 | | semitones from the root to its fifth: 6 diminished, 8 augmented |
+| `chord.confidence` | 0 – 1 | | how clearly the notes make a chord; 0 before the first |
+| `chord.change` | 0 – 1 | yes | another chord |
+
 ## Sources you add
 
 Each source you create in **Modulation ▸ Sources** publishes under its own name:
@@ -149,7 +161,7 @@ Each source you create in **Modulation ▸ Sources** publishes under its own nam
 | `lfo` | `lfo.<name>` (0 – 1) and `lfo.<name>.bipolar` (−1 – 1) |
 | `envelope` | `env.<name>` |
 | `noise` | `noise.<name>` |
-| `random` | `random.<name>` |
+| `random` | `random.<name>`, and with steps `random.<name>.<k>` |
 | `timeline` | `timeline.<name>` |
 | `macro` | `macro.<knob>` |
 | `control` | `control.<channel>` — the MIDI and OSC channels |

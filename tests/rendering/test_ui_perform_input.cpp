@@ -6,9 +6,9 @@
 #include "core/time.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/session_client.hpp"
+#include "ui/studio/perform_rides.hpp"
 #include "ui/studio/performer_controls.hpp"
 #include "ui/workspace/perform_workspace.hpp"
-#include "ui/world_panel.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -422,67 +422,66 @@ TEST_CASE("Rename and Delete work over Perform", "[ui][perform][takes][real-inpu
     }
 }
 
-TEST_CASE("Perform's look controls work with a mouse", "[ui][perform][looks][adr3392]") {
+TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and asked about when the show ends", "[ui][perform][adr3421]") {
     using nlohmann::json;
     Page page;
     app::Engine& engine = page.engine;
-    const json slot{{"name", "sun"},
-                    {"kind", "values"},
-                    {"parameter", "post/bloom/intensity"},
-                    {"options", {{{"value", 0.5}, {"name", "dim"}}, {{"value", 1.0}, {"name", "day"}}, {{"value", 2.0}, {"name", "bright"}}}}};
-    REQUIRE(engine
-                .applyProjectBlocks({{"lookPickers", json::array({json{{"name", "main"}, {"slots", {slot}}, {"transition", 0.0}, {"start", {{"sun", "day"}}}}})}})
-                .has_value());
-    double t = 0.0;
-    const auto run = [&] {
-        for (int i = 0; i < 3; ++i) {
-            t += 1.0 / 60.0;
-            engine.update(FrameTime{t, 1.0 / 60.0, static_cast<std::uint64_t>(t * 60.0)});
-        }
-    };
-    const auto now = [&] { return engine.lookPickers().status().at(0); };
-    const std::vector<std::string> looks{"look.main"};
-    const auto press = [&](const std::vector<std::string>& under, const char* id) {
-        INFO(id);
-        const std::optional<ImVec2> at = page.findControl(under, id);
-        REQUIRE(at.has_value());
-        page.click(*at);
-        run();
-    };
-    run();
+    const auto value = [&](const char* path) { return engine.params().find(path)->baseComponent(0); };
+    page.frame();
+    CHECK_FALSE(page.findControl({"post/bloom/intensity"}, "##v").has_value()); // a project that lists none shows none
+
+    REQUIRE(engine.applyProjectBlocks({{"sources", json::parse(R"([{"kind": "macro", "name": "knobs",
+        "settings": {"knobs": [{"name": "next", "default": 0}, {"name": "hold", "default": 0}, {"name": "set", "default": 0}]}}])")}}).has_value());
+    REQUIRE(engine.applyProjectBlocks({{"performControls", json::parse(R"([
+        {"parameter": "macros/next", "label": "Next look", "as": "button"},
+        {"parameter": "macros/hold", "label": "Hold looks", "as": "switch"},
+        {"parameter": "macros/set", "label": "Colours", "as": "choices", "choices": [{"name": "Dusk", "value": 0}, {"name": "Neon", "value": 0.5}]},
+        {"parameter": "post/bloom/intensity", "label": "Glow"}])")}}).has_value());
+    page.port.quiet = true;
+    st::ShowRides rides;
+    rides.begin(page.port);
+    const auto saved = engine.revisions().project;
+    const float glow = value("post/bloom/intensity");
+
+    // The button is on for as long as it is held.
+    const std::optional<ImVec2> next = page.findControl({"macros/next"}, "Next look");
+    REQUIRE(next.has_value());
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(next->x, next->y);
+    page.frame();
+    io.AddMouseButtonEvent(0, true);
     page.frame();
     page.frame();
-    CHECK(now().look.at(0).option == 1);
-    // The Inspector says what moves the value.
-    const std::vector<ui::Influence> why = ui::influencesOf(engine, "post/bloom/intensity");
-    CHECK(std::any_of(why.begin(), why.end(), [](const ui::Influence& i) {
-        return i.kind == ui::Influence::Kind::LookPicker && i.source == "main" && i.detail == "sun";
-    }));
+    CHECK(value("macros/next") == 1.0f);
+    io.AddMouseButtonEvent(0, false);
+    page.frame();
+    page.frame();
+    CHECK(value("macros/next") == 0.0f);
 
-    press(looks, "Save favourite");
-    REQUIRE(engine.lookPickers().spec("main")->favourites.size() == 1);
-    CHECK(engine.lookPickers().spec("main")->favourites[0].look.at(0).option == 1);
-    press(looks, "Save favourite"); // it is one already
-    CHECK(engine.lookPickers().spec("main")->favourites.size() == 1);
+    const std::optional<ImVec2> hold = page.findControl({"macros/hold"}, "##v");
+    REQUIRE(hold.has_value());
+    page.click(*hold);
+    CHECK(value("macros/hold") == 1.0f);
 
-    press(looks, "Next");
-    CHECK(now().look.at(0).option != 1);
-    press(looks, "###favourite.0");
-    CHECK(now().look.at(0).option == 1);
+    const std::optional<ImVec2> slider = page.findControl({"post/bloom/intensity"}, "##v");
+    REQUIRE(slider.has_value());
+    page.click(ImVec2(io.DisplaySize.x - 40.0f, slider->y));
+    CHECK(value("post/bloom/intensity") != glow);
 
-    press(looks, "Hold");
-    CHECK(now().hold);
-    press(looks, "Hold");
-    CHECK_FALSE(now().hold);
+    const std::optional<ImVec2> set = page.findControl({"macros/set"}, "##v");
+    REQUIRE(set.has_value());
+    page.click(*set);
+    page.click(ImVec2(set->x, set->y + ImGui::GetFrameHeight() + ImGui::GetTextLineHeightWithSpacing() * 1.5f)); // the second of the list
+    CHECK(value("macros/set") == 0.5f);
 
-    press({"look.main", "#0"}, "Lock");
-    CHECK(now().locked.at(0));
-    press(looks, "Next"); // the only slot is locked
-    CHECK(now().look.at(0).option == 1);
-    press({"look.main", "#0"}, "Lock");
-    CHECK_FALSE(now().locked.at(0));
-
-    CHECK(now().remembered > 1);
-    press(looks, "Reset memory");
-    CHECK(now().remembered <= 1);
+    CHECK(engine.revisions().project == saved); // the project is as saved as it was
+    const auto moved = rides.changes(page.port);
+    REQUIRE(moved.size() == 3);
+    CHECK(moved[0].text == "Hold looks: off to on");
+    CHECK(moved[1].text == "Colours: Dusk to Neon");
+    CHECK(moved[2].label == "Glow");
+    rides.putBack(page.port);
+    CHECK(value("macros/hold") == 0.0f);
+    CHECK(value("macros/set") == 0.0f);
+    CHECK(value("post/bloom/intensity") == glow);
 }

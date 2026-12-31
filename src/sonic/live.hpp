@@ -186,16 +186,16 @@ public:
     void frame(const SonicSetup& setup, LiveTimbre* timbre, signals::SignalBus& bus, double frameSeconds,
                std::uint64_t frameNs, analysis::FeedProvider* feeds = nullptr);
 
-    // The keyboard alone (ADR-3397): no sound is stepped, and only notes.* is published, when `publish` says so.
-    const NoteTrack& frameNotes(const SonicSetup& setup, signals::SignalBus& bus, double frameSeconds, bool publish);
-
     void declare(signals::SignalBus& bus) { runtime_.declare(bus); }
     void setSmoothing(float scale) { runtime_.setTimeScale(scale); }
     void setControls(const ResponseControls& c) { runtime_.setControls(c); } // ADR-1062
     [[nodiscard]] const SonicRuntime& runtime() const { return runtime_; }
     [[nodiscard]] LiveNotes& notes() { return notes_; }
-    [[nodiscard]] const LiveNotes& notes() const { return notes_; }
-    [[nodiscard]] double lastPublish() const { return lastPublish_; }
+    // The notes at a frame, with nothing published (ADR-3421): a session that is only listened to.
+    [[nodiscard]] const NoteTrack& notesAt(double frameSeconds) {
+        lastPublish_ = std::max(frameSeconds, lastPublish_ + 1e-6);
+        return notes_.at(lastPublish_);
+    }
     [[nodiscard]] Status status(double frameSeconds) const;
     // For the test: what the last `frame` stepped.
     [[nodiscard]] std::size_t lastStepped() const { return lastStepped_; }

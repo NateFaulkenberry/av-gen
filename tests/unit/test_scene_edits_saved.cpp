@@ -126,8 +126,6 @@ const std::map<std::string, std::string>& notTheScene() {
         {"midi.remove_mapping", "the control block"},
         {"midi.set_channel", "the control block"},
         {"midi.remove_channel", "the control block"},
-        {"harmony.set", "harmony"},
-        {"harmony.remove", "harmony"},
         {"modulation.create_many", "routes"},
         {"modulation.set_depth", "routes"},
         {"modulation.set_route", "routes"},
@@ -151,9 +149,6 @@ const std::map<std::string, std::string>& notTheScene() {
         {"overlay.shape", "composition"},
         {"overlay.picture", "composition"},
         {"overlay.remove", "composition"},
-        {"look_picker.set", "lookPickers"},
-        {"look_picker.remove", "lookPickers"},
-        {"look_picker.save_favourite", "lookPickers"},
     };
     return all;
 }

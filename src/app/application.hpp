@@ -1311,11 +1311,6 @@ private:
     [[nodiscard]] std::string workInProject() const;
     // ADR-3414: goes on with the open project in its new place, with everything of this run that knows where it was.
     [[nodiscard]] ui::studio::ProjectHooks::Followed followProject();
-    void serviceLookMemory(bool last = false);
-    std::shared_ptr<LookMemoryStore> lookMemory_;
-    bool lookMemoryShow_ = false;
-    double lookMemoryAt_ = 0.0;
-    std::uint64_t lookMemorySerial_ = 0;
     void restoreVersion(const std::string& name);
     std::unique_ptr<Autosaver> autosaver_;
     std::unique_ptr<cleanup::CleanupHost> cleanup_;

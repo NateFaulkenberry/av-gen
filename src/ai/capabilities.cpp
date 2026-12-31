@@ -45,7 +45,7 @@ const std::vector<DomainCapability> kDomains = {
      "Loudness, frequency bands, spectral centroid, onsets, tempo, beat position and musical event "
      "history.",
      true, {}},
-    {"signal", "Signals", "Every named control signal on the bus and its live value.", true, {}},
+    {"signal", "Signals", "Every named control signal on the bus and its live value, the chord being played (chord.*) among them.", true, {}},
     {"modulation", "Modulation",
      "Connecting a signal to a parameter with depth, operation, polarity, smoothing and envelopes.",
      true, {}},
@@ -101,23 +101,10 @@ const std::vector<DomainCapability> kDomains = {
      "Not exposed: a surface shader on an animated character, a scatter or a primitive, one that "
      "moves the outline, and compute shaders. A loop must "
      "have a fixed bound; a layer over the frame-time budget is refused."},
-    // ADR-3391: look_picker.set, list, remove, save_favourite and control.
-    {"look_picker", "Looks that change by themselves",
-     "Pickers that choose among shader layers, a parameter's values and ranges of numbers, crossfade, and do not repeat a "
-     "recent look while there is an unused one: on a signal, a timer, bars, the timeline or by hand, with hold, locks and "
-     "favourites.",
-     true,
-     "Not exposed: choosing among scene nodes or whole scenes."},
-    // ADR-3398
-    {"harmony", "Colours that follow the chord",
-     "Wheels of twelve colours, one for each note, and what in the scene the root, third and fifth of the chord being "
-     "played colour. The notes are the person's keyboard or the project's MIDI file.",
-     true,
-     "Not exposed: chords found in sound."},
     // ADR-3393: overlay.text, overlay.shape, overlay.picture, overlay.list, overlay.remove.
     {"overlay", "Words, shapes and logos over the picture",
      "Words, simple shapes and picture files (PNG with transparency) over the finished picture, live and in renders: an "
-     "artist's name, a title, a frame, a logo. Every value is a parameter that a route, a key or a look picker can move.",
+     "artist's name, a title, a frame, a logo. Every value is a parameter that a route or a key can move.",
      true,
      "Not exposed: words that belong to an overlay of the sequence."},
     // ADR-3320: the live tools' mappings and channels (project.set_live_mode is in the project domain).

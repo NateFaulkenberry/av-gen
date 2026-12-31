@@ -1,5 +1,7 @@
 # ADR-3397: Colours that follow the chord
 
+Status: superseded by ADR-3421
+
 ## Decision
 
 A project may have a `harmony` block (`params/harmony_palette.hpp` documents it): wheels of twelve colours, times, and

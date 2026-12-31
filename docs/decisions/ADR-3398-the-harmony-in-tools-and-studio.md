@@ -1,5 +1,7 @@
 # ADR-3398: The harmony in the tools and in Studio
 
+Status: superseded by ADR-3421
+
 ## Decision
 
 - `harmony.get`, `harmony.set` and `harmony.remove`, over the project block, each one undo step. `bind` and `unbind` change
