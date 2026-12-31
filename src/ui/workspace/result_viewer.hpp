@@ -51,6 +51,8 @@ struct ViewerPane {
     const ResultCard* card = nullptr;
     ViewRect pane;                // the pane's screen rectangle (what the image is clipped to)
     ViewRect image;               // the whole image's screen rectangle (may extend past `pane`)
+    ViewRect frame;               // the rectangle the image is fitted and zoomed in (the whole stage under a wipe)
+    PictureSize layout;           // the size it is fitted as, in screen points (ADR-3447: its own, or a larger twin's)
     std::uint32_t sourceWidth = 0;  // the file's own pixel size (0 until its image is ready)
     std::uint32_t sourceHeight = 0;
     bool ready = false;           // the image is drawn (false: loading, or it failed)
@@ -146,6 +148,9 @@ private:
     // The person is at work on what is shown: new results do not change it.
     [[nodiscard]] bool atWork() const;
     void oneToOneView();
+    // The result's own pixel size ({} until it is known), and the size it is laid out at beside `other`.
+    [[nodiscard]] PictureSize pictureSize(const ResultCard* card);
+    [[nodiscard]] PictureSize layoutFor(const ResultCard* card, const ResultCard* other);
     kit::ClipPlayer* playerFor(const ResultCard& card);
     void serviceSound(kit::ClipPlayer* active);
     void hush(bool on) {
@@ -157,7 +162,8 @@ private:
     void drawTransport(kit::ClipPlayer& player, const ResultCard& card, float width);
     // The card the transport drives for the mode now shown: A, or the one the flip shows, or B when A is not a clip.
     const ResultCard* activeClipCard(const ResultCard* a, const ResultCard* b, ViewMode mode) const;
-    void drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card, char role,
+    void drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card,
+                  const ResultCard* other, char role,
                   bool rightAlign);
     void picker(const char* id, char role, const std::vector<ResultGroup>& groups, const std::string& current,
                 float width);

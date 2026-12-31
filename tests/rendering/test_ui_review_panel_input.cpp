@@ -2374,7 +2374,7 @@ TEST_CASE("Viewer: pictures of a small and a large result", "[.small-picture-loo
         ImVec2 display;
     };
     for (const Shot shot : {Shot{"small-160x90", 160, 90, ImVec2(900.0f, 640.0f)},
-                            Shot{"lines-1920x1080", 1920, 1080, ImVec2(520.0f, 420.0f)}}) {
+                            Shot{"lines-1920x1080", 1920, 1080, ImVec2(400.0f, 420.0f)}}) {
         Harness h;
         REQUIRE(h.fontsOk);
         ImGui::GetIO().DisplaySize = shot.display;
