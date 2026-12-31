@@ -68,6 +68,8 @@ struct ViewerPane {
     std::uint64_t clipFrame = 0;
     std::uint64_t clipFrames = 0;
     double clipFps = 0.0;
+    std::string label; // "Final" or "Preview: why", as drawn under the name; "" when it is not known
+    ViewRect labelRect;
 };
 
 // Where the clip transport's controls were drawn (screen rectangles; w == 0 for a control not drawn). For the real-input

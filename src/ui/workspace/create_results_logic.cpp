@@ -7,6 +7,7 @@
 #include "ui/workspace/notes_model.hpp"
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include <algorithm>
 #include <cctype>
@@ -72,6 +73,10 @@ void showSmallCopy(ResultCard& c, std::string file) {
     c.sequence = false;
     c.present = true;
     c.small = true;
+    if (c.isFinal) {
+        c.isFinal = false;
+        c.previewReasons = {"small copy"}; // whatever the original was
+    }
 }
 
 std::string momentTitle(const std::string& clip, std::int64_t ms) { return fmt::format("{}, {:.2f} s", clip, static_cast<double>(ms) / 1000.0); }
@@ -100,6 +105,16 @@ void addKeptMoments(std::vector<ResultCard>& out, ResultCard c, const std::vecto
     }
 }
 } // namespace
+
+std::string finalLabel(const ResultCard& c, bool brief) {
+    if (!c.isFinal || *c.isFinal) {
+        return c.isFinal ? "Final" : "";
+    }
+    if (brief && c.previewReasons.size() > 1) {
+        return fmt::format("Preview: {} +{}", c.previewReasons.front(), c.previewReasons.size() - 1);
+    }
+    return c.previewReasons.empty() ? std::string("Preview") : fmt::format("Preview: {}", fmt::join(c.previewReasons, ", "));
+}
 
 bool noteOnCard(const Note& n, const ResultCard& c) {
     if (onResult(n, c.job) && (!c.keptAt || !n.outputClipTime)) {
@@ -342,15 +357,21 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
             if (const auto r = prov->find("render"); r != prov->end() && r->is_object()) {
                 c.tier = str(*r, "tier");
                 c.history = str(*r, "history");
-                c.draft = str(*r, "view") == "draft";
-                if (const auto fin = r->find("final"); fin != r->end() && fin->is_boolean() && !fin->get<bool>()) {
-                    c.draft = true;
-                }
             }
             // ADR-2405/2420: who submitted the job, fixed by the engine when it was submitted.
             if (const auto a = prov->find("actor"); a != prov->end() && a->is_object()) {
                 c.actor = str(*a, "role");
                 c.author = actorAuthor(c.actor);
+            }
+        }
+        if (const auto fin = o.find("final"); fin != o.end() && fin->is_boolean()) {
+            c.isFinal = fin->get<bool>();
+            if (const auto why = o.find("previewReasons"); why != o.end() && why->is_array()) {
+                for (const nlohmann::json& w : *why) {
+                    if (w.is_string()) {
+                        c.previewReasons.push_back(w.get<std::string>());
+                    }
+                }
             }
         }
         if (const auto cur = o.find("current"); cur != o.end() && cur->is_boolean()) {

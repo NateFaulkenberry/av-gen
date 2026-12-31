@@ -162,7 +162,8 @@ const std::vector<DomainCapability> kDomains = {
     {"rehearsal", "Rehearsing a live scene",
      "Playing made-up notes into a private copy of a live project and saying what each one did.", true, {}},
     {"vision", "Looking at the picture",
-     "render.capture writes one frame to a PNG in the project folder and gives its path: read that file to see it. "
+     "render.capture writes one frame to a PNG in the project folder and gives its path: read that file to see it. Its result "
+     "says whether it is Final, or a Preview and why. "
      "For motion render a clip (render.start, output video) and look at its frames with footage.look. A clip loses about a "
      "tenth of the finest shimmer: judge flicker smaller than a pixel on a few PNG frames.",
      true,

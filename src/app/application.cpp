@@ -2131,6 +2131,7 @@ void Application::initStudioShell() {
             (void)projectUi_->importOutside({});
         }
     };
+    create_->renderWidth = [this] { return engine_ != nullptr ? static_cast<int>(engine_->renderSettings().width) : 0; };
     create_->worldGeneration = [this] { return engine_ != nullptr ? engine_->projectGeneration() : 0; };
     create_->registerCommands();
     // ADR-3423: the message box takes pictures from the clipboard, by Cmd+V and by Edit > Paste.

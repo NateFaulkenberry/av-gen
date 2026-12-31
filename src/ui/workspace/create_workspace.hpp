@@ -132,6 +132,7 @@ public:
     // Moves when the world is replaced (a project opened or made). Save As does not move it, so what is in the message box
     // stays there for the copy.
     std::function<std::uint64_t()> worldGeneration;
+    std::function<int()> renderWidth; // the project's render width, for the review set's pictures
 
     explicit CreateWorkspace(std::string runToken);
 
