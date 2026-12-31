@@ -126,6 +126,12 @@ public:
     std::function<void(const std::filesystem::path& file)> reveal;
     // The native multi-file picker (Application): calls back with every path chosen, none on Cancel.
     std::function<void(std::function<void(std::vector<std::string>)>)> pickFiles;
+    // ADR-3422: whether the agents can work on the open project, asked each frame; unset: they can.
+    std::function<AgentAccess()> agentAccess;
+    std::function<void()> importOutside; // Overview's "Import all"
+    // Moves when the world is replaced (a project opened or made). Save As does not move it, so what is in the message box
+    // stays there for the copy.
+    std::function<std::uint64_t()> worldGeneration;
 
     explicit CreateWorkspace(std::string runToken);
 
@@ -231,6 +237,8 @@ public:
         return out;
     }
     [[nodiscard]] float composerBoxHeightNow() const { return composerBoxH_; }
+    // ADR-3422: what the line above the message box says now ("": no line).
+    [[nodiscard]] std::string accessLine() const;
 
     // Files attached to the next message. A model or audio file goes in through the project's import tools (assets/models,
     // audio); anything else is copied into the project's references/. Each shows as a chip until the message is sent.
@@ -257,6 +265,10 @@ private:
     // Undo steps for drawings that were sent, or whose result is gone, are taken out of the history (no dead steps).
     void pruneDrawingUndo(const std::set<std::string>* presentJobs);
     void drawAttachments();
+    void drawAccessLine();
+    [[nodiscard]] float accessLineHeight() const;
+    // The same world under another name (Save As): the words and the attached files go with it.
+    void carryComposer();
     void removeAttachment(std::size_t index);
     [[nodiscard]] const Iteration* selected() const;
     [[nodiscard]] std::string accountLabel(const std::string& id) const;
@@ -344,6 +356,9 @@ private:
     CreateModel model_;
     NotesController notes_;
     std::uint64_t seenResets_ = 0;
+    AgentAccess access_;
+    std::optional<std::uint64_t> seenWorld_;
+    std::map<std::string, std::size_t> outsideDismissed_; // by project file: the count that was put away
     // Panel-local state, cleared on a project reset.
     std::string selectedId_; // the iteration Details shows; empty: the newest
     std::string draft_; // as typed or pasted, however long (the field grows it through a resize callback)

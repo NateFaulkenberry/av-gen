@@ -309,7 +309,34 @@ struct ComposerFacts {
     std::size_t waiting = 0;  // messages Studio holds: the running request takes none, or gave them back unread
     std::size_t openNotes = 0; // notes that go with the next message (Send carries them)
     bool showActive = false;  // a show is running: nothing is sent on its own
+    std::string blocked;      // ADR-3422: why the agents can't work in this project's folder ("": they can)
 };
+// ADR-3422: what stands between the agents and the open project, as the application sees it.
+struct ProjectAccessFacts {
+    bool gone = false;       // renamed, moved or deleted while open (ADR-3414)
+    std::string followsWhen; // gone, and AV Gen goes on in its new place when this is so ("the render ends")
+    bool closed = false;     // the folder is, or is inside, a place no agent may read (ai/file_access.hpp)
+    bool readOnly = false;   // the folder cannot be written
+};
+// What the message box shows about it.
+struct AgentAccess {
+    std::string blocked;      // the line when nothing can be sent ("": it can)
+    bool offerSaveCopy = false;
+    std::size_t outside = 0;  // files the project uses that are outside it and that the agents cannot read anyway
+    bool importable = false;  // ... and Import into Project would bring at least one of them in
+};
+[[nodiscard]] AgentAccess agentAccessFor(const ProjectAccessFacts& facts);
+// "3 files are outside this project, so the agents may not be able to open them." ("" for none).
+[[nodiscard]] std::string outsideFilesLine(std::size_t files);
+// Of the project's outside files, those the agents cannot read anyway. `listed` is the first of them (absolute paths, with
+// whether Import into Project takes that kind), `total` how many there are; those not listed are counted. A file under one
+// of `readable` (the readable folders, and the files that come with the app) does not count.
+struct OutsideFile {
+    std::filesystem::path path;
+    bool importable = false;
+};
+[[nodiscard]] AgentAccess withOutsideFiles(AgentAccess access, const std::vector<OutsideFile>& listed, std::size_t total,
+                                           const std::vector<std::filesystem::path>& readable);
 // Send: while an iteration runs, Send delivers the message into it (ADR-3272), or keeps it ("N waiting") when it takes none
 // now; otherwise it starts one with the waiting messages and the draft. (During a show the registry holds Send: it is not live-safe.)
 [[nodiscard]] session::Gate sendGate(const ComposerFacts& f);
@@ -427,6 +454,7 @@ public:
         std::function<void()> notesSent;      // notes went with a message
         std::function<AssistantFacts()> assistant; // ADR-3400; unset: Claude, as it was
         std::function<void()> leaving;        // another project is about to be adopted; the journal is still the old one's
+        std::function<std::string()> blocked; // ADR-3422: why the agents can't work here; what is held stays held
     };
     Host host;
 

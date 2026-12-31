@@ -528,6 +528,12 @@ private:
     // A file dropped on the window while Create shows an open project: it is an attachment for the next message, not
     // something to open. False when it is not (another workspace, no project folder, or a project file).
     bool attachDropped(const std::string& path);
+    // ADR-3422: whether the agents can work on the open project, for Create's message box.
+    [[nodiscard]] ui::workspace::AgentAccess agentAccess();
+    std::string accessFolder_; // the folder `accessFolderClosed_` was asked of
+    bool accessFolderClosed_ = false;
+    std::string accessOutsideKey_;
+    ui::workspace::AgentAccess accessOutside_;
     // ADR-3412: a file handed to the app, by a drop on the window or by Finder. A project goes the way File > Open goes.
     void takeHanded(const std::string& path);
     std::vector<std::string> handedAtStart_; // arrived before Studio could open anything

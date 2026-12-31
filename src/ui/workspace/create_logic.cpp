@@ -1,5 +1,7 @@
 #include "ui/workspace/create_logic.hpp"
 
+#include "ai/file_access.hpp"
+
 #include "ai/agent_roles.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/delegation.hpp"
@@ -854,6 +856,9 @@ Gate sendGate(const ComposerFacts& f) {
     if (!f.projectOpen) {
         return {GateState::Disabled, "Open a project first", {}};
     }
+    if (!f.blocked.empty()) {
+        return {GateState::Disabled, f.blocked, {}};
+    }
     const bool running = f.taskRunning && !(f.takesMessages && f.openNotes > 0); // notes alone can go to one that reads now
     if (!f.hasText && (running || (f.waiting == 0 && f.openNotes == 0))) {
         return {GateState::Disabled, "Describe a change first", {}};
@@ -866,10 +871,59 @@ SendAction sendAction(const ComposerFacts& f) {
 }
 
 bool flushWaiting(const ComposerFacts& f, std::optional<IterationStatus> last) {
-    if (f.waiting == 0 || !f.hasPlane || !f.configured || !f.projectOpen || f.taskRunning || f.showActive || !last) {
+    if (f.waiting == 0 || !f.hasPlane || !f.configured || !f.projectOpen || f.taskRunning || f.showActive || !f.blocked.empty() || !last) {
         return false;
     }
     return *last == IterationStatus::Done || *last == IterationStatus::Failed;
+}
+
+AgentAccess agentAccessFor(const ProjectAccessFacts& f) {
+    AgentAccess out;
+    if (f.gone && !f.followsWhen.empty()) {
+        // AV Gen goes on there by itself: a copy is not the thing to do.
+        out.blocked = "The agents can't work here until " + f.followsWhen + ": this project was moved.";
+        return out;
+    }
+    out.blocked = f.gone       ? "The agents can't work here: this project was moved or deleted."
+                  : f.closed   ? "The agents can't work here: AV Gen keeps them out of this folder."
+                  : f.readOnly ? "The agents can't work here: this folder can't be changed."
+                               : "";
+    out.offerSaveCopy = !out.blocked.empty();
+    return out;
+}
+
+std::string outsideFilesLine(std::size_t files) {
+    if (files == 0) {
+        return {};
+    }
+    return files == 1 ? std::string("1 file is outside this project, so the agents may not be able to open it.")
+                      : std::to_string(files) + " files are outside this project, so the agents may not be able to open them.";
+}
+
+AgentAccess withOutsideFiles(AgentAccess access, const std::vector<OutsideFile>& listed, std::size_t total,
+                             const std::vector<std::filesystem::path>& readable) {
+    if (!access.blocked.empty()) {
+        return access; // nothing is sent, and nothing could be brought in
+    }
+    const auto resolved = [](const std::filesystem::path& p) {
+        std::error_code ec;
+        const std::filesystem::path r = std::filesystem::weakly_canonical(p, ec);
+        return ec ? p.lexically_normal() : r;
+    };
+    std::vector<std::filesystem::path> roots;
+    for (const std::filesystem::path& r : readable) {
+        roots.push_back(resolved(r));
+    }
+    access.outside = total > listed.size() ? total - listed.size() : 0;
+    for (const OutsideFile& f : listed) {
+        const std::filesystem::path file = resolved(f.path);
+        if (std::ranges::any_of(roots, [&](const auto& root) { return ai::pathWithin(file, root); })) {
+            continue;
+        }
+        ++access.outside;
+        access.importable = access.importable || f.importable;
+    }
+    return access;
 }
 
 Gate stopGate(const ComposerFacts& f) {
@@ -1651,6 +1705,7 @@ ComposerFacts CreateModel::composerFacts(bool hasText) const {
     f.waiting = waiting_.size();
     f.openNotes = notes_.openCount();
     f.showActive = store != nullptr && store->show.active;
+    f.blocked = host.blocked ? host.blocked() : std::string{};
     return f;
 }
 

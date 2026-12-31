@@ -18,6 +18,7 @@
 #include "take/take_reader.hpp"
 #include "app/demo_driver.hpp" // ADR-2520: ~Application destroys the demo driver
 #include "app/e2e/studio_e2e.hpp" // ADR-2690: and the E2E driver
+#include "ai/file_access.hpp"
 #include "ai/studio_plugin.hpp"
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
@@ -2131,6 +2132,13 @@ void Application::initStudioShell() {
         }
     };
     create_->openGoogleTerms = [] { (void)SDL_OpenURL(gemini::kTermsUrl); };
+    create_->agentAccess = [this] { return agentAccess(); };
+    create_->importOutside = [this] {
+        if (projectUi_ != nullptr) {
+            (void)projectUi_->importOutside({});
+        }
+    };
+    create_->worldGeneration = [this] { return engine_ != nullptr ? engine_->projectGeneration() : 0; };
     create_->registerCommands();
     initInspectWorkspace();
     initRenderWorkspace();
@@ -6142,6 +6150,54 @@ void Application::applyShare(const std::string& kind, const std::string& name) {
 // shorter is `world::scatter` being threaded, which is a third of it.
 //
 // Before the first frame there is no panel and nothing to paint on, so start-up opens immediately.
+ui::workspace::AgentAccess Application::agentAccess() {
+    if (projectUi_ == nullptr || store_ == nullptr || !store_->session.projectOpen() || store_->session.project.folder.empty()) {
+        return {}; // Home, or work that was never saved
+    }
+    const ui::studio::AppState state = projectUi_->appState();
+    const std::string& folder = store_->session.project.folder;
+    if (folder != accessFolder_) {
+        accessFolder_ = folder;
+        const ai::FileAccessEnv env = ai::currentFileAccessEnv(platform::preferencesDirectory());
+        std::error_code ec;
+        const std::filesystem::path real = std::filesystem::weakly_canonical(folder, ec);
+        accessFolderClosed_ = ai::ClosedPlaces(ai::deniedReadPaths(env)).holds(ec ? std::filesystem::path(folder) : real);
+    }
+    ui::workspace::ProjectAccessFacts facts;
+    facts.gone = state.gone;
+    facts.followsWhen = projectUi_->followsWhen();
+    facts.closed = accessFolderClosed_;
+    facts.readOnly = state.readOnly;
+    ui::workspace::AgentAccess access = ui::workspace::agentAccessFor(facts);
+    if (!access.blocked.empty() || state.externalCount.value_or(0) == 0) {
+        return access;
+    }
+    // Looked at again only when the list or the readable folders change: both take the disk.
+    std::string key = folder + "\n" + std::to_string(*state.externalCount);
+    for (const ui::studio::AssetItem& item : state.external) {
+        key += "\n" + item.path;
+    }
+    for (const std::string& entry : settings_.claude.readableFolders) {
+        key += "\n" + entry;
+    }
+    if (key != accessOutsideKey_) {
+        accessOutsideKey_ = key;
+        std::vector<ui::workspace::OutsideFile> listed;
+        for (const ui::studio::AssetItem& item : state.external) {
+            listed.push_back({item.path, item.kind == "audio" || item.kind == "audioClip" || item.kind == "stem"});
+        }
+        std::vector<std::filesystem::path> readable = autosaveAppContent_; // what ships with the app
+        if (ai_ != nullptr) {
+            const std::vector<std::filesystem::path> folders = ai_->readAccessNow().folders;
+            readable.insert(readable.end(), folders.begin(), folders.end());
+        }
+        accessOutside_ = ui::workspace::withOutsideFiles({}, listed, *state.externalCount, readable);
+    }
+    access.outside = accessOutside_.outside;
+    access.importable = accessOutside_.importable;
+    return access;
+}
+
 bool Application::attachDropped(const std::string& path) {
     if (create_ == nullptr || store_ == nullptr || store_->workspace.current != ui::shell::WorkspaceId::Create ||
         !create_->canAttach() || ui::studio::importKindOf(path) == ui::studio::ImportKind::Project) {
