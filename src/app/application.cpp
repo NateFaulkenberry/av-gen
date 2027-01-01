@@ -11,6 +11,8 @@
 #include "ui/studio/perform_target.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
+#include "app/startup.hpp"
+#include "app/world_prepare.hpp"
 
 #include "app/take_control.hpp"
 #include "app/take_playback.hpp"
@@ -1701,6 +1703,9 @@ void Application::initControlPlane(api::SessionOptions session) {
     } else {
         settings_ = std::move(*loaded);
     }
+    if (imgui_) { // made before the settings were read; a headless run has none
+        imgui_->applyTheme(settings_.appearance);
+    }
     // ADR-2153: the assistant is a client of an `api::Session`, with permissions fixed here. The open
     // project's folder is readable and writable whichever project is open (owner decision 1), so a
     // project opened after this -- File > Open, a recent file, `project.open` -- needs no refresh.
@@ -1789,12 +1794,12 @@ void Application::applyClaudeSettings() {
         // place). Neither is ever installed by Studio; without Designer the art agent has no designer tools.
         art.designer.app = ai::locateDesigner(c.agents.designer);
         art.designer.painterAssets = ai::locatePainterAssets({});
-        // ADR-3130: Substance 3D Painter, started per job, unsandboxed, driven only by Studio's fixed steps.
+        // ADR-3130: Substance 3D Painter, started per job, the person's files closed to it, driven only by Studio's fixed steps.
         art.painter.app = ai::locatePainter(c.agents.painter);
         art.painter.vramBudgetMb = c.agents.painterVramMb;
         // The person's own folder of Substance materials (Settings > Claude > Agents > Material library): read in place.
         art.materialLibrary = c.agents.materialLibrary;
-        // ADR-3131: Substance 3D Sampler, a normal launch with its network denied, Studio's fixed job only.
+        // ADR-3131: Substance 3D Sampler, a normal launch with its network denied and the person's files closed, Studio's fixed job only.
         art.sampler.app = ai::locateSampler({});
         ai_->setArtLane(std::move(art));
         if (const ai::ArtLaneStatus lane = ai_->artLaneStatus(); !lane.available) {
@@ -2300,6 +2305,74 @@ void Application::initDraftControls() {
     h.openResults = [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Create); };
     h.playing = [this] { return engine_ != nullptr && engine_->isPlaying(); };
     h.images = [this] { return viewerImageCache_.get(); };
+}
+
+bool Application::serviceWorldPrepare(bool watched, bool suspended) {
+    constexpr int kWorldPrepStarts = 4;
+    if (renderer_ == nullptr || engine_ == nullptr || store_ == nullptr || panel_ == nullptr) {
+        return false;
+    }
+    const scene::Scene& scene = engine_->scene();
+    WorldPrepareFacts f;
+    f.prepared = renderer_->worldPrepared(scene);
+    f.watched = watched;
+    f.drawn = worldDrawnIdentity_ == scene.identity;
+    f.returning = viewportWasUnwatched_;
+    f.live = outputs_.openCount() > 0 || share_.isOpen() || projection_.active() || currentShowState().active ||
+             store_->show.active || store_->show.performanceMode;
+    f.suspended = suspended || profilePause_->running();
+    f.working = (host_ != nullptr && (host_->jobInLoop() || host_->jobStats().running)) || (ai_ != nullptr && ai_->taskActive());
+    f.capture = options_.captureUi.has_value();
+    const ImGuiIO& io = ImGui::GetIO();
+    f.input = io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f || ImGui::IsAnyItemActive() || io.WantTextInput ||
+              !io.InputQueueCharacters.empty();
+    for (int b = 0; b < IM_ARRAYSIZE(io.MouseDown); ++b) {
+        f.input = f.input || io.MouseDown[b];
+    }
+    WorldPrepRun& run = worldPrepRun_;
+    if (run.identity != scene.identity) {
+        run = {};
+        run.identity = scene.identity;
+        worldPrep_.reset(); // the last project's
+    }
+    if (run.starts > kWorldPrepStarts) {
+        f.prepared = true; // it does not hold still: the next frame that shows it uploads it all, as before
+    }
+    // The picture of another scene is not this one's.
+    panel_->worldPreparing = !f.prepared && !f.drawn && !f.live && !f.capture;
+    const WorldPreparePlan plan = planWorldPrepare(f);
+    // Nothing draws, so nothing else swaps compressed versions in for the RGBA8 an early click left behind.
+    if (f.prepared && !watched && !f.live && !f.suspended && !f.input && !f.working) {
+        renderer_->pollCompressedTextures(std::chrono::steady_clock::now() + kWorldPrepareAhead);
+    }
+    if (!plan.prepare) {
+        return plan.holdWorld;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const rendering::WorldPrep* const before = worldPrep_.get();
+    const bool ready = renderer_->prepareWorld(scene, worldPrep_, start + plan.budget, plan.holdWorld);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (worldPrep_.get() != before) {
+        if (run.starts++ == 0) {
+            run.began = start;
+        }
+    }
+    ++run.slices;
+    run.spentMs += ms;
+    run.longestMs = std::max(run.longestMs, ms);
+    if (ready) {
+        const rendering::WorldPrepStats stats = rendering::SceneRenderer::worldPrepStats(*worldPrep_);
+        log::info("world prepared {}: {} texture(s), {:.0f} MB on the GPU, {} frame(s) over {:.0f} ms, {:.0f} ms of the "
+                  "window's thread, longest {:.1f} ms",
+                  watched ? "with the viewport waiting" : "ahead of the viewport", stats.uploaded,
+                  static_cast<double>(stats.bytes) / (1024.0 * 1024.0), run.slices,
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - run.began).count(),
+                  run.spentMs, run.longestMs);
+        worldPrep_.reset();
+        panel_->worldPreparing = false;
+        return false;
+    }
+    return plan.holdWorld;
 }
 
 bool Application::holdSceneFrame(double renderTime) {
@@ -4916,8 +4989,8 @@ Result<void> Application::initLiveRenderer() {
     context_ = &gpu_->context();
     shaders_ = &gpu_->shaders();
     if (window_) {
-        // ADR-1562: the interface layer first, so the window can say what it is doing while the renderer's pipelines
-        // compile -- minutes, the first time a build's shaders meet a cold Metal cache, before ADR-1561.
+        // ADR-1562: the interface layer first, so the window answers while the renderer's pipelines are built -- a
+        // minute, the first time a build's shaders meet a cold Metal cache. ADR-3454: the splash says so.
         context_->configureSurface(window_->pixelWidth(), window_->pixelHeight());
         const std::filesystem::path prefs = platform::preferencesDirectory();
         auto imgui = ui::ImGuiLayer::create(*window_, *context_,
@@ -4927,7 +5000,7 @@ Result<void> Application::initLiveRenderer() {
             return std::unexpected(imgui.error());
         }
         imgui_ = std::move(*imgui);
-        gpu::setPipelineWaitHook([this](const gpu::PipelineCompileProgress& p) { drawCompilingScreen(p); });
+        gpu::setPipelineWaitHook([this](const gpu::PipelineCompileProgress& p) { serviceStartWait(p); });
     }
     renderer_ = std::make_unique<rendering::SceneRenderer>(*context_, *shaders_);
     mapper_ = std::make_unique<rendering::OutputMapper>(*context_, *shaders_);
@@ -5221,6 +5294,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // The world is the canvas, and a canvas the size of a dialogue box is not one. An explicit
         // --size still wins: that flag exists so a run can be reproduced at a stated size.
         wdesc.maximised = !options.sizeGiven;
+        wdesc.concealed = startSplash_ != nullptr;
         // ADR-2363: a run that states a size (a measurement, a capture) opens on the main display, so a window
         // restored on another screen cannot change the scale it measures at.
         if (options.sizeGiven || options.canvasSize) {
@@ -5256,6 +5330,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         if (auto r = initLiveRenderer(); !r) {
             return r;
         }
+        if (startSplash_ != nullptr) {
+            startSplash_->reached(0.94);
+        }
     }
 
     if (auto applied = applyDebugDraw(); !applied) {
@@ -5271,11 +5348,15 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // list; which panels are open is avgen's and lives next to it (ADR-076). The layer itself was made before the
         // renderer (ADR-1562); from here on a pipeline wait only keeps the window responsive.
         const std::filesystem::path prefs = platform::preferencesDirectory();
-        gpu::setPipelineWaitHook([](const gpu::PipelineCompileProgress&) { platform::Window::pumpSystemEvents(); });
+        gpu::setPipelineWaitHook([this](const gpu::PipelineCompileProgress& p) {
+            platform::Window::pumpSystemEvents();
+            if (startSplash_ != nullptr) {
+                startSplash_->pipelines(p.started, p.landed);
+            }
+        });
         context_->setPieceHook([] { platform::Window::pumpSystemEvents(); }); // ADR-3274: a render's frame, piece by piece
-        window_->setTitle("avgen " + api::version().engine); // the compiling screen's title (ADR-1562) back to the window's own
         if (bootQuitRequested_) {
-            return fail("quit while the shaders were compiling");
+            return fail("quit while AV Gen was loading");
         }
         jobs_ = std::make_unique<JobSystem>(2);
         worldBuilder_ = std::make_unique<WorldBuilder>(*jobs_);
@@ -10009,11 +10090,14 @@ int Application::runLive() {
             static const bool drawUnwatched = std::getenv("AVGEN_UNWATCHED_DRAW") != nullptr;
             const bool watched = drawUnwatched || panel_->canvasDrawnThisFrame() || performDrawing_ ||
                                  outputs_.openCount() > 0 || share_.isOpen() || projection_.active();
-            viewportPolicy = viewportPolicyFor(activity, settings_.suspendViewportDuringRender, watched);
+            // ADR-3452: an unwatched world is prepared, and a viewport over an unprepared one is not drawn until it is.
+            const bool preparing = serviceWorldPrepare(watched, viewportSuspended_);
+            viewportPolicy = viewportPolicyFor(activity, settings_.suspendViewportDuringRender, watched && !preparing);
             if (viewportPolicy.drawWorld == viewportWasUnwatched_ && !viewportSuspended_) {
                 viewportWasUnwatched_ = !viewportPolicy.drawWorld;
                 if (viewportWasUnwatched_) {
-                    log::info("viewport: nothing shows the world; not drawing it (ADR-3063)");
+                    log::info("viewport: {}", watched ? "the world is not ready; drawing it once it is"
+                                                      : "nothing shows the world; not drawing it");
                 } else {
                     log::info("viewport: the world is shown again after {} frame(s) not drawn", viewportFramesUnwatched_);
                     viewportFramesUnwatched_ = 0;
@@ -10194,6 +10278,7 @@ int Application::runLive() {
                 log::error("render: {}", r.error().message);
                 return 2;
             }
+            worldDrawnIdentity_ = engine_->scene().identity; // ADR-3452
             // ADR-3274: the world stopped part way: the canvas keeps the last frame, and the quality ladder answers below
             liveWorkStopped_ = !renderer_->stoppedWork().empty();
             ++worldFramesDrawn_;
@@ -10366,6 +10451,7 @@ int Application::runLive() {
         const auto workEnd = std::chrono::steady_clock::now();
         const auto presentStart = workEnd;
         context_->present();
+        serviceStartReveal();
         if (liveLog_ && engine_->liveInputOn()) {
             writeLiveSonicLog(sonic::hostNowNs(), lastGpuFrameMs_);
         }
@@ -12815,69 +12901,45 @@ void Application::captureLiveFrame(const FrameTime& time) {
 // ADR-1562: one frame of the "compiling shaders" screen, drawn while the renderer's pipelines compile at startup (the
 // pipeline wait hook calls it about every 30 ms). It keeps the window serviced -- moved, resized, not marked as not
 // responding -- and says what is happening and how far it has got.
-void Application::drawCompilingScreen(const gpu::PipelineCompileProgress& progress) {
+// ADR-3454: while the renderer's pipelines are built: the window answers, and the splash says how far it is.
+void Application::serviceStartWait(const gpu::PipelineCompileProgress& progress) {
     if (!window_ || !imgui_) {
         return;
     }
     const auto events = window_->pollEvents([this](const SDL_Event& e) { imgui_->processEvent(e); });
     if (events.quit || events.closeRequested) {
-        bootQuitRequested_ = true; // honoured when init can stop: it cannot abandon a compile half-way
+        bootQuitRequested_ = true; // honoured when init can stop: it cannot abandon a pipeline half-way
     }
     handedAtStart_.insert(handedAtStart_.end(), events.droppedFiles.begin(), events.droppedFiles.end());
     if (events.resized) {
         context_->configureSurface(window_->pixelWidth(), window_->pixelHeight());
     }
-    const auto now = std::chrono::steady_clock::now();
-    if (bootScreenStart_.time_since_epoch().count() == 0) {
-        bootScreenStart_ = now;
+    if (startSplash_ != nullptr) {
+        startSplash_->pipelines(progress.started, progress.landed);
     }
-    const double seconds = std::chrono::duration<double>(now - bootScreenStart_).count();
-    window_->setTitle(fmt::format("avgen {} -- compiling shaders ({} compiled)", api::version().engine, progress.landed));
-    auto view = context_->acquireSurfaceView();
-    if (!view) {
+}
+
+// ADR-3454: after each presented frame until the splash is gone: Studio is shown once a few frames running had nothing
+// left to open, or something is asking the person, or it has drawn for so long that waiting helps nobody.
+void Application::serviceStartReveal() {
+    if (startSplash_ == nullptr || window_ == nullptr) {
         return;
     }
-    const std::uint32_t pw = window_->pixelWidth();
-    const std::uint32_t ph = window_->pixelHeight();
-    wgpu::CommandEncoder encoder = context_->device().CreateCommandEncoder();
-    {
-        wgpu::RenderPassColorAttachment ground{};
-        ground.view = *view;
-        ground.loadOp = wgpu::LoadOp::Clear;
-        ground.storeOp = wgpu::StoreOp::Store;
-        ground.clearValue = {0.04, 0.04, 0.05, 1.0};
-        wgpu::RenderPassDescriptor pass{};
-        pass.label = "compiling-ground";
-        pass.colorAttachmentCount = 1;
-        pass.colorAttachments = &ground;
-        encoder.BeginRenderPass(&pass).End();
+    const auto now = std::chrono::steady_clock::now();
+    if (startDrawing_.time_since_epoch().count() == 0) {
+        startDrawing_ = now;
+        startSplash_->reached(0.97);
     }
-    imgui_->newFrame();
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(520.0f, 0.0f), ImGuiCond_Always);
-    ImGui::Begin("##compiling", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing);
-    ImGui::TextUnformatted("Compiling shaders...");
-    const float fraction = progress.started > 0 ? static_cast<float>(progress.landed) / static_cast<float>(progress.started)
-                                                : 0.0f;
-    // The total is not known in advance (each renderer asks for its pipelines as it initialises), so the bar is
-    // the share of those asked for so far that have landed.
-    ImGui::ProgressBar(fraction, ImVec2(-1.0f, 0.0f),
-                       fmt::format("{} compiled, {} compiling", progress.landed, progress.started - progress.landed)
-                           .c_str());
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("%s", fmt::format("{:.0f} s. The first launch after an update compiles each shader once; later "
-                                          "launches read them from Metal's cache.",
-                                          seconds)
-                                  .c_str());
-    ImGui::PopTextWrapPos();
-    ImGui::End();
-    imgui_->render(encoder, gpu::TargetView{*view, context_->surfaceFormat(), pw, ph});
-    wgpu::CommandBuffer commands = encoder.Finish();
-    context_->queue().Submit(1, &commands);
-    context_->present();
+    const bool opened =
+        handedAtStart_.empty() && !pendingOpen_.has_value() && (store_ == nullptr || store_->session.known);
+    startSettledFrames_ = (opened || closeGate_.busy()) ? startSettledFrames_ + 1 : 0;
+    if (startSettledFrames_ < 3 && now - startDrawing_ < std::chrono::seconds(20)) {
+        return;
+    }
+    if (startSplash_->finished()) {
+        window_->reveal();
+        startSplash_ = nullptr;
+    }
 }
 
 } // namespace avgen::app

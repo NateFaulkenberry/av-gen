@@ -96,9 +96,15 @@ run_group() { # group, extra avgen args...
     cp "$BUILD/tests/avgen_fake_painter" "$P/MacOS/Adobe Substance 3D Painter"
     printf 'spsm' > "$P/Resources/starter_assets/smart-materials/Metal/Iron Rusty.spsm"
   fi
+  # The package's Studio is given the theme the Mac is not on, to see that the saved one is drawn (startup.saved-theme).
+  local general=""
+  if [ "$group" = handed ]; then
+    general='"general":{"appearance":"Dark"},'
+    defaults read -g AppleInterfaceStyle 2>/dev/null | grep -q Dark && general='"general":{"appearance":"Light"},'
+  fi
   # The art lane's Blender and Houdini are the fakes; Claude is the fake (no account is ever read).
-  printf '{"format":"avgen-settings","version":1,"claude":{"agents":{"blender":"%s","blenderMcp":"%s","houdini":"%s"}}}\n' \
-    "$FAKE_BLENDER" "$FAKE_BLENDER" "$FAKE_HYTHON" > "$D/prefs/settings.json"
+  printf '{"format":"avgen-settings","version":1,%s"claude":{"agents":{"blender":"%s","blenderMcp":"%s","houdini":"%s"}}}\n' \
+    "$general" "$FAKE_BLENDER" "$FAKE_BLENDER" "$FAKE_HYTHON" > "$D/prefs/settings.json"
   local t0=$SECONDS
   env HOME="$D/home" AVGEN_PREFS_DIR="$D/prefs" TMPDIR="$E2E_TMP/" AVGEN_FAKE_CLAUDE="$FAKE_CLAUDE" AVGEN_FAKE_CLAUDE_LOG="$D/fake-claude.jsonl" \
       AVGEN_E2E_GROUP="$group" AVGEN_E2E_VISUAL="$VISUAL" AVGEN_E2E_ACCEPT="$ACCEPT" AVGEN_E2E_REPO="$ROOT" \

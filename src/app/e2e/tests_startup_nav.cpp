@@ -7,6 +7,9 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <cstdlib>
+#include <fstream>
+
 namespace avgen::app::e2e {
 
 void addStartupTests(std::vector<TestDef>& out) {
@@ -25,6 +28,30 @@ void addStartupTests(std::vector<TestDef>& out) {
                                      if (n.title.find("Couldn't open") != std::string::npos) {
                                          return "Studio said: " + n.title;
                                      }
+                                 }
+                                 return std::nullopt;
+                             })
+                      .take());
+
+    // The runner saves the theme the Mac is not on for this Studio: following the system would show the other one.
+    out.push_back(T("startup.saved-theme", "startup", "The saved theme is the one drawn from the start")
+                      .handed()
+                      .screen("Overview")
+                      .component("Settings, Appearance")
+                      .expect("the window's ground is light when Light is saved and dark when Dark is, whatever macOS is on")
+                      .check("the theme",
+                             [](Driver&) -> std::optional<std::string> {
+                                 const char* prefs = std::getenv("AVGEN_PREFS_DIR");
+                                 std::ifstream in(std::filesystem::path(prefs != nullptr ? prefs : "") / "settings.json");
+                                 const auto doc = nlohmann::json::parse(in, nullptr, false);
+                                 const auto saved = nlohmann::json::json_pointer("/general/appearance");
+                                 if (doc.is_discarded() || !doc.contains(saved)) {
+                                     return "the run saved no theme";
+                                 }
+                                 const std::string name = doc.at(saved).get<std::string>();
+                                 const bool light = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].x > 0.5f;
+                                 if (light != (name == "Light")) {
+                                     return fmt::format("{} is saved and the window is drawn {}", name, light ? "light" : "dark");
                                  }
                                  return std::nullopt;
                              })

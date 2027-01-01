@@ -277,7 +277,16 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
     for (std::size_t walk = 0; walk < walkOrder.size(); ++walk) {
         const std::size_t cap = walk < ownWalks ? std::max(limit, kProjectLimit) : limit;
         const auto canonicalRoot = fs::weakly_canonical(walkOrder[walk], ec);
-        if (ec || !fs::is_directory(canonicalRoot, ec)) continue;
+        if (ec) continue;
+        if (fs::is_regular_file(canonicalRoot, ec)) { // one named file (ADR-3457)
+            if (!typeFor(lower(canonicalRoot.extension().string())).empty() && seen.insert(canonicalRoot.string()).second) {
+                const auto m = manifestByFile.find(canonicalRoot.string());
+                records.push_back(makeRecord(canonicalRoot, canonicalProject, projectAssets,
+                                             m != manifestByFile.end() ? m->second : nullptr));
+            }
+            continue;
+        }
+        if (!fs::is_directory(canonicalRoot, ec)) continue;
         for (fs::recursive_directory_iterator it(canonicalRoot, fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end; it.increment(ec)) {
             const auto& entry = *it;

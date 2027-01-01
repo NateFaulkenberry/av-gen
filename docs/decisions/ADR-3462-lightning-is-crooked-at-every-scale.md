@@ -37,7 +37,7 @@ nearly as bright as the channel. Measured on the generator at the default settin
   small bright bloom where it lands. With a Target there is no cloud end.
 - **Time.** A stroke holds full strength for 1/24 s, so a film of 24 frames a second or more always shows its peak,
   then falls fast and then slowly. The leader is a faint thread with a bright tip. The restrike hardly lights the
-  branches. The channel cools to the glow's colour and breaks into beads.
+  branches. The channel cools to the glow's color and breaks into beads.
 - **Two flashes.** A strike lights its channel at most twice: the return stroke and one restrike (Restrikes was 0 to
   4, and is 0 or 1). And all the lightning of a scene flashes at most twice in any second, whatever fires it. Every
   stroke of every Lightning goes into one list, and each gets a strength from the times of the strokes before it: 1

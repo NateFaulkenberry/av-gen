@@ -285,12 +285,29 @@ StepResult closeSettings(Driver& d) {
     return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
 }
 
-StepResult scrollSettingsToEnd(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
+// Wheels Settings > Claude down, one notch at a time, until "Add folder..." is wholly in view: how far that is depends on
+// what the page shows around the list of folders.
+StepResult scrollToAddFolder(Driver& d) {
+    const ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
     if (w == nullptr) {
         return StepResult::fail("Settings has no window");
     }
-    return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -40.0f, 8);
+    if (d.phase() == 0) {
+        if (const auto* button = d.find(exactly(kSettings, "Add folder...")); button != nullptr && button->rect.y1 <= button->clip.y1) {
+            d.setNum("_notches", 0.0);
+            return StepResult::done();
+        }
+        d.setNum("_notches", d.num("_notches") + 1.0);
+        if (d.num("_notches") > 80.0) {
+            return StepResult::fail("Settings > Claude has no Add folder... button");
+        }
+    }
+    const StepResult r = d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -1.0f, 1);
+    if (r.state != StepState::Done) {
+        return r;
+    }
+    d.setPhase(0);
+    return StepResult::running("scrolling to Add folder...");
 }
 
 StepResult waitForSaved(Driver& d, const std::function<bool(const std::vector<std::string>&)>& ok, const std::string& what) {
@@ -557,7 +574,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
             .click("Claude", exactly(kSettings, "Claude"))
             .frames("the page", 6)
-            .step("scroll to the end", scrollSettingsToEnd, 15.0)
+            .step("scroll to Add folder...", scrollToAddFolder, 30.0)
             .frames("settled", 4)
             .check("the Desktop is not listed by default",
                    [](Driver& d) -> std::optional<std::string> {
@@ -650,7 +667,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
             .waitFor("Settings is shown again", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
             .click("Claude", exactly(kSettings, "Claude"))
             .frames("the page", 6)
-            .step("scroll to the end", scrollSettingsToEnd, 15.0)
+            .step("scroll to Add folder...", scrollToAddFolder, 30.0)
             .frames("settled", 4)
             .click("Remove Moodboards", exactly(kSettings, "Remove", 1))
             .step("only the default",

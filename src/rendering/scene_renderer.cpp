@@ -1,7 +1,9 @@
 #include "rendering/scene_renderer.hpp"
 
 #include "audio/waveform_window.hpp"
+#include "core/image_mips.hpp"
 #include "core/mip_prep.hpp"
+#include "rendering/cloud_renderer.hpp"
 #include "rendering/face_culling.hpp"
 #include "rendering/lit_features.hpp"
 #include "gpu/frame_input_hash.hpp"
@@ -28,7 +30,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <filesystem>
+#include <mutex>
 #include <thread>
 #include <cmath>
 #include <cstdio>
@@ -39,6 +46,9 @@
 #include <optional>
 #include <span>
 #include <utility>
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 
 namespace avgen::rendering {
 
@@ -3601,7 +3611,7 @@ void SceneRenderer::retainCompressedKeys() {
     compressor_->retain(keep);
 }
 
-void SceneRenderer::pollCompressedTextures() {
+void SceneRenderer::pollCompressedTextures(std::optional<std::chrono::steady_clock::time_point> deadline) {
     if (!compressor_ || !compressionActive()) {
         return;
     }
@@ -3625,6 +3635,10 @@ void SceneRenderer::pollCompressedTextures() {
             } else {
                 log::warn("compressed texture {} not uploaded: {}", i, tex.error().message);
                 slot.eligible = false;
+            }
+            if (deadline && std::chrono::steady_clock::now() >= *deadline) {
+                compressorGeneration_ = ~0ull; // the rest next time
+                break;
             }
         }
     }
@@ -3736,6 +3750,264 @@ bool SceneRenderer::prepareTextures(const scene::Scene& scene, std::shared_ptr<S
     return true;
 }
 
+// ADR-3452. One texture at a time: the window's thread copies level 0 (the scene a window shows can be changed or
+// replaced at any moment) and uploads; workers do the rest from the copy -- the compression key, and the mip chain
+// where an RGBA8 upload needs one.
+struct WorldPrep {
+    static constexpr std::size_t kCopyPiece = std::size_t{4} << 20;  // of one texture, between two looks at the clock
+    static constexpr std::size_t kHeldBytes = std::size_t{256} << 20; // of copies not yet uploaded
+
+    struct Item {
+        std::shared_ptr<scene::TextureData> image;
+        image::MipPrep::Chain chain;
+        Hash128 key;
+        assets::TextureRole role = assets::TextureRole::Color;
+        std::size_t bytes = 0;
+        bool compress = false;
+        bool normal = false;
+        bool keyed = false;
+        bool onDisk = false;
+        bool wantChain = false;
+        std::atomic<bool> done{false}; // the workers' part is over; until then the item is theirs
+    };
+
+    std::uint64_t identity = 0;
+    std::uint64_t version = 0;
+    std::vector<std::unique_ptr<Item>> items;
+    std::size_t next = 0; // the first texture not yet copied
+    std::size_t held = 0;
+    bool compress = false;
+    bool encodesQueued = false; // something here waits on the encoder, not on a cache file
+    std::filesystem::path cacheDir;
+    assets::CompressionQuality quality = assets::CompressionQuality::Medium;
+    WorldPrepStats stats;
+    std::thread noise;
+    std::atomic<bool> noiseDone{false};
+
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::deque<Item*> queue;
+    std::vector<std::thread> workers;
+    std::atomic<bool> stop{false};
+    std::atomic<bool> waiting{false}; // a viewport is on screen without the world
+
+    WorldPrep(const scene::Scene& scene, bool compressing, const TextureCompressionSettings& settings)
+        : identity(scene.identity), version(scene.textureVersion), compress(compressing), cacheDir(settings.cacheDir),
+          quality(settings.quality) {
+        stats.textures = scene.textures.size();
+        items.resize(scene.textures.size());
+    }
+    ~WorldPrep() {
+        {
+            const std::lock_guard lock(mutex);
+            stop = true;
+        }
+        wake.notify_all();
+        for (std::thread& t : workers) {
+            t.join();
+        }
+        if (noise.joinable()) {
+            noise.join();
+        }
+    }
+    [[nodiscard]] bool of(const scene::Scene& scene) const {
+        return identity == scene.identity && version == scene.textureVersion && stats.textures == scene.textures.size();
+    }
+    void submit(Item& item) {
+        item.done.store(false, std::memory_order_relaxed);
+        {
+            const std::lock_guard lock(mutex);
+            queue.push_back(&item);
+        }
+        if (workers.empty()) {
+            const unsigned threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+            for (unsigned i = 0; i < threads; ++i) {
+                workers.emplace_back([this] { work(); });
+            }
+        }
+        wake.notify_one();
+    }
+    void work() {
+#ifdef __APPLE__
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0); // behind the window's thread
+#endif
+        for (;;) {
+            Item* item = nullptr;
+            {
+                std::unique_lock lock(mutex);
+                wake.wait(lock, [&] { return stop.load() || !queue.empty(); });
+                if (stop) {
+                    return;
+                }
+                item = queue.front();
+                queue.pop_front();
+            }
+            const scene::TextureData& image = *item->image;
+            if (item->compress && !item->keyed) {
+                item->role = item->normal && image.format != scene::TextureFormat::Rgba8Srgb
+                                 ? assets::TextureRole::Normal
+                                 : assets::defaultRole(image);
+                item->key = assets::compressionKey(image, {item->role, quality});
+                std::error_code ec;
+                item->onDisk = !cacheDir.empty() &&
+                               std::filesystem::exists(assets::compressedTexturePath(cacheDir, item->key), ec);
+                item->keyed = true;
+            }
+            if (item->chain.empty() && (!item->compress || item->wantChain || (waiting.load() && !item->onDisk))) {
+                const bool srgb = image.format == scene::TextureFormat::Rgba8Srgb;
+                std::uint32_t w = image.width;
+                std::uint32_t h = image.height;
+                while ((w > 1 || h > 1) && !stop) {
+                    const std::uint32_t dw = std::max(1u, w / 2);
+                    const std::uint32_t dh = std::max(1u, h / 2);
+                    item->chain.push_back(image::downsampleRgba8(
+                        item->chain.empty() ? image.data : item->chain.back(), w, h, dw, dh, srgb));
+                    w = dw;
+                    h = dh;
+                }
+            }
+            item->done.store(true, std::memory_order_release);
+        }
+    }
+};
+
+WorldPrepStats SceneRenderer::worldPrepStats(const WorldPrep& prep) { return prep.stats; }
+
+bool SceneRenderer::prepareWorld(const scene::Scene& scene, std::shared_ptr<WorldPrep>& prep,
+                                 std::chrono::steady_clock::time_point deadline, bool waiting) {
+    // A `render` or another upload between two calls takes the half-made set away: begun again, whole.
+    const bool interrupted = prep && !texturesUploaded(scene) &&
+                             (textureUploadFor_ != prep.get() || textureScene_ != nullptr);
+    const bool fresh = !prep || !prep->of(scene) || prep->compress != compressionActive() || interrupted;
+    if (fresh) {
+        textureUploadFor_ = nullptr;
+        prep = std::make_shared<WorldPrep>(scene, compressionActive(), compressionSettings_);
+    }
+    WorldPrep& p = *prep;
+    p.waiting.store(waiting);
+    // While somebody waits, no encode starts: it would take the cores the mip chains need, and the picture would come
+    // later than a first frame brings it. Cache files are still read; the encodes run when this is done.
+    const auto allowEncoding = [&](bool allowed) {
+        if (compressor_) {
+            compressor_->setEncodingAllowed(compressionSettings_.encodingAllowed && allowed);
+        }
+    };
+    allowEncoding(!waiting);
+    // The cloud noise is made once a process, on the CPU, by the first frame with clouds: made here, off this thread.
+    if (scene.clouds.active() && !p.noise.joinable()) {
+        p.noise = std::thread([&p] {
+            static_cast<void>(cloudNoiseVolume());
+            p.noiseDone.store(true, std::memory_order_release);
+        });
+    }
+    const auto noiseReady = [&] { return !p.noise.joinable() || p.noiseDone.load(std::memory_order_acquire); };
+    if (texturesUploaded(scene)) {
+        if (noiseReady()) {
+            allowEncoding(true);
+            return true;
+        }
+        return false;
+    }
+    if (fresh) {
+        beginTextureUpload(scene);
+        textureUploadFor_ = &p;
+    }
+    const auto spent = [&] { return std::chrono::steady_clock::now() >= deadline; };
+    while (textures_.size() < scene.textures.size()) {
+        bool moved = false;
+        // A piece of the next copy.
+        if (p.next < scene.textures.size() && (p.held < WorldPrep::kHeldBytes || p.next == textures_.size())) {
+            const scene::TextureData& data = scene.textures[p.next];
+            std::unique_ptr<WorldPrep::Item>& item = p.items[p.next];
+            if (data.isHdr() || !data.valid()) {
+                ++p.next;
+            } else {
+                if (!item) {
+                    item = std::make_unique<WorldPrep::Item>();
+                    item->image = std::make_shared<scene::TextureData>();
+                    item->image->name = data.name;
+                    item->image->width = data.width;
+                    item->image->height = data.height;
+                    item->image->format = data.format;
+                    item->image->data.reserve(data.data.size());
+                }
+                std::vector<std::uint8_t>& copy = item->image->data;
+                const std::size_t piece = std::min(WorldPrep::kCopyPiece, data.data.size() - copy.size());
+                const auto from = data.data.begin() + static_cast<std::ptrdiff_t>(copy.size());
+                copy.insert(copy.end(), from, from + static_cast<std::ptrdiff_t>(piece));
+                if (copy.size() == data.data.size()) {
+                    item->bytes = copy.size();
+                    item->compress = p.compress && assets::compressible(*item->image);
+                    item->normal = p.next < textureIsNormal_.size() && textureIsNormal_[p.next];
+                    p.held += item->bytes;
+                    p.stats.chainsBuilt += item->compress ? 0 : 1;
+                    p.submit(*item);
+                    ++p.next;
+                }
+            }
+            moved = true;
+        }
+        // Ask the compressor for everything keyed so far, so that it works ahead of the upload.
+        for (std::size_t i = textures_.size(); i < p.next; ++i) {
+            WorldPrep::Item* item = p.items[i].get();
+            if (item != nullptr && item->done.load(std::memory_order_acquire) && item->compress &&
+                !compressor_->find(item->key) && !compressor_->failed(item->key)) {
+                p.encodesQueued = p.encodesQueued || !item->onDisk;
+                compressor_->request(item->key, item->image, item->role);
+            }
+        }
+        // The next upload, in order.
+        const std::size_t slot = textures_.size();
+        if (slot < p.next) {
+            WorldPrep::Item* item = p.items[slot].get();
+            bool upload = item == nullptr;
+            if (item != nullptr && item->done.load(std::memory_order_acquire)) {
+                upload = true;
+                if (item->compress && !compressor_->find(item->key)) {
+                    // No compressed version yet. Nobody waiting: wait for it, so that only it is ever held. Somebody
+                    // waiting: wait only for a cache file; for an encode, upload RGBA8 as a first frame does.
+                    const bool asRgba = compressor_->failed(item->key) ||
+                                        (waiting && (!item->onDisk || p.encodesQueued));
+                    upload = asRgba && !item->chain.empty();
+                    if (asRgba && item->chain.empty()) {
+                        item->wantChain = true;
+                        ++p.stats.chainsBuilt;
+                        p.submit(*item);
+                    }
+                }
+            }
+            if (upload) {
+                if (item != nullptr) {
+                    const PreparedTexture ready{item->key, item->role, item->image};
+                    uploadNextTexture(scene, item->chain.empty() ? nullptr : &item->chain,
+                                      item->compress ? &ready : nullptr);
+                    p.held -= item->bytes;
+                    p.items[slot].reset();
+                } else {
+                    uploadNextTexture(scene, nullptr);
+                }
+                const gpu::GpuTexture& made = textures_.back();
+                if (made.valid()) {
+                    p.stats.bytes += gpu::textureBytes(made.format, made.width, made.height, made.mipLevels);
+                }
+                p.stats.uploaded = textures_.size();
+                moved = true;
+            }
+        }
+        if (textures_.size() < scene.textures.size()) {
+            if (spent() || (!moved && !waiting)) {
+                return false;
+            }
+            if (!moved) {
+                std::this_thread::sleep_for(std::chrono::microseconds(200)); // on the workers, inside the budget
+            }
+        }
+    }
+    finishTextureUpload(scene);
+    allowEncoding(true);
+    return noiseReady();
+}
+
 void SceneRenderer::beginTextureUpload(const scene::Scene& scene) {
     textureScene_ = nullptr; // until it is finished, a `render` starts it again, whole
     textureUploadFor_ = nullptr;
@@ -3763,7 +4035,8 @@ void SceneRenderer::beginTextureUpload(const scene::Scene& scene) {
     }
 }
 
-void SceneRenderer::uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain) {
+void SceneRenderer::uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain,
+                                      const PreparedTexture* prepared) {
     const std::size_t i = textures_.size();
     const bool compress = compressionActive();
     // Environment maps are consumed by the EnvironmentProcessor, not bound as material textures.
@@ -3773,15 +4046,20 @@ void SceneRenderer::uploadNextTexture(const scene::Scene& scene, const std::vect
         return;
     }
     if (compress && assets::compressible(data)) {
-        const assets::TextureRole role = textureIsNormal_[i] && data.format != scene::TextureFormat::Rgba8Srgb
+        const assets::TextureRole role = prepared != nullptr ? prepared->role
+                                         : textureIsNormal_[i] && data.format != scene::TextureFormat::Rgba8Srgb
                                              ? assets::TextureRole::Normal
                                              : assets::defaultRole(data);
         TextureSlot& slot = textureSlots_[i];
-        slot.key = assets::compressionKey(data, {role, compressionSettings_.quality});
+        slot.key = prepared != nullptr ? prepared->key
+                                       : assets::compressionKey(data, {role, compressionSettings_.quality});
         slot.eligible = true;
         auto ready = compressor_->find(slot.key);
         if (!ready) {
-            ready = compressor_->request(slot.key, std::make_shared<const scene::TextureData>(data), role);
+            ready = compressor_->request(slot.key,
+                                         prepared != nullptr ? prepared->image
+                                                             : std::make_shared<const scene::TextureData>(data),
+                                         role);
         }
         if (ready) {
             if (auto tex = gpu::uploadCompressedTexture(context_, *ready, data.name.c_str())) {

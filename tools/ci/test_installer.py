@@ -29,9 +29,25 @@ SECRET = "somebody@example.com"  # what `agy login --status` prints: it must nev
 
 STUB_C = """
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "--check-install")) { puts("{}"); return BAD; }
+    // --prepare: says it was run, in the bench's list of calls; `prepare-fails` and `prepare-silent` are its bad days.
+    if (argc > 1 && !strcmp(argv[1], "--prepare")) {
+        char name[4096];
+        const char* bench = getenv("BENCH");
+        snprintf(name, sizeof(name), "%s/calls", bench);
+        FILE* calls = fopen(name, "a");
+        fputs("avgen --prepare\\n", calls);
+        fclose(calls);
+        snprintf(name, sizeof(name), "%s/prepare-silent", bench);
+        if (access(name, F_OK) == 0) { sleep(40); return 0; }
+        puts("preparing AV Gen");
+        snprintf(name, sizeof(name), "%s/prepare-fails", bench);
+        return access(name, F_OK) == 0 ? 9 : 0;
+    }
     puts("avgen " VERSION);
     return 0;
 }
@@ -622,6 +638,37 @@ class FromPackage(Bench):
         self.assert_no_other_tools()
         _, rc, text = self.agent({}, "update")
         self.assertIn("up to date", text)
+
+    def prepared(self):  # the preparation runs on its own: give it a moment to have written that it was called
+        for _ in range(100):
+            if "avgen --prepare" in self.get("calls"):
+                break
+            time.sleep(0.05)
+        return [c for c in self.calls("avgen") if c == "avgen --prepare"]
+
+    def test_app_only_prepares_the_first_start(self):
+        self.assertEqual(self.once("from-package", "app")[0], 0)
+        self.assertEqual(len(self.prepared()), 1)
+        self.assertEqual(self.get("home/.avgen-install/prepare.log"), "preparing AV Gen\n")
+
+    def test_a_preparation_that_fails_does_not_fail_the_installation(self):
+        self.put("prepare-fails", "")
+        rc, text = self.once("from-package", "app")
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(len(self.prepared()), 1)
+
+    def test_a_preparation_that_says_nothing_is_waited_for_only_so_long(self):
+        self.put("prepare-silent", "")
+        began = time.monotonic()
+        rc, text = self.once("from-package", "app")
+        self.assertEqual(rc, 0, text)
+        self.assertGreater(time.monotonic() - began, 19)
+        self.assertLess(time.monotonic() - began, 35)
+
+    def test_a_rehearsal_prepares_nothing(self):
+        self.assertEqual(self.once("--rehearse", "from-package", "app")[0], 0)
+        time.sleep(0.3)
+        self.assertEqual(self.calls("avgen"), [])
 
     def test_app_only_makes_the_projects_folder(self):
         rc, text = self.once("from-package", "app")

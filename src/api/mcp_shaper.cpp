@@ -42,7 +42,7 @@ constexpr McpMethod kMcpMethods[] = {
     {"notifications/progress", "server notification",
      "`{progressToken, progress, total: 1, message}`, sent only while the `tools/call` that supplied "
      "`_meta.progressToken` runs: the tool's own progress, and for `job.wait` the waited job's state and phase "
-     "(waiting for the GPU lock, compiling pipelines, playing history, rendering). `progress` only increases; a repeat of the last message with no more progress is not sent."},
+     "(waiting for the GPU lock, loading, playing history, rendering). `progress` only increases; a repeat of the last message with no more progress is not sent."},
     {"notifications/message", "server notification",
      "`{level, logger: \"avgen\", data}`: an engine log line at or above the level `logging/setLevel` chose."},
 };

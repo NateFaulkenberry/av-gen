@@ -1,6 +1,9 @@
 #include "ai/painter_lane.hpp"
 
+#include "ai/painter_mesh.hpp"
+
 #include "ai/art_lane.hpp"
+#include "ai/art_sandbox.hpp"
 #include "ai/designer_lane.hpp"
 #include "ai/run_files.hpp"
 #include "ai/run_processes.hpp"
@@ -44,6 +47,7 @@ namespace {
 constexpr std::string_view kLiveWhy = "Painter takes the GPU and opens a window, which a show cannot have";
 constexpr const char* kExecutableName = "Adobe Substance 3D Painter";
 constexpr std::size_t kResultCap = 4u << 20; // a job's result file, read at most this far
+constexpr std::size_t kLargestMesh = std::size_t{1} << 30; // an OBJ
 constexpr int kMinSize = 128;
 constexpr int kMaxSize = 4096;
 constexpr int kDefaultSize = 2048;
@@ -497,6 +501,20 @@ except Exception as e:
     _avgen_put('error', 'close: ' + repr(e))
 )";
 
+// The first file Painter reports that is not in the folder of the job: an exported one, or the saved project. Empty: none.
+std::string strayFile(const json& done, const fs::path& exportDir, const fs::path& spp) {
+    if (done.contains("exported") && done.at("exported").is_object()) {
+        for (const json& f : done.at("exported").value("files", json::array())) {
+            const fs::path p = f.is_string() ? fs::path(f.get<std::string>()) : fs::path{};
+            if (!p.is_absolute() || !inside(resolvedPath(p), resolvedPath(exportDir))) {
+                return f.is_string() ? f.get<std::string>() : f.dump();
+            }
+        }
+    }
+    const json saved = done.value("saved", json(nullptr));
+    return !saved.is_string() || saved.get<std::string>() != spp.string() ? saved.dump() : std::string{};
+}
+
 // The key each step's script writes when it is done.
 const char* doneKey(PainterStep s) {
     switch (s) {
@@ -559,7 +577,7 @@ json inputSchemaFor(std::string_view tool) {
             {});
     }
     return schema::object(
-        {{"mesh", schema::string("The model to texture, inside the project: OBJ or FBX with UVs, or a GLB (converted "
+        {{"mesh", schema::string("The model to texture, inside the project: OBJ with UVs, or a GLB or FBX (converted "
                                  "with Blender first) (\"art/work/crate/crate.obj\")")},
          {"asset", schema::string("The asset's name: maps go to art/work/<asset>/maps/<asset>_<map>.png and the project "
                                   "to art/src/painter/<asset>.spp. Lower case letters, digits, '_' and '-'.")},
@@ -758,7 +776,7 @@ AppStatus PainterStatus::appStatus() const {
     a.window = AppWindow::StudioOwned;
     a.needsGpu = true;
     a.capabilities = json{{"smartMaterials", smartMaterials}, {"materials", materials}, {"maxSize", kMaxSize},
-                          {"meshFormats", json::array({"obj", "fbx"})}};
+                          {"meshFormats", json::array({"obj", "fbx", "glb"})}};
     return a;
 }
 
@@ -786,7 +804,10 @@ PainterStatus PainterLane::status() const {
     const PainterConfig c = config();
     PainterStatus s;
     s.installed = !c.app.empty();
-    if (c.app.empty()) {
+    if (!artSandboxSupported()) {
+        s.reason = "Substance 3D Painter runs with the person's files closed by the macOS sandbox (sandbox-exec), which this "
+                   "machine does not have";
+    } else if (c.app.empty()) {
         s.reason = "Substance 3D Painter was not found: install it with Adobe Creative Cloud";
     } else if (!executable(painterExecutable(c.app))) {
         s.reason = "this Substance 3D Painter has no executable";
@@ -948,10 +969,10 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
         if (!inside(mesh, root) || !fs::is_regular_file(mesh, ec)) {
             return refused(ToolErrorCode::NotFound, fmt::format("there is no model '{}' in the project", given.string()));
         }
-        if (ext != ".obj" && ext != ".fbx") {
+        if (ext != ".obj") { // the art lane has made an OBJ of a GLB or an FBX before this (ADR-3457)
             return refused(ToolErrorCode::InvalidArguments,
-                           fmt::format("Painter takes an OBJ or FBX, not '{}'", ext),
-                           "export the model as OBJ with blender.run, or pass a GLB so Studio converts it");
+                           fmt::format("Painter takes an OBJ, not '{}'", ext),
+                           "export the model as OBJ with blender.run, or pass a GLB or FBX so Studio converts it");
         }
     }
     const PainterConfig c = config();
@@ -975,7 +996,7 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
             return refused(ToolErrorCode::NotFound, fmt::format("Painter has no {} '{}'", kind == "smart" ? "smart material" : "material", name),
                            "pick one from painter.list_materials");
         }
-        libraryFile = hit->file;
+        libraryFile = resolvedPath(hit->file);
     }
     if (c.personsPainterOpen ? c.personsPainterOpen() : otherPainterRunning(painterExecutable(c.app), -1)) {
         return refused(ToolErrorCode::Busy, "Substance 3D Painter is already open on this Mac",
@@ -1013,16 +1034,51 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
     std::error_code ec;
     fs::remove_all(runDir, ec);
     fs::create_directories(runDir / "export", ec);
+    // What Painter opens is Studio's own (ADR-3457): a model can name other files, and a script
+    // that still runs could change the project's file after it was checked.
+    fs::create_directories(runDir / "in", ec);
+    fs::create_directories(runDir / "save", ec);
+    const auto dropped = [&](ToolErrorCode code, const std::string& message, const std::string& recovery) {
+        std::error_code rm;
+        fs::remove_all(runDir, rm);
+        return refused(code, message, recovery);
+    };
+    const fs::path ownMesh = runDir / "in" / "model.obj";
+    {
+        bool over = false;
+        const auto text = readRunFile(mesh, kLargestMesh, over);
+        if (!text || over) {
+            return dropped(ToolErrorCode::InvalidArguments,
+                             over ? "the model is too large for Painter" : "the model could not be read", "pass a simpler model");
+        }
+        const auto clean = cleanPainterMesh(*text, "model.mtl");
+        if (!clean) {
+            return dropped(ToolErrorCode::InvalidArguments, clean.error().message, "export the model as OBJ again, with its UVs");
+        }
+        std::ofstream(ownMesh, std::ios::binary) << clean->obj;
+        std::ofstream(runDir / "in" / "model.mtl", std::ios::binary) << clean->materials;
+    }
+    if (!libraryFile.empty() && !inside(libraryFile, resolvedPath(c.app))) { // the person's library; Painter's own files are in its bundle
+        const auto from = openRunFolder(libraryFile.parent_path());
+        const auto to = openRunFolder(runDir / "in");
+        const Result<void> copied = !from ? Result<void>(std::unexpected(from.error()))
+                                    : !to ? Result<void>(std::unexpected(to.error()))
+                                          : keepRunFile(*from, libraryFile.filename().string(), *to, libraryFile.filename().string(), "");
+        if (!copied) {
+            return dropped(ToolErrorCode::Internal, "the material could not be read: " + copied.error().message, "pick another one");
+        }
+        libraryFile = runDir / "in" / libraryFile.filename();
+    }
     const fs::path result = runDir / "result.json";
     const fs::path outRel = fs::path("art") / "work" / asset / "maps";
     const fs::path srcRel = fs::path("art") / "src" / "painter" / (asset + ".spp");
-    // Painter saves the project itself, by its path: no link may stand in for a folder on the way or for the file.
+    const fs::path ownSpp = runDir / "save" / (asset + ".spp"); // Studio copies it into the project once Painter has ended
     fs::create_directories(project / "art", ec);
     if (auto to = openArtFolder(project / "art", outRel.lexically_relative("art")); !to) {
-        return refused(ToolErrorCode::Internal, to.error().message);
+        return dropped(ToolErrorCode::Internal, to.error().message, "");
     }
     if (auto ok = clearArtTarget(project, project / srcRel); !ok) {
-        return refused(ToolErrorCode::Internal, ok.error().message);
+        return dropped(ToolErrorCode::Internal, ok.error().message, "");
     }
     const ArtFolderState before = scanArtFolder(project);
     const auto began = std::chrono::steady_clock::now();
@@ -1030,7 +1086,13 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
     // Painter runs as a normal launch, so its mark is in its environment, and only its own programs are stopped by it: what
     // it asks of Creative Cloud's services is the person's.
     const RunProcesses mine{.mark = newRunMark(), .byEnvironment = true, .within = c.app};
-    auto pid = spawnGroup(painterArgv(painterExecutable(c.app), c.vramBudgetMb), runDir, runDir / "painter.log", mine.mark);
+    const fs::path bundle = resolvedPath(c.app);
+    const auto wall = personalWallProfile({.home = c.home, .job = runDir, .readRoots = {bundle}});
+    if (!wall) {
+        return dropped(ToolErrorCode::Internal, wall.error().message, "");
+    }
+    std::ofstream(runDir / "wall.sb") << *wall;
+    auto pid = spawnGroup(sandboxedArgv(runDir / "wall.sb", painterArgv(painterExecutable(c.app), c.vramBudgetMb)), runDir, runDir / "painter.log", mine.mark);
     if (!pid) {
         return refused(ToolErrorCode::Internal, pid.error().message);
     }
@@ -1126,7 +1188,7 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
     if (auto r = runStep(PainterStep::Ready, json::object())) {
         return *r;
     }
-    if (auto r = runStep(PainterStep::Create, json{{"mesh", mesh.string()}, {"size", size}})) {
+    if (auto r = runStep(PainterStep::Create, json{{"mesh", ownMesh.string()}, {"size", size}})) {
         return *r;
     }
     if (auto r = runStep(PainterStep::Bake, json{{"size", size}})) {
@@ -1140,7 +1202,7 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
     if (auto r = runStep(PainterStep::Export, json{{"folder", exportDir.string()}, {"preset", kExportPreset}, {"size", size}, {"height", true}})) {
         return *r;
     }
-    if (auto r = runStep(PainterStep::Save, json{{"spp", (project / srcRel).string()}})) {
+    if (auto r = runStep(PainterStep::Save, json{{"spp", ownSpp.string()}})) {
         return *r;
     }
     if (auto r = runStep(PainterStep::Close, json::object())) {
@@ -1152,6 +1214,13 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
                                        : std::string{};
     endGroup(*pid, mine, std::chrono::milliseconds{10000});
     timings["total"] = elapsed();
+
+    // ---- what Painter says it wrote is where it was told to write (ADR-3457) ----
+    if (const std::string stray = strayFile(done, exportDir, ownSpp); !stray.empty()) {
+        log::warn("ai: Painter says it wrote '{}', outside the folder of its job", stray);
+        return dropped(ToolErrorCode::Internal, "Painter wrote a file outside the folder it was given, so nothing of this job was kept",
+                       "give the model and its materials plain names and try again; tell the person if it happens again");
+    }
 
     // ---- the maps under the shared names ----
     std::vector<fs::path> files;
@@ -1191,6 +1260,16 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
             maps[map] = (outRel / out).generic_string();
         } else {
             maps[set][map] = (outRel / out).generic_string();
+        }
+    }
+    if (!maps.empty()) {
+        auto from = openRunFolder(ownSpp.parent_path());
+        auto to = openArtFolder(project / "art", srcRel.parent_path().lexically_relative("art"));
+        const Result<void> kept = !from ? Result<void>(std::unexpected(from.error()))
+                                  : !to ? Result<void>(std::unexpected(to.error()))
+                                        : keepRunFile(*from, ownSpp.filename().string(), *to, srcRel.filename().string(), "");
+        if (!kept) {
+            return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}': {}", srcRel.generic_string(), kept.error().message));
         }
     }
     fs::remove_all(runDir, ec);

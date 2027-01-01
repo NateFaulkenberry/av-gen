@@ -15,6 +15,7 @@
 #include "app/updates/going_back.hpp"
 #include "app/offline_render.hpp"
 #include "app/song_providers.hpp"
+#include "app/startup.hpp"
 #include "app/pathtrace_cli.hpp"
 #include "app/hybrid_cli.hpp"
 #include "app/render_supervisor.hpp"
@@ -146,6 +147,7 @@ void prepareBundleEnvironment(const std::filesystem::path& executable) {
 } // namespace
 
 int main(int argc, char** argv) {
+    avgen::app::noteMainReached(); // ADR-3454: first, for the times of a start
     prepareBundleEnvironment(runningExecutable(argv[0]));
     // ADR-3413: Export for Sharing and project.export make their copy in a second process of this program.
     avgen::app::exporting::Exporter::shared().setRunner(avgen::app::exporting::inProcessOf(runningExecutable(argv[0])));
@@ -192,6 +194,11 @@ int main(int argc, char** argv) {
     // ADR-3400: ends Gemini's processes when the Studio that started them is gone.
     if (argc > 1 && std::string(argv[1]) == avgen::ai::kGeminiWatchCommand) {
         return avgen::ai::runGeminiWatch();
+    }
+    // ADR-3454: the one-time preparation, which the installer starts. Nothing of the person's is read, and it is no
+    // start of Studio: before the marks of projects in use and of failed starts.
+    if (argc == 2 && std::string(argv[1]) == "--prepare") {
+        return avgen::app::runPrepare(runningExecutable(argv[0]));
     }
     // Before anything is read: another copy of Studio that is cleaning a project up sees which ones this one opens (ADR-3385).
     avgen::project_use::announce();
@@ -362,8 +369,22 @@ int main(int argc, char** argv) {
     // ADR-1392: the application is on the heap so the time its teardown takes can be measured and logged. "Quitting
     // is slow after opening several projects" was a report nothing could put a number on.
     auto app = std::make_unique<avgen::app::Application>();
+    // ADR-3454: the splash, for a person opening Studio and for no other kind of run. Declared after the application,
+    // so it goes first.
+    const auto splash = avgen::app::StartSplash::begin(
+        {.headless = options->headless,
+         .render = static_cast<bool>(options->render) || options->queue.has_value(),
+         .frameCount = options->frames >= 0,
+         .scripted = !options->uiScript.empty() || static_cast<bool>(options->captureUi) || !options->uiAb.empty() ||
+                     !options->e2eFilter.empty(),
+         .measuring = options->liveProfile.enabled,
+         .assistant = !options->aiPrompt.empty() || static_cast<bool>(options->aiScript)});
+    app->setStartSplash(splash.get());
     if (auto r = app->init(*options, runningExecutable(argv[0])); !r) {
         avgen::log::error("initialisation failed: {}", r.error().message);
+        if (splash && !app->quitDuringStart()) {
+            splash->failed(r.error().message);
+        }
         return 1;
     }
     const int code = app->run();

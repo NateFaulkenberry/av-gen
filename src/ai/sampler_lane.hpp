@@ -6,8 +6,8 @@
 // material: Sampler's Image to Material, AI-powered (the default) or B2M, exported to art/materials/<name>/ under the
 // shared names, with the recipe in art/src/sampler/<name>.recipe.json.
 //
-// The owner's decision after the supervised probe (128-substance, report 2): Sampler runs as a normal launch does, with
-// ONE wall: outbound network is denied by a sandbox profile that denies nothing else. Measured on Sampler 6.1.1: with
+// Sampler runs as a normal launch does (the supervised probe, 128-substance, report 2), with two walls: outbound network is
+// denied, and the person's files are closed (ai/art_sandbox personalWallProfile, ADR-3457). Measured on Sampler 6.1.1: with
 // the network denied it licenses (through Creative Cloud's local broker), runs AI-powered Image to Material on its own
 // Core ML models in seconds and exits; with the network open the same job took minutes waiting on hosts. So nothing of
 // the image leaves the machine.
@@ -44,8 +44,6 @@ inline constexpr const char* kSamplerDefaultApp = "/Applications/Adobe Substance
 [[nodiscard]] std::filesystem::path locateSampler(std::string_view configured);
 [[nodiscard]] std::filesystem::path samplerExecutable(const std::filesystem::path& app);
 
-// The sandbox profile Sampler runs under: everything allowed but outbound network.
-[[nodiscard]] std::string samplerNetworkProfile(const std::string& runMark = {});
 // Studio's fixed script (the same text for every job; the job is a JSON file named by AVGEN_SAMPLER_JOB).
 [[nodiscard]] const std::string& samplerScript();
 // The shared map name for one of Sampler's exported files ("brick_BaseColor.png" -> "baseColor"), or empty.
@@ -65,6 +63,7 @@ struct SamplerToolSpec {
 
 struct SamplerConfig {
     std::filesystem::path app;        // the Sampler `.app` bundle; empty: not found
+    std::filesystem::path home;       // the person's home folder, closed to Sampler; empty: the account's
     std::filesystem::path tempParent; // where the lane's scratch folder is made
     std::chrono::milliseconds jobTimeout{std::chrono::minutes{5}};
     std::chrono::milliseconds exitGrace{std::chrono::seconds{20}}; // after the script is done

@@ -75,6 +75,21 @@ struct ArtSandbox {
 // art folder inside one of the never-open locations, and a port outside 1..65535.
 [[nodiscard]] Result<std::string> artSandboxProfile(const ArtSandbox& sandbox);
 
+// The looser wall for an application that cannot run in the sandbox above, because its licence, its preferences and its own
+// folders are the person's (Painter, Sampler; ADR-3457): a normal launch, but that nothing of the person's is opened. Closed
+// for reading, writing and a second name: every home folder and other disk, and in the home's Library what programs other
+// than the application keep for the person (Application Support, mail, messages, browsers, cloud folders, containers). Open:
+// the rest of Library (preferences, caches, the Keychain, which the licence needs), Adobe's folders, the shared temporary
+// folders, and what the run names. The rules are the ones the real Painter 12.2 and Sampler 6.1 finished a job under.
+struct PersonalWall {
+    std::filesystem::path home; // empty: the account's
+    std::filesystem::path job;  // the run's own folder: readable and writable
+    std::vector<std::filesystem::path> readRoots; // the application's bundle
+    bool denyNetwork = false;   // no outbound network, localhost included
+    std::string runMark;
+};
+[[nodiscard]] Result<std::string> personalWallProfile(const PersonalWall& wall);
+
 // `sandbox-exec -f <profile> <argv...>`.
 [[nodiscard]] std::vector<std::string> sandboxedArgv(const std::filesystem::path& profile, const std::vector<std::string>& argv);
 

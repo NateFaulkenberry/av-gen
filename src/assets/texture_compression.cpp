@@ -352,6 +352,11 @@ std::shared_ptr<const CompressedTexture> TextureCompressor::find(const Hash128& 
     return it != ready_.end() ? it->second : nullptr;
 }
 
+bool TextureCompressor::failed(const Hash128& key) const {
+    std::lock_guard lock(mutex_);
+    return failed_.contains(key);
+}
+
 std::shared_ptr<const CompressedTexture> TextureCompressor::request(const Hash128& key,
                                                                     std::shared_ptr<const scene::TextureData> image,
                                                                     TextureRole role) {

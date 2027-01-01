@@ -442,8 +442,13 @@ HeadingResult propertyHeading(const HeadingSpec& spec, PropertyRowEnv& env) {
             ImGui::PushClipRect(ImVec2(origin.x + at.at.x, origin.y + at.at.y - 1.0f),
                                 ImVec2(origin.x + at.left + itemEnd, origin.y + at.at.y + m.valueRowHeight + 1.0f), true);
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, false);
+            // SpanAvailWidth takes the window's width: the item itself ends at itemEnd too, not only what is seen of it.
+            ImGuiWindow* window = ImGui::GetCurrentWindow();
+            const float workEnd = window->WorkRect.Max.x;
+            window->WorkRect.Max.x = std::min(workEnd, origin.x + at.left + itemEnd);
             (void)ImGui::TreeNodeEx((title + "###heading").c_str(),
                                     ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding);
+            window->WorkRect.Max.x = workEnd;
             ImGui::PopItemFlag();
             out.toggled = ImGui::IsItemToggledOpen();
             ImGui::PopClipRect();
