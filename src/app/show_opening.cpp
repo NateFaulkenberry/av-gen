@@ -60,8 +60,7 @@ void ShowOpening::update(const Facts& facts) {
     done_ = facts.ended - endedAtStart_;
     total_ = std::max(total_, done_ + missing);
 
-    const bool built = missing == 0 && framesSince_ >= kQuietFrames;
-    const bool ready = built && even_.steady();
+    const bool ready = missing == 0 && even_.steady();
     if (phase_ == Phase::Preparing) {
         if (facts.now < beganAt_ + (logo_ ? core::kOpeningLogoSeconds - kLead : 0.0)) {
             return;

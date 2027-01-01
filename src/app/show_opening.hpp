@@ -27,7 +27,6 @@ public:
     static constexpr double kIdleLimit = 30.0;       // something is missing, nothing is being built and nothing changes
     static constexpr double kOneBuildLimit = 90.0;   // the same, while the GPU's compiler is at work: one may take long
     static constexpr double kWholeLimit = 180.0;
-    static constexpr int kQuietFrames = 60;          // without a new build
     static constexpr double kEasyFrameMs = 8.0;      // frames under this are even whatever they do
 
     struct Facts {
@@ -82,7 +81,7 @@ private:
     Facts last_;
     double changedAt_ = 0.0; // a build begun or ended
     int framesSince_ = 0;    // frames since then
-    SteadyStateDetector even_{20, 0.05, 2, 40};
+    SteadyStateDetector even_{20, 0.05, 2, 40}; // from 60 frames without a build on
     bool early_ = false; // a limit ended the wait, and what it was waiting for has not come yet
 };
 

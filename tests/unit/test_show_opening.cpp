@@ -149,6 +149,16 @@ TEST_CASE("one long build is not a wait without progress", "[opening]") {
         CHECK(s.opening.phase() == Phase::Arriving);
         CHECK_FALSE(s.opening.view().warning);
     }
+    SECTION("a frame that takes long says nothing about a build that is stuck") {
+        Show s;
+        s.facts.missing = 1;
+        s.run(5.0);
+        s.frame(40.0);
+        CHECK(s.opening.phase() == Phase::Preparing);
+        s.facts.begun = 41; // it was on its way
+        s.frame();
+        CHECK(s.opening.phase() == Phase::Preparing);
+    }
     SECTION("but it ends somewhere") {
         Show s;
         s.facts.begun = 41;
