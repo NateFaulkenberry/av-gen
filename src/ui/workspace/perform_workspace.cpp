@@ -460,6 +460,27 @@ void PerformWorkspace::drawProjectionButton(float width) {
     }
 }
 
+// On the Monitor heading's own line, so nothing moves when it comes and goes.
+void PerformWorkspace::drawOpening() {
+    const OpeningView v = host.openingView ? host.openingView() : OpeningView{};
+    if (v.text.empty()) {
+        return;
+    }
+    ImGui::SameLine(0.0f, 16.0f);
+    if (v.warning) {
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
+        ImGui::TextUnformatted(v.text.c_str());
+        ImGui::PopStyleColor();
+        return;
+    }
+    muted(v.text, false);
+    if (v.preparing && v.total > 0) {
+        ImGui::SameLine();
+        ImGui::ProgressBar(static_cast<float>(v.done) / static_cast<float>(v.total),
+                           ImVec2(100.0f, ImGui::GetFontSize() * 0.4f), "");
+    }
+}
+
 // The graph takes what the column has over the monitor's own lines.
 void PerformWorkspace::drawMonitor(float columnHeight) {
     const studio::MonitorView& v = view_;
@@ -473,6 +494,7 @@ void PerformWorkspace::drawMonitor(float columnHeight) {
         ImGui::TextUnformatted(playingShown_.c_str());
         ImGui::PopStyleColor();
     }
+    drawOpening();
     const float graphHeight = std::max(kGraphHeight, columnHeight - belowGraph_);
     if (ImPlot::BeginPlot("##perform.graph", ImVec2(-1, graphHeight), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect |
                                                                   ImPlotFlags_NoMouseText)) {

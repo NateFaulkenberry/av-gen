@@ -80,6 +80,7 @@
 #include "gpu/surface.hpp"
 #include "gpu/shader_library.hpp"
 #include "assets/texture_cache_store.hpp"
+#include "platform/opening_layer.hpp"
 #include "platform/window.hpp"
 #include "rendering/environment.hpp"
 #include "rendering/particle_renderer.hpp" // ADR-360: kMaxWarmUpFrames, the --particle-warmup cap
@@ -2393,6 +2394,10 @@ void Application::initPerformWorkspace() {
         return panel_ != nullptr && context_ != nullptr && shaders_ != nullptr && store_->session.projectOpen();
     };
     h.startProjection = [this] { startProjection(); };
+    h.openingView = [this] {
+        const ShowOpening::View v = opening_.view();
+        return ui::workspace::OpeningView{v.preparing, v.done, v.total, v.text, v.warning};
+    };
     h.toggleRecord = [this] { toggleRecording(); };
     h.recordFacts = [this] { return recordFacts(); };
     h.takes = takesHost();
@@ -10398,17 +10403,20 @@ int Application::runLive() {
         laps_.lap("present");
         const auto outputsStart = std::chrono::steady_clock::now();
         serviceProjection();
+        serviceOpening();
         serviceLiveScenes();
         serviceTakes();
         laps_.lap("projection and takes");
+        const wgpu::Texture openingPicture = this->openingPicture();
         if (outputs_.openCount() > 0) {
-            if (auto r = outputs_.presentAll(*context_, finalTexture_, renderWidth_, renderHeight_); !r) {
+            if (auto r = outputs_.presentAll(*context_, finalTexture_, renderWidth_, renderHeight_,
+                                            openingPicture ? &openingPicture : nullptr); !r) {
                 log::warn("outputs: {}", r.error().message);
             }
         }
         laps_.lap("projection present");
         if (share_.isOpen()) {
-            if (auto r = share_.publish(finalTexture_, renderWidth_, renderHeight_); !r) {
+            if (auto r = share_.publish(openingPicture ? openingPicture : finalTexture_, renderWidth_, renderHeight_); !r) {
                 log::warn("share: {}", r.error().message);
             }
             if (fpsFrames % 30 == 0) {
@@ -10438,6 +10446,7 @@ int Application::runLive() {
                                                                                    (workEnd - workAfterAcquire))
                                                  .count() -
                                              paceWaitMs);
+        lastFrameCostMs_ = std::max(stats.gpuFrameMs, stats.cpuFrameMs);
         stats.frameIntervalMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
         prof.count(kPhAllocK,
                    static_cast<double>(core::allocCounters().allocations - allocsAtFrameStart) / 1000.0);
@@ -11992,18 +12001,115 @@ void Application::startProjection() {
     // general audiovisual engine projects what it is showing. (A `sonic.live` project turns its own live
     // input on when it loads, ADR-1025; the Live panel's Scene list opens any live scene, ADR-1341.)
     if (projection_.start() == Projection::Action::OpenWindow) {
+        // ADR-3459: a measured run has no opening, and its transport starts at once.
+        if (!options_.liveProfile.enabled) {
+            opening_.begin(openingFacts(), settings_.projection.showLogo);
+        }
         openProjectionWindow();
         // ADR-1342: a live scene's camera and timeline move only while the transport plays, so Start projection
-        // also starts it: one step, not two. Its transport is endless, so it plays until Stop projection.
-        if (engine_ != nullptr && engine_->projectIsLive() && !engine_->isPlaying()) {
-            if (auto r = engine_->play(); !r) {
-                log::warn("projection: transport: {}", r.error().message);
-            }
+        // also starts it: one step, not two. Its transport is endless, so it plays until Stop projection. One that
+        // plays already is left alone.
+        playWithScene_ = engine_ != nullptr && engine_->projectIsLive() && !engine_->isPlaying();
+        if (!opening_.running()) {
+            startWithScene();
         }
     }
 }
 
+void Application::startWithScene() {
+    if (std::exchange(playWithScene_, false) && engine_ != nullptr && !engine_->isPlaying()) {
+        if (auto r = engine_->play(); !r) {
+            log::warn("projection: transport: {}", r.error().message);
+        }
+    }
+    if (std::exchange(recordWithScene_, false)) {
+        toggleRecording();
+    }
+}
+
+ShowOpening::Facts Application::openingFacts() const {
+    ShowOpening::Facts f;
+    f.now = platform::OpeningLayer::now();
+    const gpu::PipelineCompileProgress built = gpu::pipelineCompileProgress();
+    f.begun = built.started;
+    f.ended = built.landed;
+    if (renderer_ != nullptr) {
+        f.missing = std::max(renderer_->compiledMaterialsPending(), renderer_->sdfs().pendingCompiles()) +
+                    renderer_->onDemandPipelinesPending();
+    }
+    f.frameMs = lastFrameCostMs_;
+    return f;
+}
+
+void Application::coverProjection() {
+    Output* out = outputs_.find(kProjectionOutputName);
+    if (out == nullptr || !out->open()) {
+        return;
+    }
+    if (!opening_.running()) {
+        if (const platform::OpeningLayer* layer = out->opening(); layer != nullptr) {
+            const platform::OpeningLayer::Counts c = layer->counts();
+            log::info("projection opening: {} pictures, {} late, longest gap {:.1f} ms, longest drawing {:.1f} ms", c.drawn,
+                      c.late, c.longestGapMs, c.longestDrawMs);
+            out->setOpening(nullptr);
+        }
+        return;
+    }
+    if (out->opening() == nullptr) { // the window is new: the start, or the projection moved
+        out->setOpening(platform::OpeningLayer::create(out->window()->metalLayer(), opening_.logo(), opening_.beganAt()));
+    }
+    if (platform::OpeningLayer* layer = out->opening(); layer != nullptr) {
+        layer->resize(out->pixelWidth(), out->pixelHeight());
+        if (opening_.phase() == ShowOpening::Phase::Arriving) {
+            layer->arrive(opening_.logoGoesAt(), opening_.sceneComesAt());
+        }
+    }
+}
+
+void Application::serviceOpening() {
+    if (!projection_.active() && opening_.running()) {
+        opening_.stop(); // stopped, closed or unplugged
+        playWithScene_ = recordWithScene_ = false;
+    }
+    opening_.update(openingFacts());
+    if (opening_.takeSceneStarts()) {
+        const ShowOpening::View v = opening_.view();
+        log::info("projection: the scene comes after {:.1f} s{}", opening_.sceneComesAt() - opening_.beganAt(),
+                  v.warning ? ". " + v.text : std::string());
+        startWithScene();
+    }
+    coverProjection();
+}
+
+wgpu::Texture Application::openingPicture() {
+    if (!opening_.running() || !finalTexture_) {
+        if (openingMix_ != nullptr && !opening_.running()) {
+            openingMix_.reset();
+        }
+        return nullptr;
+    }
+    const Output* projection = outputs_.find(kProjectionOutputName);
+    const bool covered = projection != nullptr && projection->opening() != nullptr;
+    if (!share_.isOpen() && outputs_.openCount() <= (covered ? 1u : 0u)) {
+        return nullptr; // every output has the opening already
+    }
+    if (openingMix_ == nullptr) {
+        openingMix_ = std::make_unique<rendering::OpeningMix>(*context_, *shaders_);
+    }
+    const double now = platform::OpeningLayer::now();
+    auto mixed = openingMix_->draw(finalTexture_, {.seconds = now - opening_.beganAt(),
+                                                   .keep = opening_.logo() ? core::openingLogoKeep(now - opening_.logoGoesAt()) : 0.0,
+                                                   .shown = core::openingSceneShown(now - opening_.sceneComesAt())});
+    if (!mixed) {
+        log::warn("projection opening: {}", mixed.error().message);
+        return nullptr;
+    }
+    return *mixed;
+}
+
 void Application::stopProjection() {
+    opening_.stop();
+    playWithScene_ = recordWithScene_ = false;
     if (projection_.stop() == Projection::Action::CloseWindow) {
         outputs_.remove(kProjectionOutputName);
         log::info("projection stopped");
@@ -12029,6 +12135,11 @@ void Application::toggleRecording() {
     if (!store_->show.performanceMode) {
         return;
     }
+    // ADR-3459: under the logo it is only asked for, and starts with the scene. Pressed again, it is taken back.
+    if (opening_.running() && !opening_.sceneCame()) {
+        recordWithScene_ = !recordWithScene_;
+        return;
+    }
     if (auto r = takes_->start(); !r) {
         log::warn("record: {}", r.error().message);
     }
@@ -12046,7 +12157,7 @@ ui::workspace::RecordFacts Application::recordFacts() {
     f.noSound = f.recording ? !takes_->hasAudio() : !engine_->hasLiveInput();
     if (!f.recording) {
         f.refusal = takes_->refusal();
-        f.notice = takes_->notice();
+        f.notice = recordWithScene_ ? std::string("Recording starts with the scene") : takes_->notice();
         return f;
     }
     f.countIn = takes_->countIn();
@@ -12204,6 +12315,7 @@ void Application::serviceTakes() {
     if (presses % 2 != 0) {
         toggleRecording();
     }
+    recordWithScene_ = recordWithScene_ && store_ != nullptr && store_->show.performanceMode;
     if (takes_ == nullptr || !takes_->recording()) {
         return;
     }
@@ -12245,6 +12357,7 @@ void Application::openProjectionWindow() {
         return;
     }
     projection_.opened(true, choice.name, {});
+    coverProjection(); // before anything of the scene is in the window
     log::info("projection open on {} ({}): {}x{} px{}{}", choice.name.empty() ? "the default display" : choice.name,
               desc.display, out->pixelWidth(), out->pixelHeight(), desc.fullscreen ? ", fullscreen" : ", windowed",
               choice.fellBack ? fmt::format(" ('{}' is not connected)", settings_.projection.display) : "");

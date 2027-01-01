@@ -57,7 +57,16 @@ struct RecordFacts {
     std::string notice;    // what the last take came to
 };
 
+// ADR-3459: how far the show is while the projection still shows the logo; after it, what came late.
+struct OpeningView {
+    bool preparing = false;
+    int done = 0, total = 0; // total 0: nothing to count
+    std::string text;        // "Preparing, 12 of 31", "Started, 3 not loaded yet"; empty: nothing to say
+    bool warning = false;
+};
+
 struct PerformHost {
+    std::function<OpeningView()> openingView;
     std::function<RecordFacts()> recordFacts;
     std::function<void()> toggleRecord;
     // The Takes button's list. Play and Render... run once Perform is left and its question answered.
@@ -131,6 +140,7 @@ private:
     void drawTakes(bool recording);
     void closeTakes();
     void drawMonitor(float columnHeight);
+    void drawOpening();
     void askLiveRoom(float columnHeight);
     void drawProjectionButton(float width);
     void drawControls();

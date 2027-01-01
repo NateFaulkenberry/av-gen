@@ -46,10 +46,12 @@
 #include "app/render_settings.hpp"
 #include "app/render_state.hpp"
 #include "app/settings.hpp"
+#include "app/show_opening.hpp"
 #include "app/updates/updates.hpp"
 #include "labs/case.hpp"
 #include "labs/lab.hpp"
 #include "ai/control_plane.hpp"
+#include "rendering/opening_mix.hpp"
 #include "rendering/composition_renderer.hpp"
 #include "app/ui_script.hpp"
 #include "core/frame_laps.hpp"
@@ -759,6 +761,13 @@ private:
     void stopProjection();
     void openProjectionWindow();
     void serviceProjection();
+    // ADR-3459: the projection is black with the logo until the scene is ready. Once a frame, after serviceProjection.
+    void serviceOpening();
+    void coverProjection();
+    void startWithScene();
+    [[nodiscard]] ShowOpening::Facts openingFacts() const;
+    // The frame as an output that is given a texture shows it now: the scene's, or with the opening mixed in.
+    [[nodiscard]] wgpu::Texture openingPicture();
     // Takes (ADR-3336): Record and Stop are the person's, in Perform. A take ends and is kept when the show does.
     void toggleRecording();
     void serviceTakes();
@@ -771,6 +780,11 @@ private:
     [[nodiscard]] std::optional<QualityProfile> liveQualityProfile() const;
     void serviceLiveQuality();
     Projection projection_;
+    ShowOpening opening_;
+    bool playWithScene_ = false;   // a transport Start projection starts, and a recording asked for under the logo:
+    bool recordWithScene_ = false; // both begin when the scene begins to come
+    double lastFrameCostMs_ = 0.0;
+    std::unique_ptr<rendering::OpeningMix> openingMix_;
     SetList setList_;                               // ADR-2425: the performer's own projects, in play order
     ui::workspace::TakesShelf takesShelf_;
     std::unique_ptr<TakePlayback> watching_;        // a take being played in Studio

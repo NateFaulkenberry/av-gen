@@ -171,6 +171,12 @@ void SettingsPanel::drawGeneral() {
             }
         }
     }
+    if (settings != nullptr) { // ADR-3459
+        sectionHeading("Projection");
+        if (ImGui::Checkbox("Show the AV Gen logo when projection starts", &settings->projection.showLogo) && onChanged) {
+            onChanged();
+        }
+    }
     // ADR-3385. Moving the slider removes nothing: it counts from the next clean-up.
     if (settings != nullptr) {
         sectionHeading("Clean-up");

@@ -182,6 +182,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/output_manager.cpp"
     # ADR-1026: the Live panel's projection -- the display choice, the scaling and the state machine.
     "${CMAKE_SOURCE_DIR}/src/app/projection.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/show_opening.cpp"
     # ADR-1063: the live scene switcher's decisions -- the list, stepping, program change, the response carry.
     "${CMAKE_SOURCE_DIR}/src/app/live_scenes.cpp"
     # ADR-2425: the set list -- the performer's own projects, who may cue, cold or warm.

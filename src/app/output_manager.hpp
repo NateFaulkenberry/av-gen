@@ -57,6 +57,7 @@ bool operator==(const OutputDesc& a, const OutputDesc& b);
 
 } // namespace avgen::app
 namespace avgen::platform {
+class OpeningLayer;
 class Window;
 }
 namespace avgen::app {
@@ -172,6 +173,9 @@ struct Output {
     // while closed or where the system does not say.
     [[nodiscard]] std::optional<std::vector<platform::PresentTimes::Shown>> takeShownTimes() const;
     [[nodiscard]] platform::Window* window() const; // null while closed
+    // ADR-3459: what covers this window's own picture while the show opens; it goes with the window. Null: nothing.
+    [[nodiscard]] platform::OpeningLayer* opening() const;
+    void setOpening(std::unique_ptr<platform::OpeningLayer> layer);
 };
 
 class OutputManager {
@@ -215,9 +219,11 @@ public:
     // the events that window's handler has not seen yet (mouse input never reaching the UI).
     void pumpEvents(bool pumpQueue = true);
     // For each open output: acquire, draw `finalTexture` (width x height, TextureBinding usage)
-    // through its mapping in one command buffer, submit, present. Minimised windows are skipped.
+    // through its mapping in one command buffer, submit, present. `opening`: instead of it, for the
+    // outputs without an opening of their own. Minimised windows are skipped.
     [[nodiscard]] Result<void> presentAll(gpu::Context& context, const wgpu::Texture& finalTexture,
-                                          std::uint32_t width, std::uint32_t height);
+                                          std::uint32_t width, std::uint32_t height,
+                                          const wgpu::Texture* opening = nullptr);
     [[nodiscard]] rendering::OutputMapper* mapper() { return mapper_.get(); }
 
 private:
