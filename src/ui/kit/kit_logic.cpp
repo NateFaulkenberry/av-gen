@@ -154,12 +154,12 @@ namespace {
 int footerRank(ButtonRole r) {
     switch (r) {
     case ButtonRole::Auxiliary: return 0;
-    case ButtonRole::Destructive: return 1;
-    case ButtonRole::Secondary: return 2;
-    case ButtonRole::Cancel: return 3;
+    case ButtonRole::Secondary: return 1;
+    case ButtonRole::Cancel: return 2;
+    case ButtonRole::Destructive: return 3;
     case ButtonRole::Primary: return 4;
     }
-    return 2;
+    return 1;
 }
 } // namespace
 

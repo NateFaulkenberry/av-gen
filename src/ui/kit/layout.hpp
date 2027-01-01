@@ -8,9 +8,9 @@
 //     padding (polish audit R1). `label` and `formLabel` align it; `row()` aligns whatever comes next.
 //   - Gaps are the tokens' (gapGroup, gapSection), never a literal Dummy.
 //   - Type: `caption` 11, body 13 (`label`, `strong`), `mono` 13, `title` 16. No other size.
-//   - A dialog is `beginDialog` ... `dialogFooter` ... `endDialog`: 20 x 16 pt padding, the buttons right-aligned in
-//     macOS order with one height and a common minimum width, Return for the primary and Escape for Cancel, and any
-//     dialog opened from it nested on top (ModalPolicy::nest).
+//   - A dialog is `beginDialog` ... `dialogFooter` ... `endDialog`: its title and a close mark, its content in a card of
+//     rows, its buttons at the bottom right (ADR-3453), Return for the primary and Escape for Cancel, and any dialog opened
+//     from it nested on top (ModalPolicy::nest).
 
 #include "ui/kit/kit_logic.hpp"
 #include "ui/session/gates.hpp"
@@ -84,10 +84,28 @@ struct DialogButton {
 // (into `buttons`) pressed, or -1.
 int dialogFooter(std::span<const DialogButton> buttons);
 
-// A dialog (an app-modal popup), centred, with the tokens' padding. `policyId` is the slot it holds in the policy
+// A dialog (an app-modal popup), centred, with its title at the top. `policyId` is the slot it holds in the policy
 // (several sheets may share one); `id` is ImGui's popup id (its title before "##"). Opens when `wanted` and the policy
-// allows; returns true while it is open (then call endDialog). `width` 0 sizes to the content.
-bool beginDialog(ModalPolicy* policy, const char* policyId, const char* id, bool wanted, float width = 0.0f);
+// allows; returns true while it is open (then call endDialog). `width` 0 sizes to the content. `words`: the title, when it
+// is not the id's.
+bool beginDialog(ModalPolicy* policy, const char* policyId, const char* id, bool wanted, float width = 0.0f,
+                 std::string_view words = {});
+// The same look for a popup that is opened elsewhere: before ImGui::BeginPopupModal(id, nullptr, kDialogFlags), and after
+// it whether it opened or not; then the title.
+inline constexpr ImGuiWindowFlags kDialogFlags =
+    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar;
+void pushDialogLook(float width = 0.0f);
+void popDialogLook();
+void dialogTitle(std::string_view text);
+
+// A dialog's content in a card: rows of a form (fieldRow), or answers.
+void beginDialogCard();
+void endDialogCard();
+// One line of such a card that says how something stands: a mark, a sentence, and under it a shortened quote (the whole of
+// it in the tooltip). What is drawn until `endAnswer` (its buttons) is under the words.
+enum class Answer : std::uint8_t { Good, Asks, Stops, Says }; // done; needs an answer; can't go on; just so
+void beginAnswer(Answer kind, std::string_view text, std::string_view under = {});
+void endAnswer();
 // Ends the dialog: draws whatever is nested over it (a dialog opened from this one), then closes it when `close`.
 void endDialog(ModalPolicy* policy, const char* policyId, bool close);
 

@@ -1,6 +1,8 @@
 #include "ui/kit/layout.hpp"
 
 #include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/theme.hpp"
@@ -78,6 +80,12 @@ LastRow g_lastRow;
 
 float measure(std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; }
 
+// The next item on this line, at window-relative `x` (ImGui::SameLine counts from the group's left edge when in a group).
+void sameLineAt(float x) {
+    const ImGuiWindowTempData& dc = ImGui::GetCurrentWindow()->DC;
+    ImGui::SameLine(x - dc.GroupOffset.x - dc.ColumnsOffset.x);
+}
+
 // Lays out one row's label (right-aligned in the column when `rightAlign`) and leaves the cursor at the control.
 bool layoutRow(std::string_view text, float controlWidth, float column, float minControl, bool rightAlign, bool isMuted) {
     const Metrics& m = metrics();
@@ -109,8 +117,10 @@ bool layoutRow(std::string_view text, float controlWidth, float column, float mi
         if (!text.empty()) {
             ImGui::SetCursorPosX(left); // the control on the next line, at the row's left
         }
+    } else if (text.empty()) {
+        ImGui::SetCursorPosX(left + l.controlX); // nothing was drawn to be on the same line as
     } else {
-        ImGui::SameLine(left + l.controlX);
+        sameLineAt(left + l.controlX);
     }
     ImGui::SetNextItemWidth(l.controlWidth);
     g_lastRow = LastRow{l.stacked, left, l.controlX, ImGui::GetCurrentWindow()->ID};
@@ -156,7 +166,7 @@ void sameLineRight(float width, float reserve) {
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float x = w->WorkRect.Max.x - width - reserve; // screen
     if (ImGui::GetItemRectMax().x + spacing <= x + 0.5f) {
-        ImGui::SameLine(x - w->Pos.x + w->Scroll.x);
+        sameLineAt(x - w->Pos.x + w->Scroll.x);
     }
 }
 
@@ -190,18 +200,11 @@ float dialogButtonWidth(const char* label) {
     return std::max(m.dialogButtonMinWidth, ImGui::CalcTextSize(label, nullptr, true).x + 2.0f * m.dialogButtonPadX);
 }
 
-bool drawButton(const char* label, float width, bool primary, const session::Gate& gate) {
-    const Palette& p = palette();
-    if (primary) {
-        ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, p.accent);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, p.accent);
-    }
-    const bool pressed = gatedButton(label, gate, ImVec2(width, 0.0f));
-    if (primary) {
-        ImGui::PopStyleColor(3);
-    }
-    return pressed;
+bool drawButton(const char* label, float width, ButtonRole role, const session::Gate& gate) {
+    const ButtonKind kind = role == ButtonRole::Primary       ? ButtonKind::Primary
+                            : role == ButtonRole::Destructive ? ButtonKind::Danger
+                                                              : ButtonKind::Normal;
+    return button(label, {.kind = kind, .size = ButtonSize::Page, .width = width}, gate);
 }
 
 // Whether the keys belong to this dialog: it (or a child of it) is focused, no popup is open above it, and no
@@ -224,7 +227,7 @@ bool dialogHasKeys() {
 } // namespace
 
 bool dialogButton(const char* label, bool primary, const session::Gate& gate) {
-    return drawButton(label, dialogButtonWidth(label), primary, gate);
+    return drawButton(label, dialogButtonWidth(label), primary ? ButtonRole::Primary : ButtonRole::Secondary, gate);
 }
 
 int dialogFooter(std::span<const DialogButton> buttons) {
@@ -248,10 +251,25 @@ int dialogFooter(std::span<const DialogButton> buttons) {
         }
         ImGui::SetCursorPos(ImVec2(left + place.x[i], y));
         ImGui::PushID(static_cast<int>(i));
-        if (drawButton(b.label, place.width[i], b.role == ButtonRole::Primary, b.gate)) {
+        if (drawButton(b.label, place.width[i], b.role, b.gate)) {
             pressed = static_cast<int>(i);
         }
         ImGui::PopID();
+    }
+    // The close mark, in the corner of the title's line: it does what Cancel does.
+    for (std::size_t i = 0; i < buttons.size() && pressed < 0; ++i) {
+        if (buttons[i].role != ButtonRole::Cancel || !buttons[i].gate.visible()) {
+            continue;
+        }
+        const ImGuiWindow* w = ImGui::GetCurrentWindow();
+        const ImVec2 after = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(w->InnerRect.Max.x - m.dialogPadX - m.valueAction + 4.0f, w->InnerRect.Min.y + m.dialogPadY - 2.0f));
+        if (iconButton("##dialog-close", icon::kClose, "Close", buttons[i].gate, palette().textMuted)) {
+            pressed = static_cast<int>(i);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(after.x, after.y - ImGui::GetStyle().ItemSpacing.y));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f)); // back where the buttons ended
+        break;
     }
     if (pressed < 0 && dialogHasKeys()) {
         const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
@@ -270,28 +288,151 @@ int dialogFooter(std::span<const DialogButton> buttons) {
     return pressed;
 }
 
-bool beginDialog(ModalPolicy* policy, const char* policyId, const char* id, bool wanted, float width) {
+void pushDialogLook(float width) {
+    const Metrics& m = metrics();
+    const Palette& p = palette();
+    const ImVec2 screen = ImGui::GetMainViewport()->WorkSize;
+    const ImVec2 most(std::max(1.0f, screen.x - 24.0f), std::max(1.0f, screen.y - 24.0f));
+    if (width > 0.0f) {
+        ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(width, most.x), 0.0f), ImVec2(std::min(width, most.x), most.y));
+    } else {
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), most);
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.dialogPadX, m.dialogPadY));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(m.itemSpacingX, m.gapGroup));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, m.radiusDialog);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, m.radiusDialog);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, p.dialog);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.dialog);
+}
+
+void popDialogLook() {
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(4);
+}
+
+void dialogTitle(std::string_view text) {
+    const Metrics& m = metrics();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(120.0f, ImGui::GetContentRegionAvail().x - m.valueAction - m.gapGroup));
+    title(text);
+    ImGui::PopTextWrapPos();
+    // The close mark's room, when the words are all there is.
+    ImGui::SameLine(0.0f, m.gapGroup);
+    ImGui::Dummy(ImVec2(m.valueAction, 1.0f));
+    ImGui::Dummy(ImVec2(0.0f, 1.0f));
+}
+
+bool beginDialog(ModalPolicy* policy, const char* policyId, const char* id, bool wanted, float width, std::string_view words) {
     if (wanted && !ImGui::IsPopupOpen(id)) {
         if (policy != nullptr && !policy->request(policyId)) {
             return false; // another modal owns the app; the dialog waits
         }
         ImGui::OpenPopup(id);
     }
-    if (width > 0.0f) {
-        ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Appearing);
-    }
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    const Metrics& m = metrics();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.dialogPadX, m.dialogPadY));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(m.itemSpacingX, m.gapGroup));
-    const bool open = ImGui::BeginPopupModal(id, nullptr,
-                                             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::PopStyleVar(2);
+    pushDialogLook(width);
+    const bool open = ImGui::BeginPopupModal(id, nullptr, kDialogFlags);
+    popDialogLook();
     if (open) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(m.itemSpacingX, m.gapGroup));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(metrics().itemSpacingX, metrics().gapGroup));
+        const std::string_view own(id);
+        dialogTitle(words.empty() ? own.substr(0, own.find("##")) : words);
     }
     return open;
 }
+
+namespace {
+
+struct DialogCard {
+    ImVec2 at;
+    float width = 0.0f;
+    float workMax = 0.0f;
+    float contentMax = 0.0f;
+
+    bool any = false;
+    ImDrawListSplitter split;
+};
+DialogCard g_dialogCard; // one at a time, as dialogs are
+
+constexpr float kAnswerMark = 28.0f; // from an answer's mark to its words
+
+// The region's right edge, for what is drawn in a card.
+void insideTo(float right) {
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    w->WorkRect.Max.x = right;
+    w->ContentRegionRect.Max.x = right;
+}
+
+} // namespace
+
+void beginDialogCard() {
+    const Metrics& m = metrics();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    DialogCard& c = g_dialogCard;
+    c.at = ImGui::GetCursorScreenPos();
+    c.width = std::max(2.0f * m.cardPad + 1.0f, ImGui::GetContentRegionAvail().x);
+    c.workMax = w->WorkRect.Max.x;
+    c.contentMax = w->ContentRegionRect.Max.x;
+
+    c.any = false;
+    c.split.Split(w->DrawList, 2);
+    c.split.SetCurrentChannel(w->DrawList, 1);
+    insideTo(c.at.x + c.width - m.cardPad);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(9.0f, (m.pageButton - m.fontUi) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, m.radiusButton);
+    ImGui::SetCursorScreenPos(ImVec2(c.at.x + m.cardPad, c.at.y + m.cardPad));
+    ImGui::BeginGroup();
+}
+
+void endDialogCard() {
+    const Metrics& m = metrics();
+    const Palette& p = palette();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    DialogCard& c = g_dialogCard;
+    ImGui::EndGroup();
+    ImGui::PopStyleVar(2);
+    const float bottom = ImGui::GetItemRectMax().y + m.cardPad;
+    w->WorkRect.Max.x = c.workMax;
+    w->ContentRegionRect.Max.x = c.contentMax;
+    const ImVec2 end(c.at.x + c.width, bottom);
+    c.split.SetCurrentChannel(w->DrawList, 0);
+    w->DrawList->AddRectFilled(c.at, end, p.dialogCard, m.radiusDialogCard);
+    w->DrawList->AddRect(c.at, end, p.line, m.radiusDialogCard);
+    c.split.Merge(w->DrawList);
+    ImGui::SetCursorScreenPos(c.at);
+    ImGui::Dummy(ImVec2(c.width, bottom - c.at.y));
+}
+
+void beginAnswer(Answer kind, std::string_view text, std::string_view under) {
+    const Metrics& m = metrics();
+    const Palette& p = palette();
+    DialogCard& c = g_dialogCard;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (c.any) {
+        const float y = ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y + m.inset;
+        dl->AddLine(ImVec2(c.at.x, y), ImVec2(c.at.x + c.width, y), p.line);
+        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, y + m.inset));
+    }
+    c.any = true;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const char* mark = kind == Answer::Good ? icon::kSuccess : kind == Answer::Says ? icon::kInfo : icon::kWarning;
+    const ImU32 colour = kind == Answer::Good    ? p.success
+                         : kind == Answer::Asks  ? p.warning
+                         : kind == Answer::Stops ? p.error
+                                                 : p.textMuted;
+    markAt(dl, ImVec2(at.x + 9.0f, at.y + ImGui::GetTextLineHeight() * 0.5f), mark, colour, 16.0f);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + kAnswerMark, at.y));
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+    ImGui::PopTextWrapPos();
+    if (!under.empty()) {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + 4.0f);
+        fitText(under, p.textMuted);
+    }
+}
+
+void endAnswer() { ImGui::EndGroup(); }
 
 void endDialog(ModalPolicy* policy, const char* policyId, bool close) {
     ImGui::PopStyleVar();

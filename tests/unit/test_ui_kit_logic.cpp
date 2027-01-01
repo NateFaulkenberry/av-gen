@@ -102,20 +102,21 @@ TEST_CASE("A dialog opened from a dialog is nested over it, and closes with it",
     CHECK_FALSE(m.nest("project-sheet", [] {})); // never over itself
 }
 
-TEST_CASE("Dialog buttons: macOS order, primary rightmost, auxiliary on the left edge", "[ui][kit][dialog][adr2663]") {
+TEST_CASE("Dialog buttons: the one that does it rightmost, Cancel beside it, auxiliary on the left edge", "[ui][kit][dialog][adr2663][adr3453]") {
     using R = ButtonRole;
-    const std::vector<R> roles = {R::Primary, R::Cancel, R::Auxiliary, R::Destructive};
+    const std::vector<R> roles = {R::Primary, R::Cancel, R::Auxiliary, R::Secondary};
     CHECK(footerOrder(roles) == std::vector<std::size_t>{2, 3, 1, 0});
     CHECK(footerOrder({R::Cancel, R::Primary}) == std::vector<std::size_t>{0, 1});
     CHECK(footerOrder({R::Primary, R::Cancel}) == std::vector<std::size_t>{1, 0});
+    CHECK(footerOrder({R::Destructive, R::Cancel}) == std::vector<std::size_t>{1, 0}); // a red button is where Save would be
 
-    // 400 pt wide, 8 pt gaps, 88 pt minimum: Copy (aux, 100) | ... Don't Save (88) Cancel (88) Save (88)
+    // 400 pt wide, 8 pt gaps, 88 pt minimum: Don't Save (aux, 100) | ... Other (88) Cancel (88) Save (88)
     const FooterPlacement p = footerLayout(roles, {40.0f, 50.0f, 100.0f, 70.0f}, 400.0f, 8.0f, 88.0f);
     CHECK(p.width == std::vector<float>{88.0f, 88.0f, 100.0f, 88.0f});
     CHECK(p.x[2] == 0.0f);                          // auxiliary: the left edge
     CHECK(p.x[0] + p.width[0] == 400.0f);           // primary: flush right
     CHECK(p.x[1] + p.width[1] + 8.0f == p.x[0]);    // Cancel just left of it
-    CHECK(p.x[3] + p.width[3] + 8.0f == p.x[1]);    // Don't Save left of Cancel
+    CHECK(p.x[3] + p.width[3] + 8.0f == p.x[1]);    // the other left of Cancel
     // Too narrow: everything packs from the left, in order, never overlapping.
     const FooterPlacement tight = footerLayout(roles, {40.0f, 50.0f, 100.0f, 70.0f}, 200.0f, 8.0f, 88.0f);
     CHECK(tight.x[2] == 0.0f);
