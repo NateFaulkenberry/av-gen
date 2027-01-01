@@ -241,7 +241,7 @@ TEST_CASE("Allow is remembered for that project, and asked again for what is new
     doc["assets"]["stems"].push_back({{"key", "new"}, {"label", "New"}, {"file", "../../songs/new.wav"}});
     std::ofstream(first) << doc.dump(2);
     a.open(first);
-    CHECK(a.banner());
+    REQUIRE(a.banner());
     CHECK(a.host.banners[0].text == "This project came from someone else. 2 things in it are off.");
     CHECK(a.allows() == 2);
     const auto left = a.engine().leftOut();
