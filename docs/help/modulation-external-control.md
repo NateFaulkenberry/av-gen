@@ -82,7 +82,7 @@ live.
 OSC 1.0 over UDP, IPv4, implemented in AV Gen itself. Defaults: enabled, port **9000**, prefix
 `/avgen`, direct scheme on, feedback off, feedback port 9001.
 
-**It listens on this machine only** (`127.0.0.1`), and only in the editor (ADR-2133). A sender on the
+**It listens on this machine only** (`127.0.0.1`), and only in the editor. A sender on the
 same Mac works as before. A controller on another device (a phone or tablet running TouchOSC) needs
 the editor started with `--osc-bind 0.0.0.0`, or with this Mac's address on that network. The direct
 scheme sets any parameter with no password, so do that only on a network you trust; AV Gen logs a

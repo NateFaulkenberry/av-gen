@@ -8,7 +8,7 @@
   "to edit, which is exactly the drift this file exists to avoid.",
   "",
   "Commands and shortcuts are written out. The menus and the modified keys come from Studio's command",
-  "registry (src/ui/shell/command_table.cpp, ADR-2294); the transport's and the viewport tools' keys are still SDL",
+  "registry (src/ui/shell/command_table.cpp); the transport's and the viewport tools' keys are still SDL",
   "calls in application.cpp. avgen_help_lint compares both with the rows here, in both directions.",
   ""
  ],
@@ -320,7 +320,7 @@
    "command": "live.previous-scene",
    "keys": "Pageup",
    "context": "General",
-   "description": "Open the previous live scene in the set list, while live input runs or a live scene is open (ADR-1063).",
+   "description": "Open the previous live scene in the set list, while live input runs or a live scene is open.",
    "document": "sequencer/transport",
    "callSite": "src/app/application.cpp, Application::handleTransportShortcut"
   },
@@ -328,7 +328,7 @@
    "command": "live.next-scene",
    "keys": "Pagedown",
    "context": "General",
-   "description": "Open the next live scene in the set list, while live input runs or a live scene is open (ADR-1063).",
+   "description": "Open the next live scene in the set list, while live input runs or a live scene is open.",
    "document": "sequencer/transport",
    "callSite": "src/app/application.cpp, Application::handleTransportShortcut"
   },

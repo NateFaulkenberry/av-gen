@@ -1,0 +1,168 @@
+// The docked panels of Advanced, drawn over a real engine with a project open. No window, no GPU.
+// `[.panels-look]` (hidden) draws each one into a picture: AVGEN_LOOK_DIR=<folder>.
+
+#include "app/edit_system.hpp"
+#include "app/engine.hpp"
+#include "app/job_system.hpp"
+#include "app/settings.hpp"
+#include "app/world_builder.hpp"
+#include "control/midi.hpp"
+#include "rendering/ui_page.hpp"
+#include "ui/control_panel.hpp"
+#include "ui/studio/store.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+using namespace avgen;
+
+namespace {
+
+struct Panels {
+    app::Engine engine{app::EngineMode::Offline};
+    app::EditSystem edits;
+    app::AppSettings settings;
+    app::RenderSettings render;
+    app::JobSystem jobs{1};
+    app::WorldBuilder builder{jobs};
+    ui::studio::StudioStore store;
+    testui::Page page;
+    ui::ControlPanel panel{store};
+    ui::FrameStats stats;
+    std::string shown;
+    ImVec2 size;
+
+    explicit Panels(ImVec2 display) : page(display), size(display) {
+        const std::filesystem::path project = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/city/night-shift.json";
+        const auto opened = engine.loadProject(project);
+        INFO((opened ? std::string() : opened.error().message));
+        REQUIRE(opened.has_value());
+        edits.attach(&engine);
+        panel.edits = &edits;
+        panel.jobs = &jobs;
+        panel.builder = &builder;
+        panel.settings.settings = &settings;
+        panel.renderSettings = &render;
+        panel.listMidiDevices = [] { return std::vector<control::MidiDeviceInfo>{}; };
+        panel.listAudioInputs = [] { return std::vector<audio::AudioDeviceInfo>{}; };
+        stats.fps = 60.0;
+        stats.cpuFrameMs = 5.1;
+        stats.gpuFrameMs = 9.8;
+        stats.frameIntervalMs = 16.7;
+        stats.drawCalls = 412;
+        stats.triangles = 1840000;
+        stats.width = stats.sceneWidth = 1920;
+        stats.height = stats.sceneHeight = 1080;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        page.body = [this] {
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(1.0f, 1.0f));
+            ImGui::Begin("host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            const ImGuiID dock = ImGui::DockSpace(ImGui::GetID("dock"), ImVec2(1.0f, 1.0f));
+            ImGui::End();
+            panel.drawAdvanced(engine, stats, dock, false);
+            if (!shown.empty()) {
+                ImGui::SetWindowPos(shown.c_str(), ImVec2(0.0f, 0.0f));
+                ImGui::SetWindowSize(shown.c_str(), size);
+                ImGui::SetWindowFocus(shown.c_str());
+            }
+        };
+        page.frames(2);
+    }
+    void only(const std::string& id) {
+        panel.layout().restoreDefaults(); // forgets where the panels were docked: each is a window of its own here
+        for (const ui::EditorPanel& p : ui::editorPanels()) {
+            *panel.layout().slot(p.id) = p.id == id;
+            ImGui::DockBuilderDockWindow(std::string(p.id).c_str(), 0);
+        }
+        shown = id;
+        page.frames(6);
+    }
+    bool tab(const char* name) {
+        ImGuiContext& g = *ImGui::GetCurrentContext();
+        for (int i = 0; i < g.TabBars.GetMapSize(); ++i) {
+            ImGuiTabBar* bar = g.TabBars.TryGetMapData(i);
+            if (bar == nullptr || bar->PrevFrameVisible < ImGui::GetFrameCount() - 1) {
+                continue;
+            }
+            for (ImGuiTabItem& t : bar->Tabs) {
+                if (std::string(ImGui::TabBarGetTabName(bar, &t)) == name) {
+                    ImGui::TabBarQueueFocus(bar, &t);
+                    page.frames(3);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Every docked panel of Advanced draws its controls and answers", "[ui][panels]") {
+    Panels p(ImVec2(520.0f, 1400.0f));
+    for (const ui::EditorPanel& entry : ui::editorPanels()) {
+        INFO(entry.id);
+        p.only(std::string(entry.id));
+        int controls = 0;
+        for (const ui::e2e::Item& item : ui::e2e::ItemRegistry::get().items()) {
+            controls += item.rootWindow == entry.id && item.labelled && item.reachable() ? 1 : 0;
+        }
+        CHECK(controls > 0);
+    }
+}
+
+TEST_CASE("The docked panels, as pictures", "[.panels-look]") {
+    const char* out = std::getenv("AVGEN_LOOK_DIR");
+    REQUIRE(out != nullptr);
+    struct Shot {
+        const char* panel;
+        const char* tab;
+        const char* file;
+        ImVec2 size;
+    };
+    const Shot shots[] = {
+        {"World Builder", nullptr, "world-builder", {420.0f, 900.0f}},
+        {"Edit", nullptr, "edit", {420.0f, 900.0f}},
+        {"World", "Overview", "world-overview", {460.0f, 900.0f}},
+        {"World", "States", "world-states", {460.0f, 900.0f}},
+        {"World", "Direction", "world-direction", {460.0f, 900.0f}},
+        {"World", "Scenarios", "world-scenarios", {460.0f, 900.0f}},
+        {"World", "Macros", "world-macros", {460.0f, 900.0f}},
+        {"World", "Debug", "world-debug", {460.0f, 900.0f}},
+        {"Composition", nullptr, "composition", {460.0f, 900.0f}},
+        {"Sequence", nullptr, "sequence", {1300.0f, 560.0f}},
+        {"Performance", nullptr, "performance", {520.0f, 900.0f}},
+        {"Analysis", nullptr, "analysis", {900.0f, 520.0f}},
+        {"MIDI", nullptr, "midi", {1000.0f, 520.0f}},
+        {"Modulation", "Routes", "modulation-routes", {900.0f, 620.0f}},
+        {"Modulation", "Sources", "modulation-sources", {900.0f, 620.0f}},
+        {"Modulation", "Presets", "modulation-presets", {900.0f, 620.0f}},
+        {"Modulation", "Shaders", "modulation-shaders", {900.0f, 620.0f}},
+        {"Modulation", "Scene", "modulation-scene", {900.0f, 620.0f}},
+        {"Modulation", "Timeline", "modulation-timeline", {900.0f, 620.0f}},
+        {"Modulation", "Control", "modulation-control", {900.0f, 620.0f}},
+        {"Graph", nullptr, "graph", {900.0f, 520.0f}},
+        {"Help", nullptr, "help", {520.0f, 900.0f}},
+        {"Director", nullptr, "director", {460.0f, 900.0f}},
+    };
+    const bool light = std::getenv("AVGEN_LOOK_LIGHT") != nullptr;
+    for (const Shot& s : shots) {
+        Panels p(s.size);
+        p.page.look.open(light);
+        p.only(s.panel);
+        if (s.tab != nullptr) {
+            CHECK(p.tab(s.tab));
+        }
+        p.page.move(ImVec2(-10.0f, -10.0f));
+        p.page.frames(6);
+        p.page.look.save(std::filesystem::path(out) / (std::string(s.file) + (light ? "-light" : "") + ".png"));
+    }
+}

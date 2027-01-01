@@ -383,7 +383,6 @@ is changed. Open the Monitor and turn the knob:
   On an M2 Max, four devices at 3,000 messages a second each added about 0.2 ms to a frame. Looking up one message
   among a thousand mappings took about 0.1 µs.
 
-The decisions are recorded in ADR-1700 to ADR-1705.
 
 ## Device profiles
 

@@ -35,7 +35,7 @@ memory when it is opened; the file on disk is only rewritten when you save.
 | Composition layers you made by hand | |
 | References to the audio, scene, environment and shader files | The contents of those files |
 
-**A project saves overrides, not a snapshot** (ADR-2132). A project's parameters are applied over its
+**A project saves overrides, not a snapshot**. A project's parameters are applied over its
 scene, so a saved value is one the scene file can no longer change. A save therefore writes a parameter
 only when its value differs from the scene's own (or, for an engine setting, from the default), or when
 the project file already named it. Edit the scene file afterwards and the change shows, unless the

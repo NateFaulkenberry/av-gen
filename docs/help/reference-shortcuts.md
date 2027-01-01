@@ -55,7 +55,7 @@ used to open them (`O`, `S`, `E`) are retired, because a single letter belongs t
 | `Return` | return to the start of the play range |
 | `End` | go to the end of it |
 | `L` | turn the loop on or off |
-| `PageUp`, `PageDown` | the previous or next live scene, while live input runs or a live scene is open (ADR-1063) |
+| `PageUp`, `PageDown` | the previous or next live scene, while live input runs or a live scene is open |
 
 They are suppressed whenever a text field or another widget wants the keyboard. The transport keys repeat when held,
 so holding `Left` walks the piece backwards frame by frame. `Left`/`Right` step a frame unless the world editor

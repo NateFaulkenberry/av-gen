@@ -636,6 +636,9 @@ bool mark(const char* label, bool on, bool round) {
     const float w = box + (words.empty() ? 0.0f : kInner + textWidth(words));
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const bool pressed = ImGui::InvisibleButton(label, ImVec2(w, h), ImGuiButtonFlags_EnableNav);
+    // Words after it on the same line sit on its own words' line.
+    ImGuiWindow* line = ImGui::GetCurrentWindow();
+    line->DC.PrevLineTextBaseOffset = std::max(line->DC.PrevLineTextBaseOffset, ImGui::GetStyle().FramePadding.y);
     const bool shown = pressed && !round ? !on : on || pressed;
     const ImVec2 a(at.x, std::round(at.y + (h - box) * 0.5f));
     const ImVec2 b(a.x + box, a.y + box);
