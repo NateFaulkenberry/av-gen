@@ -23,17 +23,17 @@ void screen(const char* name) {
     ImGui::PopStyleVar(2);
 }
 
-} // namespace
+// Three groups: one at the left, and at the right one over another, which is of fixed size when `fixed`, as Inspect's play
+// controls are under the picture.
+struct Docked {
+    testui::Page page{ImVec2(900.0f, 600.0f)};
+    ImGuiID dock = 0;
+    ImVec4 inMenus;
 
-TEST_CASE("Docked panels are parted by the divider, and a menu's lines keep their own color", "[ui][dividers]") {
-    for (const app::AppearanceTheme theme : kThemes) {
-        CAPTURE(theme == app::AppearanceTheme::Light);
-        testui::Page page(ImVec2(900.0f, 600.0f));
+    Docked(app::AppearanceTheme theme, bool fixed) {
         applyTheme(theme);
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-        ImGuiID dock = 0;
-        ImVec4 inMenus;
-        page.body = [&] {
+        page.body = [this, fixed] {
             screen("Host");
             if (dock == 0) {
                 dock = ImGui::GetID("dock");
@@ -44,6 +44,9 @@ TEST_CASE("Docked panels are parted by the divider, and a menu's lines keep thei
                 ImGuiID bottom = 0;
                 ImGui::DockBuilderSplitNode(dock, ImGuiDir_Left, 0.4f, &left, &right);
                 ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.4f, &bottom, &right);
+                if (fixed) {
+                    ImGui::DockBuilderGetNode(bottom)->SetLocalFlags(ImGuiDockNodeFlags_NoResize);
+                }
                 ImGui::DockBuilderDockWindow("Left", left);
                 ImGui::DockBuilderDockWindow("Right", right);
                 ImGui::DockBuilderDockWindow("Under", bottom);
@@ -58,10 +61,51 @@ TEST_CASE("Docked panels are parted by the divider, and a menu's lines keep thei
             }
         };
         page.frames(4);
-        const testui::Dividers seen = testui::dividers(nullptr, palette().divider);
-        CHECK(seen.upright.size() == 1);
-        CHECK(seen.across.size() == 1);
-        CHECK(ImGui::ColorConvertFloat4ToU32(inMenus) == palette().border);
+    }
+};
+
+} // namespace
+
+TEST_CASE("Docked panels are parted by the divider, and a menu's lines keep their own color", "[ui][dividers]") {
+    for (const bool fixed : {false, true}) {
+        for (const app::AppearanceTheme theme : kThemes) {
+            CAPTURE(fixed, theme == app::AppearanceTheme::Light);
+            Docked d(theme, fixed);
+            const testui::Dividers seen = testui::dividers(nullptr, palette().divider);
+            CHECK(seen.upright.size() == 1);
+            CHECK(seen.across.size() == 1);
+            CHECK(ImGui::ColorConvertFloat4ToU32(d.inMenus) == palette().border);
+        }
+    }
+}
+
+TEST_CASE("The line between the picture and the play controls is the divider's in every pixel", "[ui][dividers][gpu]") {
+    for (const app::AppearanceTheme theme : kThemes) {
+        const bool light = theme == app::AppearanceTheme::Light;
+        CAPTURE(light);
+        Docked d(theme, true);
+        const ImGuiWindow* under = ImGui::FindWindowByName("Under");
+        REQUIRE(under != nullptr);
+        REQUIRE(under->DockNode != nullptr);
+        const auto top = static_cast<std::uint32_t>(under->DockNode->Pos.y) * 2; // the picture is twice the points
+        const auto left = static_cast<std::uint32_t>(under->DockNode->Pos.x) * 2;
+        d.page.look.open(light);
+        d.page.frames(3);
+        const auto picture = d.page.look.pixels();
+        const kit::Rgba want = (light ? kit::lightTokens() : kit::darkTokens()).divider;
+        const auto is = [&](std::uint32_t x, std::uint32_t y) {
+            const std::uint8_t* p = &picture.rgba[(static_cast<std::size_t>(y) * picture.width + x) * 4];
+            return std::abs(p[0] - want.r) <= 1 && std::abs(p[1] - want.g) <= 1 && std::abs(p[2] - want.b) <= 1;
+        };
+        int right = 0;
+        int spill = 0;
+        int all = 0;
+        for (std::uint32_t x = left + 4; x < picture.width - 4; ++x, ++all) {
+            right += is(x, top - 1) && is(x, top - 2) ? 1 : 0;
+            spill += is(x, top - 3) || is(x, top) ? 1 : 0;
+        }
+        CHECK(right == all);
+        CHECK(spill == 0);
     }
 }
 
