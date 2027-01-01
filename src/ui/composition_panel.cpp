@@ -1,6 +1,7 @@
 #include "ui/composition_panel.hpp"
 
 #include "ui/style.hpp"
+#include "ui/kit/menu.hpp"
 
 #include <imgui.h>
 
@@ -87,7 +88,7 @@ void CompositionPanel::drawToolbar(app::Engine& engine) {
     if (ImGui::Button("+ Add Layer")) {
         ImGui::OpenPopup("addlayer");
     }
-    if (ImGui::BeginPopup("addlayer")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("addlayer")) {
         if (ImGui::MenuItem("Text")) {
             // A default string rather than an empty one: an empty text layer looks like a bug.
             selected_ = engine.addTextLayer("Your words here", engine.timelineClock().seconds).id;
@@ -186,7 +187,7 @@ void CompositionPanel::drawList(app::Engine& engine) {
                 }
                 ImGui::EndDragDropTarget();
             }
-            if (ImGui::BeginPopupContextItem("layermenu")) {
+            if (const kit::MenuLook look; ImGui::BeginPopupContextItem("layermenu")) {
                 if (ImGui::MenuItem("Duplicate")) {
                     duplicate = layer->id;
                 }

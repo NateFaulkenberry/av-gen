@@ -51,7 +51,7 @@ TEST_CASE("The metrics: Inter 13, a 19 pt control, a 23 pt row, square panels", 
     CHECK(m.rowPitch() == 23.0f);
     CHECK(m.radiusPanel == 0.0f);
     CHECK(m.radiusFrame == 2.0f);
-    CHECK(m.radiusPopup == 3.0f);
+    CHECK(m.radiusPopup == 6.0f);
     CHECK(m.minWindowWidth == 1280.0f);
     CHECK(m.minWindowHeight == 720.0f);
     // Spacing sits on the 4 pt grid.

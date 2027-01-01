@@ -28,6 +28,7 @@
 #include "ui/theme.hpp"
 #include "ui/ui_logic.hpp"
 #include "ui/world_edit.hpp"
+#include "ui/kit/menu.hpp"
 
 #include <fmt/format.h>
 #include <imgui_internal.h>
@@ -676,7 +677,7 @@ void InspectEditor::drawLightActions(const edit::Owner& subject) {
     if (kit::gatedButton("Add Light...", gate)) {
         ImGui::OpenPopup("##addlight");
     }
-    if (ImGui::BeginPopup("##addlight")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("##addlight")) {
         static const struct {
             const char* label;
             const char* type;

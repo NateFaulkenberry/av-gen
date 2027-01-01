@@ -28,6 +28,7 @@
 #include "song/section_cue.hpp"
 #include "ui/edit/document_edit.hpp"
 #include "ui/contact_lane.hpp"
+#include "ui/kit/menu.hpp"
 #include "ui/session/availability.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -290,7 +291,7 @@ void SequencePanel::drawToolbar(app::Engine& engine) {
         tooltip("Take over a node in the scene: its transform becomes keyframes and, if it\n"
                           "carries a rig, its animation states become cues.");
     }
-    if (ImGui::BeginPopup("add-actor")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("add-actor")) {
         // Every node the scene has, so the one thing an actor needs -- a node that exists -- cannot
         // be got wrong by typing.
         scene::Composition* composition = engine.composition();
@@ -418,7 +419,7 @@ void SequencePanel::drawToolbar(app::Engine& engine) {
         drawStripControls(engine);
     }
     ImGui::PopStyleVar();
-    if (ImGui::BeginPopup("import-audio")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("import-audio")) {
         drawImportPopup(engine);
         ImGui::EndPopup();
     }
@@ -428,7 +429,7 @@ void SequencePanel::drawToolbar(app::Engine& engine) {
         drawStems(engine);
         ImGui::EndPopup();
     }
-    if (ImGui::BeginPopup("import-lyrics")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("import-lyrics")) {
         ImGui::TextUnformatted("LRC, SRT or WebVTT");
         char buffer[512];
         std::strncpy(buffer, lyricPath_.c_str(), sizeof(buffer) - 1);
@@ -3628,7 +3629,7 @@ void SequencePanel::drawSectionInspector(app::Engine& engine, std::size_t index)
         tooltip("Add a section type of your own -- \"Ocean Ambience\", \"Dream "
                           "Sequence\" -- and give it a default treatment.");
     }
-    if (ImGui::BeginPopup("new-section-type")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("new-section-type")) {
         ImGui::SetNextItemWidth(220);
         ImGui::InputText("name", newTypeName_, sizeof(newTypeName_));
         ImGui::SetNextItemWidth(220);

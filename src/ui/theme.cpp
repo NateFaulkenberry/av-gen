@@ -110,7 +110,7 @@ void applyTheme(app::AppearanceTheme preference) {
         ImGui::StyleColorsLight(&style);
     }
 
-    // ADR-2291: the metrics are the tokens' (19 pt controls, 23 pt rows, square panels, 2 pt frames, 3 pt popups).
+    // ADR-2291: the metrics are the tokens' (19 pt controls, 23 pt rows, square panels, 2 pt frames, 6 pt popups).
     const kit::Metrics& m = kit::metrics();
     style.FontSizeBase = m.fontUi;
     style.WindowPadding = ImVec2(m.windowPadX, m.windowPadY);

@@ -26,6 +26,7 @@
 #include "scene/composition.hpp"
 #include "app/job_system.hpp"
 #include "ui/style.hpp"
+#include "ui/kit/menu.hpp"
 
 #include <SDL3/SDL_misc.h>
 #include "ui/world_context_menu.hpp"
@@ -1122,7 +1123,7 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
                         live.name.empty() ? "the main camera" : live.name.c_str());
             }
         }
-        if (ImGui::BeginPopup("viewport-view")) {
+        if (const kit::MenuLook look; ImGui::BeginPopup("viewport-view")) {
             ImGui::TextDisabled("the canvas shows");
             if (ImGui::MenuItem("Editor viewpoint", nullptr, view.mode == scene::ViewportCamera::Editor)) {
                 if (onViewportView) {

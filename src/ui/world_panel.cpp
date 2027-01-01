@@ -10,6 +10,7 @@
 #include "ui/world_editor.hpp"
 #include "ui/edit/param_tree.hpp"
 #include "ui/kit/tokens.hpp"
+#include "ui/kit/menu.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -591,7 +592,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
             // `fungi/emissiveFieldAmount`).
             const std::string rel = ui::inspectorRowLabel(param->path(), cuts[param], param->label());
             drawParameterValue(engine, *param, rel.c_str());
-            if (ImGui::BeginPopupContextItem("reset")) {
+            if (const kit::MenuLook look; ImGui::BeginPopupContextItem("reset")) {
                 if (ImGui::MenuItem("Reset to default")) {
                     engine.resetAuthoredToDefaultWithoutUndo(*param);
                 }

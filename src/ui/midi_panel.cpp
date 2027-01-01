@@ -14,6 +14,7 @@
 
 #include <fmt/format.h>
 #include "ui/kit/layout.hpp"
+#include "ui/kit/menu.hpp"
 
 #include <imgui.h>
 
@@ -723,7 +724,7 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                                       ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
                     selected_ = b.id;
                 }
-                if (ImGui::BeginPopupContextItem("##row-menu")) {
+                if (const kit::MenuLook look; ImGui::BeginPopupContextItem("##row-menu")) {
                     selected_ = b.id;
                     if (ImGui::MenuItem(on ? "Disable" : "Enable", nullptr, false, !b.invalid())) {
                         action = Action::Toggle;

@@ -4,6 +4,7 @@
 #include "ui/inspect/selection_logic.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/menu.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/call_once.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -386,7 +387,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
         ImGui::SetTooltip("What the viewport shows. Looking around never moves the film's camera: in the "
                           "film's own view, a drag or F switches to the editor viewpoint first.");
     }
-    if (ImGui::BeginPopup("inspect-viewpoint")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("inspect-viewpoint")) {
         if (ImGui::MenuItem("Editor viewpoint", nullptr, v.mode == scene::ViewportCamera::Editor) && host.setView) {
             host.setView({scene::ViewportCamera::Editor, scene::kNoCamera});
         }
@@ -478,7 +479,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
             menuAt_ = mouse;
             ImGui::OpenPopup("inspect-viewport-menu");
         }
-        if (ImGui::BeginPopup("inspect-viewport-menu")) {
+        if (const kit::MenuLook look; ImGui::BeginPopup("inspect-viewport-menu")) {
             if (ImGui::MenuItem("Frame selection", "F", false, !store_->workspace.project.selection.empty()) && host.frame) {
                 host.frame(false);
             }
@@ -581,7 +582,7 @@ void InspectWorkspace::drawOutline() {
     const bool camerasOpen = ImGui::TreeNodeEx(fmt::format("Cameras  {}###cameras", rigs.size()).c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
     // G-9: the Cameras panel's survivors. Add a camera where the viewport looks; on a camera, look through it, place it
     // at the viewpoint, delete it. One tool call, one undo entry each.
-    if (ImGui::BeginPopupContextItem("##cameras.menu")) {
+    if (const kit::MenuLook look; ImGui::BeginPopupContextItem("##cameras.menu")) {
         const session::Gate add = store_->availability.gate(session::tool::camera_add);
         if (!add.enabled()) {
             ImGui::BeginDisabled();
@@ -606,7 +607,7 @@ void InspectWorkspace::drawOutline() {
                     host.frame(false);
                 }
             }
-            if (rig.id != scene::kMainCamera && ImGui::BeginPopupContextItem(("##camera.menu." + rig.name).c_str())) {
+            if (const kit::MenuLook look; rig.id != scene::kMainCamera && ImGui::BeginPopupContextItem(("##camera.menu." + rig.name).c_str())) {
                 drawRigMenu(rig);
                 ImGui::EndPopup();
             }
@@ -769,7 +770,7 @@ void InspectWorkspace::drawOutlineRows() {
             if (!n.visible) {
                 ImGui::PopStyleColor();
             }
-            if (ImGui::BeginPopupContextItem("##row-menu")) {
+            if (const kit::MenuLook look; ImGui::BeginPopupContextItem("##row-menu")) {
                 if (ImGui::MenuItem("Inspect")) {
                     store_->select({ref});
                 }

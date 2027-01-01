@@ -102,7 +102,10 @@ struct Metrics {
     float windowPadY = 8.0f;
     float radiusPanel = 0.0f; // panels and docks
     float radiusFrame = 2.0f; // frames, buttons
-    float radiusPopup = 3.0f; // popups, menus, tooltips
+    float radiusPopup = 6.0f; // popups, menus, tooltips
+    float menuPadX = 10.0f;   // from a menu's edge to its rows
+    float menuPadY = 9.0f;
+    float menuGap = 9.0f;     // between two rows of a menu, half of it in each one's highlight
     float scrollbar = 12.0f;
     // ADR-3443: a row of values in an inspector: its controls' height, the space under it, one step of indent, and a
     // square button at its end.

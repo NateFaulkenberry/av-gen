@@ -14,6 +14,7 @@
 #include "ui/edit_history.hpp"
 #include "ui/effects_panel_logic.hpp"
 #include "ui/style.hpp"
+#include "ui/kit/menu.hpp"
 #include "world/atmospherics.hpp"
 #include "world/effects/effect_params.hpp"
 #include "world/effects/effect_registry.hpp"
@@ -175,7 +176,7 @@ void EffectsSection::draw(app::Engine& engine, const world::EffectOwner& owner, 
         if (ImGui::IsItemHovered()) {
             tooltip("Attach a new effect to %s. It goes to the bottom of the stack.", owner.label().c_str());
         }
-        if (ImGui::BeginPopup("##addeffect")) {
+        if (const kit::MenuLook look; ImGui::BeginPopup("##addeffect")) {
             for (const AddEffectGroup& group : menu) {
                 ImGui::SeparatorText(group.name);
                 for (const AddEffectEntry& entry : group.entries) {
@@ -360,7 +361,7 @@ void EffectsSection::drawCard(app::Engine& engine, const world::EffectInstance& 
     if (ImGui::Button("...")) {
         ImGui::OpenPopup("##cardmenu");
     }
-    if (ImGui::BeginPopup("##cardmenu")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("##cardmenu")) {
         menuSubject(name);
         if (ImGui::MenuItem("Move up", nullptr, false, pos.canMoveUp)) {
             queue("Move " + name + " up", [id](std::vector<world::EffectInstance>& l) -> Result<void> {
@@ -675,7 +676,7 @@ void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance&
         tooltipUnformatted(field.tip);
     }
     // The same right-click the Inspector's rows and the Parameters panel offer.
-    if (ImGui::BeginPopupContextItem("##rowmenu")) {
+    if (const kit::MenuLook look; ImGui::BeginPopupContextItem("##rowmenu")) {
         menuSubject(path);
         if (ImGui::MenuItem("Reset to default")) {
             noteParamEdit(engine, path, before, "Reset " + undoLabel);

@@ -358,6 +358,7 @@ void drawAudioList(SurfaceState& ui, const SurfaceHost& host) {
         }
         if (several) {
             kit::sameLineRight(ImGui::CalcTextSize(role).x, markX + ImGui::GetStyle().ItemSpacing.x);
+            ImGui::AlignTextToFramePadding();
             kit::muted(role);
         }
         kit::sameLineRight(markX);
@@ -848,9 +849,16 @@ void drawOpening(const AppState& state) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    if (ImGui::Begin("##studio-opening", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoInputs)) {
+    const kit::Metrics& m = kit::metrics();
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, palette().raised);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.dialogPadX, m.dialogPadY));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, m.radiusDialog);
+    const bool shown = ImGui::Begin("##studio-opening", nullptr,
+                                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoInputs);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+    if (shown) {
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         kit::busyGlyph();
         ImGui::SameLine();

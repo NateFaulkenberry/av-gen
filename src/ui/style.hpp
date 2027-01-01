@@ -12,6 +12,7 @@
 // so every draggable block, every resizable edge and every splitter in the application presented
 // the same arrow as a static label. Nothing told a person what could be done anywhere.
 
+#include "ui/kit/menu.hpp"
 #include "ui/theme.hpp"
 #include "ui/ui_logic.hpp"
 
@@ -107,8 +108,8 @@ public:
 
 private:
     void begin(const char* id);
+    kit::MenuLook look_;
     bool open_ = false;
-    bool styled_ = false;
 };
 
 // A row. `shortcut` may be null; when it is not, it is shown right-aligned and greyed, which is what

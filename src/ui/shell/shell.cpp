@@ -2,6 +2,8 @@
 
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/menu.hpp"
 #include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
@@ -257,9 +259,11 @@ void StudioShell::drawMenuBar(ShellHost& host) {
             menuWanted_.clear();
             ImGui::OpenPopup(menu.c_str());
         }
+        kit::MenuLook look(false);
         if (!ImGui::BeginMenu(menu.c_str())) {
             continue;
         }
+        look.beginRows();
         int section = std::numeric_limits<int>::min();
         bool any = false;
         // A section's commands sit together whatever order they were registered in: Close Project and Import are added
@@ -488,7 +492,7 @@ void StudioShell::drawProjectBar(ShellHost& host) {
                                        .width = arrowWidth, .join = kit::Join::Right})) {
         ImGui::OpenPopup("##perform-menu-popup");
     }
-    if (ImGui::BeginPopup("##perform-menu-popup")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("##perform-menu-popup")) {
         for (const char* id : {cmd::kPerform, cmd::kShowSetup}) {
             const Command* command = host.commands->find(id);
             if (command == nullptr) {
@@ -550,45 +554,47 @@ void StudioShell::drawAccountMenu(ShellHost& host) {
             menu.opened();
         }
     }
-    ImGui::SetNextWindowSizeConstraints(ImVec2(300.0f, 0.0f), ImVec2(460.0f, FLT_MAX));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 0.0f), ImVec2(460.0f, FLT_MAX));
+    const kit::MenuLook look;
     if (!ImGui::BeginPopup("##account-menu")) {
         return;
     }
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(p.textMuted), "%s", menu.title.c_str());
-    ImGui::Separator();
+    kit::caption(menu.title);
     if (!menu.note.empty()) {
+        kit::row();
         ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
-        ImGui::TextUnformatted((std::string(kit::icon::kWarning) + " " + menu.note).c_str());
+        ImGui::TextUnformatted((std::string(kit::icon::kWarning) + "  " + menu.note).c_str());
         ImGui::PopStyleColor();
     }
     if (menu.rows.empty()) {
-        ImGui::TextDisabled("No accounts yet.");
+        kit::muted("No accounts yet.");
     }
     const float width = ImGui::GetContentRegionAvail().x;
     for (const AccountMenu::Row& row : menu.rows) {
         ImGui::PushID(row.id.c_str());
-        const ImVec2 rowStart = ImGui::GetCursorScreenPos();
-        const float h = ImGui::GetTextLineHeight() * (row.detail.empty() ? 1.0f : 2.0f) + 4.0f;
-        if (ImGui::Selectable("##row", row.active, 0, ImVec2(width, h)) && menu.choose) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float h = row.detail.empty() ? 20.0f : 36.0f;
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_BLACK_TRANS);
+        const bool chosen = ImGui::Selectable((row.label + "##row").c_str(), row.active, 0, ImVec2(width, h));
+        ImGui::PopStyleColor();
+        if (chosen && menu.choose) {
             menu.choose(row.id);
         }
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const std::string dot = kit::icon::kDot;
-        ImVec2 at(rowStart.x + 2.0f, rowStart.y + 2.0f);
-        dl->AddText(at, toneColour(row.tone), dot.c_str());
-        const float indent = ImGui::CalcTextSize((dot + "  ").c_str()).x;
-        dl->AddText(ImVec2(at.x + indent, at.y), p.text, row.label.c_str());
-        const float stateW = ImGui::CalcTextSize(row.state.c_str()).x;
-        dl->AddText(ImVec2(rowStart.x + width - stateW - 2.0f, at.y), toneColour(row.tone), row.state.c_str());
+        const ImU32 tone = toneColour(row.tone);
+        const float lineY = at.y + (row.detail.empty() ? h * 0.5f : 9.0f);
+        dl->AddCircleFilled(ImVec2(at.x + 9.0f, lineY), 3.5f, tone);
+        kit::textAt(dl, at.x + 24.0f, lineY, row.label, p.text);
+        kit::textAt(dl, at.x + width - ImGui::CalcTextSize(row.state.c_str()).x - 4.0f, lineY, row.state, tone);
         if (!row.detail.empty()) {
-            dl->AddText(ImVec2(at.x + indent, at.y + ImGui::GetTextLineHeight()), p.textMuted, row.detail.c_str());
+            kit::textAt(dl, at.x + 24.0f, lineY + 18.0f, row.detail, p.textMuted);
         }
         ImGui::PopID();
     }
     // The usage meter's slot (C0.3) is not drawn until there is usage to show.
     ImGui::Separator();
     if (!menu.footer.empty()) {
-        ImGui::TextDisabled("%s", menu.footer.c_str());
+        kit::caption(menu.footer);
     }
     if (ImGui::MenuItem("Manage accounts...") && menu.manage) {
         menu.manage();
@@ -606,28 +612,34 @@ void StudioShell::drawBannerStrip(ShellHost& host) {
     const Palette& p = palette();
     // A viewport side bar, like the project bar: ImGui takes its height out of the work area, so the workspace's
     // dockspace starts below it. One row per banner.
-    const float height = m.rowPitch() * static_cast<float>(host.banners.size()) + m.windowPadY;
+    const float line = kit::buttonSize("Save").y;
+    const float pad = 7.0f;
+    const float height = (line + m.itemSpacingY) * static_cast<float>(host.banners.size()) - m.itemSpacingY + pad * 2.0f;
     ImGui::PushStyleColor(ImGuiCol_WindowBg, p.raised);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.windowPadX * 1.5f, m.windowPadY * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, pad)); // as the top bar's ends
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     const bool open = ImGui::BeginViewportSideBar("##studio-banner-strip", ImGui::GetMainViewport(), ImGuiDir_Up,
                                                   height, kBarFlags);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
     if (open) {
+        const ImVec2 corner = ImGui::GetWindowPos();
+        const float bottom = corner.y + ImGui::GetWindowHeight() - 1.0f;
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(corner.x, bottom), ImVec2(corner.x + ImGui::GetWindowWidth(), bottom), p.line);
         for (std::size_t i = 0; i < host.banners.size(); ++i) {
             const ShellBanner& b = host.banners[i];
             ImGui::PushID(static_cast<int>(i));
-            ImGui::AlignTextToFramePadding();
             const bool warn = b.tone == ShellBanner::Tone::Warning;
-            ImGui::PushStyleColor(ImGuiCol_Text, warn ? p.warning : p.accent);
-            ImGui::TextUnformatted(warn ? kit::icon::kWarning : kit::icon::kInfo);
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            ImGui::TextUnformatted(b.text.c_str());
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float midY = at.y + line * 0.5f;
+            kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 8.0f, midY), warn ? kit::icon::kWarning : kit::icon::kInfo,
+                        warn ? p.warning : p.accent, 16.0f);
+            kit::textAt(ImGui::GetWindowDrawList(), at.x + 24.0f, midY, b.text, p.text);
+            ImGui::Dummy(ImVec2(24.0f + ImGui::CalcTextSize(b.text.c_str()).x + 4.0f, line));
             for (std::size_t a = 0; a < b.actions.size(); ++a) {
                 ImGui::SameLine();
                 ImGui::PushID(static_cast<int>(a));
-                if (ImGui::Button(b.actions[a].label.c_str()) && b.actions[a].run) { // one control height (R4)
+                if (kit::button(b.actions[a].label.c_str()) && b.actions[a].run) {
                     b.actions[a].run();
                 }
                 ImGui::PopID();
@@ -939,6 +951,68 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
 
 // ---- toasts and the notification centre -----------------------------------------------------------------------------
 
+namespace {
+
+constexpr float kNoticeWidth = 360.0f;
+constexpr float kNoticeMark = 24.0f; // from its mark to its words
+
+// The rounded window a notice or the list of them is in. Two to pop.
+void pushNoticeWindow() {
+    const kit::Metrics& m = kit::metrics();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.cardPad, m.cardPad));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, m.radiusDialogCard);
+}
+
+// One notice: its mark, its title, who says it, what it says and what can be done about it. `closed` null: no close mark.
+void drawNotice(ShellHost& host, const studio::Notification& n, bool strong, std::initializer_list<std::string> commands,
+                bool* closed, bool& acted) {
+    const Palette& p = palette();
+    const kit::Metrics& m = kit::metrics();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 8.0f, at.y + ImGui::GetTextLineHeight() * 0.5f), severityIcon(n.severity),
+                ImGui::GetColorU32(severityColour(n.severity)), 16.0f);
+    if (closed != nullptr) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x + width - m.valueAction + 4.0f, at.y - 4.0f));
+        *closed = kit::iconButton("##dismiss", kit::icon::kClose, "Dismiss", session::Gate::ok(), p.textMuted);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(at.x + kNoticeMark, at.y));
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - kNoticeMark - (closed != nullptr ? m.valueAction : 0.0f));
+    if (strong) {
+        kit::StrongScope face;
+        ImGui::TextUnformatted(n.title.c_str());
+    } else {
+        ImGui::TextUnformatted(n.title.c_str());
+    }
+    ImGui::PopTextWrapPos();
+    if (!n.body.empty()) {
+        kit::muted(n.body, true);
+    }
+    if (!n.source.empty() && closed == nullptr) {
+        kit::caption(n.source);
+    }
+    bool beside = false;
+    for (const std::string& id : commands) {
+        const Command* c = id.empty() ? nullptr : host.commands->find(id);
+        if (c == nullptr || !host.commands->gateOf(*c, host.gates).visible()) {
+            continue;
+        }
+        if (std::exchange(beside, true)) {
+            ImGui::SameLine();
+        } else {
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        }
+        if (kit::button(c->displayLabel().c_str(), {}, host.commands->gateOf(*c, host.gates))) {
+            c->run();
+            acted = true;
+        }
+    }
+    ImGui::EndGroup();
+}
+
+} // namespace
+
 void StudioShell::drawToasts(ShellHost& host) {
     studio::StudioStore& store = *host.store;
     const bool overShow = store.workspace.current == WorkspaceId::Perform;
@@ -958,55 +1032,20 @@ void StudioShell::drawToasts(ShellHost& host) {
         const float life = std::chrono::duration<float, std::milli>(n.toastUntil - n.raised).count();
         const float alpha = kit::toastAlpha(age, life);
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 12.0f, y), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(280.0f, 0.0f), ImVec2(360.0f, 200.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(kNoticeWidth, 0.0f), ImVec2(kNoticeWidth, 260.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, p.raised);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kit::metrics().inset, kit::metrics().inset));
+        pushNoticeWindow();
         const std::string name = "##toast" + std::to_string(n.id);
         ImGui::Begin(name.c_str(), nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking);
-        ImGui::PopStyleVar();
-        ImGui::AlignTextToFramePadding(); // the title row shares the close button's baseline
-        ImGui::PushStyleColor(ImGuiCol_Text, severityColour(n.severity));
-        ImGui::TextUnformatted(severityIcon(n.severity));
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        {
-            kit::StrongScope strong;
-            ImGui::TextUnformatted(n.title.c_str());
-        }
-        const float closeWidth = ImGui::GetFrameHeight();
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX(),
-                                 ImGui::GetWindowWidth() - kit::metrics().inset - closeWidth));
-        ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the toast shows through: a glyph, not a block
-        if (ImGui::Button(kit::icon::kClose, ImVec2(closeWidth, 0.0f))) {
+        ImGui::PopStyleVar(2);
+        bool closed = false;
+        bool acted = false;
+        drawNotice(host, n, true, {n.actionCommand, n.secondCommand}, &closed, acted);
+        if (closed || acted) {
             dismiss = n.id;
-        }
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Dismiss");
-        }
-        if (!n.body.empty()) {
-            ImGui::PushTextWrapPos(330.0f);
-            ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
-            ImGui::TextUnformatted(n.body.c_str());
-            ImGui::PopStyleColor();
-            ImGui::PopTextWrapPos();
-        }
-        bool beside = false;
-        for (const std::string& id : {n.actionCommand, n.secondCommand}) {
-            const Command* c = id.empty() ? nullptr : host.commands->find(id);
-            if (c == nullptr || !host.commands->gateOf(*c, host.gates).visible()) {
-                continue;
-            }
-            if (std::exchange(beside, true)) {
-                ImGui::SameLine();
-            }
-            if (kit::gatedButton(c->displayLabel().c_str(), host.commands->gateOf(*c, host.gates))) {
-                c->run();
-                dismiss = n.id;
-            }
         }
         y -= ImGui::GetWindowHeight() + 8.0f;
         ImGui::End();
@@ -1027,60 +1066,52 @@ void StudioShell::drawNotificationCentre(ShellHost& host) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 8.0f, vp->WorkPos.y + vp->WorkSize.y - 8.0f),
                             ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-    ImGui::SetNextWindowSize(ImVec2(380.0f, std::min(480.0f, vp->WorkSize.y * 0.7f)), ImGuiCond_Always);
-    if (ImGui::Begin("Notifications###studio-notifications", &notificationsOpen_,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
-                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
-        ImGui::BeginDisabled(store.notifications.unread() == 0);
-        if (ImGui::Button("Mark All Read")) {
+    ImGui::SetNextWindowSize(ImVec2(420.0f, std::min(520.0f, vp->WorkSize.y * 0.7f)), ImGuiCond_Always);
+    pushNoticeWindow();
+    const bool open = ImGui::Begin("Notifications###studio-notifications", &notificationsOpen_,
+                                   ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
+    ImGui::PopStyleVar(2);
+    if (open) {
+        const kit::Metrics& m = kit::metrics();
+        const auto& history = store.notifications.history;
+        const kit::ButtonLook quiet{.kind = kit::ButtonKind::Quiet};
+        kit::row();
+        kit::title("Notifications");
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        kit::sameLineRight(kit::buttonSize("Mark all read", quiet).x + kit::buttonSize("Clear", quiet).x + m.valueAction + 2.0f * spacing);
+        if (kit::button("Mark all read", quiet,
+                        store.notifications.unread() > 0 ? session::Gate::ok()
+                                                         : session::Gate{session::GateState::Disabled, "Everything is read", {}})) {
             store.markAllRead();
         }
-        ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::BeginDisabled(store.notifications.history.empty());
-        if (ImGui::Button("Clear")) {
+        if (kit::button("Clear", quiet,
+                        !history.empty() ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "There is nothing to clear", {}})) {
             store.clearNotifications();
         }
-        ImGui::EndDisabled();
-        ImGui::Separator();
-        if (store.notifications.history.empty()) {
-            kit::emptyState(kit::icon::kBell, "Nothing yet", "What Studio tells you appears here, newest first.");
+        ImGui::SameLine();
+        if (kit::iconButton("##close", kit::icon::kClose, "Close", session::Gate::ok(), p.textMuted, ImVec2(m.valueAction, kit::buttonSize("Clear", quiet).y))) {
+            notificationsOpen_ = false;
         }
-        for (auto it = store.notifications.history.rbegin(); it != store.notifications.history.rend(); ++it) {
-            const studio::Notification& n = *it;
-            ImGui::PushID(static_cast<int>(n.id));
-            ImGui::PushStyleColor(ImGuiCol_Text, severityColour(n.severity));
-            ImGui::TextUnformatted(severityIcon(n.severity));
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            if (!n.read) {
-                kit::StrongScope strong;
-                ImGui::TextUnformatted(n.title.c_str());
-            } else {
-                ImGui::TextUnformatted(n.title.c_str());
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+        if (ImGui::BeginChild("##list")) {
+            if (history.empty()) {
+                kit::emptyState(kit::icon::kBell, "Nothing yet", "What Studio tells you appears here, newest first.");
             }
-            if (!n.source.empty()) {
-                ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
-                ImGui::TextUnformatted(n.source.c_str());
-                ImGui::PopStyleColor();
+            for (auto it = history.rbegin(); it != history.rend(); ++it) {
+                ImGui::PushID(static_cast<int>(it->id));
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddLine(at, ImVec2(at.x + ImGui::GetContentRegionAvail().x, at.y), p.line);
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                bool acted = false;
+                drawNotice(host, *it, !it->read, {it->actionCommand}, nullptr, acted);
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                ImGui::PopID();
             }
-            if (!n.body.empty()) {
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
-                ImGui::TextUnformatted(n.body.c_str());
-                ImGui::PopStyleColor();
-                ImGui::PopTextWrapPos();
-            }
-            if (!n.actionCommand.empty()) {
-                if (const Command* c = host.commands->find(n.actionCommand);
-                    c != nullptr && kit::gatedButton(c->displayLabel().c_str(), host.commands->gateOf(*c, host.gates))) {
-                    c->run();
-                }
-            }
-            ImGui::Separator();
-            ImGui::PopID();
         }
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
     }
     ImGui::End();
 }
@@ -1110,8 +1141,12 @@ void StudioShell::drawPalette(ShellHost& host) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + 48.0f), ImGuiCond_Always,
                             ImVec2(0.5f, 0.0f));
-    ImGui::SetNextWindowSize(ImVec2(560.0f, 0.0f), ImGuiCond_Always);
-    if (!ImGui::BeginPopup(popup, ImGuiWindowFlags_NoMove)) {
+    ImGui::SetNextWindowSize(ImVec2(600.0f, 0.0f), ImGuiCond_Always);
+    const kit::MenuLook look;
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, kit::metrics().radiusDialog);
+    const bool shown = ImGui::BeginPopup(popup, ImGuiWindowFlags_NoMove);
+    ImGui::PopStyleVar();
+    if (!shown) {
         paletteOpen_ = false;
         return;
     }
@@ -1124,8 +1159,10 @@ void StudioShell::drawPalette(ShellHost& host) {
         ImGui::SetKeyboardFocusHere();
     }
     ImGui::SetNextItemWidth(-1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, (kit::metrics().pageButton - kit::metrics().fontUi) * 0.5f));
     const bool enter = ImGui::InputTextWithHint("##query", "Type a command, a workspace, a recent project, or ? for help",
                                                 buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::PopStyleVar();
     PaletteSources sources;
     sources.commands = host.commands;
     sources.gates = host.gates;
@@ -1160,11 +1197,16 @@ void StudioShell::drawPalette(ShellHost& host) {
                             : item.kind == PaletteKind::Asset ? kit::icon::kFolderOpen
                             : item.kind == PaletteKind::Info ? kit::icon::kSearch
                                                                : kit::icon::kCommand;
-        const std::string row = std::string(glyph) + "  " + item.label;
         ImGui::BeginDisabled(!enabled);
-        if (ImGui::Selectable(row.c_str(), i == paletteCursor_)) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_BLACK_TRANS); // the words are drawn below, clear of the mark
+        if (ImGui::Selectable((item.label + "##row").c_str(), i == paletteCursor_)) {
             chosen = i;
         }
+        ImGui::PopStyleColor();
+        const float midY = at.y + ImGui::GetTextLineHeight() * 0.5f;
+        kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 9.0f, midY), glyph, ImGui::GetColorU32(p.textMuted), 16.0f);
+        kit::textAt(ImGui::GetWindowDrawList(), at.x + 26.0f, midY, item.label, ImGui::GetColorU32(ImGuiCol_Text));
         ImGui::EndDisabled();
         kit::gateTooltip(item.gate);
         if (!item.whyItStays.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
@@ -1174,7 +1216,7 @@ void StudioShell::drawPalette(ShellHost& host) {
         if (!right.empty()) {
             const float w = ImGui::CalcTextSize(right.c_str()).x;
             ImGui::SameLine(ImGui::GetWindowWidth() - w - 16.0f);
-            ImGui::PushStyleColor(ImGuiCol_Text, p.textDisabled);
+            ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
             ImGui::TextUnformatted(right.c_str());
             ImGui::PopStyleColor();
         }

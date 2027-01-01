@@ -13,6 +13,7 @@
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/inspect_editor.hpp"
+#include "ui/kit/menu.hpp"
 
 #include <fmt/format.h>
 
@@ -177,7 +178,7 @@ void InspectEditor::drawEffectsSection(const edit::Owner& subject, kit::Property
             if (kit::gatedButton("Add Effect...", gate)) {
                 ImGui::OpenPopup("##addeffect");
             }
-            if (ImGui::BeginPopup("##addeffect")) {
+            if (const kit::MenuLook look; ImGui::BeginPopup("##addeffect")) {
                 for (const ui::AddEffectGroup& group : ui::addEffectMenu(owner->kind)) {
                     if (ImGui::BeginMenu(group.name)) {
                         for (const ui::AddEffectEntry& entry : group.entries) {
