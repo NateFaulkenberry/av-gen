@@ -243,7 +243,10 @@ bool StudioShell::dispatch(ShellHost& host, const KeyChord& chord, const FocusSt
 // ---- the menu bar (ADR-2294) ----------------------------------------------------------------------------------------
 
 void StudioShell::drawMenuBar(ShellHost& host) {
-    if (!ImGui::BeginMainMenuBar()) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f); // the top bar under it has the line
+    const bool open = ImGui::BeginMainMenuBar();
+    ImGui::PopStyleVar();
+    if (!open) {
         return;
     }
     if (modals_.any()) {
@@ -649,14 +652,19 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     const Palette& p = palette();
     studio::StudioStore& store = *host.store;
     ImGui::PushStyleColor(ImGuiCol_WindowBg, p.ground);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.windowPadX, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 0.0f)); // as the top bar's ends
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     const bool open = ImGui::BeginViewportSideBar("##studio-status-bar", ImGui::GetMainViewport(), ImGuiDir_Down,
                                                   m.statusBarHeight, kBarFlags);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
     if (!open) {
         ImGui::End();
         return;
+    }
+    {
+        const ImVec2 at = ImGui::GetWindowPos();
+        ImGui::GetWindowDrawList()->AddLine(at, ImVec2(at.x + ImGui::GetWindowWidth(), at.y), p.line);
     }
     centreLine(m.statusBarHeight);
 
@@ -796,13 +804,16 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     if (kit::button("###studio-fps", infoLook)) {
         ImGui::OpenPopup("##fps-popover");
     }
-    if (ImGui::BeginPopup("##fps-popover")) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 12.0f));
+    const bool details = ImGui::BeginPopup("##fps-popover");
+    ImGui::PopStyleVar();
+    if (details) {
         {
             kit::StrongScope strong;
             ImGui::TextUnformatted("Performance");
         }
         const auto row = [](const char* label, const std::string& value) {
-            ImGui::TextUnformatted(label);
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(palette().textMuted), "%s", label);
             ImGui::SameLine(160.0f);
             kit::monoText(value);
         };

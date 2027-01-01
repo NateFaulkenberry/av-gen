@@ -270,7 +270,6 @@ int segmented(const char* id, const Segment* segments, int count, int selected) 
         last = segments[i].visible ? i : last;
     }
     ImGui::PushID(id);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float height = ImGui::GetFrameHeight();
     const ImVec2 start = ImGui::GetCursorScreenPos();
@@ -323,7 +322,6 @@ int segmented(const char* id, const Segment* segments, int count, int selected) 
     if (!first) {
         dl->AddRect(start, ImVec2(end, start.y + height), ImGui::GetColorU32(p.border), m.radiusButton);
     }
-    ImGui::PopStyleVar();
     ImGui::PopID();
     return clicked;
 }

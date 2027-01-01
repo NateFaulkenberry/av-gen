@@ -17,6 +17,7 @@
 #include "ui/kit/icons.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/text_flow.hpp"
 #include "ui/kit/widgets.hpp"
@@ -161,8 +162,13 @@ bool fieldButton(const char* label, const session::Gate& gate, ImVec2 size, bool
     if (primary) {
         const kit::StrongScope strong;
         pressed = ImGui::Button(label, size);
-    } else {
+    } else { // a mark, centred as every mark is
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::PushStyleColor(ImGuiCol_Text, 0);
         pressed = ImGui::Button(label, size);
+        ImGui::PopStyleColor();
+        kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + size.x * 0.5f, at.y + size.y * 0.5f),
+                    std::string(label, std::string_view(label).find("##")).c_str(), on ? p.text : p.textDisabled);
     }
     ImGui::EndDisabled();
     ImGui::PopStyleVar(2);
