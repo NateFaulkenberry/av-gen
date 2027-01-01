@@ -107,7 +107,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check how versions are counted
-        run: python3 tools/ci/test_version.py && python3 tools/ci/test_whats_new.py
+        run: python3 tools/ci/test_version.py && python3 tools/ci/test_whats_new.py && python3 tools/ci/test_artifacts.py
       - uses: ./.github/actions/cmake-preset
         with:
           preset: release
@@ -662,7 +662,8 @@ jobs:
         run: |
           find "${RUNNER_TEMP:?}" -name signing.keychain-db -exec security delete-keychain {} \; || true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: steps.secrets.outputs.present == 'true'
+        # Only when `publish` will take it: a run's artifacts are offered to every signed-in visitor of a public repository.
+        if: steps.secrets.outputs.present == 'true' && (vars.PUBLISH_UPDATES == 'true' || vars.PUBLISH_PREVIEW == 'true')
         with:
           name: app-signed
           path: ${{ runner.temp }}/signed
@@ -722,7 +723,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: write   # tools/ci/prune-caches.sh, on main only
+      actions: write   # tools/ci/drop-artifacts.sh, and tools/ci/prune-caches.sh on main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -768,6 +769,16 @@ jobs:
           }))
           PY
           python3 tools/ci/catch2_run.py report --results-dir results --job-results jobs.json
+      # The test jobs, app-floor and sign are over: the built programs and the unsigned app are needed no longer.
+      - name: Take the built programs and the app off the run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          EVENT: ${{ github.event_name }}
+        run: tools/ci/drop-artifacts.sh
       - name: Prune superseded caches (main only)
         if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
