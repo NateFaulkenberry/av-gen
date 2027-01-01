@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <memory>
 #include <set>
+#include <span>
 #include <vector>
 
 namespace avgen::gpu {
@@ -45,6 +46,7 @@ struct ShadowStats {
     std::uint32_t cascades = 0;   // of those, directional cascades
     std::uint32_t spots = 0;
     std::uint32_t points = 0;  // of those, lights given a six-face cube
+    std::uint32_t flashes = 0; // ADR-3461: aimed flash views
     std::uint32_t dropped = 0;          // ADR-1906: shadowed local lights that did not fit (each warned once)
     std::uint32_t cascadesYielded = 0;  // ADR-1906: cascades given up so the local lights fit
     std::uint32_t resolution = 0; // one square map
@@ -111,7 +113,8 @@ public:
     // inverse view-projection.
     std::uint32_t update(const std::vector<const scene::PunctualLight*>& lights, const ShadowCamera& camera,
                          float cameraNear, float cameraFar, float sceneRadius, const QualitySettings& quality,
-                         float rangeOverride = 0.0f, float casterReach = 0.0f, float splitLambda = -1.0f);
+                         float rangeOverride = 0.0f, float casterReach = 0.0f, float splitLambda = -1.0f,
+                         std::span<const std::uint32_t> flashes = {}, bool reserveFlashViews = false);
     // Writes each view's frame-uniform copy (the caller's block with `viewProj` replaced) and the
     // ShadowUniforms block. Call after update() and after the frame block is final.
     void upload(const void* frameUniforms, std::uint64_t frameUniformSize);

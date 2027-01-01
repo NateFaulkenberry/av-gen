@@ -229,6 +229,8 @@ struct FrameUniforms {
     contactGlowBounds: vec4<f32>, // ADR-3238: the world xz (low, high) outside which nothing glows
     contactMarks: vec4<f32>, // ADR-3247: xy = the mark maps' middle (world xz), z = 1 / the widest's metres across, w = how many storeys were drawn
     contactMarkBounds: vec4<f32>, // ADR-3247: the world xz (low, high) outside which nothing is marked
+    flashSky: vec4<f32>,  // ADR-3461: rgb = a lightning flash's colour x amount; 0 = none
+    flashFrom: vec4<f32>, // ADR-3461: xyz = the direction from the camera to it
     portalClip: vec4<f32>, // Gate C 2: n.p + w < 0 is behind a portal's exit wall (not drawn by camera passes)
 };
 
@@ -1351,6 +1353,13 @@ fn waterPathFrom(lightPos: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     return exp(-k * distance(lightPos, p) * under);
 }
 
+// ADR-3461: what a lightning flash adds to the sky (or to the far air) seen in direction `dir`: some everywhere, most
+// toward the strike. Zero, exactly, when there is no flash.
+fn flashSkyRadiance(dir: vec3<f32>) -> vec3<f32> {
+    let toward = max(dot(normalize(dir), frame.flashFrom.xyz), 0.0);
+    return frame.flashSky.rgb * (0.12 + 0.28 * toward * toward * toward * toward);
+}
+
 fn applyFog(color: vec3<f32>, worldPos: vec3<f32>) -> vec3<f32> {
     let extinction = frame.fogParams.w;
     if (extinction <= 0.0) {
@@ -1419,7 +1428,7 @@ fn applyFog(color: vec3<f32>, worldPos: vec3<f32>) -> vec3<f32> {
             let towardsSkyS = smoothstep(0.0, frame.fogSky.z, dist);
             fogColourS = mix(fogColourS, fogSkyRadiance(worldPos - frame.cameraPos.xyz), frame.fogSky.x * towardsSkyS);
         }
-        return mix(fogColourS, color, fs);
+        return mix(fogColourS + flashSkyRadiance(worldPos - frame.cameraPos.xyz), color, fs);
     }
     let f = exp(-depth);
     // ADR-918: aerial perspective. The colour the air fades towards becomes the sky's own radiance in
@@ -1433,7 +1442,7 @@ fn applyFog(color: vec3<f32>, worldPos: vec3<f32>) -> vec3<f32> {
         let towardsSky = smoothstep(0.0, frame.fogSky.z, dist);
         fogColour = mix(fogColour, fogSkyRadiance(worldPos - frame.cameraPos.xyz), frame.fogSky.x * towardsSky);
     }
-    return mix(fogColour, color, f);
+    return mix(fogColour + flashSkyRadiance(worldPos - frame.cameraPos.xyz), color, f);
 }
 
 // ---- auxiliary targets (ADR-035) ---------------------------------------------------------------

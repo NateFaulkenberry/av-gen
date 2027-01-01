@@ -29,6 +29,7 @@ const FLAG_CASTS_SHADOW: u32 = 1u;
 const FLAG_CASCADED: u32 = 2u;
 const FLAG_AREA: u32 = 4u;
 const FLAG_CUBE: u32 = 8u;
+const FLAG_AIMED_FLASH: u32 = 16u; // ADR-3461: one view aimed down from a flash; lit outside it
 
 // Which of the six faces around a light a direction falls in: +X, -X, +Y, -Y, +Z, -Z. The same test
 // as `rendering::pointShadowFace`, and it has to stay the same one -- the C++ builds the views in
@@ -63,7 +64,7 @@ struct ShadowViewGpu {
 };
 
 struct ShadowUniforms {
-    views: array<ShadowViewGpu, 8>,
+    views: array<ShadowViewGpu, 10>,
     info: vec4<f32>,   // x = atlas resolution, y = cascade count, z = PCF taps, w = 1 when PCSS is on
     splits: vec4<f32>, // cascade far distances in view depth
     info2: vec4<f32>,  // x = PCSS blocker-search taps (ADR-227); yzw unused
@@ -321,7 +322,7 @@ fn cascadePush(nDotL: f32, filterRadius: f32) -> f32 {
 // cascade transition can be crossfaded by evaluating two of them.
 fn shadowVisibility(view: u32, light: GpuLight, worldPos: vec3<f32>, normal: vec3<f32>,
                     toLight: vec3<f32>, cascaded: bool, rotation: f32, taps: u32) -> f32 {
-    if (view >= 8u) {
+    if (view >= 10u) {
         return 1.0;
     }
     let nDotL = clamp(dot(normal, toLight), 0.0, 1.0);
@@ -376,6 +377,16 @@ fn shadowBlockerTaps() -> u32 {
     return u32(clamp(shadowBlock.info2.x, 1.0, 32.0));
 }
 
+// ADR-3461: a flash's one view covers a wide cone below it. Its shadows fade out toward the cone's edge, so that the
+// edge of the map is not a line on the ground.
+fn aimedFlashFade(view: u32, worldPos: vec3<f32>, visibility: f32) -> f32 {
+    let clip = shadowBlock.views[view].viewProj * vec4<f32>(worldPos, 1.0);
+    if (clip.w <= 0.0) {
+        return 1.0;
+    }
+    return mix(visibility, 1.0, smoothstep(0.7, 0.98, length(clip.xy / clip.w)));
+}
+
 fn shadowFactor(light: GpuLight, worldPos: vec3<f32>, normal: vec3<f32>, toLight: vec3<f32>,
                 viewDepth: f32, rotation: f32, taps: u32) -> f32 {
     let flags = u32(light.cone.w + 0.5);
@@ -419,6 +430,9 @@ fn shadowFactor(light: GpuLight, worldPos: vec3<f32>, normal: vec3<f32>, toLight
         visibility = shadowVisibility(base + face, light, worldPos, normal, toLight, false, rotation, taps);
     } else {
         visibility = shadowVisibility(base, light, worldPos, normal, toLight, false, rotation, taps);
+        if ((flags & FLAG_AIMED_FLASH) != 0u) {
+            visibility = aimedFlashFade(base, worldPos, visibility);
+        }
     }
     return mix(1.0, visibility, clamp(light.up.w, 0.0, 1.0));
 }

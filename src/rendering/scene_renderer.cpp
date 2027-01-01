@@ -3972,10 +3972,11 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
                                  float aspect, FrameUniforms& frame) {
     const std::uint32_t directional = orderLightsForShading(scene.lights, lightOrder_);
     // ADR-703 (LIGHTMOD): the effect pool, after authored and ecology lights and before the froxel
-    // build. Point lights, unshadowed, from the 16 slots the ecology cap leaves for them
+    // build. Point lights from the 16 slots the ecology cap leaves for them
     // (composition.cpp) -- so this appends into room that is reserved, and the `kMaxSceneLights`
     // guard below is a backstop, not the budget. Converted into storage this renderer owns so
     // `lightOrder_` can point at it without allocating.
+    const auto poolFirst = static_cast<std::uint32_t>(lightOrder_.size()); // where the pool's lights begin
     {
         const world::EffectLightFrame& pool = scene.entityFx.lights;
         const std::uint32_t count = std::min<std::uint32_t>(pool.count, world::kEffectLightBudget);
@@ -3993,6 +3994,29 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
             out.volumetricStrength = in.volumetric;
             out.enabled = true;
             lightOrder_.push_back(&out);
+        }
+    }
+    // ADR-3461: the strongest flashes that ask for shadows get one view each.
+    std::array<std::uint32_t, kFlashShadowViews> flashes{};
+    std::uint32_t flashCount = 0;
+    {
+        const world::EffectLightFrame& pool = scene.entityFx.lights;
+        const auto candidates = static_cast<std::uint32_t>(lightOrder_.size()) - poolFirst;
+        std::array<bool, world::kEffectLightBudget> taken{};
+        while (flashCount < kFlashShadowViews) {
+            std::uint32_t best = candidates;
+            for (std::uint32_t i = 0; i < candidates; ++i) {
+                if (!taken[i] && pool.lights[i].castsShadow &&
+                    (best == candidates || pool.lights[i].intensity > pool.lights[best].intensity)) {
+                    best = i;
+                }
+            }
+            if (best == candidates) {
+                break;
+            }
+            taken[best] = true;
+            effectLightScratch_[best].castsShadow = true;
+            flashes[flashCount++] = poolFirst + best;
         }
     }
     const auto total = static_cast<std::uint32_t>(lightOrder_.size());
@@ -4029,7 +4053,8 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
     }
     shadows_->update(lightOrder_, shadowCamera, scene.camera.nearPlane, scene.camera.farPlane, sceneRadius,
                      shadowQuality, scene.environment.shadowRange, scene.environment.shadowCasterReach,
-                     scene.environment.shadowSplitLambda);
+                     scene.environment.shadowSplitLambda, std::span(flashes.data(), flashCount),
+                     scene.entityFx.lights.flashShadows);
     stats_.shadows = shadows_->stats();
     stats_.shadows.shadowMs = shadowMs;
 
@@ -4038,6 +4063,10 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
         bool cube = false;
         const int shadowView = shadows_->viewForLight(i, cascaded, cube);
         lightStaging_[i] = packLight(*lightOrder_[i], shadowView, cascaded, cube);
+        if (shadowView >= 0 &&
+            std::find(flashes.begin(), flashes.begin() + flashCount, i) != flashes.begin() + flashCount) {
+            lightStaging_[i].cone.w += static_cast<float>(kLightFlagAimedFlash); // ADR-3461
+        }
     }
     if (total > 0) {
         gpu::writeBuffer(context_.queue(), lightBuffer_, 0, lightStaging_.data(),
@@ -4727,6 +4756,14 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         frame.corruption7 = corruption[7];
         frame.corruption8 = corruption[8];
         frame.corruption9 = corruption[9];
+        {
+            // ADR-3461
+            const world::EffectLightFrame& pool = scene.entityFx.lights;
+            const glm::vec3 to = pool.skyFlashFrom - glm::vec3(frame.cameraPos);
+            const float distance = glm::length(to);
+            frame.flashSky = glm::vec4(pool.skyFlash, 0.0f);
+            frame.flashFrom = glm::vec4(distance > 1e-3f ? to / distance : glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+        }
         frame.portalClip = scene.portalClip; // Gate C 2
         contactMap_->update(qualitySettings_.plantsLean ? scene.presses : scene::Scene::Presses{}, scene.camera.position); // ADR-3235: before the bind groups name its view
         frame.contactMap = contactMap_->lane();

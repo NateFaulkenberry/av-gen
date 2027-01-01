@@ -646,3 +646,38 @@ TEST_CASE("a ribbon strip's bytes are its value, whatever the memory it was buil
                         << hexBytes(dirty.strips.data(), sizeof(world::RibbonStrip)));
     CHECK(sameVector(clean.strips, dirty.strips));
 }
+
+// ADR-3461: the renderer makes flash shadow views and brightens the sky from these two frame values alone, so a scene
+// without lightning gets neither.
+TEST_CASE("only lightning asks for flash shadows and a sky flash", "[bolt][adr3461]") {
+    OneNode scene;
+    world::EffectContext ctx;
+    ctx.seconds = 0.12; // the return stroke of a strike released at 0
+    ctx.scene = &scene;
+    ctx.cameraPosition = glm::vec3(0.0f, 20.0f, 80.0f);
+    const world::EffectOwner craft = world::EffectOwner::entity("craft");
+
+    const Frame none = build({boltEffect(world::EffectKind::Arc, "arc", craft),
+                              boltEffect(world::EffectKind::Discharge, "burst", craft)},
+                             ctx);
+    CHECK_FALSE(none.fx.lights.flashShadows);
+    CHECK(none.fx.lights.skyFlash == glm::vec3(0.0f));
+    for (std::uint32_t i = 0; i < none.fx.lights.count; ++i) {
+        CHECK_FALSE(none.fx.lights.lights[i].castsShadow);
+    }
+
+    world::EffectInstance strike = boltEffect(world::EffectKind::Lightning, "strike", craft);
+    const Frame on = build({strike}, ctx); // both are on by default
+    CHECK(on.fx.lights.flashShadows);
+    REQUIRE(on.fx.lights.count == 1);
+    CHECK(on.fx.lights.lights[0].castsShadow);
+    CHECK(on.fx.lights.skyFlash.b > 0.0f);
+
+    strike.values.setBool("lightning/castsShadows", false);
+    strike.values.setFloat("lightning/skyFlash", 0.0f);
+    const Frame off = build({strike}, ctx);
+    CHECK_FALSE(off.fx.lights.flashShadows);
+    CHECK(off.fx.lights.skyFlash == glm::vec3(0.0f));
+    REQUIRE(off.fx.lights.count == 1);
+    CHECK_FALSE(off.fx.lights.lights[0].castsShadow);
+}

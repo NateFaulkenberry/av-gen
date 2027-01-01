@@ -53,6 +53,14 @@ struct VsOut {
     @builtin(position) clip: vec4<f32>,
 };
 
+// ADR-3461: a lightning flash lights the cloud that covers this pixel, most toward the strike. Added here rather than
+// in the march, so that the clouds' history does not smear the flash across frames.
+fn cloudFlash(pixel: vec2<f32>, size: vec2<f32>, cover: f32) -> vec3<f32> {
+    let uv = pixel / size;
+    let ray = cameraViewRay(vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0));
+    return flashSkyRadiance(ray) * (2.0 * cover);
+}
+
 @vertex
 fn vs_cloud_fullscreen(@builtin(vertex_index) index: u32) -> VsOut {
     var positions = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
@@ -163,7 +171,7 @@ fn fs_cloud_composite(in: VsOut) -> @location(0) vec4<f32> {
     if (c.a < 1.0 / 1024.0 && max(c.r, max(c.g, c.b)) < 1e-6) { // ADR-2102: light with no cover (beams, halo)
         discard;
     }
-    return c;
+    return vec4<f32>(c.rgb + cloudFlash(in.clip.xy, fsize, c.a), c.a);
 }
 
 // ADR-3446: the composite over a frame that holds see-through surfaces. They write no depth, so the march is not cut

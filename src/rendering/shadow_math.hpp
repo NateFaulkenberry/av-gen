@@ -17,7 +17,14 @@
 
 namespace avgen::rendering {
 
-constexpr std::uint32_t kMaxShadowViews = 8;
+// Every view the atlas and the shaders have room for: `kSceneShadowViews` for the scene's own lights, then
+// `kFlashShadowViews` for flashes (ADR-3461), which take nothing from the first eight.
+constexpr std::uint32_t kMaxShadowViews = 10;
+constexpr std::uint32_t kSceneShadowViews = 8;
+constexpr std::uint32_t kFlashShadowViews = 2;
+static_assert(kSceneShadowViews + kFlashShadowViews == kMaxShadowViews);
+// The cone a flash's view is fitted to (radians): `fitSpotShadow` widens it by 1.05, to 150 degrees across.
+constexpr float kFlashShadowHalfAngle = 1.2466f;
 constexpr std::uint32_t kMaxCascades = 4;
 
 // How many cascades a frame gets: the more of what the quality level gives and what the scene asks for (0 = nothing
@@ -71,7 +78,7 @@ struct ShadowViewGpu {
 };
 static_assert(sizeof(ShadowViewGpu) == 80);
 
-// Group 0 binding 3 of every scene pass (688 bytes).
+// Group 0 binding 3 of every scene pass (848 bytes).
 struct ShadowUniforms {
     ShadowViewGpu views[kMaxShadowViews];
     glm::vec4 info;   // x = atlas resolution, y = cascade count, z = PCF taps, w = 1 when PCSS is on
@@ -83,7 +90,7 @@ struct ShadowUniforms {
     // one, which is the mistake `info.z` serving two tap counts already was.
     glm::vec4 info2;
 };
-static_assert(sizeof(ShadowUniforms) == 688);
+static_assert(sizeof(ShadowUniforms) == 848);
 
 // ADR-112: the shadow-map resolution the shadowed range is sized against, whatever resolution the
 // tier actually renders it at.

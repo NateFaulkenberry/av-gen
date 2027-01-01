@@ -128,7 +128,8 @@ std::uint32_t recordsFor(const EntityLaneContribution& c) { return hasExt(c) ? 2
 // Wave 3: the lights of types whose own contribution another builder draws (`EffectResolve::light`),
 // in evaluation order, ranked with the spills by `resolveEffectLights`.
 void appendHookLights(std::span<const EffectInstance> effects, const EffectContext& ctx,
-                      std::span<const std::uint32_t> order, std::vector<EffectLightRequest>& requests) {
+                      std::span<const std::uint32_t> order, std::vector<EffectLightRequest>& requests,
+                      EffectLightFrame& frame) {
     const std::size_t n = order.empty() ? effects.size() : order.size();
     for (std::size_t walk = 0; walk < n; ++walk) {
         const std::size_t at = order.empty() ? walk : order[walk];
@@ -138,6 +139,9 @@ void appendHookLights(std::span<const EffectInstance> effects, const EffectConte
         const EffectSchema* schema = effectSchema(effects[at].kind);
         if (schema == nullptr || schema->resolve.light == nullptr) {
             continue;
+        }
+        if (schema->resolve.lightShadows != nullptr && schema->resolve.lightShadows(effects[at])) {
+            frame.flashShadows = true; // ADR-3461
         }
         EffectLightRequest request;
         if (!schema->resolve.light(effects[at], ctx, request.light) || !(request.light.intensity > 0.0f)) {
@@ -663,6 +667,8 @@ void EntityFxFrame::clear() {
     entityRecord.clear();
     proceduralRecord.clear();
     lights.count = 0;
+    lights.flashShadows = false;
+    lights.skyFlash = glm::vec3(0.0f);
     lights.dropped = 0;
     dropped = 0;
 }
@@ -773,7 +779,7 @@ void buildEntityFxFrame(std::span<const EffectInstance> effects, const EffectCon
         // No records: the renderer writes zero lanes, and the frame is the frame without FXL. Lights
         // other builders' types asked for (Wave 3) are still ranked -- and only when there are any,
         // so a frame with neither is untouched.
-        appendHookLights(effects, ctx, order, s.requests);
+        appendHookLights(effects, ctx, order, s.requests, out.lights);
         if (!s.requests.empty()) {
             resolveEffectLights(s.requests, ctx.cameraPosition, out.lights, status, reasons);
         }
@@ -887,7 +893,7 @@ void buildEntityFxFrame(std::span<const EffectInstance> effects, const EffectCon
         request.light.volumetric = std::clamp(p.c.spillFog, 0.0f, 1.0f);
         s.requests.push_back(request);
     }
-    appendHookLights(effects, ctx, order, s.requests);
+    appendHookLights(effects, ctx, order, s.requests, out.lights);
     resolveEffectLights(s.requests, ctx.cameraPosition, out.lights, status, reasons);
 }
 

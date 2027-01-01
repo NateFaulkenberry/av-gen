@@ -24,8 +24,10 @@
 // **Drawn** through RIBBON as two additive strips per strike (a Gaussian glow, a hot core clamped to
 // 1.5 px), depth-tested, fogged, into the emission target so it blooms; camera-only velocity.
 //
-// **Not here** (catalog items that need hooks this slice does not own): the flash casting shadows
-// (pool lights are unshadowed), a sky/ambient exposure flash, and snapping a target to the terrain.
+// **Shadows and sky (ADR-3461).** The flash casts shadows (`castsShadows`) and brightens the sky, clouds, haze and
+// ambient light (`skyFlash`) on the strokes' own curve. Both are on unless a scene says otherwise.
+//
+// **Not here:** snapping a target to the terrain.
 
 #include "world/effects/effect_lights.hpp"
 #include "world/effects/kinds/bolt_rows.hpp"
@@ -77,6 +79,11 @@ constexpr EffectField kFields[] = {
     storedFloat("flashRange", "Flash reach", 220.0f, 1.0f, 10000.0f, 20.0f, 1000.0f).fmt("%.0f m").log().sec("Flash").floorAt(1.0f),
     storedFloat("flashFog", "Flash in fog", 0.6f, 0.0f, 1.0f, 0.0f, 1.0f)
         .tooltip("How much the flash lights the volumetric fog."),
+    storedBool("castsShadows", "Casts shadows", true).main().sec("Flash")
+        .tooltip("The flash throws shadows. The two strongest flashes of a frame cast; any others light without."),
+    storedFloat("skyFlash", "Sky flash", 1.0f, 0.0f, 10.0f, 0.0f, 3.0f).main()
+        .tooltip("How much the flash brightens the sky, clouds, haze and surrounding light. 0 is none.\n"
+                 "A sky painted by a project's own shader layer does not brighten."),
     // ---- the strike's timing ----
     storedFloat("leader", "Leader", 0.07f, 0.0f, 2.0f, 0.0f, 0.3f).fmt("%.2f s").sec("Strike").floorAt(0.0f)
         .tooltip("How long the dim leader takes to grow down before the stroke."),
@@ -323,8 +330,14 @@ bool light(const E& e, const EffectContext& ctx, EffectLight& out) {
     out.color = glm::max(glm::mix(kRows.rgb(e, "glowColor"), kRows.rgb(e, "coreColor"), 0.6f), glm::vec3(0.0f));
     out.range = std::max(kRows.f(e, "flashRange"), 1.0f);
     out.volumetric = std::clamp(kRows.f(e, "flashFog"), 0.0f, 1.0f);
+    out.castsShadow = kRows.b(e, "castsShadows");
+    // ADR-3461: the sky follows the same curve, and is as strong as the flash is against the presets' 20 000 cd
+    // (never more than twice that), so "Flash" 0 still means the bolt lights nothing.
+    out.skyFlash = std::max(kRows.f(e, "skyFlash"), 0.0f) * best * envelope * std::min(intensity / 20000.0f, 2.0f);
     return true;
 }
+
+bool lightShadows(const E& e) { return kRows.b(e, "castsShadows") && kRows.f(e, "flashIntensity") > 0.0f; }
 
 // ---- presets ------------------------------------------------------------------------------------------
 
@@ -462,6 +475,7 @@ EffectSchema buildSchema() {
     s.resolve.bucket = EffectBucket::Ribbon;
     s.resolve.records = records;
     s.resolve.light = light;
+    s.resolve.lightShadows = lightShadows;
     registerRibbonProducer(EffectKind::Lightning, RibbonProducer{emit, nullptr});
     return s;
 }

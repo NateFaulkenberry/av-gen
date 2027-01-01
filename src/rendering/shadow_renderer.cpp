@@ -51,7 +51,7 @@ Result<void> ShadowRenderer::Impl::ensureAtlas(std::uint32_t wantResolution, std
     desc.label = "shadow-atlas";
     desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
     desc.dimension = wgpu::TextureDimension::e2D;
-    desc.size = {wantResolution, wantResolution, std::max(want, kMaxShadowViews)};
+    desc.size = {wantResolution, wantResolution, std::max(want, kSceneShadowViews)};
     desc.format = ShadowRenderer::kFormat;
     device.PushErrorScope(wgpu::ErrorFilter::Validation);
     wgpu::Texture created = device.CreateTexture(&desc);
@@ -68,7 +68,7 @@ Result<void> ShadowRenderer::Impl::ensureAtlas(std::uint32_t wantResolution, std
     }
     atlas = std::move(created);
     resolution = wantResolution;
-    layers = std::max(want, kMaxShadowViews);
+    layers = std::max(want, kSceneShadowViews);
     {
         wgpu::TextureViewDescriptor view{};
         view.label = "shadow-atlas-view";
@@ -129,7 +129,7 @@ Result<void> ShadowRenderer::init(std::uint64_t frameUniformSize) {
         view.arrayLayerCount = kMaxShadowViews;
         im.dummyAtlasView = im.dummyAtlas.CreateView(&view);
     }
-    if (auto r = im.ensureAtlas(1024, kMaxShadowViews); !r) {
+    if (auto r = im.ensureAtlas(1024, kSceneShadowViews); !r) {
         return r;
     }
     im.initialised = true;
@@ -139,14 +139,18 @@ Result<void> ShadowRenderer::init(std::uint64_t frameUniformSize) {
 std::uint32_t ShadowRenderer::update(const std::vector<const scene::PunctualLight*>& lights,
                                      const ShadowCamera& camera, float cameraNear, float cameraFar,
                                      float sceneRadius, const QualitySettings& quality,
-                                     float rangeOverride, float casterReach, float splitLambda) {
+                                     float rangeOverride, float casterReach, float splitLambda,
+                                     std::span<const std::uint32_t> flashes, bool reserveFlashViews) {
     Impl& im = *impl_;
     views_.clear();
     stats_ = ShadowStats{};
     if (!im.initialised) {
         return 0;
     }
-    if (auto r = im.ensureAtlas(quality.shadowResolution, kMaxShadowViews); !r) {
+    // ADR-3461: a scene with lightning has its two extra layers from the start, so none is made at a strike.
+    const std::uint32_t atlasLayers =
+        reserveFlashViews || !flashes.empty() ? kMaxShadowViews : kSceneShadowViews;
+    if (auto r = im.ensureAtlas(quality.shadowResolution, atlasLayers); !r) {
         log::warn("shadows disabled this frame: {}", r.error().message);
         return 0;
     }
@@ -174,10 +178,12 @@ std::uint32_t ShadowRenderer::update(const std::vector<const scene::PunctualLigh
     const auto castsNow = [](const scene::PunctualLight& l) {
         return l.enabled && l.castsShadow && l.shadowStrength > 0.0f && l.intensity > 0.0f;
     };
+    const auto isFlash = [&](std::uint32_t i) { return std::find(flashes.begin(), flashes.end(), i) != flashes.end(); };
     std::uint32_t localViews = 0;
     bool anyDirectional = false;
-    for (const scene::PunctualLight* l : lights) {
-        if (!castsNow(*l)) continue;
+    for (std::uint32_t i = 0; i < lights.size(); ++i) {
+        const scene::PunctualLight* l = lights[i];
+        if (!castsNow(*l) || isFlash(i)) continue;
         if (l->type == scene::PunctualLight::Type::Directional) {
             anyDirectional = true;
         } else {
@@ -186,8 +192,8 @@ std::uint32_t ShadowRenderer::update(const std::vector<const scene::PunctualLigh
     }
     const std::uint32_t asked = std::clamp(quality.cascadeCount, 1u, kMaxCascades);
     std::uint32_t cascades = asked;
-    if (anyDirectional && localViews > 0 && asked + localViews > kMaxShadowViews) {
-        const std::uint32_t room = kMaxShadowViews > localViews ? kMaxShadowViews - localViews : 0u;
+    if (anyDirectional && localViews > 0 && asked + localViews > kSceneShadowViews) {
+        const std::uint32_t room = kSceneShadowViews > localViews ? kSceneShadowViews - localViews : 0u;
         cascades = std::clamp(room, std::min(2u, asked), asked);
         if (cascades < asked && shadowWarned_.insert("#cascades-yield").second) {
             log::info("shadows: the directional cascades drop from {} to {} so {} local shadow view(s) fit (ADR-1906)",
@@ -213,11 +219,11 @@ std::uint32_t ShadowRenderer::update(const std::vector<const scene::PunctualLigh
     bool directionalDone = false;
     for (std::uint32_t i = 0; i < lights.size(); ++i) {
         const scene::PunctualLight& light = *lights[i];
-        if (!castsNow(light)) { // ADR-1906: a light at zero intensity takes no budget
+        if (!castsNow(light) || isFlash(i)) { // ADR-1906: a light at zero intensity takes no budget
             continue;
         }
         if (light.type == scene::PunctualLight::Type::Directional) {
-            if (directionalDone || views_.size() + cascades > kMaxShadowViews) {
+            if (directionalDone || views_.size() + cascades > kSceneShadowViews) {
                 // Said out loud, once per light per frame-of-first-occurrence, because the
                 // alternative is a light whose `castsShadow` is ticked and which casts nothing,
                 // with nothing anywhere saying why. That is exactly ADR-358's defect -- a
@@ -278,10 +284,10 @@ std::uint32_t ShadowRenderer::update(const std::vector<const scene::PunctualLigh
             stats_.cascades += cascades;
             stats_.lightDirection = light.direction;
         } else if (light.type == scene::PunctualLight::Type::Spot) {
-            if (views_.size() >= kMaxShadowViews) {
+            if (views_.size() >= kSceneShadowViews) {
                 if (shadowWarned_.insert(light.name).second) { // ADR-1906: never silent
                     log::warn("shadows: spot light '{}' casts no shadow -- the {} shadow views are taken", light.name,
-                              kMaxShadowViews);
+                              kSceneShadowViews);
                 }
                 ++stats_.dropped;
                 continue;
@@ -291,7 +297,7 @@ std::uint32_t ShadowRenderer::update(const std::vector<const scene::PunctualLigh
             view.lightIndex = static_cast<int>(i);
             views_.push_back(view);
             ++stats_.spots;
-        } else if (views_.size() + kPointShadowFaces <= kMaxShadowViews) {
+        } else if (views_.size() + kPointShadowFaces <= kSceneShadowViews) {
             // Point, and every area shape: six faces around the light. A Rect or a Disk only emits
             // into a hemisphere, so three of its six faces are wasted -- but a single perspective
             // map cannot cover 180 degrees, and a cube that is right for every shape is worth more
@@ -311,10 +317,24 @@ std::uint32_t ShadowRenderer::update(const std::vector<const scene::PunctualLigh
             if (shadowWarned_.insert(light.name).second) { // ADR-1906: never silent
                 log::warn("shadows: light '{}' casts no shadow -- its six cube faces do not fit the {} shadow views "
                           "left after the cascades",
-                          light.name, kMaxShadowViews - static_cast<std::uint32_t>(views_.size()));
+                          light.name, kSceneShadowViews - static_cast<std::uint32_t>(views_.size()));
             }
             ++stats_.dropped;
         }
+    }
+    // ADR-3461: flashes last, one view each, straight down and very wide. The view depends on the flash alone, so its
+    // shadows do not move with the camera.
+    for (const std::uint32_t i : flashes) {
+        if (views_.size() >= kMaxShadowViews || i >= lights.size() || !castsNow(*lights[i])) {
+            continue;
+        }
+        scene::PunctualLight aimed = *lights[i];
+        aimed.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+        aimed.outerConeAngle = kFlashShadowHalfAngle;
+        ShadowView view = fitSpotShadow(aimed, im.resolution, std::max(aimed.range, 1.0f));
+        view.lightIndex = static_cast<int>(i);
+        views_.push_back(view);
+        ++stats_.flashes;
     }
     stats_.views = static_cast<std::uint32_t>(views_.size());
 

@@ -921,8 +921,8 @@ static_assert(sizeof(scene::MaterialProgramGpu) % 16 == 0);
 // The offsets `shaders/shadows.wgsl` and `shaders/fields.wgsl` read these at. Sizes were already
 // asserted; these are the field *positions*, which a reordering would move and a size assert would
 // not notice.
-static_assert(offsetof(rendering::ShadowUniforms, info) == 640);
-static_assert(offsetof(rendering::ShadowUniforms, splits) == 656);
+static_assert(offsetof(rendering::ShadowUniforms, info) == 800);
+static_assert(offsetof(rendering::ShadowUniforms, splits) == 816);
 static_assert(offsetof(rendering::ShadowViewGpu, params) == 64);
 static_assert(offsetof(rendering::GpuLight, colorIntensity) == 32);
 static_assert(offsetof(rendering::GpuLight, extra) == 112);
