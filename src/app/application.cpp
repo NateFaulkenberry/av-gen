@@ -452,7 +452,7 @@ std::string usageText() {
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
-           "                      rendering, claude, claude-agents, advanced), account-menu, view-menu, menu:<name>,\n"
+           "                      assistant, agents, folders, live-picture, art-programs, filmed-takes, privacy), account-menu, view-menu, menu:<name>,\n"
            "                      notifications, palette, new-project, new-project-settings (the sheet, then\n"
            "                      Settings opened from it), save-as, sign-in:<label>,\n"
            "                      inspect-drag:<tab>[:<n>[:<word>]] (n real drags in Inspect, two if absent,\n"
@@ -1773,7 +1773,7 @@ void Application::applyClaudeSettings() {
     setup.model = c.model;
     setup.effort = c.effort;
     {
-        // ADR-2419: the art agent's Blender lane. Found here (Settings > Claude > Agents, then the usual places) and never
+        // ADR-2419: the art agent's Blender lane. Found here (Settings > Art programs, then the usual places) and never
         // installed; without Blender or blender-mcp the art agent has no Blender tools and the lane's status says why.
         ai::ArtLaneConfig art;
         art.blender = ai::locateBlender(c.agents.blender, path != nullptr ? path : "");
@@ -1794,7 +1794,7 @@ void Application::applyClaudeSettings() {
         // ADR-3130: Substance 3D Painter, started per job, unsandboxed, driven only by Studio's fixed steps.
         art.painter.app = ai::locatePainter(c.agents.painter);
         art.painter.vramBudgetMb = c.agents.painterVramMb;
-        // The person's own folder of Substance materials (Settings > Claude > Agents > Material library): read in place.
+        // The person's own folder of Substance materials (Settings > Art programs > Material library): read in place.
         art.materialLibrary = c.agents.materialLibrary;
         // ADR-3131: Substance 3D Sampler, a normal launch with its network denied, Studio's fixed job only.
         art.sampler.app = ai::locateSampler({});
@@ -1805,12 +1805,12 @@ void Application::applyClaudeSettings() {
     }
     // ADR-3296: the reader of filmed takes, once a person agreed to its licences there.
     footage::setReaderFolder(c.agents.filmReaderAgreed ? std::filesystem::path(c.agents.filmReader) : std::filesystem::path{});
-    // ADR-2451: Settings > Claude > Agents: each delegated agent's switch, model and effort, and how many run at once.
+    // ADR-2451: Settings > Agents: each delegated agent's switch, model and effort, and how many run at once.
     ai_->setAgents(ai::AgentPlan{{c.agents.engine.enabled, c.agents.engine.model, c.agents.engine.effort},
                                  {c.agents.art.enabled, c.agents.art.model, c.agents.art.effort},
                                  c.agents.atOnce,
                                  {c.agents.reviewer.enabled, c.agents.reviewer.model, c.agents.reviewer.effort}});
-    // ADR-3085: Settings > Claude > Readable folders (~/Documents/AV Gen by default), and the places that stay closed whatever
+    // ADR-3085: Settings > Folders and files (~/Documents/AV Gen by default), and the places that stay closed whatever
     // it says, worked out from this process's homes, the preferences folder and the art lane's temporary folder.
     ai_->setReadableFolders(c.readableFolders, ai::currentFileAccessEnv(prefs));
     if (ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
@@ -2022,9 +2022,7 @@ void Application::initStudioShell() {
     create_->commands = &commands_;
     create_->gates = [this] { return shellHost().gates; };
     create_->openSettings = [this] {
-        panel_->settings.show(ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini
-                                  ? ui::SettingsPanel::Section::Gemini
-                                  : ui::SettingsPanel::Section::Claude); // the sign-in section, in the shell's Settings
+        panel_->settings.show(ui::SettingsPanel::Section::Assistant); // where to sign in, in the shell's Settings
         shell_.openSettings();
     };
     create_->client = operatorClient_.get(); // C0.3: `output.list` for the Results
@@ -3814,7 +3812,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             }
         };
         host.accountMenu.manage = [this] {
-            panel_->settings.show(ui::SettingsPanel::Section::Claude);
+            panel_->settings.show(ui::SettingsPanel::Section::Assistant);
             shell_.openSettings();
         };
         host.accountMenu.opened = [this] { claudeAccounts_->checkAll(); };
@@ -3823,7 +3821,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (geminiInUse) { // ADR-3400: the same menu, for the assistant in use
         host.accountMenu = ui::shell::accountMenuFrom(*gemini_, store_->prefs.manualOnly);
         host.accountMenu.manage = [this] {
-            panel_->settings.show(ui::SettingsPanel::Section::Gemini);
+            panel_->settings.show(ui::SettingsPanel::Section::Assistant);
             shell_.openSettings();
         };
         host.accountMenu.opened = [this] { gemini_->check(); };
@@ -4820,17 +4818,16 @@ void Application::serviceClaudeAccounts() {
         static_cast<std::uint64_t>(std::max(2, options_.captureUiFrame - 12));
     for (const std::string& what : options_.captureUiOpen) {
         if (what.starts_with("settings:") && shellFrames_ == 1) {
-            std::string section = what.substr(9);
-            if (section == "claude-agents") { // ADR-2451: the Claude section, scrolled to Agents
-                section = "claude";
-                panel_->settings.scrollToAgents = true;
-            }
+            const std::string section = what.substr(9);
             static const std::pair<const char*, ui::SettingsPanel::Section> kSections[] = {
-                {"general", ui::SettingsPanel::Section::General}, {"rendering", ui::SettingsPanel::Section::Rendering},
-                {"claude", ui::SettingsPanel::Section::Claude},
-                {"gemini", ui::SettingsPanel::Section::Gemini},
+                {"general", ui::SettingsPanel::Section::General},
+                {"assistant", ui::SettingsPanel::Section::Assistant},
+                {"agents", ui::SettingsPanel::Section::Agents},
+                {"folders", ui::SettingsPanel::Section::Folders},
+                {"live-picture", ui::SettingsPanel::Section::LivePicture},
+                {"art-programs", ui::SettingsPanel::Section::ArtPrograms},
                 {"filmed-takes", ui::SettingsPanel::Section::FilmedTakes},
-                {"advanced", ui::SettingsPanel::Section::Advanced}};
+                {"privacy", ui::SettingsPanel::Section::Privacy}};
             for (const auto& [name, id] : kSections) {
                 if (section == name) {
                     panel_->settings.show(id);
@@ -5306,7 +5303,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             api::SessionOptions session = ai::studioSessionOptions();
             session.policy = api::HostPolicy::Live;
             // What an assistant may read: the open project's own folder (the session's rule) and the folders the person
-            // lists under Readable folders, asked for at each call (ADR-3192). No folder is given to it here: not Downloads,
+            // lists in Settings > Folders and files, asked for at each call (ADR-3192). No folder is given to it here: not Downloads,
             // not the Desktop, nor the app's own examples and its source tree's assets/ (ADR-3449). The engine still loads
             // whatever an open scene references.
             autosaveAppContent_ = appContentFolders(executablePath);
@@ -5510,6 +5507,12 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
         panel_->settings.canvasRenderScale = &panel_->canvasRenderScale;
         panel_->settings.settingsFile = settingsPath_.generic_string();
+        panel_->settings.version = api::version().engine;
+        panel_->settings.showInFinder = [](const std::string& file) { revealFile(file); };
+        panel_->settings.liveNow = [this] {
+            const auto& q = panel_->liveQuality;
+            return q.available ? fmt::format("{}, {:.0f} fps", q.level, q.targetFps) : std::string{};
+        };
         panel_->settings.onChanged = [this] { saveSettings(); };
         panel_->settings.artAppNotes = [this] {
             std::vector<ui::SettingsPanel::ArtAppNote> out;
@@ -5517,11 +5520,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 return out;
             }
             for (const ai::AppStatus& a : ai_->artLaneStatus().apps.apps) {
-                // Blender is the art agent's own application: why it cannot run is always shown. Another one only once
-                // it is installed (a missing optional application is the person's choice, not a fault).
-                if (a.app == "blender" || a.installed) {
-                    out.push_back({a.title, a.available, a.reason});
-                }
+                out.push_back({a.app, a.title, a.installed, a.available, a.reason});
             }
             return out;
         };
@@ -5532,7 +5531,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             }
             return static_cast<int>(ai::listMaterialLibrary(folder, {".sbsar", ".spsm"}).size());
         };
-        // ADR-3085: Settings > Claude > Readable folders: the OS folder picker, and the check each launch makes.
+        // ADR-3085: Settings > Folders and files: the OS folder picker, and the check each launch makes.
         panel_->settings.pickFolder = [this](std::function<void(std::string)> done) {
             const char* h = std::getenv("HOME");
             window_->chooseFolderDialog(std::move(done), h != nullptr ? std::string(h) : std::string{});

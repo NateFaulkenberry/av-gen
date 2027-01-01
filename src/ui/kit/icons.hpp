@@ -82,7 +82,15 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kAsk, "\xee\x87\x97", 0xE1D7, "hand") \
     X(kSnap, "\xee\x8a\xb5", 0xE2B5, "magnet") \
     X(kUse, "\xee\x81\x8f", 0xE04F, "arrow-up-left") \
-    X(kFile, "\xee\x83\x84", 0xE0C4, "file")
+    X(kFile, "\xee\x83\x84", 0xE0C4, "file") \
+    X(kSliders, "\xee\x8a\x9a", 0xE29A, "sliders-horizontal") \
+    X(kPeople, "\xee\x86\xa4", 0xE1A4, "users") \
+    X(kFolder, "\xee\x83\x9c", 0xE0DC, "folder") \
+    X(kMonitor, "\xee\x84\xa1", 0xE121, "monitor") \
+    X(kBox, "\xee\x81\xa5", 0xE065, "box") \
+    X(kVideo, "\xee\x86\xa5", 0xE1A5, "video") \
+    X(kPrivacy, "\xee\x87\xbf", 0xE1FF, "shield-check") \
+    X(kWeb, "\xee\x82\xbd", 0xE0BD, "external-link")
 
 #define AVGEN_KIT_ICON_CONSTANT(name, utf8, codepoint, lucide) inline constexpr const char* name = utf8;
 AVGEN_KIT_ICONS(AVGEN_KIT_ICON_CONSTANT)

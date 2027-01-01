@@ -2210,7 +2210,7 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
     }
     kit::emptyState(kit::icon::kAgent, "Sign in to Claude",
                     "Create sends your messages to an orchestrator that changes the project for you, one iteration "
-                    "at a time. It runs Claude Code on your own Claude account: sign in under Settings > Claude; "
+                    "at a time. It runs Claude Code on your own Claude account: sign in under Settings > Assistant; "
                     "nothing is sent until you do. You can still edit by hand in Inspect and Advanced.");
     const float w = 200.0f;
     ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));

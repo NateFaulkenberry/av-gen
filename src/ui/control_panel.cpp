@@ -2246,7 +2246,7 @@ void ControlPanel::drawPerformanceDashboard(app::Engine& engine, const FrameStat
                            "world drawn at %ux%u (%.2f of %.2f Mpx) and sharpened up",
                            stats.sceneWidth, stats.sceneHeight, sceneMpx, canvasMpx);
         if (ImGui::IsItemHovered()) {
-            tooltip("The viewport's adaptive render scale (Settings > Rendering). The scene renders below the canvas "
+            tooltip("The viewport's adaptive render scale (Settings > Live picture). The scene renders below the canvas "
                     "resolution and is filtered up to fit; the scene, its parameters and renders are unaffected. It "
                     "engages only when the GPU is over budget and the frame is waiting on it, and steps back up when "
                     "the scene gets cheaper.");

@@ -845,7 +845,7 @@ Gate sendGate(const ComposerFacts& f) {
     }
     switch (f.step) {
     case AssistantStep::Choose: return {GateState::Disabled, "Choose Claude or Gemini first", {}};
-    case AssistantStep::SetUp: return {GateState::Disabled, f.about.problem, "Settings > Gemini"};
+    case AssistantStep::SetUp: return {GateState::Disabled, f.about.problem, "Settings > Assistant"};
     case AssistantStep::None: break;
     }
     if (!f.configured) {

@@ -395,6 +395,34 @@ int pageNotice(const char* id, Tone tone, std::string_view text, std::span<const
     return pressed;
 }
 
+bool windowHeader(const char* title) {
+    const Metrics& m = metrics();
+    const Edges e = windowEdges();
+    const float top = ImGui::GetCursorScreenPos().y;
+    const float midY = top + 24.0f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::PushFont(strongFont(), m.fontTitle);
+    textAt(dl, e.left + m.pageMargin, midY, title, palette().text);
+    ImGui::PopFont();
+    const float side = m.pageButton;
+    ImGui::SetCursorScreenPos(ImVec2(e.right - 14.0f - side, midY - side * 0.5f));
+    const bool close = iconButton("Close", icon::kClose, "Close", session::Gate::ok(), palette().textMuted, ImVec2(side, side));
+    dl->AddLine(ImVec2(e.left, top + 47.5f), ImVec2(e.right, top + 47.5f), palette().line);
+    ImGui::SetCursorScreenPos(ImVec2(e.left, top + 48.0f));
+    return close;
+}
+
+bool searchBox(const char* id, const char* hint, char* text, std::size_t size, float width) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const Metrics& m = metrics();
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30.0f, (m.pageButton - m.fontUi) * 0.5f));
+    ImGui::SetNextItemWidth(width);
+    const bool changed = ImGui::InputTextWithHint(id, hint, text, size);
+    ImGui::PopStyleVar();
+    markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 17.0f, at.y + m.pageButton * 0.5f), icon::kSearch, ink(palette().textMuted), 14.0f);
+    return changed;
+}
+
 bool beginPageBody(const char* id) {
     const Metrics& m = metrics();
     const Edges e = windowEdges();
@@ -539,7 +567,8 @@ bool beginCard(const Card& card) {
     f.split.SetCurrentChannel(w->DrawList, 1);
     const ImVec2 inside(f.at.x + m.cardPad, f.at.y);
     const float width = f.width - 2.0f * m.cardPad;
-    f.open = heading(card.id, card.title, card.state, card.folds, card.startsOpen, card.locked, true, inside, width, m.cardHead);
+    const float head = card.title.empty() && !card.folds ? 10.0f : m.cardHead; // no heading: the rows' own room
+    f.open = heading(card.id, card.title, card.state, card.folds, card.startsOpen, card.locked, true, inside, width, head);
     if (!f.open) {
         return false;
     }
@@ -548,7 +577,7 @@ bool beginCard(const Card& card) {
     ImGui::PushID(card.id);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, (m.fieldHeight - m.fontUi) * 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(m.itemSpacingX, m.itemSpacingY));
-    ImGui::SetCursorScreenPos(ImVec2(inside.x, f.at.y + m.cardHead));
+    ImGui::SetCursorScreenPos(ImVec2(inside.x, f.at.y + head));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, 0); // a list that scrolls in it has the card behind it
     ImGui::BeginGroup();
     ImGui::BeginDisabled(card.locked);
@@ -560,7 +589,7 @@ void endCard() {
     const Palette& p = palette();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     CardFrame& f = cards()[--g_cardDepth];
-    float bottom = f.at.y + m.cardHead;
+    float bottom = f.at.y + (f.open ? 0.0f : m.cardHead);
     if (f.open) {
         ImGui::EndDisabled();
         ImGui::EndGroup();
@@ -699,46 +728,55 @@ bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags)
     return open;
 }
 
-bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags) {
-    const Metrics& m = metrics();
+namespace {
+
+// The line and the handle of a slider, `track` wide.
+bool sliderTrack(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags, float track) {
     const Palette& p = palette();
     ImGuiContext& g = *GImGui;
-    const float spacing = m.itemSpacingX;
-    const float width = ImGui::CalcItemWidth();
-    const float h = ImGui::GetFrameHeight();
-    const float number = std::min(m.numberField, width * 0.5f);
-    const float track = std::max(16.0f, width - number - spacing);
     bool changed = false;
-    ImGui::BeginGroup();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     const ImGuiID item = w->GetID(id);
-    const ImRect box(w->DC.CursorPos, ImVec2(w->DC.CursorPos.x + track, w->DC.CursorPos.y + h));
+    const ImRect box(w->DC.CursorPos, ImVec2(w->DC.CursorPos.x + track, w->DC.CursorPos.y + ImGui::GetFrameHeight()));
     ImGui::ItemSize(box, ImGui::GetStyle().FramePadding.y);
-    if (ImGui::ItemAdd(box, item)) {
-        const bool hot = ImGui::ItemHoverable(box, item, g.LastItemData.ItemFlags);
-        const bool clicked = hot && ImGui::IsMouseClicked(ImGuiMouseButton_Left, ImGuiInputFlags_None, item);
-        if (clicked || g.NavActivateId == item) {
-            if (clicked) {
-                ImGui::SetKeyOwner(ImGuiKey_MouseLeft, item);
-            }
-            ImGui::SetActiveID(item, w);
-            ImGui::SetFocusID(item, w);
-            ImGui::FocusWindow(w);
-            g.ActiveIdUsingNavDirMask |= (1U << ImGuiDir_Left) | (1U << ImGuiDir_Right);
-        }
-        ImRect grab;
-        ImGui::RenderNavCursor(box, item);
-        changed = ImGui::SliderBehavior(box, item, ImGuiDataType_Float, value, &low, &high, format, flags, &grab);
-        if (changed) {
-            ImGui::MarkItemEdited(item);
-        }
-        const float midY = (box.Min.y + box.Max.y) * 0.5f;
-        w->DrawList->AddRectFilled(ImVec2(box.Min.x, midY - 2.0f), ImVec2(box.Max.x, midY + 2.0f), ink(p.track), 2.0f);
-        const float x = std::round(std::clamp((grab.Min.x + grab.Max.x) * 0.5f, box.Min.x + 4.0f, box.Max.x - 4.0f));
-        w->DrawList->AddRectFilled(ImVec2(x - 4.0f, midY - 8.0f), ImVec2(x + 4.0f, midY + 8.0f),
-                                   ink(hot && g.ActiveId != item ? p.focus : p.accent), m.radiusMark);
-        IMGUI_TEST_ENGINE_ITEM_INFO(item, id, g.LastItemData.StatusFlags);
+    if (!ImGui::ItemAdd(box, item)) {
+        return false;
     }
+    const bool hot = ImGui::ItemHoverable(box, item, g.LastItemData.ItemFlags);
+    const bool clicked = hot && ImGui::IsMouseClicked(ImGuiMouseButton_Left, ImGuiInputFlags_None, item);
+    if (clicked || g.NavActivateId == item) {
+        if (clicked) {
+            ImGui::SetKeyOwner(ImGuiKey_MouseLeft, item);
+        }
+        ImGui::SetActiveID(item, w);
+        ImGui::SetFocusID(item, w);
+        ImGui::FocusWindow(w);
+        g.ActiveIdUsingNavDirMask |= (1U << ImGuiDir_Left) | (1U << ImGuiDir_Right);
+    }
+    ImRect grab;
+    ImGui::RenderNavCursor(box, item);
+    changed = ImGui::SliderBehavior(box, item, ImGuiDataType_Float, value, &low, &high, format, flags, &grab);
+    if (changed) {
+        ImGui::MarkItemEdited(item);
+    }
+    const float midY = (box.Min.y + box.Max.y) * 0.5f;
+    w->DrawList->AddRectFilled(ImVec2(box.Min.x, midY - 2.0f), ImVec2(box.Max.x, midY + 2.0f), ink(p.track), 2.0f);
+    const float x = std::round(std::clamp((grab.Min.x + grab.Max.x) * 0.5f, box.Min.x + 4.0f, box.Max.x - 4.0f));
+    w->DrawList->AddRectFilled(ImVec2(x - 4.0f, midY - 8.0f), ImVec2(x + 4.0f, midY + 8.0f),
+                               ink(hot && g.ActiveId != item ? p.focus : p.accent), metrics().radiusMark);
+    IMGUI_TEST_ENGINE_ITEM_INFO(item, id, g.LastItemData.StatusFlags);
+    return changed;
+}
+
+} // namespace
+
+bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags) {
+    const Metrics& m = metrics();
+    const float spacing = m.itemSpacingX;
+    const float width = ImGui::CalcItemWidth();
+    const float number = std::min(m.numberField, width * 0.5f);
+    ImGui::BeginGroup();
+    bool changed = sliderTrack(id, value, low, high, format, flags, std::max(16.0f, width - number - spacing));
     ImGui::SameLine(0.0f, spacing);
     ImGui::PushID(id);
     {
@@ -748,6 +786,30 @@ bool slider(const char* id, float* value, float low, float high, const char* for
                                    flags | ImGuiSliderFlags_AlwaysClamp) || changed;
     }
     ImGui::PopID();
+    ImGui::EndGroup();
+    return changed;
+}
+
+bool stops(const char* id, int* value, std::span<const char* const> names) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::CalcItemWidth();
+    const float last = static_cast<float>(names.size() - 1);
+    float v = static_cast<float>(*value);
+    ImGui::BeginGroup();
+    bool changed = sliderTrack(id, &v, 0.0f, last, "%.0f", ImGuiSliderFlags_NoInput, width);
+    const int now = std::clamp(static_cast<int>(std::lround(v)), 0, static_cast<int>(names.size()) - 1);
+    changed = changed && now != *value;
+    *value = now;
+    ImGui::PushFont(uiFont(), metrics().fontCaption);
+    const float line = ImGui::GetTextLineHeight();
+    const float midY = at.y + ImGui::GetFrameHeight() + line * 0.5f;
+    for (std::size_t i = 0; i < names.size(); ++i) { // the first at the left end, the last at the right, the others in the middle
+        const float part = last > 0.0f ? static_cast<float>(i) / last : 0.0f;
+        textAt(ImGui::GetWindowDrawList(), at.x + width * part - textWidth(names[i]) * part, midY, names[i], ink(palette().textMuted));
+    }
+    ImGui::PopFont();
+    ImGui::SetCursorScreenPos(ImVec2(at.x, midY - line * 0.5f));
+    ImGui::Dummy(ImVec2(width, line));
     ImGui::EndGroup();
     return changed;
 }

@@ -545,7 +545,7 @@ void ControlPanel::drawQualityLimits(app::AppSettings* machine) {
                 settings.onChanged();
             }
         }
-        tip("Smooths the edges of the live picture. It is the same setting as in Settings, Rendering.");
+        tip("Smooths the edges of the live picture. It is the same setting as in Settings, Live picture.");
     }
     if (!q.available) {
         return;

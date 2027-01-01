@@ -132,7 +132,7 @@ assistants, you accept each one separately.
 
 **Claude, from Anthropic.** Your messages, notes and attached files, pictures of your scene, and any file Claude reads are
 sent to Anthropic, under the terms of your account. Claude can read the open project, `Documents/AV Gen` and folders you add
-in Settings > Claude > Readable folders. It can search and read web pages, and download pictures, models and textures from
+in Settings > Folders and files. It can search and read web pages, and download pictures, models and textures from
 them into your project.
 
 **Gemini, from Google.** It works through Antigravity CLI, Google's command-line tool, with your Google account.
@@ -145,8 +145,8 @@ them into your project.
   antigravity-support@google.com for that). Google asks you not to submit anything confidential.
 - **Turning that off:** run `agy` in Terminal, type `/config` and switch off Enable Telemetry. Google still uses your data to
   run the service, handle feedback and keep it safe. Google doesn't say whether people can still view it.
-- **Folders it can read:** your project and `Documents/AV Gen`. You can add or remove folders in Settings > Gemini >
-  Readable folders. Passwords, keys and sign-in folders stay closed.
+- **Folders it can read:** your project and `Documents/AV Gen`. You can add or remove folders in Settings > Folders and
+  files. Passwords, keys and sign-in folders stay closed.
 - **Kept on your Mac:** Antigravity CLI keeps its own copy of the chats and pictures in `~/.gemini`.
 - **Set up once:** after you agree and sign in, AV Gen starts Antigravity CLI once in an empty folder so that it can make its own
   files. No message is sent to Gemini.
@@ -167,7 +167,7 @@ them into your project.
   NDI output does not work in it.
 - **A copy you build yourself** asks for the microphone in Terminal's name, because Terminal starts it, and a
   rebuild can make macOS ask again for folders such as the Desktop.
-- **AV Gen has its own Claude sign-in** (Settings > Claude > Accounts), apart from the one in Terminal.
+- **AV Gen has its own Claude sign-in** (Settings > Assistant), apart from the one in Terminal.
 - **Adobe Substance 3D is optional and paid.** If Designer, Painter or Sampler is in Applications, the assistant can use
   it for richer materials. You don't need them, and a normal Creative Cloud plan does not include them. The
   installer explains this and can open Adobe's page; it never installs them.

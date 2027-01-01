@@ -148,7 +148,24 @@ void StudioShell::draw(ShellHost& host, const FrameFacts& frame) {
 
 namespace {
 constexpr const char* kSettingsNested = "settings";
-constexpr ImVec2 kSettingsSize(640.0f, 560.0f);
+constexpr ImVec2 kSettingsSize(880.0f, 620.0f);
+
+// Settings' window, in the look of a pop-up: it has its own heading and no room round its content.
+void pushSettingsLook(ImGuiCond when) {
+    const ImVec2 screen = ImGui::GetMainViewport()->WorkSize;
+    const ImVec2 most(std::max(1.0f, screen.x - 24.0f), std::max(1.0f, screen.y - 24.0f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(kSettingsSize.x, most.x), std::min(kSettingsSize.y, most.y)), when);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(480.0f, most.x), std::min(320.0f, most.y)), most);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, kit::metrics().radiusDialog);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, kit::metrics().radiusDialog);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, palette().dialog);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, palette().dialog);
+}
+void popSettingsLook() {
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+}
 } // namespace
 
 void StudioShell::drawSettings(ShellHost& host) {
@@ -167,9 +184,12 @@ void StudioShell::drawSettings(ShellHost& host) {
             }
             const ImGuiViewport* vp = ImGui::GetMainViewport();
             ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-            ImGui::SetNextWindowSize(kSettingsSize, ImGuiCond_Appearing);
             bool open = true;
-            if (ImGui::BeginPopupModal(id, &open, ImGuiWindowFlags_NoSavedSettings)) {
+            pushSettingsLook(ImGuiCond_Appearing);
+            const bool shown = ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar);
+            popSettingsLook();
+            if (shown) {
+                open = !kit::windowHeader("Settings");
                 draw();
                 if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
                     ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
@@ -195,13 +215,16 @@ void StudioShell::drawSettings(ShellHost& host) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
                             ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(kSettingsSize, ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Settings###studio-settings", &settingsOpen_, ImGuiWindowFlags_NoDocking |
-                                                                         ImGuiWindowFlags_NoCollapse)) {
+    pushSettingsLook(ImGuiCond_FirstUseEver);
+    const bool shown = ImGui::Begin("Settings###studio-settings-window", nullptr,
+                                    ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
+    popSettingsLook();
+    if (shown) {
         // Over every workspace surface (Home brings itself forward each frame): Settings is never behind the page.
         if (ImGui::IsWindowAppearing()) {
             ImGui::SetWindowFocus();
         }
+        settingsOpen_ = !kit::windowHeader("Settings");
         host.drawSettings();
     }
     ImGui::End();

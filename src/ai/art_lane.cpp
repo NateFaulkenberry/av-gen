@@ -1996,11 +1996,11 @@ AppStatus ArtLane::blenderStatusLocked() const {
     if (!artSandboxSupported()) {
         s.reason = "the art agent needs the macOS sandbox (sandbox-exec), which this machine does not have";
     } else if (config_.blender.empty()) {
-        s.reason = "Blender was not found: install it from blender.org, or set its path in Settings > Claude > Agents";
+        s.reason = "Blender was not found: install it from blender.org, or set its path in Settings > Art programs";
     } else if (!executable(config_.blender)) {
         s.reason = fmt::format("Blender at '{}' is not an executable file", config_.blender.string());
     } else if (config_.blenderMcp.empty()) {
-        s.reason = "blender-mcp was not found: install Blender's MCP server, or set its path in Settings > Claude > Agents";
+        s.reason = "blender-mcp was not found: install Blender's MCP server, or set its path in Settings > Art programs";
     } else if (const BlenderMcpInstall install = inspectBlenderMcp(config_.blenderMcp); !install.problem.empty()) {
         s.reason = install.problem;
     } else if (config_.home.empty() || config_.tempParent.empty()) {

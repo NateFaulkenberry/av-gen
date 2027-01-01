@@ -36,7 +36,7 @@ constexpr const char* kProblem = "Problem##studio-failure";
 constexpr const char* kShowName = "E2E Show";
 constexpr const char* kCreateThread = "###create.thread"; // Create's conversation, and the composer under it
 
-constexpr const char* kSettingsWindow = "Settings###studio-settings";
+constexpr const char* kSettingsWindow = "Settings###studio-settings-window";
 
 // What settings.json in this run's own preferences folder says about autosave: "true", "false" or "<absent>".
 std::string savedAutosave() {
@@ -181,15 +181,6 @@ StepResult clickResultLink(Driver& d, const std::string& name) {
 StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
 
 // The window's own close button: Escape does not close Settings.
-StepResult closeSettingsWindow(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName(kSettingsWindow);
-    if (w == nullptr) {
-        return StepResult::fail("Settings has no window");
-    }
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize();
-    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
-}
 
 // Whatever happened, the next Home test starts at Home: close a project this one left open, without saving.
 void backHome(T& t) {
@@ -1365,7 +1356,7 @@ void addProjectTests(std::vector<TestDef>& out) {
         T t("project.autosave-settings", "project", "Autosave is on by default and its switch and interval are kept");
         t.home()
             .screen("Settings > General")
-            .component("Save automatically, Every (minutes)")
+            .component("Save automatically, Every")
             .expect("Settings shows the switch, on, and the interval; clicking the switch saves it as off and the "
                     "interval stays on screen; clicking again saves it as on")
             .tag("real-input")
@@ -1378,7 +1369,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                                   ? std::nullopt
                                   : std::optional<std::string>("no interval field");
                    })
-            .click("Save automatically", exactly(kSettingsWindow, "Save automatically"))
+            .click("Save automatically", byId(kSettingsWindow, "##save-automatically"))
             .waitFor("saved as off", [](Driver&) { return savedAutosave() == "false"; }, "settings.json", 10.0)
             .check("the interval is still there",
                    [](Driver& d) -> std::optional<std::string> {
@@ -1386,9 +1377,9 @@ void addProjectTests(std::vector<TestDef>& out) {
                                   ? std::nullopt
                                   : std::optional<std::string>("the interval field was hidden");
                    })
-            .click("Save automatically again", exactly(kSettingsWindow, "Save automatically"))
+            .click("Save automatically again", byId(kSettingsWindow, "##save-automatically"))
             .waitFor("saved as on", [](Driver&) { return savedAutosave() == "true"; }, "settings.json", 10.0)
-            .step("close Settings", closeSettingsWindow)
+            .step("close Settings", closeSettingsWithButton)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettingsWindow); }, "Settings to close",
                      5.0);
         backHome(t);

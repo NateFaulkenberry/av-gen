@@ -20,7 +20,7 @@ constexpr std::string_view kRootsRecovery = "start the session with --root <dir>
 // What an assistant is told when it asks for a file it may not have: what the person can do, in words it can pass on.
 constexpr std::string_view kStudioRecovery =
     "Tell the person plainly what they can do: move the file into the project's folder or into Documents/AV Gen, add its "
-    "folder with Add folder... under Readable folders in Settings, import the file into the project themselves, or attach it "
+    "folder with Add a folder... in Settings > Folders and files, import the file into the project themselves, or attach it "
     "to a message. session.info lists what may be read now (permissions.readableFolders). Some places stay closed whatever is "
     "listed there";
 
@@ -480,8 +480,8 @@ PathResult PathPolicy::read(std::string_view given, Purpose purpose) const {
             return std::unexpected(refusal(
                 ai::ToolErrorCode::PermissionDenied,
                 fmt::format("'{}' goes through a link that leads outside every folder this session may read", given),
-                "use a real file: have the person copy it into the project or into a folder listed under Readable "
-                "folders in Settings; a link never widens what may be read",
+                "use a real file: have the person copy it into the project or into a folder listed in "
+                "Settings > Folders and files; a link never widens what may be read",
                 nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}, {"link", true}}));
         }
         if (named && leadsOut && !studio) {

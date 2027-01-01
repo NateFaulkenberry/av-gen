@@ -45,7 +45,7 @@ inline constexpr const char* kInstallDocsUrl = "https://code.claude.com/docs/en/
 inline constexpr const char* kMinimumVersion = "2.1.318";
 // What the UI says about the active account (U-20: the assistant runs on it).
 inline constexpr const char* kActiveNotUsedYet = "The assistant runs on this account.";
-// What Settings > Claude says when no account is active.
+// What Settings > Assistant says when no account is active.
 inline constexpr const char* kNoActiveAccount = "Add an account to use the assistant.";
 
 // ---- the settings section (`AppSettings::claude`) --------------------------------------------------------------------
@@ -56,7 +56,7 @@ struct AccountRecord {
     friend bool operator==(const AccountRecord&, const AccountRecord&) = default;
 };
 
-// ADR-2451 (C2 Piece 6): one delegated agent's switch, model and effort (Settings > Claude > Agents). `model` is an alias
+// ADR-2451 (C2 Piece 6): one delegated agent's switch, model and effort (Settings > Agents). `model` is an alias
 // Claude Code resolves ("fable", "opus", "sonnet", "haiku") or a full model name; `effort` is one of `kAgentEfforts`.
 struct AgentChoice {
     bool enabled = true;
@@ -79,7 +79,7 @@ inline constexpr int kAgentsAtOnceDefault = 3;
 [[nodiscard]] bool validModelName(std::string_view model);
 [[nodiscard]] bool validEffort(std::string_view effort);
 
-// ADR-2419 (C2 Piece 3) and ADR-2451: Settings > Claude > Agents. The engine and art agents' switches, models and effort;
+// ADR-2419 (C2 Piece 3) and ADR-2451: Settings > Agents. The engine and art agents' switches, models and effort;
 // how many run at once; and the art agent's Blender and blender-mcp ("" = found where they usually are). Studio never
 // installs either Blender; without both the art agent has no Blender tools and Settings says why.
 struct AgentSettings {
@@ -99,7 +99,7 @@ struct AgentSettings {
     friend bool operator==(const AgentSettings&, const AgentSettings&) = default;
 };
 
-// ADR-3085: Settings > Claude > Readable folders. Folders the assistant (the orchestrator and the engine agent) may list,
+// ADR-3085: Settings > Folders and files. Folders the assistant (the orchestrator and the engine agent) may list,
 // search and read, everything under them included; never write. Entries are "~", "~/..." or absolute paths, kept as
 // written (the default names ~/Documents/AV Gen of whoever runs Studio). Which entries are usable, and the places that stay
 // closed whatever this says, are ai/file_access.hpp's to decide at each launch.

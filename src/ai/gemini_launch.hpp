@@ -101,7 +101,7 @@ inline constexpr const char* kGeminiNotGoogles =
 [[nodiscard]] std::string geminiUnchecked(std::string_view version, bool claudeToo);
 
 inline constexpr const char* kGeminiSignedOut =
-    "Gemini was not started. Your Google sign-in is missing or has run out. Open Settings > Gemini, sign in, and send your message "
+    "Gemini was not started. Your Google sign-in is missing or has run out. Open Settings > Assistant, sign in, and send your message "
     "again.";
 
 // `codesign`'s word on a program: whole, and satisfying `requirement`. A yes is kept for as long as the file stays the same.

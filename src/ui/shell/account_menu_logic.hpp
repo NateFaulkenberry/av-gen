@@ -38,7 +38,7 @@ struct AccountMenu {
     std::string footer = app::claude::kActiveNotUsedYet; // the assistant runs on the active account (U-20)
     // Installed by the host.
     std::function<void(const std::string& id)> choose;
-    std::function<void()> manage; // Settings > Claude
+    std::function<void()> manage; // Settings > Assistant
     std::function<void()> opened; // the menu opened: check the accounts again
 };
 

@@ -22,9 +22,9 @@ struct AssistantWords {
 
 [[nodiscard]] constexpr const AssistantWords& assistantWords(AssistantKind kind) {
     constexpr static AssistantWords kClaude{"claude", "Claude", "Claude Code", "the Claude account", "the Claude account reached its usage limit",
-                                            "Claude Code is not signed in on this account", "Settings > Claude"};
+                                            "Claude Code is not signed in on this account", "Settings > Assistant"};
     constexpr static AssistantWords kGemini{"gemini", "Gemini", "Gemini", "your Google account", "your Google account reached its Gemini usage limit",
-                                            "Antigravity CLI is not signed in", "Settings > Gemini"};
+                                            "Antigravity CLI is not signed in", "Settings > Assistant"};
     return kind == AssistantKind::Gemini ? kGemini : kClaude;
 }
 

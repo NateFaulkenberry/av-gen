@@ -22,6 +22,7 @@
 
 #include <imgui.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -81,6 +82,12 @@ int pageBar(const char* id, std::string_view title, std::string_view summary, st
 // A line that needs reading, in a box under the page bar. Returns the button pressed, or -1.
 int pageNotice(const char* id, Tone tone, std::string_view text, std::span<const PageAction> actions = {});
 
+// The top of a window that is no page (Settings): its title and its close mark, over a line. True when it is to close. The
+// window has no title bar and no padding; it is moved by this.
+bool windowHeader(const char* title);
+// A field to search in, with its mark; `width` -1 fills the row. True when the words changed.
+bool searchBox(const char* id, const char* hint, char* text, std::size_t size, float width = -1.0f);
+
 // The rest of the page: it scrolls, with the page's margins.
 bool beginPageBody(const char* id);
 void endPageBody();
@@ -103,7 +110,7 @@ struct Heading {
 };
 struct Card {
     const char* id = "";
-    std::string_view title;
+    std::string_view title; // empty, and it does not fold: no heading
     Heading state;
     bool folds = true;
     bool startsOpen = true;
@@ -139,6 +146,8 @@ bool radio(const char* label, bool on);
 bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags = 0);
 // A slider and its number, which can be dragged or typed in. One item for IsItemActive and IsItemDeactivatedAfterEdit.
 bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags = 0);
+// One of a few named steps on a line, the names under it.
+bool stops(const char* id, int* value, std::span<const char* const> names);
 // A level, and its number in a fixed place (empty: the bar alone). `colour` 0: the meter's.
 void meter(float fraction, std::string_view number = {}, ImU32 colour = 0);
 

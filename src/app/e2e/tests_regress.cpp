@@ -151,56 +151,6 @@ void writeFile(const std::filesystem::path& file, const std::string& bytes) {
     std::ofstream(file, std::ios::binary) << bytes;
 }
 
-// Settings' combos carry no label of their own: the Model column's are the unlabelled controls under the "Model" header,
-// top to bottom (Orchestrator, Engine agent, Art agent).
-std::pair<float, float> modelComboAt(Driver& d, int row, const char* column = "Model") {
-    float headerX = 0.0f;
-    float headerY = 0.0f;
-    for (const Item& it : d.items().items()) {
-        if (it.window.find("settings-content") != std::string::npos && it.shown() == column) {
-            headerX = it.rect.x0;
-            headerY = it.rect.y1;
-        }
-    }
-    std::vector<const Item*> found;
-    for (const Item& it : d.items().items()) {
-        if (it.window.find("settings-content") != std::string::npos && !it.labelled && it.reachable() &&
-            std::abs(it.rect.x0 - headerX) < 6.0f && it.rect.y0 > headerY) {
-            found.push_back(&it);
-        }
-    }
-    std::sort(found.begin(), found.end(), [](const Item* a, const Item* b) { return a->rect.y0 < b->rect.y0; });
-    if (headerX == 0.0f || static_cast<int>(found.size()) <= row) {
-        return {-1.0f, -1.0f};
-    }
-    return {found[static_cast<std::size_t>(row)]->centre().x, found[static_cast<std::size_t>(row)]->centre().y};
-}
-
-// Wheels Settings > Claude down, one notch at a time, until the Agents table's header and its rows 0..`lastRow` are in view:
-// how far that is depends on what the page shows above the table.
-StepResult scrollToAgents(Driver& d, int lastRow) {
-    const ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (w == nullptr) {
-        return StepResult::fail("Settings has no window");
-    }
-    if (d.phase() == 0) {
-        if (modelComboAt(d, lastRow).first >= 0.0f) {
-            d.setNum("_notches", 0.0);
-            return StepResult::done();
-        }
-        d.setNum("_notches", d.num("_notches") + 1.0);
-        if (d.num("_notches") > 40.0) {
-            return StepResult::fail("the Agents table did not come into view");
-        }
-    }
-    const StepResult r = d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -1.0f, 1);
-    if (r.state != StepState::Done) {
-        return r;
-    }
-    d.setPhase(0);
-    return StepResult::running("scrolling to the Agents table");
-}
-
 std::string fakeClaudeLog(Driver& d) {
     std::ifstream in(d.outDir() / "fake-claude.jsonl");
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -335,48 +285,26 @@ std::size_t countEvents(Driver& d, const std::string& event) {
     return n;
 }
 
-// Settings > Claude > Agents, the orchestrator's Model and Effort chosen by pointer, then Settings closed.
+// Settings > Agents, the orchestrator's Model and Effort chosen by pointer, then Settings closed.
 T& chooseOrchestrator(T& t, const std::string& model, const std::string& effort) {
     t.key("Cmd+,", "Cmd+,")
         .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-        .click("Claude", exactly(kSettings, "Claude"))
-        .frames("the page", 6)
-        .step("scroll to the Agents table",
-              [](Driver& d) { return scrollToAgents(d, 0); },
-              15.0)
-        .frames("settled", 4);
-    for (const auto& [column, choice] : {std::pair<const char*, std::string>{"Model", model}, {"Effort", effort}}) {
-        t.step(std::string(column) + " combo",
-               [column](Driver& d) {
-                   const auto [x, y] = modelComboAt(d, 0, column);
-                   return x < 0.0f ? StepResult::fail("the combo is not on screen") : d.clickAt(x, y);
-               })
+        .click("Agents", exactly(kSettings, "Agents"))
+        .frames("the page", 6);
+    for (const auto& [combo, choice] : {std::pair<const char*, std::string>{"##model", model}, {"##effort", effort}}) {
+        t.click(combo, withIndex(byId(kSettings, combo), 0))
             .frames("the list opens", 3)
             .click(choice, exactly("##Combo_", choice))
             .frames("applies", 4);
     }
-    return t.step("click Settings' close box",
-                  [](Driver& d) {
-                      ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-                      if (w == nullptr) {
-                          return StepResult::fail("Settings has no window");
-                      }
-                      if (d.phase() == 0) {
-                          const ImGuiStyle& st = ImGui::GetStyle();
-                          const ImRect bar = w->TitleBarRect();
-                          const float sz = ImGui::GetFontSize();
-                          d.setNum("_closeX", bar.Max.x - st.FramePadding.x - sz * 0.5f);
-                          d.setNum("_closeY", bar.Min.y + st.FramePadding.y + sz * 0.5f);
-                      }
-                      return d.clickAt(static_cast<float>(d.num("_closeX")), static_cast<float>(d.num("_closeY")));
-                  })
+    return t.step("close Settings", closeSettingsWithButton)
         .waitFor("Settings is closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 3.0);
 }
 
 void addModelSwitchTests(std::vector<TestDef>& out) {
     {
         T t("regress.model-switch-next-message", "regress", "a model and effort changed in Settings apply to the next message, resumed, and the chat says so once");
-        t.screen("Settings > Claude, Create > thread")
+        t.screen("Settings > Assistant, Create > thread")
             .component("orchestrator model and effort, session restart, status notice")
             .expect("after a message under Haiku/Low, switching to Sonnet/High launches nothing by itself; the next message "
                     "starts Claude with --model sonnet --effort high and --resume of the same conversation, and the thread "
@@ -453,7 +381,7 @@ void addModelSwitchTests(std::vector<TestDef>& out) {
     }
     {
         T t("regress.model-switch-mid-turn", "regress", "a model changed while a turn runs does not touch that turn; the next message uses it");
-        t.screen("Settings > Claude, Create > thread")
+        t.screen("Settings > Assistant, Create > thread")
             .component("orchestrator model, running turn, session restart")
             .expect("switching to Opus while a slow turn runs neither kills nor restarts Claude; the turn finishes; "
                     "the next message launches --model opus with --resume, after the notice \"Model: Sonnet -> Opus\" (once)")
@@ -803,7 +731,7 @@ void addRegressTests(std::vector<TestDef>& out) {
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
             .check("Settings is in front", [](Driver& d) { return windowOnTopAndClickable(d, kSettings); })
             .capture("regress-settings-over-new-project")
-            .hover("the pointer reaches a control inside Settings", exactly(kSettings, "Rendering"))
+            .hover("the pointer reaches a control inside Settings", exactly(kSettings, "Live picture"))
             .key("Escape closes Settings", "Escape")
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 3.0)
             .check("the sheet is still up", [](Driver& d) -> std::optional<std::string> {
@@ -1847,11 +1775,11 @@ void addRegressTests(std::vector<TestDef>& out) {
                      "the orchestrator to receive the message", 30.0)
             .take());
 
-    // Settings > Claude > Agents offered only Opus, Sonnet and Haiku (kAgentModels predates Fable). Choose Fable on all
+    // Settings > Agents offered only Opus, Sonnet and Haiku (kAgentModels predates Fable). Choose Fable on all
     // three rows with the pointer; it must be saved and reach `claude --model` and the agents file the fake Claude gets.
     {
-        T t("regress.settings-fable-model", "regress", "Settings > Claude > Agents offers Fable on every row, and it reaches claude");
-        t.screen("Settings > Claude > Agents")
+        T t("regress.settings-fable-model", "regress", "Settings > Agents offers Fable on every row, and it reaches claude");
+        t.screen("Settings > Agents")
             .component("model combos")
             .expect("each of the Orchestrator, Engine agent and Art agent rows lists Fable; choosing it is saved in the "
                     "settings (orchestrator, engine and art) and the next message gives the engine and art agents fable in the agents file")
@@ -1862,17 +1790,10 @@ void addRegressTests(std::vector<TestDef>& out) {
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-            .click("Claude", exactly(kSettings, "Claude"))
-            .frames("the page", 6)
-            .step("scroll to the Agents table",
-                  [](Driver& d) { return scrollToAgents(d, 2); },
-                  15.0)
-            .frames("settled", 4);
+            .click("Agents", exactly(kSettings, "Agents"))
+            .frames("the page", 6);
         for (int row = 0; row < 3; ++row) {
-            t.step("model combo " + std::to_string(row), [row](Driver& d) {
-                const auto [x, y] = modelComboAt(d, row);
-                return x < 0.0f ? StepResult::fail("the Model column's combo is not on screen") : d.clickAt(x, y);
-            })
+            t.click("model combo " + std::to_string(row), withIndex(byId(kSettings, "##model"), row))
                 .frames("the list opens", 3)
                 .check("Fable is listed",
                        [](Driver& d) -> std::optional<std::string> {

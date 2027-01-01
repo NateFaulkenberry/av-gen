@@ -2034,7 +2034,7 @@ void registerParameterTools(ToolRegistry& registry) {
     // session's PathPolicy and held to its roots, so a wrong answer is refused rather than written.
     addContract(registry, "project.list", "List projects",
         "Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents "
-        "read (Readable folders in Settings), by name: a folder holding <name>/<name>.json. `writable` says "
+        "read (Settings > Folders and files), by name: a folder holding <name>/<name>.json. `writable` says "
         "which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import "
         "a model from it), not to open or save. Use this before opening one rather than guessing a name.",
         noArgs(), needs(readOnly(), {"read"}),

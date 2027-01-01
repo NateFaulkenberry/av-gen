@@ -13,7 +13,7 @@
 //                  "undo": true,                   optional: Edit > Undo once the iteration finishes Done
 //                  "maxSeconds": 240 } ] }
 //
-// What launches Claude Code is Studio's own path: ControlPlane::setClaude with `claude` found as Settings > Claude finds
+// What launches Claude Code is Studio's own path: ControlPlane::setClaude with `claude` found as Settings > Assistant finds
 // it, the active account's own CLAUDE_CONFIG_DIR under the preferences, the shared transcripts folder, the model and
 // effort from settings.json; the relay is the attach helper (`api::runAttachRelay`, what `avgen mcp --attach` runs).
 // This file never opens, reads or passes a credential: Claude Code reads its own account folder.

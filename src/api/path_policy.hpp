@@ -31,7 +31,7 @@
 //      that takes a file therefore takes an id too, with no resolution of its own. Other `asset://` schemes
 //      are refused with `Unsupported` (`asset://engine/` is reserved).
 //
-// Studio's assistant has one thing more (ADR-3192): the folders the person lists in Settings > Claude > Readable folders,
+// Studio's assistant has one thing more (ADR-3192): the folders the person lists in Settings > Folders and files,
 // and the places that stay closed whatever Settings says, from the same function that builds each Claude launch's rules
 // (ai::resolveReadAccess, through ControlPlane::readAccessNow). They are asked for at each call, so a changed setting
 // holds from the next one.

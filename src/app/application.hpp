@@ -1296,7 +1296,7 @@ private:
     AppSettings settings_;
     std::filesystem::path settingsPath_;
     void saveSettings();
-    // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
+    // ADR-2298: the Claude accounts (Settings > Assistant and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
     // ADR-3400: the person's Antigravity CLI, and which assistant they chose. After `settings_` for the same reason.
