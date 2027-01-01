@@ -210,14 +210,6 @@ fs::path locateSampler(std::string_view configured) {
     return executable(samplerExecutable(app)) ? app : fs::path{};
 }
 
-std::string samplerNetworkProfile(const std::string& runMark) {
-    return std::string("(version 1)\n") +
-           ";; AV Gen: Substance 3D Sampler as a normal launch, with no outbound network (nothing of an image leaves).\n"
-           "(allow default)\n"
-           "(deny network-outbound (remote ip))\n" +
-           runMarkRule(runMark);
-}
-
 const std::string& samplerScript() {
     static const std::string s = kScript;
     return s;
@@ -327,7 +319,7 @@ SamplerStatus SamplerLane::status() const {
     SamplerStatus s;
     s.installed = !c.app.empty();
     if (!artSandboxSupported()) {
-        s.reason = "Substance 3D Sampler runs with its network closed by the macOS sandbox (sandbox-exec), which this "
+        s.reason = "Substance 3D Sampler runs with its network and the person's files closed by the macOS sandbox (sandbox-exec), which this "
                    "machine does not have";
     } else if (c.app.empty()) {
         s.reason = "Substance 3D Sampler was not found: install it with Adobe Creative Cloud";
@@ -485,10 +477,24 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     fs::remove_all(runDir, ec);
     fs::create_directories(runDir / "export", ec);
     fs::create_directories(runDir / "project", ec);
+    // Sampler opens Studio's copy of the picture, not the project's file, which a script that still runs could change
+    // after it was checked (ADR-3457).
+    const fs::path ownImage = runDir / ("image" + lower(image.extension().string()));
+    {
+        const auto from = openRunFolder(image.parent_path());
+        const auto to = openRunFolder(runDir);
+        const Result<void> copied = !from ? Result<void>(std::unexpected(from.error()))
+                                    : !to ? Result<void>(std::unexpected(to.error()))
+                                          : keepRunFile(*from, image.filename().string(), *to, ownImage.filename().string(), "");
+        if (!copied) {
+            fs::remove_all(runDir, ec);
+            return refused(ToolErrorCode::InvalidArguments, "the picture could not be read: " + copied.error().message);
+        }
+    }
     const fs::path result = runDir / "result.json";
     // Only Sampler's own programs are stopped by the mark: what it asks of Creative Cloud's services is the person's.
     const RunProcesses mine{.mark = newRunMark(), .within = c.app};
-    const json job{{"image", image.string()},
+    const json job{{"image", ownImage.string()},
                    {"name", name},
                    {"method", method},
                    {"size", size},
@@ -499,7 +505,13 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     {
         std::ofstream(runDir / "job.json") << job.dump(2);
         std::ofstream(runDir / "job.py") << samplerScript();
-        std::ofstream(runDir / "network.sb") << samplerNetworkProfile(mine.mark);
+        const auto wall = personalWallProfile(
+            {.home = c.home, .job = runDir, .readRoots = {resolvedPath(c.app)}, .denyNetwork = true, .runMark = mine.mark});
+        if (!wall) {
+            fs::remove_all(runDir, ec);
+            return refused(ToolErrorCode::Internal, wall.error().message);
+        }
+        std::ofstream(runDir / "wall.sb") << *wall;
     }
     const fs::path outRel = fs::path("art") / "materials" / name;
     const fs::path recipeRel = fs::path("art") / "src" / "sampler" / (name + ".recipe.json");
@@ -514,7 +526,7 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     }
     env.push_back("AVGEN_SAMPLER_JOB=" + (runDir / "job.json").string());
     const auto began = std::chrono::steady_clock::now();
-    auto pid = spawnGroup(sandboxedArgv(runDir / "network.sb",
+    auto pid = spawnGroup(sandboxedArgv(runDir / "wall.sb",
                                         {samplerExecutable(c.app).string(), "--run-script-silent", (runDir / "job.py").string()}),
                           env, runDir, runDir / "sampler.log");
     if (!pid) {

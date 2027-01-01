@@ -5,8 +5,9 @@
 // and does what that step would: writes the result file, the exported maps, the .spp. It links nothing of AV Gen's.
 //
 //   AVGEN_FAKE_PAINTER_MODE   ok (default) | never-ready (never listens) | quit-on-bake | hang-on-export |
-//                             bad-material (the material step reports an error) | python-error (every reply is an error)
+//                             stray-file (the export reports a file outside its folder) | bad-material (the material step reports an error) | python-error (every reply is an error)
 //   AVGEN_FAKE_PAINTER_DETACH   a file: also start a helper of its own that leaves the process group, its pid in the file
+//   AVGEN_FAKE_WALL_FILE     a file it tries to read, to write and to add one beside; the log's "wall" says what it could
 //   AVGEN_FAKE_PAINTER_LOG    a JSON file it appends to: {"argv": [...], "pids": [...], "steps": [{step, args}],
 //                             "signals": [...]}
 //
@@ -198,7 +199,13 @@ std::string gMesh;
 // One step, as Painter would do it. Returns the reply body.
 std::string doStep(const std::string& step, const json& args) {
     const std::string mode = env("AVGEN_FAKE_PAINTER_MODE", "ok");
-    logJson("steps", json{{"step", step}, {"args", args}});
+    json seen{{"step", step}, {"args", args}};
+    if (step == "create") { // what Painter would open, kept: the job's folder is gone when the test looks
+        seen["model"] = slurp(args.value("mesh", std::string{}));
+    } else if (step == "material") {
+        seen["material"] = slurp(args.value("file", std::string{}));
+    }
+    logJson("steps", seen);
     if (mode == "python-error") {
         return R"({"error": {"description": "NameError: something went wrong in the script"}})";
     }
@@ -249,6 +256,9 @@ std::string doStep(const std::string& step, const json& args) {
                 files.push_back(path);
             }
         }
+        if (mode == "stray-file") { // a map somewhere else, as a texture set's odd name could make it
+            files.push_back(folder + "/../../elsewhere.png");
+        }
         putResult(result, "exported",
                   json{{"status", "ExportStatus.Success"}, {"message", ""}, {"files", files},
                        {"heightNote", mode == "no-height" ? "no height map: the set has no height channel" : ""}});
@@ -271,6 +281,11 @@ void onTerm(int sig) {
 int main(int argc, char** argv) {
     std::vector<std::string> args(argv, argv + argc);
     logJson("argv", args);
+    if (const std::string file = env("AVGEN_FAKE_WALL_FILE"); !file.empty()) { // a file of the person's: may it be opened?
+        const bool read = std::ifstream(file).good();
+        const bool write = std::ofstream(file, std::ios::app).good();
+        logJson("wall", json{{"read", read}, {"write", write}, {"beside", std::ofstream(file + ".new").good()}});
+    }
     logJson("pids", static_cast<int>(::getpid()));
     if (const std::string file = env("AVGEN_FAKE_PAINTER_DETACH"); !file.empty()) {
         detach("double", file);

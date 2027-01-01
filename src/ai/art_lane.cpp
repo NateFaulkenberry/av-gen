@@ -1951,11 +1951,17 @@ void ArtLane::configure(ArtLaneConfig config) {
     if (painter.materialLibrary.empty()) {
         painter.materialLibrary = config.materialLibrary;
     }
+    if (painter.home.empty()) {
+        painter.home = config.home;
+    }
     if (painter.tempParent.empty()) {
         painter.tempParent = config.tempParent;
     }
     painter_.configure(std::move(painter));
     SamplerConfig sampler = config.sampler;
+    if (sampler.home.empty()) {
+        sampler.home = config.home;
+    }
     if (sampler.tempParent.empty()) {
         sampler.tempParent = config.tempParent;
     }
@@ -2773,21 +2779,22 @@ api::CallResult ArtLane::callPainter(const std::string& tool, const json& argume
         project = project_;
     }
     json args = arguments;
-    // Painter loads OBJ or FBX. A GLB (what Blender and Houdini hand over) is converted by Studio's own fixed Blender
-    // script, in the art sandbox, into art/work/<asset>/<asset>_painter.obj; the agent's code is never involved.
+    // Painter is given an OBJ. A GLB (what Blender and Houdini hand over) or an FBX is converted by Studio's own fixed
+    // Blender script, in the art sandbox, into art/work/<asset>/<asset>_painter.obj; the agent's code is never involved.
     if (tool == "painter.texture" && args.is_object() && args.contains("mesh") && args.at("mesh").is_string() &&
         args.contains("asset") && args.at("asset").is_string() && !project.empty()) {
         const fs::path given{args.at("mesh").get<std::string>()};
         std::string ext = given.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         const std::string asset = args.at("asset").get<std::string>();
-        if ((ext == ".glb" || ext == ".gltf") && plainAssetName(asset)) {
+        const bool fbx = ext == ".fbx"; // it can name pictures anywhere, and Painter opens only what Studio wrote (ADR-3457)
+        if ((ext == ".glb" || ext == ".gltf" || fbx) && plainAssetName(asset)) {
             if (!painter_.status().available) {
                 return painter_.call(tool, args, project, cancelled); // refuses with Painter's own reason
             }
             if (!status().apps.available("blender")) {
                 return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,
-                                                          "Painter takes OBJ or FBX, and Blender is not available to convert this GLB",
+                                                          fmt::format("Painter takes an OBJ, and Blender is not available to convert this {}", fbx ? "FBX" : "GLB"),
                                                           "export the model as OBJ from the application that made it", nullptr});
             }
             const fs::path root = resolvedPath(project);
@@ -2799,7 +2806,7 @@ api::CallResult ArtLane::callPainter(const std::string& tool, const json& argume
             }
             const fs::path obj = root / "art" / "work" / asset / (asset + "_painter.obj");
             fs::create_directories(obj.parent_path(), ec);
-            const json paths{{"in", glb.string()}, {"out", obj.string()}};
+            const json paths{{"in", glb.string()}, {"out", obj.string()}, {"fbx", fbx}};
             std::string b64;
             {
                 static constexpr char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -2814,13 +2821,22 @@ api::CallResult ArtLane::callPainter(const std::string& tool, const json& argume
                     b64 += i + 2 < raw.size() ? kB64[v & 63] : '=';
                 }
             }
-            const std::string script = fmt::format(R"PY(# Studio's GLB to OBJ conversion for Painter (fixed)
-import base64, json, bpy
+            const std::string script = fmt::format(R"PY(# Studio's model to OBJ conversion for Painter (fixed)
+import base64, json, os, bpy
 _p = json.loads(base64.b64decode('{}').decode('utf-8'))
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=_p['in'])
-bpy.ops.wm.obj_export(filepath=_p['out'], export_materials=False, export_uv=True, export_normals=True,
-                      export_material_groups=True)
+if not _p['fbx']:
+    bpy.ops.import_scene.gltf(filepath=_p['in'])
+elif hasattr(bpy.types, 'WM_OT_fbx_import'):
+    bpy.ops.wm.fbx_import(filepath=_p['in'])
+else:
+    bpy.ops.import_scene.fbx(filepath=_p['in'])
+# An FBX keeps its materials' names: Painter makes a texture set of each.
+bpy.ops.wm.obj_export(filepath=_p['out'], export_materials=_p['fbx'], export_uv=True, export_normals=True,
+                      export_material_groups=not _p['fbx'])
+_m = os.path.splitext(_p['out'])[0] + '.mtl'
+if os.path.exists(_m):
+    os.remove(_m)
 result = {{'obj': _p['out']}}
 )PY",
                                                    b64);
@@ -2828,7 +2844,7 @@ result = {{'obj': _p['out']}}
             if (!converted.success) {
                 return api::CallResult::refused(
                     ToolError{converted.error ? converted.error->code : ToolErrorCode::Internal,
-                              "the GLB could not be converted for Painter: " + (converted.error ? converted.error->message : std::string{}),
+                              "the model could not be converted for Painter: " + (converted.error ? converted.error->message : std::string{}),
                               "export the model as OBJ instead", nullptr});
             }
             if (!fs::is_regular_file(obj, ec)) {

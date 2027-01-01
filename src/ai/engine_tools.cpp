@@ -7,6 +7,7 @@
 #include "ai/signal_source_tools.hpp"
 #include "ai/sound_rule.hpp"
 #include "api/answer_parts.hpp"
+#include "ai/file_access.hpp"
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
 #include "api/gltf_sidecars.hpp"
@@ -15,6 +16,7 @@
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
 #include "api/path_policy.hpp"
+#include "api/project_places.hpp"
 #include "assets/asset_catalog.hpp"
 #include "assets/asset_inspect.hpp"
 #include "assets/asset_notes.hpp"
@@ -2652,7 +2654,7 @@ void registerParameterTools(ToolRegistry& registry) {
         [](const json&, ToolContext& ctx) -> ToolResult {
             json found = json::array();
             std::error_code ec;
-            for (const std::filesystem::path& root : ctx.paths().searchRoots()) {
+            for (const std::filesystem::path& root : ctx.paths().walkRoots()) {
                 if (!std::filesystem::is_directory(root, ec)) {
                     continue;
                 }
@@ -2688,7 +2690,7 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             std::error_code ec;
             std::filesystem::path file;
-            for (const std::filesystem::path& root : ctx.paths().searchRoots()) {
+            for (const std::filesystem::path& root : ctx.paths().walkRoots()) {
                 if (!std::filesystem::is_directory(root, ec)) {
                     continue;
                 }
@@ -2775,7 +2777,17 @@ void registerParameterTools(ToolRegistry& registry) {
         }
         const std::filesystem::path folder = ctx.paths().projectFolder();
         if (!folder.empty() && ctx.paths().forRead(folder.string())) {
-            roots.push_back(folder);
+            // ADR-3457: in a folder that holds far more than this project, its own folders and the files it names.
+            for (const std::filesystem::path& place : api::projectPlaces(folder)) {
+                roots.push_back(place);
+            }
+            if (api::sharedPlace(folder)) {
+                for (const std::filesystem::path& file : ctx.engine().referencedFiles()) {
+                    if (ai::pathWithin(file, folder)) {
+                        roots.push_back(file);
+                    }
+                }
+            }
         }
         auto found = assets::catalogAssets(roots, folder, 2000, cut);
         if (found && ctx.paths().hasReadableFolders()) {
@@ -3385,7 +3397,7 @@ void registerParameterTools(ToolRegistry& registry) {
             std::error_code ec;
             std::vector<std::filesystem::path> searched;
             if (named.empty()) {
-                searched = ctx.paths().searchRoots();
+                searched = ctx.paths().walkRoots();
             } else {
                 const auto folder = ctx.paths().forImport(named);
                 if (!folder) {
