@@ -459,7 +459,7 @@ TEST_CASE("Render page: a render in the queue can be taken out of it", "[ui][ren
 
 TEST_CASE("Render page: a number typed is this render's, and the mark beside it takes it back to the project's", "[ui][render][render-page][real-input]") {
     Page p;
-    p.click("##w");
+    p.click("##width");
     ImGui::GetIO().AddInputCharactersUTF8("1280");
     p.frames(3);
     CHECK(p.page->form().width == 1280);

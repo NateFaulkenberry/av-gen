@@ -14,7 +14,7 @@ using ui::shell::WorkspaceId;
 
 TEST_CASE("Home: a press on a project's card opens that project", "[ui][studio][home][real-input][adr3453]") {
     Studio s({1440.0f, 900.0f}, WorkspaceId::Home);
-    const fs::path older = s.recent("Slow Tide", 1'700'000'000);
+    const fs::path older = s.recentProject("Slow Tide", 1'700'000'000);
     (void)s.recent("Night Harbour", 1'700'000'100);
     s.page.frames(4);
     REQUIRE(s.page.find("##recent", 1) != nullptr);
@@ -22,7 +22,7 @@ TEST_CASE("Home: a press on a project's card opens that project", "[ui][studio][
     CHECK(s.page.cut() == "");
     s.page.click("##recent", 1); // the newest is first
     REQUIRE(s.until([&] { return s.rig.store.session.projectOpen() && !s.rig.controller->busy(); }));
-    CHECK(fs::path(s.rig.store.session.project.file).filename() == older.filename());
+    CHECK(fs::path(s.rig.store.session.project.file) == older);
 }
 
 TEST_CASE("Home: a project that is not there is found again, or taken off the page", "[ui][studio][home][real-input][adr3453]") {
@@ -141,6 +141,7 @@ TEST_CASE("Overview: a draft is kept by its button, and its text stays", "[ui][s
     s.project("Night Harbour", {{"creativeDirection", {{"look", {{"text", "deep blue"}, {"status", "draft"}}}}}});
     CHECK(st::directionWord("look") == "Draft");
     CHECK(s.page.shows("1 draft"));
+    REQUIRE(s.page.find("Keep##direction-look") != nullptr);
     REQUIRE_FALSE(s.page.find("Keep##direction-look")->disabled);
     s.page.click("Keep##direction-look");
     REQUIRE(s.until([&] { return s.rig.engine.creativeDirection().toJson()["look"]["status"] == "yours"; }));

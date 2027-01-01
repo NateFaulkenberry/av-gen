@@ -19,7 +19,8 @@ struct Studio {
     st::SurfaceState ui;
     st::SurfaceHost host;
     Page page;
-    explicit Studio(ImVec2 size, WorkspaceId on) : page(size) {
+    WorkspaceId on; // the page looked at: with no shell, nothing else lands an opened project on it
+    explicit Studio(ImVec2 size, WorkspaceId shown) : page(size), on(shown) {
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         rig.store.workspace.current = on;
         page.body = [this] {
@@ -50,20 +51,42 @@ struct Studio {
         rig.recent.opened(file, when);
         return file;
     }
+    void close() {
+        REQUIRE(rig.controller->close());
+        REQUIRE(rig.until([&] { return !rig.store.session.projectOpen() && !rig.controller->busy(); }));
+    }
+    void opened() {
+        const bool there = rig.until([&] { return rig.store.session.projectOpen() && !rig.controller->busy() && rig.controller->projectState().is_object(); });
+        INFO((rig.controller->failure() ? rig.controller->failure()->title + ": " + rig.controller->failure()->error.message : std::string("no failure")));
+        INFO("asks " << (rig.controller->pendingAsk() ? rig.controller->pendingAsk()->title : std::string("nothing")));
+        REQUIRE(there);
+        (void)rig.store.setWorkspace(on); // refused on Home, which has no project open
+        page.frames(4);
+    }
+    // A project that opens, made and closed again.
+    fs::path recentProject(const char* name, std::int64_t when) {
+        project(name);
+        const fs::path file = rig.store.session.project.file;
+        close();
+        rig.recent.opened(file, when);
+        return file;
+    }
     void project(const char* name) {
         st::NewProjectRequest r;
         r.name = name;
         r.location = rig.projects;
         REQUIRE(rig.controller->newProject(r));
-        REQUIRE(rig.until([&] { return rig.store.session.projectOpen() && !rig.controller->busy() && rig.controller->projectState().is_object(); }));
-        page.frames(4);
+        opened();
     }
     // A project whose files hold `more` on top of what a new one has: it is made, closed, changed on disk and opened.
-    void project(const char* name, const json& more, const json& scene = nullptr) {
+    // `put` lays more files in its folder.
+    void project(const char* name, const json& more, const json& scene = nullptr, const std::function<void(const fs::path&)>& put = {}) {
         project(name);
         const fs::path file = rig.store.session.project.file;
-        REQUIRE(rig.controller->close());
-        REQUIRE(rig.until([&] { return !rig.store.session.projectOpen() && !rig.controller->busy(); }));
+        close();
+        if (put) {
+            put(file.parent_path());
+        }
         json doc = json::parse(std::ifstream(file));
         if (!scene.is_null()) {
             std::ofstream(file.parent_path() / "made.scene.json") << scene.dump();
@@ -72,8 +95,7 @@ struct Studio {
         doc.merge_patch(more);
         std::ofstream(file) << doc.dump();
         REQUIRE(rig.controller->open(file));
-        REQUIRE(rig.until([&] { return rig.store.session.projectOpen() && !rig.controller->busy() && rig.controller->projectState().is_object(); }));
-        page.frames(4);
+        opened();
     }
     template <typename Done>
     bool until(Done done) {

@@ -485,6 +485,7 @@ bool ProjectController::refreshAssets() {
         if (r.success && key == revisionKey()) {
             assetReport_ = session::assetReportOf(r.result);
             assetKey_ = key;
+            stateKey_ = 0; // its fixes belong to what was just found: project.get_state is read again
         }
     };
     (void)client_->call(tool::project_refresh_assets, json::object(), std::move(spec));

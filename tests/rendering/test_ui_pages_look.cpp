@@ -240,7 +240,9 @@ TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look]
                       {"approved", json::array({{{"id", "a1"}, {"thing", "The lamp colour"}, {"words", "Yes, keep that orange."}, {"at", "2026-12-30T10:00:00Z"}},
                                                 {{"id", "a2"}, {"thing", "The opening shot"}, {"words", "Love this, don't touch it."}, {"at", "2026-12-30T10:00:00Z"}}})}};
             const fs::path song = (shot.wrong ? s.rig.root / "Music" : s.rig.projects / "Night Harbour.avgen" / "audio") / "Night Harbour.wav";
-            testui::writeWav(song, 220.0);
+            if (shot.wrong) {
+                testui::writeWav(song, 220.0);
+            }
             more["assets"] = {{"audio", song.string()}};
             if (shot.wrong) {
                 testui::writeWav(s.rig.root / "Downloads" / "lamp.wav", 110.0);
@@ -248,11 +250,16 @@ TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look]
                                                        {{"key", "lamp"}, {"label", "Lamp"}, {"role", "other"}, {"file", (s.rig.root / "Downloads" / "lamp.wav").string()}}});
                 more["assets"]["environment"] = "assets/skies/dusk.hdr";
             }
-            s.project("Night Harbour", more, {{"format", "avgen-scene"}, {"version", 1}, {"name", "harbour"}, {"nodes", nodes}, {"lights", lights}});
+            s.project("Night Harbour", more, {{"format", "avgen-scene"}, {"version", 1}, {"name", "harbour"}, {"nodes", nodes}, {"lights", lights}},
+                      [&](const fs::path&) {
+                          if (!shot.wrong) { // in the package, which is there only once the project is made
+                              testui::writeWav(song, 220.0);
+                          }
+                      });
             if (shot.wrong) {
                 fs::remove_all(s.rig.controller->appState().folder / "assets");
                 REQUIRE(s.rig.controller->refreshAssets());
-                REQUIRE(s.until([&] { return s.page.find("Make it") != nullptr || kOut != nullptr; }));
+                REQUIRE(s.until([&] { return s.page.find("Make it") != nullptr; }));
             } else {
                 s.rig.engine.bumpProjectRevision();
             }

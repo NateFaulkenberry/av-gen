@@ -138,6 +138,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/studio/project_flows.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/export_model.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/project_assets.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/home_files.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/home_model.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/project_controller.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/overview_model.cpp"

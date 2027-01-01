@@ -582,7 +582,7 @@ void RenderWorkspace::drawWhat(const ProjectRenderFacts& f) {
         }
 
         kit::fieldRow("Size", kNumberField);
-        bool sized = numberOf("##w", form_.width, f.width);
+        bool sized = numberOf("##width", form_.width, f.width);
         if (ImGui::IsItemHovered()) {
             ui::tooltip("Width in pixels. The project's is %d.", f.width);
         }
@@ -590,7 +590,7 @@ void RenderWorkspace::drawWhat(const ProjectRenderFacts& f) {
         kit::words("x");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(kNumberField);
-        sized = numberOf("##h", form_.height, f.height) || sized;
+        sized = numberOf("##height", form_.height, f.height) || sized;
         if (ImGui::IsItemHovered()) {
             ui::tooltip("Height in pixels. The project's is %d.", f.height);
         }
