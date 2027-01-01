@@ -72,7 +72,7 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 | `--no-osc` | open no OSC listener, even in the editor |
 | `--midi <filter>` | MIDI sources for this run (name substring or `*`); in a headless or scripted run it also opens MIDI input |
 | `--list-audio-devices`, `--list-midi` | enumerate and exit |
-| `--play` | start playing immediately |
+| `--play` | start playing immediately. A project otherwise opens stopped, a live one too |
 | `--parked-clock <ambient\|frozen>` | the editor's world clock while the transport is parked: `ambient` (default) keeps the world moving; `frozen` holds it, so a parked frame costs a static one. Never changes a render |
 | `--start-at <s>` | live editor: put the playhead at second *s* before the first frame (a diagnostic, for profiling one shot) |
 | `--direct` | cut the camera to the loaded track |
