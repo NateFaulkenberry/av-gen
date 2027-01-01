@@ -611,9 +611,12 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             if (!patched.success) {
                 return patched;
             }
-            for (const std::string& problem : comp->waterMaterialProblems()) {
-                if (problem.find(name) != std::string::npos) {
-                    warnings.push_back(problem);
+            // The patch rebuilt the scene: `comp` is the one it replaced.
+            if (const scene::Composition* after = engine.composition()) {
+                for (const std::string& problem : after->waterMaterialProblems()) {
+                    if (problem.find(name) != std::string::npos) {
+                        warnings.push_back(problem);
+                    }
                 }
             }
             if (channel) {
