@@ -20,6 +20,9 @@ namespace {
 
 ImVec2 toIm(float x, float y) { return ImVec2(x, y); }
 
+// The screen's pixels per point (2 on a Retina screen).
+float pixelScale() { return std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f); }
+
 ImU32 withAlpha(ImU32 c, float a) {
     ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
     v.w *= a;
@@ -261,12 +264,32 @@ void ResultViewer::oneToOneView() {
         return;
     }
     const ViewerPane& a = panes_.front();
-    state_.view = oneToOne(a.pane, a.image.w / std::max(state_.view.zoom, 0.0001f),
-                           a.image.h / std::max(state_.view.zoom, 0.0001f), static_cast<float>(a.sourceWidth));
+    state_.view = oneToOne(a.frame, a.layout.w, a.layout.h, static_cast<float>(a.sourceWidth), pixelScale());
+}
+
+PictureSize ResultViewer::pictureSize(const ResultCard* card) {
+    if (card != nullptr && isClipCard(*card)) {
+        // Known as soon as the file is open, before its first frame: nothing changes size when the frame arrives.
+        if (const auto it = players_.find(card->video); it != players_.end() && it->second->opened()) {
+            return {static_cast<float>(it->second->width()), static_cast<float>(it->second->height())};
+        }
+        return {};
+    }
+    if (images != nullptr && card != nullptr && !card->image.empty() && card->present) {
+        // The file's own size, not the size of the cache's copy of it.
+        const kit::ImageCache::Image i = images->get(card->image, card->imageHash);
+        return {static_cast<float>(i.sourceWidth), static_cast<float>(i.sourceHeight)};
+    }
+    return {};
+}
+
+PictureSize ResultViewer::layoutFor(const ResultCard* card, const ResultCard* other) {
+    const bool comparing = effectiveMode(state_) != ViewMode::Single;
+    return layoutSize(pictureSize(card), comparing ? pictureSize(other) : PictureSize{});
 }
 
 void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card,
-                            char role, bool rightAlign) {
+                            const ResultCard* other, char role, bool rightAlign) {
     const Palette& p = palette();
     ViewerPane info;
     info.role = role;
@@ -308,6 +331,8 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     }
     info.sourceWidth = img.sourceWidth;
     info.sourceHeight = img.sourceHeight;
+    info.frame = pane;
+    info.layout = layoutFor(card, other);
     std::string message;
     if (!card->present) {
         message = "The file was moved or deleted.";
@@ -318,7 +343,11 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     }
     if (img.ready()) {
         info.ready = true;
-        info.image = imageRect(pane, static_cast<float>(img.width), static_cast<float>(img.height), state_.view);
+        info.image = imageRect(pane, info.layout.w, info.layout.h, state_.view);
+        // On a whole screen pixel: a picture at its own size is not softened by a half-pixel offset.
+        const float scale = pixelScale();
+        info.image.x = std::round(info.image.x * scale) / scale;
+        info.image.y = std::round(info.image.y * scale) / scale;
         const ImVec2 lo(info.pane.x, info.pane.y);
         const ImVec2 hi(info.pane.x + info.pane.w, info.pane.y + info.pane.h);
         dl.PushClipRect(lo, hi, true);
@@ -330,7 +359,7 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
         }
         dl.PopClipRect();
     } else {
-        info.image = fitRect(pane, 16.0f, 9.0f);
+        info.image = fitRect(pane, info.layout.w, info.layout.h);
         const ImVec2 sz = ImGui::CalcTextSize(message.c_str());
         dl.AddText(toIm(info.pane.x + (info.pane.w - sz.x) * 0.5f, info.pane.y + (info.pane.h - sz.y) * 0.5f),
                    card->present ? p.textMuted : p.warning, message.c_str());
@@ -452,21 +481,6 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     // ---- input, against the geometry as it stands (the last frame's images' sizes) ----
     const ImGuiIO& io = ImGui::GetIO();
     const float divX = stage.x + stage.w * state_.wipe;
-    const auto sizeOf = [&](const ResultCard* c) {
-        if (c != nullptr && isClipCard(*c)) {
-            if (const auto it = players_.find(c->video); it != players_.end() && it->second->hasPicture()) {
-                return ImVec2(static_cast<float>(it->second->width()), static_cast<float>(it->second->height()));
-            }
-            return ImVec2(16.0f, 9.0f);
-        }
-        if (images != nullptr && c != nullptr && !c->image.empty() && c->present) {
-            const kit::ImageCache::Image i = images->get(c->image, c->imageHash);
-            if (i.ready()) {
-                return ImVec2(static_cast<float>(i.width), static_cast<float>(i.height));
-            }
-        }
-        return ImVec2(16.0f, 9.0f);
-    };
     const auto paneAt = [&](float mx, float my, const ResultCard*& card) -> ViewRect {
         if (mode == ViewMode::SideBySide && right.contains(mx, my)) {
             card = b;
@@ -475,14 +489,17 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         card = mode == ViewMode::Flip && state_.flipB ? b : a;
         return mode == ViewMode::SideBySide ? left : stage;
     };
-    // The 1:1 view of the pane under (x, y): one source pixel is one screen pixel. (`panes_` is rebuilt later in the
+    const auto sizeAt = [&](const ResultCard* card) { return layoutFor(card, card == a ? b : a); };
+    // The 1:1 view of the picture under (x, y): one source pixel is one screen pixel. (`panes_` is rebuilt later in the
     // frame, so this works from the geometry here.)
     const auto oneToOneAt = [&](float mx, float my) {
         const ResultCard* card = nullptr;
         const ViewRect pane = paneAt(mx, my, card);
-        const ImVec2 sz = sizeOf(card);
-        const ViewRect fit = fitRect(pane, sz.x, sz.y);
-        state_.view = oneToOne(pane, fit.w, fit.h, sz.x);
+        if (mode == ViewMode::Wipe && mx >= divX) {
+            card = b; // right of the divider the picture under the pointer is B
+        }
+        const PictureSize size = sizeAt(card);
+        state_.view = oneToOne(pane, size.w, size.h, pictureSize(card).w, pixelScale());
     };
     // The left button pans the picture, except on the wipe's divider (it moves that). With Cmd held it marks instead
     // (the notes'): a click pins, a drag boxes. The right and middle buttons pan. A Space tap, with no press between,
@@ -524,8 +541,8 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         if (io.MouseWheel != 0.0f) {
             const ResultCard* card = nullptr;
             const ViewRect pane = paneAt(io.MousePos.x, io.MousePos.y, card);
-            const ImVec2 sz = sizeOf(card);
-            state_.view = zoomAt(state_.view, pane, sz.x, sz.y, io.MousePos.x, io.MousePos.y,
+            const PictureSize sz = sizeAt(card);
+            state_.view = zoomAt(state_.view, pane, sz.w, sz.h, io.MousePos.x, io.MousePos.y,
                                  std::pow(1.15f, io.MouseWheel));
         }
         if (!io.WantTextInput && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt) {
@@ -595,8 +612,8 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     } else if (drag_ == Drag::Pan && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
         const ResultCard* card = nullptr;
         const ViewRect pane = paneAt(io.MousePos.x, io.MousePos.y, card);
-        const ImVec2 sz = sizeOf(card);
-        state_.view = panBy(state_.view, pane, sz.x, sz.y, io.MouseDelta.x, io.MouseDelta.y);
+        const PictureSize sz = sizeAt(card);
+        state_.view = panBy(state_.view, pane, sz.w, sz.h, io.MouseDelta.x, io.MouseDelta.y);
     }
     if (drag_ == Drag::Pan) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -618,21 +635,21 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     const float wipeX = stage.x + stage.w * state_.wipe;
     switch (mode) {
     case ViewMode::Single:
-        drawPane(dl, stage, stage, a, 'A', false);
+        drawPane(dl, stage, stage, a, b, 'A', false);
         break;
     case ViewMode::Flip:
-        drawPane(dl, stage, stage, state_.flipB ? b : a, state_.flipB ? 'B' : 'A', false);
+        drawPane(dl, stage, stage, state_.flipB ? b : a, state_.flipB ? a : b, state_.flipB ? 'B' : 'A', false);
         break;
     case ViewMode::SideBySide:
-        drawPane(dl, left, left, a, 'A', false);
-        drawPane(dl, right, right, b, 'B', false);
+        drawPane(dl, left, left, a, b, 'A', false);
+        drawPane(dl, right, right, b, a, 'B', false);
         dl.AddRect(toIm(left.x, left.y), toIm(left.x + left.w, left.y + left.h), p.border, 2.0f);
         dl.AddRect(toIm(right.x, right.y), toIm(right.x + right.w, right.y + right.h), p.border, 2.0f);
         break;
     case ViewMode::Wipe: {
         // A shows left of the divider and B right of it; each is the same transform over the whole stage.
-        drawPane(dl, stage, ViewRect{stage.x, stage.y, wipeX - stage.x, stage.h}, a, 'A', false);
-        drawPane(dl, stage, ViewRect{wipeX, stage.y, stage.x + stage.w - wipeX, stage.h}, b, 'B', true);
+        drawPane(dl, stage, ViewRect{stage.x, stage.y, wipeX - stage.x, stage.h}, a, b, 'A', false);
+        drawPane(dl, stage, ViewRect{wipeX, stage.y, stage.x + stage.w - wipeX, stage.h}, b, a, 'B', true);
         const ImU32 line = withAlpha(0xFFFFFFFF, 0.9f);
         dl.AddLine(toIm(wipeX, stage.y), toIm(wipeX, stage.y + stage.h), line, 2.0f);
         const float cy = stage.y + stage.h * 0.5f;

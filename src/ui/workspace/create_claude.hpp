@@ -15,6 +15,7 @@
 // `bound()` says whether this build has those seams (it does since U-20; the views still ask, so a build without the
 // assistant draws no meter).
 
+#include "ai/claude_stream.hpp"
 #include "ai/assistant_kind.hpp"
 
 #include <cstdint>
@@ -49,6 +50,8 @@ struct Usage {
     std::optional<double> resetsAt;  // seconds since the epoch
     std::string rateLimitType;
     std::optional<double> utilization; // 0..1, when Claude Code gave it
+    std::optional<ai::UsageWindow> fiveHour; // each window's own numbers (Claude Code only)
+    std::optional<ai::UsageWindow> sevenDay;
     std::string seenAt;              // ISO-8601 UTC, from the usage file; empty when read from memory
 };
 
