@@ -2192,18 +2192,21 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
                                            "still edit by hand in Inspect and Advanced.");
         return;
     }
-    ImGui::AlignTextToFramePadding(); // R1: the text sits on the Open Settings button's baseline
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-    ImGui::TextUnformatted(kit::icon::kAgent);
-    ImGui::PopStyleColor();
-    ImGui::SameLine();
+    // The mark, the words and the button on one middle line.
+    const kit::ButtonLook look{.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Page};
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const ImVec2 button = kit::buttonSize("Open Settings", look);
+    const char* words = plane == nullptr ? "This build has no assistant." : "Sign in to a Claude account to send messages.";
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float midY = at.y + button.y * 0.5f;
+    kit::markAt(dl, ImVec2(at.x + 8.0f, midY), kit::icon::kAgent, palette().warning);
+    kit::textAt(dl, at.x + 26.0f, midY, words, palette().text);
     if (plane == nullptr) {
-        ImGui::TextUnformatted("This build has no assistant.");
+        ImGui::Dummy(ImVec2(button.x, button.y));
         return;
     }
-    ImGui::TextUnformatted("Sign in to a Claude account to send messages.");
-    ImGui::SameLine();
-    if (kit::button("Open Settings", {.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Page}) && openSettings) {
+    ImGui::SetCursorScreenPos(ImVec2(at.x + 26.0f + textWidth(words) + 14.0f, at.y));
+    if (kit::button("Open Settings", look) && openSettings) {
         openSettings();
     }
 }

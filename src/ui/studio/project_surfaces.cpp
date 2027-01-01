@@ -171,8 +171,9 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
                                    ImGuiWindowFlags_NoBringToFrontOnFocus;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f); // the bars above and under it have their own lines
     const bool open = ImGui::Begin("Home##studio", nullptr, flags);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
     if (!open) {
         ImGui::End();
