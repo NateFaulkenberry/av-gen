@@ -44,7 +44,7 @@ import math
 import numpy as np
 
 SCALE = 1.94  # GV3's cast scale (cast.py): the aliens and the animals stand at it, and so do the performers
-ASSETS = "../../assets/musicians/"
+ASSETS = "../../../assets/musicians/"
 # Each group: its performer (an entity), its props, where its origin stands and whom it faces. Footprints are the
 # group's extent in its own frame at 1x (x right, z forward: the way the performer faces), padded.
 GROUPS = [

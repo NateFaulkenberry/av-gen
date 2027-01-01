@@ -104,7 +104,7 @@ def build(with_layers):
     bull = {
         "name": "bull",
         "kind": "gltf",
-        "asset": "../../../assets/farm/bull.glb",
+        "asset": "../../../../assets/farm/bull.glb",
         "position": [BULL_XZ[0], BULL_Y, BULL_XZ[1]],
         "rotation": [0.0, BULL_YAW, 0.0],
         "scale": [1.94, 1.94, 1.94],

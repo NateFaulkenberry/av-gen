@@ -830,7 +830,7 @@ def build(check_only=False, end=SONG_END):
 
     # ---- the figure: one silhouette, four places (Quaternius UAL1, CC0, local-only) -------------------
     def figure(name, pos, yaw, state="Idle_Loop", journey=None):
-        n = {"name": name, "kind": "gltf", "asset": "../../assets/quaternius/animations/UAL1_Standard.glb",
+        n = {"name": name, "kind": "gltf", "asset": "../../../assets/quaternius/animations/UAL1_Standard.glb",
              "position": pos, "rotation": [0.0, yaw, 0.0], "scale": [1.0, 1.0, 1.0], "tint": [0.1, 0.1, 0.1],
              "animation": {"state": state, "blend": 0.3, "updateHz": 0.0, "cullDistance": 0.0}}
         if journey is not None:
@@ -1372,7 +1372,7 @@ def build(check_only=False, end=SONG_END):
     }
     project = {
         "format": "avgen-project", "version": 4, "app": {"name": "avgen", "version": "0.1.0"},
-        "assets": {"audio": {"path": "../../assets/audio/all-you-got.wav"},
+        "assets": {"audio": {"path": "../../../assets/audio/all-you-got.wav"},
                    "scene": {"kind": "composition", "path": "all-you-got.scene.json"}},
         "parameters": {
             "camera/exposure/mode": 0, "camera/exposure/compensation": 0.0, "post/tonemap/operator": 1,

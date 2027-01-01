@@ -425,8 +425,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default="tests/fixtures/city")
     parser.add_argument("--seed", type=int, default=20260911)
-    parser.add_argument("--assets", default="../../assets/quaternius/glTF")
-    parser.add_argument("--imported", default="../../assets/imported")
+    parser.add_argument("--assets", default="../../../assets/quaternius/glTF")
+    parser.add_argument("--imported", default="../../../assets/imported")
     parser.add_argument("--rig", default="../lightrigs/night-shift.rig.json")
     args = parser.parse_args()
 

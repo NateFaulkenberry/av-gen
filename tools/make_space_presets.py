@@ -267,7 +267,7 @@ def project(key, scene_file, params=None, routes=None, sources=None, presets=Non
         "version": 4,
         "app": {"name": "avgen", "version": "0.1.0"},
         "assets": {
-            "audio": {"path": "../../assets/audio/night-shift.wav"},
+            "audio": {"path": "../../../assets/audio/night-shift.wav"},
             "scene": {"kind": "composition", "path": scene_file},
         },
         "parameters": dict(BASE_PARAMS, **(params or {})),

@@ -409,7 +409,7 @@ TEST_CASE("body compensation survives a scene save and reload", "[ik][compensati
          nlohmann::json::array(
              {{{"name", "walker"},
                {"kind", "gltf"},
-               {"asset", "../../assets/aliens/alien-scout.glb"},
+               {"asset", "../../../assets/aliens/alien-scout.glb"},
                {"animation",
                 {{"state", "Idle"},
                  {"bodyCompensation",

@@ -28,7 +28,7 @@ nlohmann::json alienNode(const std::string& name, float x, const std::string& st
     }
     return {{"name", name},
             {"kind", "gltf"},
-            {"asset", "../../assets/imported/alien.gltf"},
+            {"asset", "../../../assets/imported/alien.gltf"},
             {"position", {x, 0.0, 0.0}},
             {"scale", {0.01, 0.01, 0.01}},
             {"animation", anim}};
@@ -66,7 +66,7 @@ const scene::SkinnedRig& rigOf(const scene::Composition& c, const std::string& n
 } // namespace
 
 TEST_CASE("a crowd in step shares one pose, and a phase puts a body out of step", "[scene][animation][adr2116]") {
-    if (!std::filesystem::is_regular_file(charactersDir() / "../../assets/imported/alien.gltf")) {
+    if (!std::filesystem::is_regular_file(charactersDir() / "../../../assets/imported/alien.gltf")) {
         SKIP("the imported alien is not present");
     }
     auto c = makeCrowd(nlohmann::json::array({alienNode("a", -1.0f, "Walk", 1.0f, 0.0f),
@@ -93,7 +93,7 @@ TEST_CASE("a crowd in step shares one pose, and a phase puts a body out of step"
 }
 
 TEST_CASE("a shared pose is the pose the rig would have computed, by seek and by play", "[scene][animation][adr2116]") {
-    if (!std::filesystem::is_regular_file(charactersDir() / "../../assets/imported/alien.gltf")) {
+    if (!std::filesystem::is_regular_file(charactersDir() / "../../../assets/imported/alien.gltf")) {
         SKIP("the imported alien is not present");
     }
     const auto nodes = nlohmann::json::array({alienNode("a", -1.0f, "Walk", 1.1f, 0.3f),
@@ -113,7 +113,7 @@ TEST_CASE("a shared pose is the pose the rig would have computed, by seek and by
 }
 
 TEST_CASE("the opening phase survives a save and reload", "[scene][composition][adr2116]") {
-    if (!std::filesystem::is_regular_file(charactersDir() / "../../assets/imported/alien.gltf")) {
+    if (!std::filesystem::is_regular_file(charactersDir() / "../../../assets/imported/alien.gltf")) {
         SKIP("the imported alien is not present");
     }
     auto c = makeCrowd(nlohmann::json::array({alienNode("a", 0.0f, "Walk", 1.0f, 0.4f)}));
@@ -140,7 +140,7 @@ nlohmann::json listener(const std::string& name, float x) {
 } // namespace
 
 TEST_CASE("a crowd turns its heads, sways and runs behind the timeline by its parameters", "[scene][animation][adr2117]") {
-    if (!std::filesystem::is_regular_file(charactersDir() / "../../assets/imported/alien.gltf")) {
+    if (!std::filesystem::is_regular_file(charactersDir() / "../../../assets/imported/alien.gltf")) {
         SKIP("the imported alien is not present");
     }
     auto c = makeCrowd(nlohmann::json::array({listener("a", -1.0f), listener("b", 1.0f)}));

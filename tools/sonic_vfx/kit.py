@@ -363,7 +363,7 @@ def sd_count(node):
 # Scene files live in tests/fixtures/live-effects/, two levels below the repo root. The asset folders are gitignored (CC0
 # downloads, restorable with tools/fetch_polyhaven.py and the Quaternius pack); a scene that names one loads without it
 # and simply lacks that node (the CPU suite's "every example loads" case runs without assets).
-ASSETS = "../../assets/"
+ASSETS = "../../../assets/"
 
 # Polyhaven photoscans (CC0): PBR textures (diffuse, ARM, normal), so they need PBR mode (never `stylized`). Each file
 # is ONE placement of every variant it holds (a row of ferns, a set of rocks). Sizes are the file's bounds in metres.

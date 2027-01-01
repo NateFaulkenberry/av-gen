@@ -126,7 +126,7 @@ TEST_CASE("integration lab: e01 references only tracked CC0 assets, never the co
         const std::size_t open = text.rfind('"', at - 1);
         const std::string ref = text.substr(open + 1, at + 5 - open - 1);
         INFO(ref);
-        CHECK(ref == "../../../assets/imported/alien.gltf");
+        CHECK(ref == "../../../../assets/imported/alien.gltf");
         ++refs;
     }
     CHECK(refs == 32); // the control: the scan saw the characters it is about

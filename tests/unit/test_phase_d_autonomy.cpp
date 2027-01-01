@@ -1261,7 +1261,7 @@ TEST_CASE("a glowing thing inside a rock is tried, fails, and is left alone rath
         // A third glowing mushroom, planted in the middle of rock-1: every stand-off point is solid.
         doc["nodes"].push_back(nlohmann::json{{"name", "mushroom-x"},
                                               {"kind", "gltf"},
-                                              {"asset", "../../../assets/kenney/mushroom_red.glb"},
+                                              {"asset", "../../../../assets/kenney/mushroom_red.glb"},
                                               {"position", {-48.0, 0.0, -20.0}},
                                               {"scale", {1.0, 1.0, 1.0}}});
         doc["entities"].push_back(nlohmann::json{{"name", "mushroom-x"}, {"node", "mushroom-x"},

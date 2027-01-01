@@ -109,7 +109,7 @@ def write_glb(path, meshes):
 
 
 def scene():
-    a = "../../../assets/"
+    a = "../../../../assets/"
     nodes = [
         {"name": "ground", "kind": "gltf", "asset": a + "contact-lab/meadow.glb"},
         {"name": "grass", "kind": "procedural",
@@ -190,7 +190,7 @@ def moss_floor():
 
 
 def night_scene():
-    a = "../../../assets/"
+    a = "../../../../assets/"
     nodes = [{"name": "floor", "kind": "gltf", "asset": a + "contact-lab/moss-floor.glb",
               "waterMaterials": {"Pool": {"shallowColor": [0.03, 0.08, 0.10], "deepColor": [0.005, 0.015, 0.03], "clarity": 0.8,
                                           "ripple": 0.2, "foam": 0.0}}},

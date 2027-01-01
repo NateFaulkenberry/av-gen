@@ -58,7 +58,7 @@ def bridge():
 
 
 def person(name, at, facing=90, **more):
-    return {"name": name, "kind": "gltf", "asset": "../../../assets/imported/alien.gltf", "position": at, "rotation": [0, facing, 0],
+    return {"name": name, "kind": "gltf", "asset": "../../../../assets/imported/alien.gltf", "position": at, "rotation": [0, facing, 0],
             "scale": [0.02, 0.02, 0.02], "animation": {"state": "Idle", "blend": 0.25, "cullDistance": 0.0, **more}}
 
 
@@ -71,7 +71,7 @@ def mind(name, segments):
 
 
 def scene():
-    a = "../../../assets/"
+    a = "../../../../assets/"
     x, z, _, _ = BRIDGE
     nodes = [{"name": "field", "kind": "gltf", "asset": a + "contact-lab/snowfield.glb"},
              {"name": "tall grass", "kind": "procedural",

@@ -109,7 +109,7 @@ def animal_node(name, asset, x, z, yaw):
     return od([
         ("name", name),
         ("kind", "gltf"),
-        ("asset", "../../assets/farm/%s.glb" % asset),
+        ("asset", "../../../assets/farm/%s.glb" % asset),
         ("position", [x, 0.0, z]),
         ("rotation", [0.0, yaw, 0.0]),
         ("scale", [FARM_SCALE, FARM_SCALE, FARM_SCALE]),

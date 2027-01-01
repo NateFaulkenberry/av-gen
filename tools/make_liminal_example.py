@@ -136,7 +136,7 @@ nodes = [
     sdf_node("stairwell", tree_b, surfaces=SURFACES, step_scale=0.8, max_distance=120.0, position=B_OFFSET,
              look={"aoStrength": 0.7, "aoDistance": 1.6}),
     # The figure: a small human walking the journey ahead of the camera (Quaternius UAL1, CC0, local-only).
-    {"name": "figure", "kind": "gltf", "asset": "../../assets/quaternius/animations/UAL1_Standard.glb",
+    {"name": "figure", "kind": "gltf", "asset": "../../../assets/quaternius/animations/UAL1_Standard.glb",
      "position": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0],
      "journey": {"distance": 6.0},
      "animation": {"state": "Walk_Loop", "blend": 0.3, "updateHz": 0.0, "cullDistance": 0.0}},
@@ -273,7 +273,7 @@ palette = {
 
 project = {
     "format": "avgen-project", "version": 4, "app": {"name": "avgen", "version": "0.1.0"},
-    "assets": {"audio": {"path": "../../assets/audio/all-you-got.wav"},
+    "assets": {"audio": {"path": "../../../assets/audio/all-you-got.wav"},
                "scene": {"kind": "composition", "path": "liminal.scene.json"}},
     "parameters": {
         "camera/exposure/mode": 0, "camera/exposure/compensation": 0.0, "post/tonemap/operator": 1,

@@ -525,7 +525,7 @@ std::unique_ptr<Lab> loadMixed() {
         const std::string name = "walker" + std::to_string(k);
         doc["nodes"].push_back({{"name", name},
                                 {"kind", "gltf"},
-                                {"asset", "../../../assets/imported/alien.gltf"},
+                                {"asset", "../../../../assets/imported/alien.gltf"},
                                 {"position", {20.0 + 3.0 * k, 0.0, 12.0}},
                                 {"scale", {0.02, 0.02, 0.02}},
                                 {"animation", {{"state", "Idle"}, {"cullDistance", 0.0}}}});

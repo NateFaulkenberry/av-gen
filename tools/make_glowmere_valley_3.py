@@ -348,7 +348,7 @@ def main():
     render = project.setdefault("render", {})
     # The render path resolves against the project's folder. Into build/, which git ignores: the film
     # carries the song, which must never be committed, and tests/fixtures/landscape/ is not ignored.
-    render.update({"path": "../../build/gv3/glowmere-valley-3.mov", "start": 0.0, "end": FILM_END if end else shots[-1].end,
+    render.update({"path": "../../../build/gv3/glowmere-valley-3.mov", "start": 0.0, "end": FILM_END if end else shots[-1].end,
                    "fps": 60.0, "width": 1920, "height": 1080, "tier": "offline", "limits": "unlimited",
                    "muxAudio": True, "output": "video", "codec": "h264", "quality": 90})
     if args.final:
