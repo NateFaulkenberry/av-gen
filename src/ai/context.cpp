@@ -6,6 +6,7 @@
 #include "ai/result_names_rule.hpp"
 #include "ai/sound_rule.hpp"
 #include "app/engine.hpp"
+#include "app/message_text.hpp"
 
 #include <algorithm>
 #include <map>
@@ -281,8 +282,31 @@ nlohmann::json ambientContext(const app::Engine& engine) {
     return j;
 }
 
-std::string composeUserTurn(const std::string& prompt, const nlohmann::json& ambient) {
-    return fmt::format("{}\n\n<current-project>\n{}\n</current-project>", prompt, ambient.dump(1));
+// Whether the first character that shows is "/": spaces, line breaks and what is hidden before it do not count.
+static bool beginsWithSlash(const std::string& text) {
+    for (const app::TextPiece& piece : app::markHidden(text)) {
+        if (piece.marked) {
+            continue;
+        }
+        if (const auto at = piece.text.find_first_not_of(" \t\n"); at != std::string::npos) {
+            return piece.text[at] == '/';
+        }
+    }
+    return false;
+}
+
+std::string sourcedText(const TurnSource& source, const std::string& text) {
+    if (source.kind == TurnSource::Kind::Person) {
+        return beginsWithSlash(text) ? "The person wrote this message:\n\n" + text : text; // ADR-3480
+    }
+    const std::string name = app::programName(source.name); // one line, nothing hidden
+    const bool phone = source.kind == TurnSource::Kind::Phone;
+    return fmt::format("AV Gen passes on a message {}{}.\n\n{}", phone ? "the person wrote on another device" : "from another program",
+                       name.empty() ? "" : ": " + name, text);
+}
+
+std::string composeUserTurn(const TurnSource& source, const std::string& prompt, const nlohmann::json& ambient) {
+    return fmt::format("{}\n\n<current-project>\n{}\n</current-project>", sourcedText(source, prompt), ambient.dump(1));
 }
 
 } // namespace avgen::ai
