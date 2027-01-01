@@ -266,7 +266,7 @@ void addPerformTests(std::vector<TestDef>& out) {
         T("perform.midi-sync-rows", "perform", "The tempo row and the clock device are where a person looks for them")
             .screen("Show setup, Perform, MIDI")
             .component("Tempo, Tap, Beat 1 now, Clock from")
-            .expect("Show setup and Perform draw the tempo, Tap and Beat 1 now, and the MIDI panel's Devices tab draws "
+            .expect("Show setup and Perform draw the tempo, Tap and Beat 1 now, and the MIDI panel's Devices page draws "
                     "the Clock from box; nothing is pressed that changes a setting")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -284,15 +284,15 @@ void addPerformTests(std::vector<TestDef>& out) {
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("View, MIDI", [](Driver& d) { return openMenuItem(d, "View", "MIDI"); })
             .frames("the panel opens", 20)
-            .step("the Devices tab", [](Driver& d) { return clickInnerTab(d, "Devices"); })
+            .step("the Devices page", [](Driver& d) { return clickSwitch(d, "MIDI", "Devices"); })
             .frames("settle", 10)
-            // A combo reports no label to the hooks, and this one is inside a tab: the panel says where it drew it.
-            .check("the Devices tab has Clock from",
+            // A combo reports no label to the hooks, and this one is on a page of its own: the panel says where it drew it.
+            .check("the Devices page has Clock from",
                    [](Driver& d) -> std::optional<std::string> {
                        const std::array<float, 2> size = d.clockFromSize();
                        return size[0] > 0.0f && size[1] > 0.0f
                                   ? std::nullopt
-                                  : std::optional<std::string>("the Devices tab drew no Clock from box");
+                                  : std::optional<std::string>("the Devices page drew no Clock from box");
                    })
             .capture("midi-sync-clock-device")
             .key("go live", "Cmd+Shift+L")

@@ -1,7 +1,9 @@
 #include "ui/param_picker.hpp"
 
 #include "app/engine.hpp"
+#include "ui/kit/controls.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/property_row.hpp"
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/kit/tokens.hpp"
@@ -101,6 +103,39 @@ std::optional<std::string> ParamPicker::tree(app::Engine& engine, const std::str
     }
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
     return picked;
+}
+
+bool ParamPicker::field(const char* id, app::Engine& engine, std::string& path, const char* nothing) {
+    bool changed = false;
+    const std::string shown = !path.empty() ? path : nothing != nullptr ? std::string(nothing) : std::string("Choose a value");
+    ImGui::SetNextWindowSizeConstraints(ImVec2(380.0f, 240.0f), ImVec2(640.0f, 560.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, path.empty() ? palette().textMuted : palette().text);
+    const bool opened = kit::beginCombo(id, shown, ImGuiComboFlags_HeightLargest);
+    ImGui::PopStyleColor();
+    if (!opened) {
+        if (!path.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            ImGui::SetTooltip("%s", path.c_str());
+        }
+        return false;
+    }
+    if (ImGui::IsWindowAppearing()) {
+        open(engine);
+    }
+    search();
+    if (nothing != nullptr && ImGui::Selectable(nothing, path.empty())) {
+        changed = !path.empty();
+        path.clear();
+    }
+    ImGui::BeginChild("##tree", ImVec2(0.0f, 380.0f));
+    const std::optional<std::string> picked = tree(engine, path);
+    ImGui::EndChild();
+    if (picked) {
+        changed = *picked != path;
+        path = *picked;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndCombo();
+    return changed;
 }
 
 } // namespace avgen::ui

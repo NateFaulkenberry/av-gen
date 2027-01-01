@@ -251,7 +251,7 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_TRACE_DEBUG` | print each river course's trace while a world generates |
 | `AVGEN_ASTRAL_TRACE` | log the Astral renderer's steps each frame |
 | `AVGEN_HELP_SELFTEST` | step through every Help page once (a self-test) |
-| `AVGEN_CAPTURE_WORLD_INSPECTOR` | `environment`, `camera` or `node:<name>`: pin the World panel's Inspector for a capture |
+| `AVGEN_CAPTURE_WORLD_INSPECTOR` | `environment`, `camera` or `node:<name>`: pin the World panel's Values page for a capture |
 
 ### Measurement arms
 

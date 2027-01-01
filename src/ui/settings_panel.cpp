@@ -386,7 +386,7 @@ void SettingsPanel::draw(app::Engine& engine) {
 void SettingsPanel::drawList() {
     const Palette& p = palette();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 2.0f));
-    kit::searchBox("##find-setting", "Find a setting", find_.data(), find_.size());
+    kit::searchBox("##find-setting", "Find a setting", find_.data(), find_.size(), -1.0f, true);
     ImGui::Dummy(ImVec2(0.0f, 6.0f));
     const bool looking = !askedWords(find_.data()).empty();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -425,7 +425,7 @@ void SettingsPanel::drawTop() {
             ImGui::SetKeyboardFocusHere();
             findFocus_ = false;
         }
-        kit::searchBox("##find-setting", "Find a setting", find_.data(), find_.size(), field);
+        kit::searchBox("##find-setting", "Find a setting", find_.data(), find_.size(), field, true);
         ImGui::SameLine();
         if (kit::iconButton("Stop looking", kit::icon::kClose, "Back to the pages", session::Gate::ok(), 0, ImVec2(side, side))) {
             find_[0] = '\0';

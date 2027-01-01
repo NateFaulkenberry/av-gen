@@ -2,7 +2,7 @@
 id: modulation/recipes
 title: Modulation Recipes
 category: Modulation
-summary: Worked examples — bass-reactive glow, a beat-synchronised camera, and a gated kick.
+summary: Worked examples — bass-reactive glow, a beat-synchronised camera, and a gated hit.
 order: 33
 audience: beginner
 tags: recipes, examples, tutorial, glow, camera, kick

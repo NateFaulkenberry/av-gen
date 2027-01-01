@@ -6,11 +6,13 @@
 #include "ui/kit/layout.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <vector>
 
@@ -412,14 +414,15 @@ bool windowHeader(const char* title) {
     return close;
 }
 
-bool searchBox(const char* id, const char* hint, char* text, std::size_t size, float width) {
+bool searchBox(const char* id, const char* hint, char* text, std::size_t size, float width, bool page) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const Metrics& m = metrics();
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30.0f, (m.pageButton - m.fontUi) * 0.5f));
+    const float height = page ? m.pageButton : m.fieldHeight;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30.0f, (height - m.fontUi) * 0.5f));
     ImGui::SetNextItemWidth(width);
     const bool changed = ImGui::InputTextWithHint(id, hint, text, size);
     ImGui::PopStyleVar();
-    markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 17.0f, at.y + m.pageButton * 0.5f), icon::kSearch, ink(palette().textMuted), 14.0f);
+    markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 17.0f, at.y + height * 0.5f), icon::kSearch, ink(palette().textMuted), 14.0f);
     return changed;
 }
 
@@ -663,6 +666,61 @@ void textRow(std::string_view label, std::string_view value, Tone tone) {
     fitText(value, toneColour(tone));
 }
 
+void rowTip(const char* tip) {
+    if (tip == nullptr || !ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) ||
+        GImGui->MouseStationaryTimer < ImGui::GetStyle().HoverStationaryDelay || ImGui::IsAnyItemActive()) {
+        return;
+    }
+    const ImVec2 a(ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMin().x, ImGui::GetItemRectMin().y);
+    if (ImGui::IsMouseHoveringRect(a, ImGui::GetItemRectMax())) {
+        ui::tooltipUnformatted(tip);
+    }
+}
+
+bool sliderRow(const char* label, float* value, float low, float high, const char* format, const char* tip, ImGuiSliderFlags flags,
+               Reach reach) {
+    (void)fieldRow(shownPart(label));
+    ImGui::PushID(label);
+    const bool changed = slider(label, value, low, high, format, flags, reach);
+    ImGui::PopID();
+    rowTip(tip);
+    return changed;
+}
+
+bool checkRow(const char* label, bool* on, const char* tip) {
+    (void)fieldRow(shownPart(label));
+    const std::string id = "##" + std::string(label);
+    const bool pressed = check(id.c_str(), on);
+    rowTip(tip);
+    return pressed;
+}
+
+bool number(const char* id, float* value, float low, float high, const char* format, float width, float speed) {
+    const MonoScope mono;
+    ImGui::SetNextItemWidth(width > 0.0f ? width : width < 0.0f ? ImGui::CalcItemWidth() : metrics().numberField);
+    return ImGui::DragFloat(id, value, speed > 0.0f ? speed : (high - low) / 300.0f, low, high, format, ImGuiSliderFlags_AlwaysClamp);
+}
+
+bool number(const char* id, int* value, int low, int high, const char* format, float width) {
+    const MonoScope mono;
+    ImGui::SetNextItemWidth(width > 0.0f ? width : width < 0.0f ? ImGui::CalcItemWidth() : metrics().numberField);
+    return ImGui::DragInt(id, value, std::max(0.05f, static_cast<float>(std::min(high - low, 3000)) / 300.0f), low, high, format,
+                          ImGuiSliderFlags_AlwaysClamp);
+}
+
+bool numbers(const char* id, float* values, int count, float low, float high, const char* format, float speed) {
+    const MonoScope mono;
+    return ImGui::DragScalarN(id, ImGuiDataType_Float, values, count, speed, &low, &high, format, ImGuiSliderFlags_AlwaysClamp);
+}
+
+bool colour(const char* id, float* rgba, bool alpha) {
+    const float room = ImGui::CalcItemWidth();
+    const ImGuiColorEditFlags shape = room < 110.0f ? ImGuiColorEditFlags_NoInputs : ImGuiColorEditFlags_DisplayHex;
+    ImGui::SetNextItemWidth(room);
+    const MonoScope mono;
+    return alpha ? ImGui::ColorEdit4(id, rgba, shape | ImGuiColorEditFlags_AlphaPreviewHalf) : ImGui::ColorEdit3(id, rgba, shape);
+}
+
 namespace {
 
 // A tick box, or a round mark, with its words after it. True when it was pressed.
@@ -770,7 +828,7 @@ bool sliderTrack(const char* id, float* value, float low, float high, const char
 
 } // namespace
 
-bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags) {
+bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags, Reach reach) {
     const Metrics& m = metrics();
     const float spacing = m.itemSpacingX;
     const float width = ImGui::CalcItemWidth();
@@ -782,7 +840,8 @@ bool slider(const char* id, float* value, float low, float high, const char* for
     {
         MonoScope mono;
         ImGui::SetNextItemWidth(number);
-        changed = ImGui::DragFloat("##number", value, (high - low) / 300.0f, low, high, format,
+        const bool further = reach.high > reach.low;
+        changed = ImGui::DragFloat("##number", value, (high - low) / 300.0f, further ? reach.low : low, further ? reach.high : high, format,
                                    flags | ImGuiSliderFlags_AlwaysClamp) || changed;
     }
     ImGui::PopID();
@@ -856,9 +915,14 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     int out = -1;
     ImGui::PushID(id);
     const float body = std::max(20.0f, width - markRoom);
-    if (ImGui::InvisibleButton("##row", ImVec2(body, m.listRow), ImGuiButtonFlags_EnableNav)) {
+    const float tick = row.ticked != nullptr ? 16.0f + 8.0f : 0.0f;
+    if (tick > 0.0f) { // behind the row's own ground, drawn after it
+        ImGui::SetCursorScreenPos(ImVec2(at.x + tick, at.y));
+    }
+    if (ImGui::InvisibleButton("##row", ImVec2(std::max(20.0f, body - tick), m.listRow), ImGuiButtonFlags_EnableNav)) {
         out = kRowPressed;
     }
+    const ImGuiLastItemData line = GImGui->LastItemData;
     const bool hot = ImGui::IsItemHovered();
     if (row.tooltip != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
         ImGui::SetTooltip("%s", row.tooltip);
@@ -869,7 +933,17 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     }
     ImGui::RenderNavCursor(ImRect(at, ImVec2(at.x + body, at.y + m.listRow)), ImGui::GetItemID());
     const float midY = at.y + m.listRow * 0.5f;
-    float x = at.x;
+    float x = at.x + tick;
+    if (row.ticked != nullptr) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + (m.listRow - ImGui::GetFrameHeight()) * 0.5f));
+        if (check("##ticked", row.ticked)) {
+            out = kRowTicked;
+        }
+    }
+    if (row.icon != nullptr) {
+        markAt(dl, ImVec2(x + kMark * 0.5f, midY), row.icon, ink(p.textMuted));
+        x += kMark + 8.0f;
+    }
     if (row.number > 0) {
         MonoScope mono;
         textAt(dl, x, midY, std::to_string(row.number), ink(p.textMuted));
@@ -890,7 +964,7 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
             continue;
         }
         ImGui::SetCursorScreenPos(ImVec2(markX, at.y + (m.listRow - side) * 0.5f));
-        if (iconButton(k.id, k.glyph, k.tooltip, k.gate, p.textMuted)) {
+        if (iconButton(k.id, k.glyph, k.tooltip, k.gate, k.ink != 0 ? k.ink : p.textMuted)) {
             out = static_cast<int>(i);
         }
         markX += side + gapX;
@@ -898,7 +972,28 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     ImGui::PopID();
     ImGui::SetCursorScreenPos(at);
     ImGui::Dummy(ImVec2(width, std::max(1.0f, m.listRow - spacing)));
+    GImGui->LastItemData = line;
     return out;
+}
+
+bool beginRows(const char* id, float most) {
+    const float out = 6.0f; // the ground of a chosen row goes this far past the row
+    const float width = ImGui::GetContentRegionAvail().x + 2.0f * out;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() - out);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(out, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(std::numeric_limits<float>::max(), most));
+    const bool open = ImGui::BeginChild(id, ImVec2(width, 0.0f), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    return open;
+}
+
+void headersRow() {
+    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
+    ImGui::TableHeadersRow();
+    ImGui::PopStyleColor(2);
 }
 
 } // namespace avgen::ui::kit

@@ -20,13 +20,13 @@ something rather than breaking the frame.
 
 If a layer *had* compiled and a later edit fails, the previous working pipeline is kept and the
 picture does not change. That is deliberate — a typo mid-session should not blank your scene — but
-it does mean **the picture not changing is not proof the edit took**. Check the Shaders tab.
+it does mean **the picture not changing is not proof the edit took**. Check the Shaders page.
 
 ## Where the error is
 
 **Control ▸ Shaders**. Each layer shows its name, stage, input and pass counts, its file path, and
 — in red, word-wrapped — the parse error if the header was malformed, or the compile error
-otherwise. The tab header counts reloads for the session.
+otherwise. The page counts reloads for the session.
 
 A compile error looks like:
 

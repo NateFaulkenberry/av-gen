@@ -163,10 +163,7 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
         ImGui::TableSetupColumn("Stereo");
         ImGui::TableSetupColumn("Role", ImGuiTableColumnFlags_WidthFixed, font * 5.4f);
         ImGui::TableSetupColumn("Gain", ImGuiTableColumnFlags_WidthFixed, font * 5.0f);
-        ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, 0);
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-        ImGui::TableHeadersRow();
-        ImGui::PopStyleColor(2);
+        kit::headersRow();
         for (std::uint32_t c = 0; c < channels && !changed; ++c) { // a change moves the list: the rest is drawn next frame
             ImGui::PushID(static_cast<int>(c));
             ImGui::TableNextRow();

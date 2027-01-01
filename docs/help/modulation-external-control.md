@@ -13,7 +13,7 @@ features: subsystem.control
 
 # MIDI and OSC
 
-Both live on the **Modulation** panel's Control tab. Both can either publish a signal (a
+Both live on the **Modulation** panel's Control page. Both can either publish a signal (a
 `control.<channel>` that routes then use) or write a parameter's base value directly.
 
 ## MIDI
@@ -31,7 +31,7 @@ The status line shows the number of sources and the message count, or the error,
 
 MIDI is learned, listed and edited in the **MIDI** panel: see
 [MIDI mapping and Learn](help://modulation/midi-mapping). That panel keeps a scene's shipped bindings
-apart from your own mappings, so editing one never rewrites the scene's defaults. The Control tab
+apart from your own mappings, so editing one never rewrites the scene's defaults. The Control page
 shows how many there are and opens the panel.
 
 ### Binding kinds
@@ -59,7 +59,7 @@ tempo does when there is none. For a loaded file, set `tempo source` to `MIDI cl
 incoming clock own the tempo instead of the analysis.
 
 **Whose clock.** By default the first device that sends a clock is followed for as long as it keeps sending, and the
-Start, Stop and song position of other devices are ignored. **Clock from**, on the MIDI panel's Devices tab, names one
+Start, Stop and song position of other devices are ignored. **Clock from**, on the MIDI panel's Devices page, names one
 device instead. The choice belongs to this computer, not to the project. A device that is switched off is never
 followed.
 
@@ -68,11 +68,11 @@ followed.
 1. In Logic, open **File > Project Settings > Synchronization** and choose the **MIDI** tab.
 2. On an empty row, set **Destination** to **Logic Pro Virtual Out**.
 3. Tick **Clock** on that row. Leave its delay at 0 ms.
-4. In AV Gen, **Logic Pro Virtual Out** is then listed among the inputs on the MIDI panel's Devices tab. AV Gen listens to
+4. In AV Gen, **Logic Pro Virtual Out** is then listed among the inputs on the MIDI panel's Devices page. AV Gen listens to
    all inputs unless told otherwise, and follows an arriving clock without being asked. If something else also sends a
    clock, choose **Logic Pro Virtual Out** in **Clock from**.
 
-**Playing a song from a DAW.** **MIDI Start and Stop control playback**, on the Modulation tab's Control section and off
+**Playing a song from a DAW.** **MIDI Start and Stop control playback**, on Modulation's Control page and off
 by default, is saved with the project. Start plays from the beginning, Stop pauses where it is, Continue goes on from
 there, and a song position moves the playhead, counting beats at the clock's tempo. It never acts while the tempo is
 live.
@@ -86,13 +86,13 @@ OSC 1.0 over UDP, IPv4, implemented in AV Gen itself. Defaults: enabled, port **
 same Mac works as before. A controller on another device (a phone or tablet running TouchOSC) needs
 the editor started with `--osc-bind 0.0.0.0`, or with this Mac's address on that network. The direct
 scheme sets any parameter with no password, so do that only on a network you trust; AV Gen logs a
-warning and the Control tab shows the address in orange. The interface is a choice made per run,
+warning and the Control page shows the address in orange. The interface is a choice made per run,
 never by a project: a `control.osc.bind` key in a project is not read.
 
 Headless and scripted runs (`--render`, `--capture`, `--ai-script`, ...) open no OSC listener and no
 MIDI input unless `--osc-port`/`--osc-bind` or `--midi` is given. `--osc-port <n>` overrides the
 project's port; `--no-osc` keeps OSC shut. If the port is in use (another AV Gen session, another
-program), OSC stays off for that session and the Control tab says so. The session carries on.
+program), OSC stays off for that session and the Control page says so. The session carries on.
 
 ### The direct scheme
 

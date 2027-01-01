@@ -61,13 +61,13 @@ public:
 
 private:
     void drawRecipe();
-    void drawPlacement();
     void drawWorldContents(app::Engine& engine);
     void drawJobs(app::JobSystem& jobs);
     [[nodiscard]] Result<assets::AssetLibrary> resolveLibrary() const;
 
     std::filesystem::path libraryPath_;
     std::string status_;
+    bool failed_ = false; // `status_` is why it did not work
     std::optional<app::JobId> lastJob_;
     bool librarySearched_ = false;
     std::size_t libraryCount_ = 0;

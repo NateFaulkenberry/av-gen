@@ -64,23 +64,24 @@ void drawTempoSource(app::Engine& engine, std::uint64_t clockMessages, TempoSour
     TempoSourceRects drawn;
     const auto messages = static_cast<unsigned long long>(clockMessages);
     if (engine.liveTempo()) { // ADR-3359: live there is nothing to choose; say what is driving
-        ImGui::Text("tempo source: %s", engine.clockDrivesLiveTempo() ? "MIDI clock" : "transport");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%.1f BPM, %llu clock msgs", engine.resolvedTempo().second, messages);
+        kit::textRow("Comes from", engine.clockDrivesLiveTempo() ? "MIDI clock" : "The transport");
     } else {
         int tempo = engine.tempoSource() == app::TempoSource::MidiClock ? 1 : 0;
-        static const char* tempoNames[] = {"analysis", "MIDI clock"};
-        ImGui::SetNextItemWidth(110);
-        if (kit::combo("tempo source", &tempo, tempoNames, 2)) {
+        static const char* const tempoNames[] = {"The song", "MIDI clock"};
+        (void)kit::fieldRow("Comes from");
+        if (kit::combo("##tempo-source", &tempo, tempoNames, 2)) {
             engine.setTempoSource(tempo == 1 ? app::TempoSource::MidiClock : app::TempoSource::Analysis);
         }
         drawn.source = lastItem();
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s, %llu clock msgs", engine.midiClockActive() ? "MIDI clock active" : "analyzer tempo",
-                            messages);
     }
+    kit::textRow("MIDI clock", messages == 0                ? std::string("Nothing came in")
+                               : engine.midiClockActive() ? std::to_string(messages) + " ticks, running"
+                                                            : std::to_string(messages) + " ticks",
+                 kit::Tone::Muted);
     ImGui::BeginDisabled(engine.liveTempo());
-    kit::check("MIDI Start and Stop control playback", &engine.control().map().midiTransport);
+    (void)kit::fieldRow("Start, Stop");
+    kit::check("Play and stop here##transport", &engine.control().map().midiTransport);
+    kit::rowTip("MIDI Start and Stop play and stop the project");
     drawn.transport = lastItem();
     ImGui::EndDisabled();
     if (rects != nullptr) {
@@ -105,8 +106,8 @@ void drawClockDevice(app::Engine& engine, const std::function<void(const std::st
             changed(id);
         }
     };
-    ImGui::SetNextItemWidth(260.0f);
-    const bool open = kit::beginCombo("Clock from", shown.c_str());
+    (void)kit::fieldRow("Clock from");
+    const bool open = kit::beginCombo("##clock-from", shown);
     if (rect != nullptr) {
         *rect = lastItem();
     }

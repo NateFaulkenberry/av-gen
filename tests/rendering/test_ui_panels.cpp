@@ -7,6 +7,7 @@
 #include "app/settings.hpp"
 #include "app/world_builder.hpp"
 #include "control/midi.hpp"
+#include "control/midi_learn.hpp"
 #include "rendering/ui_page.hpp"
 #include "ui/control_panel.hpp"
 #include "ui/studio/store.hpp"
@@ -85,19 +86,12 @@ struct Panels {
         shown = id;
         page.frames(6);
     }
+    // A page of the panel, on the switch at its top.
     bool tab(const char* name) {
-        ImGuiContext& g = *ImGui::GetCurrentContext();
-        for (int i = 0; i < g.TabBars.GetMapSize(); ++i) {
-            ImGuiTabBar* bar = g.TabBars.TryGetMapData(i);
-            if (bar == nullptr || bar->PrevFrameVisible < ImGui::GetFrameCount() - 1) {
-                continue;
-            }
-            for (ImGuiTabItem& t : bar->Tabs) {
-                if (std::string(ImGui::TabBarGetTabName(bar, &t)) == name) {
-                    ImGui::TabBarQueueFocus(bar, &t);
-                    page.frames(3);
-                    return true;
-                }
+        for (const ui::e2e::Item& item : ui::e2e::ItemRegistry::get().items()) {
+            if (item.rootWindow == shown && item.shown() == name && item.reachable()) {
+                page.click(item.centre());
+                return true;
             }
         }
         return false;
@@ -127,11 +121,37 @@ TEST_CASE("The docked panels, as pictures", "[.panels-look]") {
         const char* tab;
         const char* file;
         ImVec2 size;
+        void (*before)(Panels&) = nullptr;
+    };
+    const auto choose = [](Panels& p) {
+        p.panel.editor.selection.set("walker");
+        p.page.frames(4);
+        p.page.click("##open", 2); // its settings
+    };
+    const auto place = [](Panels& p) { p.page.click("Place"); };
+    const auto mapped = [](Panels& p) {
+        control::ControlMap& map = p.engine.control().map();
+        for (int i = 0; i < 3; ++i) {
+            control::MidiBinding b;
+            b.scope = i == 2 ? control::MidiScope::Rig : control::MidiScope::Project;
+            b.number = 48 + i;
+            b.channel = 0;
+            b.kind = i == 1 ? control::MidiBindKind::Note : control::MidiBindKind::ControlChange;
+            b.target.parameter = i == 1 ? "scene/brightness" : "post/bloom/intensity";
+            p.panel.midi.select(control::commitMidiLearn(map, p.engine.midiSceneKey(), b, control::MidiLearnCommit::Add));
+        }
+        p.engine.control().mappingsChanged();
+        p.page.frames(4);
     };
     const Shot shots[] = {
         {"World Builder", nullptr, "world-builder", {420.0f, 900.0f}},
         {"Edit", nullptr, "edit", {420.0f, 900.0f}},
-        {"World", "Overview", "world-overview", {460.0f, 900.0f}},
+        {"Edit", nullptr, "edit-chosen", {420.0f, 1100.0f}, choose},
+        {"Edit", nullptr, "edit-place", {420.0f, 1100.0f}, place},
+        {"MIDI", nullptr, "midi-assigned", {1300.0f, 520.0f}, mapped},
+        {"MIDI", nullptr, "midi-narrow", {760.0f, 620.0f}, mapped},
+        {"World", "List", "world-list", {460.0f, 900.0f}},
+        {"World", "Values", "world-values", {460.0f, 900.0f}},
         {"World", "States", "world-states", {460.0f, 900.0f}},
         {"World", "Direction", "world-direction", {460.0f, 900.0f}},
         {"World", "Scenarios", "world-scenarios", {460.0f, 900.0f}},
@@ -141,14 +161,17 @@ TEST_CASE("The docked panels, as pictures", "[.panels-look]") {
         {"Sequence", nullptr, "sequence", {1300.0f, 560.0f}},
         {"Performance", nullptr, "performance", {520.0f, 900.0f}},
         {"Analysis", nullptr, "analysis", {900.0f, 520.0f}},
-        {"MIDI", nullptr, "midi", {1000.0f, 520.0f}},
+        {"MIDI", "Assignments", "midi", {1300.0f, 520.0f}},
+        {"MIDI", "Monitor", "midi-monitor", {1300.0f, 520.0f}},
+        {"MIDI", "Devices", "midi-devices", {1300.0f, 520.0f}},
         {"Modulation", "Routes", "modulation-routes", {900.0f, 620.0f}},
         {"Modulation", "Sources", "modulation-sources", {900.0f, 620.0f}},
         {"Modulation", "Presets", "modulation-presets", {900.0f, 620.0f}},
         {"Modulation", "Shaders", "modulation-shaders", {900.0f, 620.0f}},
         {"Modulation", "Scene", "modulation-scene", {900.0f, 620.0f}},
         {"Modulation", "Timeline", "modulation-timeline", {900.0f, 620.0f}},
-        {"Modulation", "Control", "modulation-control", {900.0f, 620.0f}},
+        {"Modulation", "Control", "modulation-control", {1300.0f, 620.0f}},
+        {"Modulation", "Outputs", "modulation-outputs", {900.0f, 620.0f}},
         {"Graph", nullptr, "graph", {900.0f, 520.0f}},
         {"Help", nullptr, "help", {520.0f, 900.0f}},
         {"Director", nullptr, "director", {460.0f, 900.0f}},
@@ -160,6 +183,9 @@ TEST_CASE("The docked panels, as pictures", "[.panels-look]") {
         p.only(s.panel);
         if (s.tab != nullptr) {
             CHECK(p.tab(s.tab));
+        }
+        if (s.before != nullptr) {
+            s.before(p);
         }
         p.page.move(ImVec2(-10.0f, -10.0f));
         p.page.frames(6);

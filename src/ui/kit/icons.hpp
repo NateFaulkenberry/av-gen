@@ -90,7 +90,29 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kBox, "\xee\x81\xa5", 0xE065, "box") \
     X(kVideo, "\xee\x86\xa5", 0xE1A5, "video") \
     X(kPrivacy, "\xee\x87\xbf", 0xE1FF, "shield-check") \
-    X(kWeb, "\xee\x82\xbd", 0xE0BD, "external-link")
+    X(kWeb, "\xee\x82\xbd", 0xE0BD, "external-link") \
+    X(kShown, "\xee\x82\xbe", 0xE0BE, "eye") \
+    X(kHidden, "\xee\x82\xbf", 0xE0BF, "eye-off") \
+    X(kUnlocked, "\xee\x84\x90", 0xE110, "lock-open") \
+    X(kStar, "\xee\x85\xba", 0xE17A, "star") \
+    X(kCopy, "\xee\x82\xa2", 0xE0A2, "copy") \
+    X(kForward, "\xee\x81\x8d", 0xE04D, "arrow-right") \
+    X(kBack, "\xee\x81\x8c", 0xE04C, "arrow-left") \
+    X(kHelp, "\xee\x82\x82", 0xE082, "circle-help") \
+    X(kGrip, "\xee\x83\xae", 0xE0EE, "grip-vertical") \
+    X(kText, "\xee\x86\x98", 0xE198, "type") \
+    X(kImage, "\xee\x83\xb9", 0xE0F9, "image") \
+    X(kLight, "\xee\x87\x82", 0xE1C2, "lightbulb") \
+    X(kAgain, "\xee\x85\x89", 0xE149, "refresh-cw") \
+    X(kAdd, "\xee\x85\x81", 0xE141, "plus") \
+    X(kCamera, "\xee\x81\xa8", 0xE068, "camera") \
+    X(kMusic, "\xee\x84\xa6", 0xE126, "music") \
+    X(kMove, "\xee\x84\xa5", 0xE125, "move") \
+    X(kTurn, "\xee\x8b\xaa", 0xE2EA, "rotate-3d") \
+    X(kScale, "\xee\x8b\xac", 0xE2EC, "scaling") \
+    X(kFrame, "\xee\x8a\x9e", 0xE29E, "focus") \
+    X(kFill, "\xee\x84\x96", 0xE116, "maximize") \
+    X(kLayers, "\xee\x84\x84", 0xE104, "layers")
 
 #define AVGEN_KIT_ICON_CONSTANT(name, utf8, codepoint, lucide) inline constexpr const char* name = utf8;
 AVGEN_KIT_ICONS(AVGEN_KIT_ICON_CONSTANT)

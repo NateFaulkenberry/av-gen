@@ -401,7 +401,7 @@ void InspectEditor::drawNodeSections(const std::string& node, kit::PropertyRowEn
         store_->authoringLayer = ui::layerFromIndex(current);
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("How much is listed here and in the World panel.\nAdvanced lists every value.");
+        ImGui::SetTooltip("How much is listed here and in the World panel.");
     }
     drawLines(rest.lines, env);
     if (hidden > 0) {

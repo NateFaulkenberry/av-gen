@@ -64,8 +64,7 @@ width and colour, and a glow.
 > [!WARNING]
 > **There is no image layer and no video layer.** An overlay cue of kind `image` will parse,
 > validate and save, and then draw nothing while reporting *"the composition system has no image
-> layer"*. The Composition panel says the same thing in its Add Layer menu: *"Image, video and
-> nested compositions are not in this version."*
+> layer"*.
 
 ## Layers the sequence owns
 

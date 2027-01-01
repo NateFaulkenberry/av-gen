@@ -261,46 +261,71 @@ void errorBlock(std::string_view code, std::string_view message, std::string_vie
     }
 }
 
-int segmented(const char* id, const Segment* segments, int count, int selected) {
+int segmented(const char* id, const Segment* segments, int count, int selected, int perRow) {
     const Palette& p = palette();
     const Metrics& m = metrics();
     int clicked = -1;
-    int last = -1;
+    int shown = 0;
     for (int i = 0; i < count; ++i) {
-        last = segments[i].visible ? i : last;
+        shown += segments[i].visible ? 1 : 0;
+    }
+    if (shown == 0) {
+        return -1;
     }
     ImGui::PushID(id);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float height = ImGui::GetFrameHeight();
+    const float room = std::floor(ImGui::CalcItemWidth());
     const ImVec2 start = ImGui::GetCursorScreenPos();
-    float end = start.x;
-    std::vector<float> lines; // between two of them
-    bool first = true;
+    const int across = perRow > 0 ? std::min(perRow, shown) : shown;
+    const int rows = (shown + across - 1) / across;
+    ImVec2 end = start;
+    std::vector<ImVec4> lines; // between two of them
+    int n = 0;
     for (int i = 0; i < count; ++i) {
         const Segment& s = segments[i];
         if (!s.visible) {
             continue;
         }
-        if (!first) {
-            ImGui::SameLine(0.0f, 0.0f);
-            lines.push_back(end);
-        }
+        const int row = n / across;
+        const int column = n - row * across;
+        const int inRow = std::min(across, shown - row * across);
         const bool on = i == selected;
         const ImVec2 words = ImGui::CalcTextSize(s.label, nullptr, true);
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const ImVec2 size(std::ceil(words.x) + 2.0f * std::max(10.0f, ImGui::GetStyle().FramePadding.x), height);
+        ImVec2 at(end.x, start.y + static_cast<float>(row) * height);
+        ImVec2 size(std::ceil(words.x) + 2.0f * std::max(10.0f, ImGui::GetStyle().FramePadding.x), height);
+        if (perRow > 0) {
+            at.x = start.x + std::round(room * static_cast<float>(column) / static_cast<float>(inRow));
+            size.x = start.x + std::round(room * static_cast<float>(column + 1) / static_cast<float>(inRow)) - at.x;
+        }
+        if (column > 0) {
+            lines.emplace_back(at.x, at.y, at.x, at.y + height);
+        } else if (row > 0) {
+            lines.emplace_back(start.x, at.y, start.x + room, at.y);
+        }
+        if (n > 0) {
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::SetCursorScreenPos(at);
+        }
         ImGui::PushID(i);
         ImGui::BeginDisabled(!s.enabled);
         const bool pressed = ImGui::InvisibleButton(s.label, size, ImGuiButtonFlags_EnableNav);
         const bool hot = ImGui::IsItemHovered();
-        const ImDrawFlags corners = first && i == last ? ImDrawFlags_RoundCornersAll
-                                    : first            ? ImDrawFlags_RoundCornersLeft
-                                    : i == last        ? ImDrawFlags_RoundCornersRight
-                                                       : ImDrawFlags_RoundCornersNone;
+        ImDrawFlags corners = 0;
+        corners |= row == 0 && column == 0 ? ImDrawFlags_RoundCornersTopLeft : 0;
+        corners |= row == 0 && column == inRow - 1 ? ImDrawFlags_RoundCornersTopRight : 0;
+        corners |= row == rows - 1 && column == 0 ? ImDrawFlags_RoundCornersBottomLeft : 0;
+        corners |= row == rows - 1 && column == inRow - 1 ? ImDrawFlags_RoundCornersBottomRight : 0;
         const ImU32 fill = on ? p.primary : ImGui::IsItemActive() ? p.active : hot ? p.hover : p.raised;
-        dl->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), ImGui::GetColorU32(fill), m.radiusButton, corners);
+        dl->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), ImGui::GetColorU32(fill), m.radiusButton,
+                          corners == 0 ? ImDrawFlags_RoundCornersNone : corners);
         ImGui::PushStyleColor(ImGuiCol_Text, on ? p.onPrimary : p.text);
-        ImGui::RenderText(ImVec2(at.x + (size.x - words.x) * 0.5f, at.y + (size.y - words.y) * 0.5f), s.label);
+        const ImVec2 textAt(at.x + std::max(2.0f, (size.x - words.x) * 0.5f), at.y + (size.y - words.y) * 0.5f);
+        if (words.x + 4.0f > size.x) { // no room for all of it
+            ImGui::RenderTextEllipsis(dl, textAt, ImVec2(at.x + size.x - 2.0f, at.y + size.y), at.x + size.x - 2.0f, s.label, nullptr, &words);
+        } else {
+            ImGui::RenderText(textAt, s.label);
+        }
         ImGui::PopStyleColor();
         ImGui::RenderNavCursor(ImRect(at, ImVec2(at.x + size.x, at.y + size.y)), ImGui::GetItemID());
         ImGui::EndDisabled();
@@ -315,15 +340,13 @@ int segmented(const char* id, const Segment* segments, int count, int selected) 
                 ImGui::SetTooltip("%s", s.tooltip);
             }
         }
-        end = at.x + size.x;
-        first = false;
+        end = ImVec2(at.x + size.x, at.y + size.y);
+        ++n;
     }
-    for (const float x : lines) {
-        dl->AddLine(ImVec2(x, start.y), ImVec2(x, start.y + height), ImGui::GetColorU32(p.border));
+    for (const ImVec4& l : lines) {
+        dl->AddLine(ImVec2(l.x, l.y), ImVec2(l.z, l.w), ImGui::GetColorU32(p.border));
     }
-    if (!first) {
-        dl->AddRect(start, ImVec2(end, start.y + height), ImGui::GetColorU32(p.border), m.radiusButton);
-    }
+    dl->AddRect(start, end, ImGui::GetColorU32(p.border), m.radiusButton);
     ImGui::PopID();
     return clicked;
 }

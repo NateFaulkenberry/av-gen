@@ -17,20 +17,20 @@ Every panel is toggled from the **View** menu. The region is where the default l
 
 ## World Builder — left
 
-The recipe, **Generate World**, asset placement and the job monitor. Composing a world happens on a
+The recipe, **Generate world** and the job monitor. Composing a world happens on a
 worker thread and is installed on the main thread when it finishes.
 
 ## World — right
 
-Layers, the inspector, scene states, direction, macros and debug draw. It also carries the
-**authoring layer** selector that decides which parameter groups the World panel's Inspector lists.
+Seven pages on one switch: **List**, **Values**, **States**, **Direction**, **Scenarios**, **Macros** and **Debug**. It also
+carries the **Basics / More / Everything** choice that decides which parameter groups **Values** lists.
 
 The world-editing half of this panel is being rewritten and is not documented yet. See
 [The world editor](help://gaps/world-editor).
 
 ### How a character moves
 
-Click an alien or an animal and **World → Inspector** shows, below its **Properties**, a section
+Click an alien or an animal and **World → Values** shows a section
 named for it (**How rook moves and behaves**, for rook): everything that decides how that character
 walks, turns, pauses and chooses where to go, headed by what owns it.
 
@@ -52,10 +52,10 @@ per character and behaviour.
 There is no separate effects panel. An effect is attached to something — the World, an object (a
 hero is an object), the camera or a light — and its controls are wherever that thing is edited:
 
-- **World → Inspector**, with **Atmosphere → environment** selected: the World's effects (an aurora,
+- **World → Values**, with **Atmosphere → environment** selected: the World's effects (an aurora,
   a comet, a fog bank, a travel beam).
-- **World → Inspector**, with an object selected: that object's effects (a Ground Pulse on a hero).
-- **World → Inspector**, with **Camera & lighting → camera** selected: the camera's effects.
+- **World → Values**, with an object selected: that object's effects (a Ground Pulse on a hero).
+- **World → Values**, with **Camera & lighting → camera** selected: the camera's effects.
 - **Edit**, with a light selected: that light's effects.
 
 Every one of those shows the same **Effects** section. **+ Add Effect** lists the effect types that
@@ -124,7 +124,7 @@ The piece in time: shots, scene cuts, character cues, lyrics and markers. See
 MIDI Learn, the assignments, a live monitor and the devices. Closed by default. See
 [MIDI mapping and Learn](help://modulation/midi-mapping).
 
-- The Learn bar (always visible): a destination, Scene or Project, **Learn**, and what was detected.
+- The Learn card (always visible): what to move, where to keep it, **Learn**, and what was detected.
 - Assignments: every default, project and scene mapping, with its status and live activity, and an editor for the
   selected one.
 - Monitor: the most recent incoming messages, with pause, clear and filters.
@@ -138,7 +138,7 @@ Bands, spectrum, onsets and the waveform. See [Audio analysis](help://audio/anal
 ## Modulation — bottom
 
 Routes, sources, presets, shaders, scene, timeline, control and outputs. This is where routes are
-created and where the keyframe timeline lives. The Routes tab carries the **Master gain** that multiplies every
+created and where the keyframe timeline lives. The Routes page carries **All routes**, which multiplies every
 route; Shaders lists every user shader layer with its compile errors; Control holds the MIDI and OSC settings, OSC
 learn, the OSC binding list and the tempo source. MIDI mappings are in the MIDI panel. See
 [Modulation](help://modulation/overview).

@@ -120,7 +120,7 @@ void addModulationTests(std::vector<TestDef>& out) {
             .step(arrangeFirst,
                   [=](Driver& d) { return arrange(d, {{"audio.bass", kA}, {"audio.bass", kB}}); })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
-            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("shown", [](Driver& d) { return d.present(byId(kModulation, "##all-routes")); }, "the Routes list", 5.0)
             .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
             .step("a taller panel", [](Driver& d) { return dragDockTopEdge(d, kModulation, -420.0f); })
             .step("Studio opens the list at that parameter (what a route badge does)",
@@ -223,7 +223,7 @@ void addModulationTests(std::vector<TestDef>& out) {
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("one route", [](Driver& d) { return arrange(d, {{"audio.bass", kA}}); })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
-            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("shown", [](Driver& d) { return d.present(byId(kModulation, "##all-routes")); }, "the Routes list", 5.0)
             .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
             .frames("settle", 6)
             .step("remember the history",
@@ -276,7 +276,7 @@ void addModulationTests(std::vector<TestDef>& out) {
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("two routes", [](Driver& d) { return arrange(d, {{"audio.bass", kA}, {"audio.bass", kB}}); })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
-            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("shown", [](Driver& d) { return d.present(byId(kModulation, "##all-routes")); }, "the Routes list", 5.0)
             .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
             .frames("settle", 6)
             .click("first click on the first route's Remove", exactly(kModulation, "Remove", 0))
@@ -291,7 +291,7 @@ void addModulationTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
-            .hover("the pointer leaves the button", exactly(kModulation, "Master gain"))
+            .hover("the pointer leaves the button", byId(kModulation, "##all-routes"))
             .frames("settle", 4)
             .check("disarmed",
                    [](Driver& d) -> std::optional<std::string> {
@@ -349,7 +349,7 @@ void addModulationTests(std::vector<TestDef>& out) {
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("one route", [](Driver& d) { return arrange(d, {{"audio.bass", kA}}); })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
-            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("shown", [](Driver& d) { return d.present(byId(kModulation, "##all-routes")); }, "the Routes list", 5.0)
             .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
             .frames("settle", 6)
             .step("remember the history",
@@ -360,7 +360,7 @@ void addModulationTests(std::vector<TestDef>& out) {
                   })
             .step("drag the amount",
                   [](Driver& d) {
-                      const Item* it = d.find(exactly(kModulation, "amount"));
+                      const Item* it = d.find(byId(kModulation, "##amount"));
                       if (it == nullptr) {
                           return StepResult::fail("no amount slider: " + d.items().near(kModulation, 30));
                       }
@@ -478,10 +478,10 @@ void addModulationTests(std::vector<TestDef>& out) {
                      })
             .take());
 
-    // A source an agent makes with signal.create_source is the rack the Sources tab draws: it shows there, with its signal,
+    // A source an agent makes with signal.create_source is the rack the Sources page draws: it shows there, with its signal,
     // and the tab's own x takes it away again. The source is made by the tool; the tab is opened and read with the pointer.
     out.push_back(
-        T("modulation.agent-made-source", "modulation", "A source made with signal.create_source shows in the Sources tab, and the tab's x removes it")
+        T("modulation.agent-made-source", "modulation", "A source made with signal.create_source shows in the Sources page, and the tab's x removes it")
             .screen("Advanced > Modulation > Sources")
             .component("Sources tab")
             .expect("a noise source made through the engine API is listed in Sources as \"noise flicker\", the engine reports its noise.flicker "
@@ -495,9 +495,9 @@ void addModulationTests(std::vector<TestDef>& out) {
                       return err.empty() ? StepResult::done() : StepResult::fail("signal.create_source: " + err);
                   })
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
-            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("shown", [](Driver& d) { return d.present(byId(kModulation, "##all-routes")); }, "the Routes list", 5.0)
             .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
-            .step("the Sources tab", [](Driver& d) { return clickInnerTab(d, "Sources"); })
+            .step("the Sources page", [](Driver& d) { return clickSwitch(d, kModulation, "Sources"); })
             .frames("settle", 6)
             .check("the source is listed, and its signal is on the bus",
                    [](Driver& d) -> std::optional<std::string> {
@@ -511,7 +511,7 @@ void addModulationTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
-            .click("its x (the one after the project's own control source)", exactly(kModulation, "x", 1))
+            .click("its Remove (the one after the project's own control source)", exactly(kModulation, "Remove", 1))
             .frames("settle", 6)
             .check("it is gone from the tab and from the project",
                    [](Driver& d) -> std::optional<std::string> {
@@ -525,10 +525,10 @@ void addModulationTests(std::vector<TestDef>& out) {
                        return std::nullopt;
                    })
             .check("no error logged", noErrorsLogged)
-            .cleanup("the Routes tab back", [](Driver& d) { return clickInnerTab(d, "Routes"); })
+            .cleanup("the Routes page back", [](Driver& d) { return clickSwitch(d, kModulation, "Routes"); })
             .cleanup("the Routes list is shown again",
                      [](Driver& d) {
-                         return d.present(exactly(kModulation, "Master gain")) ? StepResult::done()
+                         return d.present(byId(kModulation, "##all-routes")) ? StepResult::done()
                                                                               : StepResult::fail("Routes did not come back: " + d.items().near(kModulation, 30));
                      })
             .cleanup("no source left",

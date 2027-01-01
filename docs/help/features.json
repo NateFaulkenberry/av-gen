@@ -318,7 +318,7 @@
   },
   {
    "command": "live.previous-scene",
-   "keys": "Pageup",
+   "keys": "PageUp",
    "context": "General",
    "description": "Open the previous live scene in the set list, while live input runs or a live scene is open.",
    "document": "sequencer/transport",
@@ -326,7 +326,7 @@
   },
   {
    "command": "live.next-scene",
-   "keys": "Pagedown",
+   "keys": "PageDown",
    "context": "General",
    "description": "Open the next live scene in the set list, while live input runs or a live scene is open.",
    "document": "sequencer/transport",
@@ -334,7 +334,7 @@
   },
   {
    "command": "perform.projection-previous-scene",
-   "keys": "Pageup",
+   "keys": "PageUp",
    "context": "Projection window (during a show)",
    "description": "Open the previous scene while the projection window has the keyboard during a show (the main window's Page Up, from the projection window).",
    "document": "reference/keyboard-shortcuts",
@@ -342,7 +342,7 @@
   },
   {
    "command": "perform.projection-next-scene",
-   "keys": "Pagedown",
+   "keys": "PageDown",
    "context": "Projection window (during a show)",
    "description": "Open the next scene while the projection window has the keyboard during a show (the main window's Page Down, from the projection window).",
    "document": "reference/keyboard-shortcuts",

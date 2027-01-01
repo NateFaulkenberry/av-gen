@@ -5,6 +5,13 @@
 #include "help/markdown.hpp"
 #include "ui/editor_layout.hpp"
 #include "ui/kit/controls.hpp"
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/tokens.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/theme.hpp"
 
 #include <SDL3/SDL_filesystem.h>
 #include <algorithm>
@@ -20,42 +27,25 @@ namespace {
 // in a settings widget does not have to be plumbed a reference through four layers of drawing code.
 HelpPanel* g_activePanel = nullptr;
 
-constexpr ImVec4 kHeadingColor{0.86f, 0.90f, 1.00f, 1.00f};
-constexpr ImVec4 kStrongColor{1.00f, 0.98f, 0.90f, 1.00f};
-constexpr ImVec4 kEmphasisColor{0.82f, 0.86f, 0.92f, 1.00f};
-constexpr ImVec4 kCodeColor{0.62f, 0.92f, 0.86f, 1.00f};
-constexpr ImVec4 kLinkColor{0.48f, 0.74f, 1.00f, 1.00f};
-constexpr ImVec4 kMutedColor{0.62f, 0.66f, 0.72f, 1.00f};
-constexpr ImVec4 kTipColor{0.45f, 0.85f, 0.60f, 1.00f};
-constexpr ImVec4 kWarningColor{1.00f, 0.75f, 0.38f, 1.00f};
-constexpr ImVec4 kGapColor{1.00f, 0.66f, 0.45f, 1.00f};
+kit::Tone statusTone(help::HelpStatus status) { return status == help::HelpStatus::Stable ? kit::Tone::Plain : kit::Tone::Warning; }
 
-ImVec4 statusColor(help::HelpStatus status) {
-    switch (status) {
-    case help::HelpStatus::Stable:
-        return kMutedColor;
-    case help::HelpStatus::Partial:
-        return kWarningColor;
-    case help::HelpStatus::NotYetDocumented:
-        return kGapColor;
+ImU32 spanColour(const help::InlineSpan& span) {
+    const Palette& p = palette();
+    switch (span.style) {
+    case help::InlineSpan::Style::Link: return span.internal ? p.accent : p.textMuted;
+    case help::InlineSpan::Style::Code:
+    case help::InlineSpan::Style::Strong:
+    case help::InlineSpan::Style::Emphasis:
+    case help::InlineSpan::Style::Text: break;
     }
-    return kMutedColor;
+    return p.text;
 }
 
-ImVec4 spanColor(const help::InlineSpan& span) {
-    switch (span.style) {
-    case help::InlineSpan::Style::Code:
-        return kCodeColor;
-    case help::InlineSpan::Style::Strong:
-        return kStrongColor;
-    case help::InlineSpan::Style::Emphasis:
-        return kEmphasisColor;
-    case help::InlineSpan::Style::Link:
-        return span.internal ? kLinkColor : kMutedColor;
-    case help::InlineSpan::Style::Text:
-        break;
-    }
-    return ImGui::GetStyleColorVec4(ImGuiCol_Text);
+// The face a run of words is set in.
+ImFont* spanFont(const help::InlineSpan& span) {
+    return span.style == help::InlineSpan::Style::Code     ? kit::monoFont()
+           : span.style == help::InlineSpan::Style::Strong ? kit::strongFont()
+                                                           : kit::uiFont();
 }
 
 // One word plus whatever whitespace follows it. Splitting here rather than on spaces alone keeps a
@@ -87,10 +77,8 @@ std::string trimRight(std::string s) {
 
 // Styled runs, laid out word by word with manual wrapping.
 //
-// ImGui has no rich text and one font, so "bold" here is a brighter colour and "code" a tinted one.
-// That is a real limitation and it is the right trade: the alternative is a second font atlas and a
-// markup renderer, for a panel whose job is to be readable. Links are the part that has to work,
-// and they do -- a Text item still hit-tests, so hover and click are available without a widget.
+// Strong words are in the strong face and code in the mono one. A link's words are text items, which still hit-test, so
+// hover and click need no widget.
 //
 // Returns the id of a link that was clicked this frame, or empty.
 std::string drawSpans(const std::vector<help::InlineSpan>& spans, float wrapWidth) {
@@ -100,7 +88,8 @@ std::string drawSpans(const std::vector<help::InlineSpan>& spans, float wrapWidt
     bool firstOnLine = true;
 
     for (const help::InlineSpan& span : spans) {
-        const ImVec4 color = spanColor(span);
+        const ImU32 color = spanColour(span);
+        ImGui::PushFont(spanFont(span), kit::metrics().fontUi);
         for (const std::string& word : wordsOf(span.text)) {
             const std::string drawn = word;
             const float advance = ImGui::CalcTextSize(drawn.c_str()).x;
@@ -122,7 +111,7 @@ std::string drawSpans(const std::vector<help::InlineSpan>& spans, float wrapWidt
                 const float underline = max.y - ImGui::GetStyle().FramePadding.y * 0.5f;
                 const float inked = ImGui::CalcTextSize(trimRight(drawn).c_str()).x;
                 ImGui::GetWindowDrawList()->AddLine({min.x, underline}, {min.x + inked, underline},
-                                                    ImGui::GetColorU32(kLinkColor), 1.0f);
+                                                    color, 1.0f);
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                     tooltip("%s", span.target.c_str());
@@ -134,6 +123,7 @@ std::string drawSpans(const std::vector<help::InlineSpan>& spans, float wrapWidt
             lineWidth += advance;
             firstOnLine = false;
         }
+        ImGui::PopFont();
     }
     if (firstOnLine) {
         ImGui::NewLine(); // nothing was drawn; keep the cursor moving
@@ -149,38 +139,12 @@ void helpOpen(std::string_view documentId) {
     }
 }
 
-bool helpLink(const char* label, std::string_view documentId) {
-    ImGui::PushStyleColor(ImGuiCol_Text, kLinkColor);
-    const bool pressed = ImGui::SmallButton(label);
-    ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) {
-        tooltip("Help: %.*s", static_cast<int>(documentId.size()), documentId.data());
-    }
-    if (pressed) {
+void helpMark(std::string_view documentId) {
+    const float side = kit::metrics().valueAction;
+    kit::sameLineRight(side);
+    if (kit::iconButton("Help", kit::icon::kHelp, "Help", session::Gate::ok(), palette().textMuted)) {
         helpOpen(documentId);
     }
-    return pressed;
-}
-
-void helpHeader(std::string_view documentId) {
-    // No SameLine: the button owns its line and the panel's first row starts below it.
-    static_cast<void>(helpLink("? Help", documentId));
-}
-
-void helpTooltip(const char* oneLine, std::string_view documentId) {
-    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        return;
-    }
-    // ImGui's contract is that EndTooltip is only called when BeginTooltip returned true. It is
-    // hard-coded true in this version, which is exactly the kind of thing that changes under you.
-    if (!ImGui::BeginTooltip()) {
-        return;
-    }
-    ImGui::TextUnformatted(oneLine);
-    ImGui::PushStyleColor(ImGuiCol_Text, kLinkColor);
-    ImGui::Text("Learn more: %.*s", static_cast<int>(documentId.size()), documentId.data());
-    ImGui::PopStyleColor();
-    ImGui::EndTooltip();
 }
 
 HelpPanel::HelpPanel() = default;
@@ -257,7 +221,7 @@ void HelpPanel::open(std::string_view documentId) {
     }
     // §34 in miniature: rather than showing a blank page for a topic that does not exist, say so
     // and search for it, so a stale contextual link degrades into a useful result list.
-    status_ = "No topic '" + std::string(documentId) + "'. Showing the closest matches.";
+    status_ = "That topic is not there. These are the closest.";
     const std::size_t n = std::min(documentId.size(), sizeof(search_) - 1);
     if (n > 0) { // data() of a default-constructed string_view is null, and copy_n would still read it
         std::copy_n(documentId.data(), n, search_);
@@ -405,62 +369,54 @@ void HelpPanel::draw() {
     }
 
     drawToolbar();
-    ImGui::Separator();
 
     if (db_.empty()) {
-        ImGui::TextColored(kWarningColor, "No Help content was found.");
-        ImGui::TextWrapped("Help topics were not found. Set AVGEN_HELP_DIR to the folder that holds them. Folders "
-                           "tried:");
+        kit::cardNote(kit::Tone::Warning, "No help was found. Set AVGEN_HELP_DIR to the folder that holds it. Folders tried:");
         for (const auto& dir : db_.report().searched) {
             bulletWrapped("%s", dir.string().c_str());
         }
         return;
     }
 
-    // A fixed sidebar rather than a splitter: the panel docks into a column that is already narrow,
+    // A fixed list rather than a splitter: the panel docks into a column that is already narrow,
     // and a splitter inside a splitter is a way to lose the article entirely.
-    const float sidebar = std::min(240.0f, ImGui::GetContentRegionAvail().x * 0.42f);
-    if (ImGui::BeginChild("help-sidebar", ImVec2(sidebar, 0.0f), ImGuiChildFlags_Borders)) {
+    const float all = ImGui::GetContentRegionAvail().x;
+    const float sidebar = std::floor(std::min(224.0f, all * 0.42f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 0.0f)); // a chosen row's ground reaches past its words
+    if (ImGui::BeginChild("help-sidebar", ImVec2(sidebar, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding)) {
         const WrapText wrapChildText;
         drawSidebar();
     }
     ImGui::EndChild();
-    ImGui::SameLine();
-    if (ImGui::BeginChild("help-article", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders)) {
+    ImGui::SameLine(0.0f, 14.0f);
+    if (ImGui::BeginChild("help-article", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding)) {
         const WrapText wrapChildText;
         drawArticle();
     }
     ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 }
 
 void HelpPanel::drawToolbar() {
-    ImGui::BeginDisabled(historyPos_ <= 1);
-    if (ImGui::Button("<")) {
+    const auto when = [](bool can) { return can ? session::Gate::ok() : session::Gate{session::GateState::Disabled, {}, {}}; };
+    const ImVec2 size(kit::metrics().valueAction, ImGui::GetFrameHeight());
+    if (kit::iconButton("Back", kit::icon::kBack, "Back", when(historyPos_ > 1), 0, size)) {
         goBack();
     }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        tooltip("back");
-    }
     ImGui::SameLine();
-    ImGui::BeginDisabled(historyPos_ >= history_.size());
-    if (ImGui::Button(">")) {
+    if (kit::iconButton("Forward", kit::icon::kForward, "Forward", when(historyPos_ < history_.size()), 0, size)) {
         goForward();
     }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        tooltip("forward");
-    }
     ImGui::SameLine();
-    if (ImGui::Button("Home")) {
+    if (kit::iconButton("Home", kit::icon::kHome, "Home", session::Gate::ok(), 0, size)) {
         navigate({});
         status_.clear();
     }
     ImGui::SameLine();
-
-    ImGui::SetNextItemWidth(-90.0f);
-    if (ImGui::InputTextWithHint("##help-search", "search the documentation",
-                                 search_, sizeof(search_))) {
+    const bool searching = search_[0] != '\0';
+    if (kit::searchBox("##help-search", "Search the help", search_, sizeof(search_), -(size.x + ImGui::GetStyle().ItemSpacing.x))) {
         runSearch();
         status_.clear();
     }
@@ -468,16 +424,15 @@ void HelpPanel::drawToolbar() {
         navigate(results_.front().documentId); // Enter opens the best match (§49: usable without a mouse)
     }
     ImGui::SameLine();
-    ImGui::BeginDisabled(search_[0] == '\0');
-    if (ImGui::Button("Clear")) {
+    if (kit::iconButton("Clear", kit::icon::kClose, "Clear", when(searching), 0, size)) {
         search_[0] = '\0';
         results_.clear();
     }
-    ImGui::EndDisabled();
 
     if (!status_.empty()) {
-        ImGui::TextColored(kWarningColor, "%s", status_.c_str());
+        kit::cardNote(kit::Tone::Muted, status_);
     }
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
 }
 
 void HelpPanel::drawSidebar() {
@@ -486,7 +441,6 @@ void HelpPanel::drawSidebar() {
         return;
     }
 
-    const float indent = ImGui::GetStyle().IndentSpacing * 0.5f;
     for (const HelpSidebarGroup& group : helpSidebarGroups(db_, recent_)) {
         // The group's own scope, so one document drawn in two lists is two distinct ids. Pushed
         // around the header as well as the rows: a header is an item with an id too, and two
@@ -494,110 +448,66 @@ void HelpPanel::drawSidebar() {
         ImGui::PushID(group.scope.c_str());
         const ImGuiTreeNodeFlags flags = group.defaultOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0;
         if (kit::sectionBar(group.title.c_str(), flags)) {
-            if (group.indented) {
-                ImGui::Indent(indent);
-            }
+            bool first = true;
             for (const help::HelpDocument* doc : group.documents) {
-                ImGui::PushID(doc->id.c_str());
-                if (doc->status != help::HelpStatus::Stable) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, statusColor(doc->status));
-                }
-                if (ImGui::Selectable(doc->title.c_str(), doc->id == current_)) {
+                if (kit::listRow(doc->id.c_str(), {.name = doc->title, .chosen = doc->id == current_, .first = first,
+                                                   .tooltip = doc->summary.empty() ? nullptr : doc->summary.c_str(),
+                                                   .tone = statusTone(doc->status)}) == kit::kRowPressed) {
                     navigate(doc->id);
                 }
-                if (doc->status != help::HelpStatus::Stable) {
-                    ImGui::PopStyleColor();
-                }
-                if (ImGui::IsItemHovered() && !doc->summary.empty()) {
-                    tooltip("%s", doc->summary.c_str());
-                }
-                ImGui::PopID();
+                first = false;
             }
-            if (group.indented) {
-                ImGui::Unindent(indent);
-            }
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
         }
         ImGui::PopID();
-        if (group.separatorAfter) {
-            ImGui::Separator();
-        }
     }
 }
 
 void HelpPanel::drawSearchResults() {
-    ImGui::TextColored(kMutedColor, "%zu result(s)", results_.size());
-    ImGui::Separator();
-    if (results_.empty()) {
-        ImGui::TextWrapped("Nothing matched. Try fewer words, or a term you would expect to see in "
-                           "the interface.");
-        return;
-    }
+    kit::muted(results_.empty() ? std::string("Nothing found") : std::to_string(results_.size()) + " found");
     for (const help::SearchResult& result : results_) {
         ImGui::PushID(result.documentId.c_str());
-        if (result.status != help::HelpStatus::Stable) {
-            ImGui::PushStyleColor(ImGuiCol_Text, statusColor(result.status));
+        // §7: results say which terms matched, so a result never appears by magic.
+        std::string about = result.excerpt;
+        for (std::size_t i = 0; i < result.matchedTerms.size(); ++i) {
+            about += (i == 0 ? (about.empty() ? "Found: " : "\n\nFound: ") : ", ") + result.matchedTerms[i];
         }
-        if (ImGui::Selectable(result.title.c_str(), result.documentId == current_)) {
+        if (kit::listRow("result", {.name = result.title, .chosen = result.documentId == current_, .tooltip = about.empty() ? nullptr : about.c_str(),
+                                    .tone = statusTone(result.status)}) == kit::kRowPressed) {
             navigate(result.documentId);
         }
-        if (result.status != help::HelpStatus::Stable) {
-            ImGui::PopStyleColor();
-        }
-        ImGui::PushStyleColor(ImGuiCol_Text, kMutedColor);
-        ImGui::TextWrapped("%s", result.category.c_str());
-        if (!result.summary.empty()) {
-            ImGui::TextWrapped("%s", result.summary.c_str());
-        }
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered() && !result.excerpt.empty()) {
-            tooltip("%s", result.excerpt.c_str());
-        }
-        // §7: results say which terms matched, so a result never appears by magic.
-        if (!result.matchedTerms.empty()) {
-            std::string terms;
-            for (const std::string& term : result.matchedTerms) {
-                if (!terms.empty()) {
-                    terms += ", ";
-                }
-                terms += term;
-            }
-            ImGui::TextColored(kCodeColor, "%s", terms.c_str());
-        }
-        ImGui::Separator();
+        kit::caption(result.category + (result.summary.empty() ? std::string() : ". " + result.summary), true);
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::PopID();
     }
 }
 
 void HelpPanel::drawArticle() {
     if (current_.empty()) {
-        ImGui::TextColored(kHeadingColor, "AV Gen Help");
-        ImGui::TextWrapped("%zu topics across %zu categories. Pick one on the left, or search.",
-                           db_.documents().size(), db_.categories().size());
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        ImGui::TextColored(kHeadingColor, "Start here");
+        kit::title("AV Gen Help");
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        bool first = true;
         for (const char* id : {"start/welcome", "start/how-it-works", "start/interface",
                                "modulation/recipes", "troubleshooting/index"}) {
             if (const help::HelpDocument* doc = db_.get(id); doc != nullptr) {
                 ImGui::PushID(doc->id.c_str());
-                if (ImGui::Selectable(doc->title.c_str())) {
+                if (kit::listRow("start", {.name = doc->title, .first = first}) == kit::kRowPressed) {
                     navigate(doc->id);
                 }
-                ImGui::TextColored(kMutedColor, "  %s", doc->summary.c_str());
+                kit::caption(doc->summary, true);
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
                 ImGui::PopID();
+                first = false;
             }
         }
-        ImGui::Spacing();
-        ImGui::Separator();
+        kit::gap(kit::Gap::Group);
         drawShortcutTable();
         return;
     }
 
     const help::HelpDocument* doc = db_.get(current_);
     if (doc == nullptr) {
-        ImGui::TextColored(kWarningColor, "Topic '%s' is not loaded.", current_.c_str());
+        kit::cardNote(kit::Tone::Warning, "This topic is not there.");
         return;
     }
     drawDocument(*doc);
@@ -608,49 +518,43 @@ void HelpPanel::drawShortcutTable() {
     if (shortcuts.empty()) {
         return;
     }
-    ImGui::TextColored(kHeadingColor, "Keyboard shortcuts");
-    if (ImGui::BeginTable("help-shortcuts", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+    kit::strong("Keyboard");
+    if (ImGui::BeginTable("help-shortcuts", 2, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, 112.0f);
         ImGui::TableSetupColumn("does");
         for (const help::HelpShortcut& shortcut : shortcuts) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextColored(kCodeColor, "%s", shortcut.keys.c_str());
+            kit::monoText(shortcut.keys);
             ImGui::TableNextColumn();
-            ImGui::TextWrapped("%s", shortcut.description.c_str());
+            kit::muted(shortcut.description, true);
         }
         ImGui::EndTable();
     }
     if (const help::HelpDocument* doc = db_.get("reference/keyboard-shortcuts"); doc != nullptr) {
-        if (ImGui::SmallButton("The full shortcut reference")) {
+        if (kit::button("All shortcuts")) {
             navigate(doc->id);
         }
     }
 }
 
 void HelpPanel::drawDocument(const help::HelpDocument& doc) {
-    ImGui::TextColored(kHeadingColor, "%s", doc.title.c_str());
-    ImGui::SameLine();
-    ImGui::TextColored(kMutedColor, "  %s", doc.category.c_str());
+    kit::title(doc.title);
+    // §33: a topic can be quoted in a bug report or handed to the assistant.
+    kit::sameLineRight(kit::metrics().valueAction);
+    if (kit::iconButton("Copy topic id", kit::icon::kCopy, "Copy this topic's name", session::Gate::ok(), palette().textMuted)) {
+        ImGui::SetClipboardText(doc.id.c_str());
+        status_ = "Copied " + doc.id;
+    }
+    kit::caption(doc.category);
     if (doc.status != help::HelpStatus::Stable) {
-        ImGui::TextColored(statusColor(doc.status), "%s",
-                           doc.status == help::HelpStatus::Partial
-                               ? "This topic is partial: it says where it stops."
-                               : "This area is not documented yet. Nothing below describes "
-                                 "behaviour that has not been checked.");
+        kit::cardNote(kit::Tone::Warning, doc.status == help::HelpStatus::Partial ? "Not everything about this is written yet."
+                                                                                 : "Nothing about this is written yet.");
     }
     if (!doc.summary.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kMutedColor);
-        ImGui::TextWrapped("%s", doc.summary.c_str());
-        ImGui::PopStyleColor();
+        kit::muted(doc.summary, true);
     }
-    // §33: "copy topic ID", so a topic can be quoted in a bug report or handed to the AI.
-    if (ImGui::SmallButton("Copy topic id")) {
-        ImGui::SetClipboardText(doc.id.c_str());
-        status_ = "Copied '" + doc.id + "'";
-    }
-    ImGui::Separator();
-    ImGui::Spacing();
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
 
     std::string followed;
     // Three wrap widths in this function, all of them "the space available, less something", and
@@ -664,13 +568,9 @@ void HelpPanel::drawDocument(const help::HelpDocument& doc) {
         ImGui::PushID(blockId++);
         switch (block.kind) {
         case help::BlockKind::Heading: {
-            ImGui::Spacing();
-            ImGui::PushStyleColor(ImGuiCol_Text, kHeadingColor);
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            const kit::StrongScope strong;
             ImGui::TextWrapped("%s", block.text.c_str());
-            ImGui::PopStyleColor();
-            if (block.level <= 2) {
-                ImGui::Separator();
-            }
             break;
         }
         case help::BlockKind::Paragraph: {
@@ -695,16 +595,15 @@ void HelpPanel::drawDocument(const help::HelpDocument& doc) {
             break;
         }
         case help::BlockKind::Code: {
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.09f, 0.11f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, palette().ground);
+            const kit::MonoScope mono;
             const float lines = 1.0f + static_cast<float>(std::count(block.text.begin(), block.text.end(), '\n'));
             const ImVec2 size(0.0f, lines * ImGui::GetTextLineHeightWithSpacing() +
                                         ImGui::GetStyle().FramePadding.y * 2.0f);
             // Wide code scrolls inside its own box rather than widening the article.
             if (ImGui::BeginChild("code", size, ImGuiChildFlags_Borders,
                                   ImGuiWindowFlags_HorizontalScrollbar)) {
-                ImGui::PushStyleColor(ImGuiCol_Text, kCodeColor);
                 ImGui::TextUnformatted(block.text.c_str());
-                ImGui::PopStyleColor();
             }
             ImGui::EndChild();
             ImGui::PopStyleColor();
@@ -748,28 +647,23 @@ void HelpPanel::drawDocument(const help::HelpDocument& doc) {
             break;
         }
         case help::BlockKind::Callout: {
-            const ImVec4 accent = block.callout == help::CalloutKind::Warning ? kWarningColor
-                                  : block.callout == help::CalloutKind::Tip   ? kTipColor
-                                                                             : kMutedColor;
-            const char* label = block.callout == help::CalloutKind::Warning ? "Warning"
-                                : block.callout == help::CalloutKind::Tip   ? "Tip"
-                                                                            : "Note";
+            const bool warns = block.callout == help::CalloutKind::Warning;
+            const ImU32 accent = warns ? palette().warning : block.callout == help::CalloutKind::Tip ? palette().success : palette().textMuted;
             ImGui::PushStyleColor(ImGuiCol_Text, accent);
-            ImGui::TextUnformatted(label);
+            ImGui::TextUnformatted(warns ? kit::icon::kWarning : block.callout == help::CalloutKind::Tip ? kit::icon::kSuccess : kit::icon::kInfo);
             ImGui::PopStyleColor();
-            ImGui::Indent();
-            const std::string clicked = drawSpans(block.spans, wrap - ImGui::GetStyle().IndentSpacing);
+            ImGui::SameLine();
+            const std::string clicked = drawSpans(block.spans, wrapWidthFor(wrap, 24.0f, 80.0f));
             if (!clicked.empty()) {
                 followed = clicked;
             }
-            ImGui::Unindent();
             ImGui::Spacing();
             break;
         }
         case help::BlockKind::Image: {
             // §31: images are in the content model and no screenshots ship. A topic that names one
             // says so rather than drawing a placeholder that could be mistaken for the real thing.
-            ImGui::TextColored(kMutedColor, "[image: %s]", block.text.c_str());
+            kit::muted("Picture: " + block.text);
             break;
         }
         case help::BlockKind::Rule:
@@ -782,18 +676,15 @@ void HelpPanel::drawDocument(const help::HelpDocument& doc) {
     // Related topics (§28), in both directions.
     const std::vector<const help::HelpDocument*> related = db_.related(doc.id);
     if (!related.empty()) {
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::TextColored(kHeadingColor, "Related");
+        kit::gap(kit::Gap::Group);
+        kit::strong("Related");
+        bool first = true;
         for (const help::HelpDocument* other : related) {
-            ImGui::PushID(other->id.c_str());
-            if (ImGui::Selectable(other->title.c_str())) {
+            if (kit::listRow(other->id.c_str(), {.name = other->title, .first = first,
+                                                 .tooltip = other->summary.empty() ? nullptr : other->summary.c_str()}) == kit::kRowPressed) {
                 followed = other->id;
             }
-            if (ImGui::IsItemHovered() && !other->summary.empty()) {
-                tooltip("%s", other->summary.c_str());
-            }
-            ImGui::PopID();
+            first = false;
         }
     }
 

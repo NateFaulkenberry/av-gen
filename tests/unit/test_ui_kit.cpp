@@ -77,11 +77,9 @@ TEST_CASE("No new literal colour bypasses the theme: the allowlist only shrinks"
     // goes DOWN, lower it here; it may never go up. Phase G takes every row to zero. theme.cpp and theme.hpp are where
     // colours become ImGui values, and kit/tokens.cpp is where they are defined.
     const std::map<std::string, int> allowed = {
-        {"control_panel.cpp", 52}, {"graph_editor.cpp", 30},
-        {"help_panel.cpp", 1},      {"show_setup_sections.cpp", 10},
+        {"control_panel.cpp", 14}, {"graph_editor.cpp", 30},
         {"sequence_panel.cpp", 18}, {"transport_bar.cpp", 2},
-        {"viewport_overlay.cpp", 41}, {"world_builder_panel.cpp", 4}, {"world_edit_panel.cpp", 28},
-        {"world_panel.cpp", 3},
+        {"viewport_overlay.cpp", 41}, {"world_edit_panel.cpp", 8},
     };
     const std::regex literal(R"(IM_COL32\(|ImVec4\(-?[0-9.]+f?, *-?[0-9.]+f?, *-?[0-9.]+f?, *-?[0-9.]+f?\))");
     const std::filesystem::path root = std::filesystem::path(AVGEN_SOURCE_DIR) / "src" / "ui";
@@ -113,8 +111,7 @@ TEST_CASE("No new SmallButton in a Studio surface: the allowlist only shrinks", 
     // full-height buttons; a dense list row may still use a small one until its own pass. Counted 2026-12-13 after the
     // polish pass. When a count goes DOWN, lower it here; it may never go up, and a file not listed has none.
     const std::map<std::string, int> allowed = {
-        {"create_workspace.cpp", 2}, {"edit_timeline_tab.cpp", 1},
-        {"notes_panel.cpp", 9},      {"draft_controls.cpp", 6},
+        {"edit_timeline_tab.cpp", 1}, {"draft_controls.cpp", 6},
     };
     const std::filesystem::path root = std::filesystem::path(AVGEN_SOURCE_DIR) / "src" / "ui";
     int files = 0;

@@ -74,7 +74,7 @@ OSC is on by default on port 9000 with the prefix `/avgen`, bound to `0.0.0.0`, 
 A parameter's address includes the prefix and the `param` segment:
 `/avgen/param/post/bloom/intensity`. Sending to `/post/bloom/intensity` will not work.
 
-Errors are logged with an `osc:` prefix. The Control tab shows the packet and message counts.
+Errors are logged with an `osc:` prefix. The Control page shows the packet and message counts.
 
 ## The audio device opens but delivers silence
 

@@ -65,7 +65,7 @@ std::optional<std::string> noErrorsLogged(Driver& d); // no [error] line since t
 std::optional<std::string> nothingOpen(Driver& d);    // no popup and no modal
 // Click the dock tab that shows a docked panel ("Assets"): the tab is drawn by the dock host, not by the panel.
 ImGuiDockNode* panelDockNode(const std::string& panelWindow, ImGuiWindow** panelOut, std::string* why);
-StepResult clickInnerTab(Driver& d, const char* name); // a tab inside a panel
+StepResult clickSwitch(Driver& d, const char* window, const char* name); // a page of a panel, on the switch at its top
 StepResult clickDockTab(Driver& d, const std::string& tab, const std::string& panelWindow);
 // Drag the dock splitter on a docked panel's right edge sideways by `dx` points (negative narrows the panel), as a
 // person drags the gap between two panels.

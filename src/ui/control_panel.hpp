@@ -288,7 +288,6 @@ public:
     // §13: a rolling window of recent frames, so the dashboard shows a distribution rather than
     // whatever this frame happened to be. A single sample of a frame time says very little on this
     // machine -- the same scene reads 10.9 ms and 13.7 ms in consecutive runs.
-    static constexpr std::size_t kPerfHistory = 180;
     // ADR-1100: the Live Performance graph's own history, by time (up to 30 s at any frame rate).
     FrameRing perfRing_; // ui/frame_graph.hpp: the history and its classification, shared with Perform's monitor
     int perfGraphSeries_ = 0; // 0 frame, 1 gpu, 2 cpu
@@ -296,11 +295,11 @@ public:
     std::vector<OptimizeCandidateView> optimizeRows_;
     std::vector<char> optimizeTicks_;
     void drawLivePerformance(const FrameStats& stats);
+    void drawTimeSpent(const FrameStats& stats);
+    void drawChosenDiagnostic();
+    void drawOptimize();
     void drawOptimizeReview();
-    std::array<float, kPerfHistory> frameMsHistory_{};
-    std::array<float, kPerfHistory> gpuMsHistory_{};
-    std::size_t perfCursor_ = 0;
-    std::uint64_t perfSamples_ = 0;
+    bool optimizeWanted_ = false; // open the review, once
 
     // ADR-2294: the Advanced workspace's body -- the canvas and every legacy panel, unchanged -- docked into the
     // shell's `dockspace` for it. The menu bar and the status bar are the shell's.
@@ -488,6 +487,7 @@ private:
     // surfaces cannot come to offer different arms -- which is how an inert checkbox appears.
     void drawForensicArms();
     void drawModulation(app::Engine& engine);
+    void drawAllRoutes(app::Engine& engine, float width);
     void drawRoutesTab(app::Engine& engine);
 public:
     // Advanced > Modulation > Routes shows only the routes aimed at `path` (a route badge, Go to, Create's Reactivity
@@ -597,19 +597,24 @@ private:
     TwoClickRemove routeRemove_;
     RouteEditRecorder routeEdits_;
     std::vector<float> routeRowHeights_; // ADR-1802: each route row's height when last drawn (0 = not yet)
+    std::uint64_t routeMarked_ = 0; // the route the World panel opened this list at
+    int modulationPage_ = 0;
     int newSourceKind_ = 0;
     char newSourceName_[64] = "wobble";
     char presetName_[64] = "preset";
     char nodeName_[64] = "node";
     int newNodeKind_ = 1;
-    int keyTarget_ = 0;
+    std::string keyTarget_; // a parameter path
+    ParamPicker keyPicker_;
     int keyInterp_ = 1;
     int keyBase_ = 0;
     int cuePreset_ = 0;
     float cueMorph_ = 0.5f;
     char cueName_[64] = "cue";
     char learnSignal_[64] = "fader1";
-    int learnTarget_ = 0;
+    std::string learnTarget_; // a parameter path; empty: only a signal
+    ParamPicker learnPicker_;
+    ParamPicker bindingPicker_;
     bool learnAsEvent_ = false;
     // ADR-1025: the Live panel's device lists, rescanned every few seconds.
     std::vector<audio::AudioDeviceInfo> liveAudioDevices_;

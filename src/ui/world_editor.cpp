@@ -463,12 +463,12 @@ void WorldEditor::updateNavigation(app::Engine& engine, const scene::Camera& cam
     // project has shipped the second one more than once.
     if (grid == nullptr || !grid->valid()) {
         navStatus_ = world.empty()
-                         ? "no entities in this scene, so no navigation graph was built"
-                         : "this scene has no navigation graph (navCellSize 0 disables it)";
+                         ? "No characters in this scene"
+                         : "This scene keeps no map of where they can walk";
     } else {
         const entity::NavGridStats& stats = grid->stats();
-        navStatus_ = fmt::format("grid {}x{} at {:.1f} m  {} walkable / {} water / {} blocked  "
-                                 "{} region(s), largest {}  built in {:.0f} ms",
+        navStatus_ = fmt::format("{} by {} squares of {:.1f} m: {} to walk on, {} water, {} blocked. "
+                                 "{} parts, the largest {}. Made in {:.0f} ms.",
                                  stats.width, stats.height, stats.cellSize, stats.walkable,
                                  stats.water, stats.blocked, stats.regions, stats.largestRegion,
                                  stats.buildMs);
@@ -478,7 +478,7 @@ void WorldEditor::updateNavigation(app::Engine& engine, const scene::Camera& cam
         // character can stand on -- unreachable from the half the characters are standing in.
         if (stats.stranded > 0) {
             navStatus_ += fmt::format(
-                "\n{} of {} walkable cells ({:.0f}%) cannot be reached from the largest region",
+                "\n{} of {} squares to walk on ({:.0f}%) can't be reached from the largest part",
                 stats.stranded, stats.walkable,
                 100.0 * static_cast<double>(stats.stranded) / static_cast<double>(stats.walkable));
         }
@@ -486,29 +486,29 @@ void WorldEditor::updateNavigation(app::Engine& engine, const scene::Camera& cam
         // (ADR-295). A walkability query that is analytic in one world and grid-assisted in the next
         // is exactly the kind of silent difference this panel exists to stop.
         navStatus_ += stats.trusted
-                          ? fmt::format("\nthe grid answers walkability for this world ({} sampled "
-                                        "walks agreed with it exactly)",
+                          ? fmt::format("\nThe squares are used for this world: {} trial "
+                                        "walks agreed with them",
                                         stats.trustChecks)
-                          : fmt::format("\nthe grid does NOT answer walkability here: it disagreed "
-                                        "with the world after {} sampled walk(s)",
+                          : fmt::format("\nThe squares are not used here: they disagreed "
+                                        "with the world after {} trial walks",
                                         stats.trustChecks);
         if (showNavGrid) {
-            navStatus_ += fmt::format("\ndrawing {} cell(s) within {:.0f} m of the view", drawn,
+            navStatus_ += fmt::format("\n{} squares drawn, within {:.0f} m of the view", drawn,
                                       navGridRadius);
             if (inRange > drawn) {
-                navStatus_ += fmt::format("; {} more are in range and capped off at {}",
+                navStatus_ += fmt::format("; {} more are left out, at most {}",
                                           inRange - drawn, kNavCellCap);
             }
         }
         if (showNavPoints) {
-            navStatus_ += fmt::format("\n{} shore point(s), {} vista point(s)",
+            navStatus_ += fmt::format("\n{} places at the shore, {} with a view",
                                       visuals_.navShore.size(), visuals_.navVistas.size());
         }
     }
     if (showNavRoute) {
         navStatus_ += walkers == 0
-                          ? "\nno entity selected, so no route is drawn"
-                          : fmt::format("\n{} selected entity/entities", walkers);
+                          ? "\nChoose a character to see its route"
+                          : fmt::format("\n{} chosen", walkers);
     }
 }
 

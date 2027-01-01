@@ -21,7 +21,7 @@ times between which the words show. Rectangles, ellipses and lines make frames, 
 
 ## A logo or picture file
 
-Choose Picture... under + Add Layer in the Composition panel, or ask the assistant to put a file of the project over the
+Choose Picture... under **Add layer** in the Composition panel, or ask the assistant to put a file of the project over the
 picture. A PNG keeps its transparency and a JPEG has none. Its shape stays that of the file; size, place, rotation,
 opacity, tint and blend are set as for words. The file is copied into the project, so it goes along with Save As and when the
 project folder is zipped. If it goes missing, the panel says so, and Change... takes another file for the same layer.
