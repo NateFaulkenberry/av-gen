@@ -580,7 +580,7 @@ TEST_CASE("The engine's own show answer corrects the polled view at once, and th
 TEST_CASE("A look at a time never holds the frame or the calls behind it, and a newer one for the same key replaces it",
           "[ui][session][client][adr3356]") {
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadFile(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(engine.loadFile(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     api::LocalHost host(engine);
     auto s = makeSession(host);
     us::SessionClient client(*s);

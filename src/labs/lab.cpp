@@ -42,7 +42,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "clip sampling, blending and the joint palette a frame is skinned with",
      "where the character stands while it plays -- that is the Character Lab",
      "src/scene/animation.cpp:updateRigs", "docs/character-animation-lab.md",
-     "examples/lab/character-animation-lab.json", ""},
+     "tests/fixtures/lab/character-animation-lab.json", ""},
 
     {LabId::Character, "character", "Character Intelligence Lab", LabStatus::InProgress,
      "Why is this character here, facing this way, and why did it decide to be?",
@@ -52,8 +52,8 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "what the joints do once the entity is placed -- that is the Animation Lab; and whether the "
      "body reached a draw call -- that is the Visibility Lab",
      "src/entity/decision.cpp:Selector", "docs/character-intelligence-lab.md",
-     "examples/labs/character/character-intelligence-lab.scene.json",
-     "examples/labs/character/cases.json"},
+     "tests/fixtures/labs/character/character-intelligence-lab.scene.json",
+     "tests/fixtures/labs/character/cases.json"},
 
     {LabId::Visibility, "visibility", "Visibility Lab", LabStatus::InProgress,
      "Why was this object not submitted?",
@@ -61,7 +61,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "terrain chunk cull and the separate shadow-caster cull",
      "which representation a submitted object is drawn with -- that is the LOD Lab",
      "src/scene/composition.cpp:cullEntityNodes", "docs/engineering-labs.md",
-     "examples/qa/renderer-qa.scene.json", ""},
+     "tests/fixtures/qa/renderer-qa.scene.json", ""},
 
     {LabId::Lod, "lod", "LOD / Geometry Lab", LabStatus::Built,
      "Which representation was chosen, does it look like the object, and does it reach the frame?",
@@ -69,7 +69,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "at all, and the vertex path each rung's mesh takes",
      "whether the object was culled at all -- that is the Visibility Lab",
      "shaders/cull.wgsl:cs_cull_classify", "docs/lod-lab/README.md",
-     "examples/labs/lod-geometry-lab.scene.json", "examples/labs/lod/cases.json"},
+     "tests/fixtures/labs/lod-geometry-lab.scene.json", "tests/fixtures/labs/lod/cases.json"},
 
     {LabId::Camera, "camera", "Camera / Framing Lab", LabStatus::Built,
      "Is the camera where the shot says, and can it see what it is framing?",
@@ -77,7 +77,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "subject, and which camera the viewport is showing",
      "which objects survive that frustum -- that is the Visibility Lab",
      "src/world/camera_clearance.cpp:heroSightline", "docs/camera-lab.md",
-     "examples/camera/behaviors.json", "examples/labs/camera/cases.json"},
+     "tests/fixtures/camera/behaviors.json", "tests/fixtures/labs/camera/cases.json"},
 
     {LabId::Shadow, "shadow", "Shadow Lab", LabStatus::Built,
      "Why is this surface lit when it should be shadowed, or shadowed when it should be lit?",
@@ -87,7 +87,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "instance draws at -- that is the LOD Lab; and how the camera frustum handed to the fit is "
      "built -- that is the Camera Lab",
      "src/rendering/shadow_math.cpp:casterState", "docs/shadow-lab/README.md",
-     "examples/labs/shadow-lab.scene.json", "examples/labs/shadow/cases.json"},
+     "tests/fixtures/labs/shadow-lab.scene.json", "tests/fixtures/labs/shadow/cases.json"},
 
     {LabId::Lighting, "lighting", "Lighting Lab", LabStatus::Built,
      "Which lights reached this pixel, and with how much?",
@@ -96,7 +96,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "whether a light is occluded -- that is the Shadow Lab; what the post chain does with the "
      "radiance afterwards -- that is the HDR Lab",
      "src/rendering/light_data.cpp:assignClusters", "docs/lighting-lab/README.md",
-     "examples/labs/lighting-lab.scene.json", "examples/labs/lighting/cases.json"},
+     "tests/fixtures/labs/lighting-lab.scene.json", "tests/fixtures/labs/lighting/cases.json"},
 
     {LabId::Hdr, "hdr", "HDR / Exposure / Bloom Lab", LabStatus::Built,
      "Why is this frame this bright, and where did the glow come from?",
@@ -104,16 +104,16 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "tier, the composite and the tonemap operator -- and which of those a given pixel came from",
      "the radiance that entered the pipe -- that is the Lighting Lab",
      "src/rendering/post_processor.cpp:PostProcessor::run", "docs/hdr-lab/README.md",
-     "examples/labs/hdr-lab.scene.json", "examples/labs/hdr/cases.json"},
+     "tests/fixtures/labs/hdr-lab.scene.json", "tests/fixtures/labs/hdr/cases.json"},
 
     {LabId::Volumetric, "volumetric", "Volumetric Lighting Lab", LabStatus::Built,
      "What is the air doing between the camera and the subject, and which light reaches it?",
      "volumetric lighting's froxel grid (ADR-2210: inject, integrate, the apply in the composite, the lights "
      "and shadow views it reads), the volumetric march, its resolution and step scaling, the depth-aware "
-     "composite, and the atmospheric effects; environments examples/labs/volumetric/eNN-*.json",
+     "composite, and the atmospheric effects; environments tests/fixtures/labs/volumetric/eNN-*.json",
      "the bloom that the in-scatter later feeds -- that is the HDR Lab",
      "src/rendering/volume_renderer.cpp:VolumeRenderer::update", "docs/volumetric-lab/README.md",
-     "examples/labs/volumetric-atmosphere-lab.scene.json", "examples/labs/volumetric/cases.json"},
+     "tests/fixtures/labs/volumetric-atmosphere-lab.scene.json", "tests/fixtures/labs/volumetric/cases.json"},
 
     {LabId::Particle, "particle", "Particle / VFX Lab", LabStatus::Built,
      "How many particles are alive, where, and what are they writing?",
@@ -121,7 +121,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "velocity target",
      "the world-effect fields that push them -- those are authored scene data",
      "src/rendering/particle_renderer.cpp:ParticleRenderer::update", "docs/particle-lab/README.md",
-     "examples/labs/particle-vfx-lab.scene.json", "examples/labs/particle/cases.json"},
+     "tests/fixtures/labs/particle-vfx-lab.scene.json", "tests/fixtures/labs/particle/cases.json"},
 
     {LabId::Temporal, "temporal", "Temporal Stability Lab", LabStatus::Planned,
      "Why does this pixel change when nothing moved?",
@@ -129,7 +129,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "spread, the one-to-three-frame cull readback lag, and the exposure meter",
      "how loudly the instability reads to a person -- that is the Rendering Lab's measurement",
      "src/rendering/ao_renderer.cpp", "docs/engineering-labs.md",
-     "examples/quality/aliasing-dolly.json", ""},
+     "tests/fixtures/quality/aliasing-dolly.json", ""},
 
     {LabId::Aov, "aov", "AOV / Render Diagnostics Lab", LabStatus::Planned,
      "Does the auxiliary view agree with the beauty frame it was taken from?",
@@ -137,7 +137,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "views",
      "what the numbers in those files mean about quality -- that is the Rendering Lab",
      "src/app/render_job.cpp", "docs/engineering-labs.md",
-     "examples/quality/aliasing.json", ""},
+     "tests/fixtures/quality/aliasing.json", ""},
 
     {LabId::Rendering, "rendering", "Rendering Lab", LabStatus::Built,
      "Is this frame better or worse than that one, and by how much?",
@@ -145,7 +145,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "artifact detectors and the report",
      "why the renderer produced the frame -- every other lab owns a piece of that",
      "tools/quality-lab/report/vector.cpp", "docs/quality-lab/README.md",
-     "examples/quality/aliasing.json", "examples/labs/rendering/cases.json"},
+     "tests/fixtures/quality/aliasing.json", "tests/fixtures/labs/rendering/cases.json"},
 
     // ADR-2230: e01 "crowd in light" (115, Agent 4) -- a crowd, light in a medium, moving lights and one audio signal
     // reaching both, built from what is on main; the cases that need volumetric lighting or the Draft view are blocked.
@@ -155,7 +155,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "signal driving two systems, their combined budget), and the counters they are certified against",
      "any single subsystem's behaviour -- isolate it in that subsystem's lab first",
      "tests/rendering/test_phase_g_certification.cpp", "docs/integration-lab/README.md",
-     "examples/labs/integration/e01-crowd-in-light.json", "examples/labs/integration/cases.json"},
+     "tests/fixtures/labs/integration/e01-crowd-in-light.json", "tests/fixtures/labs/integration/cases.json"},
 
     {LabId::Interaction, "interaction", "Interaction Latency Lab", LabStatus::Built,
      "How long after a person acts does the application answer?",
@@ -166,7 +166,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "and why a frame costs what it costs, which is `core::PhaseProfiler` and a different question",
      "src/core/interaction_latency.cpp:summarise",
      "docs/investigations/interaction-latency-lab.md",
-     "examples/world/glowmere-valley-2-multicam.json", "examples/labs/interaction/cases.json"},
+     "tests/fixtures/landscape/glowmere-valley-2-multicam.json", "tests/fixtures/labs/interaction/cases.json"},
 
     {LabId::Crowd, "crowd", "Crowd Navigation Lab", LabStatus::Built,
      "Where did the crowd walk, why there, and did anyone walk through anyone?",
@@ -175,7 +175,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "how a walking body is posed -- that is the Animation Lab; what the surface is made of -- that is "
      "the world's terrain and the authored walls",
      "src/crowd/crowd_world.cpp:CrowdWorld::stepOnce", "docs/crowd-lab/README.md",
-     "examples/labs/crowd/e03-bottleneck.json", "examples/labs/crowd/cases.json"},
+     "tests/fixtures/labs/crowd/e03-bottleneck.json", "tests/fixtures/labs/crowd/cases.json"},
 
     {LabId::RayTracing, "raytracing", "Ray Tracing Lab", LabStatus::Built,
      "Does the path tracer draw the scene the raster draws, and does a hybrid frame meet the raster without a seam?",
@@ -184,7 +184,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "what the raster draws around a traced frame (clouds, particles, the medium, post) -- the Volumetric, Particle "
      "and HDR Labs own those; and how a light is packed for the raster -- that is the Lighting Lab",
      "src/pathtrace/snapshot.cpp:buildSnapshot", "docs/raytracing-lab/README.md",
-     "examples/labs/raytracing/01-roughness/project.json", "examples/labs/raytracing/cases.json"},
+     "tests/fixtures/labs/raytracing/01-roughness/project.json", "tests/fixtures/labs/raytracing/cases.json"},
 }};
 
 } // namespace

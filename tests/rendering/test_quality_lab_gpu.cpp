@@ -168,7 +168,7 @@ TEST_CASE("the Quality Lab reads what the renderer wrote", "[gpu][render][qualit
         // That is not a bug and it is not noise. This fixture is one large smooth orb at 96x64,
         // which has essentially no sub-pixel geometry, so supersampling has no staircase to resolve
         // and instead resolves more genuine shading detail into the frame. On
-        // `examples/quality/aliasing-dolly`, whose whole subject is 2 cm fence slats crossing the
+        // `tests/fixtures/quality/aliasing-dolly`, whose whole subject is 2 cm fence slats crossing the
         // sampling limit, the same comparison runs the documented way: 14.46 against 11.83.
         //
         // So `spatialLaplacian`'s own stated limitation -- **it cannot separate aliasing from

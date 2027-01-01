@@ -28,7 +28,7 @@ namespace fs = std::filesystem;
 namespace {
 
 void load(app::Engine& engine) {
-    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     scene::DetailLimits limits = engine.detailLimits();
     limits.entityDistanceCull = false;
     engine.setDetailLimits(limits);

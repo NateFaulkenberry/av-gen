@@ -219,7 +219,7 @@ TEST_CASE("Song Mode plans from the authored film, not the detector's report",
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" /
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" /
         "glowmere-valley-2-multicam.json";
     if (!std::filesystem::exists(project)) {
         SKIP("the Glowmere multi-camera demo is not present");

@@ -329,7 +329,7 @@ TEST_CASE("on the benchmark, a stunt cue plays once on Rook and hands him back t
           "[motion][semantics][handoff][benchmark]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const entity::Entity* rook = engine.composition()->entityWorld().find("rook");
     REQUIRE(rook != nullptr);
     const glm::vec3 start = rook->state().position();
@@ -372,7 +372,7 @@ TEST_CASE("an autonomous react plays Crazy once and holds its crouch (the owner'
           "[motion][semantics][benchmark]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const scene::CompositionNode* node = engine.composition()->findNode("rook");
     REQUIRE(node != nullptr);
     const auto rig = [&]() -> const scene::SkinnedRig& { return engine.composition()->scene().rigs.at(node->rigs.front()); };

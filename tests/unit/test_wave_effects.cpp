@@ -901,7 +901,7 @@ TEST_CASE("the shipped Glowmere scene declares the two effects the brief is abou
     SKIP("AVGEN_SOURCE_DIR is not defined");
 #else
     const std::filesystem::path path =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
     if (!std::filesystem::is_regular_file(path)) {
         SKIP("the Glowmere Valley 2 example is not present in this checkout");
     }

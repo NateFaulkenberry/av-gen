@@ -299,7 +299,7 @@ TEST_CASE("a footprint has the outline of the sole that left it, whoever's it is
 }
 
 TEST_CASE("a footprint of one of a crowd has the outline of its sole", "[contact][crowd][adr3252]") {
-    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd" / "e03-bottleneck.scene.json";
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "crowd" / "e03-bottleneck.scene.json";
     json doc = json::parse(std::ifstream(lab));
     std::vector<std::string> names;
     for (json& n : doc["nodes"]) {

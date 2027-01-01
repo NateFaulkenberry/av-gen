@@ -316,7 +316,7 @@ TEST_CASE("The entity cull frustum is the frustum the frame is rendered with",
 // a camera diagnostic and the frame disagree.
 //
 // Not fixed here. The fix is one line -- hand the diagnostic `entityCullBounds` -- but the numbers
-// it changes are in `examples/qa/baselines/*.snapshot.json`, which carry a 49-joint skinned entity
+// it changes are in `tests/fixtures/qa/baselines/*.snapshot.json`, which carry a 49-joint skinned entity
 // and are the committed baselines of a ladder other labs are measuring against right now. Refreshing
 // them is a GPU run on a shared device and somebody else's regression surface. What is here is the
 // reproduction, so the size of the disagreement is on the record.

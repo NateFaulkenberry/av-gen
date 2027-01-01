@@ -140,7 +140,7 @@ struct Harness {
 } // namespace
 
 TEST_CASE("authored animated character culling changes pixels and recovers", "[gpu][composition][skinning]") {
-    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "examples" / "characters" / "alien.scene.json";
+    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "characters" / "alien.scene.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the alien composition is not present");
     }
@@ -211,7 +211,7 @@ TEST_CASE("authored animated character culling changes pixels and recovers", "[g
 // API contract nobody uses and calling the result a renderer bug.
 TEST_CASE("frame 100 replays identically after a seek to 500 and back",
           "[gpu][composition][forensics][determinism]") {
-    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "examples" / "characters" / "alien.scene.json";
+    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "characters" / "alien.scene.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the alien composition is not present");
     }
@@ -335,7 +335,7 @@ TEST_CASE("frame 100 replays identically after a seek to 500 and back",
 }
 
 TEST_CASE("RendererQA camera cuts match fresh renderers", "[gpu][composition][forensics]") {
-    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(sceneFile) ||
         !fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf")) {
         SKIP("RendererQA or its alien asset is not present");
@@ -918,7 +918,7 @@ void aimCompositionCamera(params::ParameterSet& parameters, glm::vec3 position, 
 // update, so a transform that drifts would drift here and nowhere the renderer test could see it.
 TEST_CASE("a composition's static nodes hold their transforms under camera motion",
           "[gpu][composition][forensics][static]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the RendererQA scene is not present");
     }
@@ -1078,7 +1078,7 @@ TEST_CASE("a composition's static nodes hold their transforms under camera motio
 // water surface or a scattered plant drifting would fail here, which is the regression worth having.
 TEST_CASE("Glowmere replays identically outside the live tier after a seek away and back",
           "[gpu][composition][forensics][determinism][glowmere]") {
-    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-stylized.scene.json";
+    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-stylized.scene.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the Glowmere scene is not present");
     }
@@ -1251,7 +1251,7 @@ TEST_CASE("Glowmere replays identically outside the live tier after a seek away 
 // and an experiment that cannot tell those apart answers nothing.
 TEST_CASE("Glowmere's static geometry holds still under every camera motion",
           "[gpu][composition][forensics][static][glowmere]") {
-    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-stylized.scene.json";
+    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-stylized.scene.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the Glowmere scene is not present");
     }
@@ -1586,7 +1586,7 @@ TEST_CASE("Glowmere's static geometry holds still under every camera motion",
 // transform, compared with `==` against what the scene said at t=0.
 TEST_CASE("a composition's static nodes hold their transforms across seeks, reloads and resizes",
           "[gpu][composition][forensics][static][transport]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the RendererQA scene is not present");
     }
@@ -1750,7 +1750,7 @@ TEST_CASE("a composition's static nodes hold their transforms across seeks, relo
 // the last investigation started; "98 joint matrices, no transforms" is where it became a fix.
 TEST_CASE("the alien's pose is the same second whichever way the playhead reached it",
           "[gpu][composition][forensics][alien][animation]") {
-    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "examples" / "characters" / "alien.scene.json";
+    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "characters" / "alien.scene.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the alien composition is not present");
     }
@@ -1916,7 +1916,7 @@ TEST_CASE("the alien's pose is the same second whichever way the playhead reache
 // which is a different question and already recorded as a contract rather than a defect.
 TEST_CASE("a walker's height is the ground's, every frame, with no second writer",
           "[gpu][composition][forensics][character][terrain]") {
-    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-stylized.json";
+    const fs::path sceneFile = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-stylized.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the Glowmere project is not present");
     }
@@ -2076,7 +2076,7 @@ TEST_CASE("a walker's height is the ground's, every frame, with no second writer
 // amount of accidental correctness produces.
 TEST_CASE("each renderer isolation toggle removes the thing it names",
           "[gpu][composition][forensics][isolation]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the RendererQA scene is not present");
     }
@@ -2300,7 +2300,7 @@ TEST_CASE("each renderer isolation toggle removes the thing it names",
 // isolation control (see Phase 4.2), so they are present at every level here.
 TEST_CASE("the progressive matrix finds the first level that misbehaves",
           "[gpu][composition][forensics][matrix]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the RendererQA scene is not present");
     }
@@ -2397,7 +2397,7 @@ TEST_CASE("the progressive matrix finds the first level that misbehaves",
     // not a pure function of the scene state while particles are in it.
     const auto runScript = [&](const Level& level, std::vector<std::uint64_t>& hashes) {
         const fs::path file = level.scene != nullptr
-                                  ? fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / level.scene
+                                  ? fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / level.scene
                                   : project;
         app::Engine engine(app::EngineMode::Offline);
         REQUIRE(engine.loadComposition(file).has_value());
@@ -2513,7 +2513,7 @@ TEST_CASE("the RendererQA variants each contain the subsystem they isolate",
         [[nodiscard]] std::size_t objects() const { return entities + procedurals; }
     };
     const auto inspect = [&](const char* file, int frames) {
-        const fs::path path = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / file;
+        const fs::path path = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / file;
         REQUIRE(fs::is_regular_file(path));
         app::Engine engine(app::EngineMode::Offline);
         INFO(file);
@@ -2602,7 +2602,7 @@ TEST_CASE("the RendererQA variants each contain the subsystem they isolate",
 // would pass a test that only ever moved one thing.
 TEST_CASE("a captured frame replays, and two of them differ in words",
           "[gpu][composition][forensics][snapshot]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the RendererQA scene is not present");
     }
@@ -2785,7 +2785,7 @@ TEST_CASE("a captured frame replays, and two of them differ in words",
 // `Camera::projection()`.
 TEST_CASE("the reference renderer and the production renderer cover the same pixels",
           "[gpu][composition][forensics][reference]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa-minimal.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa-minimal.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the minimal QA variant is not present");
     }
@@ -3009,7 +3009,7 @@ TEST_CASE("the reference renderer and the production renderer cover the same pix
 // arm that removed none would be the untruthful control the plan forbids. And a pass that appears
 // when its arm is off would be a pass running for nobody.
 TEST_CASE("each isolation arm removes exactly its own pass", "[gpu][composition][forensics][passes]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the RendererQA scene is not present");
     }
@@ -3183,7 +3183,7 @@ TEST_CASE("each isolation arm removes exactly its own pass", "[gpu][composition]
 // moving the camera and requiring the image to follow.
 TEST_CASE("every auxiliary debug view shows something of its own",
           "[gpu][composition][forensics][views]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the RendererQA scene is not present");
     }
@@ -4008,7 +4008,7 @@ std::vector<std::string> bisectArms(const std::function<bool(const rendering::Sc
 
 TEST_CASE("bisection finds the smallest set of subsystems a symptom needs",
           "[gpu][composition][forensics][bisect]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the RendererQA scene is not present");
     }
@@ -4124,7 +4124,7 @@ TEST_CASE("bisection finds the smallest set of subsystems a symptom needs",
 // not -- a renderer forty frames along and a fresh one are at different frame indices, so the
 // jittered passes differ for a reason that has nothing to do with the seek.
 TEST_CASE("a seek reseeds the previous skinning palette", "[gpu][composition][forensics][lifetime][seek]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "characters" / "alien.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "characters" / "alien.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the alien scene is not present");
     }
@@ -4205,7 +4205,7 @@ TEST_CASE("a seek reseeds the previous skinning palette", "[gpu][composition][fo
 // become the bind-pose one.
 TEST_CASE("freezing animation holds the pose; disabling it takes the pose away",
           "[gpu][composition][forensics][isolation][animation]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "characters" / "alien.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "characters" / "alien.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the alien scene is not present");
     }
@@ -4309,7 +4309,7 @@ TEST_CASE("freezing animation holds the pose; disabling it takes the pose away",
 // derived from the same entity index by different arithmetic, so requiring them to agree is a real
 // check on the packing rather than a restatement of it.
 TEST_CASE("an object identifier keeps naming the same object", "[gpu][composition][forensics][ids]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the RendererQA scene is not present");
     }
@@ -4434,7 +4434,7 @@ TEST_CASE("an object identifier keeps naming the same object", "[gpu][compositio
 // buffer layout for the same frame; and a capture compares objects by *name* precisely because slot
 // is not an identity, which is only a safe design if slot is at least stable for a given state.
 TEST_CASE("object submission order is a function of the scene", "[gpu][composition][forensics][ordering]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa-minimal.scene.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa-minimal.scene.json";
     if (!fs::is_regular_file(project)) {
         SKIP("the minimal QA variant is not present");
     }
@@ -4567,14 +4567,14 @@ TEST_CASE("the canonical scenes derive the state the baselines recorded",
     };
     const bool updating = std::getenv("AVGEN_UPDATE_BASELINES") != nullptr;
     std::size_t written = 0;
-    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "baselines";
+    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "baselines";
 
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     std::size_t compared = 0;
 
     for (const Subject& subject : subjects) {
-        const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / subject.scene;
+        const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / subject.scene;
         if (!fs::is_regular_file(project)) {
             continue;
         }

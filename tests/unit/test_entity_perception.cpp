@@ -54,10 +54,10 @@ namespace {
 
 fs::path repoRoot() { return fs::path(AVGEN_SOURCE_DIR); }
 fs::path labFixture() {
-    return repoRoot() / "examples" / "labs" / "character" / "character-intelligence-lab.scene.json";
+    return repoRoot() / "tests" / "fixtures" / "labs" / "character" / "character-intelligence-lab.scene.json";
 }
 fs::path crowdFixture() {
-    return repoRoot() / "examples" / "labs" / "character" / "perception-crowd.scene.json";
+    return repoRoot() / "tests" / "fixtures" / "labs" / "character" / "perception-crowd.scene.json";
 }
 bool assetsPresent() { return fs::exists(repoRoot() / "assets" / "aliens" / "alien-scout.glb"); }
 
@@ -541,7 +541,7 @@ TEST_CASE("the senses cost nothing to a body that declared none", "[entity][perc
     // The opt-in, as a measurement rather than as an intention. `perception-crowd` declares senses
     // on every body; a world with none must report a sense stage that did not run at all, which is
     // what keeps every scene this repository already ships bit-for-bit what it was.
-    World w(repoRoot() / "examples" / "labs" / "character" / "perception-crowd.scene.json");
+    World w(repoRoot() / "tests" / "fixtures" / "labs" / "character" / "perception-crowd.scene.json");
     CHECK(w.comp->entityWorld().perceiving());
 
     // `Composition::fromJson` builds the entity world from the scene; an entity with no

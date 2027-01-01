@@ -221,7 +221,7 @@ TEST_CASE("Neon Dreams keeps its sequence and bake with groups, and saves them b
     const fs::path plain = dir / "nd.json";
     const fs::path grouped = dir / "nd-groups.json";
     app::Engine a(app::EngineMode::Offline);
-    REQUIRE(a.loadProject(testsupport::generatedInput("examples/neon-dreams/scene/neon-dreams.json")).has_value());
+    REQUIRE(a.loadProject(testsupport::neonDreamsProject()).has_value());
     REQUIRE(a.sequence().actors.size() > 100);
     REQUIRE(a.saveProject(plain).has_value());
 

@@ -3,7 +3,7 @@
 // owner, each drawn by a different integrator (DF after the volumetric composite, FXL in the lit
 // pass on a procedural node, RIBBON beside the particles, EMIT in the particle system).
 //
-// `[.generate]` writes `examples/effects/ufo-stack.json` through the engine's own add path -- the
+// `[.generate]` writes `tests/fixtures/effects/ufo-stack.json` through the engine's own add path -- the
 // same `editEffects` + `addDefaultEffectRoutes` the Add Effect menu uses -- so every entry is the
 // canonical form and every default route is the one a person would get. Run it by hand when a type
 // changes; it is hidden so the suite never writes into the repository.
@@ -33,8 +33,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path sourceProject() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json"; }
-fs::path demoProject() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "effects" / "ufo-stack.json"; }
+fs::path sourceProject() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json"; }
+fs::path demoProject() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "effects" / "ufo-stack.json"; }
 
 world::EffectInstance styled(world::EffectKind kind, const char* style, world::EffectOwner owner) {
     world::EffectInstance e = world::makeEffect(kind, world::effectSchema(kind)->displayName);

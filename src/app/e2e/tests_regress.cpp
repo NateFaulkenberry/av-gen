@@ -1588,7 +1588,7 @@ void addRegressTests(std::vector<TestDef>& out) {
                           return StepResult::skip("AVGEN_E2E_REPO is not set (tools/studio-e2e/run.sh sets it)");
                       }
                       namespace fs = std::filesystem;
-                      const fs::path from = fs::path(repo) / "examples" / "audio-response-lab";
+                      const fs::path from = fs::path(repo) / "tests" / "fixtures" / "response-board";
                       const fs::path to = d.scratch() / "Shows" / "Elsewhere";
                       std::error_code ec;
                       fs::create_directories(to, ec);

@@ -1,4 +1,4 @@
-// The Procedural Space POC's example project (examples/space, ADR-1000) loads through the ordinary
+// The Procedural Space POC's example project (tests/fixtures/sdf-presets, ADR-1000) loads through the ordinary
 // engine path: its SDF node validates, every route reaches a registered parameter, the structural
 // state presets move the morph, the camera starts in open space in every state, and two engines
 // produce the same packed program for the same frames (determinism, brief §27).
@@ -22,7 +22,7 @@ using namespace avgen;
 
 namespace {
 
-const std::filesystem::path kProject = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/space/space.json";
+const std::filesystem::path kProject = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/sdf-presets/space.json";
 
 bool audioPresent() {
     // The generated scores are not committed (assets/audio/manifest.json): regenerate to run this.
@@ -118,7 +118,7 @@ TEST_CASE("the procedural space art presets load, every rule the music drives ex
     for (const std::string& name : projects) {
         INFO(name);
         const std::filesystem::path path =
-            std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/space" / (name + ".json");
+            std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/sdf-presets" / (name + ".json");
         app::Engine engine(app::EngineMode::Offline);
         auto loaded = engine.loadProject(path);
         if (!loaded) {
@@ -175,7 +175,7 @@ TEST_CASE("the Infinite Hall's music moves its rules, only the music does, and i
     if (!audioPresent()) {
         SKIP("assets/audio/night-shift.wav is not generated");
     }
-    const std::filesystem::path path = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/space/infinite-hall.json";
+    const std::filesystem::path path = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/sdf-presets/infinite-hall.json";
     nlohmann::json doc = testsupport::readJson(path);
     std::vector<std::string> targets;
     for (const auto& route : doc["routes"]) {

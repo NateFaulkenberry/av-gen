@@ -129,7 +129,6 @@ void Application::fillLiveProfileConditions(LiveProfileRecord& record, bool live
     c.scene = options_.project       ? options_.project->string()
               : options_.composition ? options_.composition->string()
               : options_.scene       ? options_.scene->string()
-              : options_.example     ? *options_.example
                                      : std::string("(built-in)");
     c.mode = live ? "live" : "headless";
     c.machine = host.machine;

@@ -678,7 +678,7 @@ void UiScript::stepEdit(Engine& engine, ui::ControlPanel& panel, platform::Windo
 // menu on it, which is a picture of nothing this change touched. This opens one and then stops,
 // so every frame after the release has the menu on screen and any capture frame will do.
 //
-//     tools/gpu-lock.sh ./build/release/src/avgen --project examples/camera/behaviors.json \
+//     tools/gpu-lock.sh ./build/release/src/avgen --project tests/fixtures/camera/behaviors.json \
 //         --ui-script slicemenu --capture-ui out.png --capture-ui-frame 120
 //
 // Timing copied from `stepStrip` and for its reasons: the layout is restored first, the Sequence
@@ -691,7 +691,7 @@ void UiScript::stepEdit(Engine& engine, ui::ControlPanel& panel, platform::Windo
 // and the one that cannot be tested any other way -- `ui::planSlice` is covered by unit tests, and
 // everything between an SDL button event and that function is not.
 //
-//     tools/gpu-lock.sh ./build/release/src/avgen --project examples/camera/behaviors.json \
+//     tools/gpu-lock.sh ./build/release/src/avgen --project tests/fixtures/camera/behaviors.json \
 //         --ui-script slice --frames 160 --headless=false
 //
 // It says the shot count before and after in so many words, including when nothing happened, for

@@ -445,7 +445,7 @@ TEST_CASE("Flying the viewport never edits anybody's camera", "[camera][lab][vie
 namespace {
 
 std::filesystem::path presetProject() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "city" / "night-shift.json";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "city" / "night-shift.json";
 }
 
 // One shot on `preset`, installed into a real engine, played for a second. Returns how far the

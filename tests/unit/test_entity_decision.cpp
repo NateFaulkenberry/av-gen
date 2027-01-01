@@ -59,7 +59,7 @@ namespace {
 
 fs::path repoRoot() { return fs::path(AVGEN_SOURCE_DIR); }
 fs::path guardFixture() {
-    return repoRoot() / "examples" / "labs" / "character" / "guard-post.scene.json";
+    return repoRoot() / "tests" / "fixtures" / "labs" / "character" / "guard-post.scene.json";
 }
 bool assetsPresent() { return fs::exists(repoRoot() / "assets" / "aliens" / "alien-pilot.glb"); }
 

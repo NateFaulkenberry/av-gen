@@ -705,18 +705,18 @@ void showLens(const fs::path& project, Framing f, const std::string& stem) {
 
 TEST_CASE("VISUAL Glowmere: a gravitational lens in the night sky", "[.visual][lens]") {
     // In the night sky over the valley, 400 m out.
-    showLens(fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json",
+    showLens(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json",
              {90.0, 400.0f, 0.28f, 0.15f, 0.07f}, "glowmere-sky");
 }
 
 TEST_CASE("VISUAL Glowmere: a gravitational lens in front of the hillside", "[.visual][lens]") {
     // 90 m out, in front of a forested ridge: the trees behind it are drawn into rings.
-    showLens(fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json",
+    showLens(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json",
              {90.0, 90.0f, 0.1f, 0.0f, 0.08f}, "glowmere-hillside");
 }
 
 TEST_CASE("VISUAL Tree of Life island: a gravitational lens in its sky", "[.visual][lens]") {
-    showLens(fs::path(AVGEN_SOURCE_DIR) / "examples" / "treeisland" / "tree-of-life-floating-island-night.json",
+    showLens(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "island-tree" / "tree-of-life-floating-island-night.json",
              {10.0, 400.0f, 0.14f, 0.32f, 0.08f}, "treeisland-sky");
 }
 
@@ -726,7 +726,7 @@ TEST_CASE("VISUAL Glowmere: heat shimmer over a campfire", "[.visual][shimmer]")
     rendering::SceneRenderer renderer(*ctx, shaders);
     initialise(renderer);
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json")
+    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json")
                 .has_value());
     const double t = envOr("AVGEN_LENS_SECOND", 75.0);
     const scene::Camera cam = showAt(engine, t).camera;

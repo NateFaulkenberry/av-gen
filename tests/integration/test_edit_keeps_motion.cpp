@@ -47,7 +47,7 @@ struct Playing {
     explicit Playing(const fs::path& piece, app::EngineMode mode = app::EngineMode::Offline) : engine(mode) {
         api::SessionOptions o;
         o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
-        o.permissions.readRoots = {fs::path(AVGEN_SOURCE_DIR) / "examples", fs::path(AVGEN_SOURCE_DIR) / "assets"};
+        o.permissions.readRoots = {fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures", fs::path(AVGEN_SOURCE_DIR) / "assets"};
         o.permissions.writeRoots = {testsupport::processTempDir()};
         auto made = api::Session::create(std::move(o), host);
         REQUIRE(made.has_value());

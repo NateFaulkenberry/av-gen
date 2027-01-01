@@ -60,13 +60,13 @@ namespace {
 
 fs::path repoRoot() { return fs::path(AVGEN_SOURCE_DIR); }
 fs::path riverFixture() {
-    return repoRoot() / "examples" / "labs" / "character" / "river-crossing.scene.json";
+    return repoRoot() / "tests" / "fixtures" / "labs" / "character" / "river-crossing.scene.json";
 }
 fs::path labFixture() {
-    return repoRoot() / "examples" / "labs" / "character" / "character-intelligence-lab.scene.json";
+    return repoRoot() / "tests" / "fixtures" / "labs" / "character" / "character-intelligence-lab.scene.json";
 }
 fs::path guardFixture() {
-    return repoRoot() / "examples" / "labs" / "character" / "guard-post.scene.json";
+    return repoRoot() / "tests" / "fixtures" / "labs" / "character" / "guard-post.scene.json";
 }
 bool assetsPresent() { return fs::exists(repoRoot() / "assets" / "aliens" / "alien-diver.glb"); }
 

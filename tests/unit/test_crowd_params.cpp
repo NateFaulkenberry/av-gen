@@ -27,7 +27,7 @@ using Catch::Matchers::ContainsSubstring;
 
 namespace {
 
-fs::path labDir() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd"; }
+fs::path labDir() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "crowd"; }
 bool alienPresent() { return fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf"); }
 
 struct Lab {

@@ -383,7 +383,7 @@ TEST_CASE("Song mode's spans are what effects read, whatever the camera track sa
         SKIP("Glowmere assets are not present");
     }
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(root / "examples" / "world" / "glowmere-valley-2-multicam.json").has_value());
+    REQUIRE(engine.loadProject(root / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json").has_value());
     REQUIRE(engine.shotSpans().size() == 45);
     REQUIRE_FALSE(engine.composition()->cameraDirection().shots.empty());
 

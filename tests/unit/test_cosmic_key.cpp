@@ -2,7 +2,7 @@
 //
 // ---- the defect these are here to keep fixed ---------------------------------------------------
 //
-// `examples/treeisland/tree-of-life-floating-island` ships a warm directional key with
+// `tests/fixtures/island-tree/tree-of-life-floating-island` ships a warm directional key with
 // `castsShadow: true`, and rendered no shadow at all -- not on the island, not under the canopy,
 // not on the underside. `--aov shadow` on it returned R = G = B = 1.0 with min equal to max over
 // every one of 1920x1080 pixels: the constant the renderer itself refuses to write for a scene

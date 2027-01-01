@@ -176,7 +176,7 @@ std::string readText(const fs::path& p) {
 TEST_CASE("A show that opens mid-task holds its writes; the show ending does not resume it, the person does",
           "[integration][ai][claude][u4]") {
     Rig r("show");
-    REQUIRE(r.engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(r.engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     const double brightBefore = r.param("scene/brightness");
     r.rig.script({
         fake::Turn{"Denser first.", {setParam("c1", "scene/volumeDensity", 0.3)}},

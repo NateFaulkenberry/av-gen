@@ -171,7 +171,7 @@ json readJsonFile(const fs::path& path) {
 // under examples/ but the generated `_bench/` copies.
 std::vector<fs::path> shippedExamples(bool scenes) {
     std::vector<fs::path> out;
-    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(kRoot / "examples")) {
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(kRoot / "tests/fixtures")) {
         const std::string name = entry.path().filename().string();
         if (!entry.is_regular_file() || entry.path().extension() != ".json" ||
             entry.path().string().find("/_bench/") != std::string::npos) {

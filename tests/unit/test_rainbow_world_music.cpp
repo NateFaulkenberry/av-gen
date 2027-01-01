@@ -28,7 +28,7 @@ using nlohmann::json;
 namespace {
 
 json load(const char* name) {
-    const std::filesystem::path p = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "rainbow-world" / name;
+    const std::filesystem::path p = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "painted-sky" / name;
     std::ifstream in(p);
     REQUIRE(in.good());
     return json::parse(in);

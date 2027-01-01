@@ -2,7 +2,7 @@
 //
 // The question is what the air is doing between the camera and the subject, so the fixture is a
 // subject at five known distances inside a volume with known parameters and nothing else:
-// `examples/labs/volumetric-atmosphere-lab.scene.json`. Five identical unlit slabs at 4, 12, 24, 40
+// `tests/fixtures/labs/volumetric-atmosphere-lab.scene.json`. Five identical unlit slabs at 4, 12, 24, 40
 // and 60 m are five samples of one exponential, and the NEAREST slab is the control -- at 4 m the
 // volume should barely touch it, so an arm in which the near slab moves as much as the far one is
 // measuring something other than distance.
@@ -61,7 +61,7 @@ struct VolumeBench {
     FrameTime time{};
 
     static fs::path scenePath() {
-        return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "volumetric-atmosphere-lab.scene.json";
+        return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "volumetric-atmosphere-lab.scene.json";
     }
 
     static VolumeBench make() {

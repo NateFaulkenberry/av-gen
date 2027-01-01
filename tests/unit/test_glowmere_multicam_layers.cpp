@@ -61,7 +61,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path worldDir() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world"; }
+fs::path worldDir() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape"; }
 
 constexpr const char* kFilm = "glowmere-valley-2-multicam.scene.json";
 const std::array<const char*, 5> kCast{{"rook", "tide", "sage", "ember", "vane"}};
@@ -133,7 +133,7 @@ std::map<std::string, LayerTrack> playLayers(double seconds, const json& patch =
             }
         }
     }
-    // The scratch scene goes in a private shadow of examples/world (tests/support/scratch_world.hpp), never into
+    // The scratch scene goes in a private shadow of tests/fixtures/landscape (tests/support/scratch_world.hpp), never into
     // examples/ itself: other processes enumerate that folder (the D5 sweep) and a scratch file there is visible to them.
     avgen::testsupport::ScratchWorld shadow(AVGEN_SOURCE_DIR);
     const fs::path scratch = shadow.worldDir() / fmt::format("_probe-layers-{}.scene.json", tag);

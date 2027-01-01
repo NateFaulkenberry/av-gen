@@ -419,7 +419,7 @@ TEST_CASE("Create end to end: the Save / Discard card, with the lifecycle tools 
 TEST_CASE("Create end to end: a show holds the task, the end of the show does not resume it, Resume does",
           "[ui][decisions][integration]") {
     Rig r("show");
-    REQUIRE(r.engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(r.engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     const double brightBefore = r.param("scene/brightness");
     r.rig.script({
         fake::Turn{"Denser first.", {setParam("c1", "scene/volumeDensity", 0.3)}},

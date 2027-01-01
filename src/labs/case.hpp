@@ -105,7 +105,7 @@ struct LabCase {
 };
 
 // The file a lab's cases live in, relative to the repository root:
-// `examples/labs/<key>/cases.json`.
+// `tests/fixtures/labs/<key>/cases.json`.
 [[nodiscard]] std::filesystem::path caseFilePath(std::string_view labKey);
 
 [[nodiscard]] nlohmann::json toJson(const LabCase& c);

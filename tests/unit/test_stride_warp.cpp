@@ -838,7 +838,7 @@ TEST_CASE("an unlocked foot is the behaviour every scene had before", "[footlock
 
 TEST_CASE("Rook's feet stay on the ground through the turn at 3 s", "[stride][layers][glowmere][benchmark]") {
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     if (!std::filesystem::exists(std::filesystem::path(AVGEN_SOURCE_DIR) / "assets" / "aliens" / "alien-scout.glb")) {
         SKIP("Glowmere assets are not present");
     }

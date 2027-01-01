@@ -58,7 +58,7 @@ struct Rig {
         host = std::make_unique<api::LocalHost>(engine);
         fs::create_directories(projects);
         us::OperatorRoots roots; // nothing granted: the controller grants the chosen folder (ADR-2662)
-        roots.readRoots = {root, fs::path(AVGEN_SOURCE_DIR) / "examples"};
+        roots.readRoots = {root, fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures"};
         auto made = us::OperatorSession::create(*host, engine, edits, us::operatorSessionOptions(roots));
         REQUIRE(made.has_value());
         op = std::move(*made);
@@ -121,7 +121,7 @@ struct Rig {
     bool settle() { return until([this] { return !controller->busy() || controller->pendingAsk(); }); }
 };
 
-fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json"; }
+fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json"; }
 
 } // namespace
 
@@ -306,7 +306,7 @@ TEST_CASE("A project the person opens from outside every read root is granted an
 
     // An example is readable already: opening one grants nothing.
     const int grantsAfter = rig.grants;
-    REQUIRE(rig.controller->open(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.json", true));
+    REQUIRE(rig.controller->open(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.json", true));
     REQUIRE(rig.settle());
     if (rig.controller->pendingAsk()) {
         rig.controller->answer(Answer{Choice::DontSave, {}});
@@ -337,7 +337,7 @@ TEST_CASE("Open from Recent: a missing entry is a sheet, not a call", "[studio][
 
 TEST_CASE("Opening a project lands where it was left; an example in place asks on every save",
           "[studio][controller]") {
-    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "audio-response-lab" / "audio-response-lab.json";
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "response-board" / "audio-response-lab.json";
     Rig rig({lab});
     rig.recent.setLastWorkspace(lab, "render");
     REQUIRE(rig.controller->open(lab, true));
@@ -458,7 +458,7 @@ TEST_CASE("Autosave writes the project's own file once it has unsaved changes, a
 
 TEST_CASE("Autosave never asks and never writes: an example, no project, a live show",
           "[studio][controller][autosave]") {
-    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "audio-response-lab" / "audio-response-lab.json";
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "response-board" / "audio-response-lab.json";
     Rig rig({lab});
     // No project open: nothing to save to.
     CHECK(rig.controller->autosave() == ProjectController::Autosave::Never);

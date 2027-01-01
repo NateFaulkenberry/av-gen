@@ -43,7 +43,7 @@ namespace {
 
 fs::path examplesDir() {
 #ifdef AVGEN_SOURCE_DIR
-    return fs::path(AVGEN_SOURCE_DIR) / "examples";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
 #else
     return {};
 #endif
@@ -87,9 +87,9 @@ TEST_CASE("the Inspector reaches the tree's energy controls on the shipped scene
     if (dir.empty()) {
         SKIP("AVGEN_SOURCE_DIR not defined");
     }
-    assets::AssetRegistry registry(dir / "treeisland");
+    assets::AssetRegistry registry(dir / "island-tree");
     auto loaded = scene::Composition::loadFile(
-            dir / "treeisland/tree-of-life-floating-island.scene.json", registry);
+            dir / "island-tree/tree-of-life-floating-island.scene.json", registry);
     REQUIRE(loaded.has_value());
 
     params::ParameterSet params;
@@ -136,7 +136,7 @@ TEST_CASE("the shipped project's vortex routes name parameters that exist",
     if (dir.empty()) {
         SKIP("AVGEN_SOURCE_DIR not defined");
     }
-    std::ifstream in(dir / "treeisland/tree-of-life-floating-island.json");
+    std::ifstream in(dir / "island-tree/tree-of-life-floating-island.json");
     REQUIRE(in.good());
     const json doc = json::parse(in);
 

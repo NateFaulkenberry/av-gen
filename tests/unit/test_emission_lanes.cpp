@@ -194,7 +194,7 @@ TEST_CASE("The library's scatter programs leave the instance's variation to the 
     // MATERIAL's colour -- into a colour of its own, and the shader then multiplied the same ratio
     // in again: m squared, and a hue that went wherever the ratios pushed it. Each now asserts its
     // colour and lets the engine apply the variation once, as a rotation of the displayed hue.
-    const auto materials = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "materials";
+    const auto materials = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "materials";
     for (const char* file : {"glowmere-tissue.material.json", "frond-glow.material.json", "bush-glow.material.json",
                              "canopy-fireflies.material.json", "pine-fireflies.material.json"}) {
         INFO(file);
@@ -395,7 +395,8 @@ TEST_CASE("A program's base intensity is registered only where the base emits", 
 }
 
 TEST_CASE("A material layer's emission intensity is a parameter, by index and name", "[emission][material][params]") {
-    const auto program = scene::MaterialProgram::loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" /
+    const auto program = scene::MaterialProgram::loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" /
+                                                          "fixtures" /
                                                           "materials" / "glowmere-fireflies-crown.material.json");
     REQUIRE(program.has_value());
     REQUIRE_FALSE(program->layers.empty());

@@ -571,7 +571,7 @@ TEST_CASE("VISUAL a Portal opening on the Glowmere valley floor", "[.visual][she
         SKIP("set AVGEN_EFFECT_DUMP to a directory to write the review frames");
     }
     Glowmere g;
-    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json", kW, kH);
+    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json", kW, kH);
     glowmereNight(g.engine, envFloat("AVGEN_SHELL_PHASE", 0.02f));
     const double second = envFloat("AVGEN_SHELL_SECOND", 40.0f);
     const scene::Scene& s = frameAfterSeek(g.engine, second, kW, kH);
@@ -622,7 +622,7 @@ TEST_CASE("VISUAL a Light Beam from the UFO saucer, and a Charge-Up and a ring o
         SKIP("set AVGEN_EFFECT_DUMP to a directory to write the review frames");
     }
     Glowmere g;
-    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "examples" / "effects" / "ufo-stack.json", kW, kH);
+    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "effects" / "ufo-stack.json", kW, kH);
     const double second = envFloat("AVGEN_SHELL_SECOND", 26.0f);
     glm::vec3 centre;
     glm::vec3 half;
@@ -684,7 +684,7 @@ TEST_CASE("VISUAL Halo glare round glowing orbs over Glowmere at night", "[.visu
         SKIP("set AVGEN_EFFECT_DUMP to a directory to write the review frames");
     }
     Glowmere g;
-    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json", kW, kH);
+    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json", kW, kH);
     glowmereNight(g.engine, envFloat("AVGEN_SHELL_PHASE", 0.02f));
     const double second = envFloat("AVGEN_SHELL_SECOND", 40.0f);
     const scene::Camera camera = frameAfterSeek(g.engine, second, kW, kH).camera;
@@ -727,7 +727,7 @@ TEST_CASE("VISUAL a Bubble over the Glowmere river", "[.visual][shell2-review][b
         SKIP("set AVGEN_EFFECT_DUMP to a directory to write the review frames");
     }
     Glowmere g;
-    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json", kW, kH);
+    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json", kW, kH);
     glowmereNight(g.engine, envFloat("AVGEN_SHELL_PHASE", 0.5f));
     const double second = envFloat("AVGEN_SHELL_SECOND", 40.0f);
     const scene::Scene& s = frameAfterSeek(g.engine, second, kW, kH);
@@ -795,7 +795,7 @@ TEST_CASE("VISUAL a Reality Tear in the Glowmere night sky", "[.visual][shell2-r
         SKIP("set AVGEN_EFFECT_DUMP to a directory to write the review frames");
     }
     Glowmere g;
-    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json", kW, kH);
+    openProject(g, fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json", kW, kH);
     glowmereNight(g.engine, envFloat("AVGEN_SHELL_PHASE", 0.02f));
     const double second = envFloat("AVGEN_SHELL_SECOND", 40.0f);
     const scene::Scene& s = frameAfterSeek(g.engine, second, kW, kH);

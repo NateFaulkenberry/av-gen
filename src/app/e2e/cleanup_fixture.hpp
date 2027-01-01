@@ -90,7 +90,7 @@ inline fs::path make(const fs::path& repo, const fs::path& folder, std::string& 
         fs::create_directories(folder / sub);
     }
     for (const char* file : {"audio-response-lab.json", "audio-response-lab.scene.json"}) {
-        fs::copy_file(repo / "examples/audio-response-lab" / file, folder / file, ec);
+        fs::copy_file(repo / "tests/fixtures/response-board" / file, folder / file, ec);
         if (ec) {
             why = std::string("could not copy ") + file + ": " + ec.message();
             return {};

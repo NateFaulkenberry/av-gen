@@ -131,7 +131,7 @@ TEST_CASE("Journey: yaw turns left, pitch looks up, the bob follows distance not
 
 TEST_CASE("Journey: every chapter of the example is clear of its architecture at the deformations' maxima",
           "[liminal][journey][adr1042]") {
-    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "liminal";
+    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "rooms";
     const nlohmann::json doc = readJson(dir / "liminal.scene.json");
     auto journey = scene::Journey::fromJson(doc.at("camera").at("journey"));
     REQUIRE(journey.has_value());
@@ -447,10 +447,10 @@ TEST_CASE("Node tint: an opt-in colour multiplier a palette can bind", "[liminal
 // world at the state the camera meets it in (the grown room, the narrowed loop corridor, the open's walls gone)
 // and the breathing at its largest. The collision guard is a safety net; this is the guarantee by construction.
 TEST_CASE("All You Got: every chapter's walk is clear of its world", "[liminal][journey][allyougot]") {
-    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "liminal";
+    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "rooms";
     const std::filesystem::path file = dir / "all-you-got.scene.json";
     if (!std::filesystem::exists(file)) {
-        SKIP("examples/liminal/all-you-got.scene.json not generated");
+        SKIP("tests/fixtures/rooms/all-you-got.scene.json not generated");
     }
     const nlohmann::json doc = readJson(file);
     auto journey = scene::Journey::fromJson(doc.at("camera").at("journey"));

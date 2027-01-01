@@ -1028,7 +1028,7 @@ struct Rig {
         plane.setArtLane(fakeConfig(realHome(), dir));
         plane.setProject(dir / "proj");
         fs::create_directories(dir / "proj");
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
         plane.host().local().setShowState([this] {
             api::ShowState s;
             if (show.load()) {

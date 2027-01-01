@@ -360,7 +360,7 @@ TEST_CASE("An offline seek with no audio replays the routes on the pipeline alon
 //   ./build/release/tests/avgen_tests "[.bench][adr901]" -s
 TEST_CASE("the cost of replaying a film's routes in a seek", "[.bench][seek][modulation][adr901]") {
     const auto project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     if (!std::filesystem::exists(std::filesystem::path(AVGEN_SOURCE_DIR) / "assets" / "farm" / "cow.glb")) {
         SKIP("farm assets missing");
     }

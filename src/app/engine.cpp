@@ -2258,7 +2258,7 @@ Result<void> Engine::saveCompositionThrough(const std::filesystem::path& path,
                                                      : registry_.relativise(registry_.resolve(environmentPath_)));
     // The light rig is an asset path in the same environment block and was the one thing here that
     // did not move with the file. Saving `glowmere-valley-2-multicam` to the Desktop wrote
-    // `../lightrigs/glowmere-valley.rig.json` unchanged -- still relative to `examples/world` --
+    // `../lightrigs/glowmere-valley.rig.json` unchanged -- still relative to `tests/fixtures/landscape` --
     // so it resolved to `~/lightrigs/...` and the scene opened without its lighting.
     const auto rigPath = comp->lightRigPath();
     if (!rigPath.empty()) {

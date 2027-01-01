@@ -156,7 +156,7 @@ struct Bisection {
 
 // The arms, on the film ADR-702 measured it on.
 Bisection bisect(double seconds, float metres) {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);
@@ -290,7 +290,7 @@ TEST_CASE("PROBE the march's whole-frame perturbation, bisected", "[.probe][volu
 // needed. With the pre-ADR-709 composite restored this fails on 0.23% of the frame.
 TEST_CASE("a medium no camera ray reaches leaves the frame byte-identical", "[gpu][volume][effects]") {
     constexpr double kSecond = 20.0;
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);
@@ -339,7 +339,7 @@ TEST_CASE("a medium no camera ray reaches leaves the frame byte-identical", "[gp
 // Now the march carries the media alone out to their far side. The film is such a scene.
 TEST_CASE("a medium in a surface-only scene is still drawn", "[gpu][volume][effects][fog]") {
     constexpr double kSecond = 20.0;
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);

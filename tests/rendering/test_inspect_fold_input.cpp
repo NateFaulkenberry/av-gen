@@ -376,7 +376,7 @@ TEST_CASE("Inspect, as pictures", "[.inspect-look]") {
                              Shot{"inspect-small", Bottom::Assets, {1280.0f, 760.0f}}}) {
         INFO(shot.file);
         Rig rig;
-        REQUIRE(rig.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/city/night-shift.json").has_value());
+        REQUIRE(rig.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/city/night-shift.json").has_value());
         bool clean = false;
         rig.inspect->host.cleanView = [&clean] { return &clean; };
         rig.inspect->host.view = [] { return scene::ViewportView{scene::ViewportCamera::Editor, scene::kNoCamera}; };

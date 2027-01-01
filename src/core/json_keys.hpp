@@ -37,7 +37,7 @@ namespace avgen::json_keys {
                                                    std::span<const std::string_view> known);
 
 // One `log::warn` per unknown key. `where` names the object and its file, e.g.
-// "scene file 'examples/labs/lod-geometry-lab.scene.json'" or "light rig 'moonlight': light 'key'".
+// "scene file 'tests/fixtures/labs/lod-geometry-lab.scene.json'" or "light rig 'moonlight': light 'key'".
 void warnUnknownKeys(const nlohmann::json& obj, std::span<const std::string_view> known,
                      std::string_view where);
 

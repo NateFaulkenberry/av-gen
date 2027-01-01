@@ -90,7 +90,7 @@ struct Rig {
         fs::create_directories(root);
         api::SessionOptions o;
         o.client = api::ClientInfo{kind, "test", "1"};
-        o.permissions.readRoots = {root, song().parent_path(), fs::path(AVGEN_SOURCE_DIR) / "examples", fs::path(AVGEN_SOURCE_DIR) / "assets"};
+        o.permissions.readRoots = {root, song().parent_path(), fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures", fs::path(AVGEN_SOURCE_DIR) / "assets"};
         o.permissions.writeRoots = {root};
         auto made = api::Session::create(std::move(o), host);
         REQUIRE(made.has_value());
@@ -416,13 +416,13 @@ const std::vector<Case>& cases() {
         scene("composition", {{"focalPoints", json::array({{{"name", "centre"}, {"position", {0.0, 2.2, 0.0}}, {"radius", 4.0}}})}});
         scene("heroes", json::array({{{"name", "a"}, {"position", {1.0, 0.0, 0.0}}, {"radius", 1.0}, {"height", 3.0}, {"importance", 0.2}}}));
         scene("effects", json::array({{{"id", "aurora"}, {"type", "aurora"}, {"name", "Aurora"}, {"owner", {{"kind", "world"}}}, {"enabled", true}, {"order", 0}}}));
-        scene("entityProfiles", (fs::path(AVGEN_SOURCE_DIR) / "examples" / "entities" / "crowd.profiles.json").string());
+        scene("entityProfiles", (fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "entities" / "crowd.profiles.json").string());
         scene("entities", json::array({{{"name", "walker"}, {"node", "b"}, {"seed", 7}}}));
         scene("fields", json::array({{{"name", "bloom"}, {"radius", 6.0}}}));
         scene("staging", {{"actors", json::array({{{"name", "lead"}, {"body", "b"}}})}, {"scenarios", json::array()}});
         scene("graph", {{"format", "avgen-graph"}, {"version", 1}, {"name", "none"}, {"nodes", json::array()}});
         scene("grids", json::array({{{"name", "bake"}, {"resolution", {8, 8, 8}}, {"boundsMin", {-1.0, -1.0, -1.0}}, {"boundsMax", {1.0, 1.0, 1.0}}}}));
-        scene("materialPrograms", json::array({(fs::path(AVGEN_SOURCE_DIR) / "examples" / "materials" / "brushed-metal.material.json").string()}));
+        scene("materialPrograms", json::array({(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "materials" / "brushed-metal.material.json").string()}));
         patch("scene", "nodes", json::array({op("add", "/nodes/-", {{"name", "late"}, {"kind", "group"}}), json{{"op", "remove"}, {"path", "/nodes/4"}}}));
         scene("worldEvents", json::array({{{"name", "bark"}, {"radius", 80.0}, {"magnitude", 1.0}}}));
         patch("scene", "ecosystem",

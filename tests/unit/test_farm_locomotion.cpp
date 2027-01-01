@@ -96,7 +96,7 @@ constexpr std::array<Species, 9> kFarm{{
 
 fs::path farmDir() { return fs::path(AVGEN_SOURCE_DIR) / "assets" / "farm"; }
 fs::path valleyScene() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
 }
 bool farmPresent() { return fs::exists(farmDir() / "cow.glb"); }
 
@@ -929,7 +929,7 @@ TEST_CASE("every farm animal's rate floor is visible, and a save keeps it", "[fa
     };
     int checked = 0;
     for (const char* name : scenes) {
-        const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / name;
+        const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / name;
         REQUIRE(fs::exists(file));
         std::ifstream in(file);
         const nlohmann::json doc = nlohmann::json::parse(in);

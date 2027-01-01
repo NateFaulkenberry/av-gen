@@ -642,7 +642,7 @@ TEST_CASE("A city node turns into instanced geometry", "[world][city][node]") {
     // state and is never serialised -- so the plan and the placements are made again on every
     // rebuild, exactly as a terrain's ecology scatter is. This is what makes a city survive a save.
     const std::filesystem::path scene =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "city" / "first-block.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "city" / "first-block.scene.json";
     if (!std::filesystem::exists(scene) || !std::filesystem::exists(cityPiecesManifest())) {
         SKIP("the first-block example is not present in this checkout");
     }
@@ -697,7 +697,7 @@ TEST_CASE("A city node turns into instanced geometry", "[world][city][node]") {
 
 TEST_CASE("A city node round-trips through a scene file", "[world][city][node]") {
     const std::filesystem::path scene =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "city" / "first-block.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "city" / "first-block.scene.json";
     if (!std::filesystem::exists(scene)) {
         SKIP("the first-block example is not present in this checkout");
     }

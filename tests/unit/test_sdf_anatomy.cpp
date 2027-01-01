@@ -352,7 +352,7 @@ TEST_CASE("blend, fray and far field are the stated operations", "[sdf][anatomy]
 
 TEST_CASE("the authored Astral Forge face validates compiled, and only compiled", "[sdf][anatomy]") {
     // The tool's output, checked in as the T01 comparison scene's latent.
-    std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/examples/astral-forge/compare-t01-face.scene.json");
+    std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/tests/fixtures/particle-figure/compare-t01-face.scene.json");
     REQUIRE(in.good());
     const json scene = json::parse(in);
     bool found = false;

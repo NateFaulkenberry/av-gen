@@ -614,7 +614,7 @@ namespace {
 
 fs::path lookProject() {
     const char* named = std::getenv("AVGEN_LOOK_PROJECT");
-    return named != nullptr ? fs::path(named) : fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    return named != nullptr ? fs::path(named) : fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
 }
 
 // Clicks what the panel shows, when it shows it.

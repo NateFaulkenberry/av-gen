@@ -318,7 +318,7 @@ TEST_CASE("the hero mushroom search", "[.search][mushroom]") {
     // on, and writing them over the record would take away the heroes `tools/gv3/heroes.py` builds.
     const bool canonical = std::getenv("MUSHROOM_WRITE_RECORD") != nullptr;
     const fs::path record = canonical
-                                ? fs::path(AVGEN_SOURCE_DIR) / "examples" / "organisms" / "glowmere2-heroes.json"
+                                ? fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "organisms" / "glowmere2-heroes.json"
                                 : outDir / "glowmere2-heroes.json";
     fs::create_directories(record.parent_path(), ec);
     std::ofstream(record) << doc.dump(1);

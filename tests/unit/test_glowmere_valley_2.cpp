@@ -4,7 +4,6 @@
 
 #include "app/camera_director.hpp"
 #include "app/engine.hpp"
-#include "app/examples.hpp"
 #include "organism/mushroom.hpp"
 #include "scene/composition.hpp"
 #include "scene/scene.hpp"
@@ -35,7 +34,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path sceneFile() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
 }
 
 // The world as the scene actually declares it -- read from the shipped file rather than rebuilt in
@@ -502,33 +501,14 @@ TEST_CASE("Glowmere Valley 2 names no material program it does not carry", "[uni
 // Phase 2 registered it. Eight phases of change later, "it is still registered" is a claim and not a
 // fact, so each clause of the brief's section 11 is checked here against the shipped files.
 
-TEST_CASE("Glowmere Valley 2 is a functional example project", "[unit][glowmere2][integration]") {
-    const fs::path examples = fs::path(AVGEN_SOURCE_DIR) / "examples";
-
-    SECTION("it appears in the examples list, through the loader the menu uses") {
-        const auto loaded = app::loadExampleIndex(examples / "index.json");
-        REQUIRE(loaded.has_value());
-        const auto it = std::find_if(loaded->begin(), loaded->end(),
-                                     [](const app::ExampleInfo& e) { return e.name == "Glowmere Valley 2"; });
-        REQUIRE(it != loaded->end());
-        REQUIRE(fs::is_regular_file(it->file));
-        REQUIRE_FALSE(it->description.empty());
-        REQUIRE(it->category == "Showcase");
-
-        // ...and it did not displace the scene it succeeds. The brief's standing requirement.
-        for (const char* kept : {"Glowmere Valley", "Glowmere Valley - Painterly",
-                                 "Glowmere Valley - Lyrics", "Glowmere Valley - Matched PBR"}) {
-            INFO(kept);
-            REQUIRE(std::any_of(loaded->begin(), loaded->end(),
-                                [&](const app::ExampleInfo& e) { return e.name == kept; }));
-        }
-    }
+TEST_CASE("Glowmere Valley 2 is a functional project", "[unit][glowmere2][integration]") {
+    const fs::path examples = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
 
     SECTION("its project resolves its scene, its audio and its material programs") {
-        std::ifstream in(examples / "world" / "glowmere-valley-2.json");
+        std::ifstream in(examples / "landscape" / "glowmere-valley-2.json");
         REQUIRE(in.good());
         const nlohmann::json proj = nlohmann::json::parse(in);
-        const fs::path base = examples / "world";
+        const fs::path base = examples / "landscape";
         // An asset reference is either a bare path or a `{path, sha256, size}` record; the editor's
         // own save writes the second, so a test that only understood the first failed the moment a
         // person opened the scene and saved it.
@@ -564,7 +544,7 @@ TEST_CASE("Glowmere Valley 2 is a functional example project", "[unit][glowmere2
         for (const nlohmann::json& n : scene.at("nodes")) {
             nodes.push_back(n.at("name").get<std::string>());
         }
-        std::ifstream pin(examples / "world" / "glowmere-valley-2.json");
+        std::ifstream pin(examples / "landscape" / "glowmere-valley-2.json");
         const nlohmann::json proj = nlohmann::json::parse(pin);
         int checked = 0;
         for (const nlohmann::json& r : proj.at("routes")) {

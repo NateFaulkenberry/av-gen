@@ -99,7 +99,7 @@ TEST_CASE("§77 a feature joint the rig lacks is refused, by name", "[motionmatr
 namespace {
 
 std::uint64_t labTrace() {
-    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "motionmatch" / "alien-match-lab.scene.json";
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "motionmatch" / "alien-match-lab.scene.json";
     assets::AssetRegistry registry(lab.parent_path());
     auto loaded = scene::Composition::loadFile(lab, registry);
     REQUIRE(loaded.has_value());

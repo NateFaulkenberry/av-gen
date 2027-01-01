@@ -19,7 +19,6 @@
 // test below is paired with a control that fails if the island stops moving, because a test that
 // compares two things that are both constant passes whatever the code does (ADR-182).
 
-#include "app/examples.hpp"
 #include "assets/asset_registry.hpp"
 #include "scene/composition.hpp"
 
@@ -44,13 +43,12 @@ using nlohmann::json;
 
 namespace {
 
-constexpr const char* kExampleName = "Tree of Life - Floating Island";
-constexpr const char* kProjectRel = "treeisland/tree-of-life-floating-island.json";
-constexpr const char* kSceneRel = "treeisland/tree-of-life-floating-island.scene.json";
+constexpr const char* kProjectRel = "island-tree/tree-of-life-floating-island.json";
+constexpr const char* kSceneRel = "island-tree/tree-of-life-floating-island.scene.json";
 
 fs::path examplesDir() {
 #ifdef AVGEN_SOURCE_DIR
-    return fs::path(AVGEN_SOURCE_DIR) / "examples";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
 #else
     return {};
 #endif
@@ -63,33 +61,6 @@ json readJson(const fs::path& path) {
 }
 
 } // namespace
-
-TEST_CASE("The floating island showcase is in the examples menu", "[treeisland][example]") {
-    const fs::path dir = examplesDir();
-    if (dir.empty()) {
-        SKIP("AVGEN_SOURCE_DIR not defined");
-    }
-    const auto examples = app::loadExampleIndex(dir / "index.json");
-    REQUIRE(examples.has_value());
-
-    const app::ExampleInfo* entry = nullptr;
-    for (const app::ExampleInfo& e : *examples) {
-        if (e.name == kExampleName) {
-            entry = &e;
-        }
-        // The project this one replaces must be gone from the menu, not merely unreferenced --
-        // an index entry pointing at a deleted file is the failure mode `loadExampleIndex` cannot
-        // see, because it resolves paths without opening them.
-        CHECK(e.name != "The Tree of Life");
-        INFO("example '" << e.name << "' -> " << e.file.string());
-        // A generated entry may be absent from a checkout, and then it must say how to make it (ADR-1340).
-        CHECK((fs::exists(e.file) || !e.generate.empty()));
-    }
-    REQUIRE(entry != nullptr);
-    CHECK_FALSE(entry->description.empty());
-    CHECK(entry->category == "Showcase");
-    CHECK(entry->file == dir / kProjectRel);
-}
 
 TEST_CASE("The showcase scene names only relative, in-repository assets", "[treeisland][example]") {
     const fs::path dir = examplesDir();
@@ -160,7 +131,7 @@ TEST_CASE("The tree is carried by the island, not animated beside it", "[treeisl
     if (dir.empty()) {
         SKIP("AVGEN_SOURCE_DIR not defined");
     }
-    assets::AssetRegistry registry(dir / "treeisland");
+    assets::AssetRegistry registry(dir / "island-tree");
     auto loaded = scene::Composition::loadFile(dir / kSceneRel, registry);
     REQUIRE(loaded.has_value());
     scene::Composition& comp = **loaded;

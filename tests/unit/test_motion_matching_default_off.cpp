@@ -62,7 +62,7 @@ namespace {
 constexpr std::uint64_t kPreWiringDigest = 0x7e0ba810e539e375ull;
 
 fs::path glowmere() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
 }
 
 // The scene's models are gitignored assets: a fresh worktree has none, and the digest then differs for a reason

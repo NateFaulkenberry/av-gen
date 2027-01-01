@@ -3,7 +3,7 @@
 // Everything in `staging.hpp` is authorable, because the architectural claim the POC has to support
 // is that a *different* dynamic sequence needs no new C++. A scenario that had to be constructed in
 // code would make that claim untestable: the UFO abduction lives in
-// `examples/world/glowmere-valley-2.scene.json` under `"staging"`, and the only thing about it that
+// `tests/fixtures/landscape/glowmere-valley-2.scene.json` under `"staging"`, and the only thing about it that
 // is C++ is the eleven step kinds every scenario shares.
 //
 // Shape:

@@ -424,7 +424,7 @@ TEST_CASE("body compensation survives a scene save and reload", "[ik][compensati
     const fs::path first = fs::temp_directory_path() / "avgen-bodycomp-a.scene.json";
     std::ofstream(first) << doc.dump(1);
     // The registry root the relative asset path above is resolved against.
-    avgen::assets::AssetRegistry registry(fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs");
+    avgen::assets::AssetRegistry registry(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs");
     auto loaded = avgen::scene::Composition::loadFile(first, registry);
     INFO((loaded.has_value() ? std::string() : loaded.error().message));
     REQUIRE(loaded.has_value());

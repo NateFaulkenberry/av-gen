@@ -2,7 +2,7 @@
 
 // The QA water scene on the GPU, for the water surface tests (ADR-914, ADR-915, ADR-916).
 //
-// The scene is `examples/qa/renderer-qa-water.scene.json`: the shipped world's river, generated for
+// The scene is `tests/fixtures/qa/renderer-qa-water.scene.json`: the shipped world's river, generated for
 // real, driven through the Engine. Any number of renderers can draw it -- one per shader under
 // comparison (see water_shader_variant.hpp), all on one device -- and every measurement reads the
 // scene-linear HDR target with post and ambient occlusion off: exposure re-meters when content
@@ -54,7 +54,7 @@ inline rendering::SceneRenderer::PassToggles waterQuantitativeToggles() {
 }
 
 inline std::filesystem::path qaWaterScene() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa-water.scene.json";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa-water.scene.json";
 }
 
 struct WaterBench {

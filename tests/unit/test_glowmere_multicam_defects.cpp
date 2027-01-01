@@ -53,7 +53,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path worldDir() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world"; }
+fs::path worldDir() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape"; }
 fs::path filmProject() { return worldDir() / "glowmere-valley-2-multicam.json"; }
 fs::path filmScene() { return worldDir() / "glowmere-valley-2-multicam.scene.json"; }
 
@@ -141,7 +141,7 @@ std::map<std::string, Track> playFilm(double seconds, std::uint32_t seedShift, d
     fs::path scene = filmScene();
     fs::path tmpScene;
     fs::path tmpProject;
-    // The scratch scene goes in a private shadow of examples/world (tests/support/scratch_world.hpp), never into
+    // The scratch scene goes in a private shadow of tests/fixtures/landscape (tests/support/scratch_world.hpp), never into
     // examples/ itself: other processes enumerate that folder (the D5 sweep) and a scratch file there is visible to them.
     avgen::testsupport::ScratchWorld shadow(AVGEN_SOURCE_DIR);
     struct Remove {

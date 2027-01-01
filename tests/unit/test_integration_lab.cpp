@@ -24,7 +24,7 @@ using namespace avgen;
 namespace fs = std::filesystem;
 
 namespace {
-const fs::path kLab = fs::path(AVGEN_SOURCE_DIR) / "examples/labs/integration";
+const fs::path kLab = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/integration";
 const fs::path kProject = kLab / "e01-crowd-in-light.json";
 } // namespace
 
@@ -103,7 +103,7 @@ TEST_CASE("generated inputs: Neon Dreams, where it exists, loads offline with it
     // in which it skipped did not check Neon Dreams.
     AVGEN_REQUIRE_NEON_DREAMS();
     app::Engine engine(app::EngineMode::Offline);
-    const auto loaded = engine.loadProject(testsupport::generatedInput("examples/neon-dreams/scene/neon-dreams.json"));
+    const auto loaded = engine.loadProject(testsupport::neonDreamsProject());
     INFO((loaded ? std::string() : loaded.error().message));
     REQUIRE(loaded.has_value());
     CHECK(engine.requireProjectScene().has_value());

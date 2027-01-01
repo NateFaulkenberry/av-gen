@@ -19,7 +19,7 @@ using namespace avgen;
 
 namespace {
 
-std::filesystem::path charactersDir() { return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "characters"; }
+std::filesystem::path charactersDir() { return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "characters"; }
 
 nlohmann::json alienNode(const std::string& name, float x, const std::string& state, float speed, float phase) {
     nlohmann::json anim = {{"state", state}, {"speed", speed}, {"cullDistance", 0.0}};

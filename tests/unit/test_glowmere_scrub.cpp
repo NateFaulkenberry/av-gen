@@ -46,7 +46,7 @@ namespace {
 constexpr double kFilmEnd = 13577.0 / 60.0;
 
 fs::path film() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.scene.json";
 }
 bool assetsPresent() {
     return fs::exists(fs::path(AVGEN_SOURCE_DIR) / "assets" / "farm" / "cow.glb") &&

@@ -26,7 +26,7 @@ struct Lab {
     std::unique_ptr<scene::Composition> composition;
 };
 std::unique_ptr<Lab> load(bool offlineDetail) {
-    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd";
+    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "crowd";
     std::ifstream in(dir / "e01-flat-plaza.scene.json");
     nlohmann::json doc = nlohmann::json::parse(in);
     if (offlineDetail) { // every rig posed every frame: the distance rate (farHz on a grid) out of the picture

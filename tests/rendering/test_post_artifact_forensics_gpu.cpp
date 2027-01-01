@@ -651,7 +651,7 @@ struct WaterBench {
     FrameTime time{};
 
     static fs::path scenePath() {
-        return fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa-water.scene.json";
+        return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa-water.scene.json";
     }
 
     static WaterBench make() {

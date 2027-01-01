@@ -27,8 +27,8 @@ Counts countsOf(const app::Engine& e) { return {e.assetRegistry().sceneCount(), 
 } // namespace
 
 TEST_CASE("The asset cache returns to the open project's own after a switch", "[integration][switch][memory]") {
-    const fs::path a = fs::path(AVGEN_SOURCE_DIR) / "examples/lab/character-animation-lab.json";
-    const fs::path b = fs::path(AVGEN_SOURCE_DIR) / "examples/labs/lighting-lab.scene.json";
+    const fs::path a = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/lab/character-animation-lab.json";
+    const fs::path b = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/lighting-lab.scene.json";
     const fs::path alien = fs::path(AVGEN_SOURCE_DIR) / "assets/aliens/alien-scout.glb";
     if (!fs::exists(alien)) {
         SKIP("the private character assets are not present");

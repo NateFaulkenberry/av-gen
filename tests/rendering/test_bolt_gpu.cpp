@@ -275,7 +275,7 @@ TEST_CASE("VISUAL bolt types over Glowmere at night", "[.visual][bolt-review][gl
     if (std::getenv("AVGEN_EFFECT_DUMP") == nullptr) {
         SKIP("set AVGEN_EFFECT_DUMP to a directory to write the review frames");
     }
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);

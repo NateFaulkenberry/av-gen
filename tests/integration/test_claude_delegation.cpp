@@ -87,7 +87,7 @@ struct Rig {
         sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
         plane.setTransactionSink(sink.get());
         rig.apply(plane, "acc-a");
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
         plane.session().pump(); // this thread is the host thread
     }
     ~Rig() {

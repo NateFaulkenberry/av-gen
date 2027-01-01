@@ -289,8 +289,8 @@ TEST_CASE("App state: the engine's own degraded fields are read when it sends th
 
 TEST_CASE("App state: an example is the index's file, opened in place", "[studio][app_state]") {
     StudioFacts facts;
-    facts.exampleFiles = {"/repo/examples/audio-response-lab/audio-response-lab.json"};
-    AppState s = deriveAppState(infoOpen("/repo/examples/audio-response-lab/./audio-response-lab.json"), facts);
+    facts.exampleFiles = {"/repo/tests/fixtures/response-board/audio-response-lab.json"};
+    AppState s = deriveAppState(infoOpen("/repo/tests/fixtures/response-board/./audio-response-lab.json"), facts);
     CHECK(s.example);
     CHECK(hasBanner(s, BannerKind::Example));
     s = deriveAppState(infoOpen(), facts);

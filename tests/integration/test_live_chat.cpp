@@ -62,7 +62,7 @@ struct Studio {
         folder = fs::temp_directory_path() / ("avgen-livechat-" + std::to_string(::getpid()) + "-" + std::to_string(n++));
         fs::remove_all(folder);
         fs::create_directories(folder);
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
         sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
         plane.setTransactionSink(sink.get());
         rig.apply(plane, "acc-chat");

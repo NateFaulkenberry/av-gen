@@ -28,7 +28,7 @@ using namespace avgen;
 
 namespace {
 
-constexpr const char* kScene = AVGEN_SOURCE_DIR "/examples/world/glowmere-stylized.scene.json";
+constexpr const char* kScene = AVGEN_SOURCE_DIR "/tests/fixtures/landscape/glowmere-stylized.scene.json";
 
 // The camera the scene will actually be rendered through, asked the same way the renderer asks it:
 // the Camera's own view() and projection(), so "in frame" here and "in frame" there are one test.

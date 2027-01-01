@@ -149,7 +149,7 @@ TEST_CASE("the install rules stay inside the package layout and install no asset
         for (const std::string& s : rule.sources) {
             INFO("source " << s);
             CHECK_FALSE(under(s, source / "assets"));
-            CHECK_FALSE(under(s, source / "examples"));
+            CHECK_FALSE(under(s, source / "tests/fixtures"));
             CHECK_FALSE(under(s, source / "docs" / "help"));
             CHECK_FALSE(under(s, source / "prototypes"));
             // Nothing installs the whole tree, or a folder above one of the allowed ones.

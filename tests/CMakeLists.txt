@@ -71,9 +71,6 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/live_profile_hook.cpp"
     # ADR-1108..1113: the Phase 5 optimizer's logic (contribution, heroes, A/B reading, search). No device.
     "${CMAKE_SOURCE_DIR}/src/app/live_optimize.cpp"
-    # The example index is JSON and paths. It is here so the menu the application builds is the one
-    # the test reads: checking the raw JSON instead passed on an index the application then refused.
-    "${CMAKE_SOURCE_DIR}/src/app/examples.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/world_director.cpp"
     # The job system is threads and state; no device needed (ADR-064).
     "${CMAKE_SOURCE_DIR}/src/app/job_system.cpp"
@@ -537,9 +534,8 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/edit_system.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/edit_capture.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/ai_edit_sink.cpp"
-        "${CMAKE_SOURCE_DIR}/src/app/directing_record.cpp" # ControlPanel (the examples menu test) draws the Director panel
-        "${CMAKE_SOURCE_DIR}/src/app/live_mode.cpp" # ADR-3343: the Perform page's click test
-        "${CMAKE_SOURCE_DIR}/src/app/examples.cpp")
+        "${CMAKE_SOURCE_DIR}/src/app/directing_record.cpp" # ControlPanel (the File menu test) draws the Director panel
+        "${CMAKE_SOURCE_DIR}/src/app/live_mode.cpp") # ADR-3343: the Perform page's click test
     avgen_check_std_typeinfo(avgen_render_tests)
     target_include_directories(avgen_render_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(avgen_render_tests PRIVATE AVGEN_GLASS_FIXTURE_DIR="${AVGEN_GLASS_FIXTURE_DIR}") # ADR-1819
@@ -603,7 +599,7 @@ endif()
 # tests, and it takes the same lock for the same reason.
 if(TARGET avgen)
     add_test(NAME gpu.the-binary-renders-a-frame-headless
-             COMMAND avgen --headless --example Hyperspace --frames 1 --fps 30 --size 320x180
+             COMMAND avgen --headless --project "${CMAKE_SOURCE_DIR}/tests/fixtures/hyperspace/hyperspace.json" --frames 1 --fps 30 --size 320x180
                      --capture "${CMAKE_CURRENT_BINARY_DIR}/headless-smoke.png")
     set_tests_properties(gpu.the-binary-renders-a-frame-headless PROPERTIES
         LABELS "gpu" RESOURCE_LOCK gpu TIMEOUT 180)

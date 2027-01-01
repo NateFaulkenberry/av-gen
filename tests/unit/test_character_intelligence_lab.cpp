@@ -6,7 +6,7 @@
 // perception layer and a decider. Neither exists (ADR-269, ADR-270): every character in this engine
 // reads one global list of 505 interest points with no range, no facing and no memory, and the only
 // autonomous mind is hardcoded inside `Explore`. So this file asserts the three that are
-// measurable now and `examples/labs/character/cases.json` carries the other three as cases that
+// measurable now and `tests/fixtures/labs/character/cases.json` carries the other three as cases that
 // name the unit they are waiting for. A lab that asserted a decider it does not have would pass by
 // asserting nothing, and would read to whoever came next as a decider that works -- which is the
 // §37 failure the whole suite was built to prevent.
@@ -58,7 +58,7 @@ namespace {
 
 fs::path repoRoot() { return fs::path(AVGEN_SOURCE_DIR); }
 fs::path fixture() {
-    return repoRoot() / "examples" / "labs" / "character" / "character-intelligence-lab.scene.json";
+    return repoRoot() / "tests" / "fixtures" / "labs" / "character" / "character-intelligence-lab.scene.json";
 }
 bool assetsPresent() { return fs::exists(repoRoot() / "assets" / "aliens" / "alien-scout.glb"); }
 

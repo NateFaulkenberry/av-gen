@@ -42,7 +42,7 @@ using nlohmann::json;
 namespace {
 
 std::filesystem::path helixScene() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json";
 }
 
 fake::Turn turn(std::string text, std::vector<fake::Call> calls = {}) { return fake::Turn{std::move(text), std::move(calls)}; }

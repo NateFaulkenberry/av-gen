@@ -28,7 +28,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json"; }
+fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json"; }
 
 fs::path freshDir(const std::string& name) {
     const fs::path dir = fs::temp_directory_path() / ("avgen_revisions_" + name + "_" + std::to_string(getpid()));
@@ -238,7 +238,7 @@ TEST_CASE("A rolled-back transaction leaves the project as clean or dirty as it 
 }
 
 TEST_CASE("An entity world played for 300 frames stays clean", "[api][revisions][time]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     if (!fs::exists(project)) {
         SKIP("Glowmere Valley 2 Multi-Camera is not present");
     }

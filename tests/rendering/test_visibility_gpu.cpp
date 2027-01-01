@@ -103,7 +103,7 @@ scene::ProceduralGeometry treeObject(const TreeSource& tree, std::vector<glm::ve
     g.sourceTransform.scale = glm::vec3(tree.sourceScale);
     g.material.baseColor = {0.5f, 0.7f, 0.4f};
     g.material.roughness = 0.7f;
-    // Glowmere's `canopy` ladder, verbatim (composition.cpp, examples/world/*.scene.json).
+    // Glowmere's `canopy` ladder, verbatim (composition.cpp, tests/fixtures/landscape/*.scene.json).
     g.lod.cull = true;
     g.lod.maxDistance = 520.0f;
     g.lod.minScreenRadius = 1.0f;

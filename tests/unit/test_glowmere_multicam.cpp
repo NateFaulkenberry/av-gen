@@ -64,7 +64,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path worldDir() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world"; }
+fs::path worldDir() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape"; }
 
 json readJson(const fs::path& path) {
     std::ifstream in(path);
@@ -465,7 +465,7 @@ std::map<std::string, Track> play(double seconds, std::uint32_t seedShift, doubl
     // Through a file, and in the film's own directory, because the scene names two entity
     // profiles and an environment by relative path and `fromJson` has no base to resolve them
     // against -- the first cut of this used it and died on `../entities/craft-lights.profile.json`.
-    // The scratch scene goes in a private shadow of examples/world (tests/support/scratch_world.hpp), never into
+    // The scratch scene goes in a private shadow of tests/fixtures/landscape (tests/support/scratch_world.hpp), never into
     // examples/ itself: other processes enumerate that folder (the D5 sweep) and a scratch file there is visible to them.
     avgen::testsupport::ScratchWorld shadow(AVGEN_SOURCE_DIR);
     const fs::path scratch =

@@ -82,7 +82,7 @@ TEST_CASE("every lab's fixture, doc and case file exist", "[labs][registry]") {
         INFO("lab: " << d.key);
         CHECK(fs::is_regular_file(repoRoot() / d.doc));
         if (!d.fixture.empty()) {
-            // A fixture may be a directory of looks (`examples/lightrigs`) as well as a file.
+            // A fixture may be a directory of looks (`tests/fixtures/lightrigs`) as well as a file.
             CHECK(fs::exists(repoRoot() / d.fixture));
         }
         if (!d.cases.empty()) {

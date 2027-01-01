@@ -755,7 +755,7 @@ Result<void> loadProject(const json& original, ParameterSet& params, Modulator& 
     //
     // ADR-522: and it was still shipping it, for the third member of the family. A world macro's
     // routes (`app::WorldMacro::routes`) are installed by `Engine::applyWorldMacros`, which runs
-    // sixty lines before the SECOND `params::loadProject` pass -- so `examples/machine/machine.json`
+    // sixty lines before the SECOND `params::loadProject` pass -- so `tests/fixtures/machine/machine.json`
     // loaded with exactly its twelve authored LFO and audio routes and none of its three macros'
     // eight, and the log said twelve. The knobs existed, appeared in the panel, took part in cue
     // presets and moved nothing at all.

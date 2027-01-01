@@ -147,7 +147,7 @@ struct RenderSettings {
     // defect as the two fields above it, and the fourth time the same defect has been found:
     // `--particle-warmup` was applied to the interactive renderer in `Application::init` and the
     // offline engine builds its own, so a warm-up asked for on a `--render` validated, logged
-    // nothing and did nothing. Measured: `--composition examples/labs/particle-vfx-lab.scene.json
+    // nothing and did nothing. Measured: `--composition tests/fixtures/labs/particle-vfx-lab.scene.json
     // --range 2:2 --particle-warmup 120` produced sequence hash e52b7fefaa395bcc, byte-identical
     // to the same command with no warm-up at all, and a frame in which three of the lab's four
     // systems are empty.

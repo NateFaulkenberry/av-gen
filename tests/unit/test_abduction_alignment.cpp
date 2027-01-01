@@ -61,7 +61,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path sceneFile() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
 }
 
 using testsupport::farmAssetsPresent;

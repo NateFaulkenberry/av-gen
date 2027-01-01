@@ -285,7 +285,7 @@ TEST_CASE("the Rook/Umbra benchmark project loads cleanly and a save adds no cam
     // Glowmere Valley 2 multicam is the Director's benchmark scene. Its audio resolves outside the
     // repository (`assets.audio.path` is relative to the user's Desktop), so this also says out
     // loud when a machine cannot run the benchmark rather than letting it half-load.
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json";
     app::Engine engine(app::EngineMode::Offline);
     auto loaded = engine.loadProject(project);
     INFO((loaded ? std::string() : loaded.error().message));

@@ -271,7 +271,7 @@ TEST_CASE("a cue that says fit is a cue that says nothing, to the bit", "[seq][a
         same(setting(), actors("", everyBody()), actors("fit", everyBody()), everyBody(), 6.0);
     }
     SECTION("the autonomy demo, whose characters have feet, stride and sway layers") {
-        const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "examples/labs/character/autonomy-demo.scene.json";
+        const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/character/autonomy-demo.scene.json";
         if (!fs::exists(fs::path(AVGEN_SOURCE_DIR) / "assets/aliens/alien-scout.glb")) {
             SKIP("needs assets that are not in the repository");
         }

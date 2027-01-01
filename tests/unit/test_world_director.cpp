@@ -182,7 +182,7 @@ TEST_CASE("The shipped looks and directors parse and are well formed", "[directo
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
-    const fs::path root = fs::path(AVGEN_SOURCE_DIR) / "examples";
+    const fs::path root = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
     CHECK_FALSE(fs::exists(root / "looks")); // one home, not two
     const auto looks = app::scanLooks({fs::path(AVGEN_SOURCE_DIR) / "resources" / "looks"});
     REQUIRE(looks.size() >= 8);

@@ -1,6 +1,6 @@
 // Phase D: autonomous characters, end to end (docs/design/specs/phase-d.md, Success Demonstration).
 //
-// The fixture is `examples/labs/character/autonomy-demo.scene.json`: two aliens with different
+// The fixture is `tests/fixtures/labs/character/autonomy-demo.scene.json`: two aliens with different
 // personalities, two glowing mushrooms, a rock between the first alien and the first mushroom, a
 // tree that cracks at t = 60 s, a mushroom that blooms at t = 95 s, a river, and a saucer on a wide
 // orbit. **Nothing in it says what either alien does or when.** There is no schedule on either
@@ -47,7 +47,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path repoRoot() { return fs::path(AVGEN_SOURCE_DIR); }
-fs::path demoPath() { return repoRoot() / "examples" / "labs" / "character" / "autonomy-demo.scene.json"; }
+fs::path demoPath() { return repoRoot() / "tests" / "fixtures" / "labs" / "character" / "autonomy-demo.scene.json"; }
 bool assetsPresent() { return fs::exists(repoRoot() / "assets" / "aliens" / "alien-scout.glb"); }
 
 nlohmann::json demoJson() {
@@ -1133,7 +1133,7 @@ TEST_CASE("a signal-bus event is raised as a named world event, above its thresh
 
 TEST_CASE("a second creature in a second world runs on the same framework with only data changed",
           "[entity][phaseD][genericity]") {
-    const fs::path pasture = repoRoot() / "examples" / "labs" / "character" / "pasture.scene.json";
+    const fs::path pasture = repoRoot() / "tests" / "fixtures" / "labs" / "character" / "pasture.scene.json";
     if (!fs::exists(repoRoot() / "assets" / "farm" / "cow.glb")) {
         WARN("assets missing; skipping");
         return;

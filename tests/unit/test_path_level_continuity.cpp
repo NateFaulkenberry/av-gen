@@ -191,7 +191,7 @@ TEST_CASE("one water alone keeps its own surface", "[unit][world][seams]") {
 TEST_CASE("Glowmere Valley 2's terrain has no seam across its bends", "[world][glowmere][seams]") {
     // The world is inline in the scene file, so this needs no licensed asset and runs anywhere.
     const std::filesystem::path scene =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.scene.json";
     std::ifstream in(scene);
     REQUIRE(in.good());
     nlohmann::json doc;

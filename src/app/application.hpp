@@ -37,7 +37,6 @@
 #include "app/render_source.hpp"
 #include "app/output_manager.hpp"
 #include "ui/studio/perform_target.hpp"
-#include "app/examples.hpp"
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
@@ -451,7 +450,6 @@ struct AppOptions {
     bool traceFinals = false; // ADR-1602: --trace-finals, with --sonic-trace: every route target's final value too
     std::vector<std::string> outputs; // --output <display>[:fullscreen|:WxH]
     std::optional<std::string> syphon; // --syphon <name>
-    std::optional<std::string> example; // --example <name>
     std::optional<std::string> ndi;    // --ndi <name>
     std::uint32_t width = 1440;
     std::uint32_t height = 900;
@@ -1072,7 +1070,6 @@ private:
     std::unique_ptr<ui::studio::ProjectController> projectUi_;
     // The bundled examples index (empty without an examples folder). Not offered in the interface: it tells the project
     // flows which files are examples, so a save over one asks first, and serves `--open-sequence example:`.
-    std::vector<ExampleInfo> bundledExamples_;
     // Opens a lab's fixture with its overlay profile (`--open-sequence lab:`).
     std::function<void(const labs::LabDescriptor&)> openLab_;
     ui::studio::SurfaceState projectSurfaces_;

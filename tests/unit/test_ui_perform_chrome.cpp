@@ -127,7 +127,7 @@ TEST_CASE("F-3: a control the project does not have is not a ride", "[ui][perfor
 
 TEST_CASE("F-3: quiet rides change the value and mark nothing unsaved", "[ui][perform][f3][adr2416]") {
     app::Engine engine{app::EngineMode::Offline};
-    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     REQUIRE(engine.params().find("audio/inputGain") != nullptr);
     st::EnginePerformerPort port(engine);
     st::PerformerControls controls(port);
@@ -146,7 +146,7 @@ TEST_CASE("F-3: quiet rides change the value and mark nothing unsaved", "[ui][pe
 
 TEST_CASE("F-3: putting values back through the engine leaves the project as it was", "[ui][perform][f3][adr2416]") {
     app::Engine engine{app::EngineMode::Offline};
-    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     st::EnginePerformerPort port(engine);
     port.quiet = true;
     st::ShowRides rides;

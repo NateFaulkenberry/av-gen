@@ -14104,7 +14104,7 @@ void Composition::setEnvironmentMap(const std::filesystem::path& path) {
     // flattened bounds), and `loadComposition` then calls `reapplyEnvironment()`, which called this
     // unconditionally with the path the scene had just been loaded with -- so every scene carrying
     // an environment map built its world twice on open. Measured on
-    // examples/world/terrain.scene.json: 775 ms in the first frame's engine update, 397 ms after.
+    // tests/fixtures/landscape/terrain.scene.json: 775 ms in the first frame's engine update, 397 ms after.
     //
     // Compared as resolved paths, because the two sides genuinely differ in form: the scene file
     // stores a relative path and the engine hands back the absolute one it resolved in order to

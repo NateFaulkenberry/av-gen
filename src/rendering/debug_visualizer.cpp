@@ -803,7 +803,7 @@ void buildDebugGeometry(DebugDraw& draw, const scene::Scene& scene, const DebugV
                 // vectors", sees exactly one arrow, and concludes the body has no velocity right
                 // now. That is why nobody has reported it.
                 //
-                // The sharpest detail: `examples/labs/footik/alien-foot-lab.scene.json` authors
+                // The sharpest detail: `tests/fixtures/labs/footik/alien-foot-lab.scene.json` authors
                 // layers that are *all* `kind: "foot"`, so after stage sorting `layers.front()` is
                 // a Foot layer -- the one scene in the repository where the velocity arrow could
                 // have worked. It still cannot, because `footLock` has no parser.

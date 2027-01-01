@@ -54,7 +54,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path fixture() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "character" /
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "character" /
            "character-intelligence-lab.scene.json";
 }
 

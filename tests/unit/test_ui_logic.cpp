@@ -162,9 +162,9 @@ TEST_CASE("Recent files are labelled by what tells them apart", "[ui][recent]") 
 
     SECTION("a shared name grows by as much as it takes, and only where it is needed") {
         const std::vector<std::filesystem::path> paths = {
-            "/Users/x/av-gen/examples/city/night-shift.json",
-            "/Users/x/av-gen-wt-seqaudio/examples/city/night-shift.json",
-            "/Users/x/av-gen/examples/world/terrain.json"};
+            "/Users/x/av-gen/tests/fixtures/city/night-shift.json",
+            "/Users/x/av-gen-wt-seqaudio/tests/fixtures/city/night-shift.json",
+            "/Users/x/av-gen/tests/fixtures/landscape/terrain.json"};
         const auto labels = ui::uniqueFileLabels(paths);
         // The one that was never ambiguous is untouched -- the whole menu must not become paths.
         CHECK(labels[2] == "terrain.json");

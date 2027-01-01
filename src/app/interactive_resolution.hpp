@@ -7,7 +7,7 @@
 // The editor renders the world into the canvas at the display's *backing scale*, so a maximised
 // window on a Retina screen asks for several times the pixel count any benchmark quotes
 // (`docs/application-performance.md` §7, and the log line `application.cpp` prints at frame 60).
-// On `examples/world/glowmere-valley-2-multicam.json` that is single-digit frames per second, and
+// On `tests/fixtures/landscape/glowmere-valley-2-multicam.json` that is single-digit frames per second, and
 // the lever that fixes it -- ADR-084's `canvasRenderScale` -- has been a manual slider in Settings
 // since it was built. A previous session diagnosed exactly this on Tree of Life and filed it as
 // "awaiting the owner". A quality lever nobody touches is not a quality lever.

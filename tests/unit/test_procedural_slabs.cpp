@@ -125,7 +125,7 @@ TEST_CASE("tileBorder holds the authored band near and never thins below its pix
 
 TEST_CASE("a tiles ring's slabs and far-tile threshold reach the flattened scene and its uniform",
           "[procedural][composition][geography][adr1959]") {
-    // The shape of the art agent's rings (examples/musical-geography/world.py): a "tiles" generator with slabs, a 1x
+    // The shape of the art agent's rings (tests/fixtures/beat-terrain/world.py): a "tiles" generator with slabs, a 1x
     // ring with a gap and an explicit threshold, and a 2x ring with no gap and the default.
     const auto json = nlohmann::json::parse(R"({
         "format": "avgen-scene", "version": 1, "name": "rings",
