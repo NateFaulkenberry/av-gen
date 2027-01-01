@@ -554,6 +554,21 @@ TEST_CASE("App state: what is off in a project from someone else is one line, no
     CHECK_FALSE(hasBanner(s, BannerKind::Degraded));
     CHECK(s.allow.enabled);
 
+    // The open's own words for the same files are not a second line; any other warning still is.
+    OpenRecord rec;
+    rec.file = s.file;
+    rec.warnings = {"audio: audio clip 'tide.wav': 'tide.wav' is outside the project it came with",
+                    "stem 'Low' (low.wav): cannot be decoded: 'low.wav' is outside the project it came with"};
+    facts.lastOpen = rec;
+    s = deriveAppState(j, facts);
+    CHECK(s.warnings.empty());
+    CHECK_FALSE(hasBanner(s, BannerKind::Warnings));
+    facts.lastOpen->warnings.push_back("routes[0]: unknown target");
+    s = deriveAppState(j, facts);
+    CHECK(s.warnings.size() == 1);
+    CHECK(hasBanner(s, BannerKind::Warnings));
+    facts.lastOpen.reset();
+
     facts.leftOut.resize(1);
     CHECK(deriveAppState(j, facts).banners.back().text == "This project came from someone else. 1 thing in it is off.");
 

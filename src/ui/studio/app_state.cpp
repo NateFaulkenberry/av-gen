@@ -229,9 +229,11 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
         }
         if (facts.lastOpen && !facts.lastOpen->error && samePath(facts.lastOpen->file, s.file)) {
             s.warnings = facts.lastOpen->warnings;
+            // What was left out is said once, by its own line and rows.
+            std::erase_if(s.warnings, [&](const std::string& w) { return coveredByLeftOut(w, s.leftOut); });
         }
         for (const std::string& w : s.warnings) {
-            if (std::ranges::find(s.issues, w) == s.issues.end() && !coveredByUnresolved(w, s.unresolved) && !coveredByLeftOut(w, s.leftOut)) {
+            if (std::ranges::find(s.issues, w) == s.issues.end() && !coveredByUnresolved(w, s.unresolved)) {
                 s.issues.push_back(w);
             }
         }
