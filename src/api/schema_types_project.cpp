@@ -173,7 +173,7 @@ void rootEntries(std::vector<TypingEntry>& e) {
             described(object({{"world", field}, {"mood", field}, {"look", field}, {"movement", field}, {"avoid", field}},
                              "drop"),
                       "ADR-3203: five short texts (world, mood and story, look, movement, avoid), each {text, status}. "
-                      "Status \"yours\" is the person's own text; \"draft\" is an assistant's. Written only when some "
+                      "Status \"yours\" is the person's own text, from an older project; \"draft\" is an assistant's. Written only when some "
                       "field has text. Not patchable: assistants use project.set_creative_direction."));
     }
     add(e, "/approved",

@@ -102,8 +102,8 @@ void addApprovedTests(std::vector<TestDef>& out) {
             .tag("smoke")
             .step("project", needProject, 20.0)
             .step("go to Overview", [](Driver& d) { return goToWorkspace(d, "Overview", "overview"); })
-            .waitFor("Overview is read", [](Driver& d) { return d.items().find(anywhere(byId(kOverview, "##direction-world"))) != nullptr; },
-                     "the creative direction", 10.0)
+            .waitFor("Overview is read", [](Driver& d) { return d.items().find(anywhere(byId(kOverview, "###describe"))) != nullptr; },
+                     "Overview's buttons", 10.0)
             .check("nothing approved, nothing shown",
                    [](Driver& d) -> std::optional<std::string> {
                        if (heldCount(d) != 0) {

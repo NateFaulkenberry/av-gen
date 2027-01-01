@@ -4057,8 +4057,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
                 return true;
             }
             // ADR-2275 (A1): Overview.
-            return projectUi_ != nullptr && ui::studio::drawProjectWorkspace(*projectUi_, *store_, projectSurfaces_,
-                                                                             projectSurfaceHost(), id, dockspace);
+            return projectUi_ != nullptr && ui::studio::drawProjectWorkspace(*projectUi_, *store_, projectSurfaceHost(), id, dockspace);
         };
     }
     if (projectUi_ != nullptr) {

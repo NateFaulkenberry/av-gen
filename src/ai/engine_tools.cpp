@@ -1925,7 +1925,7 @@ void registerProjectTools(ToolRegistry& registry) {
                                      {"target", f.target}, {"detail", f.detail}});
             }
             j["fixes"] = std::move(fixes);
-            // ADR-3203: the creative direction, every field with its status (Studio's Overview reads it here).
+            // ADR-3203: the creative direction, every field with its status.
             {
                 json direction = json::object();
                 for (std::size_t i = 0; i < params::kDirectionFields; ++i) {

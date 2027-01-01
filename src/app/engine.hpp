@@ -1585,7 +1585,7 @@ public:
     // ("shaders"). `projectBlock`, `checkProjectBlock` and `applyProjectBlocks` take them like the patchable ones.
     [[nodiscard]] static std::span<const std::string_view> snapshotOnlyProjectBlocks();
     // ADR-3203: the project's creative direction (five short texts; "creativeDirection" is a snapshot-only block, so
-    // document.patch cannot write it and only `project.set_creative_direction` and the person's own route do).
+    // document.patch cannot write it and only `project.set_creative_direction` does).
     [[nodiscard]] const params::CreativeDirection& creativeDirection() const { return creativeDirection_; }
     // ADR-3421: the parameters the project puts on the Perform page.
     [[nodiscard]] const std::vector<params::PerformControl>& performControls() const { return performControls_; }

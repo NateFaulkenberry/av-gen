@@ -141,33 +141,23 @@ TEST_CASE("Overview: Save says why it cannot, and saves when it can", "[ui][stud
     CHECK(s.rig.store.workspace.current == WorkspaceId::Create);
 }
 
-TEST_CASE("Overview: what is typed in a box is kept when the box is left, and a draft by its button", "[ui][studio][overview][real-input][adr3453]") {
-    Studio s({1440.0f, 900.0f}, WorkspaceId::Overview);
-    s.project("Night Harbor");
-    CHECK(st::directionWord("world") == "Empty");
-    CHECK(s.page.find("Keep##direction-world")->disabled);
-    s.page.clickField("##direction-world");
-    s.page.type("a harbor at night");
-    CHECK(st::directionWord("world") == "Yours"); // as it is typed
-    s.page.clickField("##direction-mood");
-    const auto held = [&](const char* key) { return s.rig.engine.creativeDirection().toJson().value(key, json::object()); };
-    REQUIRE(s.until([&] { return held("world").value("text", std::string()) == "a harbor at night"; }));
-
-}
-
-TEST_CASE("Overview: a draft is kept by its button, and its text stays", "[ui][studio][overview][real-input][adr3453]") {
-    Studio s({1440.0f, 900.0f}, WorkspaceId::Overview);
-    s.project("Night Harbor", {{"creativeDirection", {{"look", {{"text", "deep blue"}, {"status", "draft"}}}}}});
-    CHECK(st::directionWord("look") == "Draft");
-    CHECK(s.page.shows("1 draft"));
-    REQUIRE(s.page.find("Keep##direction-look") != nullptr);
-    REQUIRE_FALSE(s.page.find("Keep##direction-look")->disabled);
-    s.page.click("Keep##direction-look");
-    REQUIRE(s.until([&] { return s.rig.engine.creativeDirection().toJson()["look"]["status"] == "yours"; }));
-    CHECK(s.rig.engine.creativeDirection().toJson()["look"]["text"] == "deep blue");
-    s.page.frames(10);
-    CHECK(st::directionWord("look") == "Yours");
-    CHECK(s.page.find("Keep##direction-look")->disabled);
+TEST_CASE("Overview: the creative direction is not on it, also when the project has one", "[ui][studio][overview][adr3203]") {
+    for (const ImVec2 size : {ImVec2{1440.0f, 1600.0f}, ImVec2{900.0f, 2400.0f}, ImVec2{620.0f, 3200.0f}}) {
+        Studio s(size, WorkspaceId::Overview);
+        s.project("Night Harbor", {{"creativeDirection", {{"world", {{"text", "a harbor at night"}, {"status", "yours"}}},
+                                                          {"look", {{"text", "deep blue"}, {"status", "draft"}}}}}});
+        s.page.frames(4);
+        INFO(size.x << " wide");
+        for (const char* there : {"Latest results", "What's in it", "Needs attention", "Outside", "Approved"}) {
+            CHECK(s.page.shows(there));
+        }
+        for (const char* gone : {"Creative direction", "Mood and story", "a harbor at night", "deep blue", "Keep"}) {
+            INFO(gone);
+            CHECK_FALSE(s.page.shows(gone));
+        }
+        CHECK(s.page.find("##direction") == nullptr);
+        CHECK(s.rig.engine.creativeDirection().toJson()["look"]["text"] == "deep blue"); // and it is still the project's
+    }
 }
 
 TEST_CASE("Overview: a cross takes an approved thing away", "[ui][studio][overview][real-input][adr3453]") {

@@ -92,7 +92,6 @@ inline constexpr ToolId signal_create_source{.name = "signal.create_source", .do
 inline constexpr ToolId signal_set_source{.name = "signal.set_source", .domain = "signal", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId signal_remove_source{.name = "signal.remove_source", .domain = "signal", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId project_set_creative_direction{.name = "project.set_creative_direction", .domain = "project", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
-inline constexpr ToolId project_write_creative_direction{.name = "project.write_creative_direction", .domain = "project", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId project_approve{.name = "project.approve", .domain = "project", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the project the show is playing from"};
 inline constexpr ToolId project_withdraw_approval{.name = "project.withdraw_approval", .domain = "project", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the project the show is playing from"};
 inline constexpr ToolId performance_get_stats{.name = "performance.get_stats", .domain = "performance", .execClass = ExecClass::Read, .readOnly = true, .since = 1};
@@ -226,7 +225,7 @@ inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalog order.
-inline constexpr std::array<ToolId, 212> kAll{
+inline constexpr std::array<ToolId, 211> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -307,7 +306,6 @@ inline constexpr std::array<ToolId, 212> kAll{
     signal_set_source,
     signal_remove_source,
     project_set_creative_direction,
-    project_write_creative_direction,
     project_approve,
     project_withdraw_approval,
     performance_get_stats,

@@ -28,7 +28,7 @@ struct Studio {
             rig.service();
             const ImGuiID dock = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None);
             if (rig.store.workspace.current == WorkspaceId::Overview) {
-                (void)st::drawProjectWorkspace(*rig.controller, rig.store, ui, host, WorkspaceId::Overview, dock);
+                (void)st::drawProjectWorkspace(*rig.controller, rig.store, host, WorkspaceId::Overview, dock);
             }
             st::drawProjectSurfaces(*rig.controller, rig.store, ui, host);
         };

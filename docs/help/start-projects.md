@@ -77,8 +77,8 @@ audio in.
 **File ▸ Export for Sharing...** makes a copy of the project to give to someone: one item, `Name.avgen`. Choose its name and
 place. It holds what is open now, unsaved changes included; the project you have open stays open and is not changed.
 
-**In the copy:** the project, its scene and settings, your MIDI mappings and creative direction, and every model, picture,
-sound and shader it uses. `credits.txt` and the `licences` folder say where those files came from.
+**In the copy:** the project, its scene and settings, your MIDI mappings, what the agents wrote down about the look you
+want, and every model, picture, sound and shader it uses. `credits.txt` and the `licences` folder say where those files came from.
 
 **Never in it:** chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the
 project does not use. AV Gen also takes the names of your folders out of everything it writes.

@@ -368,7 +368,6 @@ const std::vector<Case>& cases() {
             c.push_back({"overlay.remove", just({{"name", "title"}}), call("overlay.text", words)});
         }
         add("project.set_creative_direction", {{"world", "A cold shore"}});
-        c.push_back({"project.write_creative_direction", just({{"field", "mood"}, {"text", "quiet"}}), {}, {}, api::ClientKind::Studio});
         c.push_back({"project.restore_snapshot", [](Rig& r) {
                          const json id = r.ok("project.create_snapshot", {{"label", "before"}}).at("id");
                          r.ok("scene.delete_node", {{"name", "p"}});

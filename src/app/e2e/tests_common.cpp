@@ -229,7 +229,6 @@ std::vector<TestDef> allTests() {
     addRegressTests(out);
     addPlayingTests(out);
     addProjectTests(out);
-    addDirectionTests(out); // ADR-3203
     addApprovedTests(out); // ADR-3371
     addLayoutTests(out);
     addOverlayTests(out);
