@@ -40,7 +40,7 @@ PaletteTokens darkTokens() {
     p.dialogCard = c(31, 36, 46);
     p.picked = c(44, 79, 128);
     p.onPicked = c(255, 255, 255);
-    p.danger = c(184, 67, 63);
+    p.danger = c(196, 44, 48); // as in the drawings: the red of a running show
     p.accent = c(82, 158, 245);
     p.accentMuted = c(60, 104, 158);
     p.processing = c(92, 164, 236);
@@ -86,7 +86,7 @@ PaletteTokens lightTokens() {
     p.dialogCard = c(255, 255, 255);
     p.picked = c(219, 232, 250);
     p.onPicked = c(19, 79, 153);
-    p.danger = c(194, 59, 54);
+    p.danger = c(184, 40, 44);
     p.accent = c(30, 106, 200);
     p.accentMuted = c(122, 160, 210);
     p.processing = c(38, 116, 208);
