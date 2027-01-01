@@ -27,5 +27,5 @@ shadow, and left the sky and clouds dark behind the bolt.
 - A sky painted by a project's own shader layer does not brighten; nor do particles' own unlit colour.
 - The clouds' sun shade does not apply to a flash's light.
 - The shadow uniform block holds ten views (848 bytes); the instance cull tests ten.
-- Flash rate: a strike pulses once per stroke (first plus `restrikes`). The presets give at most three pulses in a
-  second (Storm Strike: three within 0.34 s, every 2.7 s). A fast trigger or four restrikes can give more.
+- Flash rate: a strike flashes at most twice, and all the lightning of a scene at most twice in any second, however
+  fast its trigger fires. The light, the shadows and the sky follow the same two flashes (ADR-3462).
