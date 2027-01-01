@@ -4,6 +4,9 @@ For testers and developers. **macOS 26 or newer is required**, on a Mac with App
 memory. AV Gen is pre-release software: it can be slow, crash or lose work, and it is not meant for
 production.
 
+You may use AV Gen for any creative work, paid or not. You may not give or sell AV Gen itself to others. The
+[license](https://github.com/NateFaulkenberry/av-gen/blob/main/LICENSE) says it in full.
+
 ## Getting AV Gen
 
 **No installer and no ready-built app is published at the moment.** To get AV Gen, build it from its code: see

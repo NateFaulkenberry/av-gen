@@ -150,4 +150,14 @@ writes a scene file. `--help` lists the flags.
 
 Milestones 0.1 to 1.2, the procedural geometry phase and the procedural world engine are complete
 on macOS 26 / Apple silicon. Windows and Linux are
-architecturally supported (WebGPU via Dawn, SDL3) but not yet built or tested. Licence: MIT.
+architecturally supported (WebGPU via Dawn, SDL3) but not yet built or tested.
+
+## License
+
+AV Gen is source-available: the code is public, but this is not open source. You may read it, build it, change it for
+yourself, and use AV Gen for any creative work, paid or not. What you make with it is yours. You may not give or sell AV
+Gen itself to others, as code or as an app. The terms are in [LICENSE](LICENSE).
+
+Versions published before this license stay under the [MIT license](docs/licences/earlier-versions-MIT.txt). AV Gen's
+[scripts for Blender](docs/licences/blender-scripts-MIT.txt) are under the MIT license too. Parts by others keep their own
+licenses: [THIRD-PARTY.md](THIRD-PARTY.md). Code from outside is not accepted at this time: [CONTRIBUTING.md](CONTRIBUTING.md).

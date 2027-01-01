@@ -9,6 +9,7 @@ that they were called. install.sh runs from a copy whose fixed places (/Applicat
 that folder, inside a sandbox that cannot write anywhere else.
 """
 import hashlib
+import html
 import json
 import os
 import pty
@@ -748,6 +749,19 @@ class FromPackage(Bench):
         self.assertEqual(len(self.calls("osascript")), 1)
         self.assertFalse(os.path.exists(self.p("home/.avgen-install/installed/blackhole")))
         self.assertTrue(self.installed())
+
+
+class LicencePage(unittest.TestCase):
+    def test_the_page_shows_every_word_of_the_licence(self):
+        page = subprocess.run(["/usr/bin/env", "python3", os.path.join(ROOT, "tools/ci/pkg/licence_page.py"),
+                               os.path.join(ROOT, "LICENSE")], capture_output=True, check=True).stdout.decode("utf-8")
+        with open(os.path.join(ROOT, "LICENSE"), encoding="utf-8") as f:
+            text = f.read()
+        words = lambda t: re.findall(r"[^\W_]+", t)
+        shown = html.unescape(re.sub(r"</?(p|b|h2|ol|ul|li|hr)>", " ", page))
+        self.assertEqual(words(shown), words(re.sub(r"(?m)^\d+\. ", "", text)))
+        self.assertNotIn("<", shown)
+        self.assertNotIn("**", shown)
 
 
 class Assistant(Bench):

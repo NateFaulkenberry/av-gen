@@ -426,7 +426,9 @@ terms() {
     say "• It is not meant for production, paid work or a show you cannot afford to lose."
     say "• Projects made today may not open the same way in a later version."
     say "• Scenes can flash quickly. Take care if you or your audience are sensitive to flashing light."
-    say "• It comes as it is, without warranty (MIT licence)."
+    say "• It comes as it is, without warranty."
+    say "• You may use it for any creative work, paid or not. You may not give or sell AV Gen itself to others."
+    say "  The license: https://github.com/NateFaulkenberry/av-gen/blob/main/LICENSE"
     gap
     say "The installer explains each tool and asks before it installs anything. It may ask for your"
     say "Mac password; macOS asks for that, and nothing shows while you type. You can stop with"
@@ -685,7 +687,7 @@ tools() {
 github() {
     step "GitHub"
     say "AV Gen's code is public, so downloading and updating it needs no account."
-    say "Signing in lets you report problems, comment, and send changes back."
+    say "Signing in lets you report problems and comment."
     gap
     if [ $REHEARSE = 0 ] && gh auth status >/dev/null 2>&1; then good "Signed in to GitHub"
     elif yes_no github_login "Sign in to GitHub now? A free account is enough; your browser opens." yes; then
@@ -694,7 +696,7 @@ github() {
     else say "Skipped. Later: gh auth login"; fi
 
     if [ $REHEARSE = 1 ] || [ -z "$(git config --global user.name)" ] || [ -z "$(git config --global user.email)" ]; then
-        if yes_no git_identity "Will you change the code? Git then needs a name and email, which are public in changes you share." no; then
+        if yes_no git_identity "Will you change the code for yourself? Git then needs a name and email to keep your changes." no; then
             ask_text git_name "Your name:" ""
             local n=$REPLY
             ask_text git_email "Your email (GitHub can give you a private one: github.com/settings/emails):" ""
@@ -706,7 +708,7 @@ github() {
         fi
     fi
     if app "GitHub Desktop"; then good "GitHub Desktop"
-    elif yes_no app_github_desktop "Install GitHub Desktop? Optional: see and send code changes without typing commands." no; then brew_get cask github "GitHub Desktop"; fi
+    elif yes_no app_github_desktop "Install GitHub Desktop? Optional: see code changes without typing commands." no; then brew_get cask github "GitHub Desktop"; fi
     if app "Visual Studio Code"; then good "Visual Studio Code"
     elif yes_no app_vscode "Install Visual Studio Code? Optional, for developers: a code editor." no; then brew_get cask visual-studio-code "Visual Studio Code"; fi
 }
