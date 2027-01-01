@@ -31,6 +31,26 @@ std::string pathInWords(std::string_view path) {
     return out + ", " + leaf;
 }
 
+std::string fileTroubleInWords(std::string_view message) {
+    constexpr std::string_view kReading = "scene file '";
+    while (message.starts_with(kReading)) { // "scene file 'a.scene.json': " may come more than once
+        const std::size_t end = message.find("': ", kReading.size());
+        if (end == std::string_view::npos) {
+            break;
+        }
+        message.remove_prefix(end + 3);
+    }
+    const std::size_t stop = std::max(message.find("cannot read") == std::string_view::npos ? 0 : message.find("cannot read") + 1,
+                                      message.find("cannot open") == std::string_view::npos ? 0 : message.find("cannot open") + 1);
+    const std::size_t open = stop == 0 ? std::string_view::npos : message.find('\'', stop);
+    const std::size_t close = open == std::string_view::npos ? open : message.find('\'', open + 1);
+    if (close == std::string_view::npos) {
+        return std::string(message);
+    }
+    const std::string_view path = message.substr(open + 1, close - open - 1);
+    return "It needs " + std::string(path.substr(path.find_last_of('/') + 1)) + ", and that file can't be read.";
+}
+
 namespace {
 
 // What a reaction follows, as a person says it: "the beat". A name there is no word for keeps its own.
@@ -139,6 +159,10 @@ std::optional<WarningWords> warningWords(const std::string& line) {
             plain = "What it follows, or what it changes, is not in this project.";
             row.title = "A reaction doesn't work";
         }
+    } else if (const auto targets = line.find("timeline: unknown targets: "); targets != std::string::npos) {
+        const auto count = std::ranges::count(std::string_view(line).substr(targets), ',') + 1;
+        plain = count == 1 ? "What it changes is not in this project." : "What they change is not in this project.";
+        row.title = count == 1 ? "A timeline track doesn't work" : std::to_string(count) + " timeline tracks don't work";
     } else if (line.starts_with("feeds.")) {
         plain = find(kFeeds);
         row.title = line.starts_with("feeds.beat") ? "The beat follows the whole song" : "A reaction follows the whole song";

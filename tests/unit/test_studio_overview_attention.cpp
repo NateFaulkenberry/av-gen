@@ -177,5 +177,21 @@ TEST_CASE("A reaction that does nothing is one sentence in the names a person se
           "A timeline track on heart's Noise amount does nothing.");
     CHECK(said("modulation: 1 modulation route(s) could not be bound: route 0: no parameter 'nodes/gone/scale'") ==
           "A reaction doesn't work: What it follows, or what it changes, is not in this project.");
+    CHECK(said("timeline: unknown targets: camera/position, camera/target") == "2 timeline tracks don't work: What they change is not in this project.");
     CHECK(said("something nobody has plainer words for").empty());
+}
+
+TEST_CASE("A scene that can't be read says which file it needs, and a warning said twice is one row", "[studio][overview]") {
+    using avgen::ui::fileTroubleInWords;
+    CHECK(fileTroubleInWords("scene file 'a.scene.json': scene file '/x/My Show.avgen/a.scene.json': material program: cannot read material file "
+                             "'/x/My Show.avgen/../materials/steel.material.json'") == "It needs steel.material.json, and that file can't be read.");
+    CHECK(fileTroubleInWords("scene file 'a.scene.json': a node has no name") == "a node has no name");
+    CHECK(fileTroubleInWords("damaged").starts_with("damaged"));
+    AppState state;
+    state.phase = AppPhase::Project;
+    state.issues = {"modulation: 2 modulation route(s) could not be bound: route 0", "project: 2 modulation route(s) could not be bound: route 1"};
+    const OverviewModel m = buildOverview(state, json::object(), "/home/someone", false);
+    REQUIRE(m.attention.size() == 1);
+    CHECK(m.attention[0].title == "2 reactions don't work");
+    CHECK(m.attention[0].text == state.issues[0] + "\n" + state.issues[1]);
 }

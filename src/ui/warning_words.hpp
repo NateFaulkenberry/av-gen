@@ -12,6 +12,10 @@ namespace avgen::ui {
 // "procedural/lamp/material/glow" is "lamp, material, glow".
 [[nodiscard]] std::string pathInWords(std::string_view path);
 
+// Why a file can't be used, from the engine's message: "It needs steel.material.json, and that file can't be read."
+// With no such cause, what the message says without the names of the files it was reading when it stopped.
+[[nodiscard]] std::string fileTroubleInWords(std::string_view message);
+
 struct WarningWords {
     std::string title; // "A reaction does nothing"
     std::string under; // "From the beat to lamp's Emissive": which one, and why where that is known

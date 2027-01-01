@@ -7448,8 +7448,8 @@ void Application::rememberProject(const std::filesystem::path& path) {
             // pass, 2026-09-28: GV3 opened outside the repository showed the orb and no error).
             log::error("project '{}': its scene did not load: {}", path.filename().string(),
                        engine_->projectSceneError());
-            panel_->setStatus("The project's scene did not load (what is showing is not it): " +
-                              engine_->projectSceneError());
+            panel_->setStatus("The project's scene can't be read, so this is not it. " +
+                              ui::fileTroubleInWords(engine_->projectSceneError()));
         } else if (!engine_->projectWarnings().empty()) {
             const std::vector<std::string>& all = engine_->projectWarnings();
             const auto said = ui::warningWords(all.front());

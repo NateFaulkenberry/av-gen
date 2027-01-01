@@ -60,7 +60,11 @@ AttentionRow attentionRow(std::string line, const std::vector<AssetItem>& unreso
                                         : u.reason == "undecodable" ? " can't be read"
                                         : u.reason == "refused"     ? " can't be used"
                                                                     : " has a problem");
-        row.under = u.path + (u.message.empty() || u.reason == "missing" ? std::string() : ": " + u.message);
+        std::string why = u.reason == "missing" ? std::string() : fileTroubleInWords(u.message);
+        if (why.starts_with("It needs")) {
+            why[0] = 'i';
+        }
+        row.under = u.path + (why.empty() ? std::string() : ": " + why);
         row.text = std::move(line);
         return row;
     }
@@ -198,7 +202,13 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
         }
     }
     for (std::string& line : lines) {
-        m.attention.push_back(attentionRow(std::move(line), state.unresolved));
+        AttentionRow row = attentionRow(std::move(line), state.unresolved);
+        const auto same = std::ranges::find_if(m.attention, [&](const AttentionRow& r) { return r.title == row.title && r.under == row.under; });
+        if (same == m.attention.end()) {
+            m.attention.push_back(std::move(row));
+        } else if (!same->text.contains(row.text)) {
+            same->text += "\n" + row.text; // said once; a repair is still found by either line
+        }
     }
     m.direction = directionRows(ps);
     m.approved = approvedRows(ps);
