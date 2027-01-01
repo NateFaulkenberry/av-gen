@@ -416,7 +416,7 @@ public:
     // every external client's), for a relative path, and for a path that is not an existing folder. Not a tool: no
     // client can ask for it over the wire. A folder already inside a write root is accepted and changes nothing.
     [[nodiscard]] Result<void> grantWriteRoot(const std::filesystem::path& folder);
-    // What the person lets Studio's agents read (Settings > Claude > Readable folders) and the places that stay closed,
+    // What the person lets Studio's agents read (Settings > Folders and files) and the places that stay closed,
     // as Studio's ControlPlane works them out at the moment of asking: the same answer each Claude launch is given.
     // project.list lists the projects found in the folders, marked not writable; every path a tool reads is judged with it
     // (PathPolicy, ADR-3192: the tools that look at one file or copy it in reach the folders, every other read tool does

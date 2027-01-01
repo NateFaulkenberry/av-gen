@@ -1135,7 +1135,7 @@ TEST_CASE("Without a library the sandbox opens no folder for it: a material file
     fs::remove_all(root);
 }
 
-TEST_CASE("Settings > Claude > Agents: the material library path round-trips; a relative one is dropped",
+TEST_CASE("Settings > Art programs: the material library path round-trips; a relative one is dropped",
           "[ai][art][designer][library]") {
     app::claude::ClaudeSettings s;
     s.agents.materialLibrary = "/Users/someone/Substance Library";
@@ -2177,7 +2177,7 @@ TEST_CASE("A show that starts mid-render cuts Designer off: its process group is
 
 #endif // AVGEN_FAKE_SUBSTANCE
 
-TEST_CASE("Settings > Claude > Agents: the Designer path round-trips; a relative one is dropped", "[ai][art][designer]") {
+TEST_CASE("Settings > Art programs: the Designer path round-trips; a relative one is dropped", "[ai][art][designer]") {
     app::claude::ClaudeSettings s;
     s.agents.designer = "/Applications/Some Folder/Adobe Substance 3D Designer.app";
     const auto back = app::claude::ClaudeSettings::fromJson(s.toJson());

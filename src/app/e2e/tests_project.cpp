@@ -36,7 +36,7 @@ constexpr const char* kProblem = "Problem##studio-failure";
 constexpr const char* kShowName = "E2E Show";
 constexpr const char* kCreateThread = "###create.thread"; // Create's conversation, and the composer under it
 
-constexpr const char* kSettingsWindow = "Settings###studio-settings";
+constexpr const char* kSettingsWindow = "Settings###studio-settings-window";
 
 // What settings.json in this run's own preferences folder says about autosave: "true", "false" or "<absent>".
 std::string savedAutosave() {
@@ -181,15 +181,6 @@ StepResult clickResultLink(Driver& d, const std::string& name) {
 StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
 
 // The window's own close button: Escape does not close Settings.
-StepResult closeSettingsWindow(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName(kSettingsWindow);
-    if (w == nullptr) {
-        return StepResult::fail("Settings has no window");
-    }
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize();
-    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
-}
 
 // Whatever happened, the next Home test starts at Home: close a project this one left open, without saving.
 void backHome(T& t) {
@@ -203,10 +194,10 @@ void backHome(T& t) {
         .cleanup("let it ask", [](Driver& d) { return d.wait(6); })
         .cleanup("Don't Save if asked",
                  [](Driver& d) {
-                     if (d.phase() == 0 && !d.present(exactly(kAsk, "Don't Save"))) {
+                     if (d.phase() == 0 && !d.present(exactly(kAsk, "Don't save"))) {
                          return StepResult::done();
                      }
-                     return d.click(exactly(kAsk, "Don't Save"));
+                     return d.click(exactly(kAsk, "Don't save"));
                  })
         .cleanup("Home", [](Driver& d) { return d.wait(10); });
 }
@@ -836,7 +827,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the edit to show", 5.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
-            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .click("Don't Save", exactly(kAsk, "Don't save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .check("the file was not written", [](Driver& d) -> std::optional<std::string> {
                 if (!fileHas(d.vars["file"], "52.75")) {
@@ -1270,7 +1261,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                      "the undo to leave the project different from the file", 5.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
-            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .click("Don't Save", exactly(kAsk, "Don't save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("the notifications cleared", [](Driver& d) {
                 d.store().clearNotifications();
@@ -1349,7 +1340,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("the question or Home",
                      [](Driver& d) { return d.windowOpen(kAsk) || !d.projectOpen(); }, "the project to close", 10.0)
             .step("Don't Save, if asked", [](Driver& d) {
-                return d.windowOpen(kAsk) ? d.click(exactly(kAsk, "Don't Save")) : StepResult::done();
+                return d.windowOpen(kAsk) ? d.click(exactly(kAsk, "Don't save")) : StepResult::done();
             })
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("autosave off and the notifications cleared", [](Driver& d) {
@@ -1365,7 +1356,7 @@ void addProjectTests(std::vector<TestDef>& out) {
         T t("project.autosave-settings", "project", "Autosave is on by default and its switch and interval are kept");
         t.home()
             .screen("Settings > General")
-            .component("Save automatically, Every (minutes)")
+            .component("Save automatically, Every")
             .expect("Settings shows the switch, on, and the interval; clicking the switch saves it as off and the "
                     "interval stays on screen; clicking again saves it as on")
             .tag("real-input")
@@ -1378,7 +1369,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                                   ? std::nullopt
                                   : std::optional<std::string>("no interval field");
                    })
-            .click("Save automatically", exactly(kSettingsWindow, "Save automatically"))
+            .click("Save automatically", byId(kSettingsWindow, "##save-automatically"))
             .waitFor("saved as off", [](Driver&) { return savedAutosave() == "false"; }, "settings.json", 10.0)
             .check("the interval is still there",
                    [](Driver& d) -> std::optional<std::string> {
@@ -1386,9 +1377,9 @@ void addProjectTests(std::vector<TestDef>& out) {
                                   ? std::nullopt
                                   : std::optional<std::string>("the interval field was hidden");
                    })
-            .click("Save automatically again", exactly(kSettingsWindow, "Save automatically"))
+            .click("Save automatically again", byId(kSettingsWindow, "##save-automatically"))
             .waitFor("saved as on", [](Driver&) { return savedAutosave() == "true"; }, "settings.json", 10.0)
-            .step("close Settings", closeSettingsWindow)
+            .step("close Settings", closeSettingsWithButton)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettingsWindow); }, "Settings to close",
                      5.0);
         backHome(t);
@@ -1454,7 +1445,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                   })
             .click("open it from Recent (the newest row)", byId(kHome, "##recent"))
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "which version to open", 10.0)
-            .click("Open the Recovered Version", exactly(kAsk, "Open the Recovered Version"))
+            .click("Open the recovered version", exactly(kAsk, "Open the recovered version"))
             .waitFor("the node is back and the project is unsaved",
                      [](Driver& d) {
                          return d.projectOpen() && d.sceneHasNode("e2e_boulder") && d.store().session.dirty();
@@ -1462,7 +1453,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                      "the recovered scene", 30.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question again", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved question", 5.0)
-            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .click("Don't Save", exactly(kAsk, "Don't save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("autosave off and the notifications cleared", [](Driver& d) {
                 d.autosaveEvery(0.0);

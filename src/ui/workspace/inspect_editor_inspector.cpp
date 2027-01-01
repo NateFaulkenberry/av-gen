@@ -28,6 +28,8 @@
 #include "ui/theme.hpp"
 #include "ui/ui_logic.hpp"
 #include "ui/world_edit.hpp"
+#include "ui/kit/menu.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui_internal.h>
@@ -279,6 +281,14 @@ void InspectEditor::drawInspectorHeader(const edit::Owner& subject) {
     }
     ImGui::SameLine();
     muted(kind, false);
+    if (!project.selection.empty() && inspect_->host.frame) {
+        const float side = kit::metrics().valueAction;
+        kit::sameLineRight(side);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - (side - ImGui::GetTextLineHeight()) * 0.5f);
+        if (kit::iconButton("Frame it", kit::icon::kFrame, "Frame it in the viewport (F)", session::Gate::ok(), palette().textMuted)) {
+            inspect_->host.frame(false);
+        }
+    }
     kit::gap(kit::Gap::Group);
 }
 
@@ -326,7 +336,7 @@ void InspectEditor::drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& 
         muted(fmt::format("Not used now: {}.", spec.ignoredWhy), true);
         if (spec.fix) {
             ImGui::SetCursorPosX(x);
-            if (ImGui::Button(spec.fix->label.c_str())) {
+            if (kit::button(spec.fix->label.c_str())) {
                 setOnce(spec.fix->path, spec.fix->value, spec.fix->label);
             }
         }
@@ -395,11 +405,11 @@ void InspectEditor::drawNodeSections(const std::string& node, kit::PropertyRowEn
     int current = static_cast<int>(store_->authoringLayer);
     const char* items[] = {ui::layerLabel(ui::AuthoringLayer::Beginner), ui::layerLabel(ui::AuthoringLayer::Intermediate),
                            ui::layerLabel(ui::AuthoringLayer::Advanced)};
-    if (ImGui::Combo("##layer", &current, items, 3)) {
+    if (kit::combo("##layer", &current, items, 3)) {
         store_->authoringLayer = ui::layerFromIndex(current);
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("How much is listed here and in the World panel.\nAdvanced lists every value.");
+        ui::tooltip("How much is listed here and in the World panel.");
     }
     drawLines(rest.lines, env);
     if (hidden > 0) {
@@ -543,7 +553,7 @@ void InspectEditor::drawRigView(const std::string& name) {
     const std::string scenario = rig->value("eventScenario", std::string{});
     if (rig->value("live", false)) {
         const std::string reason = rig->value("reason", std::string{});
-        muted(fmt::format("LIVE now ({}{}{})", reason.empty() ? "director's cut" : reason, rig->contains("eventName") ? " " : "",
+        muted(fmt::format("On screen now ({}{}{})", reason.empty() ? "director's cut" : reason, rig->contains("eventName") ? " " : "",
                           rig->value("eventName", std::string{})),
               true);
     }
@@ -569,7 +579,7 @@ void InspectEditor::drawRigView(const std::string& name) {
         }
     }
     bool offered = rig->value("autoDirector", false);
-    if (ImGui::Checkbox("Available to the Auto-director", &offered)) {
+    if (kit::check("Available to the Auto-director", &offered)) {
         if (!session::callOnce(*client_, (offered ? "Offer " : "Withhold ") + name + (offered ? " to the Auto-director" : " from the Auto-director"),
                       tool::camera_set_rig, json{{"name", name}, {"autoDirector", offered}}, why)) {
             rigNote_ = "That was not changed: " + why;
@@ -591,15 +601,15 @@ void InspectEditor::drawRigView(const std::string& name) {
     }
     const scene::ViewportView view = inspect_->host.view ? inspect_->host.view() : scene::ViewportView{};
     const bool through = handle != nullptr && view.mode == scene::ViewportCamera::Through && view.camera == handle->id;
-    ImGui::BeginDisabled(handle == nullptr || !inspect_->host.setView);
-    if (ImGui::Button(through ? "Stop looking through" : "Look through")) {
+    const session::Gate can = handle == nullptr || !inspect_->host.setView ? session::Gate{session::GateState::Disabled, "The viewport cannot look through it", {}}
+                                                                           : session::Gate::ok();
+    if (kit::button(through ? "Stop looking through" : "Look through", {.on = through}, can)) {
         inspect_->host.setView(through ? scene::ViewportView{} : scene::ViewportView{scene::ViewportCamera::Through, handle->id});
     }
-    ImGui::EndDisabled();
     ImGui::SameLine();
     const auto pose = inspect_->host.viewpoint ? inspect_->host.viewpoint() : std::nullopt;
-    ImGui::BeginDisabled(!pose || !gate.enabled());
-    if (ImGui::Button("Place at the viewpoint") && pose) {
+    const session::Gate place = pose ? gate : session::Gate{session::GateState::Disabled, "The viewport has no viewpoint now", {}};
+    if (kit::button("Place at the viewpoint", {}, place) && pose) {
         const auto& p = pose->first;
         const auto& t = pose->second;
         if (!session::callOnce(*client_, "Place " + name, tool::camera_set_rig,
@@ -607,9 +617,8 @@ void InspectEditor::drawRigView(const std::string& name) {
             rigNote_ = "The camera was not moved: " + why;
         }
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (kit::gatedButton("Delete", store_->availability.gate(tool::camera_remove))) {
+    kit::flow(kit::buttonSize("Delete").x);
+    if (kit::button("Delete", {}, store_->availability.gate(tool::camera_remove))) {
         if (session::callOnce(*client_, "Delete " + name, tool::camera_remove, json{{"name", name}}, why)) {
             selectWorld(*store_, WorldSelection{WorldSelection::Kind::Camera, ""});
             rigNote_.clear();
@@ -673,10 +682,10 @@ void InspectEditor::notePatchRefused(const json& findings) {
 void InspectEditor::drawLightActions(const edit::Owner& subject) {
     const session::Gate gate = lightEditGate(store_->availability);
     // Add: a new light of a kind, in front of the editor camera, selected.
-    if (kit::gatedButton("Add Light...", gate)) {
+    if (kit::button("Add Light...", {}, gate)) {
         ImGui::OpenPopup("##addlight");
     }
-    if (ImGui::BeginPopup("##addlight")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("##addlight")) {
         static const struct {
             const char* label;
             const char* type;
@@ -736,11 +745,11 @@ void InspectEditor::drawLightActions(const edit::Owner& subject) {
     }
     if (subject.kind == edit::OwnerKind::Light) {
         ImGui::SameLine();
-        if (kit::gatedButton("Duplicate", gate)) {
+        if (kit::button("Duplicate", {}, gate)) {
             startLightOp(3, subject.name, subject.name + " Copy");
         }
         ImGui::SameLine();
-        if (kit::gatedButton("Remove", gate)) {
+        if (kit::button("Remove", {}, gate)) {
             startLightOp(1, subject.name, {});
         }
         ImGui::SetNextItemWidth(-1.0f);

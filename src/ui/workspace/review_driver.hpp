@@ -21,7 +21,7 @@ class ReviewDriver {
 public:
     // Every frame. Does nothing while a step is in flight, a show runs, or nothing is due.
     void tick(CreateModel& model, session::SessionClient& client, studio::StudioStore& store,
-              std::chrono::system_clock::time_point now);
+              std::chrono::system_clock::time_point now, int projectWidth = 0);
     // What the planner needs to know now.
     [[nodiscard]] static ReviewFacts factsOf(const studio::StudioStore& store);
 };

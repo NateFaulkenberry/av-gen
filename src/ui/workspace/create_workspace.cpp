@@ -46,7 +46,6 @@ constexpr const char* kThreadWindow = "Conversation###create.thread";
 constexpr const char* kResultsWindow = "Results###create.results";
 constexpr const char* kDetailsWindow = "Details###create.details";
 
-constexpr float kAvatar = 22.0f;
 
 const char* glyphFor(IterationStatus s) {
     switch (s) {
@@ -176,21 +175,10 @@ bool fieldButton(const char* label, const session::Gate& gate, ImVec2 size, bool
     if (!on) {
         kit::gateTooltip(gate);
     } else if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", tooltip);
+        ui::tooltip("%s", tooltip);
     }
     return pressed && on;
 }
-
-// What is said beside the message box has buttons of its kind.
-struct NoticeStyle {
-    NoticeStyle() {
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 5.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, kit::metrics().radiusFieldControl);
-    }
-    ~NoticeStyle() { ImGui::PopStyleVar(2); }
-    NoticeStyle(const NoticeStyle&) = delete;
-    NoticeStyle& operator=(const NoticeStyle&) = delete;
-};
 
 // The message box's outline round what stands in its place while there is nobody to write to.
 struct NoticeBox {
@@ -218,7 +206,6 @@ struct NoticeBox {
     }
     NoticeBox(const NoticeBox&) = delete;
     NoticeBox& operator=(const NoticeBox&) = delete;
-    NoticeStyle roomy;
     ImDrawList* list;
     ImDrawListSplitter split;
     ImVec2 at;
@@ -250,25 +237,123 @@ void wrapped(std::string_view text, ImU32 colour = 0) {
     }
 }
 
-// A small upper-case group label ("ITERATION 3").
-void groupLabel(std::string_view text) {
-    std::string upper(text);
-    for (char& c : upper) {
-        if (c >= 'a' && c <= 'z') {
-            c = static_cast<char>(c - 'a' + 'A');
-        }
+// "Iteration 3", "Earlier results": the heading of a group, and how much is in it.
+void groupLabel(std::string_view text, std::string_view count) {
+    heading(text);
+    if (!count.empty()) {
+        ImGui::SameLine(0.0f, 8.0f);
+        muted(count);
     }
-    kit::StrongScope strong;
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    ImGui::TextUnformatted(upper.c_str());
-    ImGui::PopStyleColor();
 }
 
-bool beginRegion(const char* name, ImGuiWindowFlags extra = 0) {
+// A row of the thread in the page's look: what is drawn while this lives is in a card (or, without its box, in the same
+// place as if it were), and the cursor ends under it.
+struct RowCard {
+    explicit RowCard(float w, bool withBox = true) : list(ImGui::GetWindowDrawList()), at(ImGui::GetCursorScreenPos()), width(w), box(withBox) {
+        split.Split(list, 2);
+        split.SetCurrentChannel(list, 1);
+        ImGui::SetCursorScreenPos(ImVec2(at.x + kPad, at.y + (box ? kTop : 2.0f)));
+        ImGui::BeginGroup();
+    }
+    ~RowCard() {
+        ImGui::EndGroup();
+        const float bottom = ImGui::GetItemRectMax().y + (box ? kTop : 2.0f);
+        split.SetCurrentChannel(list, 0);
+        if (box) {
+            list->AddRectFilled(at, ImVec2(at.x + width, bottom), palette().card, kit::metrics().radiusCard);
+            list->AddRect(at, ImVec2(at.x + width, bottom), palette().line, kit::metrics().radiusCard);
+        }
+        split.Merge(list);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, bottom));
+        ImGui::Dummy(ImVec2(width, 0.0f));
+    }
+    RowCard(const RowCard&) = delete;
+    RowCard& operator=(const RowCard&) = delete;
+    [[nodiscard]] float inside() const { return std::max(40.0f, width - kPad * 2.0f); }
+    static constexpr float kPad = 14.0f;
+    static constexpr float kTop = 10.0f;
+    ImDrawList* list;
+    ImDrawListSplitter split;
+    ImVec2 at;
+    float width;
+    bool box;
+};
+constexpr float kRowHead = 36.0f; // a row that is one line: a folded delegation, a folded failure
+constexpr float kMarkRoom = 24.0f; // from a mark's left edge to the words after it
+
+// The line over a message: its mark, who says it, and when.
+void rowHead(const char* mark, ImU32 colour, std::string_view who, const std::string& when, const std::string& exact, float width) {
+    const Palette& p = palette();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetTextLineHeight() + 4.0f;
+    const float midY = at.y + h * 0.5f;
+    ImGui::Dummy(ImVec2(width, h));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    kit::markAt(dl, ImVec2(at.x + 8.0f, midY), mark, colour, 15.0f);
+    {
+        const kit::StrongScope strong;
+        kit::textAt(dl, at.x + kMarkRoom, midY, who, p.text);
+    }
+    const float w = textWidth(when);
+    const ImVec2 corner(at.x + width - w, at.y);
+    kit::textAt(dl, corner.x, midY, when, p.textMuted);
+    if (!exact.empty() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(corner, ImVec2(at.x + width, at.y + h))) {
+        ui::tooltip("%s", exact.c_str());
+    }
+}
+
+// One step of an agent or a request: how it went, what it was, and what it was on.
+void stepRow(const char* mark, ImU32 colour, bool running, std::string_view title, std::string_view detail, ImU32 ink, float width) {
+    const Palette& p = palette();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetTextLineHeight() + 4.0f;
+    const float midY = at.y + h * 0.5f;
+    ImGui::Dummy(ImVec2(width, h));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (running) {
+        kit::busyGlyphAt(dl, ImVec2(at.x + 1.0f, at.y + 2.0f), colour);
+    } else {
+        kit::markAt(dl, ImVec2(at.x + 8.0f, midY), mark, colour);
+    }
+    const float room = width - kMarkRoom;
+    const std::string what = kit::ellipsize(title, std::max(1.0f, room), textWidth);
+    kit::textAt(dl, at.x + kMarkRoom, midY, what, ink);
+    const float used = textWidth(what) + 10.0f;
+    std::string on;
+    if (!detail.empty() && room - used > 30.0f) {
+        on = kit::ellipsize(detail, room - used, textWidth);
+        kit::textAt(dl, at.x + kMarkRoom + used, midY, on, p.textMuted);
+    }
+    if ((what.size() != title.size() || on.size() != detail.size()) && ImGui::IsItemHovered()) {
+        ui::tooltip("%s%s%s", std::string(title).c_str(), detail.empty() ? "" : "\n", std::string(detail).c_str());
+    }
+}
+
+// Before a button of a row of them: on this line, or on the next when it would pass `right`.
+void flowButton(const char* label, const kit::ButtonLook& look, float right, bool first) {
+    if (!first && ImGui::GetItemRectMax().x + kit::metrics().gapGroup + kit::buttonSize(label, look).x <= right) {
+        ImGui::SameLine(0.0f, kit::metrics().gapGroup);
+    }
+}
+
+// A part of a region that scrolls, on the region's own ground.
+bool quietChild(const char* id, ImVec2 size, ImGuiChildFlags flags = ImGuiChildFlags_None) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, 0);
+    const bool open = ImGui::BeginChild(id, size, flags);
+    ImGui::PopStyleColor(2);
+    return open;
+}
+
+bool beginRegion(const char* name, ImGuiWindowFlags extra = 0, bool bar = false) {
     ImGuiWindowClass cls;
     cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoWindowMenuButton;
     ImGui::SetNextWindowClass(&cls);
-    return ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse | extra);
+    const kit::Metrics& m = kit::metrics();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, bar ? ImVec2(0.0f, 0.0f) : ImVec2(m.pageMargin, 12.0f));
+    const bool open = ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse | extra);
+    ImGui::PopStyleVar();
+    return open;
 }
 
 // Text that reads as text and selects like it (ADR-2665): drag, double-click a word, triple-click a block, Cmd+A over
@@ -825,7 +910,7 @@ void CreateWorkspace::drawAttachments(ImVec2 at, const std::vector<Pill>& pills)
         ImGui::SetCursorScreenPos(min);
         ImGui::InvisibleButton("attached", ImVec2(pill.width - kPillRemove, kPillHeight));
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", a.relative.empty() ? a.name.c_str() : a.relative.c_str());
+            ui::tooltip("%s", a.relative.empty() ? a.name.c_str() : a.relative.c_str());
         }
         ImGui::GetWindowDrawList()->AddText(
             ImVec2(min.x + kPillLead, min.y + (kPillHeight - ImGui::GetTextLineHeight()) * 0.5f), p.text, pill.text.c_str());
@@ -926,7 +1011,7 @@ void CreateWorkspace::drawAccessLine() {
         if (access_.offerSaveCopy && commands != nullptr) {
             const shell::Command* c = commands->find(shell::cmd::kSaveProjectAs);
             const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-            if (c != nullptr && kit::gatedButton("Save a Copy...", commands->gateOf(*c, ctx))) {
+            if (c != nullptr && kit::button("Save a Copy...", {}, commands->gateOf(*c, ctx))) {
                 (void)commands->invoke(c->id, ctx);
             }
         }
@@ -936,12 +1021,12 @@ void CreateWorkspace::drawAccessLine() {
         return;
     }
     if (access_.importable && importOutside) {
-        if (ImGui::Button("Import into Project")) {
+        if (kit::button("Import into Project")) {
             importOutside();
         }
         ImGui::SameLine();
     }
-    if (ImGui::Button(fmt::format("{}##outside-dismiss", kit::icon::kClose).c_str())) {
+    if (kit::iconButton("##outside-dismiss", kit::icon::kClose, "Dismiss", session::Gate::ok(), p.textMuted)) {
         outsideDismissed_[store->session.project.file] = access_.outside;
     }
 }
@@ -970,11 +1055,9 @@ void CreateWorkspace::drawWeeklyGuard() {
     ImGui::PopStyleColor();
     ImGui::SameLine();
     ImGui::TextWrapped("%s", weeklyPrompt_.c_str());
-    ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-    const bool anyway = ImGui::Button("Send anyway");
-    ImGui::PopStyleColor();
+    const bool anyway = kit::button("Send anyway", {.kind = kit::ButtonKind::Primary});
     ImGui::SameLine();
-    const bool switchAccount = plane->assistant() == ai::AssistantKind::Claude && ImGui::Button("Switch account");
+    const bool switchAccount = plane->assistant() == ai::AssistantKind::Claude && kit::button("Switch account");
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     muted("Your message is kept in the box below.");
@@ -1285,7 +1368,7 @@ void CreateWorkspace::update() {
     nameIterationEdits();
     refreshResults(std::chrono::steady_clock::now());
     if (client != nullptr && store != nullptr) {
-        reviewDriver_.tick(model_, *client, *store, now); // C1: the review set's renders, for a finished iteration
+        reviewDriver_.tick(model_, *client, *store, now, renderWidth ? renderWidth() : 0); // C1: the review set's renders, for a finished iteration
     }
     if (scriptNoteViewer_ && outputsKnown_ && !notes_.composing() && !notes_.snapPending() &&
         !viewer_.state().a.empty()) {
@@ -1421,7 +1504,7 @@ void CreateWorkspace::buildLayout(ImGuiID dockspace) {
     ImGuiID header = 0;
     ImGuiID left = 0;
     ImGuiID right = 0;
-    const float headerH = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f + 2.0f;
+    const float headerH = kit::metrics().pageButton + kit::metrics().pageBarPad * 2.0f + 1.0f;
     ImGui::DockBuilderSplitNode(body, ImGuiDir_Up, std::clamp(headerH / std::max(1.0f, size.y), 0.02f, 0.2f), &header,
                                 &body);
     ImGui::DockBuilderSplitNode(body, ImGuiDir_Left, 0.55f, &left, &right);
@@ -1438,15 +1521,12 @@ void CreateWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
         ImGui::DockBuilderGetNode(headerNode_) == nullptr) {
         buildLayout(dockspace);
     }
-    // The header keeps to its content: one row, and the limit banner under it while an iteration is paused.
+    // The header keeps to its content, as it was last drawn: the bar, and the limit's notice under it while an iteration is
+    // paused.
     const LimitBanner banner = limitBannerFor(
         currentPause(), accounts ? accounts() : std::vector<AccountChoice>{}, store != nullptr && store->show.active,
         [](double at) { return resetText(at, std::chrono::system_clock::now()); });
-    const ImGuiStyle& style = ImGui::GetStyle();
-    float want = ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f + 2.0f;
-    if (banner.shown) {
-        want += ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing() + 16.0f;
-    }
+    const float want = headerH_ > 0.0f ? headerH_ : kit::metrics().pageButton + kit::metrics().pageBarPad * 2.0f + 1.0f;
     if (ImGuiDockNode* h = ImGui::DockBuilderGetNode(headerNode_); h != nullptr && std::abs(h->Size.y - want) > 1.0f) {
         ImGui::DockBuilderSetNodeSize(headerNode_, ImVec2(h->Size.x, want));
     }
@@ -1461,12 +1541,10 @@ void CreateWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
 // ---- the header --------------------------------------------------------------------------------------------------
 
 void CreateWorkspace::drawHeader(const LimitBanner& banner) {
-    if (!beginRegion(kHeaderWindow, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+    if (!beginRegion(kHeaderWindow, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, true)) {
         ImGui::End();
         return;
     }
-    const Palette& p = palette();
-    const ImGuiStyle& style = ImGui::GetStyle();
     const ComposerFacts facts = composerFacts();
     HeaderFacts hf;
     hf.hasPlane = facts.hasPlane;
@@ -1485,155 +1563,86 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
     }
     const HeaderState& h = header_;
 
-    const ImU32 role = colourFor(h.role);
-    ImGui::AlignTextToFramePadding();
-    kit::chip("create-state", h.chip, withAlpha(role, 0.18f), role);
-    ImGui::SameLine();
-    const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    // Right: Approve and Reject only while a decision waits; Details. Stop is the composer's button while
-    // an iteration runs (owner, 2026-12-07: the Send button becomes Stop, as in a chat app).
-    const float pad = style.FramePadding.x * 2.0f;
-    float right = ImGui::CalcTextSize("Details").x + pad + style.ItemSpacing.x;
-    if (h.decision) {
-        right += ImGui::CalcTextSize("Approve").x + ImGui::CalcTextSize("Reject").x + pad * 2.0f +
-                 style.ItemSpacing.x * 2.0f;
-    }
-    const float startX = ImGui::GetCursorPosX();
-    const float endX = ImGui::GetWindowContentRegionMax().x - right;
     std::string line = h.activity;
     if (!h.agents.empty()) {
-        line += "    \xc2\xb7    " + h.agents;
+        line += (line.empty() ? "" : "   ") + h.agents;
     }
-    ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, h.role == ChipRole::Error ? p.error : p.textMuted);
-    ImGui::TextUnformatted(fitLine(line, std::max(40.0f, endX - startX - 8.0f)).c_str());
-    ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !line.empty()) {
-        ImGui::SetTooltip("%s", line.c_str());
-    }
-    // R5 (polish audit): the first right-hand button goes to endX; the rest follow it. A plain SameLine() before the
-    // first one would put it straight after the activity text again.
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + style.ItemSpacing.x, endX));
-    bool firstRight = true;
-    const auto nextRight = [&firstRight] {
-        if (!firstRight) {
-            ImGui::SameLine();
-        }
-        firstRight = false;
+    // Reject and Approve only while a plan waits. Stop is the message box's.
+    const Iteration* it = model_.log().newest();
+    const bool current = h.decision && plane != nullptr && it != nullptr && it->task != nullptr && it->task == plane->currentTask();
+    const session::Gate decide = !h.decision || plane == nullptr ? session::Gate{session::GateState::Hidden, {}, {}}
+                                 : current                       ? session::Gate::ok()
+                                                                 : session::Gate{session::GateState::Disabled, "This plan is no longer the one being decided", {}};
+    const kit::PageAction actions[] = {
+        {.label = "Reject", .gate = decide},
+        {.label = "Approve", .kind = kit::ButtonKind::Primary, .gate = decide},
+        {.label = "Details", .kind = kit::ButtonKind::Quiet, .icon = kit::icon::kDetails, .tooltip = "What changed, the steps and the usage", .on = detailsOpen_},
     };
-    if (h.decision && plane != nullptr) {
-        const Iteration* it = model_.log().newest();
-        const bool current = it != nullptr && it->task != nullptr && it->task == plane->currentTask();
-        nextRight();
-        ImGui::BeginDisabled(!current);
-        if (ImGui::Button("Approve")) {
-            status_ = plane->approveCurrentTask() ? "Approved and applied" : "Could not apply the plan";
+    switch (kit::pageBar("##create-bar", h.chip, line, actions, colourFor(h.role))) {
+    case 0:
+        (void)plane->rejectCurrentTask();
+        status_ = "Rejected; nothing was changed";
+        break;
+    case 1: status_ = plane->approveCurrentTask() ? "Approved and applied" : "Could not apply the plan"; break;
+    case 2:
+        if (commands != nullptr) {
+            (void)commands->invoke(cmd::kToggleDetails, gates ? gates() : shell::GateContext{});
+        } else {
+            toggleDetails();
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Reject")) {
-            (void)plane->rejectCurrentTask();
-            status_ = "Rejected; nothing was changed";
-        }
-        ImGui::EndDisabled();
-    }
-    nextRight();
-    {
-        const bool on = detailsOpen_;
-        if (on) {
-            ImGui::PushStyleColor(ImGuiCol_Button, p.selected);
-        }
-        if (ImGui::Button("Details")) {
-            if (commands != nullptr) {
-                (void)commands->invoke(cmd::kToggleDetails, ctx);
-            } else {
-                toggleDetails();
-            }
-        }
-        if (on) {
-            ImGui::PopStyleColor();
-        }
+        break;
+    default: break;
     }
     if (banner.shown) {
         drawBanner(banner);
     }
+    headerH_ = ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y + (banner.shown ? kit::metrics().cardGap : 0.0f);
     ImGui::End();
 }
 
 void CreateWorkspace::drawBanner(const LimitBanner& b) {
-    const Palette& p = palette();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImDrawListSplitter split;
-    split.Split(dl, 2);
-    split.SetCurrentChannel(dl, 1);
-    const ImVec2 top = ImGui::GetCursorScreenPos();
-    const float width = ImGui::GetContentRegionAvail().x;
-    ImGui::SetCursorScreenPos(ImVec2(top.x + 10.0f, top.y + 6.0f));
-    ImGui::BeginGroup();
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, p.held);
-        ImGui::TextUnformatted(kit::icon::kHeld);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        heading(b.title);
-        if (!b.detail.empty()) {
-            ImGui::SameLine();
-            muted(fitLine(b.detail, std::max(40.0f, width - ImGui::GetCursorPosX() - 24.0f)));
-        }
+    std::string text = b.title;
+    if (!b.detail.empty()) {
+        text += (text.ends_with('.') ? " " : ". ") + b.detail;
     }
-    const auto action = [](const char* label, bool primary = false, bool enabled = true) {
-        ImGui::BeginDisabled(!enabled);
-        if (primary) {
-            ImGui::PushStyleColor(ImGuiCol_Button, palette().accentMuted);
-        }
-        const bool pressed = ImGui::Button(label);
-        if (primary) {
-            ImGui::PopStyleColor();
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        return pressed;
+    std::vector<std::string> switches; // the labels' words, kept while they are drawn
+    std::vector<kit::PageAction> actions;
+    std::vector<std::function<void()>> does;
+    const auto add = [&](const char* label, std::function<void()> run, kit::ButtonKind kind = kit::ButtonKind::Normal, session::Gate gate = session::Gate::ok()) {
+        actions.push_back({.label = label, .kind = kind, .gate = std::move(gate)});
+        does.push_back(std::move(run));
     };
     if (b.stopOnly) {
-        if (action("Stop")) {
-            stopPaused(true);
-        }
-        ImGui::AlignTextToFramePadding();
-        muted("A show is running: only Stop is offered, and it keeps what is on screen.");
+        text += (text.ends_with('.') ? " " : ". ") + std::string("A show is running: Stop keeps what is on screen.");
+        add("Stop", [this] { stopPaused(true); });
     } else {
-        for (const AccountChoice& a : b.switchTo) {
-            ImGui::PushID(a.id.c_str());
-            if (action(fmt::format("Switch to {} and resume", a.label).c_str(), true)) {
-                switchAndResume(a.id);
-            }
-            ImGui::PopID();
-        }
-        if (b.signIn && action("Sign in again", true) && openSettings) {
-            openSettings();
-        }
-        if (b.resume && action("Resume", false, b.resumeEnabled)) {
-            resumePaused();
-        }
-        if (b.stopKeep && action("Stop and keep changes")) {
-            stopPaused(true);
-        }
-        if (b.stopUndo && action("Stop and undo the iteration", false, b.undoEnabled)) {
-            stopPaused(false);
-        }
-        ImGui::AlignTextToFramePadding();
         if (b.switchTo.empty() && !b.switchReason.empty()) {
-            muted(b.switchReason + ".");
-        } else {
-            ImGui::NewLine();
+            text += (text.ends_with('.') ? " " : ". ") + b.switchReason + ".";
+        }
+        for (const AccountChoice& a : b.switchTo) {
+            switches.push_back(fmt::format("Switch to {} and resume###switch-{}", a.label, a.id));
+        }
+        for (std::size_t i = 0; i < b.switchTo.size(); ++i) {
+            add(switches[i].c_str(), [this, id = b.switchTo[i].id] { switchAndResume(id); }, kit::ButtonKind::Primary);
+        }
+        if (b.signIn) {
+            add("Sign in again", [this] { if (openSettings) { openSettings(); } }, kit::ButtonKind::Primary);
+        }
+        if (b.resume) {
+            add("Resume", [this] { resumePaused(); }, kit::ButtonKind::Normal,
+                b.resumeEnabled ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "It cannot resume yet", {}});
+        }
+        if (b.stopKeep) {
+            add("Stop and keep changes", [this] { stopPaused(true); });
+        }
+        if (b.stopUndo) {
+            add("Stop and undo the iteration", [this] { stopPaused(false); }, kit::ButtonKind::Normal,
+                b.undoEnabled ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "There is nothing to undo", {}});
         }
     }
-    ImGui::EndGroup();
-    const ImVec2 bottom(top.x + width, ImGui::GetItemRectMax().y + 6.0f);
-    split.SetCurrentChannel(dl, 0);
-    dl->AddRectFilled(top, bottom, withAlpha(p.held, 0.12f), 4.0f);
-    dl->AddRect(top, bottom, withAlpha(p.held, 0.6f), 4.0f);
-    split.Merge(dl);
-    ImGui::SetCursorScreenPos(ImVec2(top.x, bottom.y + 2.0f));
-    ImGui::Dummy(ImVec2(width, 0.0f));
+    if (const int hit = kit::pageNotice("##paused", kit::Tone::Warning, text, actions); hit >= 0) {
+        does[static_cast<std::size_t>(hit)]();
+    }
 }
 
 // ---- the thread --------------------------------------------------------------------------------------------------
@@ -1654,26 +1663,33 @@ void CreateWorkspace::drawThreadRegion() {
     const float threadH = std::max(60.0f, availH - composerH - notesH);
     const bool empty = model_.log().iterations().empty() && model_.waiting().empty();
     if (!facts.configured && facts.step == AssistantStep::None && empty) {
-        if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
+        if (quietChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             drawNotConfigured(false);
         }
         ImGui::EndChild();
     } else if (empty) {
-        if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
+        if (quietChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             kit::emptyState(kit::icon::kCreate, "Describe the world you want",
-                            "Write to the orchestrator below and send it with Enter. It looks at the project "
-                            "first, makes the change as one iteration, and answers here; its renders appear on the "
-                            "right. Try one of these:");
+                            "It looks at the project, makes the change and answers here. Its pictures appear on the right.");
             const float w = std::min(ImGui::GetContentRegionAvail().x - 32.0f, 440.0f);
+            const float left = std::max(0.0f, (ImGui::GetContentRegionAvail().x - w) * 0.5f);
+            const float h = 38.0f;
+            ImGui::Dummy(ImVec2(0.0f, 8.0f));
             for (std::string_view e : kExamples) {
-                ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
-                ImGui::PushID(e.data());
-                if (ImGui::Button(fitLine(e, w - 16.0f).c_str(), ImVec2(w, 0.0f))) {
-                    draft_.clear();
+                ImGui::SetCursorPosX(left);
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                if (ImGui::InvisibleButton(std::string(e).c_str(), ImVec2(w, h), ImGuiButtonFlags_EnableNav)) {
                     draft_ = e;
                     focusComposer_ = true;
                 }
-                ImGui::PopID();
+                const Palette& p = palette();
+                const bool hot = ImGui::IsItemHovered();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddRectFilled(at, ImVec2(at.x + w, at.y + h), hot ? p.raised : p.card, kit::metrics().radiusCard);
+                dl->AddRect(at, ImVec2(at.x + w, at.y + h), p.line, kit::metrics().radiusCard);
+                kit::textAt(dl, at.x + 13.0f, at.y + h * 0.5f, kit::ellipsize(e, w - 48.0f, textWidth), p.text);
+                kit::markAt(dl, ImVec2(at.x + w - 21.0f, at.y + h * 0.5f), kit::icon::kUse, hot ? p.text : p.textMuted);
+                ImGui::Dummy(ImVec2(0.0f, 0.0f));
             }
         }
         ImGui::EndChild();
@@ -1727,7 +1743,7 @@ void CreateWorkspace::drawThread(float height) {
         }
     }
 
-    if (!ImGui::BeginChild("thread", ImVec2(0.0f, height), ImGuiChildFlags_None)) {
+    if (!quietChild("thread", ImVec2(0.0f, height), ImGuiChildFlags_None)) {
         ImGui::EndChild();
         return;
     }
@@ -1741,7 +1757,7 @@ void CreateWorkspace::drawThread(float height) {
     for (std::size_t i = 0; i < rows.size(); ++i) {
         Height& e = *rowHeights_[i];
         if (e.height <= 0.0f || (!e.measured && e.width != width)) { // a measured row keeps its height across a width change (rowLayoutHeight)
-            const float textW = std::max(40.0f, width - kAvatar - 40.0f);
+            const float textW = std::max(40.0f, width - RowCard::kPad * 2.0f);
             const float text = ImGui::CalcTextSize(rows[i].text.c_str(), nullptr, false, textW).y;
             float est = 0.0f;
             switch (rows[i].kind) {
@@ -1752,7 +1768,7 @@ void CreateWorkspace::drawThread(float height) {
             case ThreadRowKind::Error: est = text + line * 2.0f + 12.0f; break;
             case ThreadRowKind::Decision: est = text; break;
             case ThreadRowKind::Held: est = text + line * 5.0f + 40.0f; break;
-            case ThreadRowKind::Delegation: est = line * 2.0f + 20.0f; break;
+            case ThreadRowKind::Delegation: est = kRowHead; break;
             default: est = text + line + 16.0f; break;
             }
             e = Height{width, est, false};
@@ -1765,7 +1781,7 @@ void CreateWorkspace::drawThread(float height) {
     std::vector<float> lead(rows.size(), 0.0f);
     std::vector<float> span(rows.size(), 0.0f);
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        lead[i] = i == 0 ? 0.0f : rows[i].kind == ThreadRowKind::Section ? kit::metrics().gapSection : kit::metrics().gapGroup;
+        lead[i] = i == 0 ? 0.0f : rows[i].kind == ThreadRowKind::Section ? kit::metrics().gapSection : kit::metrics().cardGap;
         span[i] = lead[i] + h[i];
     }
     const float base = ImGui::GetCursorPosY();
@@ -1803,35 +1819,39 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
     switch (row.kind) {
     case ThreadRowKind::Section: {
         const ImVec2 at = ImGui::GetCursorScreenPos();
-        if (ImGui::InvisibleButton("##section", ImVec2(width, ImGui::GetTextLineHeight()))) {
+        const float h = ImGui::GetTextLineHeight() + 4.0f;
+        if (ImGui::InvisibleButton("##section", ImVec2(width, h))) {
             selectedId_ = row.iteration;
             detailsOpen_ = true;
         }
         const bool hovered = ImGui::IsItemHovered();
-        ImGui::SetCursorScreenPos(at);
-        groupLabel(fmt::format("Iteration {}", row.n));
-        ImGui::SameLine();
         const Iteration* it = model_.log().find(row.iteration);
         const IterationStatus s = it != nullptr ? statusOf(*it) : IterationStatus::NoOutcome;
-        ImGui::PushStyleColor(ImGuiCol_Text, colourFor(s));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float midY = at.y + h * 0.5f;
+        float x = at.x;
+        {
+            const kit::StrongScope strong;
+            const std::string name = fmt::format("Iteration {}", row.n);
+            kit::textAt(dl, x, midY, name, p.text);
+            x += textWidth(name) + 8.0f;
+        }
         if (s == IterationStatus::Working) {
-            kit::busyGlyph();
+            kit::busyGlyphAt(dl, ImVec2(x + 1.0f, at.y + 2.0f), colourFor(s));
         } else {
-            ImGui::TextUnformatted(glyphFor(s));
+            kit::markAt(dl, ImVec2(x + 8.0f, midY), s == IterationStatus::Done ? kit::icon::kCheck : glyphFor(s), colourFor(s));
         }
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        muted(row.title);
-        ImGui::SameLine();
-        const float x = ImGui::GetCursorScreenPos().x + 4.0f;
-        const float midY = at.y + ImGui::GetTextLineHeight() * 0.5f;
+        x += kMarkRoom;
+        // Once it is done the mark says so, and the words how much it was (kept only while the run that made it is open).
+        const int steps = it != nullptr && it->task ? static_cast<int>(it->task->toolCallsSoFar()) : 0;
+        const std::string said = s == IterationStatus::Done && steps > 0 ? fmt::format("{} step{}", steps, steps == 1 ? "" : "s") : row.title;
+        kit::textAt(dl, x, midY, said, p.textMuted);
+        x += textWidth(said) + 10.0f;
         if (x < at.x + width) {
-            ImGui::GetWindowDrawList()->AddLine(ImVec2(x, midY), ImVec2(at.x + width, midY),
-                                                hovered ? p.borderStrong : p.border);
+            dl->AddLine(ImVec2(x, midY), ImVec2(at.x + width, midY), hovered ? p.borderStrong : p.line);
         }
-        ImGui::NewLine();
         if (hovered) {
-            ImGui::SetTooltip("Iteration %d: show its steps and what it changed", row.n);
+            ui::tooltip("Iteration %d: show its steps and what it changed", row.n);
         }
         break;
     }
@@ -1839,45 +1859,15 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
     case ThreadRowKind::Orchestrator:
     case ThreadRowKind::Waiting: {
         const bool you = row.kind != ThreadRowKind::Orchestrator;
-        const ImU32 accent = row.kind == ThreadRowKind::Waiting ? p.waiting : you ? p.accent : p.agent;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        // The avatar: the role's colour and its initial.
-        const ImVec2 centre(at.x + kAvatar * 0.5f, at.y + kAvatar * 0.5f + 4.0f);
-        dl->AddCircleFilled(centre, kAvatar * 0.5f, withAlpha(accent, 0.85f));
-        {
-            kit::StrongScope strong;
-            const char* initial = you ? "Y" : "O";
-            const ImVec2 sz = ImGui::CalcTextSize(initial);
-            dl->AddText(ImVec2(centre.x - sz.x * 0.5f, centre.y - sz.y * 0.5f), p.ground, initial);
+        const bool waits = row.kind == ThreadRowKind::Waiting;
+        const RowCard card(width, you);
+        std::string when = waits ? std::string("Waiting") : relativeTime(row.at, now);
+        if (!waits && !row.state.empty()) {
+            when = row.state + (when.empty() ? "" : ", ") + when;
         }
-        const float x0 = at.x + kAvatar + 10.0f;
-        const float cardW = std::max(60.0f, width - kAvatar - 10.0f);
-        ImDrawListSplitter split;
-        split.Split(dl, 2);
-        split.SetCurrentChannel(dl, 1);
-        ImGui::SetCursorScreenPos(ImVec2(x0 + 10.0f, at.y + 6.0f));
-        ImGui::BeginGroup();
-        {
-            kit::StrongScope strong;
-            ImGui::PushStyleColor(ImGuiCol_Text, accent);
-            ImGui::TextUnformatted(you ? "You" : "Orchestrator");
-            ImGui::PopStyleColor();
-        }
-        ImGui::SameLine();
-        if (row.kind == ThreadRowKind::Waiting) {
-            muted("Waiting");
-        } else {
-            kit::monoText(relativeTime(row.at, now), p.textMuted);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !row.at.empty()) {
-                ImGui::SetTooltip("%s", row.at.c_str());
-            }
-            if (!row.state.empty()) {
-                ImGui::SameLine();
-                muted(row.state);
-            }
-        }
-        const float textW = cardW - 20.0f;
+        rowHead(you ? kit::icon::kPerson : kit::icon::kCreate, you ? (waits ? p.waiting : p.textMuted) : p.agent,
+                you ? "You" : "Orchestrator", when, row.at, card.inside());
+        const float textW = card.inside();
         if (row.kind == ThreadRowKind::Orchestrator) {
             const Iteration* it = model_.log().find(row.iteration);
             const std::string whole = rowText(row);
@@ -1890,9 +1880,7 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         if (row.kind == ThreadRowKind::Person && row.feedback > 0) {
             muted(fmt::format("{} note{} sent with it", row.feedback, row.feedback == 1 ? "" : "s"));
             for (std::size_t i = 0; i < row.feedbackLines.size(); ++i) {
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
-                selectableText(fmt::format("{}/note{}", row.key, i), row.feedbackLines[i], std::max(60.0f, width - kAvatar - 50.0f),
-                               p.textMuted);
+                selectableText(fmt::format("{}/note{}", row.key, i), row.feedbackLines[i], textW, p.textMuted);
             }
         }
         // ADR-3271: the drawings sent with it, as the pictures they were drawn on, with the marks.
@@ -1900,8 +1888,7 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
             muted(fmt::format("{} drawing{} sent with it", row.drawings, row.drawings == 1 ? "" : "s"));
             const std::filesystem::path folder = store != nullptr ? std::filesystem::path(store->session.project.folder) : std::filesystem::path();
             for (const std::string& rel : row.feedbackImages) {
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
-                const float maxW = std::min(280.0f, std::max(80.0f, width - kAvatar - 60.0f));
+                const float maxW = std::min(280.0f, textW);
                 kit::ImageCache::Image img;
                 if (images != nullptr && !folder.empty()) {
                     img = images->get(folder / rel, rel);
@@ -1915,15 +1902,6 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
                 }
             }
         }
-        ImGui::EndGroup();
-        const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
-        split.SetCurrentChannel(dl, 0);
-        dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + cardW, bottomY), p.lane, 4.0f);
-        dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + 3.0f, bottomY), withAlpha(accent, 0.9f), 2.0f,
-                          ImDrawFlags_RoundCornersLeft);
-        split.Merge(dl);
-        ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
-        ImGui::Dummy(ImVec2(width, 0.0f));
         break;
     }
     case ThreadRowKind::Error: {
@@ -1932,8 +1910,7 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
             // A tool's failure: one line (the tool and the first line of what it said) that opens on a click.
             const bool open = expandAll_ || expanded_.contains(row.key);
             const ImVec2 head = ImGui::GetCursorScreenPos();
-            const float lineH = ImGui::GetTextLineHeightWithSpacing();
-            if (ImGui::InvisibleButton("##error-fold", ImVec2(width, lineH + 2.0f))) {
+            if (ImGui::InvisibleButton("##error-fold", ImVec2(width, kRowHead))) {
                 if (open) {
                     expanded_.erase(row.key);
                     expandAll_ = false;
@@ -1941,60 +1918,44 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
                     expanded_.insert(row.key);
                 }
             }
-            const bool hot = ImGui::IsItemHovered();
-            dl->AddRectFilled(head, ImVec2(head.x + width, head.y + lineH + 2.0f), withAlpha(p.error, hot ? 0.16f : 0.08f), 4.0f);
-            dl->AddText(ImVec2(head.x + 10.0f, head.y + 1.0f), p.error, kit::icon::kError);
-            const float tx = head.x + 10.0f + ImGui::CalcTextSize(kit::icon::kError).x + 8.0f;
-            dl->AddText(ImVec2(tx, head.y + 1.0f), p.textMuted, row.title.c_str());
-            const float titleW = ImGui::CalcTextSize(row.title.c_str()).x;
-            const std::string first = row.text.substr(0, row.text.find('\n'));
-            const float room = std::max(40.0f, head.x + width - 10.0f - (tx + titleW + 12.0f));
-            dl->AddText(ImVec2(tx + titleW + 12.0f, head.y + 1.0f), p.text, fitLine(first, room).c_str());
+            const float midY = head.y + kRowHead * 0.5f;
+            const ImVec2 end(head.x + width, head.y + kRowHead);
+            dl->AddRectFilled(head, end, ImGui::IsItemHovered() ? p.raised : p.card, kit::metrics().radiusCard);
+            dl->AddRect(head, end, p.line, kit::metrics().radiusCard);
+            kit::markAt(dl, ImVec2(head.x + RowCard::kPad + 8.0f, midY), kit::icon::kError, p.error, 15.0f);
+            const float tx = head.x + RowCard::kPad + kMarkRoom;
+            const std::string what = kit::ellipsize(row.title, std::max(1.0f, (end.x - RowCard::kPad - tx) * 0.5f), textWidth);
+            kit::textAt(dl, tx, midY, what, p.text);
+            const float fx = tx + textWidth(what) + 10.0f;
+            kit::textAt(dl, fx, midY, kit::ellipsize(row.text.substr(0, row.text.find('\n')), std::max(1.0f, end.x - RowCard::kPad - fx), textWidth), p.textMuted);
             if (!open) {
                 break;
             }
+            ImGui::Dummy(ImVec2(0.0f, 0.0f));
         }
+        const RowCard card(width);
         const ImVec2 at = ImGui::GetCursorScreenPos();
-        ImDrawListSplitter split;
-        split.Split(dl, 2);
-        split.SetCurrentChannel(dl, 1);
-        ImGui::SetCursorScreenPos(ImVec2(at.x + 10.0f, at.y + 6.0f));
-        ImGui::BeginGroup();
-        {
-            ImGui::PushStyleColor(ImGuiCol_Text, p.error);
-            ImGui::TextUnformatted(kit::icon::kError);
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            const float full = std::max(40.0f, width - 20.0f);
-            const float bodyW = std::max(40.0f, full - ImGui::CalcTextSize(kit::icon::kError).x - ImGui::GetStyle().ItemSpacing.x);
-            const std::string whole = rowText(row);
-            selectableText(row.key + "/m", row.text, bodyW, p.text, &whole);
-            if (!row.recovery.empty()) {
-                selectableText(row.key + "/r", row.recovery, full, p.textMuted, &whole);
-            }
-            if (!row.title.empty()) {
-                kit::MonoScope mono;
-                selectableText(row.key + "/c", row.title, full, p.textDisabled, &whole);
-            }
+        kit::markAt(dl, ImVec2(at.x + 8.0f, at.y + ImGui::GetTextLineHeight() * 0.5f), kit::icon::kError, p.error, 15.0f);
+        ImGui::Indent(kMarkRoom);
+        const float textW = card.inside() - kMarkRoom;
+        const std::string whole = rowText(row);
+        selectableText(row.key + "/m", row.text, textW, p.text, &whole);
+        if (!row.recovery.empty()) {
+            selectableText(row.key + "/r", row.recovery, textW, p.textMuted, &whole);
         }
-        ImGui::EndGroup();
-        const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
-        split.SetCurrentChannel(dl, 0);
-        dl->AddRectFilled(at, ImVec2(at.x + width, bottomY), withAlpha(p.error, 0.10f), 4.0f);
-        dl->AddRect(at, ImVec2(at.x + width, bottomY), withAlpha(p.error, 0.55f), 4.0f);
-        split.Merge(dl);
-        ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
-        ImGui::Dummy(ImVec2(width, 0.0f));
+        if (!row.title.empty()) {
+            kit::MonoScope mono;
+            selectableText(row.key + "/c", row.title, textW, p.textMuted, &whole);
+        }
+        ImGui::Unindent(kMarkRoom);
         break;
     }
     case ThreadRowKind::Decision: {
-        // A closed decision: one muted line with a glyph, in the reading column.
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, p.waiting);
-        ImGui::TextUnformatted(kit::icon::kCheck);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        selectableText(row.key, row.text, std::max(60.0f, width - kAvatar - 40.0f), p.textMuted);
+        // A closed decision: one muted line with its mark.
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + RowCard::kPad + 8.0f, at.y + ImGui::GetTextLineHeight() * 0.5f), kit::icon::kCheck, p.waiting);
+        ImGui::SetCursorScreenPos(ImVec2(at.x + RowCard::kPad + kMarkRoom, at.y));
+        selectableText(row.key, row.text, std::max(60.0f, width - RowCard::kPad * 2.0f - kMarkRoom), p.textMuted);
         break;
     }
     case ThreadRowKind::Held: {
@@ -2006,50 +1967,23 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         break;
     }
     case ThreadRowKind::Activity: {
-        // One tool call: a status glyph, what it did, what it touched. Compact, indented under the orchestrator.
-        const ImU32 colour = row.failed ? p.error : row.running ? p.agent : row.undone ? p.textMuted : p.success;
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, colour);
-        if (row.running && !row.failed) {
-            kit::busyGlyph();
-        } else {
-            ImGui::TextUnformatted(row.failed ? kit::icon::kFailed : kit::icon::kCheck);
-        }
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, row.undone ? p.textMuted : p.text);
-        ImGui::TextUnformatted(row.title.c_str());
-        ImGui::PopStyleColor();
-        if (!row.text.empty()) {
-            ImGui::SameLine();
-            kit::monoText(fitLine(row.text, std::max(40.0f, width - kAvatar - 40.0f - ImGui::CalcTextSize(row.title.c_str()).x)),
-                          p.textMuted);
-        }
-        if (row.undone) {
-            ImGui::SameLine();
-            muted("rolled back");
-        }
+        // One tool call: how it went, what it did, what it touched.
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + RowCard::kPad);
+        stepRow(row.failed ? kit::icon::kFailed : kit::icon::kCheck,
+                row.failed ? p.error : row.running ? p.agent : row.undone ? p.textMuted : p.success, row.running && !row.failed, row.title,
+                row.undone ? row.text + (row.text.empty() ? "" : ", ") + "rolled back" : row.text, row.undone ? p.textMuted : p.text,
+                std::max(60.0f, width - RowCard::kPad * 2.0f));
         break;
     }
     case ThreadRowKind::Working: {
-        // The orchestrator is working: a pulsing dot and its current step. Stop is in the header, enabled throughout.
-        const float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.0f);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, withAlpha(p.agent, pulse));
-        ImGui::TextUnformatted(kit::icon::kDot);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        muted(fitLine(row.text, std::max(40.0f, width - kAvatar - 40.0f)));
+        // The orchestrator is working, and on what. The X in the message box stops it.
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + RowCard::kPad);
+        stepRow("", p.agent, true, row.text, {}, p.textMuted, std::max(60.0f, width - RowCard::kPad * 2.0f));
         break;
     }
     case ThreadRowKind::Status: {
-        const float w = ImGui::CalcTextSize(row.text.c_str()).x;
-        if (w <= width - 8.0f) {
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - w - 8.0f) * 0.5f);
-            selectableText(row.key, row.text, w + 8.0f, p.textMuted);
-        } else {
-            selectableText(row.key, row.text, width, p.textMuted);
-        }
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + RowCard::kPad);
+        selectableText(row.key, row.text, std::max(60.0f, width - RowCard::kPad * 2.0f), p.textMuted);
         break;
     }
     }
@@ -2063,29 +1997,25 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
     const DelegationCard& d = row.delegation;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float x0 = at.x + kAvatar + 10.0f;
-    const float cardW = std::max(80.0f, width - kAvatar - 10.0f);
-    const float x1 = x0 + cardW;
-    const float pad = 12.0f;
-    const float lineH = ImGui::GetTextLineHeightWithSpacing();
+    const float x0 = at.x;
+    const float x1 = at.x + width;
+    const float pad = RowCard::kPad;
+    const float lineH = ImGui::GetTextLineHeightWithSpacing() + 3.0f;
     const ImU32 accent = agentColour(d.agent);
     if (expandAll_) {
         expanded_.insert(row.key);
     }
     const bool open = expanded_.contains(row.key);
-    const ImU32 stateColour = d.state == "working"                         ? p.agent
-                              : d.state == "held"                          ? p.held
-                              : d.state == "done"                          ? p.success
-                              : d.state == "failed"                        ? p.error
-                                                                           : p.textMuted;
     ImDrawListSplitter split;
     split.Split(dl, 2);
     split.SetCurrentChannel(dl, 1);
 
-    // The head: a chevron, the chip, what was asked, and where it stands. A click opens or folds it. The click area
-    // ends above the Details button on the next line, so the two never share pixels.
-    ImGui::SetCursorScreenPos(ImVec2(x0, at.y));
-    if (ImGui::InvisibleButton("##toggle", ImVec2(cardW, lineH + 2.0f))) {
+    // The head: a chevron, the agent, what was asked, how much it was and how it stands. A click opens or folds it, up to
+    // the Details button at its end, so the two never share pixels.
+    const kit::ButtonLook details{.kind = kit::ButtonKind::Quiet, .icon = kit::icon::kDetails, .tooltip = "This agent's steps", .wordless = true};
+    const ImVec2 detailsSize = kit::buttonSize("Details", details);
+    const float detailsX = x1 - 8.0f - detailsSize.x;
+    if (ImGui::InvisibleButton("##toggle", ImVec2(std::max(40.0f, detailsX - 4.0f - x0), kRowHead))) {
         if (open) {
             expanded_.erase(row.key);
             expandAll_ = false;
@@ -2094,83 +2024,62 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
         }
     }
     const bool hovered = ImGui::IsItemHovered();
-    const float headY = at.y + 6.0f;
+    const float midY = at.y + kRowHead * 0.5f;
+    kit::markAt(dl, ImVec2(x0 + pad + 6.0f, midY), open ? kit::icon::kChevronDown : kit::icon::kChevronRight, hovered ? p.text : p.textMuted, 14.0f);
+    float x = x0 + pad + kMarkRoom;
     {
-        const float cx = x0 + pad + 4.0f;
-        const float cy = headY + ImGui::GetTextLineHeight() * 0.5f;
-        if (open) {
-            dl->AddTriangleFilled(ImVec2(cx - 4.0f, cy - 2.0f), ImVec2(cx + 4.0f, cy - 2.0f), ImVec2(cx, cy + 3.0f), p.textMuted);
-        } else {
-            dl->AddTriangleFilled(ImVec2(cx - 2.0f, cy - 4.0f), ImVec2(cx - 2.0f, cy + 4.0f), ImVec2(cx + 3.0f, cy), p.textMuted);
-        }
+        const float w = textWidth(d.chip) + 14.0f;
+        dl->AddRectFilled(ImVec2(x, midY - 9.0f), ImVec2(x + w, midY + 9.0f), withAlpha(p.hover, 0.7f), 3.0f);
+        kit::textAt(dl, x + 7.0f, midY, d.chip, accent);
+        x += w + 9.0f;
     }
-    float x = x0 + pad + 14.0f;
-    {
-        kit::StrongScope strong;
-        const ImVec2 sz = ImGui::CalcTextSize(d.chip.c_str());
-        dl->AddRectFilled(ImVec2(x, headY - 1.0f), ImVec2(x + sz.x + 12.0f, headY + sz.y + 1.0f), withAlpha(accent, 0.20f), 3.0f);
-        dl->AddText(ImVec2(x + 6.0f, headY), accent, d.chip.c_str());
-        x += sz.x + 12.0f + 8.0f;
+    const float stateX = detailsX - 4.0f - 16.0f;
+    if (d.state == "working") {
+        kit::busyGlyphAt(dl, ImVec2(stateX + 1.0f, midY - ImGui::GetTextLineHeight() * 0.5f), p.agent);
+    } else {
+        const bool held = d.state == "held";
+        const bool done = d.state == "done";
+        const bool failed = d.state == "failed";
+        kit::markAt(dl, ImVec2(stateX + 8.0f, midY),
+                    held ? kit::icon::kHeld : done ? kit::icon::kSuccess : failed ? kit::icon::kFailed : d.state == "rolledback" ? kit::icon::kUndo : kit::icon::kStop,
+                    held ? p.held : done ? p.success : failed ? p.error : p.textMuted, 15.0f);
     }
-    const float headlineW = ImGui::CalcTextSize(d.headline.c_str()).x;
-    const float rightX = x1 - pad - headlineW;
-    {
-        // The state's dot, then the words, right-aligned.
-        const float pulse = d.state == "working" ? 0.55f + 0.45f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.0f) : 1.0f;
-        dl->AddText(ImVec2(rightX, headY), withAlpha(stateColour, pulse), d.headline.c_str());
+    const std::string summary = kit::ellipsize(d.summary, std::max(1.0f, (stateX - 9.0f - x) * 0.55f), textWidth);
+    const float summaryX = stateX - 9.0f - textWidth(summary);
+    kit::textAt(dl, summaryX, midY, summary, p.textMuted);
+    kit::textAt(dl, x, midY, kit::ellipsize(d.description, std::max(1.0f, summaryX - x - 12.0f), textWidth), p.text);
+    if (hovered && (summary.size() != d.summary.size() || textWidth(d.description) > summaryX - x - 12.0f)) {
+        ui::tooltip("%s\n%s", d.description.c_str(), d.summary.c_str());
     }
-    {
-        kit::StrongScope strong;
-        const std::string what = fitLine(d.description, std::max(40.0f, rightX - x - 16.0f));
-        dl->AddText(ImVec2(x, headY), p.text, what.c_str());
-    }
-    float y = headY + lineH;
-    dl->AddText(ImVec2(x0 + pad + 14.0f, y), p.textMuted, d.stats.c_str());
-    // Details: this agent's steps.
-    ImGui::SetCursorScreenPos(ImVec2(x1 - pad - ImGui::CalcTextSize("Details").x - ImGui::GetStyle().FramePadding.x * 2.0f, y - 2.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 1.0f));
-    if (ImGui::SmallButton("Details")) {
+    ImGui::SetCursorScreenPos(ImVec2(detailsX, midY - detailsSize.y * 0.5f));
+    if (kit::button("Details", details)) {
         selectedId_ = row.iteration;
         stepsFilter_ = d.agent;
         detailsOpen_ = true;
     }
-    ImGui::PopStyleVar();
-    y += lineH;
+    float y = at.y + kRowHead;
     if (open) {
-        const float indent = x0 + pad + 14.0f;
+        const float indent = x0 + pad + kMarkRoom;
         const float textW = std::max(60.0f, x1 - pad - indent);
         if (d.earlier > 0) {
             dl->AddText(ImVec2(indent, y), p.textMuted,
-                        fmt::format("{} earlier step{}: Details > Steps", d.earlier, d.earlier == 1 ? "" : "s").c_str());
+                        fmt::format("{} earlier step{}", d.earlier, d.earlier == 1 ? "" : "s").c_str());
             y += lineH;
         }
         for (const DelegationStep& s : d.steps) {
-            const ImU32 colour = s.failed ? p.error : s.running ? p.agent : s.undone ? p.textMuted : p.success;
-            if (s.running && !s.failed) {
-                kit::busyGlyphAt(dl, ImVec2(indent, y), colour);
-            } else {
-                dl->AddText(ImVec2(indent, y), colour, s.failed ? kit::icon::kFailed : kit::icon::kCheck);
-            }
-            const float tx = indent + 22.0f;
-            dl->AddText(ImVec2(tx, y), s.undone ? p.textMuted : p.text, s.title.c_str());
-            if (!s.target.empty()) {
-                kit::MonoScope mono;
-                const float titleW = ImGui::CalcTextSize(s.title.c_str()).x;
-                dl->AddText(ImVec2(tx + titleW + 10.0f, y), p.textMuted,
-                            fitLine(s.target, std::max(40.0f, x1 - pad - tx - titleW - 10.0f)).c_str());
-            }
+            ImGui::SetCursorScreenPos(ImVec2(indent, y));
+            stepRow(s.failed ? kit::icon::kFailed : kit::icon::kCheck,
+                    s.failed ? p.error : s.running ? p.agent : s.undone ? p.textMuted : p.success, s.running && !s.failed, s.title, s.target,
+                    s.undone ? p.textMuted : p.text, textW);
             y += lineH;
         }
         for (const std::string& f : d.produced) {
-            {
-                kit::MonoScope mono;
-                dl->AddText(ImVec2(indent, y), p.success, "+");
-            }
-            const float nameW = std::max(40.0f, textW - 22.0f);
+            kit::markAt(dl, ImVec2(indent + 8.0f, y + ImGui::GetTextLineHeight() * 0.5f), kit::icon::kFile, p.textMuted);
+            const float nameW = std::max(40.0f, textW - kMarkRoom);
             if (resultNames_.find(f) != nullptr) { // a result: its name, linked
                 std::vector<kit::FlowBlock> blocks{{kit::FlowBlockKind::Paragraph, {{f, false, false}}}};
                 linkResults(blocks, resultNames_);
-                ImGui::SetCursorScreenPos(ImVec2(indent + 22.0f, y));
+                ImGui::SetCursorScreenPos(ImVec2(indent + kMarkRoom, y));
                 const std::string job = kit::textFlow(row.key + "/+" + f, blocks, nameW, p.text, nullptr, &drawnLinks_);
                 if (!job.empty()) {
                     showResult(job, ImGui::GetIO().KeyShift);
@@ -2178,8 +2087,7 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
                 y = std::max(y + lineH, ImGui::GetItemRectMax().y);
                 continue;
             }
-            kit::MonoScope mono;
-            dl->AddText(ImVec2(indent + 22.0f, y), p.text, fitLine(f, nameW).c_str());
+            dl->AddText(ImVec2(indent + kMarkRoom, y), p.text, fitLine(f, nameW).c_str());
             y += lineH;
         }
         if (!d.closing.empty()) {
@@ -2195,14 +2103,17 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
             ImGui::EndGroup();
             y = ImGui::GetItemRectMax().y;
         } else if (d.steps.empty() && d.produced.empty() && d.earlier == 0) {
-            dl->AddText(ImVec2(indent, y), p.textMuted, "No steps are kept for an earlier run; the summary above is what it recorded.");
+            dl->AddText(ImVec2(indent, y), p.textMuted, "The steps of an earlier run are not kept.");
             y += lineH;
         }
     }
-    const float bottomY = y + 4.0f;
+    const float bottomY = y + (open ? 8.0f : 0.0f);
     split.SetCurrentChannel(dl, 0);
-    dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x1, bottomY), hovered ? p.raised : p.lane, 4.0f);
-    dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + 3.0f, bottomY), withAlpha(accent, 0.9f), 2.0f, ImDrawFlags_RoundCornersLeft);
+    dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x1, bottomY), p.card, kit::metrics().radiusCard);
+    if (hovered) {
+        dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x1, at.y + kRowHead), p.raised, kit::metrics().radiusCard);
+    }
+    dl->AddRect(ImVec2(x0, at.y), ImVec2(x1, bottomY), p.line, kit::metrics().radiusCard);
     split.Merge(dl);
     ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
     ImGui::Dummy(ImVec2(width, 0.0f));
@@ -2214,22 +2125,13 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
 void CreateWorkspace::drawHeldCard(const ThreadRow& row, float width) {
     const Palette& p = palette();
     const HeldCard& c = row.card;
-    const ImU32 accent = c.kind == HeldKind::Show ? p.held : p.waiting;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const RowCard card(width);
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    ImDrawListSplitter split;
-    split.Split(dl, 2);
-    split.SetCurrentChannel(dl, 1);
-    ImGui::SetCursorScreenPos(ImVec2(at.x + 10.0f, at.y + 8.0f));
-    ImGui::BeginGroup();
-    const float full = std::max(60.0f, width - 20.0f);
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, accent);
-        ImGui::TextUnformatted(kit::icon::kHeld);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        heading(c.title);
-    }
+    kit::markAt(card.list, ImVec2(at.x + 8.0f, at.y + ImGui::GetTextLineHeight() * 0.5f), c.hasDecision() ? kit::icon::kAsk : kit::icon::kHeld,
+                c.kind == HeldKind::Show ? p.held : p.waiting, 16.0f);
+    ImGui::Indent(kMarkRoom);
+    const float full = std::max(60.0f, card.inside() - kMarkRoom);
+    heading(c.title);
     assistantText(row.key + "/p", c.prompt, full, false, false, nullptr, p.text);
     if (!c.detail.empty()) {
         assistantText(row.key + "/d", c.detail, full, false, false, nullptr, p.textMuted);
@@ -2237,74 +2139,50 @@ void CreateWorkspace::drawHeldCard(const ThreadRow& row, float width) {
     if (!c.note.empty()) {
         selectableText(row.key + "/n", c.note, full, p.warning);
     }
-    ImGui::Spacing();
-    // A button in the card's colours: destructive reads as destructive; the default is outlined as the safe choice.
-    const auto button = [&](const std::string& label, bool destructive, bool safe) {
-        if (destructive) {
-            ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(p.error, 0.35f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, withAlpha(p.error, 0.55f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, withAlpha(p.error, 0.75f));
-        } else if (safe) {
-            ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-        }
-        const bool pressed = ImGui::Button(label.c_str());
-        if (destructive) {
-            ImGui::PopStyleColor(3);
-        } else if (safe) {
-            ImGui::PopStyleColor();
-        }
-        ImGui::SameLine();
-        return pressed;
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    const float right = ImGui::GetCursorScreenPos().x + full;
+    bool first = true;
+    const auto button = [&](const std::string& label, kit::ButtonKind kind) {
+        const kit::ButtonLook look{.kind = kind, .size = kit::ButtonSize::Page};
+        flowButton(label.c_str(), look, right, first);
+        first = false;
+        return kit::button(label.c_str(), look);
     };
     const std::string decisionId = c.decisionId;
     if (c.hasDecision()) {
-        // The engine's order, with the default first so it is the one a quick Enter lands on.
+        // The one that goes on comes first and is the main one. Red only where the answer throws the person's own work away.
+        // The engine's default, which changes nothing, is a plain button after them.
         std::vector<const HeldOption*> order;
-        for (const HeldOption& o : c.options) {
-            if (o.isDefault) {
-                order.push_back(&o);
+        for (const bool safe : {false, true}) {
+            for (const HeldOption& o : c.options) {
+                if (o.isDefault == safe) {
+                    order.push_back(&o);
+                }
             }
         }
-        for (const HeldOption& o : c.options) {
-            if (!o.isDefault) {
-                order.push_back(&o);
-            }
-        }
+        bool main = false;
         for (const HeldOption* o : order) {
+            const bool goesOn = !main && !o->dataLoss && !o->isDefault;
+            main = main || goesOn;
             ImGui::PushID(o->id.c_str());
-            // Red only where the answer throws the person's own work away (Discard); the action they asked for is primary.
-            if (button(o->label, o->dataLoss, !o->dataLoss)) {
+            if (button(o->label, o->dataLoss ? kit::ButtonKind::Danger : goesOn ? kit::ButtonKind::Primary : kit::ButtonKind::Normal)) {
                 answerDecision(decisionId, o->id);
             }
             ImGui::PopID();
         }
-    } else if (c.canResume) {
-        if (button(c.resumeLabel, false, true)) {
-            resumeHeld();
-        }
+    } else if (c.canResume && button(c.resumeLabel, kit::ButtonKind::Primary)) {
+        resumeHeld();
     }
-    ImGui::NewLine();
-    // Stop is always there, on a quieter line of its own: keep what it did, or undo it.
+    // Stopping is always there, quieter.
     ImGui::PushID("stop");
-    ImGui::AlignTextToFramePadding();
-    muted("Or stop:");
-    ImGui::SameLine();
-    if (ImGui::Button(c.stopKeepLabel.c_str())) {
+    if (button(c.stopKeepLabel, kit::ButtonKind::Quiet)) {
         stopHeld(true);
     }
-    ImGui::SameLine();
-    if (ImGui::Button(c.stopUndoLabel.c_str())) {
+    if (button(c.stopUndoLabel, kit::ButtonKind::Quiet)) {
         stopHeld(false);
     }
     ImGui::PopID();
-    ImGui::EndGroup();
-    const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
-    split.SetCurrentChannel(dl, 0);
-    dl->AddRectFilled(at, ImVec2(at.x + width, bottomY), withAlpha(accent, 0.12f), 4.0f);
-    dl->AddRect(at, ImVec2(at.x + width, bottomY), withAlpha(accent, 0.6f), 4.0f);
-    split.Merge(dl);
-    ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
-    ImGui::Dummy(ImVec2(width, 0.0f));
+    ImGui::Unindent(kMarkRoom);
 }
 
 // ---- the composer ------------------------------------------------------------------------------------------------
@@ -2321,7 +2199,7 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
         ImGui::TextUnformatted("Sign in to a Claude account to send messages.");
         if (plane != nullptr) {
             ImGui::SameLine();
-            if (ImGui::Button("Open Settings") && openSettings) {
+            if (kit::button("Open Settings", {.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Page}) && openSettings) {
                 openSettings();
             }
         }
@@ -2332,12 +2210,12 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
     }
     kit::emptyState(kit::icon::kAgent, "Sign in to Claude",
                     "Create sends your messages to an orchestrator that changes the project for you, one iteration "
-                    "at a time. It runs Claude Code on your own Claude account: sign in under Settings > Claude; "
+                    "at a time. It runs Claude Code on your own Claude account: sign in under Settings > Assistant; "
                     "nothing is sent until you do. You can still edit by hand in Inspect and Advanced.");
     const float w = 200.0f;
     ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
     if (plane != nullptr) {
-        if (ImGui::Button("Open Settings", ImVec2(w, 0.0f)) && openSettings) {
+        if (kit::button("Open Settings", {.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Page, .width = w}) && openSettings) {
             openSettings();
         }
     }
@@ -2349,43 +2227,36 @@ void CreateWorkspace::drawNotConfigured(bool compact) {
 }
 
 void CreateWorkspace::drawAssistantStep(const ComposerFacts& facts) {
-    const Palette& p = palette();
     const auto choose = [this](ai::AssistantKind kind) { status_ = chooseAssistant ? chooseAssistant(kind) : std::string{}; };
-    const auto primary = [&p](const char* label) {
-        ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-        const bool pressed = ImGui::Button(label);
-        ImGui::PopStyleColor();
-        return pressed;
-    };
     const auto title = [](const char* text) {
         ImGui::PushTextWrapPos(0.0f);
         kit::strong(text);
         ImGui::PopTextWrapPos();
     };
     const float h = stepH_ > 0.0f ? std::min(stepH_, stepMax_) : ImGui::GetTextLineHeight() * 8.0f;
-    if (ImGui::BeginChild("assistant-step", ImVec2(0.0f, h), ImGuiChildFlags_None)) {
+    if (quietChild("assistant-step", ImVec2(0.0f, h), ImGuiChildFlags_None)) {
         switch (facts.step) {
         case AssistantStep::Choose:
             title("Which assistant do you want to use?");
             ImGui::TextWrapped("Claude runs on your Claude account, Gemini on your Google account. You can change this in Settings.");
-            if (ImGui::Button("Use Claude")) {
+            if (kit::button("Use Claude", {.size = kit::ButtonSize::Page})) {
                 choose(ai::AssistantKind::Claude);
             }
             ImGui::SameLine();
-            if (ImGui::Button("Use Gemini")) {
+            if (kit::button("Use Gemini", {.size = kit::ButtonSize::Page})) {
                 choose(ai::AssistantKind::Gemini);
             }
             break;
         case AssistantStep::SetUp:
             title("Gemini is not ready");
             ImGui::TextWrapped("%s", facts.about.problem.c_str());
-            ImGui::BeginDisabled(!facts.about.canSignIn);
-            if (primary("Sign in") && signInGemini) {
+            if (kit::button("Sign in", {.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Page},
+                            facts.about.canSignIn ? session::Gate::ok() : session::Gate{session::GateState::Disabled, facts.about.problem, {}}) &&
+                signInGemini) {
                 signInGemini();
             }
-            ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("Open Settings") && openSettings) {
+            if (kit::button("Open Settings", {.size = kit::ButtonSize::Page}) && openSettings) {
                 openSettings();
             }
             break;
@@ -2393,7 +2264,7 @@ void CreateWorkspace::drawAssistantStep(const ComposerFacts& facts) {
         }
         if (facts.step == AssistantStep::SetUp && facts.about.claudeToo) {
             ImGui::SameLine();
-            if (ImGui::Button("Use Claude instead")) {
+            if (kit::button("Use Claude instead", {.size = kit::ButtonSize::Page})) {
                 choose(ai::AssistantKind::Claude);
             }
         }
@@ -2428,7 +2299,6 @@ void CreateWorkspace::drawComposer() {
         weeklyPrompt_.clear(); // an iteration is running: whatever was held back no longer matters
     }
     {
-        const NoticeStyle roomy;
         if (facts.waiting > 0) {
             ImGui::PushStyleColor(ImGuiCol_Text, p.waiting);
             ImGui::TextUnformatted(fmt::format("{} message{} waiting for the orchestrator", facts.waiting,
@@ -2668,21 +2538,21 @@ void CreateWorkspace::drawComposerLine(const ComposerFacts& facts) {
     ImGui::TextUnformatted(shown.c_str());
     ImGui::PopStyleColor();
     if (ImGui::IsItemHovered() && (!whole.empty() || shown != line)) {
-        ImGui::SetTooltip("%s", whole.empty() ? line.c_str() : whole.c_str());
+        ui::tooltip("%s", whole.empty() ? line.c_str() : whole.c_str());
     }
 }
 
 // ---- the results -------------------------------------------------------------------------------------------------
 
+namespace {
+const kit::ButtonLook kResultsMore{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Page, .icon = kit::icon::kMore, .tooltip = "Review frames, notes and what the list shows", .wordless = true};
+} // namespace
+
 void CreateWorkspace::drawResultsMenu(const std::string& whyNoReview) {
     // ADR-2671: what is set once in a while, out of the way of the picture: the project's review frames, the notes'
     // view options and Time note. The panel's row keeps only what is used while looking.
-    const std::string text = fmt::format("More {}", kit::icon::kChevronDown);
-    if (ImGui::Button(text.c_str())) {
+    if (kit::button("More", kResultsMore)) {
         ImGui::OpenPopup("##results-menu");
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Review frames, notes and the results filter");
     }
     if (!ImGui::BeginPopup("##results-menu")) {
         return;
@@ -2693,7 +2563,7 @@ void CreateWorkspace::drawResultsMenu(const std::string& whyNoReview) {
         model_.append(model_.review().setEnabled(on, app::journalTime(std::chrono::system_clock::now())));
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Render a few fixed moments after each iteration, so iterations compare like for like.");
+        ui::tooltip("Render a few fixed moments after each iteration, so iterations compare like for like.");
     }
     const Iteration* newest = model_.log().newestWork();
     const bool canRender = project && newest != nullptr && newest->outcome && newest->outcome->state == "completed" &&
@@ -2711,7 +2581,7 @@ void CreateWorkspace::drawResultsMenu(const std::string& whyNoReview) {
         notes_.beginTimeNote();
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
+        ui::tooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
     }
     {
         // ADR-3271: the drawings on the picture shown (as the viewer's menu has it).
@@ -2764,22 +2634,25 @@ void CreateWorkspace::drawResults() {
     if (const Iteration* newest = project ? model_.log().newestWork() : nullptr) {
         why = model_.review().whyNoReview(newest->id, ReviewDriver::factsOf(*store), model_.log());
     }
-    const std::string more = fmt::format("More {}", kit::icon::kChevronDown);
-    const float moreW = ImGui::CalcTextSize(more.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-    // A region dragged narrow keeps the title and More on the first line and puts the viewer's controls under them.
+    // A region dragged narrow keeps the title and the menu on the first line and puts the viewer's controls under them.
     const bool oneLine = ImGui::GetContentRegionAvail().x >= 460.0f;
-    kit::row();
-    heading("Results");
-    if (viewing && oneLine) {
-        ImGui::SameLine(0.0f, kit::metrics().gapGroup * 2.0f);
-        viewer_.reserveRight = moreW + ImGui::GetStyle().ItemSpacing.x;
-        viewer_.drawControls(everything);
-    }
-    kit::sameLineRight(moreW);
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    const float right = top.x + ImGui::GetContentRegionAvail().x;
+    const ImVec2 moreSize = kit::buttonSize("More", kResultsMore);
+    const float h = std::max(moreSize.y, kit::metrics().pageButton);
+    ImGui::SetCursorScreenPos(ImVec2(right - moreSize.x, top.y + (h - moreSize.y) * 0.5f));
     drawResultsMenu(why);
-    if (viewing && !oneLine) {
-        viewer_.reserveRight = 0.0f;
+    float titleW = 0.0f;
+    {
+        const kit::StrongScope strong;
+        kit::textAt(ImGui::GetWindowDrawList(), top.x, top.y + h * 0.5f, "Results", palette().text);
+        titleW = textWidth("Results");
+    }
+    ImGui::SetCursorScreenPos(viewing && oneLine ? ImVec2(top.x + titleW + 16.0f, top.y) : ImVec2(top.x, top.y + h + 8.0f));
+    if (viewing) {
+        viewer_.reserveRight = oneLine ? moreSize.x + 8.0f : 0.0f;
         viewer_.drawControls(everything);
+        ImGui::SetCursorScreenPos(ImVec2(top.x, ImGui::GetCursorScreenPos().y + 4.0f));
     }
 
     if (!project) {
@@ -2804,8 +2677,7 @@ void CreateWorkspace::drawResults() {
     }
     if (everything.empty()) {
         kit::emptyState(kit::icon::kRender, "No results yet",
-                        "The renders the orchestrator makes in each iteration appear here, newest first. Renders made "
-                        "by hand show under Other results.");
+                        "The pictures and clips of each iteration appear here, newest first.");
         ImGui::End();
         return;
     }
@@ -2826,36 +2698,45 @@ void CreateWorkspace::drawResults() {
     }
     if (groups.empty()) {
         kit::gap(kit::Gap::Group);
-        muted(fmt::format("Nothing matches the filter ({}). Change it under More.", filterLabel(filter_)), true);
+        muted(fmt::format("There are no {} yet.", filter_ == ResultFilter::ThisIteration ? "results of this iteration" : filter_ == ResultFilter::Clips ? "clips" : "stills"));
+        ImGui::SameLine(0.0f, kit::metrics().gapGroup);
+        if (kit::button("Show everything")) {
+            filter_ = ResultFilter::Everything;
+        }
         ImGui::End();
         return;
     }
     kit::gap(kit::Gap::Group);
     thumbsNow_.clear();
-    if (ImGui::BeginChild("cards", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None)) {
+    // The line round a chosen picture is outside it: the list has that much room on every side.
+    const float ring = 4.0f;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() - ring);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ring, ring));
+    const bool cards = quietChild("cards", ImVec2(ImGui::GetContentRegionAvail().x + ring, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+    if (cards) {
         if (resultsScrollReset_) {
             resultsScrollReset_ = false;
             ImGui::SetScrollY(0.0f);
         }
         resultsScrollY_ = ImGui::GetScrollY();
         const float avail = ImGui::GetContentRegionAvail().x;
-        const float gap = 10.0f;
+        const float gap = kit::metrics().cardGap;
         const float minW = 170.0f;
         const int columns = std::max(1, static_cast<int>((avail + gap) / (minW + gap)));
         const float cardW = std::floor((avail - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns));
         bool first = true;
         for (const ResultGroup& g : groups) {
             if (!first) {
-                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                ImGui::Dummy(ImVec2(0.0f, 10.0f));
             }
-            groupLabel(g.title);
+            std::string count = fmt::format("{} result{}", g.cards.size(), g.cards.size() == 1 ? "" : "s");
             if (first && filter_ != ResultFilter::Everything) {
-                // A narrowed rail says so where it is narrowed (the filter itself is under More).
-                ImGui::SameLine();
-                muted(fmt::format("\xc2\xb7 {} only", filterLabel(filter_)));
+                count += fmt::format(", {} only", filterLabel(filter_)); // a narrowed list says so where it is narrowed
             }
+            groupLabel(g.title, count);
             first = false;
-            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
             for (std::size_t i = 0; i < g.cards.size(); ++i) {
                 if (i % static_cast<std::size_t>(columns) != 0) {
                     ImGui::SameLine(0.0f, gap);
@@ -3027,78 +2908,119 @@ void CreateWorkspace::drawDetails(ImGuiID dockspace) {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoTitleBar;
-    if (!ImGui::Begin(kDetailsWindow, nullptr, flags)) {
+    const Palette& p = palette();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg)); // the page's ground
+    const bool shown = ImGui::Begin(kDetailsWindow, nullptr, flags);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    if (!shown) {
         ImGui::End();
         return;
     }
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    const ImVec2 corner = ImGui::GetWindowPos();
+    ImGui::GetWindowDrawList()->AddLine(corner, ImVec2(corner.x, corner.y + ImGui::GetWindowHeight()), p.borderStrong);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 10.0f));
+    const bool open = quietChild("details-body", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
     const Iteration* it = selected();
-    ImGui::AlignTextToFramePadding();
-    heading(it != nullptr ? fmt::format("Iteration {} details", it->n) : std::string("Details"));
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x -
-                                                         ImGui::CalcTextSize("Close").x -
-                                                         ImGui::GetStyle().FramePadding.x * 2.0f));
-    if (ImGui::Button("Close")) {
-        detailsOpen_ = false;
-    }
-    ImGui::Separator();
-    if (it == nullptr) {
-        muted("No iteration yet. Each message you send becomes one; its steps and what it changed are listed here.",
-              true);
-        ImGui::End();
-        return;
-    }
-    const IterationStatus s = statusOf(*it);
-    if (s == IterationStatus::Working) {
-        kit::chip("details-state", statusLabel(s, rolledBack(*it)), 0, colourFor(s), nullptr, true);
-    } else {
-        kit::chip("details-state", fmt::format("{} {}", glyphFor(s), statusLabel(s, rolledBack(*it))), 0, colourFor(s));
-    }
-    const bool undone = edits != nullptr && it->task && it->task->finished() &&
-                        edits->history().isUndone(it->task->outcome().editState);
-    if (undone) {
-        ImGui::SameLine();
-        kit::chip("details-undone", "Undone", 0, palette().warning);
-    }
-    ImGui::SameLine();
-    if (undone) {
-        muted("Edit > Redo brings it back");
-        ImGui::SameLine();
-    }
-    if (it->task) {
-        muted(fmt::format("{} step(s)  \xc2\xb7  {:.1f} s", it->task->toolCallsSoFar(), it->task->elapsedSeconds()));
-    } else {
-        muted(fmt::format("Earlier run  \xc2\xb7  {}", relativeTime(it->at, std::chrono::system_clock::now())));
-    }
-    wrapped(it->request, palette().text);
-    ImGui::Spacing();
-    if (ImGui::BeginChild("details-body", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing() * 1.5f))) {
-        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-        if (ImGui::CollapsingHeader("What changed")) {
-            drawChanges(*it);
-        }
-        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-        if (ImGui::CollapsingHeader("Steps")) {
-            drawSteps(*it);
-        }
-        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-        if (ImGui::CollapsingHeader("Usage")) {
-            drawUsage(*it);
+    if (open) {
+        drawDetailsHead(it);
+        if (it == nullptr) {
+            muted("No iteration yet. Each message you send becomes one; its steps and what it changed are listed here.", true);
+        } else {
+            drawDetailsBody(*it);
         }
     }
     ImGui::EndChild();
-    const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    if (commands != nullptr) {
-        if (const shell::Command* c = commands->find(cmd::kUndoIteration); c != nullptr && it == model_.log().newest()) {
-            const session::Gate g = commands->gateOf(*c, ctx);
-            if (kit::gatedButton((std::string(kit::icon::kUndo) + " Undo iteration").c_str(), g)) {
-                (void)commands->invoke(cmd::kUndoIteration, ctx);
-            }
-            ImGui::SameLine();
-            muted("Cmd+Z");
+    ImGui::End();
+}
+
+// Which iteration, how it went, and the X that closes the panel.
+void CreateWorkspace::drawDetailsHead(const Iteration* it) {
+    const Palette& p = palette();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float h = kit::metrics().pageButton;
+    const float right = at.x + ImGui::GetContentRegionAvail().x;
+    const float midY = at.y + h * 0.5f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float side = kit::metrics().valueAction;
+    ImGui::SetCursorScreenPos(ImVec2(right - side, midY - side * 0.5f));
+    if (kit::iconButton("Close", kit::icon::kClose, "Close", session::Gate::ok(), p.textMuted, ImVec2(side, side))) {
+        detailsOpen_ = false;
+    }
+    float x = at.x;
+    {
+        const kit::StrongScope strong;
+        const std::string title = it != nullptr ? fmt::format("Iteration {}", it->n) : std::string("Details");
+        kit::textAt(dl, x, midY, title, p.text);
+        x += textWidth(title) + 16.0f;
+    }
+    if (it != nullptr) {
+        const IterationStatus s = statusOf(*it);
+        std::string said(statusLabel(s, rolledBack(*it)));
+        if (it->task) {
+            const auto steps = it->task->toolCallsSoFar();
+            said += fmt::format(", {} step{}, {}", steps, steps == 1 ? "" : "s", durationText(it->task->elapsedSeconds()));
+        } else {
+            said += ", " + relativeTime(it->at, std::chrono::system_clock::now());
+        }
+        const float end = right - side - 10.0f;
+        said = kit::ellipsize(said, std::max(1.0f, end - x - kMarkRoom), textWidth);
+        const float sx = end - textWidth(said);
+        kit::textAt(dl, sx, midY, said, p.textMuted);
+        if (s == IterationStatus::Working) {
+            detailsBusyFrame_ = ImGui::GetFrameCount();
+            kit::busyGlyphAt(dl, ImVec2(sx - kMarkRoom + 2.0f, midY - ImGui::GetTextLineHeight() * 0.5f), colourFor(s));
+        } else {
+            kit::markAt(dl, ImVec2(sx - kMarkRoom + 9.0f, midY), glyphFor(s), colourFor(s), 15.0f);
         }
     }
-    ImGui::End();
+    ImGui::SetCursorScreenPos(at);
+    ImGui::Dummy(ImVec2(1.0f, h));
+}
+
+void CreateWorkspace::drawDetailsBody(const Iteration& it) {
+    selectableText("details/" + it.id, it.request, ImGui::GetContentRegionAvail().x, palette().text);
+    if (edits != nullptr && it.task && it.task->finished() && edits->history().isUndone(it.task->outcome().editState)) {
+        kit::cardNote(kit::Tone::Warning, "Undone. Edit > Redo brings it back.");
+    }
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+    const std::optional<app::JournalOutcome> outcome = outcomeOf(it);
+    std::string changes;
+    if (outcome) {
+        std::size_t n = outcome->changedTargets.size();
+        if (outcome->affected.is_object()) {
+            n = 0;
+            for (const ChangeGroup& g : groupAffected(outcome->affected)) {
+                n += g.rows.size();
+            }
+        }
+        changes = std::to_string(n);
+    }
+    if (kit::beginCard({.id = "What changed", .title = "What changed", .state = {.text = changes}})) {
+        drawChanges(it);
+    }
+    kit::endCard();
+    if (kit::beginCard({.id = "Steps", .title = "Steps", .state = {.text = it.task ? std::to_string(it.task->toolCallsSoFar()) : std::string()}})) {
+        drawSteps(it);
+    }
+    kit::endCard();
+    const UsageSummary usage = usageOf(it);
+    if (kit::beginCard({.id = "Usage", .title = "Usage", .state = {.text = usage.total}})) {
+        drawUsage(usage);
+    }
+    kit::endCard();
+    const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
+    if (commands != nullptr && &it == model_.log().newest()) {
+        if (const shell::Command* c = commands->find(cmd::kUndoIteration); c != nullptr) {
+            if (kit::button("Undo this iteration", {.size = kit::ButtonSize::Page, .icon = kit::icon::kUndo, .tooltip = "Cmd+Z"}, commands->gateOf(*c, ctx))) {
+                (void)commands->invoke(cmd::kUndoIteration, ctx);
+            }
+        }
+    }
 }
 
 std::optional<app::JournalOutcome> CreateWorkspace::outcomeOf(const Iteration& it) const {
@@ -3132,104 +3054,80 @@ void CreateWorkspace::drawChanges(const Iteration& it) {
             role.clear();
         }
         const bool tagged = !chips.empty();
-        float lineRight = 0.0f;
-        for (const AgentChip& c : chips) {
-            const std::string label = fmt::format("{} {}", c.label, c.count);
-            // Wrap like text: a chip that does not fit starts the next line, so none is clipped or overlaps.
-            const float w = ImGui::CalcTextSize(label.c_str()).x + 28.0f;
-            if (lineRight > 0.0f && lineRight + w > ImGui::GetContentRegionAvail().x) {
-                lineRight = 0.0f;
-            } else if (lineRight > 0.0f) {
-                ImGui::SameLine();
-            }
-            const bool on = c.role == role;
-            const ImU32 colour = c.role.empty() ? p.text : agentColour(c.role == "avgen" ? std::string_view{} : std::string_view(c.role));
-            ImGui::PushID(c.label.c_str());
-            if (kit::chip("changes-filter", label, on ? withAlpha(colour, 0.25f) : 0, on ? colour : p.textMuted)) {
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        for (std::size_t i = 0; i < chips.size(); ++i) {
+            const AgentChip& c = chips[i];
+            const std::string label = fmt::format("{}###changes-{}", c.label, c.role);
+            const std::string count = std::to_string(c.count);
+            const kit::ButtonLook look{.after = count.c_str(), .on = c.role == role};
+            flowButton(label.c_str(), look, right, i == 0);
+            if (kit::button(label.c_str(), look)) {
                 changesFilter_ = c.role;
             }
-            ImGui::PopID();
-            lineRight += w + ImGui::GetStyle().ItemSpacing.x;
         }
         groups = filterByAgent(groups, role);
         if (groups.empty()) {
             muted("Nothing changed.", true);
         }
         for (const ChangeGroup& g : groups) {
-            const std::string label = fmt::format("{}  {}###group-{}", g.name, g.summary, g.name);
-            ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-            if (ImGui::TreeNode(label.c_str())) {
-                for (const ChangeRow& r : g.rows) {
-                    // C1: a Scene or Look row selects its node in Inspect (the store's one selection, ADR-2364); a row
-                    // for a node that no longer exists is muted and does nothing.
-                    const bool canSelect = selectable(r) && revealNode != nullptr;
-                    ImGui::PushStyleColor(ImGuiCol_Text, r.gone ? p.textMuted : r.warning ? p.warning : p.text);
-                    ImGui::Bullet();
-                    ImGui::SameLine();
-                    if (canSelect) {
-                        if (ImGui::Selectable((r.label + "###row-" + g.name + "-" + r.label).c_str(), false,
-                                              ImGuiSelectableFlags_None, ImVec2(ImGui::CalcTextSize(r.label.c_str()).x, 0.0f))) {
-                            revealNode(r.node);
-                        }
-                    } else {
-                        ImGui::TextUnformatted(r.label.c_str());
-                    }
-                    ImGui::PopStyleColor();
-                    ImGui::SameLine();
-                    muted(r.detail);
-                    if (tagged && !r.actors.empty()) {
-                        ImGui::SameLine();
-                        const std::string who = actorWords(r.actors);
-                        const std::string first = r.actors.front();
-                        ImGui::PushStyleColor(ImGuiCol_Text, first == "unattributed" ? p.warning : agentColour(first == "avgen" ? std::string_view{} : std::string_view(first)));
-                        ImGui::TextUnformatted(who.c_str());
-                        ImGui::PopStyleColor();
-                    }
-                    // E-13: the row's editor, by the pointer table (the same answer as Problems' Go to).
-                    if (openInInspect) {
-                        const RowPointer rp = rowPointer(g, r, nodeIndex);
-                        if (!rp.empty()) {
-                            edit::EditorTarget target = edit::editorFor(rp.document, rp.pointer);
-                            if (target.known && target.workspace == edit::Workspace::Inspect && target.section != edit::Section::Assets) {
-                                if (target.subject.empty() && target.subjectKind == edit::SubjectKind::Node) {
-                                    target.subject = r.node;
-                                }
-                                ImGui::SameLine();
-                                ImGui::PushID((g.name + "/" + r.label).c_str());
-                                if (ImGui::SmallButton("Open")) {
-                                    openInInspect(target);
-                                }
-                                if (ImGui::IsItemHovered() && !target.say.empty()) {
-                                    ImGui::SetTooltip("%s", target.say.c_str());
-                                }
-                                ImGui::PopID();
-                            }
+            if (!kit::cardPart(g.name.c_str(), g.name, {.text = g.summary}, g.rows.size() <= 8)) {
+                continue;
+            }
+            ImGui::PushID(g.name.c_str());
+            for (std::size_t i = 0; i < g.rows.size(); ++i) {
+                const ChangeRow& r = g.rows[i];
+                // The row's editor, by the pointer table (the same answer as Problems' Go to).
+                edit::EditorTarget target;
+                bool opens = false;
+                if (openInInspect) {
+                    if (const RowPointer rp = rowPointer(g, r, nodeIndex); !rp.empty()) {
+                        target = edit::editorFor(rp.document, rp.pointer);
+                        opens = target.known && target.workspace == edit::Workspace::Inspect && target.section != edit::Section::Assets;
+                        if (opens && target.subject.empty() && target.subjectKind == edit::SubjectKind::Node) {
+                            target.subject = r.node;
                         }
                     }
                 }
-                ImGui::TreePop();
+                std::string detail = r.detail;
+                if (tagged && !r.actors.empty()) {
+                    detail += (detail.empty() ? "" : ", ") + actorWords(r.actors);
+                }
+                const kit::RowMark marks[] = {{.id = "Open", .glyph = kit::icon::kInspect, .tooltip = target.say.empty() ? "Open in Inspect" : target.say.c_str(),
+                                               .gate = opens ? session::Gate::ok() : session::Gate{session::GateState::Hidden, {}, {}}}};
+                // A row for an object selects it in Inspect; one for an object that is gone is muted and does nothing.
+                const bool canSelect = selectable(r) && revealNode != nullptr;
+                const std::string tip = detail.empty() ? r.label : r.label + "\n" + detail;
+                ImGui::PushID(static_cast<int>(i));
+                std::string name = r.label;
+                if (const std::size_t arrow = name.find(" -> "); arrow != std::string::npos) {
+                    name.replace(arrow, 4, " to ");
+                }
+                const int hit = kit::listRow(r.label.c_str(), {.name = name, .detail = detail, .first = i == 0, .tooltip = tip.c_str(),
+                                                              .tone = r.gone ? kit::Tone::Muted : r.warning ? kit::Tone::Warning : kit::Tone::Plain}, marks);
+                ImGui::PopID();
+                if (hit == kit::kRowPressed && canSelect) {
+                    revealNode(r.node);
+                } else if (hit == 0) {
+                    openInInspect(target);
+                }
             }
+            ImGui::PopID();
         }
     } else if (outcome->changedTargets.empty()) {
         muted(rolledBack(it) || s != IterationStatus::Done ? "Nothing is kept from this iteration."
                                                            : "No values changed.",
               true);
     } else {
-        const std::string label = fmt::format("{} value(s)###changed", outcome->changedTargets.size());
-        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-        if (ImGui::TreeNode(label.c_str())) {
-            kit::MonoScope mono;
-            for (const std::string& target : outcome->changedTargets) {
-                ImGui::BulletText("%s", target.c_str());
-            }
-            ImGui::TreePop();
+        for (std::size_t i = 0; i < outcome->changedTargets.size(); ++i) {
+            const std::string& target = outcome->changedTargets[i];
+            ImGui::PushID(static_cast<int>(i));
+            (void)kit::listRow("value", {.name = target, .first = i == 0, .tooltip = target.c_str()});
+            ImGui::PopID();
         }
-        muted("Recorded before nodes, routes and files were kept.", true);
     }
 }
 
-void CreateWorkspace::drawUsage(const Iteration& it) {
-    const Palette& p = palette();
+UsageSummary CreateWorkspace::usageOf(const Iteration& it) const {
     // The numbers are the control plane's: live while the iteration runs, then the outcome's (journal or task).
     nlohmann::json by;
     WeeklyReading weekly{it.weeklyBefore, std::nullopt};
@@ -3254,23 +3152,28 @@ void CreateWorkspace::drawUsage(const Iteration& it) {
     if (!it.account.empty()) {
         account = accountLabel(it.account);
     }
-    const UsageSummary u = usageSummary(it.n, by, seconds, account, weekly, orchestratorModel,
-                                         inUse ? agentModelsOf(model_.plane) : std::map<std::string, std::string>{},
-                                         gemini ? "Antigravity CLI" : "Claude Code");
-    muted(u.heading);
+    return usageSummary(by, seconds, account, weekly, orchestratorModel,
+                        inUse ? agentModelsOf(model_.plane) : std::map<std::string, std::string>{},
+                        gemini ? "Antigravity CLI" : "Claude Code");
+}
+
+void CreateWorkspace::drawUsage(const UsageSummary& u) {
+    const Palette& p = palette();
+    if (!u.heading.empty()) {
+        muted(u.heading, true);
+    }
     if (!u.note.empty()) {
         muted(u.note, true);
     }
     if (!u.rows.empty() && ImGui::BeginTable("usage-rows", 4, ImGuiTableFlags_SizingStretchProp)) {
         for (const UsageRowText& r : u.rows) {
-            ImGui::TableNextRow();
+            ImGui::TableNextRow(ImGuiTableRowFlags_None, kit::metrics().fieldHeight);
             ImGui::TableNextColumn();
-            const std::string role = r.agent == "Orchestrator" ? std::string{} : r.agent;
-            std::string lower = role;
-            for (char& ch : lower) {
+            std::string role = r.agent == "Orchestrator" ? std::string{} : r.agent;
+            for (char& ch : role) {
                 ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             }
-            ImGui::PushStyleColor(ImGuiCol_Text, agentColour(lower));
+            ImGui::PushStyleColor(ImGuiCol_Text, agentColour(role));
             ImGui::TextUnformatted(r.agent.c_str());
             ImGui::PopStyleColor();
             ImGui::TableNextColumn();
@@ -3301,40 +3204,49 @@ void CreateWorkspace::drawSteps(const Iteration& it) {
         std::none_of(chips.begin(), chips.end(), [&](const StepFilterChip& c) { return c.role == role; })) {
         role.clear(); // this iteration has no such agent
     }
-    for (const StepFilterChip& c : chips) {
-        const bool on = c.role == role;
-        ImGui::PushID(c.label.c_str());
-        const ImU32 colour = c.role.empty() ? p.text : agentColour(c.role == "avgen" ? std::string_view{} : std::string_view(c.role));
-        if (kit::chip("steps-filter", fmt::format("{} {}", c.label, c.count), on ? withAlpha(colour, 0.25f) : 0,
-                      on ? colour : p.textMuted)) {
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    for (std::size_t i = 0; i < chips.size(); ++i) {
+        const StepFilterChip& c = chips[i];
+        const std::string label = fmt::format("{}###steps-{}", c.label, c.role);
+        const std::string count = std::to_string(c.count);
+        const kit::ButtonLook look{.after = count.c_str(), .on = c.role == role};
+        flowButton(label.c_str(), look, right, i == 0);
+        if (kit::button(label.c_str(), look)) {
             stepsFilter_ = c.role;
+            allSteps_ = false;
         }
-        ImGui::PopID();
-        ImGui::SameLine();
     }
-    if (!chips.empty()) {
-        ImGui::NewLine();
-    }
-    for (const ai::Activity& a : filterSteps(every, role)) {
-        ImU32 colour = p.textMuted;
-        if (!a.success || a.kind == ai::ActivityKind::ToolFailed) {
-            colour = p.error;
-        } else if (a.kind == ai::ActivityKind::Plan || a.kind == ai::ActivityKind::ModelText ||
-                   a.kind == ai::ActivityKind::TaskFinished) {
-            colour = p.text;
-        }
-        std::string line = chips.empty() || a.kind == ai::ActivityKind::DelegationStarted ||
-                                   a.kind == ai::ActivityKind::DelegationFinished
-                               ? std::string{}
-                               : "[" + agentChip(activityAgent(a)) + "] ";
-        line += a.title;
-        if (!a.detail.empty()) {
-            line += line.empty() ? a.detail : "  \xc2\xb7  " + a.detail;
+    const std::vector<ai::Activity> steps = filterSteps(every, role);
+    constexpr std::size_t kFew = 8; // the newest, until all are asked for
+    const std::size_t from = allSteps_ || steps.size() <= kFew ? 0 : steps.size() - kFew;
+    const float width = ImGui::GetContentRegionAvail().x;
+    for (std::size_t i = from; i < steps.size(); ++i) {
+        const ai::Activity& a = steps[i];
+        const bool failed = !a.success || a.kind == ai::ActivityKind::ToolFailed;
+        const bool said = a.kind == ai::ActivityKind::Plan || a.kind == ai::ActivityKind::ModelText || a.kind == ai::ActivityKind::TaskFinished;
+        const bool named = a.kind == ai::ActivityKind::DelegationStarted || a.kind == ai::ActivityKind::DelegationFinished;
+        std::string title = a.title.empty() ? a.detail : a.title;
+        std::string detail = a.title.empty() ? std::string() : a.detail;
+        if (!chips.empty() && !named && role.empty()) {
+            title = agentLabel(activityAgent(a)) + ": " + title;
         }
         if (a.durationMs > 0.0) {
-            line += fmt::format("  ({:.0f} ms)", a.durationMs);
+            detail += (detail.empty() ? "" : ", ") + fmt::format("{:.0f} ms", a.durationMs);
         }
-        wrapped(line, colour);
+        if (title.find('\n') != std::string::npos || detail.find('\n') != std::string::npos || textWidth(title) > width - kMarkRoom) {
+            // Words of several lines are not cut to one.
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 8.0f, at.y + ImGui::GetTextLineHeight() * 0.5f),
+                        failed ? kit::icon::kFailed : said ? kit::icon::kCreate : kit::icon::kCheck, failed ? p.error : said ? p.agent : p.success);
+            ImGui::Indent(kMarkRoom);
+            selectableText(fmt::format("step/{}/{}", it.id, i), detail.empty() ? title : title + "\n" + detail, width - kMarkRoom, failed ? p.error : p.text);
+            ImGui::Unindent(kMarkRoom);
+        } else {
+            stepRow(failed ? kit::icon::kFailed : said ? kit::icon::kCreate : kit::icon::kCheck, failed ? p.error : said ? p.agent : p.success, false, title, detail, failed ? p.error : p.text, width);
+        }
+    }
+    if (steps.size() > kFew && kit::button(allSteps_ ? "Show fewer###all-steps" : fmt::format("Show all {}###all-steps", steps.size()).c_str())) {
+        allSteps_ = !allSteps_;
     }
     if (it.task->finished()) {
         const ai::TaskOutcome o = it.task->outcome();

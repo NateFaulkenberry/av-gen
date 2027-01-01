@@ -122,7 +122,8 @@ struct FooterPlacement {
 
 // Where a form row's label and control go in `available` points. Side by side while the region holds the label column,
 // the spacing and at least `minControl` of control; otherwise STACKED: the label on its own line, the control under it
-// at the region's full width. The control is `want` wide (< 0: fill), never wider than its room and at least 1 pt.
+// at the region's full width. The control is `want` wide, never wider than its room and at least 1 pt. -1: fill. Below
+// that: fill but for that much, which the buttons after it take.
 // `labelClipped`: the label's natural width (`labelText`) does not fit its space (the drawing half ellipsizes it and
 // names it in a tooltip).
 struct FormRowLayout {

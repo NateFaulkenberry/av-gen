@@ -4,60 +4,40 @@
 
 namespace avgen::ui::workspace {
 
-SectionState sectionState(SetupSection section, const SetupFacts& facts) {
-    SectionState s;
+bool sectionEditable(SetupSection section, const SetupFacts& facts) {
     switch (section) {
     case SetupSection::Outputs:
     case SetupSection::Projection:
-        s.editable = facts.projectOpen;
-        s.note = showStartsNote(facts);
-        return s;
+        return facts.projectOpen;
     case SetupSection::Devices:
     case SetupSection::Quality:
-        if (!facts.liveEditor) {
-            s.editable = false;
-            s.note = "Live input and live quality are for the live editor.";
-            return s;
-        }
-        [[fallthrough]];
+        return facts.liveEditor && facts.projectOpen && !facts.showActive;
     case SetupSection::SetList:
-        break;
+        return facts.projectOpen && !facts.showActive;
     }
-    if (!facts.projectOpen) {
-        s.editable = false;
-        s.note = "Open a project first.";
-    } else if (facts.showActive) {
-        s.editable = false;
-        s.note = kShowRunningNote;
-    }
-    return s;
+    return false;
 }
 
-std::string showStartsNote(const SetupFacts& facts) {
-    if (facts.performanceMode) {
-        return "Performance mode is on."; // not reachable from this page; said for completeness
+std::string pageNote(const SetupFacts& facts) {
+    if (!facts.projectOpen) {
+        return "Open a project first.";
     }
     if (facts.showActive) {
-        std::string why;
-        for (const std::string& r : facts.showReasons) {
-            why += (why.empty() ? "" : ", ") + r;
-        }
-        return fmt::format("A show is running ({}). Close every output, share and the projection to end it.",
-                           why.empty() ? "output" : why);
+        return kShowRunningNote;
     }
-    return "Opening an output, a share or the projection starts a show: the banner reads SHOW, the assistant's task is "
-           "held, and renders wait.";
+    return facts.liveEditor ? std::string() : std::string("Live input and live quality are for the live editor.");
 }
 
 std::string setListSummary(const SetupFacts& facts) {
     if (facts.setListEntries == 0) {
-        return "The set list is empty: Page Up, Page Down and a MIDI program change will cue nothing.";
+        return "No projects in the set list";
     }
-    std::string text = fmt::format("{} in the set list", facts.setListEntries);
+    std::string text = facts.setListEntries == 1 ? std::string("1 project in the set list")
+                                                 : fmt::format("{} projects in the set list", facts.setListEntries);
     if (facts.setListMissing > 0) {
-        text += fmt::format(", {} with the file missing", facts.setListMissing);
+        text += fmt::format(", {} not found", facts.setListMissing);
     }
-    return text + ".";
+    return text;
 }
 
 GoLiveRow goLiveRow(const SetupFacts& facts) {

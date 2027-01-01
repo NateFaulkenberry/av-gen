@@ -114,6 +114,11 @@ public:
     [[nodiscard]] bool wantsRouteFocus() const { return !focusRouteTarget.empty(); }
 
     // The tabs; each is drawn inside the caller's window/tab bar.
+    // ---- the whole panel: the switch between its pages, and the page ----
+    enum class Page : int { List, Values, States, Direction, Scenarios, Macros, Debug };
+    Page page = Page::List;
+    void draw(app::Engine& engine, WorldEditor& editor);
+
     void drawOverview(app::Engine& engine);
     // `history` is the editor's undo stack, for the Effects section's edits (ADR-702); null records
     // nothing. The selection decides whose effect stack the section shows: Environment -> the World,
@@ -141,8 +146,13 @@ public:
 
 private:
     void drawNavigationOptions(WorldEditor* editor);
+    void drawDeformers(app::Engine& engine, const scene::ProceduralGeometry& object, EditHistory* history);
 
     studio::StudioStore* store_;
+
+    char find_[96] = "";        // in the List, the Values and the Macros
+    std::string stateEdited_;   // the state whose card is open
+    std::string stateRemove_;   // the state one click from being removed
 
     char macroName_[64] = "energy";
     char lookName_[64] = "My Look";

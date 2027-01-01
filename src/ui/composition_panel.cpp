@@ -1,11 +1,19 @@
 #include "ui/composition_panel.hpp"
 
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/menu.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/tokens.hpp"
+#include "ui/kit/widgets.hpp"
 #include "ui/style.hpp"
+#include "ui/theme.hpp"
 
+#include <fmt/format.h>
 #include <imgui.h>
 
 #include <algorithm>
-#include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -13,42 +21,59 @@ namespace avgen::ui {
 
 namespace {
 
-constexpr ImVec4 kKeyed(1.0f, 0.75f, 0.3f, 1.0f);
-constexpr ImVec4 kMuted(0.45f, 0.45f, 0.5f, 1.0f);
-constexpr ImVec4 kWarning(1.0f, 0.45f, 0.35f, 1.0f);
-
 void copyInto(char* buffer, std::size_t size, const std::string& text) {
     const std::size_t n = std::min(text.size(), size - 1);
     std::memcpy(buffer, text.data(), n);
     buffer[n] = '\0';
 }
 
-// A labelled row with a fixed label column, so a panel full of them lines up.
-void rowLabel(const char* label) {
-    ImGui::TextUnformatted(label);
-    ImGui::SameLine(ImGui::CalcTextSize("line spacing").x + ImGui::GetStyle().ItemSpacing.x * 2.0f);
-    ImGui::SetNextItemWidth(-1.0f);
+std::string clock(double seconds) {
+    const int whole = static_cast<int>(seconds);
+    const int part = static_cast<int>(std::floor((seconds - whole) * 100.0));
+    return part == 0 ? fmt::format("{}:{:02}", whole / 60, whole % 60) : fmt::format("{}:{:02}.{:02}", whole / 60, whole % 60, part);
+}
+
+// When it is in the picture.
+std::string shownFor(const comp::Layer& layer) {
+    if (layer.endTime > layer.startTime) {
+        return clock(layer.startTime) + " to " + clock(layer.endTime);
+    }
+    return layer.startTime > 0.0 ? "From " + clock(layer.startTime) : std::string("Always");
+}
+
+const char* mark(const comp::Layer& layer) {
+    switch (layer.kind()) {
+    case comp::LayerKind::Text: return kit::icon::kText;
+    case comp::LayerKind::Picture: return kit::icon::kImage;
+    case comp::LayerKind::Shape: break;
+    }
+    return kit::icon::kStop;
 }
 
 } // namespace
 
-bool CompositionPanel::keyDot(app::Engine& engine, const std::string& path) {
-    ImGui::PushID(path.c_str());
+// A row whose value can have keys: its control, and the key mark at its end.
+template <typename Draw>
+void CompositionPanel::keyed(app::Engine& engine, const char* label, const std::string& path, const Draw& draw, const char* tip) {
+    (void)kit::fieldRow(label);
+    const float side = kit::metrics().valueAction;
+    const float gap = 4.0f;
+    ImGui::SetNextItemWidth(std::max(40.0f, ImGui::CalcItemWidth() - side - gap));
+    ImGui::BeginGroup();
+    draw();
+    ImGui::EndGroup();
+    kit::rowTip(tip);
+    ImGui::SameLine(0.0f, gap);
+    const params::Track* track = engine.timeline().findTrack(path);
     const bool automated = engine.timeline().isAutomated(path);
-    ImGui::PushStyleColor(ImGuiCol_CheckMark, kKeyed);
-    ImGui::PushStyleColor(ImGuiCol_Text, automated ? kKeyed : kMuted);
-    const bool clicked = ImGui::RadioButton("##key", automated);
-    ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered()) {
-        tooltip("%s\nkey at the playhead (%.2f s)%s", path.c_str(), engine.timelineClock().seconds,
-                          automated ? "\nalready automated -- the slider is the base value" : "");
-    }
-    if (clicked) {
+    const auto now = [&](const params::Key& k) { return std::abs(k.time - track->localTime(engine.timelineClock().at(track->timeBase))) < 1e-3; };
+    const bool here = track != nullptr && std::ranges::any_of(track->keys, now);
+    if (kit::keyButton(("key/" + path).c_str(), here ? kit::KeyMark::Here : automated ? kit::KeyMark::Elsewhere : kit::KeyMark::None,
+                       here        ? "There is a key at the playhead. Click to set it to this value."
+                       : automated ? "This value has keys. Click to add one at the playhead."
+                                   : "Add a key at the playhead")) {
         engine.recordKey(path);
     }
-    ImGui::PopID();
-    ImGui::SameLine();
-    return clicked;
 }
 
 void CompositionPanel::draw(app::Engine& engine) {
@@ -60,34 +85,29 @@ void CompositionPanel::draw(app::Engine& engine) {
 
     drawToolbar(engine);
     if (!pictureError_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-        ImGui::TextWrapped("%s", pictureError_.c_str());
-        ImGui::PopStyleColor();
+        kit::cardNote(kit::Tone::Bad, pictureError_);
     }
-    ImGui::Separator();
     drawList(engine);
-    ImGui::Separator();
     if (comp::Layer* layer = engine.layers().find(selected_)) {
         drawInspector(engine, *layer);
-    } else {
-        ImGui::TextDisabled("Select a layer, or add one.");
     }
     if (stats != nullptr) {
-        ImGui::Separator();
-        ImGui::TextDisabled("%u drawn, %u draw call(s), %u item(s), %u glyph(s)", stats->layers, stats->draws,
-                            stats->items, stats->glyphs);
-        if (stats->gpuMs >= 0.0) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("  %.3f ms GPU", stats->gpuMs);
+        if (kit::beginCard({.id = "Drawing", .title = "Drawing them", .state = {.text = stats->gpuMs >= 0.0 ? fmt::format("{:.2f} ms", stats->gpuMs) : std::string()},
+                            .startsOpen = false})) {
+            kit::textRow("Layers", std::to_string(stats->layers));
+            kit::textRow("Draws", std::to_string(stats->draws));
+            kit::textRow("Parts", std::to_string(stats->items));
+            kit::textRow("Letters", std::to_string(stats->glyphs));
         }
+        kit::endCard();
     }
 }
 
 void CompositionPanel::drawToolbar(app::Engine& engine) {
-    if (ImGui::Button("+ Add Layer")) {
+    if (kit::button("Add layer", {.icon = kit::icon::kAdd})) {
         ImGui::OpenPopup("addlayer");
     }
-    if (ImGui::BeginPopup("addlayer")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("addlayer")) {
         if (ImGui::MenuItem("Text")) {
             // A default string rather than an empty one: an empty text layer looks like a bug.
             selected_ = engine.addTextLayer("Your words here", engine.timelineClock().seconds).id;
@@ -106,18 +126,23 @@ void CompositionPanel::drawToolbar(app::Engine& engine) {
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%zu layer(s)  |  t = %.2f s", engine.layers().size(), engine.timelineClock().seconds);
+    const int whole = static_cast<int>(engine.timelineClock().seconds);
+    const std::string now = fmt::format("{}:{:05.2f}", whole / 60, engine.timelineClock().seconds - 60.0 * (whole / 60));
+    kit::sameLineRight(ImGui::CalcTextSize(now.c_str()).x + 12.0f);
+    ImGui::AlignTextToFramePadding();
+    kit::monoText(now, palette().textMuted);
 
     // Tracks pointing at parameters this build does not have. Silence here is what made two
     // earlier features do nothing without saying so (ADR-075, ADR-080), so it is on screen.
     const auto& unbound = engine.timeline().unboundTargets();
     if (!unbound.empty()) {
-        ImGui::TextColored(kWarning, "%zu timeline track(s) name a parameter that does not exist:",
-                           unbound.size());
+        std::string names;
         for (std::size_t i = 0; i < unbound.size() && i < 6; ++i) {
-            ImGui::TextColored(kWarning, "    %s", unbound[i].c_str());
+            names += (i == 0 ? "" : ", ") + unbound[i];
         }
+        kit::cardNote(kit::Tone::Warning, fmt::format("{} on the timeline move{} a value that is not there: {}{}",
+                                                      unbound.size() == 1 ? "1 track" : std::to_string(unbound.size()) + " tracks",
+                                                      unbound.size() == 1 ? "s" : "", names, unbound.size() > 6 ? ", ..." : ""));
     }
 }
 
@@ -129,95 +154,84 @@ void CompositionPanel::drawList(app::Engine& engine) {
     int dragFrom = -1;
     int dragTo = -1;
 
-    // Top of the list is the top of the stack, which is how every compositor reads.
-    ImGui::TextDisabled("Layers (top of the list draws last)");
-    const float listHeight = std::min(190.0f, std::max(60.0f, static_cast<float>(count) * 22.0f + 8.0f));
-    if (ImGui::BeginChild("layers", ImVec2(0, listHeight), ImGuiChildFlags_Borders)) {
-        const WrapText wrapChildText;
-        for (std::size_t row = 0; row < count; ++row) {
-            const std::size_t index = count - 1 - row;
-            comp::Layer* layer = stack.at(index);
-            if (layer == nullptr) {
-                continue;
-            }
-            ImGui::PushID(static_cast<int>(layer->id));
-            // Nothing to do on a change: the stack skips a disabled layer when it builds the frame.
-            ImGui::Checkbox("##on", &layer->enabled);
-            if (ImGui::IsItemHovered()) {
-                tooltip("visible");
-            }
-            ImGui::SameLine();
-            char label[160];
-            if (layer->endTime > layer->startTime) {
-                std::snprintf(label, sizeof(label), "%s   %.2f - %.2f s", layer->name.c_str(), layer->startTime,
-                              layer->endTime);
-            } else if (layer->startTime > 0.0) {
-                std::snprintf(label, sizeof(label), "%s   from %.2f s", layer->name.c_str(), layer->startTime);
-            } else {
-                std::snprintf(label, sizeof(label), "%s", layer->name.c_str());
-            }
-            const bool live = layer->enabled && layer->liveAt(engine.timelineClock().seconds);
-            if (!live) {
-                ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
-            }
-            if (ImGui::IsItemHovered()) {
-                // These rows reorder by drag-and-drop (the BeginDragDropSource below), which is
-                // exactly the kind of affordance nobody discovers without being told.
-                setHoverCursor(ImGuiMouseCursor_ResizeAll);
-            }
-            if (ImGui::Selectable(label, selected_ == layer->id)) {
-                selected_ = layer->id;
-            }
-            if (!live) {
-                ImGui::PopStyleColor();
-            }
-            // Drag to reorder. Layer order is compositing order, so this is the one gesture that
-            // changes what is in front of what.
-            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoDisableHover)) {
-                const int payload = static_cast<int>(index);
-                ImGui::SetDragDropPayload("avgen.layer", &payload, sizeof(payload));
-                ImGui::TextUnformatted(layer->name.c_str());
-                ImGui::EndDragDropSource();
-            }
-            if (ImGui::BeginDragDropTarget()) {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("avgen.layer")) {
-                    dragFrom = *static_cast<const int*>(payload->Data);
-                    dragTo = static_cast<int>(index);
+    const std::string state = count > 1 ? fmt::format("{}, top one in front", count) : std::to_string(count);
+    if (kit::beginCard({.id = "Layers", .title = "Layers", .state = {.text = state}})) {
+        // Top of the list is the top of the stack, which is how every compositor reads.
+        const float rowHeight = kit::metrics().listRow;
+        if (count == 0) {
+            kit::muted("No layers");
+        } else if (kit::beginRows("layers", rowHeight * 9.5f)) {
+            for (std::size_t row = 0; row < count; ++row) {
+                const std::size_t index = count - 1 - row;
+                comp::Layer* layer = stack.at(index);
+                if (layer == nullptr) {
+                    continue;
                 }
-                ImGui::EndDragDropTarget();
-            }
-            if (ImGui::BeginPopupContextItem("layermenu")) {
-                if (ImGui::MenuItem("Duplicate")) {
-                    duplicate = layer->id;
+                ImGui::PushID(static_cast<int>(layer->id));
+                const bool live = layer->enabled && layer->liveAt(engine.timelineClock().seconds);
+                const std::string when = shownFor(*layer);
+                // Nothing to do when its box is pressed: the stack skips a layer that is off when it builds the frame.
+                if (kit::listRow(layer->name.c_str(), {.name = layer->name, .detail = when, .chosen = selected_ == layer->id, .first = row == 0,
+                                                       .tone = live ? kit::Tone::Plain : kit::Tone::Muted, .icon = mark(*layer),
+                                                       .ticked = &layer->enabled}) == kit::kRowPressed) {
+                    selected_ = layer->id;
                 }
-                if (ImGui::MenuItem("Delete")) {
-                    remove = layer->id;
+                if (ImGui::IsItemHovered()) {
+                    setHoverCursor(ImGuiMouseCursor_ResizeAll);
                 }
-                ImGui::EndPopup();
+                // Drag to reorder. Layer order is compositing order, so this is the one gesture that
+                // changes what is in front of what.
+                if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoDisableHover)) {
+                    const int payload = static_cast<int>(index);
+                    ImGui::SetDragDropPayload("avgen.layer", &payload, sizeof(payload));
+                    ImGui::TextUnformatted(layer->name.c_str());
+                    ImGui::EndDragDropSource();
+                }
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("avgen.layer")) {
+                        dragFrom = *static_cast<const int*>(payload->Data);
+                        dragTo = static_cast<int>(index);
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                if (const kit::MenuLook look; ImGui::BeginPopupContextItem("layermenu")) {
+                    if (ImGui::MenuItem("Duplicate")) {
+                        duplicate = layer->id;
+                    }
+                    if (ImGui::MenuItem("Delete")) {
+                        remove = layer->id;
+                    }
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
             }
-            ImGui::PopID();
+        }
+        if (count != 0) {
+            ImGui::EndChild();
+        }
+
+        const int index = stack.indexOf(selected_);
+        const auto when = [](bool can, const char* why) { return can ? session::Gate::ok() : session::Gate{session::GateState::Disabled, why, {}}; };
+        const bool any = index >= 0;
+        const char* const choose = "Choose a layer first.";
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        if (kit::iconButton("Up", kit::icon::kUp, "In front of the next one", when(any && index + 1 < static_cast<int>(count), any ? "It is in front of all the others." : choose))) {
+            stack.moveTo(selected_, static_cast<std::size_t>(index) + 1);
+        }
+        ImGui::SameLine();
+        if (kit::iconButton("Down", kit::icon::kDown, "Behind the next one", when(index > 0, any ? "It is behind all the others." : choose))) {
+            stack.moveTo(selected_, static_cast<std::size_t>(index) - 1);
+        }
+        ImGui::SameLine();
+        if (kit::iconButton("Duplicate", kit::icon::kCopy, "Duplicate", when(any, choose))) {
+            duplicate = selected_;
+        }
+        ImGui::SameLine();
+        if (kit::iconButton("Delete", kit::icon::kTrash, "Delete", when(any, choose))) {
+            remove = selected_;
         }
     }
-    ImGui::EndChild();
-
-    const int index = stack.indexOf(selected_);
-    ImGui::BeginDisabled(index < 0);
-    if (ImGui::Button("Up") && index >= 0) {
-        stack.moveTo(selected_, static_cast<std::size_t>(index) + 1);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Down") && index > 0) {
-        stack.moveTo(selected_, static_cast<std::size_t>(index) - 1);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Duplicate")) {
-        duplicate = selected_;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Delete")) {
-        remove = selected_;
-    }
-    ImGui::EndDisabled();
+    kit::endCard();
 
     if (dragFrom >= 0 && dragTo >= 0 && dragFrom != dragTo) {
         if (comp::Layer* moving = stack.at(static_cast<std::size_t>(dragFrom))) {
@@ -237,6 +251,15 @@ void CompositionPanel::drawList(app::Engine& engine) {
     }
 }
 
+void CompositionPanel::drawName(comp::Layer& layer) {
+    (void)kit::fieldRow("Name");
+    if (ImGui::InputText("##name", nameBuffer_, sizeof(nameBuffer_))) {
+        layer.name = nameBuffer_;
+    } else if (!ImGui::IsItemActive() && layer.name != nameBuffer_) {
+        copyInto(nameBuffer_, sizeof(nameBuffer_), layer.name); // ADR-3393: an agent or an undo renamed it
+    }
+}
+
 void CompositionPanel::drawInspector(app::Engine& engine, comp::Layer& layer) {
     if (bufferOwner_ != layer.id) {
         bufferOwner_ = layer.id;
@@ -244,13 +267,6 @@ void CompositionPanel::drawInspector(app::Engine& engine, comp::Layer& layer) {
         if (auto* text = dynamic_cast<comp::TextLayer*>(&layer)) {
             copyInto(textBuffer_, sizeof(textBuffer_), text->text());
         }
-    }
-    ImGui::PushID(static_cast<int>(layer.id));
-    rowLabel("name");
-    if (ImGui::InputText("##name", nameBuffer_, sizeof(nameBuffer_))) {
-        layer.name = nameBuffer_;
-    } else if (!ImGui::IsItemActive() && layer.name != nameBuffer_) {
-        copyInto(nameBuffer_, sizeof(nameBuffer_), layer.name); // ADR-3393: an agent or an undo renamed it
     }
 
     if (auto* text = dynamic_cast<comp::TextLayer*>(&layer)) {
@@ -261,59 +277,46 @@ void CompositionPanel::drawInspector(app::Engine& engine, comp::Layer& layer) {
         drawPictureInspector(engine, *picture);
     }
 
-    if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
-        keyDot(engine, layer.parameterPath("position"));
-        rowLabel("position");
-        ImGui::DragFloat2("##position", &layer.position.x, 0.002f, -4.0f, 5.0f, "%.3f");
-        if (ImGui::IsItemHovered()) {
-            tooltip("fraction of the frame, origin bottom left. (0.5, 0.5) is the centre "
-                              "at every resolution.");
-        }
-        keyDot(engine, layer.parameterPath("scale"));
-        rowLabel("scale");
-        ImGui::DragFloat2("##scale", &layer.scale.x, 0.005f, 0.0f, 20.0f, "%.3f");
-        keyDot(engine, layer.parameterPath("rotation"));
-        rowLabel("rotation");
-        ImGui::DragFloat("##rotation", &layer.rotation, 0.25f, -3600.0f, 3600.0f, "%.1f deg");
-        keyDot(engine, layer.parameterPath("anchor"));
-        rowLabel("anchor");
-        ImGui::DragFloat2("##anchor", &layer.anchor.x, 0.005f, -2.0f, 3.0f, "%.3f");
-        if (ImGui::IsItemHovered()) {
-            tooltip("what the layer turns and scales about, as a fraction of its own box");
-        }
+    if (kit::beginCard({.id = "Place", .title = "Place"})) {
+        keyed(engine, "Position", layer.parameterPath("position"),
+              [&] { kit::numbers("##position", &layer.position.x, 2, -4.0f, 5.0f, "%.3f", 0.002f); },
+              "Part of the picture, from its bottom left. 0.5 and 0.5 is the middle at every size.");
+        keyed(engine, "Turn", layer.parameterPath("rotation"),
+              [&] { kit::slider("##rotation", &layer.rotation, -180.0f, 180.0f, "%.1f", 0, {-3600.0f, 3600.0f}); }, "Degrees");
+        keyed(engine, "Scale", layer.parameterPath("scale"), [&] { kit::numbers("##scale", &layer.scale.x, 2, 0.0f, 20.0f, "%.3f", 0.005f); });
+        keyed(engine, "Anchor", layer.parameterPath("anchor"), [&] { kit::numbers("##anchor", &layer.anchor.x, 2, -2.0f, 3.0f, "%.3f", 0.005f); },
+              "What it turns and scales about, as a part of its own box");
     }
+    kit::endCard();
 
-    if (ImGui::CollapsingHeader("Timing", ImGuiTreeNodeFlags_DefaultOpen)) {
-        auto start = static_cast<float>(layer.startTime);
-        auto end = static_cast<float>(layer.endTime);
-        rowLabel("in");
-        if (ImGui::DragFloat("##in", &start, 0.02f, 0.0f, 100000.0f, "%.2f s")) {
-            layer.startTime = std::max(0.0f, start);
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("now##in")) {
-            layer.startTime = engine.timelineClock().seconds;
-        }
-        rowLabel("out");
-        if (ImGui::DragFloat("##out", &end, 0.02f, 0.0f, 100000.0f, "%.2f s")) {
-            layer.endTime = std::max(0.0f, end);
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("now##out")) {
-            layer.endTime = engine.timelineClock().seconds;
-        }
-        if (layer.endTime <= layer.startTime) {
+    if (kit::beginCard({.id = "Timing", .title = "Timing", .state = {.text = shownFor(layer)}})) {
+        const auto at = [&](const char* label, const char* id, const char* now, double& seconds, const char* tip) {
+            (void)kit::fieldRow(label);
+            auto value = static_cast<float>(seconds);
+            if (kit::number(id, &value, 0.0f, 100000.0f, "%.2f s", 92.0f, 0.02f)) {
+                seconds = std::max(0.0f, value);
+            }
+            kit::rowTip(tip);
             ImGui::SameLine();
-            ImGui::TextDisabled("(to the end)");
-        }
+            if (kit::button(now)) {
+                seconds = engine.timelineClock().seconds;
+            }
+        };
+        at("Start", "##in", "Now##in", layer.startTime, nullptr);
+        at("End", "##out", "Now##out", layer.endTime, "Not after the start: it stays to the end");
         int blend = static_cast<int>(layer.blend);
-        static const char* kBlends[] = {"normal", "add", "screen", "multiply"};
-        rowLabel("blend");
-        if (ImGui::Combo("##blend", &blend, kBlends, 4)) {
-            layer.blend = static_cast<comp::BlendMode>(blend);
+        static constexpr const char* kBlends[] = {"Normal", "Add", "Screen", "Multiply"};
+        (void)kit::fieldRow("Blend");
+        if (kit::beginCombo("##blend", kBlends[std::clamp(blend, 0, 3)])) {
+            for (int i = 0; i < 4; ++i) {
+                if (ImGui::Selectable(kBlends[i], i == blend)) {
+                    layer.blend = static_cast<comp::BlendMode>(i);
+                }
+            }
+            ImGui::EndCombo();
         }
     }
-    ImGui::PopID();
+    kit::endCard();
 
     // Every edit above writes the authored field; this is where it reaches the parameter, which is
     // what the renderer, the timeline and the modulation routes all read.
@@ -346,162 +349,128 @@ void CompositionPanel::takeChosen(app::Engine& engine) {
 }
 
 void CompositionPanel::drawPictureInspector(app::Engine& engine, comp::PictureLayer& picture) {
-    if (ImGui::CollapsingHeader("Picture", ImGuiTreeNodeFlags_DefaultOpen)) {
-        rowLabel("file");
-        ImGui::TextUnformatted(picture.file().filename().string().c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Change...")) {
+    if (kit::beginCard({.id = "Picture", .title = "Picture"})) {
+        drawName(picture);
+        (void)kit::fieldRow("File");
+        const float change = kit::buttonSize("Change...").x + ImGui::GetStyle().ItemSpacing.x;
+        ImGui::AlignTextToFramePadding();
+        const std::string name = picture.file().filename().string();
+        const float end = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - change;
+        ImGui::PushTextWrapPos(end);
+        ImGui::TextUnformatted(name.c_str());
+        ImGui::PopTextWrapPos();
+        kit::sameLineRight(change - ImGui::GetStyle().ItemSpacing.x);
+        if (kit::button("Change...")) {
             ask(picture.id);
         }
         if (const auto drawn = picture.picture()) {
-            ImGui::TextDisabled("%u x %u", drawn->fileWidth, drawn->fileHeight);
+            kit::textRow("Its size", fmt::format("{} x {}", drawn->fileWidth, drawn->fileHeight));
             for (const std::string& note : drawn->notes) {
-                ImGui::TextWrapped("%s", note.c_str());
+                kit::cardNote(kit::Tone::Muted, note);
             }
         } else {
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-            ImGui::TextWrapped("Not shown: %s", picture.problem().c_str());
-            ImGui::PopStyleColor();
+            kit::cardNote(kit::Tone::Warning, "Not shown: " + picture.problem());
         }
-        keyDot(engine, picture.parameterPath("size"));
-        rowLabel("size");
-        ImGui::DragFloat("##size", &picture.size, 0.002f, 0.0f, 8.0f, "%.3f");
-        keyDot(engine, picture.parameterPath("color"));
-        rowLabel("tint");
-        ImGui::ColorEdit4("##tint", &picture.color.x, ImGuiColorEditFlags_NoInputs);
-        keyDot(engine, picture.parameterPath("opacity"));
-        rowLabel("opacity");
-        ImGui::SliderFloat("##opacity", &picture.opacity, 0.0f, 1.0f, "%.2f");
+        keyed(engine, "Size", picture.parameterPath("size"), [&] { kit::slider("##size", &picture.size, 0.0f, 2.0f, "%.3f", 0, {0.0f, 8.0f}); },
+              "Part of the picture's height");
     }
+    kit::endCard();
+    if (kit::beginCard({.id = "Look", .title = "Look", .state = {.text = fmt::format("{:.0f}%", picture.opacity * 100.0f)}, .startsOpen = false})) {
+        keyed(engine, "Tint", picture.parameterPath("color"), [&] { kit::colour("##tint", &picture.color.x); });
+        keyed(engine, "Opacity", picture.parameterPath("opacity"), [&] { kit::slider("##opacity", &picture.opacity, 0.0f, 1.0f, "%.2f"); });
+    }
+    kit::endCard();
 }
 
 void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& text) {
-    if (ImGui::CollapsingHeader("Text", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::beginCard({.id = "Text", .title = "Text"})) {
+        drawName(text);
+        (void)kit::fieldRow("Words");
         if (ImGui::InputTextMultiline("##text", textBuffer_, sizeof(textBuffer_),
-                                      ImVec2(-1.0f, ImGui::GetTextLineHeight() * 3.2f))) {
+                                      ImVec2(ImGui::CalcItemWidth(), ImGui::GetTextLineHeight() * 2.0f + ImGui::GetStyle().FramePadding.y * 2.0f))) {
             text.setText(textBuffer_);
         } else if (!ImGui::IsItemActive() && text.text() != textBuffer_) {
             copyInto(textBuffer_, sizeof(textBuffer_), text.text()); // ADR-3393: or changed its words
         }
         drawFontPicker(text);
-        const comp::FontResolution& resolved = text.resolvedFont();
-        if (!resolved.available) {
-            ImGui::TextColored(kWarning, "no usable face for '%s'", text.font().family.c_str());
-        } else if (resolved.substituted) {
-            ImGui::TextColored(kWarning, "'%s' is not installed; drawing with %s", text.font().family.c_str(),
-                               resolved.postScriptName.c_str());
-        } else {
-            const std::string& face = resolved.postScriptName; // the system font's starts with a dot
-            ImGui::TextDisabled("%s", face.c_str() + (face.starts_with('.') ? 1 : 0));
-        }
-    }
-
-    if (ImGui::CollapsingHeader("Typography", ImGuiTreeNodeFlags_DefaultOpen)) {
-        keyDot(engine, text.parameterPath("size"));
-        rowLabel("size");
-        ImGui::DragFloat("##size", &text.size, 0.001f, 0.001f, 4.0f, "%.3f of frame height");
-        int align = static_cast<int>(text.align());
-        static const char* kAligns[] = {"left", "center", "right"};
-        rowLabel("align");
-        if (ImGui::Combo("##align", &align, kAligns, 3)) {
-            text.setAlign(static_cast<comp::TextAlign>(align));
+        keyed(engine, "Size", text.parameterPath("size"), [&] { kit::slider("##size", &text.size, 0.001f, 0.5f, "%.3f", 0, {0.001f, 4.0f}); },
+              "Part of the picture's height");
+        static constexpr kit::Segment kAligns[] = {{.label = "Left"}, {.label = "Centre"}, {.label = "Right"}};
+        (void)kit::fieldRow("Align");
+        if (const int to = kit::segmented("##align", kAligns, 3, static_cast<int>(text.align())); to >= 0) {
+            text.setAlign(static_cast<comp::TextAlign>(to));
         }
         float tracking = text.tracking();
-        rowLabel("tracking");
-        if (ImGui::DragFloat("##tracking", &tracking, 0.001f, -0.3f, 1.0f, "%.3f em")) {
+        if (kit::sliderRow("Spacing", &tracking, -0.3f, 1.0f, "%.3f", "Between letters, as a part of their size")) {
             text.setTracking(tracking);
         }
         float spacing = text.lineSpacing();
-        rowLabel("line spacing");
-        if (ImGui::DragFloat("##spacing", &spacing, 0.005f, 0.2f, 4.0f, "%.2f x")) {
+        if (kit::sliderRow("Lines", &spacing, 0.2f, 4.0f, "%.2f", "From one line to the next")) {
             text.setLineSpacing(spacing);
         }
     }
+    kit::endCard();
 
-    if (ImGui::CollapsingHeader("Appearance", ImGuiTreeNodeFlags_DefaultOpen)) {
-        keyDot(engine, text.parameterPath("color"));
-        rowLabel("colour");
-        ImGui::ColorEdit4("##colour", &text.color.x, ImGuiColorEditFlags_Float);
-        keyDot(engine, text.parameterPath("opacity"));
-        rowLabel("opacity");
-        ImGui::SliderFloat("##opacity", &text.opacity, 0.0f, 1.0f);
-        keyDot(engine, text.parameterPath("outlineWidth"));
-        rowLabel("outline");
-        ImGui::DragFloat("##outline", &text.outlineWidth, 0.0005f, 0.0f, comp::GlyphAtlas::kSpreadEm, "%.4f em");
-        ImGui::SameLine();
-        ImGui::ColorEdit4("##outlinecolour", &text.outlineColor.x,
-                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float);
-        keyDot(engine, text.parameterPath("glow"));
-        rowLabel("glow");
-        ImGui::DragFloat("##glow", &text.glowRadius, 0.0005f, 0.0f, comp::GlyphAtlas::kSpreadEm, "%.4f em");
-        ImGui::SameLine();
-        ImGui::ColorEdit4("##glowcolour", &text.glowColor.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float);
-        keyDot(engine, text.parameterPath("shadowOpacity"));
-        rowLabel("shadow");
-        ImGui::SliderFloat("##shadow", &text.shadowOpacity, 0.0f, 1.0f);
-        keyDot(engine, text.parameterPath("shadowOffset"));
-        rowLabel("shadow offset");
-        ImGui::DragFloat2("##shadowoffset", &text.shadowOffset.x, 0.0005f, -comp::GlyphAtlas::kSpreadEm,
-                          comp::GlyphAtlas::kSpreadEm, "%.4f em");
+    if (kit::beginCard({.id = "Look", .title = "Look", .state = {.text = fmt::format("{:.0f}%", text.opacity * 100.0f)}, .startsOpen = false})) {
+        constexpr float kMost = comp::GlyphAtlas::kSpreadEm;
+        keyed(engine, "Colour", text.parameterPath("color"), [&] { kit::colour("##colour", &text.color.x); });
+        keyed(engine, "Opacity", text.parameterPath("opacity"), [&] { kit::slider("##opacity", &text.opacity, 0.0f, 1.0f, "%.2f"); });
+        keyed(engine, "Outline", text.parameterPath("outlineWidth"), [&] { withColour("##outline", text.outlineWidth, kMost, "##outlinecolour", &text.outlineColor.x); });
+        keyed(engine, "Glow", text.parameterPath("glow"), [&] { withColour("##glow", text.glowRadius, kMost, "##glowcolour", &text.glowColor.x); });
+        keyed(engine, "Shadow", text.parameterPath("shadowOpacity"), [&] { kit::slider("##shadow", &text.shadowOpacity, 0.0f, 1.0f, "%.2f"); });
+        keyed(engine, "Shadow at", text.parameterPath("shadowOffset"), [&] { kit::numbers("##shadowoffset", &text.shadowOffset.x, 2, -kMost, kMost, "%.4f", 0.0005f); },
+              "How far from the letters, as a part of their size");
     }
+    kit::endCard();
+}
+
+// A width and, after it, the square of its colour.
+void CompositionPanel::withColour(const char* id, float& value, float most, const char* colourId, float* rgba) {
+    const float square = ImGui::GetFrameHeight();
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetNextItemWidth(std::max(40.0f, ImGui::CalcItemWidth() - square - gap));
+    kit::slider(id, &value, 0.0f, most, "%.4f");
+    ImGui::SameLine(0.0f, gap);
+    ImGui::ColorEdit4(colourId, rgba, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float);
 }
 
 void CompositionPanel::drawShapeInspector(app::Engine& engine, comp::ShapeLayer& shape) {
-    if (ImGui::CollapsingHeader("Shape", ImGuiTreeNodeFlags_DefaultOpen)) {
-        int kind = static_cast<int>(shape.shape);
-        static const char* kShapes[] = {"rectangle", "ellipse", "line"};
-        rowLabel("shape");
-        if (ImGui::Combo("##shape", &kind, kShapes, 3)) {
-            shape.shape = static_cast<comp::ShapeKind>(kind);
+    if (kit::beginCard({.id = "Shape", .title = "Shape"})) {
+        drawName(shape);
+        static constexpr kit::Segment kShapes[] = {{.label = "Rectangle"}, {.label = "Ellipse"}, {.label = "Line"}};
+        (void)kit::fieldRow("Shape");
+        if (const int to = kit::segmented("##shape", kShapes, 3, static_cast<int>(shape.shape)); to >= 0) {
+            shape.shape = static_cast<comp::ShapeKind>(to);
         }
-        keyDot(engine, shape.parameterPath("size"));
-        rowLabel("size");
-        ImGui::DragFloat2("##size", &shape.size.x, 0.002f, 0.0f, 8.0f, "%.3f of frame height");
-        keyDot(engine, shape.parameterPath("cornerRadius"));
-        rowLabel("corner");
-        ImGui::DragFloat("##corner", &shape.cornerRadius, 0.001f, 0.0f, 4.0f, "%.3f");
+        keyed(engine, "Size", shape.parameterPath("size"), [&] { kit::numbers("##size", &shape.size.x, 2, 0.0f, 8.0f, "%.3f", 0.002f); },
+              "Parts of the picture's height");
+        keyed(engine, "Corners", shape.parameterPath("cornerRadius"), [&] { kit::slider("##corner", &shape.cornerRadius, 0.0f, 0.5f, "%.3f", 0, {0.0f, 4.0f}); });
     }
-    if (ImGui::CollapsingHeader("Appearance", ImGuiTreeNodeFlags_DefaultOpen)) {
-        keyDot(engine, shape.parameterPath("color"));
-        rowLabel("fill");
-        ImGui::ColorEdit4("##fill", &shape.color.x, ImGuiColorEditFlags_Float);
-        keyDot(engine, shape.parameterPath("opacity"));
-        rowLabel("opacity");
-        ImGui::SliderFloat("##opacity", &shape.opacity, 0.0f, 1.0f);
-        keyDot(engine, shape.parameterPath("strokeWidth"));
-        rowLabel("stroke");
-        ImGui::DragFloat("##stroke", &shape.strokeWidth, 0.0005f, 0.0f, 1.0f, "%.4f");
-        ImGui::SameLine();
-        ImGui::ColorEdit4("##strokecolour", &shape.strokeColor.x,
-                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float);
-        keyDot(engine, shape.parameterPath("glow"));
-        rowLabel("glow");
-        ImGui::DragFloat("##glow", &shape.glowRadius, 0.0005f, 0.0f, 1.0f, "%.4f");
-        ImGui::SameLine();
-        ImGui::ColorEdit4("##glowcolour", &shape.glowColor.x,
-                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float);
+    kit::endCard();
+    if (kit::beginCard({.id = "Look", .title = "Look", .state = {.text = fmt::format("{:.0f}%", shape.opacity * 100.0f)}, .startsOpen = false})) {
+        keyed(engine, "Fill", shape.parameterPath("color"), [&] { kit::colour("##fill", &shape.color.x); });
+        keyed(engine, "Opacity", shape.parameterPath("opacity"), [&] { kit::slider("##opacity", &shape.opacity, 0.0f, 1.0f, "%.2f"); });
+        keyed(engine, "Outline", shape.parameterPath("strokeWidth"), [&] { withColour("##stroke", shape.strokeWidth, 1.0f, "##strokecolour", &shape.strokeColor.x); });
+        keyed(engine, "Glow", shape.parameterPath("glow"), [&] { withColour("##glow", shape.glowRadius, 1.0f, "##glowcolour", &shape.glowColor.x); });
     }
+    kit::endCard();
 }
 
 void CompositionPanel::drawFontPicker(comp::TextLayer& text) {
     comp::FontDesc font = text.font();
-    rowLabel("font");
-    if (ImGui::BeginCombo("##font", font.family.c_str())) {
+    (void)kit::fieldRow("Font");
+    if (kit::beginCombo("##font", font.family)) {
         // A machine has hundreds of families. A filter at the top of the list is the difference
         // between picking a font and scrolling for one.
-        ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputTextWithHint("##fontfilter", "filter", fontFilter_, sizeof(fontFilter_));
-        std::string needle = fontFilter_;
-        std::transform(needle.begin(), needle.end(), needle.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        (void)kit::searchBox("##fontfilter", "Find a font", fontFilter_, sizeof(fontFilter_));
+        const auto lower = [](std::string s) {
+            std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return s;
+        };
+        const std::string needle = lower(fontFilter_);
         for (const std::string& family : comp::fontBackend().families()) {
-            if (!needle.empty()) {
-                std::string lower = family;
-                std::transform(lower.begin(), lower.end(), lower.begin(),
-                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                if (lower.find(needle) == std::string::npos) {
-                    continue;
-                }
+            if (!needle.empty() && lower(family).find(needle) == std::string::npos) {
+                continue;
             }
             if (ImGui::Selectable(family.c_str(), family == font.family)) {
                 font.family = family;
@@ -511,16 +480,23 @@ void CompositionPanel::drawFontPicker(comp::TextLayer& text) {
         }
         ImGui::EndCombo();
     }
-    rowLabel("weight");
+    const comp::FontResolution& resolved = text.resolvedFont();
+    const std::string& face = resolved.postScriptName; // the system font's starts with a dot
+    if (!resolved.available) {
+        kit::cardNote(kit::Tone::Warning, fmt::format("{} can't be drawn: no usable face.", text.font().family));
+    } else if (resolved.substituted) {
+        kit::cardNote(kit::Tone::Warning, fmt::format("{} is not installed. Drawn with {}.", text.font().family, face));
+    } else {
+        kit::rowTip(face.c_str() + (face.starts_with('.') ? 1 : 0));
+    }
     float weight = font.weight;
-    if (ImGui::SliderFloat("##weight", &weight, -1.0f, 1.0f, "%.2f")) {
+    if (kit::sliderRow("Weight", &weight, -1.0f, 1.0f, "%.2f", "From light to heavy, as far as the font has it")) {
         font.weight = weight;
         font.postScriptName.clear();
         text.setFont(font);
     }
-    ImGui::SameLine();
     bool italic = font.italic;
-    if (ImGui::Checkbox("italic", &italic)) {
+    if (kit::checkRow("Italic", &italic)) {
         font.italic = italic;
         font.postScriptName.clear();
         text.setFont(font);

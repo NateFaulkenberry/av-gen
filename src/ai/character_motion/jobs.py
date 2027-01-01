@@ -365,6 +365,7 @@ def take(helpers, a):
         char = chars[c["character"]]
         acting.place(char, c["at"], c["heading"], c["scale"])
         char.things = a.get("things") or {}
+        char.way = c.get("way", 2)
         char.meets, char.others = meets, {n: o for n, o in chars.items() if o is not char}
     done = {}
 
@@ -402,7 +403,7 @@ def take(helpers, a):
             perform()
         for char in chars.values():
             quiet(char.skin, True)
-    if any(char.clear for char in chars.values()):  # keeping arms clear of bodies takes longer than all the rest: once, when the rest is settled
+    if any(char.clear or char.way > 1 for char in chars.values()):  # keeping arms clear of bodies takes longer than all the rest: once, when the rest is settled
         perform(False)
     faces = {}
     for c in cast:

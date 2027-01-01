@@ -9,6 +9,7 @@
 #include "ui/edit/render_edit_logic.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/result_viewer_logic.hpp"
 
@@ -406,7 +407,7 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
         }
         ImGui::EndDisabled();
         if (!gateTip() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The video codec. The list is what this machine's encoder can make.");
+            ui::tooltip("The video codec. The list is what this machine's encoder can make.");
         }
         if (codecs.empty() || unavailable) {
             const char* why = codecs.empty() ? "no encoder here" : "not available here";
@@ -423,7 +424,7 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
         fields_.patch(edit::renderQualityLabel(quality), edit::renderFieldPatch("quality", f.quality, quality), now);
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("How many bits the video encoder spends. Not the render tier, which is how much work the renderer does per frame.");
+        ui::tooltip("How many bits the video encoder spends. Not the render tier, which is how much work the renderer does per frame.");
     }
 
     // The pair the engine refuses (supersampling and AOVs): the control that would make it is drawn disabled, with why.
@@ -441,7 +442,7 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
         }
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Render at this multiple of the output size and resolve back down. 1.00x is off; it costs the square of what it says.");
+        ui::tooltip("Render at this multiple of the output size and resolve back down. 1.00x is off; it costs the square of what it says.");
     }
 
     kit::formRow("AOVs");
@@ -478,7 +479,7 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
         }
         ImGui::EndDisabled();
         if (!gateTip() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Distance limits the live path applies so a frame fits in a frame.\n\n"
+            ui::tooltip("Distance limits the live path applies so a frame fits in a frame.\n\n"
                               "tier's own  the render tier decides: offline lifts them, anything else keeps them.\n"
                               "live        keep them: a fast proof that matches the viewport.\n"
                               "unlimited   lift them at any tier: scatter draws its real mesh however distant, and "
@@ -501,7 +502,7 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
             ImGui::EndDisabled();
             if (!gateTip() && ImGui::IsItemHovered()) {
                 const std::string have = host.videoBackends ? host.videoBackends() : std::string{};
-                ImGui::SetTooltip("Which encoder writes the video: this build's own (native), ffmpeg, or whichever\n"
+                ui::tooltip("Which encoder writes the video: this build's own (native), ffmpeg, or whichever\n"
                                   "can make the codec (auto). The codec list follows it.%s%s",
                                   have.empty() ? "" : "\n\nThis build: ", have.c_str());
             }
@@ -520,7 +521,7 @@ void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
             fields_.patch(edit::renderEncoderThreadsLabel(threads), edit::renderFieldPatch("encoderThreads", f.encoderThreads, threads), now);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Threads compressing frames. 0 lets the job choose: one per core less one, capped at "
+            ui::tooltip("Threads compressing frames. 0 lets the job choose: one per core less one, capped at "
                               "sixteen, and always 1 for a video. Lower it to keep the machine responsive during a "
                               "render.");
         }
@@ -536,7 +537,7 @@ void RenderWorkspace::drawPreviewRows() {
             host.setViewportMatchesRender(match);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Lift the distance limits in the viewport so it shows what a render will.\n\n"
+            ui::tooltip("Lift the distance limits in the viewport so it shows what a render will.\n\n"
                               "A render keeps distant characters simulating and posed. Live playback does not, so past "
                               "the scene's thresholds a far body is simulated in steps and posed at a lower rate, "
                               "which reads as gliding. That is the editor, not the render.\n\n"
@@ -547,7 +548,7 @@ void RenderWorkspace::drawPreviewRows() {
     if (const ViewportSuspension susp = host.viewportSuspension ? host.viewportSuspension() : ViewportSuspension{}; susp.suspended) {
         kit::fitText(fmt::format("Viewport paused: {} frames not drawn", susp.framesNotDrawn), palette().processing);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The world is not drawn into the canvas while a render runs, so the render gets the "
+            ui::tooltip("The world is not drawn into the canvas while a render runs, so the render gets the "
                               "machine. You are looking at the last frame before it started, not a live view.\n\n"
                               "The count shows the suspension is working. Turn it off in Settings to keep working "
                               "while a render goes.");
@@ -556,7 +557,7 @@ void RenderWorkspace::drawPreviewRows() {
     if (RenderFramePreview* view = host.framePreview ? host.framePreview() : nullptr) {
         ImGui::Checkbox("Show output frames", &view->enabled);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", kRenderFramePreviewHelp);
+            ui::tooltip("%s", kRenderFramePreviewHelp);
         }
         if (view->enabled) {
             ImGui::BeginGroup();
@@ -625,7 +626,7 @@ void RenderWorkspace::drawSettings() {
         ImGui::SetNextItemWidth(90.0f);
         ImGui::InputDouble("##takeoffset", &form_.takeOffsetMs, 0.0, 0.0, "%.0f ms");
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Moves the take's sound earlier");
+            ui::tooltip("Moves the take's sound earlier");
         }
     }
     if (form_.take.empty()) {
@@ -647,13 +648,13 @@ void RenderWorkspace::drawSettings() {
         ImGui::SetNextItemWidth(90.0f);
         ImGui::InputDouble("##start", &form_.start, 0.0, 0.0, "%.2f s");
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Start, in seconds");
+            ui::tooltip("Start, in seconds");
         }
         kit::flow(90.0f);
         ImGui::SetNextItemWidth(90.0f);
         ImGui::InputDouble("##end", &form_.end, 0.0, 0.0, "%.2f s");
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("End, in seconds. The end is not included.");
+            ui::tooltip("End, in seconds. The end is not included.");
         }
     }
     }
@@ -666,7 +667,7 @@ void RenderWorkspace::drawSettings() {
         ImGui::SetNextItemWidth(fieldW);
         ImGui::InputInt("##w", &form_.width, 0, 0);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Width in pixels. %s", project.c_str());
+            ui::tooltip("Width in pixels. %s", project.c_str());
         }
         kit::flow(x + spacing + fieldW);
         muted("x", false);
@@ -674,13 +675,13 @@ void RenderWorkspace::drawSettings() {
         ImGui::SetNextItemWidth(fieldW);
         ImGui::InputInt("##h", &form_.height, 0, 0);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Height in pixels. %s", project.c_str());
+            ui::tooltip("Height in pixels. %s", project.c_str());
         }
         kit::flow(52.0f + spacing + textWidth("fps"));
         ImGui::SetNextItemWidth(52.0f);
         ImGui::InputDouble("##fps", &form_.fps, 0.0, 0.0, "%g");
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Frames per second. %s", project.c_str());
+            ui::tooltip("Frames per second. %s", project.c_str());
         }
         ImGui::SameLine();
         muted("fps", false);
@@ -710,7 +711,7 @@ void RenderWorkspace::drawSettings() {
             form_.path = form_.personPath = pathBuffer_;
         }
         if (ImGui::IsItemHovered() && pathBuffer_[0] != 0) {
-            ImGui::SetTooltip("%s", pathBuffer_);
+            ui::tooltip("%s", pathBuffer_);
         }
         kit::flow(chooseW);
         ImGui::BeginDisabled(!host.chooseOutput);
@@ -726,7 +727,7 @@ void RenderWorkspace::drawSettings() {
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Pick where the render goes. A folder for PNG or EXR frames, a file for a video. Inside the\n"
+            ui::tooltip("Pick where the render goes. A folder for PNG or EXR frames, a file for a video. Inside the\n"
                               "project folder it is kept relative to it.");
         }
     }
@@ -751,13 +752,13 @@ void RenderWorkspace::drawSettings() {
         ImGui::SetNextItemWidth(64.0f);
         ImGui::InputInt("samples", &form_.samples, 0, 0);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", keeps.c_str());
+            ui::tooltip("%s", keeps.c_str());
         }
         kit::flow(52.0f + ImGui::GetStyle().ItemInnerSpacing.x + textWidth("bounces"));
         ImGui::SetNextItemWidth(52.0f);
         ImGui::InputInt("bounces", &form_.bounces, 0, 0);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", keeps.c_str());
+            ui::tooltip("%s", keeps.c_str());
         }
         form_.samples = form_.samples <= 0 ? 0 : std::clamp(form_.samples, hybrid_.samplesMin, hybrid_.samplesMax);
         form_.bounces = form_.bounces <= 0 ? 0 : std::clamp(form_.bounces, hybrid_.bouncesMin, hybrid_.bouncesMax);
@@ -770,7 +771,7 @@ void RenderWorkspace::drawSettings() {
         }
         ImGui::EndDisabled();
         if (!hybrid_.denoiseAvailable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("This build has no denoiser.");
+            ui::tooltip("This build has no denoiser.");
         }
     }
 
@@ -797,7 +798,7 @@ void RenderWorkspace::drawSettings() {
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", current.c_str());
+            ui::tooltip("%s", current.c_str());
         }
         ImGui::EndDisabled();
     }
@@ -819,8 +820,8 @@ void RenderWorkspace::drawSettings() {
         kit::flow(checkboxWidth("pre-roll"));
         ImGui::Checkbox("pre-roll", &form_.preRoll);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("A range that starts after 0 plays the frames before it first, so clouds and particles "
-                              "match a render from 0. Off is a quick preview.");
+            ui::tooltip("A range that starts after 0 plays the frames before it first, so particles, motion blur "
+                              "and clouds match a render from 0. Off is a quick preview without the first two.");
         }
     }
 
@@ -828,17 +829,17 @@ void RenderWorkspace::drawSettings() {
     kit::gap(kit::Gap::Group);
     if (ImGui::CollapsingHeader("Project encoding")) {
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Saved in the project: every render of it uses these.");
+            ui::tooltip("Saved in the project: every render of it uses these.");
         }
         drawProjectRows(f);
     } else if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Codec, quality, supersampling, AOVs and draw distance: saved in the project, used by every "
+        ui::tooltip("Codec, quality, supersampling, AOVs and draw distance: saved in the project, used by every "
                           "render of it.");
     }
     if (ImGui::CollapsingHeader("While rendering")) {
         drawPreviewRows();
     } else if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("What the editor shows while a render runs (not saved in the project).");
+        ui::tooltip("What the editor shows while a render runs (not saved in the project).");
     }
 }
 
@@ -889,7 +890,7 @@ void RenderWorkspace::drawJobs() {
             const std::string t = kit::ellipsize(r.title, room, [](std::string_view s) { return textWidth(s); });
             ImGui::TextUnformatted(t.c_str());
             if (t.size() != r.title.size() && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", r.title.c_str());
+                ui::tooltip("%s", r.title.c_str());
             }
         }
         if (r.canCancel) {
@@ -943,7 +944,7 @@ void RenderWorkspace::drawCard(const ResultCard& card) {
         const std::string t = kit::ellipsize(card.title, room, [](std::string_view s) { return textWidth(s); });
         kit::strong(t);
         if (t.size() != card.title.size() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", card.title.c_str());
+            ui::tooltip("%s", card.title.c_str());
         }
     }
     if (!standing.empty()) {
@@ -957,6 +958,9 @@ void RenderWorkspace::drawCard(const ResultCard& card) {
                              card.tier.empty() ? std::string() : ", " + card.tier,
                              card.author.empty() ? std::string() : ", " + card.author),
                  p.textMuted);
+    if (const std::string label = finalLabel(card); !label.empty()) { // ADR-3448
+        kit::fitText(label, card.isFinal.value_or(false) ? p.text : p.draft);
+    }
     const std::string file = revealFile(card);
     ImGui::BeginDisabled(file.empty() || !card.present);
     if (ImGui::Button("Show in Finder") && host.reveal) {
@@ -971,7 +975,7 @@ void RenderWorkspace::drawCard(const ResultCard& card) {
     }
     ImGui::EndDisabled();
     if (!review && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Review compares stills. A video, or a result whose file is gone, cannot be reviewed.");
+        ui::tooltip("Review compares stills. A video, or a result whose file is gone, cannot be reviewed.");
     }
     kit::flow(kit::buttonWidth("Copy Path"));
     if (ImGui::Button("Copy Path") && host.copy) {

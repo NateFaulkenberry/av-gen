@@ -380,6 +380,7 @@ void addCleanupTests(std::vector<TestDef>& out) {
         t.waitFor("it is noticed", [](Driver& d) { return !d.cleanupPausedLine().empty(); }, "the first look at the project", 20.0)
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+            .click("Folders and files", exactly(kSettings, "Folders and files"))
             .frames("the page", 10)
             .check("the line",
                    [](Driver& d) {
@@ -388,7 +389,7 @@ void addCleanupTests(std::vector<TestDef>& out) {
                                   : std::optional<std::string>("it says \"" + d.cleanupPausedLine() + "\"");
                    })
             .check("the switch is there", [](Driver& d) {
-                return d.present(byId(kSettings, "Clean up projects automatically")) ? std::nullopt : std::optional<std::string>("no switch in sight");
+                return d.present(byId(kSettings, "##clean-up")) ? std::nullopt : std::optional<std::string>("no switch in sight");
             })
             .capture("cleanup-paused")
             .step("close Settings", closeSettingsWithButton)

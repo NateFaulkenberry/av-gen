@@ -2,6 +2,7 @@
 // `[.shell-bars-look]` (hidden) draws them into pictures: AVGEN_LOOK_DIR=<folder>.
 
 #include "rendering/ui_picture.hpp"
+#include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/shell/command_table.hpp"
@@ -72,6 +73,7 @@ struct Bars {
         host.usageMeter.text = "Weekly 62%";
         host.usageMeter.fraction = 0.62f;
         host.usageMeter.tone = shell::AccountTone::Good;
+        host.now = std::chrono::steady_clock::now();
         facts.fps = 60.0f;
         facts.frameMs = 16.6;
         facts.playhead = "01:23.40";
@@ -86,6 +88,7 @@ struct Bars {
 
     void frame() {
         ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+        host.now += std::chrono::milliseconds(50);
         look.newFrame();
         ImGui::NewFrame();
         shell.draw(host, facts);
@@ -213,7 +216,7 @@ TEST_CASE("The footer: the bell and the performance mark open their windows and 
     studio::Notification n;
     n.title = "Render finished";
     n.toast = false;
-    (void)s.store.notify(std::move(n), std::chrono::steady_clock::now());
+    (void)s.store.notify(std::move(n), s.host.now);
     s.frames(2);
     const auto counted = s.along(kFoot);
     CHECK(counted.at(s.idIn(kFoot, "###studio-fps")).x0 == info.x0);
@@ -227,6 +230,93 @@ TEST_CASE("The footer: the bell and the performance mark open their windows and 
     CHECK(centre->WasActive);
 }
 
+namespace {
+
+// Something by its words, where a person would click it.
+ImVec2 words(const std::string& label, const std::string& window = {}) {
+    e2e::Query q;
+    q.label = label;
+    q.window = window;
+    q.exact = true;
+    q.fullLabel = label.find("##") != std::string::npos;
+    std::string drawn;
+    for (const e2e::Item& i : e2e::ItemRegistry::get().items()) {
+        drawn += i.window + ": " + i.label + "\n";
+    }
+    INFO(label << " in " << window << ", of\n" << drawn);
+    const e2e::Item* item = e2e::ItemRegistry::get().find(q);
+    REQUIRE(item != nullptr);
+    return item->centre();
+}
+
+void tell(Bars& s, const char* title, const char* body, studio::Severity severity, const char* action = "") {
+    studio::Notification n;
+    n.title = title;
+    n.body = body;
+    n.source = "Render";
+    n.severity = severity;
+    n.actionCommand = action;
+    (void)s.store.notify(std::move(n), s.host.now);
+}
+
+void accounts(Bars& s) {
+    auto& menu = s.host.accountMenu;
+    menu.rows = {{"a", "Studio", "Signed in", "studio@example.com", shell::AccountTone::Good, true},
+                 {"b", "Second", "Signed out", "", shell::AccountTone::Warning, false}};
+}
+
+struct Registry {
+    Registry() { e2e::ItemRegistry::get().enable(true); }
+    ~Registry() { e2e::ItemRegistry::get().enable(false); }
+};
+
+} // namespace
+
+TEST_CASE("Notices, Go to and the account menu answer the mouse", "[ui][shell][bars][real-input]") {
+    Bars s(ImVec2(1280.0f, 700.0f));
+    const Registry registry;
+    accounts(s);
+    std::string chosen;
+    s.host.accountMenu.choose = [&](const std::string& id) { chosen = id; };
+    s.shell.openAccountMenu();
+    s.frames(3);
+    s.click(words("Second"));
+    CHECK(chosen == "b");
+
+    tell(s, "Render finished", "Night garden, 4:12", studio::Severity::Info, shell::cmd::kPerform);
+    s.frames(3);
+    s.click(words("Perform", "##toast1")); // what it offers
+    CHECK(s.performs == 1);
+    CHECK(s.store.notifications.toasts(s.host.now).empty());
+
+    tell(s, "Render stopped", "The disk is full.", studio::Severity::Error);
+    s.frames(3);
+    const ImGuiWindow* toast = ImGui::FindWindowByName("##toast2");
+    REQUIRE(toast != nullptr);
+    s.click(ImVec2(toast->Pos.x + toast->Size.x - 22.0f, toast->Pos.y + 20.0f));
+    CHECK(s.store.notifications.toasts(s.host.now).empty());
+
+    s.shell.openNotifications();
+    s.frames(3);
+    REQUIRE(s.store.notifications.unread() == 2);
+    s.click(words("Mark all read"));
+    CHECK(s.store.notifications.unread() == 0);
+    s.click(words("Clear"));
+    CHECK(s.store.notifications.history.empty());
+    const ImGuiWindow* list = ImGui::FindWindowByName("Notifications###studio-notifications");
+    REQUIRE(list != nullptr);
+    s.click(ImVec2(list->Pos.x + list->Size.x - 25.0f, list->Pos.y + 26.0f));
+    s.frames(2);
+    CHECK_FALSE(list->WasActive);
+
+    s.shell.openPalette("Perform");
+    s.frames(3);
+    s.click(words("Perform##row"));
+    CHECK(s.performs == 2);
+    s.frames(2);
+    CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
+}
+
 TEST_CASE("The top bar and the footer: pictures", "[.shell-bars-look]") {
     const char* dir = std::getenv("AVGEN_LOOK_DIR");
     if (dir == nullptr) {
@@ -237,12 +327,34 @@ TEST_CASE("The top bar and the footer: pictures", "[.shell-bars-look]") {
     for (const auto theme : {app::AppearanceTheme::Dark, app::AppearanceTheme::Light}) {
         const std::string tail = theme == app::AppearanceTheme::Dark ? ".png" : "-light.png";
         for (const float width : {1600.0f, 900.0f}) {
+            if (width > 1000.0f) {
+                Bars w(ImVec2(1100.0f, 620.0f), theme);
+                w.look.open(theme == app::AppearanceTheme::Light);
+                accounts(w);
+                w.host.banners.push_back({shell::ShellBanner::Tone::Warning, "This project was changed outside Studio.",
+                                          {{"Load again", [] {}}, {"Keep mine", [] {}}}});
+                tell(w, "Render finished", "Night garden, 4:12", studio::Severity::Info, shell::cmd::kPerform);
+                tell(w, "Render stopped", "The disk is full. Free some space, then start it again from Jobs.", studio::Severity::Error);
+                w.frames(20);
+                w.look.save(out / ("4-notices" + tail));
+                w.shell.openNotifications();
+                w.frames(20);
+                w.look.save(out / ("5-notifications" + tail));
+                w.shell.toggleNotifications();
+                w.shell.openAccountMenu();
+                w.frames(20);
+                w.look.save(out / ("6-account" + tail));
+                w.click(ImVec2(300.0f, 400.0f));
+                w.shell.openPalette();
+                w.frames(20);
+                w.look.save(out / ("7-go-to" + tail));
+            }
             Bars s(ImVec2(width, 420.0f), theme);
             s.look.open(theme == app::AppearanceTheme::Light);
             studio::Notification n;
             n.title = "Render finished";
             n.toast = false;
-            (void)s.store.notify(std::move(n), std::chrono::steady_clock::now());
+            (void)s.store.notify(std::move(n), s.host.now);
             const std::string name = width > 1000.0f ? "1-wide" : "2-small";
             s.frames(4);
             s.look.save(out / (name + tail));

@@ -71,7 +71,7 @@ struct Studio {
     fs::path project = root / "First.avgen";
     app::Engine engine{app::EngineMode::Offline};
     app::JobSystem jobs{2};
-    ai::ControlPlane plane{engine, &jobs};
+    ai::ControlPlane plane;
     ui::studio::StudioStore store;
     ui::shell::CommandRegistry commands;
     ws::CreateWorkspace create{"run-1"};
@@ -87,7 +87,7 @@ struct Studio {
     std::string seen;
     testui::Picture look;
 
-    Studio() {
+    explicit Studio(api::SessionOptions options = ai::studioSessionOptions()) : plane(engine, &jobs, std::move(options)) {
         fs::remove_all(root);
         fs::create_directories(project);
         root = fs::canonical(root);
@@ -191,7 +191,7 @@ struct Studio {
         frames(4);
     }
     // The pointer moved until an item called `label` is hovered. False: not drawn.
-    bool over(const char* label) {
+    bool over(const char* label, const char* row = nullptr) { // `row`: of the row with this id
         const ImVec2 size = ImGui::GetIO().DisplaySize;
         for (float y = size.y - 4.0f; y > 0.0f; y -= 7.0f) {
             for (float x = 4.0f; x < size.x; x += 9.0f) {
@@ -206,11 +206,17 @@ struct Studio {
                     if (!w->WasActive) {
                         continue;
                     }
+                    if (row != nullptr) {
+                        if (g.HoveredId == ImHashStr(label, 0, w->GetID(row))) {
+                            return true;
+                        }
+                        continue;
+                    }
                     if (g.HoveredId == w->GetID(label)) {
                         return true;
                     }
-                    for (int row = 0; row < 32; ++row) { // or one of a row of them, each under its number
-                        if (g.HoveredId == ImHashStr(label, 0, w->GetID(row))) {
+                    for (int n = 0; n < 32; ++n) { // or one of a row of them, each under its number
+                        if (g.HoveredId == ImHashStr(label, 0, w->GetID(n))) {
                             return true;
                         }
                     }
@@ -220,8 +226,8 @@ struct Studio {
         return false;
     }
     // False: not drawn, or disabled.
-    bool click(const char* label) {
-        if (!over(label) || ImGui::GetCurrentContext()->HoveredIdIsDisabled) {
+    bool click(const char* label, const char* row = nullptr) {
+        if (!over(label, row) || ImGui::GetCurrentContext()->HoveredIdIsDisabled) {
             return false;
         }
         press();

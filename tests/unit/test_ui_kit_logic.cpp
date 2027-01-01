@@ -139,6 +139,9 @@ TEST_CASE("A form row is side by side while it has room, and stacks the label ab
     // A fixed-width control keeps its width while it fits, and never exceeds its room.
     CHECK(formRowLayout(400.0f, 96.0f, 50.0f, 160.0f, 120.0f, 8.0f).controlWidth == 160.0f);
     CHECK(formRowLayout(250.0f, 96.0f, 50.0f, 160.0f, 120.0f, 8.0f).controlWidth == 146.0f);
+    // Below -1: the rest of the row but for that much, where a button follows it.
+    CHECK(formRowLayout(400.0f, 96.0f, 50.0f, -60.0f, 120.0f, 8.0f).controlWidth == 236.0f);
+    CHECK(formRowLayout(250.0f, 96.0f, 50.0f, -400.0f, 120.0f, 8.0f).controlWidth == 1.0f);
     // Just under the threshold (96 + 8 + 120 = 224): stacked, the control at the row's left, full width.
     const auto narrow = formRowLayout(223.0f, 96.0f, 50.0f, -1.0f, 120.0f, 8.0f);
     CHECK(narrow.stacked);

@@ -41,7 +41,7 @@ beside the path opens the file dialog (a folder for frames, a file for a video).
 before it starts.
 
 A video with no path goes into the project's `renders` folder. To collect videos in one place instead, choose a
-folder under **Settings > General > Finished videos go to**: each video is then named after its project and the time.
+folder under **Settings > Folders and files > Finished videos**: each video is then named after its project and the time.
 
 ## The three output kinds
 

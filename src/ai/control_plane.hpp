@@ -141,7 +141,7 @@ public:
     // effort, and how many may run at once. On by default; with both off the child launches exactly as it did before
     // delegation. Applies to the next message.
     void setAgents(AgentPlan plan);
-    // ADR-3085: the folders the person lets the assistant read (Settings > Claude; entries such as "~/Desktop") and the
+    // ADR-3085: the folders the person lets the assistant read (Settings > Assistant; entries such as "~/Desktop") and the
     // environment the closed places are worked out from. Each launch checks every entry again (ai/file_access.hpp), so
     // a folder made, removed or re-linked since is seen as it is now. Claude Code's own file tools take it at the next
     // message, the engine tools at the next call.

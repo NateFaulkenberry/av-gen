@@ -6,12 +6,16 @@
 #include "ui/kit/layout.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace avgen::ui::kit {
@@ -29,7 +33,7 @@ void tooltip(const char* tip, const session::Gate& gate) {
     if (!gate.enabled() && !gate.reason.empty()) {
         gateTooltip(gate);
     } else if (tip != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayNormal)) {
-        ImGui::SetTooltip("%s", tip);
+        ui::tooltip("%s", tip);
     }
 }
 
@@ -64,18 +68,24 @@ void markAt(ImDrawList* dl, ImVec2 middle, const char* glyph, ImU32 colour, floa
     const int first = dl->VtxBuffer.Size;
     dl->AddText(at, colour, glyph);
     // The icon font gives every glyph a box that starts at the baseline's left end, whatever the glyph's ink: that corner is
-    // the corner of the square the icon was drawn in, one font size wide, and the square's middle is the icon's. Moved by
-    // half points, which are a Retina screen's pixels.
+    // the corner of the square the icon was drawn in, one font size wide, and the square's middle is the icon's. The font's
+    // pixels are finer across than the screen's, and smoothing them moves the drawing right by half of one. Moved by whole
+    // screen pixels, so the strokes stay sharp.
     if (dl->VtxBuffer.Size > first) {
         float left = dl->VtxBuffer[first].pos.x;
         float bottom = dl->VtxBuffer[first].pos.y;
+        const ImDrawVert& a = dl->VtxBuffer[first];
+        const ImDrawVert& b = dl->VtxBuffer[first + 2];
+        const float texels = (b.uv.x - a.uv.x) * static_cast<float>(ImGui::GetIO().Fonts->TexData->Width);
         for (int i = first; i < dl->VtxBuffer.Size; ++i) {
             left = std::min(left, dl->VtxBuffer[i].pos.x);
             bottom = std::max(bottom, dl->VtxBuffer[i].pos.y);
         }
         const float half = ImGui::GetFontSize() * 0.5f;
-        const float dx = std::round((middle.x - (left + half)) * 2.0f) * 0.5f;
-        const float dy = std::round((middle.y - (bottom - half)) * 2.0f) * 0.5f;
+        const float smoothed = texels > 0.0f ? (b.pos.x - a.pos.x) / texels * 0.5f : 0.0f;
+        const float pixel = 1.0f / std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
+        const float dx = std::round((middle.x - (left + half + smoothed)) / pixel) * pixel;
+        const float dy = std::round((middle.y - (bottom - half)) / pixel) * pixel;
         for (int i = first; i < dl->VtxBuffer.Size; ++i) {
             dl->VtxBuffer[i].pos.x += dx;
             dl->VtxBuffer[i].pos.y += dy;
@@ -103,6 +113,30 @@ void textAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 co
     }
 }
 
+void words(std::string_view text, ImU32 colour) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float h = metrics().fieldHeight;
+    textAt(ImGui::GetWindowDrawList(), at.x, at.y + h * 0.5f, text, colour != 0 ? colour : palette().textMuted);
+    ImGui::Dummy(ImVec2(ImGui::CalcTextSize(text.data(), text.data() + text.size()).x, h));
+}
+
+Line::Line(bool first) : space(metrics().itemSpacingX), first_(first), right_(ImGui::GetCurrentWindow()->WorkRect.Max.x) {}
+void Line::next(float width) {
+    const float between = space + std::exchange(gap_, 0.0f);
+    if (!std::exchange(first_, false) && ImGui::GetItemRectMax().x + between + width <= right_ + 0.5f) {
+        ImGui::SameLine(0.0f, between);
+    }
+}
+void Line::end(float width) {
+    const float x = right_ - width;
+    if (!std::exchange(first_, false) && ImGui::GetItemRectMax().x + space <= x + 0.5f) {
+        const ImGuiWindow* w = ImGui::GetCurrentWindow();
+        ImGui::SameLine(x - w->Pos.x + w->Scroll.x);
+    }
+    gap_ = 0.0f;
+}
+float Line::room() const { return right_ - ImGui::GetCursorScreenPos().x; }
+
 // ---- buttons ------------------------------------------------------------------------------------------------------------
 
 namespace {
@@ -120,6 +154,7 @@ ButtonShape shapeOf(const ButtonLook& look) {
     case ButtonSize::Page: return {m.pageButton, 14.0f, m.radiusButton};
     case ButtonSize::Bar: return {m.barButton, 12.0f, m.radiusBar};
     case ButtonSize::Foot: return {m.footButton, 6.0f, m.radiusButton};
+    case ButtonSize::View: return {m.fieldHeight, 8.0f, m.radiusButton};
     }
     return {};
 }
@@ -186,10 +221,10 @@ bool button(const char* label, const ButtonLook& look, const session::Gate& gate
         fill = !can ? p.raised : look.kind == ButtonKind::Primary ? p.primary : p.danger;
         word = can ? p.onPrimary : p.textDisabled;
     } else if (look.kind == ButtonKind::Quiet) {
-        const bool tab = look.size == ButtonSize::Bar;
-        fill = look.on ? (tab ? p.picked : p.raised) : hot ? p.raised : 0;
+        const bool tab = look.size == ButtonSize::Bar || look.size == ButtonSize::View;
+        fill = look.on ? (look.size == ButtonSize::View ? p.primary : tab ? p.picked : p.raised) : hot ? p.raised : 0;
         word = !can                ? p.textDisabled
-               : look.on && tab    ? p.onPicked
+               : look.on && tab    ? (look.size == ButtonSize::View ? p.onPrimary : p.onPicked)
                : look.ink != 0     ? look.ink
                : hot || look.on    ? p.text
                                    : p.textMuted;
@@ -246,6 +281,39 @@ bool button(const char* label, const ButtonLook& look, const session::Gate& gate
     return pressed && can;
 }
 
+// ---- over the picture ---------------------------------------------------------------------------------------------------
+
+namespace {
+constexpr float kOverPad = 4.0f;
+}
+
+float overHeight() { return metrics().fieldHeight + 2.0f * kOverPad; }
+
+Over::Over(ImVec2 at) : at_(at) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    split_.Split(dl, 2);
+    split_.SetCurrentChannel(dl, 1);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + kOverPad, at.y + kOverPad));
+    ImGui::BeginGroup();
+}
+
+ImVec2 Over::end() {
+    const ImVec2 last = ImGui::GetItemRectMax();
+    if (!open_) {
+        return last;
+    }
+    open_ = false;
+    ImGui::EndGroup();
+    const ImVec2 corner(ImGui::GetItemRectMax().x + kOverPad, std::max(ImGui::GetItemRectMax().y + kOverPad, at_.y + overHeight()));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    split_.SetCurrentChannel(dl, 0);
+    dl->AddRectFilled(at_, corner, ink(palette().bar), metrics().radiusBar);
+    split_.Merge(dl);
+    return corner;
+}
+
+Over::~Over() { (void)end(); }
+
 // ---- the page -----------------------------------------------------------------------------------------------------------
 
 namespace {
@@ -254,7 +322,7 @@ float actionsWidth(std::span<const PageAction> actions, ButtonSize size, float g
     float w = 0.0f;
     for (const PageAction& a : actions) {
         if (a.gate.visible()) {
-            w += buttonSize(a.label, {.kind = a.kind, .size = size, .icon = a.icon}).x + (w > 0.0f ? gapX : 0.0f);
+            w += buttonSize(a.label, {.kind = a.kind, .size = size, .icon = a.icon, .width = a.width}).x + (w > 0.0f ? gapX : 0.0f);
         }
     }
     return w;
@@ -269,7 +337,7 @@ int actionsAt(float right, float midY, std::span<const PageAction> actions, Butt
         if (!a.gate.visible()) {
             continue;
         }
-        const ButtonLook look{.kind = a.kind, .size = size, .icon = a.icon, .tooltip = a.tooltip};
+        const ButtonLook look{.kind = a.kind, .size = size, .icon = a.icon, .tooltip = a.tooltip, .on = a.on, .width = a.width};
         const ImVec2 box = buttonSize(a.label, look);
         ImGui::SetCursorScreenPos(ImVec2(x, midY - box.y * 0.5f));
         if (button(a.label, look, a.gate)) {
@@ -292,18 +360,18 @@ Edges windowEdges() {
 
 } // namespace
 
-int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions) {
+int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions, ImU32 dot) {
     const Metrics& m = metrics();
     const Palette& p = palette();
     const Edges e = windowEdges();
     const float top = ImGui::GetCursorScreenPos().y;
-    const float left = e.left + m.pageMargin;
+    const float left = e.left + m.pageMargin + (dot != 0 ? kDot + 9.0f : 0.0f);
     const float right = e.right - m.pageMargin;
     const float gapX = 10.0f;
     const float want = actionsWidth(actions, ButtonSize::Page, gapX);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGui::PushID(id);
-    ImGui::PushFont(strongFont(), m.fontTitle);
+    ImGui::PushFont(strongFont(), dot != 0 ? m.fontUi + 1.0f : m.fontTitle);
     const float titleW = textWidth(title);
     // No room for the title and the buttons on one line: the buttons go under it.
     const bool stacked = want > 0.0f && left + std::min(titleW, 120.0f) + 16.0f > right - want;
@@ -311,12 +379,15 @@ int pageBar(const char* id, std::string_view title, std::string_view summary, st
     const std::string shown = ellipsize(title, room, textWidth);
     float midY = top + m.pageBarPad + m.pageButton * 0.5f;
     textAt(dl, left, midY, shown, p.text);
+    if (dot != 0) {
+        dl->AddCircleFilled(ImVec2(e.left + m.pageMargin + kDot * 0.5f, midY), kDot * 0.5f, dot, 16);
+    }
     const float titleEnd = left + textWidth(shown);
     ImGui::PopFont();
     ImGui::SetCursorScreenPos(ImVec2(left, top + m.pageBarPad));
     ImGui::Dummy(ImVec2(titleEnd - left, m.pageButton));
     if (shown.size() != title.size() && ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%.*s", static_cast<int>(title.size()), title.data());
+        ui::tooltip("%.*s", static_cast<int>(title.size()), title.data());
     }
     const float summaryRoom = left + room - (titleEnd + 16.0f);
     if (!summary.empty() && summaryRoom > 60.0f) {
@@ -324,7 +395,7 @@ int pageBar(const char* id, std::string_view title, std::string_view summary, st
         textAt(dl, titleEnd + 16.0f, midY, said, p.textMuted);
         if (said.size() != summary.size() && ImGui::IsWindowHovered() &&
             ImGui::IsMouseHoveringRect(ImVec2(titleEnd + 16.0f, top), ImVec2(left + room, top + m.pageBarPad + m.pageButton))) {
-            ImGui::SetTooltip("%.*s", static_cast<int>(summary.size()), summary.data());
+            ui::tooltip("%.*s", static_cast<int>(summary.size()), summary.data());
         }
     }
     if (stacked) {
@@ -386,6 +457,35 @@ int pageNotice(const char* id, Tone tone, std::string_view text, std::span<const
     return pressed;
 }
 
+bool windowHeader(const char* title) {
+    const Metrics& m = metrics();
+    const Edges e = windowEdges();
+    const float top = ImGui::GetCursorScreenPos().y;
+    const float midY = top + 24.0f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::PushFont(strongFont(), m.fontTitle);
+    textAt(dl, e.left + m.pageMargin, midY, title, palette().text);
+    ImGui::PopFont();
+    const float side = m.pageButton;
+    ImGui::SetCursorScreenPos(ImVec2(e.right - 14.0f - side, midY - side * 0.5f));
+    const bool close = iconButton("Close", icon::kClose, "Close", session::Gate::ok(), palette().textMuted, ImVec2(side, side));
+    dl->AddLine(ImVec2(e.left, top + 47.5f), ImVec2(e.right, top + 47.5f), palette().line);
+    ImGui::SetCursorScreenPos(ImVec2(e.left, top + 48.0f));
+    return close;
+}
+
+bool searchBox(const char* id, const char* hint, char* text, std::size_t size, float width, bool page) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const Metrics& m = metrics();
+    const float height = page ? m.pageButton : m.fieldHeight;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30.0f, (height - m.fontUi) * 0.5f));
+    ImGui::SetNextItemWidth(width);
+    const bool changed = ImGui::InputTextWithHint(id, hint, text, size);
+    ImGui::PopStyleVar();
+    markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 17.0f, at.y + height * 0.5f), icon::kSearch, ink(palette().textMuted), 14.0f);
+    return changed;
+}
+
 bool beginPageBody(const char* id) {
     const Metrics& m = metrics();
     const Edges e = windowEdges();
@@ -429,7 +529,11 @@ struct CardFrame {
     float width = 0.0f;
     float workMax = 0.0f;
     float contentMax = 0.0f;
+    float head = 0.0f; // from its top to its first row
     bool open = false;
+    float closedPart = -1.0f; // where a folded part of it ended
+    float readings = 0.0f;    // what readingStrength was before it
+    int locks = 0;            // how deep BeginDisabled went with its own lock; 0: it has none
     ImDrawListSplitter split;
 };
 // The cards being drawn now (one UI thread). The splitters are kept from frame to frame: their buffers are reused.
@@ -502,9 +606,9 @@ bool heading(const char* id, std::string_view title, const Heading& state, bool 
     textAt(dl, sx, midY, said, colour);
     if (overIt && ImGui::GetMousePos().x >= start) {
         if (!state.tooltip.empty()) {
-            ImGui::SetTooltip("%s", state.tooltip.c_str());
+            ui::tooltip("%s", state.tooltip.c_str());
         } else if (said.size() != state.text.size()) {
-            ImGui::SetTooltip("%s", state.text.c_str());
+            ui::tooltip("%s", state.text.c_str());
         }
     }
     return *open;
@@ -529,7 +633,9 @@ bool beginCard(const Card& card) {
     f.split.SetCurrentChannel(w->DrawList, 1);
     const ImVec2 inside(f.at.x + m.cardPad, f.at.y);
     const float width = f.width - 2.0f * m.cardPad;
-    f.open = heading(card.id, card.title, card.state, card.folds, card.startsOpen, card.locked, true, inside, width, m.cardHead);
+    const float head = card.title.empty() && !card.folds ? 10.0f : m.cardHead; // no heading: the rows' own room
+    f.head = head;
+    f.open = heading(card.id, card.title, card.state, card.folds, card.startsOpen, card.locked, true, inside, width, head);
     if (!f.open) {
         return false;
     }
@@ -538,9 +644,12 @@ bool beginCard(const Card& card) {
     ImGui::PushID(card.id);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, (m.fieldHeight - m.fontUi) * 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(m.itemSpacingX, m.itemSpacingY));
-    ImGui::SetCursorScreenPos(ImVec2(inside.x, f.at.y + m.cardHead));
+    ImGui::SetCursorScreenPos(ImVec2(inside.x, f.at.y + head));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0); // a list that scrolls in it has the card behind it
     ImGui::BeginGroup();
+    f.readings = readingStrength(card.locked ? ImGui::GetStyle().Alpha : 0.0f);
     ImGui::BeginDisabled(card.locked);
+    f.locks = card.locked ? GImGui->DisabledStackSize : 0;
     return true;
 }
 
@@ -549,11 +658,15 @@ void endCard() {
     const Palette& p = palette();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     CardFrame& f = cards()[--g_cardDepth];
-    float bottom = f.at.y + m.cardHead;
+    float bottom = f.at.y + (f.open ? 0.0f : m.cardHead);
     if (f.open) {
         ImGui::EndDisabled();
+        (void)readingStrength(f.readings);
         ImGui::EndGroup();
-        bottom = std::max(bottom, ImGui::GetItemRectMax().y + 12.0f);
+        ImGui::PopStyleColor();
+        const float last = ImGui::GetItemRectMax().y;
+        const bool empty = last - f.at.y <= f.head + 0.5f; // a heading alone, as tall as one that is closed
+        bottom = std::max(bottom, last + (empty ? 0.0f : std::abs(last - f.closedPart) < 1.0f ? 2.0f : 12.0f)); // a folded part has room of its own
         ImGui::PopStyleVar(2);
         ImGui::PopID();
         w->WorkRect.Max.x = f.workMax;
@@ -568,20 +681,59 @@ void endCard() {
     ImGui::Dummy(ImVec2(f.width, bottom - f.at.y + m.cardGap - ImGui::GetStyle().ItemSpacing.y));
 }
 
-bool cardPart(const char* id, std::string_view title, const Heading& state, bool startsOpen) {
+bool cardPart(const char* id, std::string_view title, const Heading& state, bool startsOpen, const RowMark* mark,
+              bool* marked) {
     const Metrics& m = metrics();
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
     const float y = at.y + 4.0f;
+    const float markRoom = mark != nullptr ? m.valueAction + 4.0f : 0.0f;
     ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, y), ImVec2(at.x + width, y), ink(palette().line));
-    const bool open = heading(id, title, state, true, startsOpen, false, false, ImVec2(at.x, y), width, m.partHead);
+    // It opens in a locked card too: looking changes nothing.
+    const bool opens = g_cardDepth > 0 && cards()[g_cardDepth - 1].locks > 0 && cards()[g_cardDepth - 1].locks == GImGui->DisabledStackSize;
+    if (opens) {
+        ImGui::EndDisabled();
+    }
+    const bool open = heading(id, title, state, true, startsOpen, false, false, ImVec2(at.x, y), width - markRoom, m.partHead);
+    if (opens) {
+        ImGui::BeginDisabled();
+    }
+    if (mark != nullptr) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x + width - m.valueAction, y + (m.partHead - m.valueAction) * 0.5f));
+        if (iconButton(mark->id, mark->glyph, mark->tooltip, mark->gate, palette().textMuted) && marked != nullptr) {
+            *marked = true;
+        }
+    }
     // Its rows start right under it: the heading has room of its own.
     ImGui::SetCursorScreenPos(at);
-    ImGui::Dummy(ImVec2(width, y - at.y + m.partHead - ImGui::GetStyle().ItemSpacing.y));
+    const float high = y - at.y + m.partHead - ImGui::GetStyle().ItemSpacing.y;
+    ImGui::Dummy(ImVec2(width, high));
+    if (!open && g_cardDepth > 0) {
+        cards()[g_cardDepth - 1].closedPart = at.y + high;
+    }
     return open;
 }
 
-// ---- rows ------------------------------------------------------------------------------------------------------------------
+void cardNote(Tone tone, std::string_view text) {
+    const ReadingScope reading;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float lead = kMark + kInner;
+    const char* mark = tone == Tone::Good                           ? icon::kSuccess
+                       : tone == Tone::Warning || tone == Tone::Bad ? icon::kWarning
+                                                                    : icon::kInfo;
+    const ImU32 colour = ink(toneColour(tone == Tone::Plain ? Tone::Muted : tone));
+    markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + kMark * 0.5f, at.y + 2.0f + ImGui::GetTextLineHeight() * 0.5f), mark,
+           colour, 14.0f);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + lead, at.y + 2.0f));
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(40.0f, ImGui::GetContentRegionAvail().x));
+    ImGui::PushStyleColor(ImGuiCol_Text, toneColour(tone));
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    ImGui::EndGroup();
+}
 
 bool fieldRow(std::string_view label, float controlWidth) { return formRow(label, controlWidth, metrics().fieldLabel); }
 
@@ -591,7 +743,65 @@ void textRow(std::string_view label, std::string_view value, Tone tone) {
     fitText(value, toneColour(tone));
 }
 
-bool check(const char* label, bool* on) {
+void rowTip(const char* tip) {
+    if (tip == nullptr || !ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) ||
+        GImGui->MouseStationaryTimer < ImGui::GetStyle().HoverStationaryDelay || ImGui::IsAnyItemActive()) {
+        return;
+    }
+    const ImVec2 a(ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMin().x, ImGui::GetItemRectMin().y);
+    if (ImGui::IsMouseHoveringRect(a, ImGui::GetItemRectMax())) {
+        ui::tooltipUnformatted(tip);
+    }
+}
+
+bool sliderRow(const char* label, float* value, float low, float high, const char* format, const char* tip, ImGuiSliderFlags flags,
+               Reach reach) {
+    (void)fieldRow(shownPart(label));
+    ImGui::PushID(label);
+    const bool changed = slider(label, value, low, high, format, flags, reach);
+    ImGui::PopID();
+    rowTip(tip);
+    return changed;
+}
+
+bool checkRow(const char* label, bool* on, const char* tip) {
+    (void)fieldRow(shownPart(label));
+    const std::string id = "##" + std::string(label);
+    const bool pressed = check(id.c_str(), on);
+    rowTip(tip);
+    return pressed;
+}
+
+bool number(const char* id, float* value, float low, float high, const char* format, float width, float speed) {
+    const MonoScope mono;
+    ImGui::SetNextItemWidth(width > 0.0f ? width : width < 0.0f ? ImGui::CalcItemWidth() : metrics().numberField);
+    return ImGui::DragFloat(id, value, speed > 0.0f ? speed : (high - low) / 300.0f, low, high, format, ImGuiSliderFlags_AlwaysClamp);
+}
+
+bool number(const char* id, int* value, int low, int high, const char* format, float width) {
+    const MonoScope mono;
+    ImGui::SetNextItemWidth(width > 0.0f ? width : width < 0.0f ? ImGui::CalcItemWidth() : metrics().numberField);
+    return ImGui::DragInt(id, value, std::max(0.05f, static_cast<float>(std::min(high - low, 3000)) / 300.0f), low, high, format,
+                          ImGuiSliderFlags_AlwaysClamp);
+}
+
+bool numbers(const char* id, float* values, int count, float low, float high, const char* format, float speed) {
+    const MonoScope mono;
+    return ImGui::DragScalarN(id, ImGuiDataType_Float, values, count, speed, &low, &high, format, ImGuiSliderFlags_AlwaysClamp);
+}
+
+bool colour(const char* id, float* rgba, bool alpha) {
+    const float room = ImGui::CalcItemWidth();
+    const ImGuiColorEditFlags shape = room < 110.0f ? ImGuiColorEditFlags_NoInputs : ImGuiColorEditFlags_DisplayHex;
+    ImGui::SetNextItemWidth(room);
+    const MonoScope mono;
+    return alpha ? ImGui::ColorEdit4(id, rgba, shape | ImGuiColorEditFlags_AlphaPreviewHalf) : ImGui::ColorEdit3(id, rgba, shape);
+}
+
+namespace {
+
+// A tick box, or a round mark, with its words after it. True when it was pressed.
+bool mark(const char* label, bool on, bool round) {
     const Palette& p = palette();
     const float box = 16.0f;
     const float h = ImGui::GetFrameHeight();
@@ -599,85 +809,116 @@ bool check(const char* label, bool* on) {
     const float w = box + (words.empty() ? 0.0f : kInner + textWidth(words));
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const bool pressed = ImGui::InvisibleButton(label, ImVec2(w, h), ImGuiButtonFlags_EnableNav);
-    if (pressed) {
-        *on = !*on;
-        ImGui::MarkItemEdited(ImGui::GetItemID());
-    }
+    // Words after it on the same line sit on its own words' line.
+    ImGuiWindow* line = ImGui::GetCurrentWindow();
+    line->DC.PrevLineTextBaseOffset = std::max(line->DC.PrevLineTextBaseOffset, ImGui::GetStyle().FramePadding.y);
+    const bool shown = pressed && !round ? !on : on || pressed;
     const ImVec2 a(at.x, std::round(at.y + (h - box) * 0.5f));
     const ImVec2 b(a.x + box, a.y + box);
+    const ImVec2 mid((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+    const float corner = round ? box * 0.5f : metrics().radiusMark;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, ink(ImGui::IsItemHovered() ? p.hover : p.control), metrics().radiusFrame);
-    dl->AddRect(a, b, ink(p.border), metrics().radiusFrame);
+    dl->AddRectFilled(a, b, ink(ImGui::IsItemHovered() ? p.hover : p.control), corner);
+    dl->AddRect(a, b, ink(p.border), corner);
     ImGui::RenderNavCursor(ImRect(a, b), ImGui::GetItemID());
-    if (*on) {
-        markAt(dl, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), icon::kCheck, ink(p.accent));
+    if (shown && round) {
+        dl->AddCircleFilled(mid, 4.0f, ink(p.accent));
+    } else if (shown) {
+        markAt(dl, mid, icon::kCheck, ink(p.accent));
     }
     textAt(dl, b.x + kInner, at.y + h * 0.5f, words, ink(p.text));
     [[maybe_unused]] ImGuiContext& g = *GImGui;
     IMGUI_TEST_ENGINE_ITEM_INFO(ImGui::GetItemID(), label,
                                 g.LastItemData.StatusFlags | ImGuiItemStatusFlags_Checkable |
-                                    (*on ? ImGuiItemStatusFlags_Checked : 0));
+                                    (shown ? ImGuiItemStatusFlags_Checked : 0));
     return pressed;
 }
 
-bool beginCombo(const char* id, std::string_view preview) {
+} // namespace
+
+bool check(const char* label, bool* on) {
+    const bool pressed = mark(label, *on, false);
+    if (pressed) {
+        *on = !*on;
+        ImGui::MarkItemEdited(ImGui::GetItemID());
+    }
+    return pressed;
+}
+
+bool radio(const char* label, bool on) { return mark(label, on, true); }
+
+bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float width = ImGui::CalcItemWidth();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 mark = ink(palette().textMuted);
     const float h = ImGui::GetFrameHeight();
     const std::string shown = ellipsize(preview, std::max(1.0f, width - ImGui::GetStyle().FramePadding.x - 24.0f), textWidth);
-    const bool open = ImGui::BeginCombo(id, shown.c_str(), ImGuiComboFlags_NoArrowButton);
+    [[maybe_unused]] ImGuiContext& g = *GImGui;
+    [[maybe_unused]] const ImGuiID item = ImGui::GetID(id);
+    const bool open = ImGui::BeginCombo(id, shown.c_str(), flags | ImGuiComboFlags_NoArrowButton);
+    // BeginCombo gives the tests its place and no name.
+    IMGUI_TEST_ENGINE_ITEM_INFO(item, id, open ? ImGuiItemStatusFlags_Openable | ImGuiItemStatusFlags_Opened : ImGuiItemStatusFlags_Openable);
     markAt(dl, ImVec2(at.x + width - 13.0f, at.y + h * 0.5f), icon::kChevronDown, mark);
     return open;
 }
 
-bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags) {
-    const Metrics& m = metrics();
+namespace {
+
+// The line and the handle of a slider, `track` wide.
+bool sliderTrack(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags, float track) {
     const Palette& p = palette();
     ImGuiContext& g = *GImGui;
-    const float spacing = m.itemSpacingX;
-    const float width = ImGui::CalcItemWidth();
-    const float h = ImGui::GetFrameHeight();
-    const float number = std::min(m.numberField, width * 0.5f);
-    const float track = std::max(16.0f, width - number - spacing);
     bool changed = false;
-    ImGui::BeginGroup();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     const ImGuiID item = w->GetID(id);
-    const ImRect box(w->DC.CursorPos, ImVec2(w->DC.CursorPos.x + track, w->DC.CursorPos.y + h));
+    const ImRect box(w->DC.CursorPos, ImVec2(w->DC.CursorPos.x + track, w->DC.CursorPos.y + ImGui::GetFrameHeight()));
     ImGui::ItemSize(box, ImGui::GetStyle().FramePadding.y);
-    if (ImGui::ItemAdd(box, item)) {
-        const bool hot = ImGui::ItemHoverable(box, item, g.LastItemData.ItemFlags);
-        const bool clicked = hot && ImGui::IsMouseClicked(ImGuiMouseButton_Left, ImGuiInputFlags_None, item);
-        if (clicked || g.NavActivateId == item) {
-            if (clicked) {
-                ImGui::SetKeyOwner(ImGuiKey_MouseLeft, item);
-            }
-            ImGui::SetActiveID(item, w);
-            ImGui::SetFocusID(item, w);
-            ImGui::FocusWindow(w);
-            g.ActiveIdUsingNavDirMask |= (1U << ImGuiDir_Left) | (1U << ImGuiDir_Right);
-        }
-        ImRect grab;
-        ImGui::RenderNavCursor(box, item);
-        changed = ImGui::SliderBehavior(box, item, ImGuiDataType_Float, value, &low, &high, format, flags, &grab);
-        if (changed) {
-            ImGui::MarkItemEdited(item);
-        }
-        const float midY = (box.Min.y + box.Max.y) * 0.5f;
-        w->DrawList->AddRectFilled(ImVec2(box.Min.x, midY - 2.0f), ImVec2(box.Max.x, midY + 2.0f), ink(p.track), 2.0f);
-        const float x = std::round(std::clamp((grab.Min.x + grab.Max.x) * 0.5f, box.Min.x + 4.0f, box.Max.x - 4.0f));
-        w->DrawList->AddRectFilled(ImVec2(x - 4.0f, midY - 8.0f), ImVec2(x + 4.0f, midY + 8.0f),
-                                   ink(hot && g.ActiveId != item ? p.focus : p.accent), m.radiusFrame);
-        IMGUI_TEST_ENGINE_ITEM_INFO(item, id, g.LastItemData.StatusFlags);
+    if (!ImGui::ItemAdd(box, item)) {
+        return false;
     }
+    const bool hot = ImGui::ItemHoverable(box, item, g.LastItemData.ItemFlags);
+    const bool clicked = hot && ImGui::IsMouseClicked(ImGuiMouseButton_Left, ImGuiInputFlags_None, item);
+    if (clicked || g.NavActivateId == item) {
+        if (clicked) {
+            ImGui::SetKeyOwner(ImGuiKey_MouseLeft, item);
+        }
+        ImGui::SetActiveID(item, w);
+        ImGui::SetFocusID(item, w);
+        ImGui::FocusWindow(w);
+        g.ActiveIdUsingNavDirMask |= (1U << ImGuiDir_Left) | (1U << ImGuiDir_Right);
+    }
+    ImRect grab;
+    ImGui::RenderNavCursor(box, item);
+    changed = ImGui::SliderBehavior(box, item, ImGuiDataType_Float, value, &low, &high, format, flags, &grab);
+    if (changed) {
+        ImGui::MarkItemEdited(item);
+    }
+    const float midY = (box.Min.y + box.Max.y) * 0.5f;
+    w->DrawList->AddRectFilled(ImVec2(box.Min.x, midY - 2.0f), ImVec2(box.Max.x, midY + 2.0f), ink(p.track), 2.0f);
+    const float x = std::round(std::clamp((grab.Min.x + grab.Max.x) * 0.5f, box.Min.x + 4.0f, box.Max.x - 4.0f));
+    w->DrawList->AddRectFilled(ImVec2(x - 4.0f, midY - 8.0f), ImVec2(x + 4.0f, midY + 8.0f),
+                               ink(hot && g.ActiveId != item ? p.focus : p.accent), metrics().radiusMark);
+    IMGUI_TEST_ENGINE_ITEM_INFO(item, id, g.LastItemData.StatusFlags);
+    return changed;
+}
+
+} // namespace
+
+bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags, Reach reach, float numberWidth) {
+    const Metrics& m = metrics();
+    const float spacing = numberWidth > 0.0f ? m.itemInnerX : m.itemSpacingX;
+    const float width = ImGui::CalcItemWidth();
+    const float number = std::min(numberWidth > 0.0f ? numberWidth : m.numberField, width * 0.5f);
+    ImGui::BeginGroup();
+    bool changed = sliderTrack(id, value, low, high, format, flags, std::max(16.0f, width - number - spacing));
     ImGui::SameLine(0.0f, spacing);
     ImGui::PushID(id);
     {
         MonoScope mono;
         ImGui::SetNextItemWidth(number);
-        changed = ImGui::DragFloat("##number", value, (high - low) / 300.0f, low, high, format,
+        const bool further = reach.high > reach.low;
+        changed = ImGui::DragFloat("##number", value, (high - low) / 300.0f, further ? reach.low : low, further ? reach.high : high, format,
                                    flags | ImGuiSliderFlags_AlwaysClamp) || changed;
     }
     ImGui::PopID();
@@ -685,7 +926,32 @@ bool slider(const char* id, float* value, float low, float high, const char* for
     return changed;
 }
 
+bool stops(const char* id, int* value, std::span<const char* const> names) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::CalcItemWidth();
+    const float last = static_cast<float>(names.size() - 1);
+    float v = static_cast<float>(*value);
+    ImGui::BeginGroup();
+    bool changed = sliderTrack(id, &v, 0.0f, last, "%.0f", ImGuiSliderFlags_NoInput, width);
+    const int now = std::clamp(static_cast<int>(std::lround(v)), 0, static_cast<int>(names.size()) - 1);
+    changed = changed && now != *value;
+    *value = now;
+    ImGui::PushFont(uiFont(), metrics().fontCaption);
+    const float line = ImGui::GetTextLineHeight();
+    const float midY = at.y + ImGui::GetFrameHeight() + line * 0.5f;
+    for (std::size_t i = 0; i < names.size(); ++i) { // the first at the left end, the last at the right, the others in the middle
+        const float part = last > 0.0f ? static_cast<float>(i) / last : 0.0f;
+        textAt(ImGui::GetWindowDrawList(), at.x + width * part - textWidth(names[i]) * part, midY, names[i], ink(palette().textMuted));
+    }
+    ImGui::PopFont();
+    ImGui::SetCursorScreenPos(ImVec2(at.x, midY - line * 0.5f));
+    ImGui::Dummy(ImVec2(width, line));
+    ImGui::EndGroup();
+    return changed;
+}
+
 void meter(float fraction, std::string_view number, ImU32 colour) {
+    const ReadingScope reading;
     const Metrics& m = metrics();
     const Palette& p = palette();
     const float width = ImGui::CalcItemWidth();
@@ -696,11 +962,11 @@ void meter(float fraction, std::string_view number, ImU32 colour) {
     ImGui::Dummy(ImVec2(width, h));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float top = at.y + (h - 8.0f) * 0.5f;
-    dl->AddRectFilled(ImVec2(at.x, top), ImVec2(at.x + bar, top + 8.0f), ink(p.track), m.radiusFrame);
+    dl->AddRectFilled(ImVec2(at.x, top), ImVec2(at.x + bar, top + 8.0f), ink(p.track), m.radiusMark);
     const float filled = std::clamp(fraction, 0.0f, 1.0f) * bar;
     if (filled >= 0.5f) {
         dl->AddRectFilled(ImVec2(at.x, top), ImVec2(at.x + filled, top + 8.0f), ink(colour != 0 ? colour : p.accentMuted),
-                          m.radiusFrame);
+                          m.radiusMark);
     }
     if (!number.empty()) {
         MonoScope mono;
@@ -727,20 +993,36 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     int out = -1;
     ImGui::PushID(id);
     const float body = std::max(20.0f, width - markRoom);
-    if (ImGui::InvisibleButton("##row", ImVec2(body, m.listRow), ImGuiButtonFlags_EnableNav)) {
+    const float tick = row.ticked != nullptr ? 16.0f + 8.0f : 0.0f;
+    if (tick > 0.0f) { // behind the row's own ground, drawn after it
+        ImGui::SetCursorScreenPos(ImVec2(at.x + tick, at.y));
+    }
+    if (ImGui::InvisibleButton("##row", ImVec2(std::max(20.0f, body - tick), m.listRow), ImGuiButtonFlags_EnableNav)) {
         out = kRowPressed;
     }
+    const ImGuiLastItemData line = GImGui->LastItemData;
     const bool hot = ImGui::IsItemHovered();
     if (row.tooltip != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        ImGui::SetTooltip("%s", row.tooltip);
+        ui::tooltip("%s", row.tooltip);
     }
     if (row.chosen || hot) {
         dl->AddRectFilled(ImVec2(at.x - 6.0f, at.y + 1.0f), ImVec2(at.x + width + 6.0f, at.y + m.listRow),
-                          ink(row.chosen ? p.selected : p.raised), m.radiusFrame);
+                          ink(row.chosen ? p.selected : p.raised), m.radiusMark);
     }
     ImGui::RenderNavCursor(ImRect(at, ImVec2(at.x + body, at.y + m.listRow)), ImGui::GetItemID());
     const float midY = at.y + m.listRow * 0.5f;
-    float x = at.x;
+    float x = at.x + tick;
+    if (row.ticked != nullptr) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + (m.listRow - ImGui::GetFrameHeight()) * 0.5f));
+        if (check("##ticked", row.ticked)) {
+            out = kRowTicked;
+        }
+    }
+    std::optional<ReadingScope> reading(std::in_place);
+    if (row.icon != nullptr) {
+        markAt(dl, ImVec2(x + kMark * 0.5f, midY), row.icon, ink(p.textMuted));
+        x += kMark + 8.0f;
+    }
     if (row.number > 0) {
         MonoScope mono;
         textAt(dl, x, midY, std::to_string(row.number), ink(p.textMuted));
@@ -748,12 +1030,19 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     }
     float right = at.x + body - (markRoom > 0.0f ? 6.0f : 0.0f);
     if (!row.detail.empty() && right - x > 120.0f) {
+        const bool alarm = row.detailTone == Tone::Warning || row.detailTone == Tone::Bad;
+        const ImU32 colour = ink(toneColour(row.detailTone == Tone::Plain ? Tone::Muted : row.detailTone));
         const std::string shown = ellipsize(row.detail, std::max(1.0f, (right - x) * 0.6f), textWidth);
         right -= textWidth(shown);
-        textAt(dl, right, midY, shown, ink(p.textMuted));
+        textAt(dl, right, midY, shown, colour);
+        if (alarm) {
+            right -= kMark + 6.0f;
+            markAt(dl, ImVec2(right + kMark * 0.5f, midY), icon::kWarning, colour, 14.0f);
+        }
         right -= 8.0f;
     }
     textAt(dl, x, midY, ellipsize(row.name, std::max(1.0f, right - x), textWidth), ink(toneColour(row.tone)));
+    reading.reset(); // its buttons are as faint as the card's lock makes them
     float markX = at.x + body + gapX;
     for (std::size_t i = 0; i < marks.size(); ++i) {
         const RowMark& k = marks[i];
@@ -761,7 +1050,7 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
             continue;
         }
         ImGui::SetCursorScreenPos(ImVec2(markX, at.y + (m.listRow - side) * 0.5f));
-        if (iconButton(k.id, k.glyph, k.tooltip, k.gate, p.textMuted)) {
+        if (iconButton(k.id, k.glyph, k.tooltip, k.gate, k.ink != 0 ? k.ink : p.textMuted)) {
             out = static_cast<int>(i);
         }
         markX += side + gapX;
@@ -769,7 +1058,32 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     ImGui::PopID();
     ImGui::SetCursorScreenPos(at);
     ImGui::Dummy(ImVec2(width, std::max(1.0f, m.listRow - spacing)));
+    GImGui->LastItemData = line;
     return out;
+}
+
+bool beginRows(const char* id, float most) {
+    const float out = 6.0f; // the ground of a chosen row goes this far past the row
+    const float width = ImGui::GetContentRegionAvail().x + 2.0f * out;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() - out);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(out, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(std::numeric_limits<float>::max(), most));
+    const bool open = ImGui::BeginChild(id, ImVec2(width, 0.0f), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    return open;
+}
+
+void headersRow() {
+    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
+    ImGui::TableHeadersRow();
+    ImGui::PopStyleColor(2);
+    // No lines between the names, but while the pointer is on a column's edge or moves it.
+    if (ImGuiTable* table = ImGui::GetCurrentTable(); table->HoveredColumnBorder == -1 && table->ResizedColumn == -1) {
+        table->Flags &= ~ImGuiTableFlags_BordersInnerV;
+    }
 }
 
 } // namespace avgen::ui::kit

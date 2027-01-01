@@ -1,4 +1,4 @@
-// ADR-3192: Studio's assistant looks at and imports from the folders the person lists in Settings > Claude > Readable
+// ADR-3192: Studio's assistant looks at and imports from the folders the person lists in Settings > Folders and files
 // folders. The real ControlPlane and its session, a home folder made here, and another project in it: what is allowed,
 // every way out of the folders, what stays closed whatever the setting says, and the tools that must not widen.
 
@@ -72,7 +72,7 @@ struct Studio {
     app::Engine engine{app::EngineMode::Offline};
     std::unique_ptr<ai::ControlPlane> plane;
 
-    explicit Studio(const std::string& name, bool desktop = false) {
+    explicit Studio(const std::string& name) {
         root = fs::canonical(testsupport::processTempDir()) / ("import_readable_" + name);
         fs::remove_all(root);
         home = root / "home";
@@ -80,7 +80,7 @@ struct Studio {
         other = shelf / "Other";
         open = root / "work" / "Mine";
         secret = root / "elsewhere";
-        for (const fs::path& d : {home / "Desktop", home / ".ssh", home / ".claude", open, secret, root / "prefs", root / "tmp"}) {
+        for (const fs::path& d : {home / "Desktop", home / "Downloads", home / ".ssh", home / ".claude", open, secret, root / "prefs", root / "tmp"}) {
             fs::create_directories(d);
         }
         put(other / "Other.json", R"({"format":"avgen-project","version":3})");
@@ -92,7 +92,6 @@ struct Studio {
         put(home / ".ssh" / "id_test", "not a key");
         env = ai::FileAccessEnv{home, home, root / "prefs", root / "tmp"};
         api::SessionOptions options = ai::studioSessionOptions();
-        if (desktop) options.permissions.settingsReadRoots = {home / "Desktop"};
         plane = std::make_unique<ai::ControlPlane>(engine, nullptr, std::move(options));
         read({"~/Documents/Projects Shelf"});
         plane->session().pump();
@@ -225,9 +224,9 @@ TEST_CASE("Outside the readable folders nothing is read, and a file there cannot
         return ai::toolErrorCodeName(r.error->code) + std::string(" ") + m + " " + r.error->recovery;
     };
     CHECK(message((s.secret / "there.glb").string()) == message((s.secret / "never.glb").string()));
-    CHECK(message((s.secret / "there.glb").string()).find("Settings > Claude > Readable folders") != std::string::npos);
+    CHECK(message((s.secret / "there.glb").string()).find("in Settings > Folders and files") != std::string::npos);
     // What the person is to be told: where to add the folder, or to attach the file instead.
-    CHECK(message((s.secret / "there.glb").string()).find("Add folder...") != std::string::npos);
+    CHECK(message((s.secret / "there.glb").string()).find("Add a folder...") != std::string::npos);
     CHECK(message((s.secret / "there.glb").string()).find("attach") != std::string::npos);
     CHECK(message((s.home / ".ssh" / "id_test").string()) == message((s.home / ".ssh" / "id_none").string()));
     // `..` is resolved first, from inside a readable folder and from the project.
@@ -346,12 +345,12 @@ TEST_CASE("What Settings can never open stays closed to the engine tools", "[ai]
 }
 
 TEST_CASE("Taking a folder out of the setting closes it at the next call, the Desktop too", "[ai][file-access][assets][adr3192]") {
-    Studio s("removed", true);
+    Studio s("removed");
     Studio::png(s.home / "Desktop" / "sky.png");
     const json desk{{"id", (s.home / "Desktop" / "sky.png").string()}};
     const json shelf{{"id", s.lantern().string()}};
     CHECK(s.call("asset.get", shelf).success);
-    CHECK_FALSE(s.call("asset.get", desk).success); // not listed: not read, though Studio knows the folder
+    CHECK_FALSE(s.call("asset.get", desk).success); // not listed: not read
     s.read({"~/Desktop"});
     CHECK(s.call("asset.get", desk).success);
     CHECK(codeOf(s.call("asset.get", shelf)) == "PERMISSION_DENIED");
@@ -434,7 +433,6 @@ TEST_CASE("A session with no readable folders is as it was", "[api][file-access]
     api::SessionOptions o;
     o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
     o.permissions.readRoots = {s.secret};
-    o.permissions.settingsReadRoots = {s.home / "Desktop"};
     auto made = api::Session::create(std::move(o), host);
     REQUIRE(made.has_value());
     (*made)->pump();
@@ -567,4 +565,228 @@ TEST_CASE("A note that is long is cut, one that is not text is not passed on, an
     // Empty text takes the note away.
     REQUIRE(s.call("asset.set_notes", json{{"id", imported.result.at("id")}, {"notes", ""}}).success);
     CHECK(notesOf(s, imported.result.at("id").get<std::string>()).is_null());
+}
+
+// ---- nothing but the project and the listed folders (ADR-3449) ----------------------------------------------------
+
+namespace {
+
+// Every call an assistant can make about one file or folder, and whether it was let through.
+std::map<std::string, std::string> asked(Studio& s, const fs::path& file) {
+    s.plane->setAgentMayChangeProject(true);
+    std::map<std::string, std::string> out;
+    const std::string f = file.string();
+    const std::string dir = file.parent_path().string();
+    for (const auto& [tool, args] : std::vector<std::pair<std::string, json>>{
+             {"asset.get", json{{"id", f}}},
+             {"asset.inspect", json{{"id", f}}},
+             {"asset.preview", json{{"id", f}}},
+             {"asset.import", json{{"file", f}}},
+             {"asset.list_importable", json{{"folder", dir}}},
+             {"asset.list_importable ", json{{"findFolder", "Kept"}, {"folder", dir}}},
+             {"files.list", json{{"folder", dir}}},
+             {"files.search", json{{"folder", dir}, {"text", "a"}}}}) {
+        const auto r = s.call(tool.back() == ' ' ? tool.substr(0, tool.size() - 1) : tool, args);
+        out[tool] = r.success ? "yes" : ai::toolErrorCodeName(r.error->code);
+    }
+    return out;
+}
+
+json nodePatch(const std::string& asset, const std::string& kind = "gltf") {
+    return json{{"document", "scene"},
+                {"patch", json::array({json{{"op", "add"}, {"path", "/nodes/-"},
+                                            {"value", json{{"name", "new"}, {"kind", kind}, {"asset", asset}}}}})}};
+}
+
+} // namespace
+
+TEST_CASE("Downloads, the Desktop and any other folder are the assistant's only while they are listed",
+          "[ai][file-access][assets][adr3449]") {
+    Studio s("only_listed");
+    for (const char* place : {"Downloads", "Desktop", "Movies"}) {
+        INFO(place);
+        const fs::path file = s.home / place / "stone.png";
+        Studio::png(file);
+        s.read({});
+        for (const auto& [tool, answer] : asked(s, file)) {
+            INFO(tool);
+            CHECK(answer == "PERMISSION_DENIED");
+        }
+        s.read({(s.home / place).string()});
+        for (const auto& [tool, answer] : asked(s, file)) {
+            INFO(tool);
+            CHECK(answer == "yes");
+        }
+        s.read({}); // no restart: the next call
+        for (const auto& [tool, answer] : asked(s, file)) {
+            INFO(tool);
+            CHECK(answer == "PERMISSION_DENIED");
+        }
+        // What it can tell the person, whether or not the file is there.
+        const auto there = s.call("asset.get", json{{"id", file.string()}});
+        const auto gone = s.call("asset.get", json{{"id", (s.home / place / "none.png").string()}});
+        for (const char* words : {"move the file into the project's folder or into Documents/AV Gen", "Add a folder...", "import"}) {
+            CHECK(there.error->recovery.find(words) != std::string::npos);
+        }
+        CHECK(there.error->recovery == gone.error->recovery);
+    }
+    CHECK(s.call("session.info", json::object()).result.at("permissions").at("readRoots") == json::array());
+}
+
+TEST_CASE("A listed Desktop is a listed folder like any other: its files are imported, never used where they are",
+          "[ai][file-access][assets][adr3449]") {
+    Studio s("desktop");
+    put(s.home / "Desktop" / "lamp.gltf", triangle("lamp.bin", "lamp.png").dump());
+    put(s.home / "Desktop" / "lamp.bin", triangleBin());
+    Studio::png(s.home / "Desktop" / "lamp.png");
+    s.read({"~/Desktop"});
+    const json args{{"name", "lamp"}, {"asset", (s.home / "Desktop" / "lamp.gltf").string()}};
+    CHECK(codeOf(s.call("scene.create_node", args)) == "PERMISSION_DENIED");
+    CHECK(s.call("asset.import", json{{"file", args.at("asset")}}).success);
+    CHECK(s.call("asset.list_importable", json::object()).result.at("files").size() == 1); // the project's own copy
+}
+
+TEST_CASE("A project file loose in Downloads, on the Desktop or in the home folder does not open that folder",
+          "[ai][file-access][assets][adr3449]") {
+    Studio s("loose");
+    for (const fs::path& place : {s.home / "Downloads", s.home / "Desktop", s.home / "Documents", s.home}) {
+        INFO(place);
+        Studio::png(place / "private.png");
+        REQUIRE(s.engine.saveComposition(place / "Loose.scene.json").has_value());
+        REQUIRE(s.engine.saveProject(place / "Loose.json").has_value());
+        s.plane->setProject(place);
+        s.read({});
+        for (const auto& [tool, answer] : asked(s, place / "private.png")) {
+            INFO(tool);
+            CHECK(answer == "PERMISSION_DENIED");
+        }
+        const auto listed = s.call("asset.list", json::object());
+        CHECK((!listed.success || listed.result.dump().find("private.png") == std::string::npos));
+        const api::PathPolicy policy(s.plane->session().permissions(), &s.engine, [&] { return s.plane->readAccessNow(); });
+        CHECK_FALSE(policy.forWrite((place / "new.json").string()).has_value());
+        CHECK(policy.searchRoots().empty());
+    }
+    // A project with a folder of its own in Downloads is a project like any other.
+    const fs::path own = s.home / "Downloads" / "Song";
+    fs::create_directories(own);
+    Studio::png(own / "mine.png");
+    REQUIRE(s.engine.saveProject(own / "Song.json").has_value());
+    s.plane->setProject(own);
+    CHECK(s.call("asset.get", json{{"id", (own / "mine.png").string()}}).success);
+    CHECK(codeOf(s.call("asset.get", json{{"id", (s.home / "Downloads" / "private.png").string()}})) == "PERMISSION_DENIED");
+}
+
+TEST_CASE("A folder is too wide to be a project's when it is, or holds, one of the Mac's own", "[ai][file-access][adr3449]") {
+    Studio s("wide");
+    const auto shared = ai::sharedFolders(s.env);
+    for (const fs::path& f : {fs::path("/"), fs::path("/Users"), fs::path("/Volumes/Disk"), s.root, s.home, s.home / "Desktop",
+                              s.home / "Downloads", s.home / "Documents", s.home / "Movies"}) {
+        INFO(f);
+        CHECK(ai::tooWideForAgents(f, shared));
+    }
+    fs::create_directory_symlink(s.home / "Downloads", s.root / "work" / "short");
+    CHECK(ai::tooWideForAgents(s.root / "work" / "short", shared));
+    for (const fs::path& f : {s.open, s.home / "Downloads" / "Song", s.home / "Documents" / "AV Gen", fs::path("/Volumes/Disk/Song")}) {
+        INFO(f);
+        CHECK_FALSE(ai::tooWideForAgents(f, shared));
+    }
+}
+
+TEST_CASE("A scene an assistant writes names no file outside the project, however it is spelled",
+          "[ai][file-access][assets][adr3449]") {
+    Studio s("patch");
+    s.read({});
+    Studio::png(s.home / "Downloads" / "sky.png");
+    put(s.home / "Downloads" / "m.gltf", triangle("m.bin", "m.png").dump());
+    put(s.open / "art" / "out" / "bad.gltf", triangle("ok.bin", (s.home / "Downloads" / "sky.png").string()).dump());
+    put(s.open / "art" / "out" / "climb.gltf", triangle("ok.bin", "../../../../home/Downloads/sky.png").dump());
+    json nested = s.engine.composition()->toJson();
+    nested["nodes"] = json::array({json{{"name", "n"}, {"kind", "gltf"}, {"asset", (s.home / "Downloads" / "m.gltf").string()}}});
+    put(s.open / "art" / "nested.scene.json", nested.dump());
+    fs::create_symlink(s.home / "Downloads" / "sky.png", s.open / "linked.png");
+    const json before = s.engine.composition()->toJson();
+    const auto map = [](const std::string& path) {
+        return json{{"document", "scene"}, {"patch", json::array({json{{"op", "add"}, {"path", "/environment/map"}, {"value", path}}})}};
+    };
+    const std::string down = (s.home / "Downloads").string();
+    for (json args : {nodePatch(down + "/m.gltf"), nodePatch(down + "/none.gltf"), nodePatch("../../home/Downloads/m.gltf"),
+                      nodePatch("art/out/bad.gltf"), nodePatch("art/out/climb.gltf"), nodePatch("art/nested.scene.json", "scene"),
+                      map(down + "/sky.png"), map("linked.png"), map("../../home/Downloads/sky.png")}) {
+        for (const bool dry : {true, false}) {
+            args["dryRun"] = dry;
+            INFO(args.dump());
+            const auto r = s.call("document.patch", args);
+            CHECK_FALSE(r.success);
+            CHECK(codeOf(r) == (args.dump().find("bad.gltf") != std::string::npos ? "UNSUPPORTED" : "PERMISSION_DENIED"));
+        }
+    }
+    CHECK(s.engine.composition()->toJson() == before);
+    const auto here = s.call("document.patch", nodePatch(down + "/m.gltf"));
+    const auto none = s.call("document.patch", nodePatch(down + "/none.gltf"));
+    CHECK(here.error->recovery == none.error->recovery);
+
+    // The project's own file, and one the scene had before, are as they were.
+    Studio::png(s.open / "sky.png");
+    CHECK(s.call("document.patch", map("sky.png")).success);
+    put(s.open / "models" / "ok.gltf", triangle("ok.bin", "ok.png").dump());
+    put(s.open / "models" / "ok.bin", triangleBin());
+    Studio::png(s.open / "models" / "ok.png");
+    const auto own = s.call("document.patch", nodePatch("models/ok.gltf"));
+    INFO(codeOf(own));
+    CHECK(own.success);
+}
+
+TEST_CASE("A name outside the project that a scene has already stays, and other changes to that scene go through",
+          "[ai][file-access][assets][adr3449]") {
+    Studio s("kept");
+    Studio::png(s.secret / "sky.png");
+    s.engine.composition()->setEnvironmentMap(s.secret / "sky.png");
+    REQUIRE(s.engine.composition()->toJson().dump().find("sky.png") != std::string::npos);
+    const auto r = s.call("document.patch",
+                          json{{"document", "scene"}, {"patch", json::array({json{{"op", "add"}, {"path", "/environment/intensity"}, {"value", 0.5}}})}});
+    INFO(codeOf(r));
+    CHECK(r.success);
+    CHECK(s.engine.composition()->toJson().dump().find((s.secret / "sky.png").string()) != std::string::npos);
+}
+
+TEST_CASE("What a script wrote in the project is no way out of it: a model, a world recipe, a project",
+          "[ai][file-access][assets][adr3449]") {
+    Studio s("scripted");
+    s.read({});
+    s.plane->setAgentMayChangeProject(true);
+    const std::string down = (s.home / "Downloads").string();
+    Studio::png(s.home / "Downloads" / "sky.png");
+    put(s.open / "art" / "out" / "bad.gltf", triangle("ok.bin", "../../../../home/Downloads/sky.png").dump());
+    CHECK(codeOf(s.call("scene.create_node", json{{"name", "x"}, {"asset", "art/out/bad.gltf"}})) == "PERMISSION_DENIED");
+    put(s.home / "Downloads" / "list.json", R"({"assets":[]})");
+    put(s.open / "art" / "one.recipe.json", json{{"world", "w"}, {"assetLibrary", down + "/list.json"}}.dump());
+    CHECK(codeOf(s.call("world.generate", json{{"recipe", "one"}})) == "PERMISSION_DENIED");
+    put(s.open / "art" / "list.json", json{{"assets", json::array({json{{"id", "a"}, {"category", "rock"}, {"file", down + "/m.glb"}}})}}.dump());
+    put(s.open / "art" / "two.recipe.json", json{{"world", "w"}, {"assetLibrary", "list.json"}}.dump());
+    CHECK(codeOf(s.call("world.generate", json{{"recipe", "two"}})) == "PERMISSION_DENIED");
+    put(s.open / "art" / "Other.json", R"({"format":"avgen-project","version":3})");
+    for (const char* tool : {"project.open", "project.validate", "project.validate_start"}) {
+        INFO(tool);
+        json args{{"path", (s.open / "art" / "Other.json").string()}};
+        if (std::string(tool) == "project.open") args["ifDirty"] = "discard";
+        CHECK(codeOf(s.call(tool, args)) == "PERMISSION_DENIED");
+    }
+}
+
+TEST_CASE("A refusal never says where a link in the project leads", "[ai][file-access][assets][adr3449]") {
+    Studio s("link_names");
+    s.read({});
+    fs::create_directories(s.open / "assets");
+    Studio::png(s.home / "Downloads" / "private name.png");
+    fs::create_symlink(s.home / "Downloads" / "private name.png", s.open / "assets" / "a.png");
+    fs::create_symlink(s.home / "Downloads" / "private name.png", s.open / "b.png");
+    const api::PathPolicy policy(s.plane->session().permissions(), &s.engine, [&] { return s.plane->readAccessNow(); });
+    for (const auto& r : {policy.forRead("asset://project/a.png"), policy.forRead((s.open / "b.png").string()),
+                          policy.forWrite((s.open / "b.png").string()), policy.forWrite((s.open / "assets" / "a.png").string())}) {
+        REQUIRE_FALSE(r.has_value());
+        const std::string all = r.error().message + r.error().recovery + r.error().details.dump();
+        INFO(all);
+        CHECK(all.find("private name") == std::string::npos);
+        CHECK(all.find("Downloads") == std::string::npos);
+    }
 }

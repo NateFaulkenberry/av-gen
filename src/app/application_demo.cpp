@@ -402,7 +402,7 @@ void DemoDriver::buildC2() {
                     r.pass("2a", fmt::format("{} delegation row(s) in the thread: {}", views.size(), [&] {
                                std::string out;
                                for (const ws::DelegationView& v : views) {
-                                   out += fmt::format("{}{} \"{}\" ({})", out.empty() ? "" : "; ", ws::agentChip(v.agent),
+                                   out += fmt::format("{}{} \"{}\" ({})", out.empty() ? "" : "; ", ws::agentLabel(v.agent),
                                                       demoClip(v.description, 50), v.state);
                                }
                                return out;
@@ -626,11 +626,11 @@ void DemoDriver::buildC2() {
             if (!r.recorded("3")) {
                 if (const std::optional<app::JournalOutcome> outcome = a.create_->outcomeOf(*it); outcome) {
                     const std::vector<ws::ChangeGroup> cg = ws::groupAffected(outcome->affected);
-                    const bool imported = rowsBy(cg, "Files", "engine") || rowsBy(cg, "Scene", "engine");
-                    const bool wired = rowsBy(cg, "Reactivity", "engine");
+                    const bool imported = rowsBy(cg, "Files", "engine") || rowsBy(cg, "Objects", "engine");
+                    const bool wired = rowsBy(cg, "Reactions", "engine");
                     std::string routes;
                     for (const ws::ChangeGroup& g : cg) {
-                        if (g.name == "Reactivity") {
+                        if (g.name == "Reactions") {
                             for (const ws::ChangeRow& row : g.rows) {
                                 routes += (routes.empty() ? "" : ", ") + row.label;
                             }
@@ -897,7 +897,7 @@ void DemoDriver::buildC2() {
                     r.fail("10a", "no finished iteration to read");
                     return true;
                 }
-                const ws::UsageSummary u = ws::usageSummary(it->n, outcome->byAgent, -1.0, {},
+                const ws::UsageSummary u = ws::usageSummary(outcome->byAgent, -1.0, {},
                                                             ws::WeeklyReading{outcome->weeklyBefore, outcome->weeklyAfter});
                 std::string rows;
                 for (const ws::UsageRowText& row : u.rows) {

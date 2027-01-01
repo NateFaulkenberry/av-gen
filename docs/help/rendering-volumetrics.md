@@ -15,7 +15,7 @@ parameters: scene/volumeDensity, scene/volumeMaxDistance, scene/horizonDensity, 
 
 There is **one** fog in AV Gen: `scene/volumeDensity` (0 – 2, **default 0**), a participating
 medium whose extinction is `volumeDensity × volumeAbsorption` per metre. It is drawn two ways, and
-they are the same air under the same law (ADR-705):
+they are the same air under the same law:
 
 - **The volumetric march**, out to `scene/volumeMaxDistance`: light is scattered towards the camera
   along every ray, and objects cast shadows through it.
@@ -27,7 +27,7 @@ cheap closed form. **With `volumeDensity` at zero, nothing is allocated and no p
 free.
 
 The old `scene/fogDensity` -- an exponential-squared fog with a density of its own, which agreed
-with the march at one distance and nowhere else -- was removed by ADR-705.
+with the march at one distance and nowhere else -- was removed.
 
 ## Horizon density
 

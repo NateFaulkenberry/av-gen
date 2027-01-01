@@ -2,11 +2,14 @@
 
 #include "core/log.hpp"
 #include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_viewer_logic.hpp"
 
@@ -17,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <utility>
 
 namespace avgen::ui::workspace {
@@ -397,11 +401,11 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
     bool onField = false;
     bool enter = false;
     bool deactivated = false;
-    ImGui::PushStyleColor(ImGuiCol_Border, palette().accent);
+    ImGui::PushStyleColor(ImGuiCol_Border, palette().warning);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
     // A card, not a bare field: the kit's inset and a group gap between the words and the status line (polish pass).
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kit::metrics().inset, kit::metrics().gapGroup + 2.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, kit::metrics().radiusPopup);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 6.0f));
     if (ImGui::Begin("##notes.field", nullptr, flags)) {
         onField = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
@@ -418,14 +422,13 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
         }
         std::string status;
         if (composer_.editing()) {
-            status = "Enter saves \xc2\xb7 Esc cancels";
+            status = "Editing the note";
         } else {
             const NoteDraft& d = composer_.draft();
             status = f.pickPending     ? std::string("Finding the node under it...")
                      : !d.node.empty() ? fmt::format("On {}", d.node)
                      : f.pickWhy.empty() ? std::string("No node")
                                          : f.pickWhy;
-            status += "  \xc2\xb7  Enter adds \xc2\xb7 Esc cancels";
         }
         // The status line in the caption size, wrapped inside the card (AlwaysAutoResize would otherwise widen the
         // card to a long "why no node" reason).
@@ -433,7 +436,7 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
         kit::caption(status);
         ImGui::PopTextWrapPos();
         if (!f.pickWhy.empty() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", f.pickWhy.c_str());
+            ui::tooltip("%s", f.pickWhy.c_str());
         }
     }
     ImGui::End();
@@ -469,25 +472,38 @@ void NotesController::drawListField() {
         ImGui::SetKeyboardFocusHere();
         f.focus = false;
     }
-    ImGui::SetNextItemWidth(std::max(160.0f, ImGui::GetContentRegionAvail().x - 260.0f));
-    const bool enter = ImGui::InputTextWithHint("##words", "A note on this moment", f.text.data(), f.text.size(),
-                                                ImGuiInputTextFlags_EnterReturnsTrue);
+    const float full = ImGui::GetContentRegionAvail().x;
+    const float number = 64.0f;
+    const float gap = kit::metrics().gapGroup;
+    const float words = ImGui::CalcTextSize("From").x + ImGui::CalcTextSize("To").x;
+    const float add = kit::buttonSize("Add", {.kind = kit::ButtonKind::Primary}).x;
+    ImGui::SetNextItemWidth(std::max(120.0f, full - words - number * 2.0f - add - gap * 6.0f));
+    bool enter = ImGui::InputTextWithHint("##words", "A note on this moment", f.text.data(), f.text.size(),
+                                          ImGuiInputTextFlags_EnterReturnsTrue);
     bool active = ImGui::IsItemActive();
     bool deactivated = ImGui::IsItemDeactivated();
-    ImGui::SameLine();
+    const auto seconds = [&](const char* label, const char* id, double& value, const char* tip) {
+        ImGui::SameLine(0.0f, gap);
+        ImGui::AlignTextToFramePadding();
+        muted(label);
+        ImGui::SameLine(0.0f, gap);
+        ImGui::SetNextItemWidth(number);
+        const kit::MonoScope mono;
+        const bool changed = ImGui::InputDouble(id, &value, 0.0, 0.0, "%.2f");
+        active = active || ImGui::IsItemActive();
+        deactivated = deactivated || ImGui::IsItemDeactivated();
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("%s", tip);
+        }
+        return changed;
+    };
     double from = d.time.value_or(0.0);
-    ImGui::SetNextItemWidth(80.0f);
-    if (ImGui::InputDouble("from", &from, 0.0, 0.0, "%.2f")) {
+    if (seconds("From", "##from", from, "Seconds")) {
         d.time = std::max(0.0, from);
     }
-    active = active || ImGui::IsItemActive();
-    deactivated = deactivated || ImGui::IsItemDeactivated();
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(80.0f);
-    ImGui::InputDouble("to (s)", &f.timeTo, 0.0, 0.0, "%.2f");
-    active = active || ImGui::IsItemActive();
-    deactivated = deactivated || ImGui::IsItemDeactivated();
-    muted("Enter adds \xc2\xb7 Esc cancels \xc2\xb7 to 0: a moment, not a range");
+    (void)seconds("To", "##to", f.timeTo, "Seconds; 0 is a moment, not a range");
+    ImGui::SameLine(0.0f, gap);
+    enter = kit::button("Add", {.kind = kit::ButtonKind::Primary}) || enter;
     ImGui::EndGroup();
     const bool onField = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     ImGui::PopID();
@@ -630,36 +646,114 @@ std::vector<const Note*> NotesController::shown() const {
     return out;
 }
 
+namespace {
+
+ImU32 penColour();
+ImU32 outlineColour();
+
+// A part that scrolls, on the ground of the region it is in.
+bool quietChild(const char* id, float height) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, 0);
+    const bool open = ImGui::BeginChild(id, ImVec2(0.0f, height), ImGuiChildFlags_None);
+    ImGui::PopStyleColor(2);
+    return open;
+}
+
+constexpr float kNoteRow = 30.0f;
+constexpr float kNoteLead = 27.0f; // from the row's left edge to its words
+
+} // namespace
+
+// One note: its number, its words (all of them, on as many lines as they need), what it is on, and its buttons.
 void NotesController::drawRow(const Note& n, float width) {
     const Palette& p = palette();
-    const NotesModel& notes = model->notes();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const bool selected = n.id == selected_;
-    const bool dim = n.status == "resolved";
+    const bool drawing = isDrawing(n);
+    const bool editing = !drawing && editing_ == n.id;
+    const NodeLink link = drawing ? NodeLink::None : nodeLink(n, host.nodeExists);
     const ImVec2 top = ImGui::GetCursorScreenPos();
-    const float lineH = ImGui::GetTextLineHeightWithSpacing();
-    const float discR = 10.0f;
-    const float textX = top.x + discR * 2.0f + 10.0f;
-    const bool editing = editing_ == n.id;
-
+    const float right = top.x + width;
+    const float midY = top.y + kNoteRow * 0.5f;
+    const float lineH = ImGui::GetTextLineHeight();
     ImGui::PushID(n.id.c_str());
-    // The background is drawn after the row is laid out (its height is known then); reserve a channel under it.
-    dl->ChannelsSplit(2);
+
+    // The buttons, at the end of the first line.
+    struct Act {
+        const char* label;
+        const char* icon;
+        std::string tooltip;
+        session::Gate gate;
+        bool on;
+        std::function<void()> run;
+    };
+    std::vector<Act> acts;
+    const auto off = [](std::string why) { return session::Gate{session::GateState::Disabled, std::move(why), {}}; };
+    if (drawing) {
+        if (n.outputFrame) {
+            acts.push_back({"Go to frame", kit::icon::kPlay, "Go to frame", session::Gate::ok(), false, [&] { goTo(n); }});
+        }
+        acts.push_back({"Delete", kit::icon::kTrash, "Delete", session::Gate::ok(), false, [&] { eraseDrawing(n.id); }});
+    } else {
+        // A time note made on a clip goes to that clip, on its frame; one made on the timeline moves the transport.
+        if (n.outputFrame || n.time) {
+            const char* label = n.kind != "time" && n.outputFrame ? "Go to frame" : "Go to time";
+            acts.push_back({label, kit::icon::kPlay, label, session::Gate::ok(), false, [&] { goTo(n); }});
+        }
+        acts.push_back({"Open in Inspect", kit::icon::kInspect, link == NodeLink::Snapped ? "Open " + n.node + " in Inspect" : std::string("Open in Inspect"),
+                        link == NodeLink::Removed                           ? off("The object is no longer in the scene")
+                        : link == NodeLink::Snapped && host.openInInspect ? session::Gate::ok()
+                                                                          : off("This note is not on an object"),
+                        false, [&] {
+                            host.openInInspect(n.node);
+                            selected_ = n.id;
+                        }});
+        if (link == NodeLink::None) {
+            const std::string sel = host.selectedNode ? host.selectedNode() : std::string{};
+            acts.push_back({"Snap to selected", kit::icon::kSnap, "Put it on " + sel, sel.empty() ? off("Select an object in Inspect first") : session::Gate::ok(), false,
+                            [this, id = n.id, sel] { model->record(model->notes().snap(id, sel)); }});
+        } else {
+            acts.push_back({"Unsnap", kit::icon::kSnap, "Take it off " + n.node, session::Gate::ok(), true, [this, id = n.id] { model->record(model->notes().unsnap(id)); }});
+        }
+        acts.push_back({"Edit", kit::icon::kEdit, "Edit", session::Gate::ok(), editing, [&] {
+                            editing_ = n.id;
+                            editFocus_ = true;
+                            copyText(editText_, n.text);
+                        }});
+        acts.push_back({"Delete", kit::icon::kTrash, "Delete", session::Gate::ok(), false, [this, id = n.id] { model->record(model->notes().remove(id)); }});
+    }
+    const float side = 26.0f;
+    const float high = kit::buttonSize("Delete", {.icon = kit::icon::kTrash, .wordless = true, .width = side}).y;
+    const float actsX = right - static_cast<float>(acts.size()) * (side + 4.0f) + 4.0f;
+
+    // What it is on: the moment, the picture or the place, the object.
+    std::string where = whereLabel(n);
+    if (const std::string m = momentLabel(n); !m.empty()) {
+        where = m + ", " + where;
+    }
+    const std::string object = link == NodeLink::Snapped ? n.node : link == NodeLink::Removed ? std::string("object removed") : std::string{};
+    const auto textW = [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; };
+    const bool under = width < 420.0f; // no room beside the words: on a line of its own
+    const float metaRoom = under ? width - kNoteLead : (actsX - 12.0f - top.x - kNoteLead) * 0.45f;
+    const float objectW = object.empty() ? 0.0f : std::min(textW(object), metaRoom * 0.5f) + 9.0f;
+    const std::string shownWhere = kit::ellipsize(where, std::max(1.0f, metaRoom - objectW), textW);
+    const std::string shownObject = object.empty() ? object : kit::ellipsize(object, std::max(1.0f, objectW - 9.0f), textW);
+    const float metaW = textW(shownWhere) + (object.empty() ? 0.0f : 9.0f + textW(shownObject));
+    const float wordsW = std::max(40.0f, (under ? actsX : actsX - 12.0f - metaW - 4.0f) - 12.0f - top.x - kNoteLead);
+
+    float bottom = top.y + kNoteRow;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->ChannelsSplit(2); // the chosen row's ground goes under it, once its height is known
     dl->ChannelsSetCurrent(1);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
-    ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y));
-    ImGui::PushTextWrapPos(top.x + width - 8.0f);
     if (editing) {
         typingAt_ = ImGui::GetFrameCount();
-        // In place (ADR-2650): Enter or a click away saves, Esc cancels.
+        // In place: Enter or a click away saves, Escape cancels.
+        ImGui::SetCursorScreenPos(ImVec2(top.x + kNoteLead - 6.0f, midY - ImGui::GetFrameHeight() * 0.5f));
         if (editFocus_) {
             ImGui::SetKeyboardFocusHere();
             editFocus_ = false;
         }
-        ImGui::SetNextItemWidth(width - (textX - top.x) - 8.0f);
-        const bool enter = ImGui::InputText("##edit", editText_.data(), editText_.size(),
-                                            ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SetNextItemWidth(actsX - 12.0f - top.x - kNoteLead + 6.0f);
+        const bool enter = ImGui::InputText("##edit", editText_.data(), editText_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
         const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         if (enter || ImGui::IsItemDeactivated()) {
             const ComposeEnd how = enter ? ComposeEnd::Enter : escape ? ComposeEnd::Escape : ComposeEnd::Blur;
@@ -672,160 +766,94 @@ void NotesController::drawRow(const Note& n, float width) {
             }
         }
     } else {
-        ImGui::PushStyleColor(ImGuiCol_Text, dim ? p.textMuted : p.text);
-        ImGui::TextUnformatted(n.text.empty() ? "(no words)" : n.text.c_str());
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            editing_ = n.id;
-            editFocus_ = true;
-            copyText(editText_, n.text);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Double-click to edit the words");
+        ImGui::SetCursorScreenPos(ImVec2(top.x + kNoteLead, midY - lineH * 0.5f));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wordsW);
+        ImGui::TextUnformatted(drawing ? "Drawing" : n.text.empty() ? "(no words)" : n.text.c_str());
+        ImGui::PopTextWrapPos();
+        bottom = std::max(bottom, ImGui::GetItemRectMax().y + (kNoteRow - lineH) * 0.5f);
+        if (!drawing && ImGui::IsItemHovered()) {
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                editing_ = n.id;
+                editFocus_ = true;
+                copyText(editText_, n.text);
+            }
+            ui::tooltip("Double-click to edit the words");
         }
     }
-    ImGui::PopTextWrapPos();
-
-    // What it is on: kind, node, moment, where, and what became of it.
-    const NodeLink link = nodeLink(n, host.nodeExists);
-    ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y));
-    {
-        std::string meta = fmt::format("{}", kindLabel(n.kind));
-        if (const std::string m = momentLabel(n); !m.empty()) {
-            meta += " \xc2\xb7 " + m;
+    if (!editing) {
+        const float metaX = under ? top.x + kNoteLead : actsX - 12.0f - metaW;
+        const float metaY = under ? bottom - (kNoteRow - lineH) * 0.5f + lineH * 0.5f + 3.0f : midY;
+        kit::textAt(dl, metaX, metaY, shownWhere, p.textMuted);
+        if (!object.empty()) {
+            kit::textAt(dl, metaX + textW(shownWhere) + 9.0f, metaY, shownObject, link == NodeLink::Removed ? p.warning : p.accent);
         }
-        meta += " \xc2\xb7 " + whereLabel(n);
-        if (const auto& its = model->log().iterations(); !n.iteration.empty()) {
-            for (const Iteration& it : its) {
-                if (it.id == n.iteration) {
-                    meta += fmt::format(" \xc2\xb7 made on #{}", it.n);
-                    break;
-                }
-            }
-        }
-        muted(meta);
-        ImGui::SameLine();
-        if (link == NodeLink::Snapped) {
-            ImGui::PushStyleColor(ImGuiCol_Text, p.accent);
-            ImGui::TextUnformatted(n.node.c_str());
-            ImGui::PopStyleColor();
-        } else if (link == NodeLink::Removed) {
-            ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
-            ImGui::TextUnformatted("node removed");
-            ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("'%s' is no longer in the scene. The note keeps its place and its words.", n.node.c_str());
-            }
-        } else {
-            muted("no node");
-        }
-        if (n.status == "sent") {
-            ImGui::SameLine();
-            int sentN = 0;
+        bottom = under ? metaY + lineH * 0.5f + 7.0f : bottom;
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(metaX, metaY - lineH), ImVec2(metaX + metaW, metaY + lineH))) {
+            std::string tip = fmt::format("{} on {}", drawing ? "A drawing" : n.kind == "region" ? "An area" : n.kind == "pin" ? "A point" : "A moment", where);
             for (const Iteration& it : model->log().iterations()) {
-                if (it.id == n.sentIn) {
-                    sentN = it.n;
+                if (!n.iteration.empty() && it.id == n.iteration) {
+                    tip += fmt::format(", made on iteration {}", it.n);
                 }
             }
-            muted(sentN > 0 ? fmt::format("\xc2\xb7 sent with #{}", sentN) : std::string("\xc2\xb7 sent"));
-        } else if (n.status == "resolved") {
-            ImGui::SameLine();
-            muted("\xc2\xb7 resolved");
-        }
-    }
-
-    // Actions.
-    ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y + 2.0f));
-    if (n.kind == "time" && n.time) {
-        // A time note made on a clip goes to that clip, on its frame; one made on the timeline moves the transport.
-        if (ImGui::SmallButton("Go to time")) {
-            if (n.outputFrame && !n.outputJob.empty() && host.seekClip) {
-                host.seekClip(n);
-            } else if (host.seekTo) {
-                host.seekTo(*n.time);
+            if (link == NodeLink::Snapped) {
+                tip += "\nOn " + n.node;
+            } else if (link == NodeLink::Removed) {
+                tip += fmt::format("\n\"{}\" is no longer in the scene. The note keeps its place and its words.", n.node);
             }
-            selected_ = n.id;
+            ui::tooltip("%s", tip.c_str());
         }
-        ImGui::SameLine();
-    } else if (n.outputFrame) {
-        if (ImGui::Button("Go to frame") && host.seekClip) {
-            host.seekClip(n);
-            selected_ = n.id;
-        }
-        ImGui::SameLine();
-    } else if (n.time) {
-        if (ImGui::SmallButton("Go to time") && host.seekTo) {
-            host.seekTo(*n.time);
-            selected_ = n.id;
-        }
-        ImGui::SameLine();
     }
-    {
-        const bool canOpen = link == NodeLink::Snapped && host.openInInspect;
-        ImGui::BeginDisabled(!canOpen);
-        if (ImGui::SmallButton("Open in Inspect") && canOpen) {
-            host.openInInspect(n.node);
-            selected_ = n.id;
+    std::function<void()> pressed;
+    float x = actsX;
+    for (const Act& a : acts) {
+        ImGui::SetCursorScreenPos(ImVec2(x, midY - high * 0.5f));
+        if (kit::button(a.label, {.kind = kit::ButtonKind::Quiet, .icon = a.icon, .tooltip = a.tooltip.c_str(), .wordless = true, .on = a.on, .ink = a.on ? p.accent : 0, .width = side}, a.gate)) {
+            pressed = a.run;
         }
-        ImGui::EndDisabled();
-        if (!canOpen && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("%s", link == NodeLink::Removed ? "The node is no longer in the scene."
-                                                              : "This note is not snapped to a node.");
-        }
-        ImGui::SameLine();
+        x += side + 4.0f;
     }
-    if (link == NodeLink::None) {
-        const std::string sel = host.selectedNode ? host.selectedNode() : std::string{};
-        ImGui::BeginDisabled(sel.empty());
-        if (ImGui::SmallButton("Snap to selected")) {
-            model->record(model->notes().snap(n.id, sel));
-        }
-        ImGui::EndDisabled();
-        if (sel.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Select a node in Inspect first.");
-        }
-    } else if (ImGui::SmallButton("Unsnap")) {
-        model->record(model->notes().unsnap(n.id));
+    const ImVec2 c(top.x + 9.0f, midY);
+    if (drawing) {
+        dl->AddCircleFilled(c, 9.0f, outlineColour());
+        dl->AddCircleFilled(c, 7.0f, penColour());
+    } else {
+        dl->AddCircleFilled(c, 9.0f, n.author == "person" ? p.warning : p.agent);
+        const kit::StrongScope strong;
+        const std::string number = std::to_string(model->notes().numberOf(n.id));
+        kit::textAt(dl, c.x - textW(number) * 0.5f, c.y, number, p.ground);
     }
-    ImGui::SameLine();
-    if (!editing && ImGui::SmallButton("Edit")) {
-        editing_ = n.id;
-        editFocus_ = true;
-        copyText(editText_, n.text);
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Delete")) {
-        model->record(model->notes().remove(n.id));
-    }
-    ImGui::Dummy(ImVec2(0.0f, 4.0f));
-    ImGui::EndGroup();
-    const ImVec2 bottom = ImGui::GetItemRectMax();
     dl->ChannelsSetCurrent(0);
-    const ImVec2 a(top.x, top.y);
-    const ImVec2 b(top.x + width, bottom.y);
-    if (selected) {
-        dl->AddRectFilled(a, b, p.selected, 4.0f);
+    const ImVec2 end(right, bottom);
+    if (n.id == selected_) {
+        dl->AddRectFilled(ImVec2(top.x - 4.0f, top.y + 1.0f), ImVec2(end.x, end.y), p.selected, kit::metrics().radiusCard);
     }
-    dl->AddLine(ImVec2(a.x, b.y), ImVec2(b.x, b.y), p.border);
-    const ImU32 fill = n.author == "person" ? p.accent : p.agent;
-    const ImVec2 c(top.x + discR + 4.0f, top.y + discR + 6.0f);
-    dl->AddCircleFilled(c, discR, dim ? p.control : fill);
-    const std::string number = std::to_string(notes.numberOf(n.id));
-    const ImVec2 sz = ImGui::CalcTextSize(number.c_str());
-    dl->AddText(ImVec2(c.x - sz.x * 0.5f, c.y - sz.y * 0.5f), dim ? p.textMuted : p.ground, number.c_str());
+    dl->AddLine(top, ImVec2(right, top.y), p.line);
     dl->ChannelsMerge();
-    // A click on the row (not on a button) selects it.
-    if (ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
+    // A click on the row, not on one of its buttons, chooses it and shows what it is on.
+    if (!pressed && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(top, end) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
         selected_ = n.id;
-        if (n.world && host.frameScene) { // a scene note: the click brings its place into view
+        if (n.world && host.frameScene) {
             host.frameScene(*n.world, n.node);
         }
-        if (n.outputFrame && host.seekClip) { // a clip note: the click puts the playhead on its frame (ADR-2730)
+        if (n.outputFrame && host.seekClip) {
             host.seekClip(n);
         }
     }
+    ImGui::SetCursorScreenPos(top);
+    ImGui::Dummy(ImVec2(width, std::max(1.0f, bottom - top.y - ImGui::GetStyle().ItemSpacing.y)));
     ImGui::PopID();
-    (void)lineH;
+    if (pressed) { // last: it may take the note away
+        pressed();
+    }
+}
+
+void NotesController::goTo(const Note& n) {
+    selected_ = n.id;
+    if (n.outputFrame && host.seekClip && (n.kind != "time" || !n.outputJob.empty())) {
+        host.seekClip(n);
+    } else if (n.time && host.seekTo) {
+        host.seekTo(*n.time);
+    }
 }
 
 void NotesController::beginTimeNote() {
@@ -855,17 +883,13 @@ float NotesController::listHeight(float cap) const {
         return 0.0f;
     }
     const bool listField = field_ && field_->surface == Surface::List && !field_->script;
-    std::size_t rows = 0;
-    std::size_t drawings = 0;
-    for (const Note* n : shown()) {
-        ++rows;
-        drawings += isDrawing(*n) ? 1 : 0;
-    }
+    const std::size_t rows = shown().size();
     if (rows == 0 && !listField) {
         return 0.0f;
     }
-    const float fieldH = listField ? ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() + 8.0f : 0.0f;
-    return std::min(cap, fieldH + (rows > 0 ? 8.0f + 66.0f * static_cast<float>(rows - drawings) + 50.0f * static_cast<float>(drawings) : 0.0f));
+    const float fieldH = listField ? ImGui::GetFrameHeight() + 10.0f : 0.0f;
+    const float list = rows == 0 ? 0.0f : rows == listRows_ ? listH_ : 30.0f * static_cast<float>(rows); // as last drawn
+    return std::min(cap, kListHead + fieldH + list);
 }
 
 void NotesController::drawList(float height) {
@@ -874,18 +898,36 @@ void NotesController::drawList(float height) {
     }
     // The open notes sit above the message box: the list grows with each note up to `height`, then scrolls. A note leaves it
     // when it is sent with a message (it stays stored with that request).
-    if (ImGui::BeginChild("notes-list", ImVec2(0.0f, height), ImGuiChildFlags_None)) {
-        drawListField();
-        const float width = ImGui::GetContentRegionAvail().x;
-        for (const Note* n : shown()) {
-            if (isDrawing(*n)) {
-                drawDrawingRow(*n, width - 4.0f);
-            } else {
-                drawRow(*n, width - 4.0f);
-            }
-        }
+    const Palette& p = palette();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const std::vector<const Note*> rows = shown();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddLine(ImVec2(ImGui::GetWindowPos().x, at.y), ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), at.y), p.line); // from one side of the column to the other
+    const float midY = at.y + kListHead * 0.5f;
+    float x = at.x;
+    {
+        const kit::StrongScope strong;
+        kit::textAt(dl, x, midY, "Notes", p.text);
+        x += ImGui::CalcTextSize("Notes").x + 9.0f;
     }
-    ImGui::EndChild();
+    if (!rows.empty()) {
+        kit::textAt(dl, x, midY, fmt::format("{} go{} with your next message", rows.size(), rows.size() == 1 ? "es" : ""), p.textMuted);
+    }
+    ImGui::Dummy(ImVec2(width, std::max(1.0f, kListHead - ImGui::GetStyle().ItemSpacing.y)));
+    drawListField();
+    const float rest = at.y + height - ImGui::GetCursorScreenPos().y;
+    if (rest > 1.0f && quietChild("notes-list", rest)) {
+        const float top = ImGui::GetCursorPosY();
+        for (const Note* n : rows) {
+            drawRow(*n, ImGui::GetContentRegionAvail().x);
+        }
+        listRows_ = rows.size();
+        listH_ = ImGui::GetCursorPosY() - top;
+    }
+    if (rest > 1.0f) {
+        ImGui::EndChild();
+    }
 }
 
 // ---- results ---------------------------------------------------------------------------------------------------------
@@ -1360,80 +1402,27 @@ void NotesController::eraseDrawings(const std::string& job) {
     });
 }
 
-void NotesController::drawDrawingRow(const Note& n, float width) {
-    const Palette& p = palette();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 top = ImGui::GetCursorScreenPos();
-    const float discR = 10.0f;
-    const float textX = top.x + discR * 2.0f + 10.0f;
-    const bool selected = n.id == selected_;
-    ImGui::PushID(n.id.c_str());
-    dl->ChannelsSplit(2);
-    dl->ChannelsSetCurrent(1);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
-    ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y));
-    ImGui::TextUnformatted("Drawing");
-    ImGui::SameLine();
-    {
-        std::string meta;
-        if (const std::string m = momentLabel(n); !m.empty()) {
-            meta += "\xc2\xb7 " + m + " ";
-        }
-        meta += "\xc2\xb7 " + whereLabel(n);
-        muted(meta);
+// One drawing away, as one step of the app's undo.
+void NotesController::eraseDrawing(const std::string& id) {
+    model->record(model->notes().remove(id));
+    if (host.recordEdit) {
+        CreateModel* m = model;
+        const std::uint64_t resets = m->resets();
+        host.recordEdit("Erase Drawing", {id}, [m, resets, id](bool forward) {
+            if (m->resets() != resets) {
+                return;
+            }
+            const Note* note = m->notes().find(id);
+            if (note == nullptr) {
+                return;
+            }
+            if (!forward && note->status == "deleted") {
+                m->record(m->notes().reopen(id));
+            } else if (forward && note->status == "open") {
+                m->record(m->notes().remove(id));
+            }
+        });
     }
-    ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y + 2.0f));
-    if (n.outputFrame) {
-        if (ImGui::SmallButton("Go to frame") && host.seekClip) {
-            host.seekClip(n);
-            selected_ = n.id;
-        }
-        ImGui::SameLine();
-    }
-    if (ImGui::SmallButton("Delete")) {
-        const std::string id = n.id;
-        model->record(model->notes().remove(id));
-        if (host.recordEdit) {
-            CreateModel* m = model;
-            const std::uint64_t resets = m->resets();
-            host.recordEdit("Erase Drawing", {id}, [m, resets, id](bool forward) {
-                if (m->resets() != resets) {
-                    return;
-                }
-                const Note* note = m->notes().find(id);
-                if (note == nullptr) {
-                    return;
-                }
-                if (!forward && note->status == "deleted") {
-                    m->record(m->notes().reopen(id));
-                } else if (forward && note->status == "open") {
-                    m->record(m->notes().remove(id));
-                }
-            });
-        }
-    }
-    ImGui::Dummy(ImVec2(0.0f, 4.0f));
-    ImGui::EndGroup();
-    const ImVec2 bottom = ImGui::GetItemRectMax();
-    dl->ChannelsSetCurrent(0);
-    const ImVec2 a(top.x, top.y);
-    const ImVec2 b(top.x + width, bottom.y);
-    if (selected) {
-        dl->AddRectFilled(a, b, p.selected, 4.0f);
-    }
-    dl->AddLine(ImVec2(a.x, b.y), ImVec2(b.x, b.y), p.border);
-    const ImVec2 c(top.x + discR + 4.0f, top.y + discR + 6.0f);
-    dl->AddCircleFilled(c, discR, outlineColour());
-    dl->AddCircleFilled(c, discR - 2.0f, penColour());
-    dl->ChannelsMerge();
-    if (ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
-        selected_ = n.id;
-        if (n.outputFrame && host.seekClip) {
-            host.seekClip(n);
-        }
-    }
-    ImGui::PopID();
 }
 
 } // namespace avgen::ui::workspace

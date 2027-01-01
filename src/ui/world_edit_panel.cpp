@@ -2,14 +2,23 @@
 
 #include "ui/style.hpp"
 #include "ui/world_context_menu.hpp"
+#include "ui/kit/controls.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/tokens.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/theme.hpp"
 
 #include "core/log.hpp"
 
 #include "scene/composition.hpp"
 
+#include <fmt/format.h>
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdio>
 #include <functional>
@@ -53,7 +62,7 @@ void drawSwatch(const assets::AssetDescriptor& asset, float tallest, float side)
     ImDrawList* list = ImGui::GetWindowDrawList();
     const ImVec2 lo = ImGui::GetCursorScreenPos();
     const ImVec2 hi(lo.x + side, lo.y + side);
-    list->AddRectFilled(lo, hi, IM_COL32(30, 33, 38, 255), 3.0f);
+    list->AddRectFilled(lo, hi, ImGui::GetColorU32(palette().control), 3.0f);
     const float fraction =
         tallest > 0.01f ? std::clamp(asset.effectiveHeight() / tallest, 0.06f, 1.0f) : 0.5f;
     const float barTop = hi.y - (side - 6.0f) * fraction - 3.0f;
@@ -63,182 +72,107 @@ void drawSwatch(const assets::AssetDescriptor& asset, float tallest, float side)
         // A ring for anything that glows, because in this world that is the single most important
         // fact about a species and it is invisible in a name.
         list->AddCircle(ImVec2((lo.x + hi.x) * 0.5f, lo.y + side * 0.22f), side * 0.12f,
-                        IM_COL32(255, 236, 170, 220), 0, 1.6f);
+                        ImGui::GetColorU32(palette().warning), 0, 1.6f);
     }
-    list->AddRect(lo, hi, IM_COL32(70, 74, 82, 255), 3.0f);
+    list->AddRect(lo, hi, ImGui::GetColorU32(palette().line), 3.0f);
     ImGui::Dummy(ImVec2(side, side));
 }
 
-// An eye, a padlock and a star, drawn rather than typed. The UI's font is ImGui's default, which is
-// ASCII only, so the symbols a layer list is actually read by cannot be written as text -- and a
-// column of the letters "V", "L" and "H" is not a thing anyone scans. Returns true when clicked.
-enum class Icon : std::uint8_t { Eye, Padlock, Star };
-
-bool iconToggle(const char* id, bool on, Icon icon, const char* tooltip) {
-    const float side = ImGui::GetFrameHeight() * 0.78f;
-    const ImVec2 lo = ImGui::GetCursorScreenPos();
-    const bool clicked = ImGui::InvisibleButton(id, ImVec2(side, side));
-    const bool hovered = ImGui::IsItemHovered();
-    if (hovered && tooltip != nullptr) {
-        tooltipUnformatted(tooltip);
+std::string named(std::string_view word) {
+    std::string out(word);
+    if (!out.empty() && out[0] >= 'a' && out[0] <= 'z') {
+        out[0] = static_cast<char>(out[0] - 'a' + 'A');
     }
-    // Off is dim rather than absent: an empty cell reads as "this row has no eye", and the artist
-    // then cannot find the thing they hid.
-    const ImU32 colour = on ? (hovered ? IM_COL32(235, 238, 245, 255) : IM_COL32(196, 202, 212, 255))
-                            : (hovered ? IM_COL32(150, 154, 162, 255) : IM_COL32(92, 96, 104, 255));
-    ImDrawList* list = ImGui::GetWindowDrawList();
-    const ImVec2 c(lo.x + side * 0.5f, lo.y + side * 0.5f);
-    if (icon == Icon::Eye) {
-        if (on) {
-            list->AddCircle(c, side * 0.30f, colour, 0, 1.4f);
-            list->AddCircleFilled(c, side * 0.12f, colour);
-        } else {
-            // A shut lid: the eye's outline flattened to the line it closes to.
-            list->AddLine(ImVec2(lo.x + side * 0.16f, c.y), ImVec2(lo.x + side * 0.84f, c.y), colour, 1.6f);
-        }
-        return clicked;
-    }
-    if (icon == Icon::Star) {
-        // Five points, filled when it is a hero and outlined when it is not, so the row reads at a
-        // glance the way the eye does: the shape is always there, and only the fill changes.
-        constexpr int kPoints = 5;
-        constexpr float kTurn = 3.14159265f * 2.0f / static_cast<float>(kPoints);
-        const float outer = side * 0.42f;
-        const float inner = outer * 0.42f;
-        for (int i = 0; i < kPoints * 2; ++i) {
-            const float radius = (i % 2 == 0) ? outer : inner;
-            const float angle = -3.14159265f * 0.5f + static_cast<float>(i) * kTurn * 0.5f;
-            list->PathLineTo(ImVec2(c.x + std::cos(angle) * radius, c.y + std::sin(angle) * radius));
-        }
-        if (on) {
-            list->PathFillConvex(colour);   // a concave path, but at this size the difference is
-        } else {                            // under a pixel and the alternative is a triangulator
-            list->PathStroke(colour, ImDrawFlags_Closed, 1.3f);
-        }
-        return clicked;
-    }
-
-    const ImVec2 bodyLo(c.x - side * 0.26f, c.y - side * 0.02f);
-    const ImVec2 bodyHi(c.x + side * 0.26f, c.y + side * 0.34f);
-    list->AddRectFilled(bodyLo, bodyHi, colour, 1.5f);
-    // The shackle. Closed it sits centred on the body; open it is swung clear to one side, which is
-    // the difference a padlock is recognised by at this size.
-    const float shackleX = on ? c.x : c.x + side * 0.22f;
-    constexpr float kPi = 3.14159265f; // IM_PI lives in imgui_internal.h, which this does not include
-    list->PathArcTo(ImVec2(shackleX, bodyLo.y), side * 0.17f, kPi, kPi * 2.0f);
-    list->PathStroke(colour, 0, 1.5f);
-    return clicked;
+    return out;
 }
 
-void helpMarker(const char* text) {
-    ImGui::SameLine();
-    ImGui::TextDisabled("(?)");
-    if (ImGui::IsItemHovered()) {
-        tooltip("%s", text);
+session::Gate off(std::string why) { return session::Gate{session::GateState::Disabled, std::move(why), {}}; }
+
+void tip(const char* text) {
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        tooltipUnformatted(text);
     }
 }
 
 } // namespace
 
 void WorldEditPanel::draw(app::Engine& engine, WorldEditor& editor, const assets::AssetLibrary* library) {
-    drawModeBar(engine, editor);
-    ImGui::Separator();
+    // The mode is the thing that changes what every click does, so it is always in the same place, as wide as the panel.
+    static constexpr kit::Segment kModes[] = {{.label = "Select", .tooltip = "Click things, move them, put them in groups (Q)"},
+                                              {.label = "Place", .tooltip = "Paint things into the world (B)"}};
+    ImGui::SetNextItemWidth(-1.0f);
+    if (const int pressed = kit::segmented("mode", kModes, 2, editor.mode == EditorMode::Place ? 1 : 0, 2); pressed >= 0) {
+        editor.mode = pressed == 1 ? EditorMode::Place : EditorMode::Select;
+    }
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
     if (editor.mode == EditorMode::Place) {
         drawPalette(editor, library);
-        ImGui::Separator();
         drawBrush(editor);
     } else {
+        drawModeBar(engine, editor);
         drawSelection(engine, editor);
     }
-    ImGui::Separator();
     drawObjects(engine, editor);
-    ImGui::Separator();
     drawHistory(engine, editor);
 }
 
 void WorldEditPanel::drawModeBar(app::Engine& engine, WorldEditor& editor) {
-    // Two buttons the size of the panel, always in the same place, always saying which one is on.
-    // §43's "visible state": the mode is the thing that changes what every click does, so it cannot
-    // be a line of text somewhere.
-    const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-    const auto modeButton = [&](const char* label, EditorMode want, const char* shortcut) {
-        const bool on = editor.mode == want;
-        if (on) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.46f, 0.30f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.52f, 0.34f, 1.0f));
-        }
-        if (ImGui::Button(label, ImVec2(width, 0.0f))) {
-            editor.mode = want;
-        }
-        if (on) {
-            ImGui::PopStyleColor(2);
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("%s", shortcut);
-        }
-    };
-    modeButton("Select", EditorMode::Select, "Q -- click objects, move them, group them");
-    ImGui::SameLine();
-    modeButton("Place", EditorMode::Place, "B -- paint assets into the world");
-
-    if (editor.mode == EditorMode::Select) {
-        int gizmo = static_cast<int>(editor.gizmoMode);
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::Combo("##gizmo", &gizmo, "Move (2)\0Rotate (3)\0Scale (4)\0")) {
-            editor.gizmoMode = static_cast<GizmoMode>(gizmo);
-        }
-        ImGui::Checkbox("Local space", &editor.localSpace);
-        helpMarker("Move along the object's own axes rather than the world's. X toggles it.");
-        // Three snap fields on one row, which is a row until the left dock is dragged in. At 1000
-        // points the third ("Step", the scale snap) was drawn entirely outside the panel: not
-        // truncated, absent, and with no horizontal scrollbar to reach it. The row wraps instead.
-        const float snapStart = ImGui::GetCursorPosX();
-        ImGui::SetNextItemWidth(70.0f);
-        ImGui::DragFloat("Grid", &editor.snap.move, 0.05f, 0.0f, 50.0f, "%.2f m");
-        helpMarker("0 is off. With a grid set, a move lands on multiples of it.");
-        sameLineOrWrap(labelledItemWidth(70.0f, "Angle"), snapStart);
-        ImGui::SetNextItemWidth(70.0f);
-        ImGui::DragFloat("Angle", &editor.snap.rotate, 1.0f, 0.0f, 90.0f, "%.0f deg");
-        sameLineOrWrap(labelledItemWidth(70.0f, "Step"), snapStart);
-        ImGui::SetNextItemWidth(70.0f);
-        ImGui::DragFloat("Step", &editor.snap.scale, 0.01f, 0.0f, 1.0f, "%.2fx");
-    }
     static_cast<void>(engine);
+    if (kit::beginCard({.id = "Move and turn", .title = "Move and turn"})) {
+        static constexpr kit::Segment kTools[] = {{.label = "Move", .tooltip = "2"}, {.label = "Rotate", .tooltip = "3"}, {.label = "Scale", .tooltip = "4"}};
+        (void)kit::fieldRow("Tool");
+        if (const int pressed = kit::segmented("tool", kTools, 3, static_cast<int>(editor.gizmoMode), 3); pressed >= 0) {
+            editor.gizmoMode = static_cast<GizmoMode>(pressed);
+        }
+        (void)kit::fieldRow("Axes");
+        kit::check("The object's own", &editor.localSpace);
+        kit::rowTip("Moves it along its own sides, not the world's (X)");
+        (void)kit::fieldRow("Snap to");
+        const float each = std::floor((ImGui::CalcItemWidth() - 12.0f) / 3.0f);
+        kit::number("##grid", &editor.snap.move, 0.0f, 50.0f, "%.2f m", each, 0.05f);
+        tip("A move lands on a multiple of it. 0 is off.");
+        ImGui::SameLine(0.0f, 6.0f);
+        kit::number("##angle", &editor.snap.rotate, 0.0f, 90.0f, "%.0f deg", each, 1.0f);
+        tip("A turn lands on a multiple of it. 0 is off.");
+        ImGui::SameLine(0.0f, 6.0f);
+        kit::number("##step", &editor.snap.scale, 0.0f, 1.0f, "%.2fx", each, 0.01f);
+        tip("A size lands on a multiple of it. 0 is off.");
+    }
+    kit::endCard();
 }
 
 void WorldEditPanel::drawPalette(WorldEditor& editor, const assets::AssetLibrary* library) {
-    if (library == nullptr || library->size() == 0) {
-        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "No asset library loaded.");
-        ImGui::TextWrapped("The World Builder finds one at start-up; without a manifest there is "
-                           "nothing to paint with.");
+    const bool none = library == nullptr || library->size() == 0;
+    const kit::Heading state = !editor.brushAssetId.empty() ? kit::Heading{.text = editor.brushAssetId, .dot = 1} : kit::Heading{.text = "Nothing chosen"};
+    if (!kit::beginCard({.id = "Paint with", .title = "Paint with", .state = state})) {
+        kit::endCard();
+        return;
+    }
+    if (none) {
+        kit::cardNote(kit::Tone::Warning, "No asset library was found, so there is nothing to paint with.");
+        kit::endCard();
         return;
     }
 
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##filter", "filter the palette", filter_, sizeof(filter_));
+    kit::searchBox("##filter", "Find something", filter_, sizeof(filter_));
     const std::string filter = filter_;
 
-    // Category chips rather than a dropdown: the categories are the way an artist thinks about this
-    // library ("show me the fungi"), and a dropdown hides them behind a click.
+    // Buttons rather than a list that opens: the kinds are the way an artist thinks about this library.
     const std::vector<assets::AssetCategory> categories = assets::allAssetCategories();
-    if (ImGui::SmallButton("All")) {
-        categoryFilter_ = 0;
-    }
-    for (std::size_t i = 0; i < categories.size(); ++i) {
-        const int id = static_cast<int>(i) + 1;
+    const float left = ImGui::GetCursorPosX();
+    const float edge = ImGui::GetContentRegionAvail().x + left;
+    for (std::size_t i = 0; i <= categories.size(); ++i) {
+        const int id = static_cast<int>(i);
         const bool on = categoryFilter_ == id;
-        ImGui::SameLine();
-        if (on) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.28f, 0.42f, 0.56f, 1.0f));
+        const std::string label = i == 0 ? std::string("All") : named(assets::assetCategoryName(categories[i - 1]));
+        if (i > 0) {
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::GetCursorPosX() + kit::buttonSize(label.c_str()).x > edge) {
+                ImGui::NewLine();
+            }
         }
-        if (ImGui::SmallButton(assets::assetCategoryName(categories[i]))) {
+        if (kit::button(label.c_str(), {.on = on})) {
             categoryFilter_ = on ? 0 : id;
-        }
-        if (on) {
-            ImGui::PopStyleColor();
-        }
-        if (ImGui::GetContentRegionAvail().x < 90.0f) {
-            ImGui::NewLine();
         }
     }
 
@@ -249,7 +183,7 @@ void WorldEditPanel::drawPalette(WorldEditor& editor, const assets::AssetLibrary
     }
 
     const float side = 46.0f;
-    ImGui::BeginChild("##palette", ImVec2(0.0f, 200.0f), ImGuiChildFlags_Borders);
+    ImGui::BeginChild("##palette", ImVec2(0.0f, 210.0f));
     const WrapText wrapChildText;
     const float available = ImGui::GetContentRegionAvail().x;
     const auto perRow = std::max(1, static_cast<int>(available / (side + ImGui::GetStyle().ItemSpacing.x)));
@@ -275,25 +209,20 @@ void WorldEditPanel::drawPalette(WorldEditor& editor, const assets::AssetLibrary
         drawSwatch(asset, tallest, side);
         if (armed || hovered) {
             ImGui::GetWindowDrawList()->AddRect(start, ImVec2(start.x + side, start.y + side),
-                                                armed ? IM_COL32(255, 214, 96, 255)
-                                                      : IM_COL32(170, 178, 190, 200),
+                                                ImGui::GetColorU32(armed ? palette().accent : palette().textMuted),
                                                 3.0f, 0, armed ? 2.5f : 1.5f);
         }
         if (hovered) {
             ImGui::BeginTooltip();
             ImGui::TextUnformatted(asset.name.empty() ? asset.id.c_str() : asset.name.c_str());
-            ImGui::Separator();
-            ImGui::TextDisabled("%s", assets::assetCategoryName(asset.category));
-            ImGui::Text("%.1f m tall, %.1f x %.1f m footprint",
-                        static_cast<double>(asset.effectiveHeight()),
-                        static_cast<double>(asset.naturalSize.x), static_cast<double>(asset.naturalSize.z));
+            kit::muted(fmt::format("{}, {:.1f} m tall, {:.1f} by {:.1f} m", named(assets::assetCategoryName(asset.category)), asset.effectiveHeight(), asset.naturalSize.x,
+                                   asset.naturalSize.z));
             if (asset.triangles > 0) {
-                ImGui::Text("%d triangles", asset.triangles);
+                kit::muted(fmt::format("{} triangles", asset.triangles));
             }
-            ImGui::Text("importance %.2f", static_cast<double>(asset.visualImportance));
+            kit::muted(fmt::format("Importance {:.2f}", asset.visualImportance));
             if (asset.material.emissive > 0.01f) {
-                ImGui::TextColored(ImVec4(1.0f, 0.92f, 0.66f, 1.0f), "glows (%.2f of its rung)",
-                                   static_cast<double>(asset.material.emissive));
+                kit::muted(fmt::format("Glows, {:.2f}", asset.material.emissive));
             }
             ImGui::EndTooltip();
         }
@@ -304,143 +233,128 @@ void WorldEditPanel::drawPalette(WorldEditor& editor, const assets::AssetLibrary
     }
     ImGui::EndChild();
 
-    if (editor.brushAssetId.empty()) {
-        ImGui::TextDisabled("Pick something to paint with.");
-    } else {
-        ImGui::TextColored(ImVec4(0.55f, 0.88f, 0.62f, 1.0f), "Painting: %s", editor.brushAssetId.c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Clear")) {
-            editor.brushAssetId.clear();
-        }
+    if (kit::button("Put it down", {.tooltip = "Paint with nothing"}, editor.brushAssetId.empty() ? off("Nothing is chosen.") : session::Gate::ok())) {
+        editor.brushAssetId.clear();
     }
+    kit::endCard();
 }
 
 void WorldEditPanel::drawBrush(WorldEditor& editor) {
     app::PlacementSettings& brush = editor.brush;
-    int mode = static_cast<int>(brush.mode);
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::Combo("##mode", &mode, "Single\0Scatter\0Cluster\0Landmark\0Eraser\0Replace\0")) {
-        brush.mode = static_cast<app::PlacementMode>(mode);
-    }
-    switch (brush.mode) {
-    case app::PlacementMode::Brush:
-    case app::PlacementMode::Replace:
-        ImGui::SliderFloat("Radius", &brush.brushRadius, 0.5f, 60.0f, "%.1f m");
-        ImGui::SliderFloat("Spacing", &brush.spacing, 0.1f, 12.0f, "%.2f m");
-        helpMarker("The closest two placements may ever be. Density thins the stroke without "
-                   "changing this.");
-        ImGui::SliderFloat("Density", &brush.density, 0.05f, 1.0f, "%.2f");
-        helpMarker("How much of the room the spacing allows to actually use. It stops at 0.05 because a brush that "
-                   "places nothing looks broken.");
-        break;
-    case app::PlacementMode::Cluster:
-        ImGui::SliderInt("Count", &brush.clusterCount, 1, 60);
-        ImGui::SliderFloat("Spread", &brush.clusterRadius, 0.1f, 20.0f, "%.2f m");
-        ImGui::SliderFloat("Clumping", &brush.clustering, 0.0f, 1.0f, "%.2f");
-        helpMarker("0 fills the patch evenly; 1 piles it toward the middle.");
-        break;
-    case app::PlacementMode::Landmark:
-        ImGui::SliderFloat("Times normal size", &brush.landmarkScale, 1.0f, 30.0f, "%.1fx");
-        break;
-    case app::PlacementMode::Eraser:
-        ImGui::SliderFloat("Radius", &brush.brushRadius, 0.5f, 60.0f, "%.1f m");
-        ImGui::TextDisabled("Drag over what you want gone. Undo brings it back.");
-        break;
-    case app::PlacementMode::Single:
-        break;
-    }
-
-    if (brush.mode != app::PlacementMode::Eraser) {
-        if (ImGui::TreeNodeEx("Variation", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::SliderFloat("Scale range", &brush.scaleJitter, 0.0f, 0.9f, "+/- %.2f");
-            ImGui::SliderFloat("Random turn", &brush.yawJitter, 0.0f, 1.0f, "%.2f");
-            ImGui::SliderFloat("Sink", &brush.sink, -2.0f, 2.0f, "%.2f m");
-            helpMarker("Metres pushed into the ground. Negative lifts it clear.");
-            ImGui::Checkbox("Lie along the slope", &brush.alignToNormal);
-            helpMarker("Stand along the surface normal rather than upright. Right for rocks and fallen logs, wrong for "
-                       "anything that grows toward the sky.");
-            int seed = static_cast<int>(brush.seed);
-            if (ImGui::InputInt("Seed", &seed)) {
-                brush.seed = static_cast<std::uint32_t>(std::max(seed, 0));
-            }
-            helpMarker("0 means a new arrangement every stroke. Anything else repeats exactly.");
-            ImGui::TreePop();
+    static const char* const kModes[] = {"One", "Scatter", "Cluster", "Landmark", "Eraser", "Replace"};
+    int mode = std::clamp(static_cast<int>(brush.mode), 0, 5);
+    if (kit::beginCard({.id = "Brush", .title = "Brush", .state = {.text = kModes[mode]}})) {
+        (void)kit::fieldRow("Does");
+        if (kit::combo("##mode", &mode, kModes, 6)) {
+            brush.mode = static_cast<app::PlacementMode>(mode);
         }
-        if (ImGui::TreeNodeEx("Where it may land", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::SliderFloat("Max slope", &brush.maxSlopeDegrees, 0.0f, 90.0f, "%.0f deg");
-            ImGui::Checkbox("Keep out of water", &brush.avoidWater);
-            ImGui::Checkbox("Keep clear of other objects", &brush.avoidCollisions);
-            if (brush.avoidCollisions) {
-                ImGui::SliderFloat("Clearance", &brush.collisionPadding, 0.0f, 8.0f, "%.2f m");
+        switch (brush.mode) {
+        case app::PlacementMode::Brush:
+        case app::PlacementMode::Replace:
+            kit::sliderRow("Radius", &brush.brushRadius, 0.5f, 60.0f, "%.1f m");
+            kit::sliderRow("Spacing", &brush.spacing, 0.1f, 12.0f, "%.2f m", "The closest two of them may ever be");
+            kit::sliderRow("Density", &brush.density, 0.05f, 1.0f, "%.2f", "How much of the room between them is used");
+            break;
+        case app::PlacementMode::Cluster: {
+            float count = static_cast<float>(brush.clusterCount);
+            if (kit::sliderRow("Count", &count, 1.0f, 60.0f, "%.0f")) {
+                brush.clusterCount = static_cast<int>(std::lround(count));
             }
-            ImGui::Checkbox("Nudge to the nearest valid spot", &brush.snapToValid);
-            helpMarker("Instead of refusing, move a blocked instance to the nearest place the world accepts. The ghost "
-                       "shows where it will actually go.");
-            if (brush.snapToValid) {
-                ImGui::SliderFloat("Look within", &brush.snapSearchRadius, 1.0f, 80.0f, "%.0f m");
-            }
-            ImGui::TreePop();
+            kit::sliderRow("Spread", &brush.clusterRadius, 0.1f, 20.0f, "%.2f m");
+            kit::sliderRow("Clumping", &brush.clustering, 0.0f, 1.0f, "%.2f", "0 is even; 1 is heaped in the middle");
+            break;
         }
-        ImGui::Checkbox("A stroke makes a group", &editor.groupStrokes);
-        helpMarker("Everything one drag lays down becomes a single group, so a thicket painted in one gesture moves as "
-                   "one thing.");
+        case app::PlacementMode::Landmark:
+            kit::sliderRow("Size", &brush.landmarkScale, 1.0f, 30.0f, "%.1fx", "Times its own size");
+            break;
+        case app::PlacementMode::Eraser:
+            kit::sliderRow("Radius", &brush.brushRadius, 0.5f, 60.0f, "%.1f m");
+            break;
+        case app::PlacementMode::Single:
+            break;
+        }
+        if (brush.mode != app::PlacementMode::Eraser) {
+            if (kit::cardPart("Variation", "Variation", {}, true)) {
+                kit::sliderRow("Size", &brush.scaleJitter, 0.0f, 0.9f, "+/- %.2f", "How far their sizes differ");
+                kit::sliderRow("Turn", &brush.yawJitter, 0.0f, 1.0f, "%.2f", "How far they are turned, each by chance");
+                kit::sliderRow("Sink", &brush.sink, -2.0f, 2.0f, "%.2f m", "How deep they go into the ground. Below 0 they float.");
+                kit::checkRow("Lie on slopes", &brush.alignToNormal, "They lean with the ground: right for rocks, wrong for what grows up");
+                int seed = static_cast<int>(brush.seed);
+                (void)kit::fieldRow("Seed", 90.0f);
+                if (ImGui::InputInt("##seed", &seed, 0, 0)) {
+                    brush.seed = static_cast<std::uint32_t>(std::max(seed, 0));
+                }
+                kit::rowTip("0 is new with every stroke. Any other lays them out the same each time.");
+            }
+            if (kit::cardPart("Where it may land", "Where it may land", {}, true)) {
+                kit::sliderRow("Steepest", &brush.maxSlopeDegrees, 0.0f, 90.0f, "%.0f deg");
+                kit::checkRow("Not in water", &brush.avoidWater);
+                kit::checkRow("Not too close", &brush.avoidCollisions, "Keeps clear of what is there");
+                if (brush.avoidCollisions) {
+                    kit::sliderRow("Keeps clear", &brush.collisionPadding, 0.0f, 8.0f, "%.2f m");
+                }
+                kit::checkRow("Find a place", &brush.snapToValid, "One that can't land there goes to the nearest place it can");
+                if (brush.snapToValid) {
+                    kit::sliderRow("Looks within", &brush.snapSearchRadius, 1.0f, 80.0f, "%.0f m");
+                }
+            }
+            kit::checkRow("Make a group", &editor.groupStrokes, "What one stroke lays down becomes one group");
+        }
+        // What the ghost says, here too: this is where somebody looks who wonders why nothing happens.
+        const BrushPreview& preview = editor.preview();
+        if (!preview.reason.empty() && !preview.placeable()) {
+            kit::cardNote(kit::Tone::Warning, preview.reason);
+        } else {
+            kit::muted(named(previewSummary(preview)), true);
+        }
     }
-
-    // What the ghost is currently saying, in the panel too: the viewport heads-up is where the eye
-    // is, but the panel is where somebody looks when they are wondering why nothing is happening.
-    const BrushPreview& preview = editor.preview();
-    ImGui::Separator();
-    if (!preview.reason.empty() && !preview.placeable()) {
-        ImGui::TextColored(ImVec4(0.94f, 0.43f, 0.39f, 1.0f), "%s", preview.reason.c_str());
-    } else {
-        ImGui::TextDisabled("%s", previewSummary(preview).c_str());
-    }
+    kit::endCard();
 }
 
 void WorldEditPanel::drawSelection(app::Engine& engine, WorldEditor& editor) {
     scene::Composition* composition = engine.composition();
-    if (composition == nullptr) {
-        ImGui::TextDisabled("no scene");
-        return;
-    }
     const Selection& selection = editor.selection;
-    if (selection.empty()) {
-        ImGui::TextDisabled("Nothing selected.");
-        ImGui::TextWrapped("Click an object in the viewport. Shift-click adds; drag a box to catch "
-                           "several; alt-click reaches inside a group.");
+    const std::size_t count = composition == nullptr ? 0 : selection.size();
+    if (!kit::beginCard({.id = "Selection", .title = "Selection", .state = {.text = count == 0 ? "Nothing" : count == 1 ? "1 object" : fmt::format("{} objects", count)}})) {
+        kit::endCard();
         return;
     }
-
-    ImGui::Text("%zu selected", selection.size());
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Frame")) {
-        frameSelectionRequested = true;
+    if (count == 0) {
+        kit::muted("Nothing is selected");
+        kit::endCard();
+        return;
     }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Clear")) {
-        editor.selection.clear();
-    }
-
-    if (ImGui::BeginListBox("##selected", ImVec2(-1.0f, 74.0f))) {
-        // Over a copy. Clicking a row calls `Selection::set`, which clears and repopulates the very
-        // vector a range-for would be walking -- and `clear()` keeps the capacity, so the loop's
-        // cached end still points past the old size and the next row dereferences a destroyed
-        // string. Two objects selected and one click is enough.
+    const auto drawMany = [&] {
+        // Over a copy: a click clears and refills the very list this walks.
         const std::vector<std::string> rows = selection.nodes();
-        for (const std::string& name : rows) {
-            const scene::CompositionNode* node = composition->findNode(name);
-            const bool active = name == selection.primary();
-            ImGui::PushID(name.c_str());
-            if (ImGui::Selectable(name.c_str(), active)) {
-                editor.selection.set(name);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const scene::CompositionNode* node = composition->findNode(rows[i]);
+            const bool group = node != nullptr && node->kind == scene::NodeKind::Group;
+            const kit::RowMark marks[] = {{.id = "Frame", .glyph = kit::icon::kFrame, .tooltip = "Look at it"},
+                                          {.id = "Leave it out", .glyph = kit::icon::kClose, .tooltip = "Leave it out of the selection"}};
+            switch (kit::listRow(rows[i].c_str(), {.name = rows[i], .detail = group ? "group" : "", .chosen = rows.size() > 1 && rows[i] == selection.primary(), .first = i == 0, .icon = kit::icon::kBox},
+                                 marks)) {
+            case 0:
+                editor.selection.set(rows[i]);
+                frameSelectionRequested = true;
+                break;
+            case 1: editor.selection.toggle(rows[i]); break;
+            case kit::kRowPressed: editor.selection.set(rows[i]); break;
+            default: break;
             }
-            if (node != nullptr && node->kind == scene::NodeKind::Group) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("(group)");
-            }
-            ImGui::PopID();
         }
-        ImGui::EndListBox();
+    };
+    if (count > 4) {
+        if (kit::beginRows("##selected", 4.5f * kit::metrics().listRow)) {
+            drawMany();
+        }
+        ImGui::EndChild();
+    } else {
+        drawMany();
+    }
+    if (selection.empty()) { // the last one was left out just now
+        kit::endCard();
+        return;
     }
 
     // Numeric transforms for the active object. Written through the editor so they are one undo
@@ -456,69 +370,78 @@ void WorldEditPanel::drawSelection(app::Engine& engine, WorldEditor& editor) {
         glm::vec3 position = read("position", node->transform.position);
         glm::vec3 rotation = read("rotation", scene::eulerDegrees(node->transform.rotation));
         glm::vec3 scale = read("scale", node->transform.scale);
-        ImGui::TextDisabled("%s", active.c_str());
-        if (ImGui::DragFloat3("Position", &position.x, 0.05f, -1e4f, 1e4f, "%.3f")) {
+        (void)kit::fieldRow("Position");
+        if (kit::numbers("##Position", &position.x, 3, -1.0e4f, 1.0e4f, "%.2f", 0.05f)) {
             editor.setSelectionPosition(engine, position);
         }
-        if (ImGui::DragFloat3("Rotation", &rotation.x, 0.5f, -360.0f, 360.0f, "%.1f")) {
+        (void)kit::fieldRow("Turn");
+        if (kit::numbers("##Rotation", &rotation.x, 3, -360.0f, 360.0f, "%.1f", 0.5f)) {
             editor.setSelectionRotation(engine, rotation);
         }
-        if (ImGui::DragFloat3("Scale", &scale.x, 0.01f, 0.001f, 100.0f, "%.3f")) {
+        (void)kit::fieldRow("Scale");
+        if (kit::numbers("##Scale", &scale.x, 3, 0.001f, 100.0f, "%.3f", 0.01f)) {
             editor.setSelectionScale(engine, scale);
         }
         const scene::WorldBounds bounds = composition->nodeBounds(active);
         if (bounds.valid) {
             const glm::vec3 size = bounds.size();
-            ImGui::TextDisabled("%.2f x %.2f x %.2f m", static_cast<double>(size.x),
-                                static_cast<double>(size.y), static_cast<double>(size.z));
+            kit::textRow("Size", fmt::format("{:.2f} x {:.2f} x {:.2f} m", size.x, size.y, size.z), kit::Tone::Muted);
         }
         if (!node->parent.empty()) {
-            ImGui::TextDisabled("in group '%s'", node->parent.c_str());
+            kit::textRow("In group", node->parent, kit::Tone::Muted);
         }
     }
 
-    ImGui::Separator();
-    const float third = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
     // Through the application's dispatcher, like the menu and the keyboard. A panel button with its
     // own route is a second implementation of the same action, and the one that drifts.
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
     app::EditSystem* edits = editor.edits();
-    const auto act = [&](app::EditAction action, const char* text, ImVec2 size) {
-        const bool available = edits != nullptr && edits->canExecute(action);
-        ImGui::BeginDisabled(!available);
-        const bool pressed = ImGui::Button(text, size);
-        ImGui::EndDisabled();
-        if (pressed && available) {
+    const float left = ImGui::GetCursorPosX();
+    const float edge = left + ImGui::GetContentRegionAvail().x;
+    const auto beside = [&](const char* text) {
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ImGui::GetCursorPosX() + kit::buttonSize(text).x > edge) {
+            ImGui::NewLine();
+        }
+    };
+    const auto act = [&](app::EditAction action, const char* text, const char* keys) {
+        const bool can = edits != nullptr && edits->canExecute(action);
+        if (kit::button(text, {.tooltip = keys}, can ? session::Gate::ok() : off("It can't be done with this."))) {
             static_cast<void>(edits->execute(action, engine));
         }
     };
-    act(app::EditAction::Duplicate, "Duplicate", ImVec2(third, 0.0f));
-    if (ImGui::IsItemHovered()) {
-        tooltip("Cmd+D");
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(selection.size() < 2);
-    if (ImGui::Button("Group", ImVec2(third, 0.0f))) {
+    if (kit::button("Group", {.tooltip = "They move as one, and each can still be changed (Cmd+G)"}, selection.size() < 2 ? off("Choose two or more.") : session::Gate::ok())) {
         editor.groupSelection(engine);
     }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered()) {
-        tooltip("Cmd+G -- the group moves as one and stays editable inside");
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Ungroup", ImVec2(third, 0.0f))) {
+    beside("Ungroup");
+    const bool anyGroup = std::any_of(selection.nodes().begin(), selection.nodes().end(), [&](const std::string& name) {
+        const scene::CompositionNode* one = composition->findNode(name);
+        return one != nullptr && one->kind == scene::NodeKind::Group;
+    });
+    if (kit::button("Ungroup", {}, anyGroup ? session::Gate::ok() : off("There is no group among them."))) {
         editor.ungroupSelection(engine);
     }
-    act(app::EditAction::Delete, "Delete", ImVec2(-1.0f, 0.0f));
+    beside("Duplicate");
+    act(app::EditAction::Duplicate, "Duplicate", "Cmd+D");
+    beside("Delete");
+    act(app::EditAction::Delete, "Delete", nullptr);
+    beside("Select none");
+    if (kit::button("Select none")) {
+        editor.selection.clear();
+    }
+    kit::endCard();
 }
 
 void WorldEditPanel::drawObjects(app::Engine& engine, WorldEditor& editor) {
     scene::Composition* composition = engine.composition();
-    if (!ImGui::TreeNodeEx("Objects", ImGuiTreeNodeFlags_DefaultOpen)) {
+    const std::size_t total = composition == nullptr ? 0 : composition->nodeCount();
+    if (!kit::beginCard({.id = "Objects", .title = "Objects", .state = {.text = std::to_string(total)}})) {
+        kit::endCard();
         return;
     }
-    if (composition == nullptr || composition->nodeCount() == 0) {
-        ImGui::TextDisabled("no objects");
-        ImGui::TreePop();
+    if (total == 0) {
+        kit::muted("None");
+        kit::endCard();
         return;
     }
 
@@ -541,23 +464,20 @@ void WorldEditPanel::drawObjects(app::Engine& engine, WorldEditor& editor) {
         }
     }
 
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##objectfilter", "filter", objectFilter_, sizeof(objectFilter_));
-    if (lockedCount > 0) {
-        // A way back. Locking is the one thing here that hides its own effect -- a locked object
-        // looks exactly like an unlocked one in the viewport -- so "why can I not click this" has to
-        // have an answer that does not involve finding the row.
-        ImGui::Text("%zu locked", lockedCount);
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Unlock all")) {
-            std::vector<std::string> all;
-            for (const auto& node : composition->nodes()) {
-                if (node && node->locked) {
-                    all.push_back(node->name);
-                }
+    const float unlock = kit::metrics().valueAction + 6.0f;
+    kit::searchBox("##objectfilter", "Find an object", objectFilter_, sizeof(objectFilter_), ImGui::GetContentRegionAvail().x - unlock);
+    ImGui::SameLine(0.0f, 6.0f);
+    // Locking is the one thing here that hides its own effect -- a locked object looks like any other in the viewport --
+    // so there is a way back that does not need the row.
+    const std::string unlockWords = fmt::format("Unlock all {} of them", lockedCount);
+    if (kit::iconButton("Unlock all", kit::icon::kUnlocked, unlockWords.c_str(), lockedCount > 0 ? session::Gate::ok() : off("Nothing is locked."))) {
+        std::vector<std::string> all;
+        for (const auto& node : composition->nodes()) {
+            if (node && node->locked) {
+                all.push_back(node->name);
             }
-            editor.setNodesLocked(engine, all, false);
         }
+        editor.setNodesLocked(engine, all, false);
     }
     // The heroes, as a list of their own and not only as stars on the rows.
     //
@@ -579,41 +499,16 @@ void WorldEditPanel::drawObjects(app::Engine& engine, WorldEditor& editor) {
             orphans.push_back(hero);
         }
     }
-    if (const std::size_t heroCount = orphans.size(); heroCount > 0) {
-        if (ImGui::TreeNodeEx("##heroes", ImGuiTreeNodeFlags_DefaultOpen,
-                              "Heroes with no object (%zu)", heroCount)) {
-            if (ImGui::IsItemHovered()) {
-                tooltip("Heroes whose object is gone: renamed, deleted, or never in this scene. The Auto-director "
-                        "still travels to them and no row below can take them back, so they are listed here to be "
-                        "unstarred. Heroes that have an object are starred on their own row.");
+    if (!orphans.empty() && kit::cardPart("##heroes", "Heroes that are gone", {.text = std::to_string(orphans.size()),
+                                                                              .tooltip = "The Auto-director still goes to them, and no object below can take them back"}, true)) {
+        for (std::size_t i = 0; i < orphans.size(); ++i) {
+            const world::HeroPoint& hero = orphans[i];
+            const kit::RowMark marks[] = {{.id = "declared", .glyph = kit::icon::kStar, .tooltip = "No hero any more", .ink = palette().accent}};
+            const std::string about = fmt::format("Importance {:.2f}, {:.0f} m tall, seen from {:.0f} m", hero.importance, hero.height, hero.preferredCameraDistance);
+            if (kit::listRow(("hero" + std::to_string(i)).c_str(), {.name = hero.name, .first = i == 0, .tooltip = about.c_str()}, marks) == 0) {
+                const std::vector<std::string> one{hero.name};
+                editor.setNodesHero(engine, one, false);
             }
-            // Copied rather than iterated: unstarring one rewrites the list under the loop.
-            const std::vector<world::HeroPoint>& heroes = orphans;
-            for (std::size_t i = 0; i < heroes.size(); ++i) {
-                const world::HeroPoint& hero = heroes[i];
-                ImGui::PushID(static_cast<int>(i));
-                if (iconToggle("##declared", true, Icon::Star,
-                               "Not a hero -- the Auto-director stops travelling to it")) {
-                    const std::vector<std::string> one{hero.name};
-                    editor.setNodesHero(engine, one, false);
-                }
-                ImGui::SameLine();
-                const bool onANode = composition->findNode(hero.name) != nullptr;
-                // No subject marker. Rank comes from importance and nothing else, so a star that
-                // said "this one is different" was naming a category that does not exist -- an
-                // author who wants a particular hero opened on raises its importance, which is the
-                // same act and one fewer concept (ADR-201).
-                ImGui::TextUnformatted(hero.name.c_str());
-                if (ImGui::IsItemHovered()) {
-                    tooltip("importance %.2f, %.0f m tall, camera stands off %.0f m%s",
-                                      static_cast<double>(hero.importance),
-                                      static_cast<double>(hero.height),
-                                      static_cast<double>(hero.preferredCameraDistance),
-                                      onANode ? "" : "\nno object of this name is in the scene");
-                }
-                ImGui::PopID();
-            }
-            ImGui::TreePop();
         }
     }
 
@@ -634,14 +529,8 @@ void WorldEditPanel::drawObjects(app::Engine& engine, WorldEditor& editor) {
         return lower(name).find(lower(filter)) != std::string::npos;
     };
 
-    // The list an artist actually works in, so it gets the height rather than a fixed 190 px that
-    // showed six rows in a scene with sixty. Grows with the panel and keeps a floor, so it is usable
-    // when the panel is short and generous when it is tall.
-    {
-        const float available = ImGui::GetContentRegionAvail().y;
-        ImGui::BeginChild("##objects", ImVec2(0.0f, std::max(available - 90.0f, 240.0f)),
-                          ImGuiChildFlags_Borders);
-    }
+    // The list an artist works in gets the height there is, and keeps a floor.
+    const bool listOpen = kit::beginRows("##objects", std::max(ImGui::GetContentRegionAvail().y - 150.0f, 240.0f));
     // Recursive, and depth-limited for the same reason every other walk of this graph is: a scene
     // file can be hand-edited into a cycle, and a panel that recurses forever takes the app with it.
     const std::function<void(const scene::CompositionNode&, int)> row = [&](const scene::CompositionNode& node,
@@ -656,68 +545,52 @@ void WorldEditPanel::drawObjects(app::Engine& engine, WorldEditor& editor) {
         ImGui::PushID(node.name.c_str());
 
         if (showSelf) {
-            // A disclosure triangle, as a layer has in an image editor: the row stays one line and
-            // what is behind it is this object's settings. Drawn first so every row's switches line
-            // up whether or not it is open.
-            const bool open = expanded_.contains(node.name);
-            if (ImGui::ArrowButton("##open", open ? ImGuiDir_Down : ImGuiDir_Right)) {
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float inset = 20.0f + static_cast<float>(depth) * 12.0f;
+            const float high = kit::metrics().listRow;
+            // What is behind the chevron is this object's settings: the row stays one line.
+            bool open = expanded_.contains(node.name);
+            ImGui::SetCursorScreenPos(ImVec2(at.x + inset - 20.0f, at.y));
+            if (ImGui::InvisibleButton("##open", ImVec2(18.0f, high), ImGuiButtonFlags_EnableNav)) {
+                open = !open;
                 if (open) {
-                    expanded_.erase(node.name);
-                } else {
                     expanded_.insert(node.name);
+                } else {
+                    expanded_.erase(node.name);
                 }
             }
-            if (ImGui::IsItemHovered()) {
-                tooltip("what this object is worth to the Auto-director");
-            }
-            ImGui::SameLine();
+            tip("Its place in a group, its particles, and what it is worth to the Auto-director");
+            kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + inset - 12.0f, at.y + high * 0.5f), open ? kit::icon::kChevronDown : kit::icon::kChevronRight,
+                        ImGui::GetColorU32(palette().textMuted), 12.0f);
+            ImGui::SetCursorScreenPos(ImVec2(at.x + inset, at.y));
+
             const bool visible = node.visibleParam != nullptr ? node.visibleParam->base() : node.visible;
-            if (iconToggle("##eye", visible, Icon::Eye,
-                           visible ? "Hide (undoable, saved with the scene)" : "Show")) {
-                const std::vector<std::string> one{node.name};
-                editor.setNodesVisible(engine, one, !visible);
-            }
-            ImGui::SameLine();
-            if (iconToggle("##lock", node.locked, Icon::Padlock,
-                           node.locked ? "Unlock -- let it answer clicks again"
-                                       : "Lock -- stop it answering clicks and drag boxes")) {
-                const std::vector<std::string> one{node.name};
-                editor.setNodesLocked(engine, one, !node.locked);
-            }
-            ImGui::SameLine();
             // A hero is what the Auto-director travels towards and what a reaction profile answers
             // the music through (ADR-072/074). Declaring one describes an object that is already
             // placed -- nothing moves, resizes or relights -- and what it is worth is measured from
             // the object itself.
             const bool hero = nodeIsHero(*composition, node.name);
-            if (iconToggle("##hero", hero, Icon::Star,
-                           hero ? "Not a hero -- the Auto-director stops travelling to it"
-                                : "Make it a hero -- somewhere the Auto-director travels to, and "
-                                  "something a reaction profile can answer the music through")) {
-                const std::vector<std::string> one{node.name};
+            const kit::RowMark marks[] = {
+                {.id = "eye", .glyph = visible ? kit::icon::kShown : kit::icon::kHidden, .tooltip = visible ? "Hide" : "Show", .ink = visible ? 0 : palette().text},
+                {.id = "lock", .glyph = node.locked ? kit::icon::kLock : kit::icon::kUnlocked, .tooltip = node.locked ? "Unlock: clicks can choose it again" : "Lock: clicks and boxes pass it by",
+                 .ink = node.locked ? palette().text : 0},
+                {.id = "hero", .glyph = kit::icon::kStar, .tooltip = hero ? "No hero any more" : "Make it a hero: the Auto-director goes to it, and it can answer the music", .ink = hero ? palette().accent : 0},
+            };
+            const std::string held = node.kind == scene::NodeKind::Group && hasKids ? std::to_string(kids->second.size()) : std::string();
+            // A locked row is muted and does nothing when clicked: a lock means "this is not chosen".
+            const int pressed = kit::listRow("row", {.name = node.name, .detail = held, .chosen = isSelected, .first = true, .tone = node.locked || !visible ? kit::Tone::Muted : kit::Tone::Plain,
+                                                     .icon = kit::icon::kBox}, marks);
+            const std::vector<std::string> one{node.name};
+            if (pressed == 0) {
+                editor.setNodesVisible(engine, one, !visible);
+            } else if (pressed == 1) {
+                editor.setNodesLocked(engine, one, !node.locked);
+            } else if (pressed == 2) {
                 editor.setNodesHero(engine, one, !hero);
-            }
-            ImGui::SameLine();
-            if (depth > 0) {
-                ImGui::Dummy(ImVec2(static_cast<float>(depth) * 10.0f, 0.0f));
-                ImGui::SameLine();
-            }
-
-            const bool selected = editor.selection.contains(node.name);
-            // Locked rows are greyed and inert. A lock means "this does not get selected"; a panel
-            // that let you select it anyway would put a gizmo back on the thing you locked to get
-            // the gizmo off, and there would then be two answers to what locked means.
-            if (node.locked) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            }
-            if (ImGui::Selectable(node.name.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick) &&
-                !node.locked) {
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    // Go and look at it, the way double-clicking a layer's thumbnail does. The
-                    // selection is replaced rather than added to: a double-click is about *this*
-                    // object, and framing a set that happens to include it would put it in the
-                    // corner of the shot. Same request the Frame button makes, so there is one
-                    // answer to "what does framing mean" and the viewport still owns the camera.
+            } else if (pressed == kit::kRowPressed && !node.locked) {
+                if (ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] == 2) {
+                    // Go and look at it. The selection is replaced rather than added to: a double-click is about *this*
+                    // object.
                     editor.selection.set(node.name);
                     frameSelectionRequested = true;
                 } else if (ImGui::GetIO().KeyShift) {
@@ -734,30 +607,19 @@ void WorldEditPanel::drawObjects(app::Engine& engine, WorldEditor& editor) {
                 scrolledTo_ = primary;
             }
             if (ImGui::IsItemHovered()) {
-                // A locked row is inert to a click, and the cursor says which of the two it is
-                // rather than promising a selection the row will refuse.
                 setHoverCursor(node.locked ? ImGuiMouseCursor_NotAllowed : ImGuiMouseCursor_Hand);
             }
-            // The row's context menu. Attached to the `Selectable` above and inside this row's
-            // `PushID`, so an unnamed popup gets a unique id per node without one being invented.
-            //
-            // It is offered on a locked row too, which the left click is not: a lock means "this
-            // does not get selected", and the one thing you most need to do to a locked object is
-            // unlock it. A menu that refused to open on exactly the rows you cannot otherwise
-            // reach would be a trap.
+            // The row's context menu, inside this row's `PushID`. Offered on a locked row too, which the left click is
+            // not: the one thing you most need to do to a locked object is unlock it.
             if (ContextMenu menu("##rowmenu"); menu) {
                 static_cast<void>(worldObjectMenuBody(engine, editor, node.name,
                                                       WorldMenuHost{.frameSelection = &frameSelectionRequested}));
             }
-            if (node.locked) {
-                ImGui::PopStyleColor();
-            }
-            if (node.kind == scene::NodeKind::Group && hasKids) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("(%zu)", kids->second.size());
-            }
+            ImGui::SetCursorScreenPos(ImVec2(at.x, ImGui::GetCursorScreenPos().y));
             if (open) {
+                ImGui::Indent(inset);
                 drawObjectSettings(engine, editor, node.name);
+                ImGui::Unindent(inset);
             }
         }
 
@@ -771,12 +633,12 @@ void WorldEditPanel::drawObjects(app::Engine& engine, WorldEditor& editor) {
         ImGui::PopID();
     };
     for (const scene::CompositionNode* node : roots) {
-        if (node != nullptr) {
+        if (listOpen && node != nullptr) {
             row(*node, 0);
         }
     }
     ImGui::EndChild();
-    ImGui::TreePop();
+    kit::endCard();
 }
 
 // What a hero is worth and where the camera should look at it.
@@ -811,23 +673,13 @@ void WorldEditPanel::drawParentOffset(app::Engine& engine, WorldEditor& editor, 
     }
     const bool parentExists = composition->findNode(child->parent) != nullptr;
 
-    ImGui::TextColored(ImVec4(0.75f, 0.51f, 0.92f, 1.0f), "attached to %s", child->parent.c_str());
-    if (!parentExists) {
-        // Said plainly rather than shown as a working control: a child whose parent is missing is
-        // drawn at its local transform, so the number below would be an offset from nothing.
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "(missing)");
-    }
+    kit::textRow("Hangs on", parentExists ? child->parent : child->parent + ", which is not there", parentExists ? kit::Tone::Plain : kit::Tone::Bad);
 
     glm::vec3 local = child->transform.position;
-    ImGui::SetNextItemWidth(-90.0f);
-    const bool edited = ImGui::DragFloat3("offset", &local.x, 0.01f, -1000.0f, 1000.0f, "%.3f m");
-    if (ImGui::IsItemHovered()) {
-        tooltip("Where this sits relative to %s, in the parent's own frame.\n\n"
-                "Move the parent and this stays put against it. The line and cross in the viewport mark the same tie; "
-                "the cross is the point these numbers are measured from.",
-                          child->parent.c_str());
-    }
+    (void)kit::fieldRow("Offset");
+    const bool edited = kit::numbers("##offset", &local.x, 3, -1000.0f, 1000.0f, "%.2f", 0.01f);
+    const std::string about = "Metres from " + child->parent + ". It goes along when that moves. The line and the cross in the viewport mark the same.";
+    tip(about.c_str());
     // One undo step per drag, not per frame. The same `beginDrag` / `commitDrag` the gizmo uses,
     // rather than a second mechanism beside it: the drag opens a command, writes through it for as
     // long as the mouse is down, and closes it once on release.
@@ -842,7 +694,6 @@ void WorldEditPanel::drawParentOffset(app::Engine& engine, WorldEditor& editor, 
     if (ImGui::IsItemDeactivatedAfterEdit() && editor.history().dragging()) {
         editor.history().commitDrag(engine);
     }
-    ImGui::Separator();
 }
 
 // The emitter's own shape, for a `particles` node.
@@ -873,17 +724,15 @@ void WorldEditPanel::drawParticleSettings(app::Engine& engine, WorldEditor& edit
 
     // One undo step per drag, the same coalescing the gizmo and the parent offset use.
     const auto drag = [&](const char* leaf, const char* label, float value, float lo, float hi,
-                          const char* fmt, const char* tip) -> std::optional<float> {
+                          const char* fmt, const char* about) -> std::optional<float> {
         params::IParameter* p = engine.params().find(base + leaf);
         if (p == nullptr) {
             return std::nullopt;
         }
-        ImGui::SetNextItemWidth(-110.0f);
+        (void)kit::fieldRow(label);
         float v = value;
-        const bool edited = ImGui::DragFloat(label, &v, (hi - lo) * 0.002f, lo, hi, fmt);
-        if (ImGui::IsItemHovered() && tip != nullptr) {
-            tooltip("%s", tip);
-        }
+        const bool edited = kit::slider((std::string("##") + label).c_str(), &v, lo, hi, fmt);
+        kit::rowTip(about);
         if (ImGui::IsItemActivated()) {
             editor.history().beginDrag(engine, fmt::format("{} {}", label, node),
                                        std::vector<std::string>{base + leaf},
@@ -898,15 +747,15 @@ void WorldEditPanel::drawParticleSettings(app::Engine& engine, WorldEditor& edit
     // Named here rather than by exporting `shapeName` out of composition.cpp for a label: the
     // serialiser's spelling is a file format and this is a caption, and tying the two together
     // would mean a rename in one silently changing the other.
-    const char* shape = "emitter";
+    const char* shape = "Emitter";
     switch (rest.shape) {
-    case scene::EmitterShape::Point: shape = "point"; break;
-    case scene::EmitterShape::Sphere: shape = "sphere"; break;
-    case scene::EmitterShape::Disc: shape = "disc"; break;
-    case scene::EmitterShape::Box: shape = "box"; break;
-    case scene::EmitterShape::Spline: shape = "spline"; break;
+    case scene::EmitterShape::Point: shape = "Point"; break;
+    case scene::EmitterShape::Sphere: shape = "Sphere"; break;
+    case scene::EmitterShape::Disc: shape = "Disc"; break;
+    case scene::EmitterShape::Box: shape = "Box"; break;
+    case scene::EmitterShape::Spline: shape = "A path"; break;
     }
-    ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "particles -- %s emitter", shape);
+    kit::textRow("Comes from", shape);
 
     // Radius in metres, and metres are what it writes.
     //
@@ -920,30 +769,27 @@ void WorldEditPanel::drawParticleSettings(app::Engine& engine, WorldEditor& edit
     if (params::IParameter* p = engine.params().find(base + "extent")) {
         const float metres = p->finalComponent(0);
         const float top = std::max(rest.extent.x, metres) * 8.0f;
-        if (const auto edited = drag("extent", "radius", metres, 0.01f, std::max(top, 1.0f), "%.2f m",
-                                     "How wide the emitter is, in metres: a disc's or a sphere's radius, a box's "
-                                     "half-extent along x.\n\nAbsolute, like spread: the value you set is what the "
-                                     "project keeps, and it replaces the scene's value rather than scaling it. Keyable "
-                                     "and modulatable like anything else.")) {
+        if (const auto edited = drag("extent", "Radius", metres, 0.01f, std::max(top, 1.0f), "%.2f m",
+                                     "How far it reaches from its middle")) {
             const glm::vec3 want = scene::particleExtentFromRadius(rest.extent, *edited);
             ui::setBaseComponents(engine, base + "extent", {want.x, want.y, want.z});
         }
     }
     if (params::IParameter* p = engine.params().find(base + "spawnRate")) {
-        if (const auto edited = drag("spawnRate", "spawn rate", p->finalComponent(0), 0.0f, 20000.0f,
-                                     "%.0f /s", "Particles emitted per second.")) {
+        if (const auto edited = drag("spawnRate", "New ones", p->finalComponent(0), 0.0f, 20000.0f,
+                                     "%.0f /s", "How many come out every second")) {
             ui::setBaseComponents(engine, base + "spawnRate", {*edited});
         }
     }
     if (params::IParameter* p = engine.params().find(base + "spread")) {
-        if (const auto edited = drag("spread", "spread", p->finalComponent(0), 0.0f, 3.2f, "%.3f rad",
-                                     "The cone the emitter fires into. 0 is a straight column.")) {
+        if (const auto edited = drag("spread", "Spread", p->finalComponent(0), 0.0f, 3.2f, "%.2f rad",
+                                     "How wide they fan out. 0 is straight.")) {
             ui::setBaseComponents(engine, base + "spread", {*edited});
         }
     }
     if (params::IParameter* p = engine.params().find(base + "size")) {
-        if (const auto edited = drag("size", "particle size", p->finalComponent(0), 0.01f, 8.0f, "%.2fx",
-                                     "A multiplier over the authored particle size.")) {
+        if (const auto edited = drag("size", "Size", p->finalComponent(0), 0.01f, 8.0f, "%.2fx",
+                                     "Times their own size")) {
             ui::setBaseComponents(engine, base + "size", {*edited});
         }
     }
@@ -952,19 +798,17 @@ void WorldEditPanel::drawParticleSettings(app::Engine& engine, WorldEditor& edit
     // above it off the top of a short panel -- but present for every system, not only for the ones
     // currently using them, because a control that appears only once the effect is already working
     // cannot be how the effect is turned on.
-    if (ImGui::TreeNodeEx("weather & life", ImGuiTreeNodeFlags_SpanAvailWidth)) {
+    if (kit::cardPart("weather", "Weather and life")) {
         for (const ParticleWeatherRow& row : particleWeatherRows()) {
             params::IParameter* p = engine.params().find(base + row.leaf);
             if (p == nullptr) {
                 continue;
             }
-            if (const auto edited = drag(row.leaf, row.label, p->finalComponent(0), row.lo, row.hi, row.fmt, row.tip)) {
+            if (const auto edited = drag(row.leaf, named(row.label).c_str(), p->finalComponent(0), row.lo, row.hi, row.fmt, row.tip)) {
                 ui::setBaseComponents(engine, base + row.leaf, {*edited});
             }
         }
-        ImGui::TreePop();
     }
-    ImGui::Separator();
 }
 
 void WorldEditPanel::drawObjectSettings(app::Engine& engine, WorldEditor& editor, const std::string& node) {
@@ -972,8 +816,6 @@ void WorldEditPanel::drawObjectSettings(app::Engine& engine, WorldEditor& editor
     if (composition == nullptr) {
         return;
     }
-    ImGui::Indent(18.0f);
-
     // ---- the tie to a parent (ADR-188) ---------------------------------------------------------
     //
     // Drawn before the hero controls and outside their gate, because it applies to a different and
@@ -992,10 +834,7 @@ void WorldEditPanel::drawObjectSettings(app::Engine& engine, WorldEditor& editor
     const auto it = std::find_if(heroes.begin(), heroes.end(),
                                  [&](const world::HeroPoint& h) { return h.name == node; });
     if (it == heroes.end()) {
-        // Shown rather than hidden: an empty disclosure reads as a broken one, and the sentence is
-        // also the instruction for turning the controls on.
-        ImGui::TextDisabled("not a hero -- star it to aim the Auto-director at it");
-        ImGui::Unindent(18.0f);
+        kit::textRow("Hero", "No", kit::Tone::Muted); // an empty place would read as a broken one
         return;
     }
     world::HeroPoint hero = *it;
@@ -1017,35 +856,25 @@ void WorldEditPanel::drawObjectSettings(app::Engine& engine, WorldEditor& editor
     };
     bool changed = false;
 
-    ImGui::SetNextItemWidth(-90.0f);
-    changed |= ImGui::SliderFloat("importance", &hero.importance, 0.0f, 1.0f, "%.2f");
-    beginDrag();
     const bool subject = !heroes.empty() && heroes.front().name == node;
-    if (ImGui::IsItemHovered()) {
-        tooltip("%s\nthe most important hero is the subject: it gets the builds and the "
-                          "drops, and the rest of the cast gets the passages",
-                          subject ? "this is the subject of the film" : "not the subject");
-    }
+    (void)kit::fieldRow("Importance");
+    changed |= kit::slider("##importance", &hero.importance, 0.0f, 1.0f, "%.2f");
+    beginDrag();
+    tip(subject ? "This is the subject: the most important one gets the builds and the drops." : "The most important one is the subject, and gets the builds and the drops. This is not it.");
     endDrag();
 
     glm::vec3 offset = hero.position - origin;
-    ImGui::SetNextItemWidth(-90.0f);
-    changed |= ImGui::DragFloat3("aim offset", &offset.x, 0.05f, -1000.0f, 1000.0f, "%.2f m");
+    (void)kit::fieldRow("Look at");
+    changed |= kit::numbers("##aim", &offset.x, 3, -1000.0f, 1000.0f, "%.2f", 0.05f);
     beginDrag();
-    if (ImGui::IsItemHovered()) {
-        tooltip("where on the object the camera looks, relative to its origin. The mark in "
-                          "the viewport is this point; it shows while the object is selected.");
-    }
+    tip("Where on it the camera looks, in metres from its own middle. The mark in the viewport is this point.");
     endDrag();
     hero.position = origin + offset;
 
-    ImGui::SetNextItemWidth(-90.0f);
-    changed |= ImGui::DragFloat("stand-off", &hero.preferredCameraDistance, 0.25f, 0.5f, 5000.0f, "%.1f m");
+    (void)kit::fieldRow("Seen from");
+    changed |= kit::number("##stand-off", &hero.preferredCameraDistance, 0.5f, 5000.0f, "%.1f m", 90.0f, 0.25f);
     beginDrag();
-    if (ImGui::IsItemHovered()) {
-        tooltip("how far the camera stops from it. Raise it if a shot ends up inside the "
-                          "object; shot distances are otherwise in multiples of its own size.");
-    }
+    tip("How far from it the camera stops. More when a shot ends up inside it.");
     endDrag();
     // A hero that activates closer than the camera is meant to stand never activates on the shot
     // designed for it, and `validate()` refuses it -- so the reach follows the stand-off up rather
@@ -1060,105 +889,68 @@ void WorldEditPanel::drawObjectSettings(app::Engine& engine, WorldEditor& editor
             avgen::log::warn("hero '{}': {}", node, ok.error().message);
         }
     }
-    ImGui::TextDisabled("%.0f m tall, %.0f m across", static_cast<double>(hero.height),
-                        static_cast<double>(hero.radius * 2.0f));
-    if (ImGui::IsItemHovered()) {
-        tooltip("Measured from the object when it was starred, and used to size every shot. Unstar and star it again "
-                "to re-measure a scaled object.");
-    }
-    ImGui::Unindent(18.0f);
+    kit::textRow("Size", fmt::format("{:.0f} m tall, {:.0f} m across", hero.height, hero.radius * 2.0f), kit::Tone::Muted);
+    kit::rowTip("As it was when it got its star. Take the star off and put it back to measure again.");
 }
 
 void WorldEditPanel::drawHistory(app::Engine& engine, WorldEditor& editor) {
     app::EditSystem* edits = editor.edits();
     if (edits == nullptr) {
-        ImGui::TextDisabled("no edit system attached");
         return;
     }
-    // The application's history, not this editor's. It is shown here because this is where the
-    // editor's other controls are, but what it lists is every edit the application has made -- so an
-    // entry from another editor appears in it, and undoing from here takes that back.
+    // The application's history, not this editor's: every edit it has made, whoever made it.
     const EditHistory& history = edits->history();
-    const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-
-    // Through `execute`, the same call the menu and the keyboard make. A button that undid by its
-    // own route would be a second implementation of undo, and the first thing to disagree with the
-    // other two about what is available.
-    const auto button = [&](app::EditAction action) {
-        const bool available = edits->canExecute(action);
-        ImGui::BeginDisabled(!available);
-        if (ImGui::Button(edits->menuLabel(action).c_str(), ImVec2(half, 0.0f))) {
+    const std::vector<std::string> done = history.labels();      // oldest first
+    const std::vector<std::string> ahead = history.redoLabels(); // next to redo first
+    const std::size_t here = done.size();
+    if (!kit::beginCard({.id = "History", .title = "History", .state = {.text = done.empty() && ahead.empty() ? "Nothing yet" : std::to_string(done.size())}})) {
+        kit::endCard();
+        return;
+    }
+    // Through `execute`, the same call the menu and the keyboard make.
+    const auto button = [&](app::EditAction action, const char* icon) {
+        const std::string words = edits->menuLabel(action);
+        const float half = std::floor((ImGui::GetContentRegionAvail().x - (action == app::EditAction::Undo ? 6.0f : 0.0f)) * (action == app::EditAction::Undo ? 0.5f : 1.0f));
+        if (kit::button((words + "###" + (action == app::EditAction::Undo ? "undo" : "redo")).c_str(), {.icon = icon, .tooltip = words.c_str(), .width = half},
+                        edits->canExecute(action) ? session::Gate::ok() : off("There is nothing to do."))) {
             static_cast<void>(edits->execute(action, engine));
         }
-        ImGui::EndDisabled();
     };
-    button(app::EditAction::Undo);
-    ImGui::SameLine();
-    button(app::EditAction::Redo);
+    button(app::EditAction::Undo, kit::icon::kUndo);
+    ImGui::SameLine(0.0f, 6.0f);
+    button(app::EditAction::Redo, kit::icon::kRedo);
 
-    if (ImGui::TreeNodeEx("History", ImGuiTreeNodeFlags_DefaultOpen)) {
-        // One list, oldest at the bottom, with the document's current position marked -- and every
-        // row clickable, because "take me back to before I did that" is the question a history is
-        // actually asked. Clicking runs the undos or redos it would have taken by hand, so nothing
-        // here can reach a state that stepping could not.
-        const std::vector<std::string> done = history.labels();      // oldest first
-        const std::vector<std::string> ahead = history.redoLabels();  // next to redo first
-        const std::size_t here = done.size();
-
-        if (done.empty() && ahead.empty()) {
-            ImGui::TextDisabled("nothing yet");
-        }
-
-        // The future, newest last: walking down the list is walking forward in time.
-        for (std::size_t i = ahead.size(); i-- > 0;) {
-            const std::size_t depth = here + i + 1;
+    // One list, oldest at the bottom, with the document's place marked, and every row goes there. A click runs the undos
+    // or redos it would have taken by hand, so nothing here can reach a state that stepping could not.
+    std::optional<std::size_t> jump;
+    if (!(done.empty() && ahead.empty()) && kit::beginRows("##history", 8.5f * kit::metrics().listRow)) {
+        bool first = true;
+        const auto line = [&](std::size_t depth, const std::string& words, bool current, bool muted, const char* about) {
             ImGui::PushID(static_cast<int>(depth));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            if (ImGui::Selectable(("   " + ahead[i]).c_str())) {
-                static_cast<void>(edits->jumpTo(depth, engine));
-            }
-            ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) {
-                tooltip("Redo forward to here");
+            if (kit::listRow("step", {.name = words, .chosen = current, .first = first, .tooltip = current ? nullptr : about, .tone = muted ? kit::Tone::Muted : kit::Tone::Plain}) == kit::kRowPressed) {
+                jump = depth;
             }
             ImGui::PopID();
+            first = false;
+        };
+        for (std::size_t i = ahead.size(); i-- > 0;) {
+            line(here + i + 1, ahead[i], false, true, "Redo up to here");
         }
-
-        // The past, newest first, with the top one marking where the document stands.
         for (std::size_t i = done.size(); i-- > 0;) {
-            const bool current = i + 1 == here;
-            ImGui::PushID(static_cast<int>(i));
-            if (current) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.80f, 1.0f, 1.0f));
-            }
-            const std::string row = (current ? "-> " : "   ") + done[i];
-            if (ImGui::Selectable(row.c_str(), current)) {
-                static_cast<void>(edits->jumpTo(i + 1, engine));
-            }
-            if (current) {
-                ImGui::PopStyleColor();
-            }
-            if (ImGui::IsItemHovered() && !current) {
-                tooltip("Undo back to here");
-            }
-            ImGui::PopID();
+            line(i + 1, done[i], i + 1 == here, false, "Undo back to here");
         }
-
-        // Before anything the history still holds. Named rather than blank, because "the beginning"
-        // is only the beginning of what is *kept*: once commands have been trimmed off the bottom,
-        // this is as far back as the history can take you and saying so avoids implying otherwise.
+        // Only the beginning of what is kept: the oldest steps fall off.
         if (!done.empty()) {
-            ImGui::PushID("start");
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            if (ImGui::Selectable("   (as far back as this goes)")) {
-                static_cast<void>(edits->jumpTo(0, engine));
-            }
-            ImGui::PopStyleColor();
-            ImGui::PopID();
+            line(0, "As far back as it goes", false, true, "Undo all of it");
         }
-        ImGui::TreePop();
     }
-
+    if (!(done.empty() && ahead.empty())) {
+        ImGui::EndChild();
+    }
+    if (jump) {
+        static_cast<void>(edits->jumpTo(*jump, engine));
+    }
+    kit::endCard();
 }
 
 } // namespace avgen::ui

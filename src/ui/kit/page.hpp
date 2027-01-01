@@ -19,9 +19,11 @@
 // Inside a card every ImGui control is `metrics().fieldHeight` tall, and -1 as a width ends at the card's padding.
 
 #include "ui/session/gates.hpp"
+#include "ui/theme.hpp"
 
 #include <imgui.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -39,12 +41,34 @@ void markAt(ImDrawList* dl, ImVec2 middle, const char* glyph, ImU32 colour, floa
 // Text in the current font from `x`, its capitals centred on `midY`.
 void textAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour);
 
+// Words on a line of fields and buttons, as tall as they are. An item, so a tooltip can hang on it. `colour` 0: muted.
+void words(std::string_view text, ImU32 colour = 0);
+
+// A line of controls, one after another, that goes on under itself when the window is too narrow.
+class Line {
+public:
+    static constexpr float kGap = 14.0f; // what `gap` adds between two groups
+    explicit Line(bool first = true);    // false: it goes on after what was just drawn
+    void next(float width);              // before each control: on this line when `width` fits
+    void gap() { gap_ = kGap; }
+    // Before the last group, `width` wide: at the right end when it fits. Its first control needs no `next`.
+    void end(float width);
+    [[nodiscard]] float room() const;    // what is left from the cursor on
+    const float space;
+
+private:
+    bool first_;
+    float right_;
+    float gap_ = 0.0f;
+};
+
 // ---- buttons -----------------------------------------------------------------------------------------------------------
 
 // Primary: the one that goes on with the work. Danger: only what can't be undone. Quiet: no box until the pointer is on it.
 enum class ButtonKind : std::uint8_t { Normal, Primary, Danger, Quiet };
 // Row: in a card (24). Page: in the page bar and a pop-up (28). Bar: in the top bar (32). Foot: in the footer (20).
-enum class ButtonSize : std::uint8_t { Row, Page, Bar, Foot };
+// View: in a group over the picture (24).
+enum class ButtonSize : std::uint8_t { Row, Page, Bar, Foot, View };
 enum class Join : std::uint8_t { None, Left, Right }; // two buttons as one: square where they meet
 
 struct ButtonLook {
@@ -64,6 +88,26 @@ struct ButtonLook {
 bool button(const char* label, const ButtonLook& look = {}, const session::Gate& gate = session::Gate::ok());
 [[nodiscard]] ImVec2 buttonSize(const char* label, const ButtonLook& look = {});
 
+// ---- over the picture ---------------------------------------------------------------------------------------------------
+
+// A dark group of controls over the picture, in both themes: Quiet buttons of the size View, one after another with
+// SameLine(0, 2). Its height is `overHeight()`. `end` draws the ground behind them and returns its bottom right corner.
+class Over {
+public:
+    explicit Over(ImVec2 at);
+    ~Over();
+    ImVec2 end();
+    Over(const Over&) = delete;
+    Over& operator=(const Over&) = delete;
+
+private:
+    OverPicture dark_;
+    ImDrawListSplitter split_;
+    ImVec2 at_;
+    bool open_ = true;
+};
+[[nodiscard]] float overHeight();
+
 // ---- the page -----------------------------------------------------------------------------------------------------------
 
 struct PageAction {
@@ -72,12 +116,21 @@ struct PageAction {
     const char* icon = nullptr;
     const char* tooltip = nullptr;
     session::Gate gate = session::Gate::ok();
+    float width = 0.0f; // 0: as wide as its words; a button whose words change says the widest, so nothing moves
+    bool on = false;    // what it opens is open
 };
 // The bar at the top of a page: its title, a muted summary that is cut when there is no room, and its buttons at the
-// right. Returns the button pressed, or -1.
-int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions = {});
+// right. Returns the button pressed, or -1. `dot`: the colour of a dot before the title, when the title is a state.
+int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions = {}, ImU32 dot = 0);
 // A line that needs reading, in a box under the page bar. Returns the button pressed, or -1.
 int pageNotice(const char* id, Tone tone, std::string_view text, std::span<const PageAction> actions = {});
+
+// The top of a window that is no page (Settings): its title and its close mark, over a line. True when it is to close. The
+// window has no title bar and no padding; it is moved by this.
+bool windowHeader(const char* title);
+// A field to search in, with its mark; `width` -1 fills the row. True when the words changed.
+// `page`: as tall as a page's buttons, not a row's.
+bool searchBox(const char* id, const char* hint, char* text, std::size_t size, float width = -1.0f, bool page = false);
 
 // The rest of the page: it scrolls, with the page's margins.
 bool beginPageBody(const char* id);
@@ -101,34 +154,66 @@ struct Heading {
 };
 struct Card {
     const char* id = "";
-    std::string_view title;
+    std::string_view title; // empty, and it does not fold: no heading
     Heading state;
     bool folds = true;
     bool startsOpen = true;
-    bool locked = false; // a lock in the heading, and nothing in it can be changed
+    bool locked = false; // a lock in the heading, and nothing in it can be changed; what is read in it stays bright
 };
 // True when it is open. `endCard` always.
 bool beginCard(const Card& card);
 void endCard();
 // A part of a card that opens in place, under a line. Its rows follow when it is open; there is nothing to end.
-bool cardPart(const char* id, std::string_view title, const Heading& state = {}, bool startsOpen = false);
+// `mark`: a button at the end of its heading; `marked` says it was pressed.
+struct RowMark;
+bool cardPart(const char* id, std::string_view title, const Heading& state = {}, bool startsOpen = false,
+              const RowMark* mark = nullptr, bool* marked = nullptr);
 // Opens or closes a card or a part from outside (a test, a link to it). Call where it is drawn.
 void setOpen(const char* id, bool open);
 
 // ---- rows -----------------------------------------------------------------------------------------------------------------
 
 // A muted label in the card's label column, and the cursor where the control goes, its width set. True when the row is
-// too narrow and the control went under its label.
+// too narrow and the control went under its label. `controlWidth` below -1 leaves that much of the row for what follows.
 bool fieldRow(std::string_view label, float controlWidth = -1.0f);
 // A value that is only read.
 void textRow(std::string_view label, std::string_view value, Tone tone = Tone::Plain);
 
+// How far the number beside a slider goes, when that is further than the slider's own ends.
+struct Reach {
+    float low = 0.0f;
+    float high = 0.0f; // the same: as the slider
+};
+// What a row is for, when its words don't say it all: a tooltip on its label and on the control just drawn.
+void rowTip(const char* tip);
+// A label and its slider; the label is the id. `tip` as rowTip.
+bool sliderRow(const char* label, float* value, float low, float high, const char* format = "%.2f", const char* tip = nullptr,
+               ImGuiSliderFlags flags = 0, Reach reach = {});
+// A label and a box to tick.
+bool checkRow(const char* label, bool* on, const char* tip = nullptr);
+
+// A sentence that needs reading, across the card, with its mark. It wraps.
+void cardNote(Tone tone, std::string_view text);
+
 // A box to tick, in the height of a row.
 bool check(const char* label, bool* on);
+// One of several, in the same look.
+bool radio(const char* label, bool on);
 // ImGui::BeginCombo with a plain chevron at its end; ImGui::EndCombo when true.
-bool beginCombo(const char* id, std::string_view preview);
+bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags = 0);
 // A slider and its number, which can be dragged or typed in. One item for IsItemActive and IsItemDeactivatedAfterEdit.
-bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags = 0);
+// `numberWidth` 0: a field's usual one.
+bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags = 0, Reach reach = {},
+            float numberWidth = 0.0f);
+// A number in its field, to drag or to type; `width` 0: a field's usual one, -1: the rest of the row. `speed` 0: by the range.
+bool number(const char* id, float* value, float low, float high, const char* format, float width = 0.0f, float speed = 0.0f);
+bool number(const char* id, int* value, int low, int high, const char* format = "%d", float width = 0.0f);
+// Two to four of them side by side, over the row.
+bool numbers(const char* id, float* values, int count, float low, float high, const char* format, float speed);
+// A colour: its code and a square of it that opens the picker. `alpha`: four parts.
+bool colour(const char* id, float* rgba, bool alpha = true);
+// One of a few named steps on a line, the names under it.
+bool stops(const char* id, int* value, std::span<const char* const> names);
 // A level, and its number in a fixed place (empty: the bar alone). `colour` 0: the meter's.
 void meter(float fraction, std::string_view number = {}, ImU32 colour = 0);
 
@@ -137,18 +222,30 @@ struct RowMark {
     const char* glyph = "";
     const char* tooltip = nullptr;
     session::Gate gate = session::Gate::ok();
+    ImU32 ink = 0; // 0: muted, as the others
 };
 struct ListRow {
     std::string_view name;
     int number = 0;          // 0: none
-    std::string_view detail; // right of the name, muted
+    std::string_view detail; // right of the name, muted, or as detailTone says: with a warning sign
     bool chosen = false;
     bool first = false;      // no line above it
     const char* tooltip = nullptr;
     Tone tone = Tone::Plain;
+    const char* icon = nullptr; // before the name, muted
+    bool* ticked = nullptr;     // a box before it, whose id is "##ticked"
+    Tone detailTone = Tone::Muted;
 };
 inline constexpr int kRowPressed = -2;
-// One line of a list with its buttons at the end. -1: nothing; kRowPressed: the row itself; else the button pressed.
+inline constexpr int kRowTicked = -3;
+// One line of a list with its buttons at the end. -1: nothing; kRowPressed: the row itself; kRowTicked: its box; else the
+// button pressed. The last item is the row, so a menu or a drag can hang on it.
 int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks = {});
+
+// Around the rows of a long list: as tall as they are up to `most`, and then it scrolls. ImGui::EndChild always.
+bool beginRows(const char* id, float most);
+
+// The names over a table's columns, in the muted words of a heading. After TableSetupColumn, for TableHeadersRow.
+void headersRow();
 
 } // namespace avgen::ui::kit

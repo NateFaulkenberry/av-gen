@@ -5,6 +5,7 @@
 #include "ai/art_tree_wind.hpp"
 
 #include "ai/art_sandbox.hpp"
+#include "api/gltf_sidecars.hpp"
 #include "ai/run_files.hpp"
 #include "ai/run_processes.hpp"
 #include "core/hash.hpp"
@@ -878,6 +879,7 @@ BlenderMcpInstall inspectBlenderMcp(const fs::path& launcher) {
     }
     const fs::path real = resolvedPath(launcher);
     out.executables.push_back(real);
+    out.names.push_back(launcher);
     out.readRoots.push_back(real.parent_path());
     // The first line: a script names its interpreter. A native executable has none to add.
     std::string first;
@@ -901,6 +903,7 @@ BlenderMcpInstall inspectBlenderMcp(const fs::path& launcher) {
         const fs::path named = interpreter;
         out.executables.push_back(named.parent_path()); // the venv's bin: the interpreter's links live there
         out.interpreter = resolvedPath(named);
+        out.names.push_back(named);
         // The interpreter's installation: <prefix>/bin/python3.x.
         const fs::path prefix = out.interpreter.parent_path().parent_path();
         out.readRoots.push_back(prefix);
@@ -966,8 +969,10 @@ ArtFolderState scanArtFolder(const fs::path& project) {
         stamp.bytes = static_cast<std::uint64_t>(st.st_size);
 #if defined(__APPLE__)
         stamp.modified = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1'000'000'000 + st.st_mtimespec.tv_nsec;
+        stamp.changed = static_cast<std::int64_t>(st.st_ctimespec.tv_sec) * 1'000'000'000 + st.st_ctimespec.tv_nsec;
 #else
         stamp.modified = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1'000'000'000 + st.st_mtim.tv_nsec;
+        stamp.changed = static_cast<std::int64_t>(st.st_ctim.tv_sec) * 1'000'000'000 + st.st_ctim.tv_nsec;
 #endif
         out[it->path().lexically_relative(project).generic_string()] = stamp;
     }
@@ -1055,6 +1060,17 @@ std::vector<ProducedFile> producedFiles(const fs::path& project, const ArtFolder
     std::vector<ProducedFile> out;
     for (const auto& [path, stamp] : after) {
         const auto was = before.find(path);
+        std::string ext = fs::path(path).extension().string();
+        std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if ((ext == ".gltf" || ext == ".glb") && (was == before.end() || was->second != stamp || was->second.changed != stamp.changed) &&
+            api::modelLeavesFolder(project / path, project)) {
+            std::error_code ec;
+            fs::remove(project / path, ec);
+            if (removed != nullptr) {
+                removed->push_back(path + " (it named files outside the project)");
+            }
+            continue;
+        }
         if (was != before.end() && was->second == stamp) {
             continue;
         }
@@ -1980,11 +1996,11 @@ AppStatus ArtLane::blenderStatusLocked() const {
     if (!artSandboxSupported()) {
         s.reason = "the art agent needs the macOS sandbox (sandbox-exec), which this machine does not have";
     } else if (config_.blender.empty()) {
-        s.reason = "Blender was not found: install it from blender.org, or set its path in Settings > Claude > Agents";
+        s.reason = "Blender was not found: install it from blender.org, or set its path in Settings > Art programs";
     } else if (!executable(config_.blender)) {
         s.reason = fmt::format("Blender at '{}' is not an executable file", config_.blender.string());
     } else if (config_.blenderMcp.empty()) {
-        s.reason = "blender-mcp was not found: install Blender's MCP server, or set its path in Settings > Claude > Agents";
+        s.reason = "blender-mcp was not found: install Blender's MCP server, or set its path in Settings > Art programs";
     } else if (const BlenderMcpInstall install = inspectBlenderMcp(config_.blenderMcp); !install.problem.empty()) {
         s.reason = install.problem;
     } else if (config_.home.empty() || config_.tempParent.empty()) {
@@ -2207,6 +2223,8 @@ Result<std::shared_ptr<McpStdioClient>> ArtLane::ensureServer(const std::functio
     box.readRoots = install.readRoots;
     box.readRoots.push_back(blenderBundle(resolvedPath(config_.blender)));
     box.executables = install.executables;
+    box.names = install.names;
+    box.names.push_back(config_.blender);
     box.executables.push_back(blenderBundle(resolvedPath(config_.blender)));
     box.runMark = newRunMark();
     auto profile = artSandboxProfile(box);
@@ -2520,6 +2538,7 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     box.scratch = scratch_;
     box.readRoots = {bundle, control_};
     box.executables = {bundle};
+    box.names = {config_.blender};
     box.runMark = newRunMark();
     auto profileText = artSandboxProfile(box);
     if (!profileText) {

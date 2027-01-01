@@ -2,6 +2,7 @@
 #include "api/light_steps.hpp"
 #include "api/picture_change.hpp"
 #include "api/open_for_write.hpp"
+#include "api/render_verdict.hpp"
 
 #include "app/engine.hpp"
 #include "core/hash.hpp"
@@ -157,6 +158,8 @@ void writeRenderManifest(const JobRecord& record, const RenderRequest& q) {
              {"drawnSize", result.value("drawnSize", json(nullptr))},
              {"timing", result.value("timing", json(nullptr))},
              {"warnings", result.value("warnings", json::array())},
+             {"preRoll", result.value("preRoll", json(nullptr))}, // ADR-3448: the facts `renderVerdict` decides from
+             {"missing", result.value("missing", json::array())},
              {"error", full["error"]},
              {"created", full["created"]},
              {"finished", full["finished"]}};
@@ -1149,6 +1152,7 @@ void EngineHost::finishActive() {
         // ADR-2235: the seek path's pre-roll, or that it was skipped on request -- never silently absent
         {"preRoll", out.preRollSkipped ? json("skipped")
                                        : json{{"frames", out.preRollFrames}, {"seconds", out.preRollSeconds}}},
+        {"missing", out.missing}, // ADR-3448
         // ADR-3352: a preview drawn from this many seconds before its frame, not from 0; null when it is exact
         {"replayedSeconds", out.replayedSeconds > 0.0 ? json(out.replayedSeconds) : json(nullptr)},
         {"frameHashes", std::move(hashes)},
@@ -1188,7 +1192,10 @@ void EngineHost::finishActive() {
             }
         }
     }
-    if (!a.local) { // ADR-2206: what it drew and through what; a Draft render is never a final
+    const JobState state = !out.error.empty() ? JobState::Failed
+                           : out.cancelled    ? JobState::Cancelled
+                                              : JobState::Succeeded;
+    if (!a.local) { // ADR-2206: what it drew and through what
         json rows = json::array();
         for (const auto& f : out.draftFeatures) {
             rows.push_back(json{{"feature", f.feature},
@@ -1199,11 +1206,14 @@ void EngineHost::finishActive() {
         }
         result["view"] = json{{"mode", rendering::viewModeName(q.view)}, {"features", std::move(rows)}};
         result["camera"] = renderCameraJson(q);
-        result["final"] = q.view == rendering::ViewMode::Full;
+        if (const auto job = a.table->get(a.id())) { // ADR-3448: Final, or a Preview, why, and how to render it in full
+            const json facts{{"tool", job->tool}, {"state", jobStateName(state)}, {"request", job->request},
+                             {"provenance", job->provenance}, {"preRoll", result["preRoll"]}, {"missing", result["missing"]}};
+            putVerdict(result, renderVerdict(facts));
+            result["fullRender"] = outputs.empty() ? json(nullptr)
+                                                   : fullRenderCall(facts, q.capture || q.format == RenderFormat::Video ? q.file : q.outputDir);
+        }
     }
-    const JobState state = !out.error.empty() ? JobState::Failed
-                           : out.cancelled    ? JobState::Cancelled
-                                              : JobState::Succeeded;
     log::info("{}: {} {} in {:.2f} s ({} frame(s), sequence hash {})", a.local ? "render" : "api", a.id(),
               jobStateName(state), total, out.frameHashes.size(), hashHex(out.sequenceHash));
     a.table->update(a.id(), [&](JobRecord& r) {

@@ -29,6 +29,7 @@
 // caller's, whose snapshot already covers the composition (ADR-2153).
 
 #include "app/project_package.hpp"
+#include "api/named_files.hpp"
 #include "api/version.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
@@ -1159,6 +1160,10 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                             "(document.schema looks up any object's keys); nothing was changed");
     }
 
+    if (auto refusedFile = refusedSceneFiles(before, patched, engine.assetRegistry(), ctx.paths())) {
+        return ToolResult::failure(std::move(*refusedFile));
+    }
+
     const std::set<std::string> pathsBefore = parameterPaths(engine.params());
     const auto diffPaths = [&](const std::set<std::string>& after) {
         json appeared = json::array();
@@ -2286,6 +2291,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                 if (!file) {
                     return ToolResult::failure(file.error());
                 }
+                if (auto refused = refusedProjectFile(*file, ctx.paths())) {
+                    return ToolResult::failure(std::move(*refused));
+                }
                 return ctx.look([file = *file, answer](app::OfflineEnv& env) {
                     env.views.clear(); // one engine at a time: the kept look's goes before this one is built
                     return answer(validateProjectFile(file, file.string()));
@@ -2342,6 +2350,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                 const auto resolved = ctx.paths().forRead(args.at("path").get<std::string>());
                 if (!resolved) {
                     return ToolResult::failure(resolved.error());
+                }
+                if (auto refused = refusedProjectFile(*resolved, ctx.paths())) {
+                    return ToolResult::failure(std::move(*refused));
                 }
                 file = *resolved;
                 display = resolved->string();

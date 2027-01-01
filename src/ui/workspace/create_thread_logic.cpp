@@ -450,7 +450,7 @@ ThreadRow delegationRow(const Iteration& it, const DelegationView& v, const std:
     r.n = it.n;
     DelegationCard& c = r.delegation;
     c.agent = v.agent;
-    c.chip = agentChip(v.agent);
+    c.chip = agentLabel(v.agent);
     c.description = v.description.empty() ? "Work for the " + agentAuthor(v.agent) : v.description;
     c.running = v.running();
     const bool back = rolledBack(it);
@@ -463,37 +463,33 @@ ThreadRow delegationRow(const Iteration& it, const DelegationView& v, const std:
             break;
         }
     }
+    std::string ends; // how it stands, after the counts
     if (v.running()) {
         if (hold) {
             c.state = "held";
-            c.headline = hold->reason == ai::TaskHold::Reason::Decision ? "Held: decision" : "Held: show";
+            ends = hold->reason == ai::TaskHold::Reason::Decision ? "waiting for your answer" : "held while the show runs";
         } else {
             c.state = "working";
-            c.headline = "Working";
-            if (!step.empty()) {
-                c.headline += " \xc2\xb7 " + step;
-            }
-            c.headline += " \xc2\xb7 " + durationText(seconds);
+            ends = step.empty() ? "working for " + durationText(seconds) : step + ", " + durationText(seconds);
         }
     } else if (v.state == "failed") {
         c.state = "failed";
-        c.headline = "Failed \xc2\xb7 " + durationText(seconds);
+        ends = "failed after " + durationText(seconds);
     } else if (v.state == "stopped" || back) {
         c.state = back ? "rolledback" : "stopped";
-        c.headline = std::string(back ? "Rolled back" : "Stopped") + " \xc2\xb7 " + durationText(seconds);
+        ends = std::string(back ? "rolled back after " : "stopped after ") + durationText(seconds);
     } else {
         c.state = "done";
-        c.headline = "Done \xc2\xb7 " + durationText(seconds);
+        ends = durationText(seconds);
     }
-    std::string stats = fmt::format("{} call{}", v.toolCalls, v.toolCalls == 1 ? "" : "s");
+    c.summary = fmt::format("{} step{}", v.toolCalls, v.toolCalls == 1 ? "" : "s");
     if (!v.produced.empty()) {
-        stats += fmt::format(" \xc2\xb7 {} file{}{}", v.produced.size(), v.produced.size() == 1 ? "" : "s",
-                             v.running() ? " so far" : "");
+        c.summary += fmt::format(", {} file{}{}", v.produced.size(), v.produced.size() == 1 ? "" : "s", v.running() ? " so far" : "");
     }
     if (v.tokens > 0) {
-        stats += " \xc2\xb7 " + tokensText(v.tokens);
+        c.summary += ", " + tokensText(v.tokens);
     }
-    c.stats = stats;
+    c.summary += ", " + ends;
     const std::size_t from = calls.size() > kVisibleSteps ? calls.size() - kVisibleSteps : 0;
     c.earlier = from;
     for (std::size_t k = from; k < calls.size(); ++k) {
@@ -722,6 +718,12 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             section.iteration = it.id;
             section.n = it.n;
             section.title = std::string(statusLabel(statusOf(it), rolledBack(it)));
+            if (statusOf(it) == IterationStatus::Done) { // its tick says done
+                const int calls = it.task ? static_cast<int>(it.task->toolCallsSoFar()) : it.outcome ? it.outcome->toolCalls : 0;
+                if (calls > 0) {
+                    section.title = fmt::format("{} step{}", calls, calls == 1 ? "" : "s");
+                }
+            }
             section.at = it.at;
             rows.push_back(std::move(section));
         }
@@ -1075,7 +1077,7 @@ HeaderState headerFor(const HeaderFacts& f) {
     const std::string n = fmt::format("Iteration {}", it.n);
     switch (s) {
     case IterationStatus::Working: {
-        h.chip = n + " \xc2\xb7 Working";
+        h.chip = n + " working";
         h.role = ChipRole::Agent;
         h.agents = "Orchestrator working";
         h.activity = "Starting...";
@@ -1154,23 +1156,27 @@ HeaderState headerFor(const HeaderFacts& f) {
         break;
     }
     case IterationStatus::Done:
-        h.chip = n + " \xc2\xb7 Done";
+        h.chip = n + " done";
         h.role = ChipRole::Success;
         h.activity = "Ready for your next message.";
         break;
     case IterationStatus::Failed:
-        h.chip = n + " \xc2\xb7 Failed";
+        h.chip = n + " failed";
         h.role = ChipRole::Error;
         h.activity = it.outcome && !it.outcome->error.empty() ? firstLine(it.outcome->error)
                                                              : std::string("The iteration failed.");
         break;
     case IterationStatus::Stopped:
     case IterationStatus::Declined:
-        h.chip = n + " \xc2\xb7 " + std::string(statusLabel(s, rolledBack(it)));
+        {
+            std::string state(statusLabel(s, rolledBack(it)));
+            state.front() = static_cast<char>(std::tolower(static_cast<unsigned char>(state.front())));
+            h.chip = n + " " + state;
+        }
         h.activity = "Ready for your next message.";
         break;
     case IterationStatus::NoOutcome:
-        h.chip = n + " \xc2\xb7 No outcome";
+        h.chip = n + " has no outcome";
         h.role = ChipRole::Warning;
         h.activity = "Studio closed before it finished.";
         break;

@@ -75,7 +75,8 @@ struct Segment {
     const char* reason = nullptr;
     const char* tooltip = nullptr;
 };
-int segmented(const char* id, const Segment* segments, int count, int selected);
+// `perRow`: over the whole width, that many to a row; the rest fill the row under it.
+int segmented(const char* id, const Segment* segments, int count, int selected, int perRow = 0);
 
 // Text in the mono face (values, times, revisions).
 void monoText(std::string_view text, ImU32 colour = 0);

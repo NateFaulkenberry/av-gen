@@ -23,7 +23,7 @@ because it *is* timeline tracks. A baked track and a hand-authored one are the s
 
 | | |
 |---|---|
-| **Scene slots** | a named node in the scene that a shot can cut to |
+| **Scenes** | a named node in the scene that a shot can cut to |
 | **Shots** | a span of time with a camera, a scene slot and transitions |
 | **Actors** | a node driven by position keys, a spline path, and animation cues |
 | **Overlays** | text and shape cues over the frame — lyrics, titles, borders |
@@ -43,7 +43,7 @@ clock when that is selected as the tempo source. A bar is four beats.
 
 ## Snapping
 
-The `snap` combo offers **Off**, **Frames**, **Beats** and **Markers**. The default is **Beats**.
+**Snap** offers **Off**, **Frames**, **Beats** and **Markers**. The default is **Beats**.
 
 - **Frames** rounds to the render settings' frame rate.
 - **Beats** snaps to the analyzed track's beat times, and does nothing if there is no analyzed
@@ -75,19 +75,21 @@ A drag is sixty edits a second and a bake rebuilds tracks and layers, so **the b
 mouse button to come up.**
 
 > [!NOTE]
-> The `zoom` slider runs to 8×, but the mouse wheel will zoom to 64×. Past 8× the slider can no
+> The zoom slider runs to 8×, but the mouse wheel will zoom to 64×. Past 8× the slider can no
 > longer show or restore the value. Press **Fit** to get back.
 
 ## The toolbar
 
 | Button | Does |
 |---|---|
-| **Add Shot** | appends an eight-second shot at the end, inheriting the previous shot's scene |
-| **Add Lyric** | a three-second text cue at the play-head |
-| **Add Actor** | choose a node to drive; a node with a rig also gets its first animation cue |
-| **Add Border** | a full-frame rectangle outline, drawn under everything |
-| **Sections** | fold the analyzed track into sections and beats, and label the strip. Needs audio |
-| **Import Lyrics...** | LRC, SRT or WebVTT |
+| **Shot** | appends an eight-second shot at the end, inheriting the previous shot's scene |
+| **Lyric** | a three-second text cue at the play-head |
+| **Actor** | choose a node to drive; one with a rig also gets its first movement |
+| **Border** | a full-frame rectangle outline, drawn under everything |
+| **Analyze song** | find the sections and beats of the song, and label the strip. Needs audio |
+| **Import audio...** | bring a song in |
+| **Audio...** | the sound files of the piece, and the stems |
+| **Import lyrics...** | LRC, SRT or WebVTT |
 | **Rebuild** | bake again — happens automatically after an edit; this is for after a scene change |
 
 The toolbar reports the track, key and layer counts of the last bake. If any baked track names a

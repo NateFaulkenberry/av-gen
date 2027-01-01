@@ -727,8 +727,8 @@ claude_step() {
     say "${B}What Claude can see and do inside AV Gen${R}"
     say "• ${B}Leaves your Mac:${R} your messages, notes and attached files, pictures of your scene, and"
     say "  any file Claude reads are sent to Anthropic, under the terms of your Claude account."
-    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen, and Downloads for files to bring"
-    say "  into the project. You can add or remove folders in Settings > Claude > Readable folders."
+    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen."
+    say "  You can add or remove folders in Settings > Folders and files."
     say "  Passwords, keys and Claude's own sign-in folder stay closed."
     say "• ${B}Changes it makes:${R} it edits the open project and writes 3D files into that project."
     say "  It has no general file editing and no Terminal. Undo works, but keep copies."
@@ -762,7 +762,7 @@ claude_step() {
         by_hand claude_login "Sign in to Claude in the browser." "\"${c:-claude}\" auth login"
     fi
     warn "AV Gen keeps its own sign-in, separate from the one in Terminal. You sign in inside the app:"
-    say "  Settings > Claude > Accounts."
+    say "  Settings > Assistant."
 }
 
 # ---- Gemini -------------------------------------------------------------------------------------------------------------
@@ -837,8 +837,8 @@ gemini_step() {
     say "• ${B}Turning that off:${R} run ${B}agy${R} in Terminal, type /config and switch off Enable Telemetry. Google"
     say "  still uses your data to run the service, handle feedback and keep it safe. Google doesn't say"
     say "  whether people can still view it."
-    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen, and Downloads for files to bring"
-    say "  into the project. You can add or remove folders in Settings > Gemini > Readable folders."
+    say "• ${B}Folders it can read:${R} your project and Documents/AV Gen."
+    say "  You can add or remove folders in Settings > Folders and files."
     say "  Passwords, keys and sign-in folders stay closed."
     say "• ${B}Changes it makes:${R} it edits the open project. Undo works, but keep copies."
     say "• ${B}Scripts:${R} it writes and runs scripts in Blender and Houdini, closed off from your other files"
@@ -992,7 +992,7 @@ extras() {
     say "${B}Movement from video${R} (NVIDIA's GEM-X, about 9 GB) turns a video of a person into movement for a"
     say "3D character. It runs on this Mac. It has licences from NVIDIA and Meta that you must read and"
     say "agree to yourself, so AV Gen installs it from its own window:"
-    say "Settings > Claude > Filmed takes > Install."
+    say "Settings > Filmed takes > Install."
     pause
 }
 
@@ -1274,7 +1274,7 @@ only_first_run() {
     say "1. ${B}Microphone:${R} macOS asks when AV Gen first listens. Choose Allow, even for BlackHole or an"
     say "   interface. Missed it? System Settings > Privacy & Security > Microphone, turn AV Gen on, restart it."
     say "2. ${B}The first minutes are slow.${R} Each new scene stutters while its graphics code is prepared."
-    if uses claude; then say "3. ${B}Claude:${R} press Cmd+, for Settings, choose Claude, then Accounts, add an account and sign in."; fi
+    if uses claude; then say "3. ${B}Claude:${R} press Cmd+, for Settings, choose Assistant, add an account and sign in."; fi
     if [ -d "$BLACKHOLE" ] || { [ $REHEARSE = 1 ] && [ "$(saved blackhole)" = yes ]; }; then
         gap
         say "${B}Hearing other apps through BlackHole${R}"
@@ -1307,8 +1307,8 @@ first_run() {
     gap
     say "${B}The first time you open it${R}"
     if uses claude; then
-    say "1. ${B}Claude:${R} press Cmd+, for Settings, choose Claude, then Accounts, add an account and sign in."
-    say "2. ${B}Readable folders,${R} on the same page: Claude can read Documents/AV Gen. Add a folder if you"
+    say "1. ${B}Claude:${R} press Cmd+, for Settings, choose Assistant, add an account and sign in."
+    say "2. ${B}Folders and files,${R} in the same window: Claude can read Documents/AV Gen. Add a folder if you"
     say "   want it to use your songs or pictures from there."
     fi
     say "• ${B}Microphone:${R} macOS asks when AV Gen first listens. Choose Allow, even for BlackHole or an"
@@ -1885,7 +1885,7 @@ add_step() { # returns 1 when everything is to be gone through again
     if picked blender || picked houdini; then check_apps; fi
     if picked blackhole; then probe 0 "BlackHole 2ch" "it is not there yet. Run avgen setup again" test -d "$BLACKHOLE"; fi
     if blackhole_waits; then warn "Restart your Mac before you use BlackHole for sound."; fi
-    if picked claude && uses claude; then say "Sign in to Claude inside AV Gen: Settings > Claude > Accounts."; fi
+    if picked claude && uses claude; then say "Sign in to Claude inside AV Gen: Settings > Assistant."; fi
     if picked blackhole; then gap; say "${B}Hearing other apps through BlackHole${R}"; blackhole_routing; fi
     done_adding
 }
@@ -1909,7 +1909,7 @@ change_assistant() { # avgen assistant
     STEPS=0 PROBLEMS=0
     step "Checking the assistant"
     check_assistant
-    uses claude && say "Sign in to Claude inside AV Gen: Settings > Claude > Accounts."
+    uses claude && say "Sign in to Claude inside AV Gen: Settings > Assistant."
     uses claude || uses gemini || say "AV Gen works without an assistant. What was installed for one stays; avgen uninstall removes it."
     rm -f "$ST/changing"
     done_adding

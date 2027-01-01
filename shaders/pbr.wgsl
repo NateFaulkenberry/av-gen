@@ -211,6 +211,9 @@ fn orderedDither(pixel: vec2<f32>) -> f32 {
     return (f32(m[(p.y & 3u) * 4u + (p.x & 3u)]) + 0.5) / 16.0;
 }
 
+// ADR-3446: false in the see-through layer's depth, which wants the nearest distance of every covering fragment
+override DEPTH_DITHER: bool = true;
+
 @fragment
 fn fs_depth(in: VertexOut, @builtin(front_facing) frontFacing: bool) {
     depthPrepassClip(in, frontFacing);
@@ -263,7 +266,7 @@ fn depthPrepassClip(in: VertexOut, frontFacing: bool) {
         // term the PCF disc averages falls with the body rather than switching off ahead of it. At
         // alpha 1 nothing is discarded and the shadow is the opaque one; at 0 everything is and
         // there is no shadow left to pop.
-        if (alpha <= 0.0 || orderedDither(in.clip.xy) >= alpha) {
+        if (alpha <= 1.0 / 512.0 || (DEPTH_DITHER && orderedDither(in.clip.xy) >= alpha)) {
             discard;
         }
     }

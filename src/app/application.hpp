@@ -532,6 +532,7 @@ private:
     [[nodiscard]] ui::workspace::AgentAccess agentAccess();
     std::string accessFolder_; // the folder `accessFolderClosed_` was asked of
     bool accessFolderClosed_ = false;
+    bool accessFolderTooWide_ = false;
     std::string accessOutsideKey_;
     ui::workspace::AgentAccess accessOutside_;
     // ADR-3412: a file handed to the app, by a drop on the window or by Finder. A project goes the way File > Open goes.
@@ -1299,7 +1300,7 @@ private:
     AppSettings settings_;
     std::filesystem::path settingsPath_;
     void saveSettings();
-    // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
+    // ADR-2298: the Claude accounts (Settings > Assistant and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
     // ADR-3400: the person's Antigravity CLI, and which assistant they chose. After `settings_` for the same reason.

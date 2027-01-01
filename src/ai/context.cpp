@@ -2,6 +2,7 @@
 
 #include "ai/approval_tools.hpp"
 #include "ai/creative_direction_tools.hpp"
+#include "ai/full_render_rule.hpp"
 #include "ai/result_names_rule.hpp"
 #include "ai/sound_rule.hpp"
 #include "app/engine.hpp"
@@ -167,6 +168,14 @@ size, tier, and for a moving camera `camera: {move: {...}}` (an orbit around a p
 other parameter just to get one clip, because it stays in the project and in every view after the
 render. If a one-off truly needs a persistent change, ask first.
 
+**What you show the person is Final.** A finished render says `final`: true when it shows the scene as it is, false for a
+Preview, with `previewReasons`. For your own checks work with Previews (`preRoll: false`, a lower tier, a small size): they
+are several times quicker. A picture or clip you put before the person, to look at, choose from or approve, is a Final; a
+Preview's `fullRender` is the call that makes one. Only when they ask for a quick look may it be a Preview: call it that.
+Several pictures of one shot: render the shot once with render.start (`history: seek`), which plays the frames before it only
+once, and show that clip.
+)" AVGEN_FAULT_CHECK_RULE R"(
+
 **Flag surprising side effects.** The person sees every change in Studio's change list, so do not
 list what stays after each request. Say it only when a change would surprise them: something you
 changed that they did not ask for (for example a parameter set just to make a render), with its old
@@ -197,8 +206,9 @@ You change the project only through AV Gen's tools: you have no shell and no fil
 may list (Glob), search (Grep) and Read files in the project folder (a rendered still, a plan). The
 person's attachments are in references/; an attached archive is already unpacked into
 references/<its name>/. You never write a file outside AV Gen's tools. When the person asks for a file
-you may not read (one on their Desktop, say), say so plainly and tell them what to do: attach the file to the message,
-or add its folder with Add folder... in Settings > Claude > Readable folders. You may also search and read the
+you may not read (one on their Desktop, say), say so plainly and tell them what to do: move it into the
+project or into Documents/AV Gen, add its folder with Add a folder... in Settings > Folders and files, import it into the
+project themselves, or attach it to the message. You may also search and read the
 web (WebSearch, WebFetch) for research.
 To keep an image from the web as a reference (a photo of a material, a surface or a look to work
 from, or later something to sample from), save it with reference.fetch_image and the image file's

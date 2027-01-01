@@ -50,7 +50,7 @@ void addFilmedTakesTests(std::vector<TestDef>& out) {
         T("regress.filmed-takes-setup", "regress", "Settings > Filmed takes installs the reader only after a person agreed, and can be taken back")
             .screen("Settings > Filmed takes")
             .component("the licences, the agreement, the folder, Install, Stop")
-            .expect("Install is there but cannot be pressed until the licences are agreed to; then it installs, says Ready, and "
+            .expect("Install is there but cannot be pressed until the licences are agreed to; then it installs, says Installed, and "
                     "settings.json names the folder; unticking the agreement takes it out of use")
             .tag("regress")
             .tag("real-input")
@@ -61,12 +61,12 @@ void addFilmedTakesTests(std::vector<TestDef>& out) {
             .click("Filmed takes", exactly(kSettings, "Filmed takes"))
             .frames("the page", 6)
             .check("it is not set up", [](Driver& d) -> std::optional<std::string> {
-                return d.present(exactly(kSettings, "Not set up")) ? std::nullopt : std::optional<std::string>("the page does not say Not set up");
+                return d.present(exactly(kSettings, "Not installed")) ? std::nullopt : std::optional<std::string>("the page does not say Not installed");
             })
             .type("the folder", byId(kSettings, "##film-folder"), readerPlace().string())
             .key("Enter", "Enter")
             .check("Install cannot be pressed before agreeing", [](Driver& d) -> std::optional<std::string> {
-                for (const char* name : {"Install", "Use an existing one"}) {
+                for (const char* name : {"Install", "Use one I have"}) {
                     const auto* it = d.find(exactly(kSettings, name));
                     if (it == nullptr) {
                         return std::string(name) + " is not there";
@@ -81,7 +81,7 @@ void addFilmedTakesTests(std::vector<TestDef>& out) {
             .click("Install", exactly(kSettings, "Install"))
             .waitFor("the folder is saved", [](Driver&) { return savedAgents().value("filmReader", std::string{}) == readerPlace().string() && savedAgents().value("filmReaderAgreed", false); },
                      "settings.json to name the reader", 20.0)
-            .waitFor("Ready", [](Driver& d) { return d.present(exactly(kSettings, "Ready")); }, "the page to say Ready", 5.0)
+            .waitFor("Installed", [](Driver& d) { return d.present(exactly(kSettings, "Installed")); }, "the page to say Installed", 5.0)
             .check("the tools can use it", [](Driver&) -> std::optional<std::string> {
                 return footage::readerFolder() == readerPlace() ? std::nullopt : std::optional<std::string>("the reader's folder is not in use");
             })

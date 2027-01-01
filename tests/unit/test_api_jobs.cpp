@@ -171,6 +171,7 @@ struct FakeStats {
     std::vector<float> oneFrame;    // ADR-3209: the same
     api::LightGrid grid;            // the brightness of each block of each frame, as outcome() hands it on
     json rehearsal = nullptr;       // ADR-3360: what a rehearsal job answers with
+    std::vector<std::string> missing; // ADR-3448: what the scene lacks when the frames before were not played
 };
 
 class FakeJob final : public api::GpuRenderJob {
@@ -259,6 +260,10 @@ public:
     api::GpuJobOutcome outcome() const override {
         api::GpuJobOutcome o;
         o.rehearsal = stats_.rehearsal;
+        if (!q_.preRoll && q_.history == api::RenderHistory::Seek && q_.startSeconds > 0.0) {
+            o.preRollSkipped = true;
+            o.missing = stats_.missing;
+        }
         o.cancelled = cancelled_;
         o.frameHashes = hashes_;
         std::uint64_t seq = 14695981039346656037ull;
@@ -2147,6 +2152,130 @@ TEST_CASE("every output has an avgen-render manifest, and output.list finds it f
     (*later)->close();
 }
 
+// ---- ADR-3448: Final, or a Preview and why ------------------------------------------------------------------------
+
+TEST_CASE("a render says Final or Preview and why, in its answer, its record and output.list", "[api][jobs][verdict]") {
+    Rig rig("verdict");
+    rig.stats.missing = {"mist"};
+    // Nothing skipped: Final, known when it is asked for.
+    auto r = rig.call("render.capture", json{{"time", 2.0}, {"history", "seek"}, {"path", "full.png"}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("final") == true);
+    json done = rig.wait(*r.job);
+    CHECK(done.at("result").at("final") == true);
+    CHECK(done.at("result").at("previewReasons").empty());
+    CHECK(done.at("result").at("fullRender").is_null());
+
+    // A quick one: not known until the job has seen the scene, then a Preview that names what is missing.
+    r = rig.call("render.capture", json{{"time", 2.0}, {"history", "seek"}, {"preRoll", false}, {"path", "quick.png"}});
+    REQUIRE(r.success);
+    CHECK(r.result.at("final").is_null());
+    const api::CallResult waited = rig.call("job.wait", json{{"id", *r.job}, {"timeoutMs", 10000}});
+    REQUIRE(waited.success);
+    CHECK(waited.result.at("result").at("final") == false);
+    CHECK(waited.result.at("result").at("previewReasons") == json::array({"mist not fully formed"}));
+    CHECK(waited.summary.find("Preview: mist not fully formed. Before you show it to the person, render it in full: render.capture") !=
+          std::string::npos);
+    const json manifest = json::parse(std::ifstream(rig.root / "proj" / "quick.png.avgen-render.json"));
+    CHECK(manifest.at("preRoll") == "skipped");
+    CHECK(manifest.at("missing") == json::array({"mist"}));
+    CHECK(manifest.at("provenance").at("render").at("projectTier") == "offline");
+    CHECK(manifest.at("provenance").at("render").at("projectSize").contains("width"));
+
+    // A quality below the project's, and a small picture: said when it is asked for.
+    r = rig.call("render.start", json{{"range", "0:0.2"}, {"fps", 10}, {"output", "video"}, {"path", "low.mp4"},
+                                      {"tier", "realtime"}, {"width", 160}, {"height", 90}});
+    REQUIRE(r.success);
+    CHECK(r.result.at("previewReasons") == json::array({"lower quality", "small picture"}));
+    done = rig.wait(*r.job);
+    CHECK(done.at("result").at("final") == false);
+
+    const json listed = rig.call("output.list").result.at("outputs");
+    REQUIRE(listed.size() == 3);
+    std::map<std::string, json> by;
+    for (const json& o : listed) {
+        by[fs::path(o.at("manifest").get<std::string>()).filename().string()] = o;
+    }
+    CHECK(by.at("full.png.avgen-render.json").at("final") == true);
+    CHECK(by.at("quick.png.avgen-render.json").at("previewReasons") == json::array({"mist not fully formed"}));
+    CHECK(by.at("low.mp4.avgen-render.json").at("final") == false);
+
+    // What the person approved was a Preview: recorded, and said.
+    r = rig.call("project.approve", json{{"thing", "the mist"}, {"words", "love it"}, {"picture", "quick.png"}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("note").get<std::string>().starts_with("Preview: mist not fully formed"));
+    r = rig.call("project.approve", json{{"thing", "the dome"}, {"words", "love it"}, {"picture", "full.png"}});
+    REQUIRE(r.success);
+    CHECK_FALSE(r.result.contains("note"));
+}
+
+TEST_CASE("sameAs renders the moment and view of an earlier render in full", "[api][jobs][verdict]") {
+    Rig rig("same_as");
+    rig.stats.missing = {"mist"};
+    const json pose{{"eye", {1.0, 2.0, 3.0}}, {"aim", {0.0, 1.0, 0.0}}, {"fovDegrees", 40.0}};
+    auto r = rig.call("render.capture", json{{"time", 2.5}, {"history", "seek"}, {"preRoll", false}, {"tier", "preview"},
+                                             {"width", 160}, {"height", 90}, {"camera", pose}, {"path", "renders/quick.png"}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    const json full = rig.wait(*r.job).at("result").at("fullRender");
+    REQUIRE(full.is_object());
+    r = rig.call(full.at("tool"), full.at("arguments")); // the call the Preview named, as it stands
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(rig.wait(*r.job).at("result").at("final") == true);
+    CHECK(rig.stats.last.startSeconds == 2.5);
+    CHECK(rig.stats.last.history == api::RenderHistory::Seek);
+    CHECK(rig.stats.last.preRoll);
+    CHECK(rig.stats.last.tier.empty());
+    CHECK(rig.stats.last.width == 1920);
+    CHECK(rig.stats.last.height == 1080);
+    REQUIRE(rig.stats.last.camera.kind == app::RenderCamera::Kind::Pose);
+    CHECK(rig.stats.last.camera.eye[2] == 3.0f);
+    CHECK(fs::exists(rig.root / "proj" / "renders" / "quick-full.png"));
+
+    // A moment of a clip whose camera moves: where the camera was then.
+    const json move{{"move", {{"type", "path"}, {"interpolation", "linear"},
+                              {"keys", json::array({{{"time", 0.0}, {"eye", {0.0, 1.0, 10.0}}, {"aim", {0.0, 1.0, 0.0}}},
+                                                    {{"time", 2.0}, {"eye", {4.0, 1.0, 10.0}}, {"aim", {0.0, 1.0, 0.0}}}})}}}};
+    r = rig.call("render.start", json{{"range", "3:5"}, {"fps", 10}, {"output", "video"}, {"path", "clip.mp4"}, {"tier", "realtime"},
+                                      {"history", "seek"}, {"camera", move}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    const json again = rig.wait(*r.job).at("result").at("fullRender");
+    r = rig.call("render.capture", json{{"sameAs", "clip.mp4"}, {"time", 4.0}, {"path", "moment.png"}});
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    (void)rig.wait(*r.job);
+    CHECK(rig.stats.last.startSeconds == 4.0);
+    REQUIRE(rig.stats.last.camera.kind == app::RenderCamera::Kind::Pose);
+    CHECK(std::abs(rig.stats.last.camera.eye[0] - 2.0f) < 1e-3f);
+    // The whole clip keeps its move.
+    r = rig.call(again.at("tool"), again.at("arguments"));
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(rig.wait(*r.job).at("result").at("final") == true);
+    CHECK(rig.stats.last.camera.kind == app::RenderCamera::Kind::Move);
+    CHECK(rig.stats.last.startSeconds == 3.0);
+    CHECK(rig.stats.last.endSeconds == 5.0);
+
+    // Another shape keeps its shape, at the project's size or more.
+    r = rig.call("render.capture", json{{"time", 1.0}, {"width", 100}, {"height", 100}, {"path", "square.png"}});
+    REQUIRE(r.success);
+    (void)rig.wait(*r.job);
+    r = rig.call("render.capture", json{{"sameAs", "square.png"}, {"path", "square-full.png"}});
+    REQUIRE(r.success);
+    CHECK(rig.wait(*r.job).at("result").at("final") == true);
+    CHECK(rig.stats.last.width == rig.stats.last.height);
+
+    // A file with no record is refused by name.
+    std::ofstream(rig.root / "proj" / "found.png") << "x";
+    r = rig.call("render.capture", json{{"sameAs", "found.png"}, {"path", "z.png"}});
+    REQUIRE(r.error);
+    CHECK(r.error->code == ai::ToolErrorCode::NotFound);
+}
+
 // ---- ADR-2206 (the Session half): camera and view on render.capture / render.start -------------------------------
 
 TEST_CASE("render.capture and render.start name their camera and view; a Draft result is never a final",
@@ -2159,7 +2288,7 @@ TEST_CASE("render.capture and render.start name their camera and view; a Draft r
     CHECK(r.result.at("view") == "full");
     CHECK(r.result.at("final") == true);
     CHECK(r.result.at("camera").at("source") == "shot");
-    CHECK(r.result.at("provenance").at("render").at("final") == true);
+    CHECK_FALSE(r.result.at("provenance").at("render").contains("final")); // the record keeps facts, not the answer
     json done = rig.wait(*r.job);
     REQUIRE(done.at("state") == "succeeded");
     CHECK(done.at("result").at("view").at("mode") == "full");
@@ -2192,6 +2321,8 @@ TEST_CASE("render.capture and render.start name their camera and view; a Draft r
                                            {"view", "draft"}});
     done = rig.wait(seq);
     CHECK(done.at("result").at("final") == false);
+
+    CHECK(done.at("result").at("previewReasons") == json::array({"Draft view"}));
 
     // "viewport" on a host with no viewport: refused, nothing queued
     const int created = rig.stats.created;

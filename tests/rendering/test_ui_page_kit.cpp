@@ -16,10 +16,12 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 using namespace avgen;
 using namespace avgen::ui;
@@ -111,32 +113,42 @@ struct Box {
     [[nodiscard]] float height() const { return max.y - min.y; }
 };
 
-// The middle, up and down, of the ink drawn on `dl` since vertex `from`: read from the font's own pixels, as a glyph's box
-// says nothing of where its ink is.
-float drawnMiddle(const ImDrawList* dl, int from) {
+// The box of the ink drawn on `dl` since vertex `from`: read from the font's own pixels, as a glyph's box says nothing of
+// where its ink is. Only glyphs count (a filled shape's corners share one texel).
+Box drawnInk(const ImDrawList* dl, int from) {
     const ImTextureData* tex = ImGui::GetIO().Fonts->TexData;
-    float lo = 1e9f;
-    float hi = -1e9f;
-    for (int v = from; v + 3 < dl->VtxBuffer.Size; v += 4) { // one glyph: its corners, clockwise from the top left
+    Box ink{ImVec2(1e9f, 1e9f), ImVec2(-1e9f, -1e9f)};
+    for (int i = 0; i + 5 < dl->IdxBuffer.Size; i += 3) { // a glyph's first triangle: its corners 0, 1 and 2
+        const int v = dl->IdxBuffer[i];
+        if (v < from || dl->IdxBuffer[i + 1] != v + 1 || dl->IdxBuffer[i + 2] != v + 2) {
+            continue;
+        }
         const ImDrawVert& a = dl->VtxBuffer[v];
         const ImDrawVert& b = dl->VtxBuffer[v + 2];
         const int x0 = static_cast<int>(std::lround(a.uv.x * static_cast<float>(tex->Width)));
         const int x1 = static_cast<int>(std::lround(b.uv.x * static_cast<float>(tex->Width)));
         const int y0 = static_cast<int>(std::lround(a.uv.y * static_cast<float>(tex->Height)));
         const int y1 = static_cast<int>(std::lround(b.uv.y * static_cast<float>(tex->Height)));
+        if (x1 - x0 < 3 || y1 - y0 < 3) {
+            continue;
+        }
+        const float sx = (b.pos.x - a.pos.x) / static_cast<float>(x1 - x0);
+        const float sy = (b.pos.y - a.pos.y) / static_cast<float>(y1 - y0);
         for (int y = y0; y < y1; ++y) {
             for (int x = x0; x < x1; ++x) {
                 const unsigned char* pixel = tex->Pixels + (x + y * tex->Width) * tex->BytesPerPixel;
                 if (pixel[tex->BytesPerPixel - 1] > 60) { // its alpha
-                    const float step = (b.pos.y - a.pos.y) / static_cast<float>(y1 - y0);
-                    lo = std::min(lo, a.pos.y + static_cast<float>(y - y0) * step);
-                    hi = std::max(hi, a.pos.y + static_cast<float>(y - y0 + 1) * step);
+                    ink.min.x = std::min(ink.min.x, a.pos.x + static_cast<float>(x - x0) * sx);
+                    ink.max.x = std::max(ink.max.x, a.pos.x + static_cast<float>(x - x0 + 1) * sx);
+                    ink.min.y = std::min(ink.min.y, a.pos.y + static_cast<float>(y - y0) * sy);
+                    ink.max.y = std::max(ink.max.y, a.pos.y + static_cast<float>(y - y0 + 1) * sy);
                 }
             }
         }
     }
-    return (lo + hi) * 0.5f;
+    return ink;
 }
+float drawnMiddle(const ImDrawList* dl, int from) { return drawnInk(dl, from).mid().y; }
 
 } // namespace
 
@@ -160,6 +172,49 @@ TEST_CASE("Page parts: a mark and the words beside it share one middle line", "[
     CHECK_THAT(words, WithinAbs(100.0, 0.76));
     for (const float m : marks) {
         CHECK_THAT(m, WithinAbs(words, 0.76));
+    }
+}
+
+TEST_CASE("Page parts: an icon's strokes are in the middle of its button", "[ui][kit][page]") {
+    // Icons whose drawing has its middle in the middle of the square it was made in.
+    const char* const glyphs[] = {kit::icon::kClose, kit::icon::kPerform, kit::icon::kInfo, kit::icon::kGpu, kit::icon::kStop, kit::icon::kDot};
+    for (const float scale : {1.0f, 2.0f}) {
+        Page page;
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+        std::vector<std::pair<std::string, ImVec2>> off;
+        page.body = [&] {
+            off.clear();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const auto measure = [&](const std::string& what, const auto& draw) {
+                const int from = dl->VtxBuffer.Size;
+                draw();
+                Box box;
+                box.take();
+                ImGui::SameLine();
+                const ImVec2 ink = drawnInk(dl, from).mid();
+                off.emplace_back(what, ImVec2(ink.x - box.mid().x, ink.y - box.mid().y));
+            };
+            for (std::size_t i = 0; i < std::size(glyphs); ++i) {
+                ImGui::SetCursorPos(ImVec2(20.0f, 20.0f + 60.0f * static_cast<float>(i)));
+                ImGui::PushID(static_cast<int>(i));
+                measure("icon button " + std::to_string(i), [&] { kit::iconButton("##b", glyphs[i], "Close", session::Gate::ok()); });
+                measure("small icon button " + std::to_string(i), [&] { kit::iconButton("##s", glyphs[i], "Close", session::Gate::ok(), 0, ImVec2(22.0f, 22.0f)); });
+                for (const kit::ButtonSize size : {kit::ButtonSize::Row, kit::ButtonSize::Page, kit::ButtonSize::Bar, kit::ButtonSize::Foot}) {
+                    ImGui::PushID(static_cast<int>(size));
+                    measure("button " + std::to_string(i) + " size " + std::to_string(static_cast<int>(size)),
+                            [&] { kit::button("##w", {.size = size, .icon = glyphs[i], .wordless = true}); });
+                    ImGui::PopID();
+                }
+                ImGui::PopID();
+            }
+        };
+        page.frames(3);
+        REQUIRE(off.size() == std::size(glyphs) * 6);
+        for (const auto& [what, by] : off) {
+            INFO(what << " at " << scale << "x: " << by.x << ", " << by.y);
+            CHECK(std::abs(by.x) <= 0.51f / scale);
+            CHECK(std::abs(by.y) <= 0.51f / scale);
+        }
     }
 }
 
@@ -234,6 +289,70 @@ TEST_CASE("Page parts: what is in a locked card can't be changed", "[ui][kit][pa
     page.frames(2);
     page.click(box.mid());
     CHECK_FALSE(on);
+}
+
+TEST_CASE("Page parts: in a locked card only the controls are faint", "[ui][kit][page][real-input]") {
+    Page page;
+    bool locked = false;
+    bool open = false;
+    float gain = 0.5f;
+    std::vector<unsigned> strengths; // the alpha of what was drawn since the last look, without what was there before
+    ImVec2 part;
+    page.body = [&] {
+        strengths.clear();
+        const auto strongest = [&](int from) {
+            const ImDrawList* dl = ImGui::GetWindowDrawList();
+            unsigned most = 0;
+            for (int i = from; i < dl->VtxBuffer.Size; ++i) {
+                most = std::max(most, (dl->VtxBuffer[i].col >> IM_COL32_A_SHIFT) & 0xFFU);
+            }
+            strengths.push_back(most);
+        };
+        const auto drawn = [&](const auto& draw) {
+            const int from = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+            draw();
+            strongest(from);
+        };
+        if (kit::beginCard({.id = "Sound in", .title = "Sound in", .locked = locked})) {
+            drawn([] { kit::textRow("Signal", "48 kHz"); });
+            drawn([] {
+                kit::fieldRow("Level");
+                kit::meter(0.5f, "-18 dBFS");
+            });
+            drawn([] { kit::cardNote(kit::Tone::Warning, "It is disconnected."); });
+            drawn([] { kit::listRow("song", {.name = "Slow One", .number = 3, .detail = "File not found", .detailTone = kit::Tone::Warning}); });
+            kit::fieldRow("Gain");
+            drawn([&] { kit::slider("##gain", &gain, 0.0f, 1.0f, "%.2f"); });
+            drawn([&] { kit::button("Add"); });
+            part = ImGui::GetCursorScreenPos();
+            open = kit::cardPart("more", "Separate channels", {}, false);
+            if (open) {
+                drawn([&] { kit::button("Use"); });
+            }
+        }
+        kit::endCard();
+        kit::textRow("After", "the card");
+        CHECK(ImGui::GetStyle().Alpha == 1.0f);
+    };
+    page.frames(3);
+    REQUIRE(strengths.size() == 6);
+    for (const unsigned s : strengths) {
+        CHECK(s == 255U);
+    }
+    locked = true;
+    page.frames(3);
+    REQUIRE(strengths.size() == 6);
+    for (std::size_t i = 0; i < 4; ++i) { // the words, the meter, the note and the name in the list
+        INFO("reading " << i);
+        CHECK(strengths[i] == 255U);
+    }
+    CHECK(strengths[4] < 200U);
+    CHECK(strengths[5] < 200U);
+    // A part of it still opens, and what is in that is locked too.
+    page.click(ImVec2(part.x + 40.0f, part.y + 16.0f));
+    REQUIRE(open);
+    REQUIRE(strengths.size() == 7);
+    CHECK(strengths[6] < 200U);
 }
 
 TEST_CASE("Page parts: a slider is dragged, its number is typed, and one edit ends once", "[ui][kit][page][real-input]") {
@@ -474,6 +593,18 @@ TEST_CASE("Pop-ups: Return does the main button, Escape and the close mark cance
         a.page.click(ImVec2(a.window.max.x - 40.0f, a.window.max.y - 30.0f));
         CHECK(a.pressed == 2);
     }
+}
+
+TEST_CASE("Pop-ups: Return and a click do not press a main button that can't be used yet", "[ui][kit][dialog][real-input]") {
+    using R = kit::ButtonRole;
+    Asked a({{"Cancel", R::Cancel}, {"Create", R::Primary, avgen::ui::session::Gate{avgen::ui::session::GateState::Disabled, "Name the project first", ""}}});
+    a.page.key(ImGuiKey_Enter);
+    CHECK(a.pressed == -1);
+    a.page.click(ImVec2(a.window.max.x - 40.0f, a.window.max.y - 30.0f));
+    CHECK(a.pressed == -1);
+    a.buttons[1].gate = avgen::ui::session::Gate::ok();
+    a.page.key(ImGuiKey_Enter);
+    CHECK(a.pressed == 1);
 }
 
 TEST_CASE("Pop-ups: Return never presses a button that can't be undone", "[ui][kit][dialog][real-input]") {

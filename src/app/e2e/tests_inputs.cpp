@@ -145,7 +145,7 @@ void addInputTests(std::vector<TestDef>& out) {
             .frames("settle", 10)
             .click("the words in the list", in("Composition", kWords))
             .frames("their settings", 5)
-            .click("fold Transform", exactly("Composition", "Transform"))
+            .click("fold Place", exactly("Composition", "Place"))
             .click("fold Timing", exactly("Composition", "Timing"))
             .waitFor("the font box", [](Driver& d) { return fontBox(d) != nullptr; }, "the font box in sight", 5.0)
             .step("open the list",

@@ -45,20 +45,20 @@ This page covers the flags most work needs; it is not complete. `avgen --help` p
 | `--capture <file>` | write the last frame; `.png` gives a PNG, anything else a PPM |
 | `--tier <t>` | `preview`, `realtime`, `high` or `offline` |
 | `--headless` | no window; `--render` and `--queue` imply it |
-| `--camera <name>` | look through this authored camera (display name or slug) for the whole run: `--render`, `--headless`, `--lab-case`, `--live-profile`. It holds the frame whatever the director does; an unknown name fails and lists the cameras (ADR-2231) |
-| `--camera-pose <ex,ey,ez,ax,ay,az[,fov]>` | look from a fixed eye at a fixed aim instead; without the seventh number the film's field of view is kept (ADR-2231) |
+| `--camera <name>` | look through this authored camera (display name or slug) for the whole run: `--render`, `--headless`, `--lab-case`, `--live-profile`. It holds the frame whatever the director does; an unknown name fails and lists the cameras |
+| `--camera-pose <ex,ey,ez,ax,ay,az[,fov]>` | look from a fixed eye at a fixed aim instead; without the seventh number the film's field of view is kept |
 
-**A render waits its turn on the GPU** (ADR-2165). `--render`, `--queue` and the Render workspace run on the engine
+**A render waits its turn on the GPU**. `--render`, `--queue` and the Render workspace run on the engine
 host's job queue and take the machine's GPU lock -- `tools/gpu-lock.sh`'s -- for as long as each job renders. Run
 under `tools/gpu-lock.sh` the lock is already yours. Otherwise, while another process holds it, the run logs
 `waiting for the GPU lock (held by ...)` (the Jobs list shows it) and waits up to `AVGEN_GPU_LOCK_TIMEOUT`.
 
-**`--capture` is the headless loop's last frame, not a render's** (ADR-2168). It is drawn by the editor's own
+**`--capture` is the headless loop's last frame, not a render's**. It is drawn by the editor's own
 renderer (the live path, no warm-up, no pre-roll), which is what lets it show a `--debug-target` view; a render
 job's frame at the same time is a different image (measured: see ADR-2168). For the deliverable's pixels at a time,
 render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through `avgen call`.
 
-**Runs that draw no frames create no GPU device** (ADR-2166): `--render`, `--queue` (until their job starts),
+**Runs that draw no frames create no GPU device**: `--render`, `--queue` (until their job starts),
 `--pathtrace`, the audits (`--audit-routes`, `--propose-reactivity`, `--sonic-trace`, `--validate-space`,
 `--trace-jumps`), and `--headless ... --frames 0` (an `--ai-script` or `--save-project` run that renders nothing).
 
@@ -94,22 +94,22 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 | `--debug-target <t>` | show an auxiliary target: `normal`, `roughness`, `velocity`, `emission`, `ids`, `occlusion`, `depth` |
 | `--disable <list>` | switch phases off: `shadows`, `ao`, `volume`, `post`, `shadowmask` |
 | `--ab <phase>`, `--ab-blocks <n>` | headless A/B: the baseline and the phase switched off (or a quality arm), interleaved in one process; `--ab none` is the noise floor |
-| `--live-frame` | with `--headless` (and so `--ab`): measure the frame the **live editor** renders (live sky schedule, velocity on demand, compiled materials, live antialiasing) instead of the offline frame. Use it for live performance decisions (ADR-1809) |
+| `--live-frame` | with `--headless` (and so `--ab`): measure the frame the **live editor** renders (live sky schedule, velocity on demand, compiled materials, live antialiasing) instead of the offline frame. Use it for live performance decisions |
 | `--canvas-scale <f>` | render at this fraction of the canvas's pixels, 0.25 to 1 |
-| `--canvas-size <w>x<h>` | pin the editor canvas's render target to exactly this many pixels, whatever the window and the panels; the picture is letterboxed into the canvas, and the window opens on the main display. For measurement: the run's last log line, `phase2: final canvas`, reports the render target, whether it was pinned, the window's pixels and the display (ADR-2363) |
+| `--canvas-size <w>x<h>` | pin the editor canvas's render target to exactly this many pixels, whatever the window and the panels; the picture is letterboxed into the canvas, and the window opens on the main display. For measurement: the run's last log line, `phase2: final canvas`, reports the render target, whether it was pinned, the window's pixels and the display |
 | `--stress <seed>` | apply random slider-like actions every frame |
 | `--ui-script <arms>` | drive the editor repeatably: `hover`, `sliders`, `panels`, `select`, `scrub`, `camera`, `tabs`, `viewpoint` (take the editor viewpoint, drag, play and seek; fails if anything but the drag moves the frame), `golive` (start a show, run every command and ask every tool; fails if any edits the show; not in `all`), or `idle` or `all` |
 | `--e2e <filter>` | run the Studio E2E suite: scripted pointer and keyboard input through Studio, checked against what each interaction did. `<filter>` is a comma list of categories, test ids and tags (`smoke`, `all`). Use `tools/studio-e2e/run.sh`, which sets up the scratch home, preferences and GPU lock |
 | `--e2e-out <dir>` | where `--e2e` writes `report.md`, `report.json`, captures and inventories (default `./studio-e2e-out`) |
 | `--e2e-list`, `--e2e-count <filter> <home\|handed\|project>`, `--e2e-merge <dir>` | list the E2E tests; count what a filter selects in one Studio process; merge the processes' reports into one (exit 8 on a failure) |
-| `--frames <n>` | exit after n frames. Headless, `--frames 0` draws none (ADR-2166; before, 0 meant the default 120) |
+| `--frames <n>` | exit after n frames. Headless, `--frames 0` draws none (before, 0 meant the default 120) |
 | `--log <level>` | `trace`, `debug`, `info`, `warn`, `error` |
 
 ## Session
 
 `--size <w>x<h>` sets the window size in points. **Without it the window opens maximised.**
 
-**Live control is the editor's** (ADR-2133). The editor opens OSC on `127.0.0.1:9000` and MIDI input.
+**Live control is the editor's**. The editor opens OSC on `127.0.0.1:9000` and MIDI input.
 Every other run (`--headless`, `--render`, `--capture`, `--capture-ui`, `--ui-script`, `--ai-script`,
 the audits) opens neither unless `--osc-port`/`--osc-bind` or `--midi` asks.
 
@@ -123,7 +123,7 @@ replaces anything. Add `--with-sources`, `--with-videos` or `--with-recordings` 
 
 ## Shows and the GPU
 
-While Studio is running a show (ADR-2176) -- an output or projection window open, a Syphon/NDI share, or performance
+While Studio is running a show -- an output or projection window open, a Syphon/NDI share, or performance
 mode on (set by the live workspace; reasons `output`, `share`, `performance`) -- it holds the machine's GPU lock (holder `avgen-studio-show`) and starts no GPU
 job of its own: a Render press or a render-queue entry waits, phase `held: show active (...)`; a render already
 running pauses between frames and resumes when the show stops; the assistant's `render.*` and `performance.*`
@@ -193,8 +193,8 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_AGENT` | `serve`, `call`, `--render`, `--queue` and Studio's Render workspace: the name a render job writes into the machine GPU lock's `holder` file (else `avgen-<pid>`), as `tools/gpu-lock.sh` does |
 | `AVGEN_GPU_LOCK_TIMEOUT` | `serve`, `call`, `--render`, `--queue` and Studio's Render workspace: seconds a render job waits for the machine GPU lock before it fails `BUSY` (default 3600, as `tools/gpu-lock.sh`) |
 | `AVGEN_EXAMPLES_DIR` | prepended to the examples search path |
-| `AVGEN_NAV_CACHE` | where built navigation meshes are cached, keyed by a hash of the geometry and the settings (ADR-2221; default `~/Library/Caches/avgen/navmesh`). Deleting the directory only costs the next build |
-| `AVGEN_ANALYSIS_CACHE` | where audio analyses (the song's, its timbre, each stem's) are kept between opens, keyed by a hash of the audio, every analysis setting and the analyzers' own fingerprint (ADR-3071; default `~/Library/Caches/avgen/analysis`); `off` (or `0`) analyses every time. Deleting the directory only costs the next open its analysis time |
+| `AVGEN_NAV_CACHE` | where built navigation meshes are cached, keyed by a hash of the geometry and the settings (default `~/Library/Caches/avgen/navmesh`). Deleting the directory only costs the next build |
+| `AVGEN_ANALYSIS_CACHE` | where audio analyses (the song's, its timbre, each stem's) are kept between opens, keyed by a hash of the audio, every analysis setting and the analyzers' own fingerprint (default `~/Library/Caches/avgen/analysis`); `off` (or `0`) analyses every time. Deleting the directory only costs the next open its analysis time |
 | `AVGEN_ANALYSIS_CACHE_MB` | the analysis cache's size limit in MB (default 2048); past it the least recently used analyses are deleted |
 | `AVGEN_BACKGROUND_OPEN` | `0` opens projects in one blocking step, as before ADR-3072; by default the project is prepared on a worker (its audio analysed, its scene's files loaded) while the open project keeps running, and only the swap holds a frame |
 | `AVGEN_FAKE_CLAUDE` | `--ai-script` only: the test build's stand-in for Claude Code that plays the script (default: `tests/avgen_fake_claude` in the build folder). It needs no account and sends nothing anywhere |
@@ -208,23 +208,25 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_E2E_REHEARSAL_PERF` | `--e2e` only: set to anything to run the rehearsal frame-time test, with a heavy `--project`; unset, the test is skipped |
 | `AVGEN_E2E_PICK_INLINE` | `--e2e` only: set to anything to make the note picker's look at the scene on the frame thread, as before it had a worker, so that the test of it can be seen to fail |
 | `AVGEN_HELP_DIR` | where this Help system looks for its content first |
-| `AVGEN_PERFORM_PREVIEW_TIMING` | measurement only: time the Perform output preview's pass on the GPU and, after 600 frames in Perform, log its CPU, GPU and total cost and the frame interval. The budget never latches in this mode (ADR-2424) |
-| `AVGEN_PERFORM_PREVIEW_OFF` | measurement only: Perform does not refresh its output preview, so the same run gives the frame interval without it (ADR-2424) |
-| `AVGEN_FRAME_TIME_PROBE` | measurement only: `<label>[:<frames>]` (default 1200). After 600 settling frames, log the frame interval's p50, p99, max and the frames longer than one and a half vsyncs, once (ADR-2446) |
-| `AVGEN_FRAME_TIME_GOLIVE` | measurement only: with the probe, turn performance mode on and enter Perform first, so the run is measured with a show running (ADR-2446) |
-| `AVGEN_TIMELINE_SPANS` | any value: every cloud pass also writes its own start timestamp, so the time between two cloud passes (shown as `clouds.gap`) is told apart from what a pass took (ADR-2641); other passes are unchanged |
-| `AVGEN_PASS_DUMP` | any value: an offline render prints one `[passes]` line (the frame number, its total and every label with its milliseconds) to standard error for every frame whose GPU timeline has landed (ADR-2641) |
+| `AVGEN_PERFORM_PREVIEW_TIMING` | measurement only: time the Perform output preview's pass on the GPU and, after 600 frames in Perform, log its CPU, GPU and total cost and the frame interval. The budget never latches in this mode |
+| `AVGEN_PERFORM_PREVIEW_OFF` | measurement only: Perform does not refresh its output preview, so the same run gives the frame interval without it |
+| `AVGEN_FRAME_TIME_PROBE` | measurement only: `<label>[:<frames>]` (default 1200). After 600 settling frames, log the frame interval's p50, p99, max and the frames longer than one and a half vsyncs, once |
+| `AVGEN_FRAME_TIME_GOLIVE` | measurement only: with the probe, turn performance mode on and enter Perform first, so the run is measured with a show running |
+| `AVGEN_TIMELINE_SPANS` | any value: every cloud pass also writes its own start timestamp, so the time between two cloud passes (shown as `clouds.gap`) is told apart from what a pass took; other passes are unchanged |
+| `AVGEN_PASS_DUMP` | any value: an offline render prints one `[passes]` line (the frame number, its total and every label with its milliseconds) to standard error for every frame whose GPU timeline has landed |
 | `AVGEN_TIMELINE_RAW` | dump raw GPU timestamps to standard error |
-| `AVGEN_VOLUMETRIC_REPEAT` | diagnostic only: encode volumetric lighting's inject and integrate passes n times a frame (1..64, identical pixels) to measure their cost by amplification; ignored, with a warning, at the Offline tier (ADR-2210) |
+| `AVGEN_VOLUMETRIC_REPEAT` | diagnostic only: encode volumetric lighting's inject and integrate passes n times a frame (1..64, identical pixels) to measure their cost by amplification; ignored, with a warning, at the Offline tier |
 | `AVGEN_FRAME_COUNTERS` | log the submission split every thirtieth frame |
 | `AVGEN_CPU_STAGES` | log the CPU stage split every thirtieth frame |
 | `AVGEN_SLOW_PHASE_MS` | log what was being written on any frame slower than this |
-| `AVGEN_SLOW_FRAME_MS` | log every phase over 1 ms of any frame whose interval passes this many ms (ADR-1980) |
-| `AVGEN_PROFILE_EDIT_EVERY` | measurement only: a headless `--live-profile` counts the project as edited every this many frames, so the cost of measuring the heavy passes again shows (ADR-3386) |
+| `AVGEN_SLOW_FRAME_MS` | log every phase over 1 ms of any frame whose interval passes this many ms |
+| `AVGEN_PROFILE_EDIT_EVERY` | measurement only: a headless `--live-profile` counts the project as edited every this many frames, so the cost of measuring the heavy passes again shows |
 | `AVGEN_SLIDER_FILTER` | restrict the `sliders` script arm to a path prefix |
 | `AVGEN_UI_SELFTEST` | log SDL and ImGui input routing every thirtieth frame |
 | `AVGEN_VIEWPORT_PROBE`, `AVGEN_VIEWPORT_DRAG` | synthesise a viewport click or drag |
 | `AVGEN_NO_WARMUP` | skip the two warm-up frames before an offline render |
+| `AVGEN_CLOUD_CONVERGE_ROUNDS` | the rounds of march and resolve clouds with no history are converged over in one frame (ADR-3441; 12). 1 is the single raw march there was before. A measurement arm only |
+| `AVGEN_NO_CLOUD_SEETHROUGH` | composite the clouds over see-through meshes as if they were not there, as before ADR-3446 (set to any value). A measurement arm only |
 | `AVGEN_NO_TEMPORAL_PREROLL` | skip the temporal pre-roll: a render of a range then opens with an empty frame history instead of the history a render from the start had. A measurement arm only |
 | `AVGEN_FFMPEG` | path to an ffmpeg executable |
 | `AVGEN_NDI_LIB` | path to libndi |
@@ -235,21 +237,21 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_FRAME_INPUT_HASH` | a path: write one JSON line per rendered frame with a hash of every buffer the renderer uploaded, per upload site, so two renders that differ can be compared input by input; costs nothing when unset |
 | `AVGEN_SUBMIT_WAIT` | any value: wait for the queue to drain after every command-buffer submission the renderer makes (the debug arm of ADR-2640, for telling a missing dependency between two submissions from a CPU-side cause); unset, a submission is exactly `Queue::Submit` |
 | `AVGEN_NO_LEDGER` | any value: finish command buffers without the execution stamp ADR-2700 adds to each, as before it (a measurement arm; a hang that discards one buffer of a frame then goes unseen) |
-| `AVGEN_CLOUD_BAND_UNITS` | a number: the offline cloud march's band budget, in march units, in place of the tier's 2^27 (a measurement arm, ADR-2710) |
+| `AVGEN_CLOUD_BAND_UNITS` | a number: the offline cloud march's band budget, in march units, in place of the tier's 2^27 (a measurement arm) |
 | `AVGEN_NO_BAND_TARGET` | any value: the offline cloud march is cut by the work budget alone and the pipeline warm-up is not split, as before ADR-2710 (a measurement arm; the render is then exposed to the GPU hangs it removes) |
 | `AVGEN_LEDGER_EAGER` | any value: after every submission wait for the queue and read that buffer's stamp at once, logging `[ledger] buffer 'X' did NOT run` with the time it ran (a diagnostic: it names the first buffer the GPU discards) |
-| `AVGEN_SUPERVISED` | set by a sequence render's supervisor for the render it starts (ADR-2701); a render that sees it does not supervise itself |
+| `AVGEN_SUPERVISED` | set by a sequence render's supervisor for the render it starts; a render that sees it does not supervise itself |
 | `AVGEN_MAX_GPU_RESTARTS` | the supervisor's limit on re-runs after a GPU failure (default 30) |
 | `AVGEN_GPU_RESTART_PAUSE` | seconds the supervisor waits before a re-run (default 15, the GPU finishes its own restart first) |
 | `AVGEN_TEXTURE_SHARING` | `off`: every asset uploads its own copy of each image it references, as before ADR-2110 (the measurement arm); by default an image file is one texture however many assets reference it |
-| `AVGEN_PIPELINE_CACHE` | `off` (or `0`): run without the persistent pipeline cache; `<dir>`: keep it there instead of `~/Library/Caches/avgen/pipeline-cache` (ADR-1811). Startup only: it never changes a frame |
+| `AVGEN_PIPELINE_CACHE` | `off` (or `0`): run without the persistent pipeline cache; `<dir>`: keep it there instead of `~/Library/Caches/avgen/pipeline-cache`. Startup only: it never changes a frame |
 | `AVGEN_SHADOW_STATS` | log the shadow views every thirtieth frame |
 | `AVGEN_EDITOR_TRACE` | print the editor's per-frame inputs and what it made of them |
 | `AVGEN_HEIGHT_CENSUS` | count terrain height queries and print the census at exit |
 | `AVGEN_TRACE_DEBUG` | print each river course's trace while a world generates |
 | `AVGEN_ASTRAL_TRACE` | log the Astral renderer's steps each frame |
 | `AVGEN_HELP_SELFTEST` | step through every Help page once (a self-test) |
-| `AVGEN_CAPTURE_WORLD_INSPECTOR` | `environment`, `camera` or `node:<name>`: pin the World panel's Inspector for a capture |
+| `AVGEN_CAPTURE_WORLD_INSPECTOR` | `environment`, `camera` or `node:<name>`: pin the World panel's Values page for a capture |
 
 ### Measurement arms
 
@@ -275,13 +277,13 @@ a run that had any.
 | `AVGEN_DIAG_NO_SIGHTLINE` | a character's visibility signal without its sightline march |
 | `AVGEN_NO_TILE_MOTION` | a tiles ground's bodies read the planning surface, not the song's recorded ground (before ADR-1998) |
 | `AVGEN_THROW_ADR1998` | a crest throw at the swing's fastest rise, with no crouch (ADR-1998's timing, before ADR-2000) |
-| `AVGEN_THROW_LANDSCAPE` | a crest throw read on the landscape alone, not the drawn tile (ADR-2001, before ADR-2002) |
-| `AVGEN_PREROLL_ALL_FULL` | an offline range's pre-roll draws every frame in full (set to any value), not only the last frames, with the earlier ones simulate-only for the particles (ADR-2235). A measurement arm: it costs more and is for comparing the two |
-| `AVGEN_SPAWN_BASE_FULL` | an offline range counts the spawns before its start with the whole `Engine::update` per frame (set to any value), not the drivers-only pass (ADR-2393). A measurement arm: the counts are the same, the pass is ~20x slower |
-| `AVGEN_DRAFT_CROWD_OFF` | the editor's Draft view does not narrow the crowd (set to any value): its non-hero rigs keep their authored pose rates and are drawn at any distance (ADR-2470). A measurement arm for Draft without the treatment |
-| `AVGEN_DRAFT_CITY_BATCH_OFF` | Draft's city is not batched (set to any value but `0`): its procedurals draw one at a time, as ADR-2421 drew them, at the same levels and in the same passes (ADR-2510). A measurement arm for Draft without the batch |
-| `AVGEN_DRAFT_CITY_LIGHTS_OFF` | Draft's city keeps its full light budget (set to any value but `0`): its procedurals shade every light in their froxel, in index order, as ADR-2421 left them (ADR-2515). A measurement arm for Draft without the city's light budget |
-| `AVGEN_HELD_FRAME_OFF` | Studio's Draft view never holds a frame (set to any value): while Draft is parked on a frozen clock with nothing changed, the scene pass is normally not recorded and the last image is re-presented (114 D2, ADR-2570). A measurement arm for Draft without the held frame |
+| `AVGEN_THROW_LANDSCAPE` | a crest throw read on the landscape alone, not the drawn tile (before ADR-2002) |
+| `AVGEN_PREROLL_ALL_FULL` | an offline range's pre-roll draws every frame in full (set to any value), not only the last frames, with the earlier ones simulate-only for the particles. A measurement arm: it costs more and is for comparing the two |
+| `AVGEN_SPAWN_BASE_FULL` | an offline range counts the spawns before its start with the whole `Engine::update` per frame (set to any value), not the drivers-only pass. A measurement arm: the counts are the same, the pass is ~20x slower |
+| `AVGEN_DRAFT_CROWD_OFF` | the editor's Draft view does not narrow the crowd (set to any value): its non-hero rigs keep their authored pose rates and are drawn at any distance. A measurement arm for Draft without the treatment |
+| `AVGEN_DRAFT_CITY_BATCH_OFF` | Draft's city is not batched (set to any value but `0`): its procedurals draw one at a time, as ADR-2421 drew them, at the same levels and in the same passes. A measurement arm for Draft without the batch |
+| `AVGEN_DRAFT_CITY_LIGHTS_OFF` | Draft's city keeps its full light budget (set to any value but `0`): its procedurals shade every light in their froxel, in index order, as ADR-2421 left them. A measurement arm for Draft without the city's light budget |
+| `AVGEN_HELD_FRAME_OFF` | Studio's Draft view never holds a frame (set to any value): while Draft is parked on a frozen clock with nothing changed, the scene pass is normally not recorded and the last image is re-presented (114 D2). A measurement arm for Draft without the held frame |
 | `AVGEN_LIVE_SPLIT_OFF` | any value: Studio submits each live frame as one command buffer, as before ADR-3060 (a measurement arm; a heavy first frame is then exposed to the GPU hang it removes) |
 | `AVGEN_NO_SLICING` | any value: every render pass is drawn in one piece, however long it runs (a measurement arm; a large picture is then exposed to macOS stopping it) |
 | `AVGEN_NO_PIPELINE_RETAIN` | any value: each capture or render builds its unlit and refraction pipelines again instead of finding the ones the last made (a measurement arm; about 0.3 s more on the first frame) |
@@ -289,10 +291,10 @@ a run that had any.
 | `AVGEN_LIVE_MARCH_WAIT` | any value: Studio times every live cloud march to the band target, the light ones included, as ADR-3060 first shipped (a measurement arm for ADR-3064) |
 | `AVGEN_SAFE_RUNG_OFF` | any value: a project opens at the Ultra live level instead of where it last settled on this machine or Medium (a measurement arm for ADR-3062) |
 | `AVGEN_UNWATCHED_DRAW` | any value: Studio draws the world even when nothing shows it (Overview, Home), as before ADR-3063 (a measurement arm) |
-| `AVGEN_BEAT_THIS_DIR` | the only folder searched for the Beat This! beat model (ADR-3204). The model must still be the one the app accepts; any other counts as not installed, and the engine's own beats are used |
+| `AVGEN_BEAT_THIS_DIR` | the only folder searched for the Beat This! beat model. The model must still be the one the app accepts; any other counts as not installed, and the engine's own beats are used |
 | `AVGEN_BEAT_THIS_COMPUTE` | `cpu`: the beat model runs on the processor alone, not the Neural Engine. The results are kept separately from the normal ones |
-| `AVGEN_MUSIC_PROVIDERS` | `off`: song analysis uses the engine's own beats, sections and key, never the beat model or Apple's music analysis (ADR-3204) |
-| `AVGEN_SEGMENT_TIMING` | an offline render waits for each split command buffer and each cloud pass and prints `[segment] name ms` to stderr (set to any value; ADR-2445). A diagnostic: it adds a wait per segment |
+| `AVGEN_MUSIC_PROVIDERS` | `off`: song analysis uses the engine's own beats, sections and key, never the beat model or Apple's music analysis |
+| `AVGEN_SEGMENT_TIMING` | an offline render waits for each split command buffer and each cloud pass and prints `[segment] name ms` to stderr (set to any value). A diagnostic: it adds a wait per segment |
 
 ## Signing the build (optional)
 

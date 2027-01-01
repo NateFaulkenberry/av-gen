@@ -431,7 +431,7 @@ TEST_CASE("The forced chip names each audience, and clears when Draft is asked f
 // ---- D2-2 and D2-3: Render this view, and the staleness rule ----------------------------------------------------------
 
 TEST_CASE("D2-2: Render this view submits the viewport camera at Full, shows the load and the render, and the still "
-          "is marked FULL · offline path",
+          "is marked as the final picture",
           "[ui][draft][d2]") {
     const fs::path folder = fs::temp_directory_path() / ("avgen-draft-capture-" + std::to_string(::getpid()));
     fs::remove_all(folder);
@@ -473,7 +473,7 @@ TEST_CASE("D2-2: Render this view submits the viewport camera at Full, shows the
     REQUIRE(cap.phase() == dr::ViewCapture::Phase::Ready);
     REQUIRE(cap.still());
     CHECK(cap.still()->file == file);
-    CHECK(dr::stillChipText(std::chrono::seconds(14)) == "FULL \xC2\xB7 offline path \xC2\xB7 14 s ago");
+    CHECK(dr::stillChipText(std::chrono::seconds(14)) == "Final picture, 14 s ago");
     fs::remove_all(folder);
 }
 
@@ -524,7 +524,7 @@ TEST_CASE("D2-3: moving the camera drops the still, and the file stays in the re
     const auto cards = ui::workspace::parseOutputs(outputs);
     REQUIRE(cards.size() == 1);
     CHECK(cards[0].image == file.string());
-    CHECK_FALSE(cards[0].draft);
+    CHECK_FALSE(cards[0].isFinal.has_value());
     fs::remove_all(folder);
 }
 
@@ -655,26 +655,35 @@ TEST_CASE("The particle pre-roll badge appears after a scrub on a scene with par
 
 // ---- Create's Draft quick-look label --------------------------------------------------------------------------------------
 
-TEST_CASE("Create labels a Draft quick-look as Draft, and a final render is not", "[ui][draft][d2]") {
-    const auto output = [](const std::string& job, json render) {
+TEST_CASE("Create labels each result Final or Preview as output.list says it", "[ui][draft][d2][verdict]") {
+    const auto output = [](const std::string& job, json final, json reasons) {
         return json{{"job", job},
+                    {"final", std::move(final)},
+                    {"previewReasons", std::move(reasons)},
                     {"kind", "capture"},
                     {"manifest", "/tmp/" + job + ".json"},
-                    {"files", json::array({json{{"path", "/tmp/" + job + ".png"}, {"present", true}}})},
-                    {"provenance", json{{"render", std::move(render)}}}};
+                    {"files", json::array({json{{"path", "/tmp/" + job + ".png"}, {"present", true}}})}};
     };
     const json outputs{{"outputs",
-                        json::array({output("d1", json{{"view", "draft"}, {"final", false}, {"tier", "offline"}}),
-                                     output("d2", json{{"final", false}}), output("f1", json{{"view", "full"}, {"final", true}}),
-                                     output("old", json{{"tier", "offline"}})})}};
-    const auto cards = ui::workspace::parseOutputs(outputs);
+                        json::array({output("d1", false, {"Draft view"}), output("d2", false, {"lower quality", "small picture"}),
+                                     output("f1", true, json::array()), output("old", nullptr, json::array())})}};
+    auto cards = ui::workspace::parseOutputs(outputs);
     REQUIRE(cards.size() == 4);
-    CHECK(cards[0].draft);
-    CHECK(cards[1].draft); // `final: false` alone is a Draft too
-    CHECK_FALSE(cards[2].draft);
-    CHECK_FALSE(cards[3].draft); // an output from before the view recorded one
-    CHECK(ui::workspace::cardNote(cards[0]) == "Draft view, not a final");
-    CHECK(ui::workspace::cardNote(cards[2]).empty());
+    CHECK(ui::workspace::finalLabel(cards[0]) == "Preview: Draft view");
+    CHECK(ui::workspace::finalLabel(cards[1]) == "Preview: lower quality, small picture");
+    CHECK(ui::workspace::finalLabel(cards[1], true) == "Preview: lower quality +1");
+    CHECK(ui::workspace::finalLabel(cards[2]) == "Final");
+    CHECK(ui::workspace::finalLabel(cards[3]).empty()); // an older record does not say
+    CHECK_FALSE(cards[3].isFinal.has_value());
+    CHECK(ui::workspace::cardNote(cards[0]).empty()); // its label says it, not its name
+    // What the clean-up kept of a Final is not one.
+    json tidied = output("t", true, json::array());
+    tidied["files"][0]["present"] = false;
+    tidied["files"][0]["smallCopies"] = {"/tmp/t.small.jpg"};
+    cards = ui::workspace::parseOutputs(json{{"outputs", json::array({tidied})}});
+    REQUIRE(cards.size() == 1);
+    CHECK(ui::workspace::finalLabel(cards[0]) == "Preview: small copy");
+    CHECK(ui::workspace::cardNote(cards[0]).empty());
 }
 
 // ---- the held frame (U-11) -----------------------------------------------------------------------------------------------

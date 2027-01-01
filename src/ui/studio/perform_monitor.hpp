@@ -103,30 +103,36 @@ struct MonitorLine {
     friend bool operator==(const MonitorLine&, const MonitorLine&) = default;
 };
 
+// One of the numbers read from a distance: what it is now, and under it what it is of.
+struct MonitorNumber {
+    std::string value; // "60 fps", "--"
+    Tone tone = Tone::Normal;
+    std::string under; // "16.7 ms a frame"
+    std::string more;  // after it, in `moreTone`: "2.3 ms spare", "over by 1.2 ms"
+    Tone moreTone = Tone::Off;
+    friend bool operator==(const MonitorNumber&, const MonitorNumber&) = default;
+};
+
 struct MonitorView {
     FrameGraph graph;
     FrameSeries series = FrameSeries::Frame;
     double graphSeconds = 10.0;
     double frameBudgetMs = 0.0;
-    std::string frame;  // "16.4 ms, 60 fps"
-    std::string gpu;    // "GPU 11.2 of 16.7 ms", or "GPU -- of 16.7 ms"
-    Tone gpuTone = Tone::Normal;
+    MonitorNumber frame;              // "60 fps", "16.7 ms a frame", "2.3 ms spare"
+    MonitorNumber gpu;                // "11.2 ms", "GPU, of 14.7 ms"
     std::optional<double> headroomMs; // frame budget - median frame; nullopt when the median is unknown
-    std::string headroom;             // "headroom +2.3 ms"
-    Tone headroomTone = Tone::Off;
-    std::string rung;                 // "High (auto)", "Medium (pinned)", "no rung yet"
+    std::string rung;                 // "High, auto", "Medium, pinned", "No level yet"
     Tone rungTone = Tone::Normal;
     std::size_t rungChoice = 0;       // 0 Auto .. 5 Emergency, for the Auto|pin control
     bool rungReadOnly = false;        // the command line set it
-    std::string rungNote;             // "at the lowest level and still over", "last drop: ..." (may be empty)
+    std::string rungNote;             // "At the lowest level and still over", "Last drop: ..." (may be empty)
     std::uint64_t dropped = 0;        // this show
-    std::string droppedText;          // "dropped this show: 0"
-    Tone droppedTone = Tone::Good;
-    MonitorLine even;                 // "even pictures: 72% (last 10 s), longest 83 ms"
-    std::string unevenText;           // "this show: 312 held too long, 298 too short, 7 missed" / ""
+    MonitorNumber drops;              // "0", "dropped this show"
+    MonitorNumber even;               // "72%", "even, longest 83 ms": the last ten seconds
+    std::string unevenText;           // "Held 312, short 298, missed 7": this show / ""
     MonitorLine midi, osc, audio;
-    std::string analysis;             // "analysis 120 us a frame, 5400 frames" / "" when audio is closed
-    std::string latency;              // "latency 23 ms" / "latency --"
+    std::string analysis;             // "Analysis 120 us a frame, 5400 frames" / "" when audio is closed
+    std::string latency;              // "Latency 23 ms" / "Latency --"
 };
 
 // How long a source counts as "active" for the line's tone (matches the live session's half second, widened to a

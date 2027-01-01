@@ -1,5 +1,5 @@
 // ADR-2291: the visual system's tokens, with no ImGui context. Every colour pair the UI draws reaches its contrast in
-// both themes; the metrics give a 19 pt control and a 23 pt row; and no new literal colour bypasses the theme (the
+// both themes; the metrics give a 24 pt control and a 28 pt row; and no new literal colour bypasses the theme (the
 // allowlist only shrinks).
 
 #include "ui/kit/tokens.hpp"
@@ -38,7 +38,7 @@ TEST_CASE("The only red fills are a running show and a button that can't be undo
     }
 }
 
-TEST_CASE("The metrics: Inter 13, a 19 pt control, a 23 pt row, square panels", "[ui][kit][metrics]") {
+TEST_CASE("The metrics: Inter 13, a 24 pt control, a 28 pt row, square panels", "[ui][kit][metrics]") {
     const Metrics& m = metrics();
     CHECK(m.fontUi == 13.0f);
     CHECK(m.fontMono == 13.0f); // ADR-2663: 12 sat 1.14 pt off Inter 13's baseline on a shared line
@@ -47,11 +47,12 @@ TEST_CASE("The metrics: Inter 13, a 19 pt control, a 23 pt row, square panels", 
     CHECK(m.fontTitle == 16.0f);
     CHECK(m.gapSection > m.gapGroup);
     CHECK(m.dialogButtonMinWidth >= 80.0f);
-    CHECK(m.controlHeight() == 19.0f);
-    CHECK(m.rowPitch() == 23.0f);
+    CHECK(m.controlHeight() == 24.0f);
+    CHECK(m.rowPitch() == 28.0f);
     CHECK(m.radiusPanel == 0.0f);
-    CHECK(m.radiusFrame == 2.0f);
-    CHECK(m.radiusPopup == 3.0f);
+    CHECK(m.radiusFrame == 4.0f);
+    CHECK(m.fieldHeight == m.controlHeight()); // a docked panel's controls are the pages' ones
+    CHECK(m.radiusPopup == 6.0f);
     CHECK(m.minWindowWidth == 1280.0f);
     CHECK(m.minWindowHeight == 720.0f);
     // Spacing sits on the 4 pt grid.
@@ -76,11 +77,9 @@ TEST_CASE("No new literal colour bypasses the theme: the allowlist only shrinks"
     // goes DOWN, lower it here; it may never go up. Phase G takes every row to zero. theme.cpp and theme.hpp are where
     // colours become ImGui values, and kit/tokens.cpp is where they are defined.
     const std::map<std::string, int> allowed = {
-        {"control_panel.cpp", 52}, {"graph_editor.cpp", 30},
-        {"help_panel.cpp", 1},      {"show_setup_sections.cpp", 10},
-        {"sequence_panel.cpp", 18}, {"settings_panel.cpp", 4}, {"transport_bar.cpp", 2},
-        {"viewport_overlay.cpp", 41}, {"world_builder_panel.cpp", 4}, {"world_edit_panel.cpp", 28},
-        {"world_panel.cpp", 3},
+        {"control_panel.cpp", 14}, {"graph_editor.cpp", 30},
+        {"sequence_panel.cpp", 18}, {"transport_bar.cpp", 2},
+        {"viewport_overlay.cpp", 41}, {"world_edit_panel.cpp", 8},
     };
     const std::regex literal(R"(IM_COL32\(|ImVec4\(-?[0-9.]+f?, *-?[0-9.]+f?, *-?[0-9.]+f?, *-?[0-9.]+f?\))");
     const std::filesystem::path root = std::filesystem::path(AVGEN_SOURCE_DIR) / "src" / "ui";
@@ -112,8 +111,7 @@ TEST_CASE("No new SmallButton in a Studio surface: the allowlist only shrinks", 
     // full-height buttons; a dense list row may still use a small one until its own pass. Counted 2026-12-13 after the
     // polish pass. When a count goes DOWN, lower it here; it may never go up, and a file not listed has none.
     const std::map<std::string, int> allowed = {
-        {"create_workspace.cpp", 2}, {"edit_timeline_tab.cpp", 1},
-        {"notes_panel.cpp", 9},      {"draft_controls.cpp", 6},
+        {"edit_timeline_tab.cpp", 1}, {"draft_controls.cpp", 6},
     };
     const std::filesystem::path root = std::filesystem::path(AVGEN_SOURCE_DIR) / "src" / "ui";
     int files = 0;

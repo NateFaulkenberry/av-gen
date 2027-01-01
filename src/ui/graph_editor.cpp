@@ -1,9 +1,19 @@
 #include "ui/graph_editor.hpp"
 
 #include "ui/style.hpp"
+#include "ui/kit/controls.hpp"
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/menu.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/property_row_logic.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/theme.hpp"
 
 #include "core/log.hpp"
 
+#include <fmt/format.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 
@@ -15,9 +25,9 @@ namespace avgen::ui {
 namespace {
 
 constexpr float kNodeWidth = 168.0f;
-constexpr float kRowHeight = 18.0f;
-constexpr float kHeaderHeight = 24.0f;
-constexpr float kPinRadius = 4.5f;
+constexpr float kRowHeight = 20.0f;
+constexpr float kHeaderHeight = 26.0f;
+constexpr float kPinRadius = 5.0f;
 
 ImU32 colourForType(graph::PinType type) {
     switch (type) {
@@ -57,6 +67,9 @@ ImU32 colourForType(graph::PinType type) {
     return IM_COL32(200, 200, 200, 255);
 }
 
+// The colour of a dot, dark enough on a light node and light enough on a dark one.
+ImU32 pinColour(graph::PinType type) { return mixColour(colourForType(type), palette().text, 0.22f); }
+
 ImVec2 toIm(const glm::vec2& v) {
     return ImVec2(v.x, v.y);
 }
@@ -65,38 +78,53 @@ ImVec2 toIm(const glm::vec2& v) {
 
 void GraphEditor::draw(graph::Graph* graph) {
     if (graph == nullptr) {
-        ImGui::TextDisabled("No graph in this scene.");
-        ImGui::TextWrapped("Add a \"graph\" key naming a .graph.json file to the scene file, or load one from the "
-                           "Assets window.");
+        kit::muted("This scene has no graph.", true);
         return;
     }
-    if (!lastError_.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", lastError_.c_str());
+    const float side = kit::metrics().fieldHeight;
+    {
+        const kit::StrongScope strong;
+        kit::words(graph->name, palette().text);
     }
-    ImGui::Text("%s", graph->name.c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("%zu nodes, %zu links", graph->nodes.size(), graph->links.size());
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Re-evaluate") && onChanged) {
-        graph->markAllDirty();
-        onChanged();
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Add node")) {
+    const auto some = [](std::size_t n, const char* one) { return fmt::format("{} {}{}", n, one, n == 1 ? "" : "s"); };
+    kit::Line line(false);
+    const std::string holds = some(graph->nodes.size(), "node") + ", " + some(graph->links.size(), "link");
+    line.next(ImGui::CalcTextSize(holds.c_str()).x);
+    kit::words(holds);
+    const kit::ButtonLook add{.icon = kit::icon::kAdd};
+    const kit::ButtonLook again{.icon = kit::icon::kAgain, .tooltip = "Make everything again from the first node on"};
+    line.end(side + kit::buttonSize("Add node", add).x + kit::buttonSize("Run again", again).x + 2.0f * line.space);
+    kit::iconButton("Help", kit::icon::kHelp,
+                    "Click a dot, then a dot of the same colour on another node, to link them. Alt-click a dot on the left to take its link away. "
+                    "Drag with the middle button to move around.",
+                    session::Gate::ok(), palette().textMuted, ImVec2(side, side));
+    line.next(kit::buttonSize("Add node", add).x);
+    if (kit::button("Add node", add)) {
         ImGui::OpenPopup("add-node");
     }
     drawAddMenu(*graph);
-    ImGui::Separator();
+    line.next(kit::buttonSize("Run again", again).x);
+    if (kit::button("Run again", again) && onChanged) {
+        graph->markAllDirty();
+        onChanged();
+    }
+    if (!lastError_.empty()) {
+        kit::cardNote(kit::Tone::Bad, lastError_);
+    }
 
-    const float inspectorWidth = 240.0f;
-    const float canvasWidth = std::max(160.0f, ImGui::GetContentRegionAvail().x - inspectorWidth - 8.0f);
-    ImGui::BeginChild("canvas", ImVec2(canvasWidth, 0), ImGuiChildFlags_Borders,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const float inspectorWidth = 300.0f;
+    const float canvasWidth = std::max(160.0f, ImGui::GetContentRegionAvail().x - inspectorWidth - kit::metrics().cardGap);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::BeginChild("canvas", ImVec2(canvasWidth, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
     drawCanvas(*graph);
     ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("inspector", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    const WrapText wrapChildText;
+    ImGui::SameLine(0.0f, kit::metrics().cardGap);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+    ImGui::BeginChild("inspector", ImVec2(0, 0));
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
     drawNodeInspector(*graph);
     ImGui::EndChild();
 }
@@ -106,7 +134,9 @@ void GraphEditor::drawCanvas(graph::Graph& graph) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 size = ImGui::GetContentRegionAvail();
     canvasOrigin_ = glm::vec2(origin.x, origin.y);
-    draw->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(24, 26, 30, 255));
+    const Palette& pal = palette();
+    const ImVec2 corner(origin.x + size.x, origin.y + size.y);
+    draw->AddRectFilled(origin, corner, pal.ground, kit::metrics().radiusCard);
 
     // Pan with the middle mouse button or a drag on empty canvas.
     ImGui::InvisibleButton("canvas-bg", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
@@ -126,14 +156,17 @@ void GraphEditor::drawCanvas(graph::Graph& graph) {
     }
     // Grid.
     const float step = 32.0f * zoom_;
+    const ImU32 grid = withAlpha(pal.line, 0.6f);
     for (float x = std::fmod(pan_.x, step); x < size.x; x += step) {
         draw->AddLine(ImVec2(origin.x + x, origin.y), ImVec2(origin.x + x, origin.y + size.y),
-                      IM_COL32(255, 255, 255, 10));
+                      grid);
     }
     for (float y = std::fmod(pan_.y, step); y < size.y; y += step) {
         draw->AddLine(ImVec2(origin.x, origin.y + y), ImVec2(origin.x + size.x, origin.y + y),
-                      IM_COL32(255, 255, 255, 10));
+                      grid);
     }
+
+    draw->AddRect(origin, corner, pal.line, kit::metrics().radiusCard);
 
     graph::NodeRegistry& registry = graph::NodeRegistry::instance();
     rects_.clear();
@@ -167,13 +200,17 @@ void GraphEditor::drawCanvas(graph::Graph& graph) {
         ImGui::PopID();
 
         const bool isSelected = selected_ == node.name;
-        const ImU32 body = node.enabled ? IM_COL32(44, 48, 56, 240) : IM_COL32(40, 40, 40, 200);
-        draw->AddRectFilled(a, b, body, 4.0f);
-        draw->AddRect(a, b, isSelected ? IM_COL32(255, 200, 100, 255) : IM_COL32(90, 96, 110, 255), 4.0f, 0, 
-                      isSelected ? 2.0f : 1.0f);
-        draw->AddRectFilled(a, ImVec2(b.x, a.y + kHeaderHeight * zoom_), IM_COL32(60, 66, 78, 255), 4.0f,
-                            ImDrawFlags_RoundCornersTop);
-        draw->AddText(ImVec2(a.x + 6.0f, a.y + 4.0f), IM_COL32(230, 232, 236, 255), node.name.c_str());
+        const float round = kit::metrics().radiusCard;
+        const float head = a.y + kHeaderHeight * zoom_;
+        draw->AddRectFilled(a, b, pal.card, round);
+        draw->AddRectFilled(a, ImVec2(b.x, head), pal.raised, round, ImDrawFlags_RoundCornersTop);
+        draw->AddRect(a, b, isSelected ? pal.accent : pal.borderStrong, round, 0, isSelected ? 2.0f : 1.0f);
+        {
+            const kit::StrongScope strong;
+            draw->PushClipRect(a, ImVec2(b.x - 6.0f, head), true);
+            kit::textAt(draw, a.x + 10.0f, (a.y + head) * 0.5f, node.name, node.enabled ? pal.text : pal.textDisabled);
+            draw->PopClipRect();
+        }
 
         NodeRect rect;
         rect.name = node.name;
@@ -181,16 +218,15 @@ void GraphEditor::drawCanvas(graph::Graph& graph) {
         rect.max = glm::vec2(b.x, b.y);
         for (std::size_t i = 0; i < inputs; ++i) {
             const ImVec2 p(a.x, a.y + (kHeaderHeight + kRowHeight * (static_cast<float>(i) + 0.5f)) * zoom_);
-            draw->AddCircleFilled(p, kPinRadius, colourForType(info->inputs[i].type));
-            draw->AddText(ImVec2(p.x + 7.0f, p.y - 7.0f), IM_COL32(180, 184, 192, 255), info->inputs[i].name.c_str());
+            draw->AddCircleFilled(p, kPinRadius, pinColour(info->inputs[i].type));
+            kit::textAt(draw, p.x + 11.0f, p.y, info->inputs[i].name, pal.textMuted);
             rect.inputs.emplace_back(p.x, p.y);
         }
         for (std::size_t i = 0; i < outputs; ++i) {
             const ImVec2 p(b.x, a.y + (kHeaderHeight + kRowHeight * (static_cast<float>(i) + 0.5f)) * zoom_);
-            draw->AddCircleFilled(p, kPinRadius, colourForType(info->outputs[i].type));
+            draw->AddCircleFilled(p, kPinRadius, pinColour(info->outputs[i].type));
             const ImVec2 textSize = ImGui::CalcTextSize(info->outputs[i].name.c_str());
-            draw->AddText(ImVec2(p.x - 7.0f - textSize.x, p.y - 7.0f), IM_COL32(180, 184, 192, 255),
-                          info->outputs[i].name.c_str());
+            kit::textAt(draw, p.x - 11.0f - textSize.x, p.y, info->outputs[i].name, pal.textMuted);
             rect.outputs.emplace_back(p.x, p.y);
         }
         rects_.push_back(std::move(rect));
@@ -205,7 +241,7 @@ void GraphEditor::drawCanvas(graph::Graph& graph) {
         }
         const float dx = std::max(30.0f, std::abs(to.x - from.x) * 0.5f);
         draw->AddBezierCubic(toIm(from), ImVec2(from.x + dx, from.y), ImVec2(to.x - dx, to.y), toIm(to),
-                             IM_COL32(190, 195, 205, 220), 2.0f);
+                             pal.textMuted, 2.0f);
     }
 
     // Pin interaction: click an output then an input (or the reverse) to connect.
@@ -266,7 +302,7 @@ void GraphEditor::drawCanvas(graph::Graph& graph) {
     if (!linkFromNode_.empty()) {
         const glm::vec2 from = pinPosition(graph, linkFromNode_, linkFromPin_, linkFromInput_);
         if (from != glm::vec2(0.0f)) {
-            draw->AddLine(toIm(from), ImGui::GetIO().MousePos, IM_COL32(255, 220, 120, 200), 2.0f);
+            draw->AddLine(toIm(from), ImGui::GetIO().MousePos, pal.accent, 2.0f);
         }
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             linkFromNode_.clear();
@@ -302,14 +338,14 @@ glm::vec2 GraphEditor::pinPosition(const graph::Graph& graph, const std::string&
 }
 
 void GraphEditor::drawAddMenu(graph::Graph& graph) {
+    const kit::MenuLook look;
     if (!ImGui::BeginPopup("add-node")) {
         return;
     }
-    ImGui::SetNextItemWidth(200.0f);
-    ImGui::InputText("search", search_, sizeof(search_));
+    kit::searchBox("##search", "Find a node", search_, sizeof(search_), 280.0f);
     const std::string needle(search_);
     graph::NodeRegistry& registry = graph::NodeRegistry::instance();
-    ImGui::BeginChild("types", ImVec2(260, 320));
+    ImGui::BeginChild("types", ImVec2(280, 320));
     graph::NodeCategory current = graph::NodeCategory::Generators;
     bool first = true;
     for (const graph::NodeTypeInfo* info : registry.types()) {
@@ -320,9 +356,9 @@ void GraphEditor::drawAddMenu(graph::Graph& graph) {
         if (first || info->category != current) {
             current = info->category;
             first = false;
-            ImGui::SeparatorText(graph::nodeCategoryName(current));
+            kit::muted(graph::nodeCategoryName(current));
         }
-        if (ImGui::Selectable(info->type.c_str())) {
+        if (ImGui::Selectable(((info->label.empty() ? info->type : info->label) + "##" + info->type).c_str())) {
             auto added = graph.addNode(info->type, {}, glm::vec2(40.0f, 40.0f) - pan_);
             if (added) {
                 selected_ = (*added)->name;
@@ -345,43 +381,40 @@ void GraphEditor::drawAddMenu(graph::Graph& graph) {
 
 void GraphEditor::drawNodeInspector(graph::Graph& graph) {
     graph::Node* node = graph.findNode(selected_);
-    if (node == nullptr) {
-        ImGui::TextDisabled("Select a node.");
-        ImGui::TextWrapped("Click a pin, then a compatible pin on another node, to connect. "
-                           "Alt-click an input to disconnect it. Middle-drag to pan.");
+    const bool none = node == nullptr;
+    const graph::NodeTypeInfo* info = none ? nullptr : graph::NodeRegistry::instance().find(node->type);
+    if (!kit::beginCard({.id = "Node", .title = none ? "No node chosen" : std::string_view(node->name), .state = {.text = none ? "" : "Node"}, .folds = false}) || none) {
+        kit::endCard();
         return;
     }
-    ImGui::Text("%s", node->name.c_str());
-    ImGui::TextDisabled("%s", node->type.c_str());
-    if (ImGui::Checkbox("enabled", &node->enabled) && onChanged) {
+    kit::textRow("Kind", info != nullptr && !info->label.empty() ? info->label : node->type, info == nullptr ? kit::Tone::Warning : kit::Tone::Plain);
+    kit::rowTip(info == nullptr ? "This kind of node is not known here" : info->description.c_str());
+    if (kit::checkRow("On", &node->enabled) && onChanged) {
         onChanged();
     }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Delete")) {
+    if (info != nullptr) {
+        drawNodeValues(*node, *info);
+    }
+    if (kit::button("Delete", {.icon = kit::icon::kTrash})) {
         graph.removeNode(node->name);
         selected_.clear();
         if (onChanged) {
             onChanged();
         }
-        return;
     }
-    const graph::NodeTypeInfo* info = graph::NodeRegistry::instance().find(node->type);
-    if (info == nullptr) {
-        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "unknown node type");
-        return;
-    }
-    if (!info->description.empty()) {
-        ImGui::TextWrapped("%s", info->description.c_str());
-    }
-    ImGui::Separator();
+    kit::endCard();
+}
+
+void GraphEditor::drawNodeValues(graph::Node& node, const graph::NodeTypeInfo& info) {
     bool changed = false;
-    for (const graph::ParamInfo& param : info->params) {
+    for (const graph::ParamInfo& param : info.params) {
         ImGui::PushID(param.name.c_str());
-        nlohmann::json& value = node->params[param.name];
+        (void)kit::fieldRow(kit::humaniseName(param.name));
+        nlohmann::json& value = node.params[param.name];
         switch (param.type) {
         case graph::PinType::Bool: {
             bool b = value.is_boolean() ? value.get<bool>() : false;
-            if (ImGui::Checkbox(param.name.c_str(), &b)) {
+            if (kit::check("##v", &b)) {
                 value = b;
                 changed = true;
             }
@@ -396,12 +429,11 @@ void GraphEditor::drawNodeInspector(graph::Graph& graph) {
                     items.push_back(c.c_str());
                 }
                 v = std::clamp(v, 0, static_cast<int>(items.size()) - 1);
-                if (ImGui::Combo(param.name.c_str(), &v, items.data(), static_cast<int>(items.size()))) {
+                if (kit::combo("##v", &v, items.data(), static_cast<int>(items.size()))) {
                     value = v;
                     changed = true;
                 }
-            } else if (ImGui::DragInt(param.name.c_str(), &v, 1.0f, static_cast<int>(param.min),
-                                      static_cast<int>(param.max))) {
+            } else if (kit::number("##v", &v, static_cast<int>(param.min), static_cast<int>(param.max), "%d", 90.0f)) {
                 value = v;
                 changed = true;
             }
@@ -411,7 +443,7 @@ void GraphEditor::drawNodeInspector(graph::Graph& graph) {
             char buffer[128] = "";
             const std::string text = value.is_string() ? value.get<std::string>() : std::string();
             std::snprintf(buffer, sizeof(buffer), "%s", text.c_str());
-            if (ImGui::InputText(param.name.c_str(), buffer, sizeof(buffer))) {
+            if (ImGui::InputText("##v", buffer, sizeof(buffer))) {
                 value = std::string(buffer);
                 changed = true;
             }
@@ -428,8 +460,8 @@ void GraphEditor::drawNodeInspector(graph::Graph& graph) {
                 }
             }
             const bool edited = param.type == graph::PinType::Color
-                                    ? ImGui::ColorEdit3(param.name.c_str(), v, ImGuiColorEditFlags_Float)
-                                    : ImGui::DragFloat3(param.name.c_str(), v, 0.05f);
+                                    ? kit::colour("##v", v, false)
+                                    : kit::numbers("##v", v, n, param.min, param.max, "%.2f", 0.05f);
             if (edited) {
                 nlohmann::json arr = nlohmann::json::array();
                 for (int i = 0; i < n; ++i) {
@@ -442,7 +474,9 @@ void GraphEditor::drawNodeInspector(graph::Graph& graph) {
         }
         default: {
             float f = value.is_number() ? value.get<float>() : 0.0f;
-            if (ImGui::DragFloat(param.name.c_str(), &f, 0.05f, param.min, param.max)) {
+            const bool line = param.softMax > param.softMin && f >= param.softMin && f <= param.softMax; // a usual range to slide in
+            if (line ? kit::slider("##v", &f, param.softMin, param.softMax, "%.3f", ImGuiSliderFlags_None, {param.min, param.max})
+                     : kit::number("##v", &f, param.min, param.max, "%.3f", 110.0f, 0.05f)) {
                 value = f;
                 changed = true;
             }

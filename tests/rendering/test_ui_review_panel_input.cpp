@@ -499,15 +499,15 @@ TEST_CASE("Viewport notes: Cmd held while a text field has the keyboard makes no
 
 namespace {
 
-// Whether this frame's draw data holds an accent-coloured vertex within `tol` points of `p`: the box's outline corner.
-bool accentVertexNear(ImVec2 p, float tol = 3.0f) {
+// Whether this frame's draw data holds a vertex in the colour of a person's mark within `tol` points of `p`: the box's outline corner.
+bool personVertexNear(ImVec2 p, float tol = 3.0f) {
     const ImDrawData* data = ImGui::GetDrawData();
     if (data == nullptr) {
         return false;
     }
     for (int i = 0; i < data->CmdListsCount; ++i) {
         for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
-            if (v.col == palette().accent && std::abs(v.pos.x - p.x) <= tol && std::abs(v.pos.y - p.y) <= tol) {
+            if (v.col == palette().warning && std::abs(v.pos.x - p.x) <= tol && std::abs(v.pos.y - p.y) <= tol) {
                 return true;
             }
         }
@@ -577,14 +577,14 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
     // The box is on the picture on every frame the field is open, not only while the pointer is down.
     for (int i = 0; i < 5; ++i) {
         h.frame();
-        CHECK(accentVertexNear(corner0));
-        CHECK(accentVertexNear(corner1));
+        CHECK(personVertexNear(corner0));
+        CHECK(personVertexNear(corner1));
     }
     h.type("move the tree left");
     h.key(ImGuiKey_Enter);
     REQUIRE(model.notes().live().size() == 1);
     h.frames(2);
-    CHECK(accentVertexNear(corner0)); // the saved note's own box takes over
+    CHECK(personVertexNear(corner0)); // the saved note's own box takes over
 
     // A second box, cancelled with Escape: gone.
     h.move(at(picture, 0.70f, 0.70f));
@@ -598,12 +598,12 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
     h.cmdUp();
     REQUIRE(notes.composing());
     h.frame();
-    CHECK(accentVertexNear(at(picture, 0.70f, 0.70f)));
+    CHECK(personVertexNear(at(picture, 0.70f, 0.70f)));
     h.frames(2);
     h.key(ImGuiKey_Escape);
     CHECK_FALSE(notes.composing());
     h.frames(2);
-    CHECK_FALSE(accentVertexNear(at(picture, 0.70f, 0.70f)));
+    CHECK_FALSE(personVertexNear(at(picture, 0.70f, 0.70f)));
     std::filesystem::remove_all(dir);
 }
 
@@ -877,19 +877,19 @@ TEST_CASE("Clip viewer: a note belongs to its frame, lists with its time, seeks 
     CHECK(std::abs(*n->outputClipTime - 3.0 / 30.0) < 1e-6);
     const std::string id = n->id;
     r.h.frames(2);
-    CHECK(accentVertexNear(pin, 4.0f)); // on its frame
+    CHECK(personVertexNear(pin, 4.0f)); // on its frame
 
     // Away: the note is not drawn. Back: it is.
     r.h.move(r.onStage(0.9f, 0.1f));
     r.h.key(ImGuiKey_RightArrow);
     REQUIRE(r.settle());
     CHECK(r.player().frame() == 4);
-    CHECK_FALSE(accentVertexNear(pin, 4.0f));
+    CHECK_FALSE(personVertexNear(pin, 4.0f));
     r.h.key(ImGuiKey_LeftArrow);
     REQUIRE(r.settle());
     CHECK(r.player().frame() == 3);
     r.h.frames(2);
-    CHECK(accentVertexNear(pin, 4.0f));
+    CHECK(personVertexNear(pin, 4.0f));
 
     // It lists with its frame and time.
     CHECK(momentLabel(*n).find("frame 3") != std::string::npos);
@@ -951,8 +951,8 @@ TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while
     REQUIRE(r.notes.composing());
     for (int i = 0; i < 5; ++i) {
         r.h.frame();
-        CHECK(accentVertexNear(c0));
-        CHECK(accentVertexNear(c1));
+        CHECK(personVertexNear(c0));
+        CHECK(personVertexNear(c1));
     }
     r.h.type("brighter");
     r.h.key(ImGuiKey_Enter);
@@ -960,7 +960,7 @@ TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while
     CHECK(r.model.notes().live().front()->kind == "region");
     CHECK(r.model.notes().live().front()->outputFrame == std::optional<std::int64_t>(1));
     r.h.frames(2);
-    CHECK(accentVertexNear(c0)); // handed over to the saved note
+    CHECK(personVertexNear(c0)); // handed over to the saved note
 }
 
 // ---- the pencil (ADR-3271) ---------------------------------------------------------------------------------------------
@@ -1250,7 +1250,7 @@ TEST_CASE("Pencil: a stroke is anchored to the picture through zoom, pan and A/B
     CHECK(r.model.notes().openDrawings().size() == 1); // panning drew nothing
 
     // The line's width on screen is the same at any zoom: one stroke, the same outline thickness in points.
-    // (Measured as the extent of dark-outline vertices across the stroke at its middle.)
+    // (Measured as the height of the dark round cap at its start.)
     const auto thickness = [&](const ViewRect& img) {
         const ImDrawData* data = ImGui::GetDrawData();
         const float cx = img.x + img.w * 0.3f; // the stroke's round start cap
@@ -1258,7 +1258,7 @@ TEST_CASE("Pencil: a stroke is anchored to the picture through zoom, pan and A/B
         const ImU32 dark = IM_COL32(kOutlineLevel, kOutlineLevel, kOutlineLevel, 255);
         for (int i = 0; i < data->CmdListsCount; ++i) {
             for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
-                if (v.col == dark && std::abs(v.pos.x - cx) < 1.5f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 12.0f) {
+                if (v.col == dark && std::abs(v.pos.x - cx) < 20.0f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 20.0f) {
                     lo = std::min(lo, v.pos.y);
                     hi = std::max(hi, v.pos.y);
                 }
@@ -1560,6 +1560,142 @@ struct ArrivalRig {
 };
 
 } // namespace
+
+TEST_CASE("The viewer always shows Final or Preview, in one place", "[ui][verdict][real-input]") {
+    ArrivalRig r;
+    const auto say = [&](std::optional<bool> final, std::vector<std::string> why) {
+        for (ResultGroup& g : r.groups) {
+            for (ResultCard& c : g.cards) {
+                c.isFinal = final;
+                c.previewReasons = why;
+            }
+        }
+        r.h.frames(2);
+        return r.viewer.panes().front();
+    };
+    CHECK(say(std::nullopt, {}).label.empty()); // an older record
+    const ViewerPane full = say(true, {});
+    CHECK(full.label == "Final");
+    CHECK(full.labelRect.w > 0.0f);
+    const ViewerPane quick = say(false, {"mist not fully formed", "small picture"});
+    CHECK(quick.label == "Preview: mist not fully formed, small picture");
+    CHECK(quick.labelRect.x == full.labelRect.x);
+    CHECK(quick.labelRect.y == full.labelRect.y);
+    CHECK(quick.labelRect.x + quick.labelRect.w <= quick.pane.x + quick.pane.w);
+    // The pointer over it, a zoom: it does not move with the picture.
+    r.h.move(ImVec2(quick.labelRect.x + 4.0f, quick.labelRect.y + 4.0f));
+    r.viewer.state().view.zoom = 3.0f;
+    r.h.frames(2);
+    CHECK(r.viewer.panes().front().labelRect.x == quick.labelRect.x);
+    CHECK(r.viewer.panes().front().labelRect.y == quick.labelRect.y);
+}
+
+namespace {
+
+struct Mark {
+    ViewRect ink;      // the box of what it draws: a glyph's quad may have empty strips
+    ImVec2 middle{};   // the ink's centre of mass; two arrows that are each other turned round have it in their middle
+};
+
+// The glyph drawn in the swap button this frame: the one textured quad whose middle is on it.
+Mark swapMark(const ViewRect& button) {
+    Mark found;
+    const ImTextureData& atlas = *ImGui::GetIO().Fonts->TexData;
+    int count = 0;
+    for (const ImDrawList* dl : ImGui::GetDrawData()->CmdLists) {
+        const ImVector<ImDrawVert>& v = dl->VtxBuffer;
+        for (int i = 0; i + 3 < v.Size; ++i) { // a glyph is four corners, clockwise, each with its own place in the atlas
+            const ImVec2 lo = v[i].pos;
+            const ImVec2 hi = v[i + 2].pos;
+            const bool glyph = v[i + 1].pos.y == lo.y && v[i + 1].pos.x == hi.x && v[i + 3].pos.x == lo.x &&
+                               v[i + 3].pos.y == hi.y && v[i].uv.x < v[i + 2].uv.x && v[i].uv.y < v[i + 2].uv.y &&
+                               v[i + 1].uv.x == v[i + 2].uv.x && v[i + 3].uv.x == v[i].uv.x;
+            const float x = (lo.x + hi.x) * 0.5f;
+            const float y = (lo.y + hi.y) * 0.5f;
+            if (glyph && x > button.x && x < button.x + button.w && y > button.y && y < button.y + button.h) {
+                ++count;
+                const int x0 = static_cast<int>(std::lround(v[i].uv.x * static_cast<float>(atlas.Width)));
+                const int y0 = static_cast<int>(std::lround(v[i].uv.y * static_cast<float>(atlas.Height)));
+                const int w = static_cast<int>(std::lround(v[i + 2].uv.x * static_cast<float>(atlas.Width))) - x0;
+                const int h = static_cast<int>(std::lround(v[i + 2].uv.y * static_cast<float>(atlas.Height))) - y0;
+                const float px = (hi.x - lo.x) / static_cast<float>(w);
+                const float py = (hi.y - lo.y) / static_cast<float>(h);
+                int l = w, t = h, r = 0, b = 0;
+                double mass = 0.0, mx = 0.0, my = 0.0;
+                for (int row = 0; row < h; ++row) {
+                    for (int col = 0; col < w; ++col) {
+                        const unsigned char* p = const_cast<ImTextureData&>(atlas).Pixels + ((y0 + row) * atlas.Width + x0 + col) * atlas.BytesPerPixel;
+                        const double a = p[atlas.BytesPerPixel - 1] / 255.0;
+                        mass += a;
+                        mx += a * (col + 0.5);
+                        my += a * (row + 0.5);
+                        if (a > 0.1) {
+                            l = std::min(l, col);
+                            r = std::max(r, col + 1);
+                            t = std::min(t, row);
+                            b = std::max(b, row + 1);
+                        }
+                    }
+                }
+                REQUIRE(mass > 1.0);
+                found.ink = {lo.x + px * static_cast<float>(l), lo.y + py * static_cast<float>(t), px * static_cast<float>(r - l), py * static_cast<float>(b - t)};
+                found.middle = ImVec2(lo.x + px * static_cast<float>(mx / mass), lo.y + py * static_cast<float>(my / mass));
+            }
+        }
+    }
+    CHECK(count == 1);
+    return found;
+}
+
+} // namespace
+
+TEST_CASE("The swap button's arrows sit in its middle, as far from A as from B, and a click swaps them",
+          "[ui][result-viewer][real-input]") {
+    ArrivalRig r;
+    applyTheme(app::AppearanceTheme::Dark);
+    r.viewer.state().a = "job-first";
+    r.viewer.state().b = "job-second";
+    r.viewer.state().picked = true;
+    r.viewer.state().mode = ViewMode::SideBySide;
+    const auto right = [](const ViewRect& q) { return q.x + q.w; };
+
+    for (const float scale : {1.0f, 2.0f}) {
+        for (const float width : {1280.0f, 700.0f, 420.0f, 300.0f, 230.0f}) { // one line, then the pair on its own, then narrow
+            INFO("scale " << scale << ", width " << width);
+            ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+            ImGui::GetIO().DisplaySize = ImVec2(width, 800.0f);
+            r.h.frames(3);
+            const CompareRects c = r.viewer.compareRects();
+            REQUIRE(c.swap.w > 0.0f);
+            const auto [mark, middle] = swapMark(c.swap);
+            REQUIRE(mark.w > 0.0f);
+            CHECK(mark.x >= c.swap.x);
+            CHECK(mark.y >= c.swap.y);
+            CHECK(right(mark) <= right(c.swap));
+            CHECK(mark.y + mark.h <= c.swap.y + c.swap.h);
+            CHECK(std::abs(middle.x - (c.swap.x + c.swap.w * 0.5f)) <= 0.51f); // it sits on whole pixels
+            CHECK(std::abs(middle.y - (c.swap.y + c.swap.h * 0.5f)) <= 0.51f);
+            const float before = c.swap.x - right(c.a);
+            const float after = c.b.x - right(c.swap);
+            CHECK(std::abs(before - after) < 0.01f);
+            CHECK(before >= 6.0f);
+            CHECK(c.a.y == c.b.y);
+            CHECK(right(c.b) <= width);
+            CHECK((c.zoom.x >= right(c.b) || c.zoom.y >= c.b.y + c.b.h || c.zoom.y + c.zoom.h <= c.a.y)); // never over the pair
+        }
+    }
+
+    const ViewRect swap = r.viewer.compareRects().swap;
+    const ImVec2 middle(swap.x + swap.w * 0.5f, swap.y + swap.h * 0.5f);
+    r.h.click(middle);
+    CHECK(r.viewer.state().a == "job-second");
+    CHECK(r.viewer.state().b == "job-first");
+    r.viewer.state().b.clear(); // nothing to swap with
+    r.h.frames(2);
+    r.h.click(middle);
+    CHECK(r.viewer.state().a == "job-second");
+    CHECK(r.viewer.state().b.empty());
+}
 
 TEST_CASE("Results arriving: a note being written stays on its picture", "[ui][notes][arrival][real-input]") {
     ArrivalRig r;

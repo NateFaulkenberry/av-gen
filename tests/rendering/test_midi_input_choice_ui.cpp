@@ -9,6 +9,7 @@
 #include "support/fake_midi_backend.hpp"
 #include "support/temp_dir.hpp"
 #include "ui/control_panel.hpp"
+#include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/midi_input_setting.hpp"
 #include "ui/midi_panel.hpp"
@@ -48,7 +49,6 @@ struct Ui {
         const auto loaded = app::AppSettings::load(file);
         return loaded.has_value() ? loaded->live.midiInput : std::string("(no file)");
     }
-    ImVec2 start{};
 
     explicit Ui(bool live = true) {
         rack.present = {kKeys};
@@ -89,8 +89,10 @@ struct Ui {
             *static_cast<std::string*>(ImGui::GetPlatformIO().Platform_ClipboardUserData) += words;
         };
         static_cast<void>(ui::kit::loadFonts());
+        ui::e2e::ItemRegistry::get().enable(true);
     }
     ~Ui() {
+        ui::e2e::ItemRegistry::get().enable(false);
         ImPlot::DestroyContext(plots);
         ImGui::DestroyContext(context);
     }
@@ -110,7 +112,6 @@ struct Ui {
         ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
         ImGui::SetNextWindowSize(ImVec2(1200.0f, 900.0f));
         ImGui::Begin("MIDI");
-        start = ImGui::GetCursorScreenPos();
         draw();
         ImGui::End();
         ImGui::Render();
@@ -123,14 +124,18 @@ struct Ui {
         frame(draw);
         frame(draw);
     }
-    // Opens the input box (under its "MIDI input" title) and clicks the line at `index`.
+    // Opens the input box and clicks the line at `index`.
     void choose(const std::function<void()>& draw, int index) {
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float top = start.y + ImGui::GetTextLineHeight() + style.ItemSpacing.y;
-        const float bottom = top + ImGui::GetFrameHeight();
-        click(draw, start.x + 100.0f, (top + bottom) * 0.5f);
+        ui::e2e::Query box;
+        box.label = "##live-midi";
+        box.fullLabel = true;
+        const ui::e2e::Item* item = ui::e2e::ItemRegistry::get().find(box);
+        REQUIRE(item != nullptr);
+        const ui::e2e::Rect at = item->rect;
+        const auto x = static_cast<float>(at.x0) + 40.0f;
+        click(draw, x, static_cast<float>(at.y0 + at.y1) * 0.5f);
         const float line = ImGui::GetTextLineHeightWithSpacing();
-        click(draw, start.x + 100.0f, bottom + style.WindowPadding.y + line * (static_cast<float>(index) + 0.5f));
+        click(draw, x, static_cast<float>(at.y1) + ImGui::GetStyle().WindowPadding.y + line * (static_cast<float>(index) + 0.5f));
     }
     [[nodiscard]] bool shows(const std::string& words) const { return text.find(words) != std::string::npos; }
 };
@@ -173,7 +178,7 @@ TEST_CASE("Listen to all inputs in the MIDI panel is saved", "[ui][midi][setting
         ui.frame(draw);
     }
     INFO(ui.text);
-    CHECK(ui.shows("Listening to all MIDI inputs"));
+    CHECK(ui.shows("All MIDI inputs"));
     CHECK(ui.shows("is not connected"));
     const auto button = ui.panel.midi.allInputsButton();
     REQUIRE(button.maxX > button.minX);
@@ -194,11 +199,12 @@ TEST_CASE("The MIDI light and last note follow what is played while the scene re
     for (int i = 0; i < 4; ++i) {
         ui.frame(draw);
     }
-    CHECK(ui.shows("MIDI: nothing received"));
+    CHECK_FALSE(ui.shows("Receiving"));
+    CHECK(ui.shows("Not connected")); // the one chosen
     REQUIRE(ui.rack.noteOn(kKeys, 60));
     ui.frame(draw);
     INFO(ui.text);
-    CHECK(ui.shows("MIDI receiving"));
-    CHECK(ui.shows("last C4"));
-    CHECK(ui.shows("The scene is reacting to the song."));
+    CHECK(ui.shows("Receiving"));
+    CHECK(ui.shows("C4, velocity"));
+    CHECK(ui.shows("The song"));
 }

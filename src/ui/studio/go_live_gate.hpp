@@ -80,6 +80,7 @@ struct GoLiveRow {
     GoLiveRowState state = GoLiveRowState::Ok;
     std::string text;
     std::vector<GoLiveAction> actions; // offered on this row (empty when none)
+    std::string under;                 // a quieter line: what was asked, why it failed, what happens then
 };
 
 enum class GoLiveState : std::uint8_t {

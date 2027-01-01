@@ -1,16 +1,22 @@
 #include "ui/workspace/edit_timeline_tab.hpp"
 
 #include "ui/edit/transport_logic.hpp"
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 
@@ -21,19 +27,14 @@ using nlohmann::json;
 
 namespace {
 
-void muted(std::string_view text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    ImGui::TextUnformatted(text.data(), text.data() + text.size());
-    ImGui::PopStyleColor();
-}
+constexpr const char* kOwned = "It comes from the sequence. Change it there.";
 
-bool seekLink(const std::string& text) {
-    const bool hit = ImGui::SmallButton(text.c_str());
-    if (ImGui::IsItemHovered()) {
-        tooltipUnformatted("Go to this time");
-    }
-    return hit;
+// A mark at the end of a row.
+bool rowMark(const char* id, const char* glyph, const char* tip, const session::Gate& gate) {
+    const float side = kit::metrics().fieldHeight;
+    return kit::iconButton(id, glyph, tip, gate, palette().textMuted, ImVec2(side, side));
 }
+constexpr ImGuiTableFlags kTable = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
 
 } // namespace
 
@@ -78,6 +79,7 @@ void TimelineTab::single(const std::string& label, const session::ToolId& writer
 
 bool TimelineTab::field(const std::string& id, const char* format, double current, double speed, double lo, double hi, bool enabled,
                         const session::Gate& gate, Clock::time_point now, double& committed) {
+    const kit::MonoScope mono;
     const double shown = fields_.shown(id, current, now);
     auto v = static_cast<float>(shown);
     ImGui::BeginDisabled(!enabled);
@@ -112,61 +114,65 @@ bool TimelineTab::field(const std::string& id, const char* format, double curren
 
 void TimelineTab::drawAdd(Clock::time_point now) {
     const session::AvailabilityCache& av = env_.store->availability;
-    ImGui::AlignTextToFramePadding();
-    muted("Add at the playhead");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(110.0f);
-    ImGui::InputTextWithHint("##marker", edit::defaultMarkerName(view_, markerKind_ == 1).c_str(), markerName_, sizeof(markerName_));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(80.0f);
-    ImGui::Combo("##kind", &markerKind_, "Section\0Cue\0");
-    ImGui::SameLine();
-    if (kit::gatedButton("+ Marker", av.gate(tool::sequence_add_marker))) {
-        const std::string name = markerName_[0] != '\0' ? std::string(markerName_) : edit::defaultMarkerName(view_, markerKind_ == 1);
-        single("Add marker " + name, tool::sequence_add_marker, edit::addMarkerArgs(playhead_, name, markerKind_ == 1), now);
+    const auto wide = [](const char* label) { return kit::buttonSize(label, {.icon = kit::icon::kAdd}).x; };
+    kit::Line line;
+    const auto name = [&](const char* id, const std::string& usual, char* text, std::size_t size, float width) {
+        ImGui::SetNextItemWidth(width);
+        ImGui::InputTextWithHint(id, usual.c_str(), text, size);
+    };
+    // Each group stays together: it goes to the next line when it does not fit.
+    line.next(110.0f + 90.0f + wide("Marker") + 2.0f * line.space);
+    name("##marker", edit::defaultMarkerName(view_, markerKind_ == 1), markerName_, sizeof(markerName_), 110.0f);
+    line.next(90.0f);
+    ImGui::SetNextItemWidth(90.0f);
+    kit::combo("##kind", &markerKind_, "Section\0Cue\0");
+    line.next(wide("Marker"));
+    if (kit::button("Marker", {.icon = kit::icon::kAdd, .tooltip = "Add a marker at the playhead"}, av.gate(tool::sequence_add_marker))) {
+        const std::string called = markerName_[0] != '\0' ? std::string(markerName_) : edit::defaultMarkerName(view_, markerKind_ == 1);
+        single("Add marker " + called, tool::sequence_add_marker, edit::addMarkerArgs(playhead_, called, markerKind_ == 1), now);
         markerName_[0] = '\0';
     }
-    // Each group wraps to its own line when the panel is too narrow to hold it, so no control is cut off.
-    ImGui::SameLine(0.0f, 20.0f);
-    if (ImGui::GetContentRegionAvail().x < 300.0f) {
-        ImGui::NewLine();
-    }
-    ImGui::SetNextItemWidth(110.0f);
-    ImGui::InputTextWithHint("##shot", edit::defaultShotName(view_).c_str(), shotName_, sizeof(shotName_));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(70.0f);
-    ImGui::DragFloat("##len", &shotLength_, 0.1f, 0.5f, 600.0f, "%.1f s");
-    ImGui::SameLine();
-    if (kit::gatedButton("+ Shot", av.gate(tool::sequence_add_shot))) {
-        const std::string name = shotName_[0] != '\0' ? std::string(shotName_) : edit::defaultShotName(view_);
-        single("Add shot " + name, tool::sequence_add_shot, edit::addShotArgs(playhead_, static_cast<double>(shotLength_), name), now);
+    line.gap();
+    line.next(110.0f + 66.0f + wide("Shot") + 2.0f * line.space);
+    name("##shot", edit::defaultShotName(view_), shotName_, sizeof(shotName_), 110.0f);
+    line.next(66.0f);
+    kit::number("##len", &shotLength_, 0.5f, 600.0f, "%.1f s", 66.0f, 0.1f);
+    line.next(wide("Shot"));
+    if (kit::button("Shot", {.icon = kit::icon::kAdd, .tooltip = "Add a shot at the playhead"}, av.gate(tool::sequence_add_shot))) {
+        const std::string called = shotName_[0] != '\0' ? std::string(shotName_) : edit::defaultShotName(view_);
+        single("Add shot " + called, tool::sequence_add_shot, edit::addShotArgs(playhead_, static_cast<double>(shotLength_), called), now);
         shotName_[0] = '\0';
     }
-    ImGui::SameLine(0.0f, 20.0f);
-    if (ImGui::GetContentRegionAvail().x < 300.0f) {
-        ImGui::NewLine();
-    }
-    // The parameter a key goes on: the inspector's first row until the person types another.
+    // What a key goes on: the inspector's first row until the person types another.
     const std::string focus = env_.focusedRow ? env_.focusedRow() : std::string{};
     if (keyTargetFor_ != focus && !focus.empty() && !ImGui::IsAnyItemActive()) {
         keyTargetFor_ = focus;
         std::snprintf(keyTarget_, sizeof(keyTarget_), "%s", focus.c_str());
     }
-    ImGui::SetNextItemWidth(220.0f);
-    ImGui::InputTextWithHint("##keytarget", "parameter path", keyTarget_, sizeof(keyTarget_));
-    ImGui::SameLine();
-    if (kit::gatedButton("+ Key", av.gate(tool::sequencer_add_keyframe)) && keyTarget_[0] != '\0') {
+    line.gap();
+    line.next(200.0f + wide("Key") + line.space);
+    name("##keytarget", "The value a key goes on", keyTarget_, sizeof(keyTarget_), 200.0f);
+    line.next(wide("Key"));
+    const session::Gate keyGate = av.gate(tool::sequencer_add_keyframe);
+    if (kit::button("Key", {.icon = kit::icon::kAdd, .tooltip = "Keep its value now as a key at the playhead"},
+                    keyGate.enabled() && keyTarget_[0] == '\0' ? session::Gate{session::GateState::Disabled, "Say which value first", {}} : keyGate)) {
         single(fmt::format("Add key on {}", keyTarget_), tool::sequencer_add_keyframe, json{{"target", std::string(keyTarget_)}, {"time", playhead_}}, now);
     }
+    const kit::MonoScope mono;
+    const std::string at = edit::clockText(playhead_);
+    const float width = ImGui::CalcTextSize(at.c_str()).x;
+    line.end(width);
+    kit::words(at, palette().text);
 }
 
 void TimelineTab::drawRuler(Clock::time_point) {
     const Palette& p = palette();
     const float width = std::max(100.0f, ImGui::GetContentRegionAvail().x);
-    const float height = 46.0f;
+    const float height = 48.0f;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImDrawList* list = ImGui::GetWindowDrawList();
-    list->AddRectFilled(at, ImVec2(at.x + width, at.y + height), p.lane, 3.0f);
+    list->AddRectFilled(at, ImVec2(at.x + width, at.y + height), p.ground, 4.0f);
+    list->AddRect(at, ImVec2(at.x + width, at.y + height), p.line, 4.0f);
     const double dur = std::max(duration_, 1.0);
     // shots: the lower band
     bool odd = false;
@@ -176,7 +182,7 @@ void TimelineTab::drawRuler(Clock::time_point) {
         list->AddRectFilled(ImVec2(x0, at.y + 24.0f), ImVec2(std::max(x1, x0 + 2.0f), at.y + height - 3.0f), odd ? p.raised : p.accentMuted, 2.0f);
         if (x1 - x0 > 40.0f) {
             list->PushClipRect(ImVec2(x0, at.y), ImVec2(x1, at.y + height), true);
-            list->AddText(ImVec2(x0 + 4.0f, at.y + 26.0f), p.text, s.name.c_str());
+            kit::textAt(list, x0 + 7.0f, at.y + (24.0f + height - 3.0f) * 0.5f, s.name, p.text);
             list->PopClipRect();
         }
         odd = !odd;
@@ -195,21 +201,22 @@ void TimelineTab::drawRuler(Clock::time_point) {
     std::vector<float> labelX;
     std::vector<float> labelW;
     for (const edit::MarkerRow& m : view_.markers) {
-        labelX.push_back(at.x + static_cast<float>(edit::rulerX(m.time, dur, width)) + 3.0f);
+        labelX.push_back(at.x + static_cast<float>(edit::rulerX(m.time, dur, width)) + 6.0f);
         labelW.push_back(ImGui::CalcTextSize(m.name.c_str()).x);
     }
     const std::vector<bool> labelShown = edit::rulerLabelsShown(labelX, labelW, 6.0f); // overlapping labels drop out
     for (std::size_t i = 0; i < view_.markers.size(); ++i) {
         const edit::MarkerRow& m = view_.markers[i];
-        const float x = labelX[i] - 3.0f;
-        list->AddLine(ImVec2(x, at.y + 2.0f), ImVec2(x, at.y + height - 2.0f), m.kind == "cue" ? p.warning : p.accent, 1.5f);
+        const float x = labelX[i] - 6.0f;
+        list->AddLine(ImVec2(x, at.y + 2.0f), ImVec2(x, at.y + height - 2.0f), m.kind == "cue" ? p.warning : p.accent, 2.0f);
         if (labelShown[i]) {
-            list->AddText(ImVec2(x + 3.0f, at.y + 1.0f), p.text, m.name.c_str());
+            kit::textAt(list, x + 6.0f, at.y + 10.0f, m.name, p.text);
         }
     }
     // the playhead
     const float px = at.x + static_cast<float>(edit::rulerX(playhead_, dur, width));
     list->AddLine(ImVec2(px, at.y), ImVec2(px, at.y + height), p.playhead, 2.0f);
+    list->AddRectFilled(ImVec2(px - 6.0f, at.y), ImVec2(px + 6.0f, at.y + 10.0f), p.playhead, 6.0f, ImDrawFlags_RoundCornersBottom);
     ImGui::InvisibleButton("##ruler", ImVec2(width, height));
     if (ImGui::IsItemActive() && ImGui::IsMouseDown(0) && env_.seek) {
         env_.seek(edit::rulerSeconds(ImGui::GetIO().MousePos.x - at.x, dur, width));
@@ -221,27 +228,21 @@ void TimelineTab::drawRuler(Clock::time_point) {
 
 void TimelineTab::drawShots(Clock::time_point now) {
     const session::Gate gate = edit::wrappedGate(env_.store->availability, tool::document_patch);
-    if (view_.shots.empty()) {
-        muted("No shots. Add one at the playhead above.");
+    if (view_.shots.empty() || !ImGui::BeginTable("##shots", 6, kTable)) {
         return;
     }
-    constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV;
-    if (!ImGui::BeginTable("##shots", 6, flags)) {
-        return;
-    }
-    ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 28.0f);
+    ImGui::TableSetupColumn("No.", ImGuiTableColumnFlags_WidthFixed, 26.0f);
     ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-    ImGui::TableSetupColumn("Start", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-    ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-    ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-    ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, 150.0f);
-    ImGui::TableHeadersRow();
+    ImGui::TableSetupColumn("Start", ImGuiTableColumnFlags_WidthFixed, 82.0f);
+    ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthFixed, 82.0f);
+    ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, 2.0f * kit::metrics().fieldHeight + 4.0f);
+    kit::headersRow();
     for (const edit::ShotRow& s : view_.shots) {
         ImGui::PushID(static_cast<int>(s.index));
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text("%zu", s.index + 1);
+        kit::words(std::to_string(s.index + 1));
         ImGui::TableNextColumn();
         char buf[96];
         std::snprintf(buf, sizeof(buf), "%s", s.name.c_str());
@@ -282,13 +283,13 @@ void TimelineTab::drawShots(Clock::time_point now) {
         }
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
-        muted(s.scene.empty() ? "-" : s.scene);
+        kit::fitText(s.scene.empty() ? "-" : s.scene, palette().textMuted);
         ImGui::TableNextColumn();
-        if (kit::gatedButton("Go to", env_.store->availability.gate(tool::sequencer_set_playhead)) && env_.seek) {
+        if (rowMark("Go to shot", kit::icon::kSelect, "Go to its start", env_.store->availability.gate(tool::sequencer_set_playhead)) && env_.seek) {
             env_.seek(s.start);
         }
-        ImGui::SameLine();
-        if (kit::gatedButton("Remove", gate)) {
+        ImGui::SameLine(0.0f, 4.0f);
+        if (rowMark("Remove shot", kit::icon::kTrash, "Remove this shot", gate)) {
             patch(fmt::format("Remove shot {}", s.name), edit::removeShotPatch(s), now);
         }
         ImGui::PopID();
@@ -298,69 +299,44 @@ void TimelineTab::drawShots(Clock::time_point now) {
 
 void TimelineTab::drawMarkers(Clock::time_point now) {
     const session::Gate gate = edit::wrappedGate(env_.store->availability, tool::document_patch);
-    if (view_.markers.empty()) {
-        muted(view_.beatMarkers > 0 ? fmt::format("No section or cue markers ({} beat markers come from the analysis).", view_.beatMarkers)
-                                    : std::string("No markers. Add one at the playhead above."));
-        return;
-    }
-    constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV;
-    if (!ImGui::BeginTable("##markers", 4, flags)) {
-        return;
-    }
-    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-    ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, 80.0f);
-    ImGui::TableHeadersRow();
-    for (const edit::MarkerRow& m : view_.markers) {
+    const session::Gate go = env_.store->availability.gate(tool::sequencer_set_playhead);
+    for (std::size_t i = 0; i < view_.markers.size(); ++i) {
+        const edit::MarkerRow& m = view_.markers[i];
         ImGui::PushID(static_cast<int>(m.index));
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        if (seekLink(edit::clockText(m.time)) && env_.seek) {
+        const std::array<kit::RowMark, 2> marks{{{"Go to marker", kit::icon::kSelect, "Go to this time", go}, {"Remove marker", kit::icon::kTrash, "Remove this marker", gate}}};
+        const int pressed = kit::listRow("##marker-row", {.name = m.name, .detail = m.kind + "   " + edit::clockText(m.time), .first = i == 0}, marks);
+        if ((pressed == 0 || pressed == kit::kRowPressed) && go.enabled() && env_.seek) {
             env_.seek(m.time);
-        }
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(m.name.c_str());
-        ImGui::TableNextColumn();
-        muted(m.kind);
-        ImGui::TableNextColumn();
-        if (kit::gatedButton("Remove", gate)) {
+        } else if (pressed == 1) {
             patch("Remove marker " + m.name, edit::removeMarkerPatch(m), now);
         }
         ImGui::PopID();
     }
-    ImGui::EndTable();
+    if (view_.beatMarkers > 0) {
+        kit::textRow("Beats", fmt::format("{}, found in the song", view_.beatMarkers), kit::Tone::Muted);
+    }
 }
 
 void TimelineTab::drawKeys(Clock::time_point now) {
     const session::AvailabilityCache& av = env_.store->availability;
     const session::Gate moveGate = av.gate(tool::sequencer_move_key);
     const session::Gate deleteGate = av.gate(tool::sequencer_delete_key);
-    bool any = false;
+    const session::Gate goGate = av.gate(tool::sequencer_set_playhead);
+    const session::Gate owned{session::GateState::Disabled, kOwned, {}};
     for (const edit::TrackRow& t : view_.tracks) {
         if (t.keys.empty()) {
             continue;
         }
-        any = true;
-        const std::string title = fmt::format("{}  ({} keys, {}){}", edit::trackName(t),
-                                              t.keys.size(), t.timeBase, t.ownedBySequence ? "  from the sequence" : "");
         ImGui::PushID(static_cast<int>(t.index));
-        const bool open = ImGui::TreeNode(title.c_str());
-        if (ImGui::IsItemHovered()) {
-            tooltipUnformatted(t.target.c_str());
-        }
-        if (open) {
-            if (t.ownedBySequence) {
-                muted("The installed sequence owns this track and replaces its keys when it is installed again. Edit "
-                      "the shots instead.");
-            }
-            if (ImGui::BeginTable("##keys", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
-                ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+        const std::string state = fmt::format("{} key{}{}{}", t.keys.size(), t.keys.size() == 1 ? "" : "s", t.timeBase == "beats" ? ", in beats" : "",
+                                              t.ownedBySequence ? ", from the sequence" : "");
+        if (kit::cardPart("track", edit::trackName(t), {.text = state, .tooltip = t.target})) {
+            if (ImGui::BeginTable("##keys", 4, kTable)) {
+                ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 92.0f);
                 ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-                ImGui::TableSetupColumn("Leaves by", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                ImGui::TableSetupColumn("##go", ImGuiTableColumnFlags_WidthFixed, 60.0f);
-                ImGui::TableSetupColumn("##delete", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+                ImGui::TableSetupColumn("Goes on", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, 2.0f * kit::metrics().fieldHeight + 4.0f);
+                kit::headersRow();
                 for (std::size_t k = 0; k < t.keys.size(); ++k) {
                     const edit::KeyRow& key = t.keys[k];
                     ImGui::PushID(static_cast<int>(k));
@@ -368,7 +344,7 @@ void TimelineTab::drawKeys(Clock::time_point now) {
                     ImGui::TableNextColumn();
                     double due = 0.0;
                     const bool canMove = moveGate.enabled() && !t.ownedBySequence;
-                    const session::Gate& why = t.ownedBySequence ? session::Gate{session::GateState::Disabled, "The installed sequence owns this track", {}} : moveGate;
+                    const session::Gate& why = t.ownedBySequence ? owned : moveGate;
                     if (field(fmt::format("key.{}.{}", t.index, k), t.timeBase == "beats" ? "%.3f beats" : "%.3f s", key.time, 0.01, 0.0, 36000.0,
                               canMove, why, now, due)) {
                         const double to = std::round(due * 1000.0) / 1000.0;
@@ -381,19 +357,24 @@ void TimelineTab::drawKeys(Clock::time_point now) {
                     }
                     ImGui::TableNextColumn();
                     ImGui::AlignTextToFramePadding();
-                    kit::monoText(key.value);
-                    ImGui::TableNextColumn();
-                    muted(key.interp.empty() ? "-" : key.interp);
-                    ImGui::TableNextColumn();
-                    if (kit::gatedButton("Go to", av.gate(tool::sequencer_set_playhead)) && env_.seek && t.timeBase == "seconds") {
-                        env_.seek(key.time);
+                    {
+                        const kit::MonoScope mono;
+                        kit::fitText(key.value);
                     }
                     ImGui::TableNextColumn();
+                    ImGui::AlignTextToFramePadding();
+                    kit::fitText(key.interp.empty() ? "-" : key.interp, palette().textMuted);
+                    ImGui::TableNextColumn();
+                    if (rowMark("Go to key", kit::icon::kSelect, "Go to this key",
+                                t.timeBase == "seconds" ? goGate : session::Gate{session::GateState::Disabled, "It is counted in beats", {}}) && env_.seek) {
+                        env_.seek(key.time);
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
                     const std::string cannot = edit::deleteRefusal(t);
-                    const session::Gate delGate = t.ownedBySequence ? session::Gate{session::GateState::Disabled, "The installed sequence owns this track", {}}
+                    const session::Gate delGate = t.ownedBySequence ? owned
                                                   : !cannot.empty() ? session::Gate{session::GateState::Disabled, cannot, {}}
                                                                     : deleteGate;
-                    if (kit::gatedButton("Delete", delGate)) {
+                    if (rowMark("Delete key", kit::icon::kTrash, "Delete this key", delGate)) {
                         single(fmt::format("Delete key on {} at {}", edit::trackName(t), edit::keyTimeText(key.time, t.timeBase)), tool::sequencer_delete_key,
                                edit::deleteKeyArgs(t, key.time), now);
                     }
@@ -401,12 +382,8 @@ void TimelineTab::drawKeys(Clock::time_point now) {
                 }
                 ImGui::EndTable();
             }
-            ImGui::TreePop();
         }
         ImGui::PopID();
-    }
-    if (!any) {
-        muted("No keys. Add one at the playhead above, or from a row's menu in the inspector.");
     }
 }
 
@@ -418,31 +395,60 @@ void TimelineTab::draw(Clock::time_point now, double pieceDuration) {
     duration_ = view_.duration;
     drawAdd(now);
     if (const std::string* say = note_.live(now)) {
-        ImGui::PushStyleColor(ImGuiCol_Text, note_.good ? palette().success : palette().warning);
-        ImGui::TextUnformatted(say->c_str());
-        ImGui::PopStyleColor();
+        kit::words(*say, note_.good ? palette().success : palette().warning);
     }
     if (!view_.haveDocument) {
-        muted(env_.store->availability.gate(tool::document_get).enabled() ? "Reading the project..." : "Not during a show: the timeline is read when the show stops.");
+        kit::muted(env_.store->availability.gate(tool::document_get).enabled() ? "Reading the project..." : "Not during a show. The timeline is read when the show stops.");
         return;
     }
     drawRuler(now);
-    if (ImGui::BeginTabBar("##timeline.lists")) {
-        if (ImGui::BeginTabItem(fmt::format("Shots ({})###shots", view_.shots.size()).c_str(), nullptr, wantedList_ == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
+    const auto wanted = [this](int list, const char* id) {
+        if (wantedList_ == list) {
+            kit::setOpen(id, true);
+            ImGui::SetScrollHereY(0.0f);
+        }
+    };
+    const auto shots = [&] {
+        wanted(0, "Shots");
+        if (kit::beginCard({.id = "Shots", .title = "Shots", .state = {.text = std::to_string(view_.shots.size())}})) {
             drawShots(now);
-            ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem(fmt::format("Markers ({})###markers", view_.markers.size()).c_str(), nullptr, wantedList_ == 1 ? ImGuiTabItemFlags_SetSelected : 0)) {
+        kit::endCard();
+    };
+    const auto markers = [&] {
+        wanted(1, "Markers");
+        if (kit::beginCard({.id = "Markers", .title = "Markers", .state = {.text = std::to_string(view_.markers.size())}})) {
             drawMarkers(now);
-            ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem(fmt::format("Keys ({})###keys", view_.totalKeys()).c_str(), nullptr, wantedList_ == 2 ? ImGuiTabItemFlags_SetSelected : 0)) {
+        kit::endCard();
+    };
+    const auto keys = [&] {
+        std::size_t with = 0;
+        for (const edit::TrackRow& t : view_.tracks) {
+            with += t.keys.empty() ? 0 : 1;
+        }
+        const std::size_t all = view_.totalKeys();
+        wanted(2, "Keys");
+        if (kit::beginCard({.id = "Keys", .title = "Keys", .state = {.text = fmt::format("{} track{}, {} key{}", with, with == 1 ? "" : "s", all, all == 1 ? "" : "s")}, .startsOpen = false})) {
             drawKeys(now);
-            ImGui::EndTabItem();
         }
-        ImGui::EndTabBar();
-        wantedList_ = -1;
+        kit::endCard();
+    };
+    const std::array<float, 2> shares{1.5f, 1.0f};
+    if (ImGui::GetContentRegionAvail().x >= 900.0f) {
+        if (kit::beginColumns("##lists", shares)) {
+            shots();
+            kit::nextColumn();
+            markers();
+            keys();
+            kit::endColumns();
+        }
+    } else {
+        shots();
+        markers();
+        keys();
     }
+    wantedList_ = -1;
 }
 
 } // namespace avgen::ui::workspace

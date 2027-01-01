@@ -4,11 +4,13 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/studio/project_assets.hpp"
 #include "ui/studio/overview_model.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -58,25 +60,25 @@ void muted(const std::string& text, bool wrap = false) {
 const char* choiceLabel(Choice c) {
     switch (c) {
     case Choice::Save: return "Save";
-    case Choice::DontSave: return "Don't Save";
+    case Choice::DontSave: return "Don't save";
     case Choice::Cancel: return "Cancel";
-    case Choice::OpenExisting: return "Open It";
-    case Choice::ChooseAnotherName: return "Choose Another Name";
-    case Choice::SaveIntoExample: return "Save Into the Example";
-    case Choice::SaveACopy: return "Save a Copy...";
-    case Choice::Replace: return "Replace the Music";
-    case Choice::AsStem: return "Import as a Stem";
-    case Choice::OpenRecovered: return "Open the Recovered Version";
-    case Choice::OpenSaved: return "Open the Last Saved One";
-    case Choice::OpenAnyway: return "Open Anyway";
+    case Choice::OpenExisting: return "Open it";
+    case Choice::ChooseAnotherName: return "Choose another name";
+    case Choice::SaveIntoExample: return "Save into the example";
+    case Choice::SaveACopy: return "Save a copy...";
+    case Choice::Replace: return "Replace the music";
+    case Choice::AsStem: return "Import as a stem";
+    case Choice::OpenRecovered: return "Open the recovered version";
+    case Choice::OpenSaved: return "Open the last saved one";
+    case Choice::OpenAnyway: return "Open anyway";
     }
     return "OK";
 }
 
 // A sheet is app-modal through the kit's one dialog (ADR-2663): the shell's policy first, released when it closes, and
 // any dialog opened from it (Settings) nested on top of it (ADR-2661).
-bool beginSheet(const SurfaceHost& host, const char* id, bool wanted, float width = 0.0f) {
-    return kit::beginDialog(host.modals, kSheetModal, id, wanted, width);
+bool beginSheet(const SurfaceHost& host, const char* id, bool wanted, float width, std::string_view title) {
+    return kit::beginDialog(host.modals, kSheetModal, id, wanted, width, title);
 }
 
 void endSheet(const SurfaceHost& host, bool close) { kit::endDialog(host.modals, kSheetModal, close); }
@@ -84,6 +86,8 @@ void endSheet(const SurfaceHost& host, bool close) { kit::endDialog(host.modals,
 // A sheet's width, in points: the tokens' padding plus a form that fits a long folder path.
 constexpr float kSheetWidth = 600.0f;
 constexpr float kQuestionWidth = 480.0f;
+
+float textWidth(std::string_view text) { return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x; }
 
 // ---- Home: the no-project state, in the shell's workspace area ----
 
@@ -146,7 +150,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
             (void)c.openRecent(m.continueCard->file);
         }
         if (!m.continueCard->lastOpened.empty() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Last opened %s", m.continueCard->lastOpened.c_str());
+            ui::tooltip("Last opened %s", m.continueCard->lastOpened.c_str());
         }
     }
     ImGui::SameLine();
@@ -154,7 +158,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
         host.continueWithoutProject();
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save it as "
+        ui::tooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save it as "
                           "a project.");
     }
     if (m.firstRun) {
@@ -215,7 +219,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
             ImGui::EndDisabled();
             kit::gateTooltip(gateOf(state.open));
             if (state.open.enabled && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", r.file.string().c_str());
+                ui::tooltip("%s", r.file.string().c_str());
             }
             const ImVec2 after = ImGui::GetCursorPos();
             ImGui::SetCursorPos(ImVec2(at.x + 4.0f, at.y + 1.0f));
@@ -255,12 +259,17 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
 
 // ---- the New-project sheet ----
 
-// The Location row (ADR-2660): the folder the person chose, read-only, and Choose... for the native folder chooser.
+// The next field leaves room for a button `width` wide after it.
+void beside(float width) {
+    ImGui::SetNextItemWidth(std::max(40.0f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x - width));
+}
+
+// The Folder row (ADR-2660): the folder the person chose, read-only, and Choose... for the native folder chooser.
 // There is no default folder; when nothing has been chosen the field says so and Create waits for it.
-void locationRow(ProjectController& c, fs::path& location, const SurfaceHost& host, float column) {
-    const float chooseWidth = ImGui::CalcTextSize("Choose...").x + 2.0f * kit::metrics().dialogButtonPadX;
-    kit::formLabel("Location", column,
-                   ImGui::GetContentRegionAvail().x - column - ImGui::GetStyle().ItemSpacing.x * 2.0f - chooseWidth);
+void locationRow(ProjectController& c, fs::path& location, const SurfaceHost& host) {
+    const kit::ButtonLook look{.size = kit::ButtonSize::Page};
+    (void)kit::fieldRow("Folder");
+    beside(kit::buttonSize("Choose...", look).x);
     std::string shown = location.empty() ? std::string() : displayLocation(location, c.settings().home);
     // A path too long for the field keeps its end, the folder the project goes in, as Finder does: ".../Shows/2027".
     const float fieldInner = ImGui::CalcItemWidth() - 2.0f * ImGui::GetStyle().FramePadding.x;
@@ -272,15 +281,13 @@ void locationRow(ProjectController& c, fs::path& location, const SurfaceHost& ho
         }
         shown = ".../" + shown.substr(cut + 1);
     }
-    ImGui::BeginDisabled(true);
     ImGui::InputTextWithHint("##location", "Choose a folder for the project", shown.data(), shown.size() + 1,
                              ImGuiInputTextFlags_ReadOnly);
-    ImGui::EndDisabled();
-    if (!location.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("%s", location.string().c_str());
+    if (!location.empty() && ImGui::IsItemHovered()) {
+        ui::tooltip("%s", location.string().c_str());
     }
     ImGui::SameLine();
-    if (ImGui::Button("Choose...##location", ImVec2(chooseWidth, 0.0f)) && host.pickFolder) {
+    if (kit::button("Choose...##location", look) && host.pickFolder) {
         host.pickFolder(location, [&location](std::string folder) { // the surfaces' own, for as long as the window
             if (!folder.empty()) {
                 location = folder;
@@ -299,10 +306,10 @@ void seedLocation(ProjectController& c, SurfaceState& ui) {
 }
 
 // The audio list of New Project: one or more files, one of them the project's own track, the others stems.
-void drawAudioList(SurfaceState& ui, const SurfaceHost& host, float column) {
-    const float addWidth = ImGui::CalcTextSize("Add...").x + 2.0f * kit::metrics().dialogButtonPadX;
-    const auto add = [&](const char* id) {
-        if (ImGui::Button(id, ImVec2(addWidth, 0.0f)) && host.pickAudioFiles) {
+void drawAudioList(SurfaceState& ui, const SurfaceHost& host) {
+    const kit::ButtonLook look{.size = kit::ButtonSize::Page};
+    const auto add = [&] {
+        if (kit::button("Add...##music", look) && host.pickAudioFiles) {
             host.pickAudioFiles([&ui](std::vector<std::string> paths) {
                 for (std::string& path : paths) {
                     if (!path.empty() && std::ranges::find(ui.audio, path) == ui.audio.end()) {
@@ -316,51 +323,54 @@ void drawAudioList(SurfaceState& ui, const SurfaceHost& host, float column) {
             });
         }
     };
+    (void)kit::fieldRow("Song");
     if (ui.audio.empty()) {
-        kit::formLabel("Music", column,
-                       ImGui::GetContentRegionAvail().x - column - ImGui::GetStyle().ItemSpacing.x * 2.0f - addWidth);
+        beside(kit::buttonSize("Add...", look).x);
         std::string none;
-        ImGui::BeginDisabled(true);
-        ImGui::InputTextWithHint("##music", "None (optional)", none.data(), none.size() + 1,
-                                 ImGuiInputTextFlags_ReadOnly);
-        ImGui::EndDisabled();
+        ImGui::InputTextWithHint("##music", "None", none.data(), none.size() + 1, ImGuiInputTextFlags_ReadOnly);
         ImGui::SameLine();
-        add("Add...##music");
+        add();
         return;
     }
     const bool several = ui.audio.size() > 1;
-    const float removeWidth = ImGui::CalcTextSize("Remove").x + 2.0f * kit::metrics().dialogButtonPadX;
-    const float roleWidth = several ? ImGui::CalcTextSize("Main track").x + ImGui::GetStyle().ItemSpacing.x : 0.0f;
-    kit::formLabel("Music", column);
     std::size_t remove = ui.audio.size();
     for (std::size_t i = 0; i < ui.audio.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
         if (i > 0) {
-            kit::formIndent(column);
+            kit::formNext();
         }
         const std::string name = fs::path(ui.audio[i]).filename().string();
+        const char* role = !several ? "" : ui.mainAudio == static_cast<int>(i) ? "Main track" : "Stem";
+        const float markX = kit::metrics().valueAction;
+        const float roleX = several ? ImGui::CalcTextSize("Main track").x + ImGui::GetStyle().ItemSpacing.x : 0.0f;
+        const float room = ImGui::GetContentRegionAvail().x - markX - roleX - ImGui::GetStyle().ItemSpacing.x;
         if (several) {
-            if (ImGui::RadioButton(name.c_str(), ui.mainAudio == static_cast<int>(i))) {
+            const std::string shown = kit::ellipsize(name, std::max(40.0f, room - 24.0f), textWidth);
+            if (kit::radio((shown + "###track").c_str(), ui.mainAudio == static_cast<int>(i))) {
                 ui.mainAudio = static_cast<int>(i);
                 ui.mainChosen = true;
             }
-            ImGui::SameLine(ImGui::GetContentRegionMax().x - removeWidth - roleWidth - ImGui::GetStyle().ItemSpacing.x * 2.0f);
-            kit::caption(ui.mainAudio == static_cast<int>(i) ? "Main track" : "Stem");
         } else {
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(name.c_str());
+            ImGui::TextUnformatted(kit::ellipsize(name, std::max(40.0f, room), textWidth).c_str());
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", ui.audio[i].c_str());
+            ui::tooltip("%s", ui.audio[i].c_str());
         }
-        ImGui::SameLine(ImGui::GetContentRegionMax().x - removeWidth);
-        if (ImGui::Button("Remove", ImVec2(removeWidth, 0.0f))) {
+        if (several) {
+            kit::sameLineRight(ImGui::CalcTextSize(role).x, markX + ImGui::GetStyle().ItemSpacing.x);
+            ImGui::AlignTextToFramePadding();
+            kit::muted(role);
+        }
+        kit::sameLineRight(markX);
+        if (kit::iconButton("##remove", kit::icon::kClose, "Remove", session::Gate::ok(), palette().textMuted,
+                            ImVec2(markX, ImGui::GetFrameHeight()))) {
             remove = i;
         }
         ImGui::PopID();
     }
-    kit::formIndent(column);
-    add("Add...##music");
+    kit::formNext();
+    add();
     if (remove < ui.audio.size()) {
         const bool wasMain = ui.mainAudio == static_cast<int>(remove);
         ui.audio.erase(ui.audio.begin() + static_cast<std::ptrdiff_t>(remove));
@@ -390,45 +400,42 @@ void applyAudioChoice(const SurfaceState& ui, NewProjectRequest& r) {
 
 void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
     const bool wanted = ui.newSheet;
-    if (!beginSheet(host, "New Project##studio", wanted, kSheetWidth)) {
+    if (!beginSheet(host, "New Project##studio", wanted, kSheetWidth, "New project")) {
         return;
     }
     ui.newSheet = false;
     seedLocation(c, ui);
     bool close = false;
-    const float column = kit::metrics().formLabelColumn;
-
-    kit::formLabel("Name", column);
+    kit::beginDialogCard();
+    (void)kit::fieldRow("Name");
     if (ui.focusName) {
         ImGui::SetKeyboardFocusHere();
         ui.focusName = false;
     }
     ImGui::InputTextWithHint("##name", "Tide Garden", ui.name.data(), ui.name.size());
-    locationRow(c, ui.location, host, column);
+    locationRow(c, ui.location, host);
     const std::string name = cleanProjectName(ui.name.data());
     if (!name.empty() && !ui.location.empty()) {
-        kit::formIndent(column);
-        kit::caption("Creates " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home));
+        kit::formNext();
+        kit::fitText("Creates " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home), palette().textMuted);
     }
-
-    kit::gap(kit::Gap::Section);
-    kit::formLabel("Start with", column);
-    ImGui::RadioButton("An empty world", &ui.start, static_cast<int>(StartingPoint::Empty));
+    drawAudioList(ui, host);
     if (!c.settings().manualOnly) {
-        kit::formIndent(column);
-        ImGui::RadioButton("Describe it now", &ui.start, static_cast<int>(StartingPoint::Describe));
-        if (ui.start == static_cast<int>(StartingPoint::Describe)) {
-            kit::formIndent(column);
+        (void)kit::fieldRow("Start with");
+        const kit::Segment starts[] = {{"An empty world"}, {"Describe it now"}};
+        const bool describe = ui.start == static_cast<int>(StartingPoint::Describe);
+        if (const int picked = kit::segmented("##start", starts, 2, describe ? 1 : 0); picked >= 0) {
+            ui.start = static_cast<int>(picked == 1 ? StartingPoint::Describe : StartingPoint::Empty);
+        }
+        if (describe) {
+            kit::formNext();
             ImGui::InputTextMultiline("##describe", ui.description.data(), ui.description.size(),
-                                      ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 4.0f + 8.0f));
+                                      ImVec2(ImGui::CalcItemWidth(), ImGui::GetTextLineHeight() * 4.0f + 2.0f * ImGui::GetStyle().FramePadding.y));
         }
     }
-
-    kit::gap(kit::Gap::Group);
-    drawAudioList(ui, host, column);
+    kit::endDialogCard();
 
     if (!ui.sheetError.empty()) {
-        kit::gap(kit::Gap::Group);
         kit::errorBlock({}, ui.sheetError, {});
     }
     std::string problem = projectNameProblem(ui.name.data());
@@ -466,28 +473,29 @@ void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHo
 
 void drawSaveAsSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
     const bool wanted = ui.saveAsSheet;
-    if (!beginSheet(host, "Save as a Project##studio", wanted, kSheetWidth)) {
+    if (!beginSheet(host, "Save as a Project##studio", wanted, kSheetWidth, "Save as a project")) {
         return;
     }
     ui.saveAsSheet = false;
     seedLocation(c, ui);
     bool close = false;
-    const float column = kit::metrics().formLabelColumn;
-    kit::formLabel("Name", column);
+    kit::beginDialogCard();
+    (void)kit::fieldRow("Name");
     if (ui.focusName) {
         ImGui::SetKeyboardFocusHere();
         ui.focusName = false;
     }
     ImGui::InputText("##save-as-name", ui.copyName.data(), ui.copyName.size());
-    locationRow(c, ui.location, host, column);
+    locationRow(c, ui.location, host);
     std::string problem = projectNameProblem(ui.copyName.data());
     if (problem.empty() && ui.location.empty()) {
         problem = "Choose where the project goes";
     }
     if (const std::string name = cleanProjectName(ui.copyName.data()); !name.empty() && !ui.location.empty()) {
-        kit::formIndent(column);
-        kit::caption("Saves to " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home));
+        kit::formNext();
+        kit::fitText("Saves to " + displayLocation(projectFileFor(ui.location, name).parent_path(), c.settings().home), palette().textMuted);
     }
+    kit::endDialogCard();
     const kit::DialogButton buttons[] = {
         {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
         {"Save", kit::ButtonRole::Primary, gateOf(problem.empty(), problem)},
@@ -506,31 +514,32 @@ void drawSaveAsSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& 
 
 void drawExportSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
     ExportModel& m = ui.exporting;
-    if (!beginSheet(host, "Export for Sharing##studio", m.wanted, kSheetWidth)) {
+    if (!beginSheet(host, "Export for Sharing##studio", m.wanted, kSheetWidth, "Export for sharing")) {
         return;
     }
     m.wanted = false;
-    const float column = kit::metrics().formLabelColumn;
-    kit::formLabel("Name", column);
+    kit::beginDialogCard();
+    (void)kit::fieldRow("Name");
     if (m.focusName) {
         ImGui::SetKeyboardFocusHere();
         m.focusName = false;
     }
     ImGui::InputText("##export-name", m.name.data(), m.name.size());
-    locationRow(c, m.location, host, column);
+    locationRow(c, m.location, host);
     if (const fs::path target = m.target(); !target.empty()) {
-        kit::formIndent(column);
-        kit::caption("Saves to " + displayLocation(target, c.settings().home));
+        kit::formNext();
+        kit::fitText("Saves to " + displayLocation(target, c.settings().home), palette().textMuted);
     }
+    kit::endDialogCard();
 
     const std::optional<app::exporting::Contents> contents = m.contents();
-    kit::gap(kit::Gap::Section);
     kit::strong("Also include");
+    kit::beginDialogCard();
     app::exporting::Boxes boxes = m.boxes();
     const auto box = [&](const char* label, bool& on, const app::exporting::Line* line, bool looking) {
         const bool none = contents && line != nullptr && line->what.empty() && !looking;
         ImGui::BeginDisabled(none && !on);
-        ImGui::Checkbox(label, &on);
+        kit::check(label, &on);
         ImGui::EndDisabled();
         if (looking) {
             kit::sameLineRight(ImGui::CalcTextSize("Looking...").x);
@@ -556,11 +565,12 @@ void drawExportSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& 
         for (const std::string& name : contents->withoutSource) {
             names += (names.empty() ? "" : ", ") + name;
         }
-        kit::caption("No source file found for " + names, true);
+        kit::muted("No source file found for " + names, true);
     }
+    kit::endDialogCard();
 
-    kit::gap(kit::Gap::Section);
     kit::strong("What goes in");
+    kit::beginDialogCard();
     if (!contents) {
         kit::muted("Reading the project's files...");
     } else {
@@ -583,16 +593,15 @@ void drawExportSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& 
         kit::sameLineRight(ImGui::CalcTextSize(total.c_str()).x);
         kit::strong(total);
     }
+    kit::endDialogCard();
 
     const std::string problem = m.problem();
-    if (!m.error.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-        ImGui::TextWrapped("%s", m.error.c_str());
-        ImGui::PopStyleColor();
-    }
     const bool asking = m.replacing();
+    if (!m.error.empty()) {
+        kit::cardNote(kit::Tone::Warning, m.error);
+    }
     if (asking) {
-        ImGui::TextWrapped("%s is there already. Replace it?", m.target().filename().string().c_str());
+        kit::cardNote(kit::Tone::Warning, m.target().filename().string() + " is there already. Replace it?");
     }
     const kit::DialogButton buttons[] = {
         {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
@@ -617,19 +626,19 @@ void drawExportSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& 
 void drawExportRunning(SurfaceState& ui, const SurfaceHost& host) {
     auto& exporter = app::exporting::Exporter::shared();
     const app::exporting::State state = exporter.state();
-    if (!beginSheet(host, "Exporting##studio", ui.exportWanted && state.running, kQuestionWidth)) {
+    if (!beginSheet(host, "Exporting##studio", ui.exportWanted && state.running, kQuestionWidth,
+                    "Exporting " + app::package::shownName(state.target))) {
         ui.exportWanted = false;
         return;
     }
     ui.exportWanted = false;
-    kit::title("Exporting " + app::package::shownName(state.target));
     if (!state.who.empty()) {
         kit::muted("Started by the assistant");
     }
-    ImGui::ProgressBar(static_cast<float>(state.progress), ImVec2(-1.0f, 0.0f), "");
+    kit::meter(static_cast<float>(state.progress));
     kit::muted(state.stopping ? std::string("Stopping...") : state.phase, true);
     const kit::DialogButton buttons[] = {
-        {"Stop Export", kit::ButtonRole::Destructive, gateOf(!state.stopping, "It is stopping")},
+        {"Stop the export", kit::ButtonRole::Secondary, gateOf(!state.stopping, "It is stopping")},
         {"Close", kit::ButtonRole::Cancel, session::Gate::ok()},
     };
     const int pressed = kit::dialogFooter(buttons);
@@ -644,14 +653,14 @@ void drawExportRunning(SurfaceState& ui, const SurfaceHost& host) {
 kit::ButtonRole roleOf(Choice c, bool first) {
     switch (c) {
     case Choice::Cancel: return kit::ButtonRole::Cancel;
-    case Choice::DontSave: return kit::ButtonRole::Destructive;
+    case Choice::DontSave: return kit::ButtonRole::Auxiliary;
     default: return first ? kit::ButtonRole::Primary : kit::ButtonRole::Secondary;
     }
 }
 
 void drawAsk(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
     const std::optional<Ask>& ask = c.pendingAsk();
-    if (!beginSheet(host, "Question##studio-ask", ask.has_value(), kQuestionWidth)) {
+    if (!beginSheet(host, "Question##studio-ask", ask.has_value(), kQuestionWidth, ask ? std::string_view(ask->title) : std::string_view())) {
         return;
     }
     if (!ask) {
@@ -659,25 +668,24 @@ void drawAsk(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
         return;
     }
     bool close = false;
-    kit::title(ask->title);
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextUnformatted(ask->body.c_str());
     ImGui::PopTextWrapPos();
     std::optional<Answer> answer;
     if (ui.copySheet) {
         seedLocation(c, ui);
-        kit::gap(kit::Gap::Group);
-        const float column = kit::metrics().formLabelColumn;
-        kit::formLabel("Name", column);
+        kit::beginDialogCard();
+        (void)kit::fieldRow("Name");
         ImGui::InputText("##copy-name", ui.copyName.data(), ui.copyName.size());
-        locationRow(c, ui.location, host, column);
+        locationRow(c, ui.location, host);
+        kit::endDialogCard();
         std::string problem = projectNameProblem(ui.copyName.data());
         if (problem.empty() && ui.location.empty()) {
             problem = "Choose where the copy goes";
         }
         const kit::DialogButton buttons[] = {
             {"Back", kit::ButtonRole::Cancel, session::Gate::ok()},
-            {"Save the Copy", kit::ButtonRole::Primary, gateOf(problem.empty(), problem)},
+            {"Save the copy", kit::ButtonRole::Primary, gateOf(problem.empty(), problem)},
         };
         const int pressed = kit::dialogFooter(buttons);
         if (pressed == 1) {
@@ -715,7 +723,7 @@ void drawAsk(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
 
 void drawFailure(ProjectController& c, const AppState& state, const SurfaceHost& host) {
     const std::optional<FlowFailure>& f = c.failure();
-    if (!beginSheet(host, "Problem##studio-failure", f.has_value(), kSheetWidth)) {
+    if (!beginSheet(host, "Problem##studio-failure", f.has_value(), kSheetWidth, f ? std::string_view(f->title) : std::string_view())) {
         return;
     }
     if (!f) {
@@ -723,17 +731,19 @@ void drawFailure(ProjectController& c, const AppState& state, const SurfaceHost&
         return;
     }
     bool close = false;
-    kit::title(f->title);
     if (!f->path.empty()) {
-        kit::monoText(f->path.string(), palette().textMuted);
+        kit::fitText(displayLocation(f->path, c.settings().home), palette().textMuted);
     }
-    kit::gap(kit::Gap::Group);
-    kit::errorBlock(f->error.code, f->error.message, f->error.recovery,
-                    f->error.details.is_object() ? f->error.details.value("pointer", std::string{}) : std::string{});
-    if (f->kind == FailureKind::OpenFailed) {
-        kit::muted(state.phase == AppPhase::Home ? "No project is open now."
-                                                 : "The project that was open is still open, unchanged.");
+    kit::beginDialogCard();
+    const std::string next = f->kind != FailureKind::OpenFailed ? f->error.recovery
+                             : state.phase == AppPhase::Home    ? std::string("No project is open now.")
+                                                                : "The project that was open is still open, unchanged.";
+    kit::beginAnswer(kit::Answer::Stops, f->error.message); // its code is in the details that are copied
+    if (!next.empty()) {
+        kit::muted(next, true);
     }
+    kit::endAnswer();
+    kit::endDialogCard();
     const nlohmann::json& findings = c.checkResult();
     if (findings.is_object()) {
         kit::gap(kit::Gap::Group);
@@ -750,27 +760,27 @@ void drawFailure(ProjectController& c, const AppState& state, const SurfaceHost&
     }
     const bool openFailed = f->kind == FailureKind::OpenFailed && !f->path.empty();
     std::vector<kit::DialogButton> buttons = {
-        {"Copy Details", kit::ButtonRole::Auxiliary, session::Gate::ok()},
+        {"Copy details", kit::ButtonRole::Auxiliary, session::Gate::ok()},
         {"Close", openFailed ? kit::ButtonRole::Cancel : kit::ButtonRole::Primary, session::Gate::ok()},
     };
     if (openFailed) {
-        buttons.push_back({"Check This Project", kit::ButtonRole::Secondary, gateOf(!c.busy(), "Studio is busy")});
+        buttons.push_back({"Check this project", kit::ButtonRole::Secondary, gateOf(!c.busy(), "Studio is busy")});
         buttons.push_back({"Show in Finder", kit::ButtonRole::Auxiliary, session::Gate::ok()});
-        buttons.push_back({"Open Another...", kit::ButtonRole::Primary, session::Gate::ok()});
+        buttons.push_back({"Open another...", kit::ButtonRole::Primary, session::Gate::ok()});
     }
     bool openAnother = false;
     const int pressed = kit::dialogFooter(buttons);
     if (pressed >= 0) {
         const std::string pressedLabel = buttons[static_cast<std::size_t>(pressed)].label;
-        if (pressedLabel == "Copy Details" && host.copyText) {
+        if (pressedLabel == "Copy details" && host.copyText) {
             host.copyText(failureDetailsText(*f));
         } else if (pressedLabel == "Close") {
             close = true;
-        } else if (pressedLabel == "Check This Project") {
+        } else if (pressedLabel == "Check this project") {
             (void)c.check(f->path);
         } else if (pressedLabel == "Show in Finder" && host.revealInFinder) {
             host.revealInFinder(app::package::shownItem(f->path));
-        } else if (pressedLabel == "Open Another...") {
+        } else if (pressedLabel == "Open another...") {
             openAnother = true;
             close = true;
         }
@@ -840,9 +850,16 @@ void drawOpening(const AppState& state) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    if (ImGui::Begin("##studio-opening", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoInputs)) {
+    const kit::Metrics& m = kit::metrics();
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, palette().raised);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.dialogPadX, m.dialogPadY));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, m.radiusDialog);
+    const bool shown = ImGui::Begin("##studio-opening", nullptr,
+                                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoInputs);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+    if (shown) {
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         kit::busyGlyph();
         ImGui::SameLine();
@@ -1051,7 +1068,7 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("%s", tip.c_str());
+            ui::tooltip("%s", tip.c_str());
         }
         for (const ElsewhereRow& row : m.elsewhere) {
             ImGui::BulletText("%s", row.text.c_str());
@@ -1066,7 +1083,7 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("%s", tip.c_str());
+                ui::tooltip("%s", tip.c_str());
             }
             ImGui::PopID();
         }
@@ -1091,7 +1108,7 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !fix.detail.empty()) {
-                ImGui::SetTooltip("%s", fix.detail.c_str());
+                ui::tooltip("%s", fix.detail.c_str());
             }
             ImGui::PopID();
         }

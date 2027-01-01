@@ -223,7 +223,7 @@ FormRowLayout formRowLayout(float available, float column, float labelText, floa
         out.controlX = column + spacing;
     }
     const float room = std::max(available - out.controlX, 1.0f);
-    out.controlWidth = std::max(1.0f, want < 0.0f ? room : std::min(want, room));
+    out.controlWidth = std::max(1.0f, want >= 0.0f ? std::min(want, room) : want >= -1.0f ? room : room + want);
     out.labelClipped = labelText > out.labelWidth + 0.5f;
     return out;
 }

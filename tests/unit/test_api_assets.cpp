@@ -121,6 +121,30 @@ struct Rig {
 
 } // namespace
 
+TEST_CASE("listing the project's own files never looks through the other folders the session may read", "[api][assets]") {
+    // ADR-3442: macOS asks the person about Desktop or Downloads as soon as one of them is listed. `cut` tells whether the
+    // outside folder was walked: it holds more files than one listing does.
+    Rig rig("own_files_only");
+    for (int i = 0; i < 2001; ++i) {
+        std::ofstream(rig.read / ("other" + std::to_string(i) + ".json")) << "{}";
+    }
+    const fs::path folder = rig.create("mine");
+    fs::create_directories(folder / "assets" / "models");
+    fs::copy_file(writeColumnGlb("own_files_column"), folder / "assets" / "models" / "column.glb", fs::copy_options::overwrite_existing);
+
+    const auto everything = rig.s->call("asset.list", json{{"limit", 1}});
+    REQUIRE(everything.success);
+    CHECK(everything.result.at("cut") == true);
+
+    const auto mine = rig.s->call("asset.list", json{{"source", "project"}, {"query", "column"}});
+    INFO(code(mine));
+    REQUIRE(mine.success);
+    checkOutput(*rig.s, "asset.list", mine);
+    REQUIRE(mine.result.at("assets").size() == 1);
+    CHECK(mine.result.at("assets")[0].at("id") == "asset://project/models/column.glb");
+    CHECK(mine.result.at("cut") == false);
+}
+
 TEST_CASE("PoC steps 1-3: create a project, import a model, make a node from its id, from another working directory",
           "[api][assets]") {
     Rig rig("poc");

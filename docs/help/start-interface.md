@@ -57,8 +57,8 @@ by default on the right and bottom; the rest you open when you need them.
 
 | Panel | Region | What it holds |
 |---|---|---|
-| World Builder | left | recipe, Generate World, asset placement and the job monitor |
-| World | right | layers, inspector, scene states, direction, macros and debug draw |
+| World Builder | left | recipe, **Generate world** and the job monitor |
+| World | right | the world's list, one thing's values, states, direction, macros and debug draw |
 | Composition | right | the 2D layers over the frame: text, shapes, timing and keys |
 | Sequence | bottom | the piece in time: shots, scene cuts, character cues, lyrics and markers |
 | Render | right | offline render settings, progress and the queue |
@@ -102,13 +102,13 @@ When the window is narrow, the least important fields drop first.
 
 ## The authoring layer
 
-The World panel and Inspect each carry a **Beginner / Intermediate / Advanced** Layer selector, and it is one
-choice: change it in either and the other follows. It filters which parameter groups the World panel's Inspector and
-Inspect's **Other values** list (Inspect's **All values** and its search always list everything). It starts on Advanced:
+The World panel and Inspect each carry a **Basics / More / Everything** choice, and it is one
+choice: change it in either and the other follows. It filters which parameter groups the World panel's **Values** page and
+Inspect's **Other values** list (Inspect's **All values** and its search always list everything). It starts on Everything:
 
-- **Beginner**: `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
-- **Intermediate**: the above plus `procedural/`, `field/`, `spline/`, `sdf/`, `material/`,
+- **Basics**: `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
+- **More**: the above plus `procedural/`, `field/`, `spline/`, `sdf/`, `material/`,
   `particles/`, `nodes/`
-- **Advanced**: everything
+- **Everything**: everything
 
 This is the control that hides parameters. If a parameter you expect is missing, raise the layer.

@@ -14,8 +14,8 @@
 //   waiting  waiting for something outside (the GPU lock, another process)
 //   focus    the keyboard focus ring
 //
-// Metrics are in points on a 4 pt grid: Inter 13 with 3 pt of frame padding is a 19 pt control, and 4 pt between rows
-// makes a 23 pt row pitch.
+// Metrics are in points on a 4 pt grid: Inter 13 with 5.5 pt of frame padding is a 24 pt control, and 4 pt between rows
+// makes a 28 pt row pitch.
 
 #include <array>
 #include <cstdint>
@@ -92,8 +92,9 @@ struct Metrics {
     float dialogButtonPadX = 16.0f;     // a dialog button's text inset (a toolbar button keeps framePadX)
     float formLabelColumn = 96.0f;      // a dialog form's label column (labels right-aligned in it)
     float formMinControl = 120.0f;      // ADR-2672: narrower than the column plus this, a form row puts its label above
-    float framePadX = 6.0f;
-    float framePadY = 3.0f;
+    float framePadX = 8.0f;
+    float framePadY = 5.5f;
+    float lowPadY = 3.0f; // in a working surface (the timeline, the graph), where the room belongs to the work
     float itemSpacingX = 8.0f;
     float itemSpacingY = 4.0f;
     float itemInnerX = 4.0f;
@@ -101,8 +102,12 @@ struct Metrics {
     float windowPadX = 8.0f;
     float windowPadY = 8.0f;
     float radiusPanel = 0.0f; // panels and docks
-    float radiusFrame = 2.0f; // frames, buttons
-    float radiusPopup = 3.0f; // popups, menus, tooltips
+    float radiusFrame = 4.0f; // frames, buttons
+    float radiusMark = 2.0f;  // small marks: a tick box, a bar, a slider's handle
+    float radiusPopup = 6.0f; // popups, menus, tooltips
+    float menuPadX = 10.0f;   // from a menu's edge to its rows
+    float menuPadY = 9.0f;
+    float menuGap = 9.0f;     // between two rows of a menu, half of it in each one's highlight
     float scrollbar = 12.0f;
     // ADR-3443: a row of values in an inspector: its controls' height, the space under it, one step of indent, and a
     // square button at its end.
