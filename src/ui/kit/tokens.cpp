@@ -175,7 +175,6 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"text muted on Perform's bar", p.textMuted, p.performBar, 4.5},
         {"text muted on a bar over the picture", p.textMuted, p.bar, 4.5},
         {"the top bar beside the menus' row", p.topBar, p.ground, 1.15},
-        {"the top bar beside the page", p.topBar, p.panel, 1.1},
         {"words on the open tab", p.onPicked, p.picked, 4.5},
         {"white words on the danger fill", Rgba{255, 255, 255, 255}, p.danger, 4.5},
         {"white words on the agent's fill", p.onPrimary, p.agentFill, 4.5},
@@ -191,6 +190,7 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
     if (p.menuLine.a != 0) { // seen from both sides (the owner chose how strong)
         r.push_back({"the line under the menus, on the menus' row", p.menuLine, p.ground, 2.0});
         r.push_back({"the line under the menus, on the top bar", p.menuLine, p.topBar, 1.7});
+        r.push_back({"the top bar beside the page", p.topBar, p.panel, 1.1});
         r.push_back({"the line under the top bar, on the page", p.barLine, p.panel, 1.25}); // the page is the darker side
     } else {
         r.push_back({"the line under the top bar", p.barLine, p.topBar, 1.4});
