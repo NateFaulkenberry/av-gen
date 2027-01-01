@@ -21,6 +21,7 @@
 
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 
@@ -34,6 +35,8 @@ constexpr int kPipelines = 160;
 constexpr double kPipelinesEnd = 0.92;
 // The longest a start waits for another process's preparation before it carries on and does the work itself.
 constexpr std::chrono::seconds kWaitForPreparation{180};
+
+double gMainReached = 0.0;
 
 std::string systemValue(const char* name) {
 #if defined(__APPLE__)
@@ -66,6 +69,22 @@ std::filesystem::path startLog() {
 
 } // namespace
 
+double processAge() {
+#if defined(__APPLE__)
+    int query[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, static_cast<int>(::getpid())};
+    struct kinfo_proc info = {};
+    std::size_t size = sizeof(info);
+    struct timeval now = {};
+    if (::sysctl(query, 4, &info, &size, nullptr, 0) == 0 && size > 0 && ::gettimeofday(&now, nullptr) == 0) {
+        const struct timeval began = info.kp_proc.p_starttime;
+        return static_cast<double>(now.tv_sec - began.tv_sec) + static_cast<double>(now.tv_usec - began.tv_usec) * 1e-6;
+    }
+#endif
+    return 0.0;
+}
+
+void noteMainReached() { gMainReached = processAge(); }
+
 std::filesystem::path startupDirectory() {
     const auto cache = platform::cacheDirectory();
     return cache.empty() ? cache : cache / "startup";
@@ -77,9 +96,15 @@ std::string startupKey() {
 }
 
 std::unique_ptr<StartSplash> StartSplash::begin(const startup::StartKind& kind) {
-    if (!startup::showsSplash(kind) || !platform::Window::startVideo()) {
+    if (!startup::showsSplash(kind)) {
         return nullptr;
     }
+    // Registered with macOS and no more: the splash is the first thing a start does.
+    const double asked = processAge();
+    if (!platform::Window::startApp()) {
+        return nullptr;
+    }
+    const double registered = processAge();
     std::unique_ptr<StartSplash> self(new StartSplash);
     self->logFile_ = startLog();
     if (!self->logFile_.empty()) {
@@ -90,8 +115,17 @@ std::unique_ptr<StartSplash> StartSplash::begin(const startup::StartKind& kind) 
     platform::SplashDesc desc;
     desc.words = startup::splashWords(marks, havePipelineCache());
     desc.version = "Version " + api::version().engine;
-    desc.delay = startup::splashDelay(marks);
+    // A prepared start is often done before the splash would appear: counted from the start of the process.
+    desc.delay = std::max(0.0, startup::splashDelay(marks) - processAge());
     self->splash_ = platform::Splash::create(desc);
+    const double up = processAge();
+    if (!platform::Window::startVideo()) {
+        return nullptr;
+    }
+    platform::Window::pumpSystemEvents(); // one turn of the run loop, so that it is drawn before the work starts
+    log::info("start: splash up {:.2f} s after the process started, to appear {:.2f} s later (main reached {:.2f}, "
+              "splash asked for {:.2f}, registered {:.2f}; screen system up {:.2f})",
+              up, desc.delay, gMainReached, asked, registered, processAge());
     const bool cold = !marks.doneHere;
     self->progress_.emplace(cold ? std::span<const startup::CurvePoint>(startup::kColdCurve)
                                  : std::span<const startup::CurvePoint>(startup::kWarmCurve),
@@ -155,6 +189,7 @@ bool StartSplash::finished() {
         }
         lock_.reset();
         splash_.reset();
+        log::info("start: Studio shown {:.2f} s after the process started", processAge());
         log::stopFile();
     }
     return true;
@@ -168,7 +203,7 @@ void StartSplash::failed(const std::string& why) {
         {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Show log"},
         {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Close"},
     };
-    const std::string message = "AV Gen could not start.\n\n" + why;
+    const std::string message = "AV Gen could not start. " + startup::failureSentence(why);
     SDL_MessageBoxData box{};
     box.flags = SDL_MESSAGEBOX_ERROR;
     box.title = "AV Gen";

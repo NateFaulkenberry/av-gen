@@ -81,6 +81,17 @@ std::optional<Lock> Lock::tryAcquire(const fs::path& dir) {
     return Lock(file);
 }
 
+std::string failureSentence(const std::string& error) {
+    const auto says = [&](const char* text) { return error.find(text) != std::string::npos; };
+    if (says("not found in search directories")) { // ShaderLibrary::load
+        return "A part of the app is missing. Install AV Gen again.";
+    }
+    if (says("GPU adapter") || says("GPU device") || says("WebGPU") || says("wgpuCreateInstance")) { // gpu::Context
+        return "This Mac's graphics could not be started. Restart the Mac, then open AV Gen again.";
+    }
+    return "Something went wrong while it was loading. The log says what.";
+}
+
 Lock::Lock(Lock&& other) noexcept : file_(std::exchange(other.file_, -1)) {}
 
 Lock& Lock::operator=(Lock&& other) noexcept {

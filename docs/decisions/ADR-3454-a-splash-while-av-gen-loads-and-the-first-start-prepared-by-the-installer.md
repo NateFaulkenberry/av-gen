@@ -22,9 +22,10 @@ start then does the work.
 
 **One splash for every interactive start** (`platform/splash`, `app/startup`): the AV Gen lettering, a row of sound bars
 that fill from the left, "Loading" and the version. It says "Finishing installation" only when this user's first start
-really has that one-time preparation to do (`startup::splashWords`). A start that was prepared before shows it after
-0.4 s; once seen it stays at least 1 s; it stays until Studio, and a double-clicked project, have been drawn, with the
-main window fully transparent and letting clicks through meanwhile. A start that fails says so plainly and offers the
+really has that one-time preparation to do (`startup::splashWords`). It is the first thing a start does: before the video system it registers the program
+as SDL itself does (`Cocoa_RegisterApp`, a function of the pinned SDL that is safe to call again). A start that was
+prepared before shows it 0.4 s after the process started; once seen it stays at least 1 s; it stays until Studio, and a double-clicked project, have been drawn, with the
+main window fully transparent and letting clicks through meanwhile. A start that fails says one plain sentence, with no file names or folders, and offers the
 log (`~/Library/Logs/avgen/last-start.log`). Headless runs, renders, queues, the bridge, captures, scripts, profiles and
 assistant runs have no splash. The "Compiling shaders" screen and title are gone.
 
@@ -34,6 +35,17 @@ ready. Nothing in it knows what is being loaded.
 
 **The words.** Text a person or an agent reads says "loading" instead of naming shader compilation. The custom shader
 feature and developer documents keep their words.
+
+## Measured
+
+On an M2 Max that was busy with builds, with an unused bundle identifier and home: `--prepare` took 88 s; the run after
+it took 3.6 s, and the one after that 0.8 s. Without preparing, the same cold run took 89 s. The preparation builds the
+same set of pipelines Studio's start builds. In the virtual machine used for testing, about 18 s of shaders are built
+again on every start, prepared or not, so its times say nothing about this.
+
+Time from the process starting to the splash being up, in the virtual machine: 0.23 to 0.39 s on later starts; 2.28 s
+on the first opening of a newly installed copy, of which 1.23 s passed before the program's first line (macOS loading
+and checking it) and about 1 s registering it.
 
 ## Still to be shown
 

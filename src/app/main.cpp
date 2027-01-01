@@ -147,6 +147,7 @@ void prepareBundleEnvironment(const std::filesystem::path& executable) {
 } // namespace
 
 int main(int argc, char** argv) {
+    avgen::app::noteMainReached(); // ADR-3454: first, for the times of a start
     prepareBundleEnvironment(runningExecutable(argv[0]));
     // ADR-3413: Export for Sharing and project.export make their copy in a second process of this program.
     avgen::app::exporting::Exporter::shared().setRunner(avgen::app::exporting::inProcessOf(runningExecutable(argv[0])));
