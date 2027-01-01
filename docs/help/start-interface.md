@@ -84,7 +84,6 @@ by default on the right and bottom; the rest you open when you need them.
 | World | right | the world's list, one thing's values, states, direction, macros and debug draw |
 | Composition | right | the 2D layers over the frame: text, shapes, timing and keys |
 | Sequence | bottom | the piece in time: shots, scene cuts, character cues, lyrics and markers |
-| Render | right | offline render settings, progress and the queue |
 | Control | bottom | transport, audio response and performance |
 | Analysis | bottom | bands, spectrum, onsets and the waveform |
 | Modulation | bottom | routes, sources, presets, shaders, scene, timeline, control and outputs |
