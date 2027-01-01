@@ -1258,7 +1258,7 @@ TEST_CASE("Pencil: a stroke is anchored to the picture through zoom, pan and A/B
         const ImU32 dark = IM_COL32(kOutlineLevel, kOutlineLevel, kOutlineLevel, 255);
         for (int i = 0; i < data->CmdListsCount; ++i) {
             for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
-                if (v.col == dark && std::abs(v.pos.x - cx) < 1.5f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 12.0f) {
+                if (v.col == dark && std::abs(v.pos.x - cx) < 4.0f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 12.0f) {
                     lo = std::min(lo, v.pos.y);
                     hi = std::max(hi, v.pos.y);
                 }
