@@ -11,6 +11,7 @@ target_link_libraries(avgen_tests PRIVATE tinyexr::tinyexr PRIVATE avgen_quality
 # Integration tests drive app::Engine, which lives in the app sources; compile the GPU-free part in.
 target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/settings.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/missing_history.cpp" # ADR-3448
     "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp" # ADR-2298: the Claude accounts model (settings.cpp reads it)
     "${CMAKE_SOURCE_DIR}/src/app/gemini_account.cpp" # ADR-3400
     "${CMAKE_SOURCE_DIR}/src/app/engine.cpp"
@@ -479,6 +480,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         # binaries' mtimes against your sources before trusting a green run (docs/testing.md).
         "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_job.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/missing_history.cpp" # ADR-3448
         "${CMAKE_SOURCE_DIR}/src/app/take_render.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/replay_worker.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/offline_worker.cpp"

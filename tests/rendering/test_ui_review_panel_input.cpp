@@ -1561,6 +1561,35 @@ struct ArrivalRig {
 
 } // namespace
 
+TEST_CASE("The viewer always shows Final or Preview, in one place", "[ui][verdict][real-input]") {
+    ArrivalRig r;
+    const auto say = [&](std::optional<bool> final, std::vector<std::string> why) {
+        for (ResultGroup& g : r.groups) {
+            for (ResultCard& c : g.cards) {
+                c.isFinal = final;
+                c.previewReasons = why;
+            }
+        }
+        r.h.frames(2);
+        return r.viewer.panes().front();
+    };
+    CHECK(say(std::nullopt, {}).label.empty()); // an older record
+    const ViewerPane full = say(true, {});
+    CHECK(full.label == "Final");
+    CHECK(full.labelRect.w > 0.0f);
+    const ViewerPane quick = say(false, {"mist not fully formed", "small picture"});
+    CHECK(quick.label == "Preview: mist not fully formed, small picture");
+    CHECK(quick.labelRect.x == full.labelRect.x);
+    CHECK(quick.labelRect.y == full.labelRect.y);
+    CHECK(quick.labelRect.x + quick.labelRect.w <= quick.pane.x + quick.pane.w);
+    // The pointer over it, a zoom: it does not move with the picture.
+    r.h.move(ImVec2(quick.labelRect.x + 4.0f, quick.labelRect.y + 4.0f));
+    r.viewer.state().view.zoom = 3.0f;
+    r.h.frames(2);
+    CHECK(r.viewer.panes().front().labelRect.x == quick.labelRect.x);
+    CHECK(r.viewer.panes().front().labelRect.y == quick.labelRect.y);
+}
+
 TEST_CASE("Results arriving: a note being written stays on its picture", "[ui][notes][arrival][real-input]") {
     ArrivalRig r;
     r.box(0.2f, 0.2f, 0.6f, 0.6f);

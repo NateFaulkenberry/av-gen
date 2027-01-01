@@ -75,6 +75,7 @@ struct RenderProgress {
     std::uint64_t preRollFrames = 0;
     double preRollSeconds = 0.0;
     bool preRollSkipped = false;
+    std::vector<std::string> missing; // ADR-3448: what the skipped pre-roll left out of the picture; empty: nothing
     double replayedSeconds = 0.0; // ADR-3352: the preview's bound, when it applied; 0: exact
     // ADR-2235: "continuous particle systems are not seam-exact: <names>" when a range starting after 0 has continuous
     // emitters live at its start (also logged as a warning, which the job result's `warnings` carries); else empty.
@@ -109,6 +110,7 @@ enum class RenderHistory : std::uint8_t { Seek, Play };
 struct EmissionIndex;
 struct ParticlePreRoll {
     std::uint64_t frames = 0;
+    std::vector<std::string> alive; // every system that can have particles alive at `start`
     std::vector<std::string> continuous;
     // The exact-tier systems: their lifetime and the tracks that drive their emission (pointers into the engine's
     // timeline, valid while it is not edited -- i.e. for the pre-roll that asked).
@@ -444,6 +446,7 @@ private:
     std::uint64_t preRollFrames_ = 0;   // ADR-2235
     double preRollSeconds_ = 0.0;
     bool preRollSkipped_ = false;
+    std::vector<std::string> missing_;
     std::string seamWarning_;
     std::uint64_t ringWraps_ = 0;     // ADR-2393: spawns withheld
     double spawnBaseSeconds_ = 0.0;   // ADR-2393: the CPU pass's wall time

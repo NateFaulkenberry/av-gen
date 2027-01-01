@@ -133,31 +133,43 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
             const ImVec2 sz = ImGui::CalcTextSize(text);
             const float x = rightAligned ? corner.x - sz.x - 8.0f : corner.x;
             dl->AddRectFilled(ImVec2(x, corner.y), ImVec2(x + sz.x + 8.0f, corner.y + sz.y + 2.0f),
-                              withAlpha(p.ground, 0.85f), 3.0f);
+                              withAlpha(p.ground, 0.92f), 3.0f);
             dl->AddText(ImVec2(x + 4.0f, corner.y + 1.0f), colour, text);
         };
         if (isA || isB) {
             badge(isA ? "A" : "B", isA ? p.accent : p.agent, ImVec2(t1.x - 6.0f, t0.y + 6.0f), true);
         }
-        if (card.older) {
-            badge("older version", p.warning, ImVec2(t0.x + 6.0f, t1.y - ImGui::GetTextLineHeight() - 6.0f), false);
+        // ADR-3448: Final or Preview keeps the bottom corner whatever else the card says; its reason may take a second line.
+        float bottom = t1.y - 4.0f;
+        if (const std::string label = finalLabel(card, true); !label.empty()) {
+            const float room = t1.x - t0.x - 12.0f - 8.0f;
+            const ImVec2 sz = ImGui::CalcTextSize(label.c_str(), nullptr, false, room);
+            const ImVec2 lo(t0.x + 6.0f, bottom - sz.y - 2.0f);
+            const ImVec2 hi(lo.x + sz.x + 8.0f, bottom);
+            dl->AddRectFilled(lo, hi, withAlpha(p.ground, 0.92f), 3.0f);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(lo.x + 4.0f, lo.y + 1.0f),
+                        card.isFinal.value_or(false) ? p.text : p.draft, label.c_str(), nullptr, room + 1.0f);
+            if (env.labelsDrawn != nullptr) {
+                (*env.labelsDrawn)[card.job] = {label, lo.x, lo.y, hi.x, hi.y};
+            }
+            bottom = lo.y - 2.0f;
         }
-        if (card.draft) { // 114 D2: a Draft quick-look is labelled wherever it is shown
-            badge("DRAFT", p.draft, ImVec2(t0.x + 6.0f, t0.y + (card.kind == ResultKind::Clip ? 30.0f : 6.0f)), false);
+        if (card.older) {
+            badge("older version", p.warning, ImVec2(t0.x + 6.0f, bottom - ImGui::GetTextLineHeight() - 2.0f), false);
         }
     }
     if (card.reference) { // a picture kept for reference, not something the engine rendered
         const char* badge = "Reference";
         const ImVec2 sz = ImGui::CalcTextSize(badge);
         dl->AddRectFilled(ImVec2(t0.x + 6.0f, t0.y + 6.0f), ImVec2(t0.x + 14.0f + sz.x, t0.y + 8.0f + sz.y),
-                          withAlpha(p.ground, 0.85f), 3.0f);
+                          withAlpha(p.ground, 0.92f), 3.0f);
         dl->AddText(ImVec2(t0.x + 10.0f, t0.y + 7.0f), p.agent, badge);
     }
     if (card.kind == ResultKind::Clip) {
         const char* badge = "\xe2\x96\xb6 Clip";
         const ImVec2 sz = ImGui::CalcTextSize(badge);
         dl->AddRectFilled(ImVec2(t0.x + 6.0f, t0.y + 6.0f), ImVec2(t0.x + 14.0f + sz.x, t0.y + 8.0f + sz.y),
-                          withAlpha(p.ground, 0.85f), 3.0f);
+                          withAlpha(p.ground, 0.92f), 3.0f);
         dl->AddText(ImVec2(t0.x + 10.0f, t0.y + 7.0f), p.text, badge);
     }
     {
@@ -183,8 +195,8 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
         if (card.reference && !card.sourceUrl.empty()) {
             tip += "\nFrom " + card.sourceUrl;
         }
-        if (card.draft) {
-            tip += "\nA Draft view quick look: heavy features were reduced. It is not a final render.";
+        if (const std::string label = finalLabel(card); !label.empty()) {
+            tip += "\n" + label;
         }
         tip += card.current ? "\nMade from the scene as it is now." : "\nMade from an earlier state of the scene.";
         tip += (card.kind == ResultKind::Still && card.present) || playable

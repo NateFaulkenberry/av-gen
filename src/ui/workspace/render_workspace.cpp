@@ -957,6 +957,9 @@ void RenderWorkspace::drawCard(const ResultCard& card) {
                              card.tier.empty() ? std::string() : ", " + card.tier,
                              card.author.empty() ? std::string() : ", " + card.author),
                  p.textMuted);
+    if (const std::string label = finalLabel(card); !label.empty()) { // ADR-3448
+        kit::fitText(label, card.isFinal.value_or(false) ? p.text : p.draft);
+    }
     const std::string file = revealFile(card);
     ImGui::BeginDisabled(file.empty() || !card.present);
     if (ImGui::Button("Show in Finder") && host.reveal) {

@@ -1155,7 +1155,7 @@ void CreateWorkspace::update() {
     nameIterationEdits();
     refreshResults(std::chrono::steady_clock::now());
     if (client != nullptr && store != nullptr) {
-        reviewDriver_.tick(model_, *client, *store, now); // C1: the review set's renders, for a finished iteration
+        reviewDriver_.tick(model_, *client, *store, now, renderWidth ? renderWidth() : 0); // C1: the review set's renders, for a finished iteration
     }
     if (scriptNoteViewer_ && outputsKnown_ && !notes_.composing() && !notes_.snapPending() &&
         !viewer_.state().a.empty()) {

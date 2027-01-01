@@ -10,6 +10,7 @@
 #include <imgui_internal.h>
 
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,8 @@ struct CardRig {
         ImGui::Begin("rail", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
         ResultCardEnv env;
         env.viewer = &viewer;
+        labels.clear();
+        env.labelsDrawn = &labels;
         env.reveal = [this](const std::filesystem::path& f) { asked.push_back(f.string()); };
         for (const ResultCard& c : cards) {
             ImGui::PushID(c.job.c_str());
@@ -91,6 +94,7 @@ struct CardRig {
     ViewerState viewer;
     std::vector<ResultCard> cards;
     std::vector<std::string> asked;
+    std::map<std::string, ResultCardEnv::Label> labels;
 };
 
 ResultCard card(const char* job, const char* file, bool present) {
@@ -121,4 +125,36 @@ TEST_CASE("A card whose file is gone has Reveal in Finder disabled", "[ui][cardm
     REQUIRE(at.x >= 0.0f);
     rig.button(ImGuiMouseButton_Left);
     CHECK(rig.asked.empty());
+}
+
+TEST_CASE("Each card shows Final or Preview in one place, whatever else it says", "[ui][cardmenu][verdict]") {
+    CardRig rig;
+    ResultCard full = card("job-a", "/proj/a.png", true);
+    full.isFinal = true;
+    ResultCard quick = card("job-b", "/proj/b.png", true);
+    quick.isFinal = false;
+    quick.previewReasons = {"mist not fully formed", "small picture"};
+    rig.cards = {full, quick, card("job-old", "/proj/c.png", true)};
+    rig.frame();
+    rig.frame();
+    REQUIRE(rig.labels.size() == 2); // an older result says nothing
+    CHECK(rig.labels.at("job-a").text == "Final");
+    CHECK(rig.labels.at("job-b").text == "Preview: mist not fully formed +1");
+    const auto a = rig.labels.at("job-a");
+    const auto b = rig.labels.at("job-b");
+    // Inside its own card's picture (160 wide from x 8), not cut off and not over the next one.
+    CHECK(b.x0 >= 168.0f);
+    CHECK(b.x1 <= 8.0f + 168.0f + 160.0f);
+    CHECK(b.y1 - b.y0 > a.y1 - a.y0); // the reason took a second line
+    CHECK(b.y0 >= 8.0f);
+    // Picked, pointed at, older, a clip: it stays where it was.
+    rig.viewer.b = "job-b";
+    rig.cards[1].older = true;
+    rig.cards[1].kind = ResultKind::Clip;
+    rig.cards[1].video = "/proj/b.mp4";
+    rig.move(ImVec2(b.x0 + 10.0f, b.y0 + 4.0f));
+    rig.frame();
+    CHECK(rig.labels.at("job-b").x0 == b.x0);
+    CHECK(rig.labels.at("job-b").y0 == b.y0);
+    CHECK(rig.labels.at("job-b").y1 == b.y1);
 }

@@ -3,6 +3,7 @@
 #include "api/open_for_write.hpp"
 #include "app/render_job.hpp"
 
+#include "app/missing_history.hpp"
 #include "app/take_render.hpp"
 #include "gpu/pipeline_compile.hpp"
 
@@ -1530,6 +1531,7 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps, double
         if (!live) {
             continue;
         }
+        out.alive.push_back(s.name);
         double from = start - life; // where the pre-roll must begin for this system
         bool exact = walkable && !(window > 0.0);
         while (exact) {
@@ -1618,6 +1620,14 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     }
     if (!settings_.preRoll) {
         preRollSkipped_ = true;
+        if (std::max({ring, clouds, particles}) > 0) { // else the pre-roll would have played nothing
+            UnplayedHistory lacks;
+            lacks.frames = ring > 0;
+            lacks.particles = live.alive;
+            lacks.motionBlur = renderer_->effectiveQualitySettings().motionBlur &&
+                               engine_->scene().post.motionBlurAmount > 1e-4f;
+            missing_ = missingFrom(lacks);
+        }
         log::warn("render: pre-roll SKIPPED (--no-pre-roll / preRoll: false): the range opens without the history a "
                   "render from 0 has -- particles born before {:.3f}s missing, the first frame drawn as a cut (no motion "
                   "blur from the frame before). A quick preview, not the film's frames.",
@@ -2718,6 +2728,7 @@ RenderProgress RenderJob::progress() const {
     p.preRollFrames = preRollFrames_;
     p.preRollSeconds = preRollSeconds_;
     p.preRollSkipped = preRollSkipped_;
+    p.missing = missing_;
     p.replayedSeconds = windowed() ? replayWindow_ : 0.0;
     p.seamWarning = seamWarning_;
     p.particleSpawnsWithheld = ringWraps_;

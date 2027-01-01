@@ -6,6 +6,7 @@
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_compose_logic.hpp"
 #include "ui/workspace/notes_overlay.hpp"
+#include "ui/workspace/result_card.hpp"
 
 #include <fmt/format.h>
 #include <imgui_internal.h>
@@ -32,8 +33,9 @@ ImU32 withAlpha(ImU32 c, float a) {
 std::string shortHash(const std::string& sha) { return sha.size() > 8 ? sha.substr(0, 8) : sha; }
 
 // A caption chip drawn on the image: a translucent plate with text; `rightAlign` anchors it to the pane's right edge.
-void caption(ImDrawList& dl, const ViewRect& pane, const std::string& text, ImU32 colour, bool top, bool rightAlign,
-             float inset) {
+// `below` moves it that far from its edge, for a second one there. Returns where it was drawn.
+ViewRect caption(ImDrawList& dl, const ViewRect& pane, const std::string& text, ImU32 colour, bool top, bool rightAlign,
+                 float inset, float below = 0.0f) {
     const Palette& p = palette();
     const ImVec2 sz = ImGui::CalcTextSize(text.c_str());
     const float padX = 6.0f;
@@ -41,9 +43,10 @@ void caption(ImDrawList& dl, const ViewRect& pane, const std::string& text, ImU3
     const float w = sz.x + padX * 2.0f;
     const float h = sz.y + padY * 2.0f;
     const float x = rightAlign ? pane.x + pane.w - w - inset : pane.x + inset;
-    const float y = top ? pane.y + inset : pane.y + pane.h - h - inset;
-    dl.AddRectFilled(toIm(x, y), toIm(x + w, y + h), withAlpha(p.ground, 0.82f), 3.0f);
+    const float y = top ? pane.y + inset + below : pane.y + pane.h - h - inset - below;
+    dl.AddRectFilled(toIm(x, y), toIm(x + w, y + h), withAlpha(p.ground, 0.92f), 3.0f);
     dl.AddText(toIm(x + padX, y + padY), colour, text.c_str());
+    return {x, y, w, h};
 }
 
 // The pencil where the pointer is while D is held over the picture: its tip at the pointer, drawn over everything (a
@@ -373,7 +376,12 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     if (const std::string note = cardNote(*card); !note.empty()) {
         head += "  \xc2\xb7  " + note;
     }
-    caption(dl, info.pane, head, card->older || !card->present ? p.warning : p.text, true, right, 8.0f);
+    const ViewRect name = caption(dl, info.pane, head, card->older || !card->present ? p.warning : p.text, true, right, 8.0f);
+    if (info.label = finalLabel(*card); !info.label.empty()) { // ADR-3448: always here, over any picture
+        const std::string shown = fitLine(info.label, std::max(info.pane.w - 28.0f, 40.0f));
+        info.labelRect = caption(dl, info.pane, shown, card->isFinal.value_or(false) ? p.text : p.draft, true, right, 8.0f,
+                                 name.h + 4.0f);
+    }
     std::string facts;
     if (img.sourceWidth > 0) {
         facts = fmt::format("{}x{}", img.sourceWidth, img.sourceHeight);

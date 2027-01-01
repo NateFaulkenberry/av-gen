@@ -177,3 +177,28 @@ TEST_CASE("a range render opens with the clouds' history a render from 0 had, to
     CHECK(cold.second > 1);
     CHECK(ctx->errorCount() == 0);
 }
+
+TEST_CASE("a quick picture of a scene with clouds only lacks nothing: the clouds settle by themselves",
+          "[gpu][render][clouds][adr3441][adr3448]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const fs::path dir = testsupport::processTempDir() / "cloud_quick";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path previous = fs::current_path();
+    fs::current_path(dir);
+    std::ofstream("clouds.scene.json") << cloudScene(0.85).dump(1);
+    writeProject("quick.json", "clouds.scene.json", 3.0, 3.1, "quick");
+    auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
+    REQUIRE(engine->loadProject("quick.json").has_value());
+    app::RenderSettings settings = engine->renderSettings();
+    settings.preRoll = false;
+    app::RenderJob job(*ctx, shaders, std::move(engine), settings, fs::path("."));
+    REQUIRE(job.start().has_value());
+    REQUIRE(job.run().has_value());
+    fs::current_path(previous);
+    const app::RenderProgress done = job.progress();
+    CHECK(done.preRollSkipped);
+    CHECK(done.missing.empty()); // nothing to call it a Preview for
+    CHECK(ctx->errorCount() == 0);
+}
