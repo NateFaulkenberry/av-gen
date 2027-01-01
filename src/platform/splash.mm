@@ -11,27 +11,28 @@
 #include <cmath>
 #include <functional>
 
-// The drawing (the owner's choice, 31 Dec): a 720 x 420 card, the lettering in blocks of u = 10 on a 450 x 100 grid
-// shown at 520/484, two offset outlines behind it, and 46 bars under it over the same width. All sizes are in points.
+// The drawing (the owner's choice, 31 Dec): a 720 x 420 card, the lettering in blocks of u = 10 on a 460 x 100 grid
+// shown at 520/494, two offset outlines behind it, and 46 bars under it over the same width. All sizes are in points.
 namespace avgen::platform {
 namespace {
 
 constexpr CGFloat kCardW = 720.0;
 constexpr CGFloat kCardH = 420.0;
 constexpr CGFloat kMargin = 120.0; // room for the shadow
-constexpr CGFloat kScale = 520.0 / 484.0;
-constexpr CGFloat kLogoX = 104.3; // the lettering's top left on the card
+constexpr CGFloat kScale = 520.0 / 494.0;
+constexpr CGFloat kLogoX = 104.0; // the lettering's top left on the card
 constexpr CGFloat kLogoY = 84.0;
 constexpr CGFloat kUnit = 10.0;
-constexpr int kColumns = 45;
-constexpr CGFloat kArtW = kColumns * kUnit; // 450
-constexpr CGFloat kBaseline = 210.0;        // of the bars, in the art's units
+constexpr int kColumns = 46;
+constexpr CGFloat kArtW = kColumns * kUnit; // 460
+constexpr CGFloat kBaseline = 214.0;        // of the bars, in the art's units
 constexpr CGFloat kTallest = 54.0;
 constexpr int kBars = 46;
 
 struct Glyph {
     const char* rows[5];
 };
+static_assert(7 + 1 + 8 + 1 + 4 + 8 + 1 + 7 + 1 + 8 == kColumns); // "AV GEN" and its gaps
 constexpr Glyph kA{{".XXXXX.", "XX...XX", "XXXXXXX", "XX...XX", "XX...XX"}};
 constexpr Glyph kV{{"XX....XX", "XX....XX", "XX....XX", ".XX..XX.", "..XXXX.."}};
 constexpr Glyph kG{{".XXXXXX.", "XX......", "XX..XXXX", "XX....XX", ".XXXXXX."}};
@@ -76,7 +77,7 @@ CGColorRef colour(CGFloat r, CGFloat g, CGFloat b, CGFloat a = 1.0) CF_RETURNS_R
     return CGColorCreateSRGB(r / 255.0, g / 255.0, b / 255.0, a);
 }
 
-// The lettering's gradient, from (0,0) to (450,60) of the art, across whatever is clipped.
+// The lettering's gradient, from (0,0) to (460,60) of the art, across whatever is clipped.
 void fillGradient(CGContextRef ctx) {
     constexpr CGFloat stops[] = {0.0, 0.2, 0.38, 0.6, 0.82, 1.0};
     constexpr CGFloat parts[] = {0x00, 0xf0, 0xff, 255, 0x00, 0xa8, 0xff, 255, 0x6a, 0x5c, 0xff, 255,
