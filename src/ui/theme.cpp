@@ -67,6 +67,7 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.card = col(t.card);
     p.line = col(t.line);
     p.track = col(t.track);
+    p.scroll = col(t.scroll);
     p.dialog = col(t.dialog);
     p.dialogCard = col(t.dialogCard);
     p.picked = col(t.picked);
@@ -200,8 +201,8 @@ void applyTheme(app::AppearanceTheme preference) {
     c[ImGuiCol_TitleBgCollapsed] = solid(p.ground);
     c[ImGuiCol_MenuBarBg] = solid(p.ground);
     c[ImGuiCol_ScrollbarBg] = solid(p.ground);
-    c[ImGuiCol_ScrollbarGrab] = solid(p.raised);
-    c[ImGuiCol_ScrollbarGrabHovered] = solid(p.hover);
+    c[ImGuiCol_ScrollbarGrab] = solid(p.scroll);
+    c[ImGuiCol_ScrollbarGrabHovered] = solid(p.border);
     c[ImGuiCol_ScrollbarGrabActive] = solid(p.accentMuted);
 
     // A button is a raised surface that brightens, and only *commits* to the accent while it is

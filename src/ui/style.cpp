@@ -83,6 +83,7 @@ void drawProcessingIndicator(ImDrawList* draw, ImVec2 topLeft, ImVec2 bottomRigh
         return;
     }
     opacity = std::clamp(opacity, 0.0f, 1.0f);
+    const OverPicture dark; // it lies on the picture
     const Palette& p = palette();
     const char* label = (stage != nullptr && *stage != '\0') ? stage : "Updating world";
 

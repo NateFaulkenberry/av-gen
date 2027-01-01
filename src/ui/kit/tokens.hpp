@@ -44,6 +44,7 @@ struct PaletteTokens {
     // slider or a meter, a pop-up and the card in it, the tab that is open and the words on it.
     Rgba bar; // the top bar
     Rgba card, line, track, dialog, dialogCard, picked, onPicked;
+    Rgba scroll; // a scroll bar's handle
     Rgba danger; // the fill of a button that does what can't be undone
     Rgba accent, accentMuted, processing, warning, error, success;
     Rgba playhead;

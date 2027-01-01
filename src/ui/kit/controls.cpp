@@ -2,12 +2,14 @@
 
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/kit_logic.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui_internal.h>
 
 #include <algorithm>
 #include <cstring>
+#include <string>
 #include <string_view>
 
 namespace avgen::ui::kit {
@@ -43,8 +45,12 @@ bool sectionBar(const char* label, ImGuiTreeNodeFlags flags) {
            ImGui::GetColorU32(hot ? p.text : p.textMuted), 14.0f);
     const std::string_view shown(label, static_cast<std::size_t>(ImGui::FindRenderedTextEnd(label) - label));
     ImGui::PushFont(strongFont(), m.fontUi);
-    textAt(dl, at.x + 26.0f, midY, shown, words);
+    const std::string cut = ellipsize(shown, size.x - 32.0f, [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; });
+    textAt(dl, at.x + 26.0f, midY, cut, words);
     ImGui::PopFont();
+    if (cut.size() != shown.size() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+        ImGui::SetTooltip("%.*s", static_cast<int>(shown.size()), shown.data());
+    }
     [[maybe_unused]] ImGuiContext& g = *ImGui::GetCurrentContext();
     IMGUI_TEST_ENGINE_ITEM_INFO(id, label,
                                 g.LastItemData.StatusFlags | ImGuiItemStatusFlags_Openable | (open ? ImGuiItemStatusFlags_Opened : 0));

@@ -36,6 +36,7 @@ PaletteTokens darkTokens() {
     p.card = c(24, 28, 35);
     p.line = c(38, 44, 55);
     p.track = c(46, 53, 66);
+    p.scroll = p.raised;
     p.dialog = c(25, 29, 37);
     p.dialogCard = c(31, 36, 46);
     p.picked = c(44, 79, 128);
@@ -84,6 +85,7 @@ PaletteTokens lightTokens() {
     p.card = c(250, 251, 253);
     p.line = c(215, 220, 228);
     p.track = c(215, 220, 228);
+    p.scroll = c(178, 185, 197); // a white one would vanish beside the white cards
     p.dialog = c(240, 242, 245);
     p.dialogCard = c(255, 255, 255);
     p.picked = c(219, 232, 250);

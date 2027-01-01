@@ -159,10 +159,14 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
             ImPlot::PlotLine("time", g.xs.data(), g.ys.data(), static_cast<int>(g.xs.size()), {ImPlotProp_LineColor, colour(palette().accent)});
         }
         if (!g.spikeX.empty()) {
-            ImPlot::PlotScatter("long", g.spikeX.data(), g.spikeY.data(), static_cast<int>(g.spikeX.size()));
+            ImPlot::PlotScatter("long", g.spikeX.data(), g.spikeY.data(), static_cast<int>(g.spikeX.size()),
+                                {ImPlotProp_Marker, ImPlotMarker_Circle, ImPlotProp_MarkerSize, 2.0f, ImPlotProp_MarkerFillColor, colour(palette().error),
+                                 ImPlotProp_MarkerLineColor, colour(palette().error)});
         }
         if (!g.missX.empty()) {
-            ImPlot::PlotScatter("late", g.missX.data(), g.missY.data(), static_cast<int>(g.missX.size()));
+            ImPlot::PlotScatter("late", g.missX.data(), g.missY.data(), static_cast<int>(g.missX.size()),
+                                {ImPlotProp_Marker, ImPlotMarker_Circle, ImPlotProp_MarkerSize, 2.0f, ImPlotProp_MarkerFillColor, colour(palette().warning),
+                                 ImPlotProp_MarkerLineColor, colour(palette().warning)});
         }
         ImPlot::EndPlot();
     }

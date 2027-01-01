@@ -1196,7 +1196,7 @@ void ControlPanel::drawCanvasActivity(app::Engine& engine, const CanvasRect& rec
             if (app::jobStateIsTerminal(job.state)) {
                 continue;
             }
-            scratch = job.stageName.empty() ? job.name : fmt::format("{} -- {}", job.name, job.stageName);
+            scratch = job.stageName.empty() ? job.name : fmt::format("{}: {}", job.name, job.stageName);
             stage = scratch.c_str();
             fraction = job.progressKnown ? job.progress : -1.0f;
             break;
