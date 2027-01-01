@@ -41,16 +41,27 @@ struct ViewRect {
 };
 
 struct ViewTransform {
-    float zoom = 1.0f; // 1: the image fits the pane
+    float zoom = 1.0f; // 1: the picture as fitted (its own size, or shrunk to the pane)
     float cx = 0.5f;   // the image point (0..1) at the pane's centre
     float cy = 0.5f;
     friend bool operator==(const ViewTransform&, const ViewTransform&) = default;
 };
 inline constexpr float kMaxZoom = 32.0f;
 
+// A picture's size for the layout, in screen points: its own pixel size (ADR-3447).
+struct PictureSize {
+    float w = 0.0f, h = 0.0f;
+    [[nodiscard]] bool known() const { return w > 0.0f && h > 0.0f; }
+    friend bool operator==(const PictureSize&, const PictureSize&) = default;
+};
+// Before a picture's size is known: a 16:9 that fills any pane.
+inline constexpr PictureSize kUnknownPicture{16000.0f, 9000.0f};
+// The size a result is laid out at: its own. Compared with a result of the same shape, the larger of the two, so that
+// they line up (`other`: unknown when nothing is compared).
+[[nodiscard]] PictureSize layoutSize(PictureSize own, PictureSize other);
 // Where the whole image lies in `pane` under `t`: fitted (letterboxed), scaled by the zoom about the centre point.
 [[nodiscard]] ViewRect imageRect(const ViewRect& pane, float imageW, float imageH, const ViewTransform& t);
-// The fitted size alone (zoom 1).
+// The fitted size alone (zoom 1), centred: never larger than imageW x imageH, shrunk to the pane when bigger.
 [[nodiscard]] ViewRect fitRect(const ViewRect& pane, float imageW, float imageH);
 // `t` zoomed by `factor` with the image point under (px, py) kept under it.
 [[nodiscard]] ViewTransform zoomAt(const ViewTransform& t, const ViewRect& pane, float imageW, float imageH, float px,
@@ -58,8 +69,10 @@ inline constexpr float kMaxZoom = 32.0f;
 // `t` panned by a drag of (dx, dy) screen pixels.
 [[nodiscard]] ViewTransform panBy(const ViewTransform& t, const ViewRect& pane, float imageW, float imageH, float dx,
                                   float dy);
-// The zoom at which one source pixel is one screen pixel (`sourceW` the file's own width), centred.
-[[nodiscard]] ViewTransform oneToOne(const ViewRect& pane, float imageW, float imageH, float sourceW);
+// The zoom at which one source pixel is one screen pixel (`sourceW` the file's own width, `pixelScale` the screen's
+// pixels per point), centred. Under 1 for a picture that is shown smaller at 1:1 than fitted.
+[[nodiscard]] ViewTransform oneToOne(const ViewRect& pane, float imageW, float imageH, float sourceW,
+                                     float pixelScale = 1.0f);
 // An image point (0..1) for a screen point, and back: the notes' coordinates. Points off the image clamp to its edge.
 [[nodiscard]] std::pair<float, float> toImagePoint(const ViewRect& image, float px, float py);
 [[nodiscard]] std::pair<float, float> fromImagePoint(const ViewRect& image, float u, float v);

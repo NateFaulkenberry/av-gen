@@ -13,6 +13,8 @@
 #include "app/job_system.hpp"
 #include "integration/fake_claude_rig.hpp"
 
+#include "ui/workspace/create_logic.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -641,4 +643,20 @@ TEST_CASE("Rate-limit events are written to the account's usage file", "[integra
     CHECK(usage->info.utilization == 0.93);
     CHECK(usage->info.rateLimitType == "seven_day");
     CHECK_FALSE(usage->seenAt.empty());
+}
+
+TEST_CASE("The weekly share comes from the seven-day window, whichever window the event names",
+          "[integration][ai][claude][usage]") {
+    Rig r;
+    ai::ClaudeSetup setup = r.rig.setup("acc-a");
+    setup.usageDir = r.rig.root / "usage";
+    r.plane.setClaude(setup);
+    const auto window = [](double share) { return json{{"status", "allowed"}, {"utilization", share}, {"resetsAt", 4102444800.0}}; };
+    r.rig.script({fake::Turn{"Fine.", {}, "",
+                             json{{"rateLimit", json{{"status", "allowed"}, {"rateLimitType", "five_hour"},
+                                                     {"unifiedWindows", {{"five_hour", window(0.17)},
+                                                                         {"seven_day", window(0.58)}}}}}}}});
+    auto task = r.plane.submit("hello");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed));
+    CHECK(avgen::ui::workspace::weeklyUtilisation(&r.plane) == 0.58);
 }

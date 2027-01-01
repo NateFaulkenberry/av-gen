@@ -23,6 +23,28 @@ std::optional<double> number(const json& j, const char* key) {
     return std::nullopt;
 }
 
+// A share of a limit: 0..1, else unknown.
+std::optional<double> share(const json& j, const char* key) {
+    const std::optional<double> v = number(j, key);
+    return v && *v >= 0.0 && *v <= 1.0 ? v : std::nullopt;
+}
+
+// The window `name` of `rate_limit_info.unifiedWindows`, when it is there as an object.
+std::optional<UsageWindow> usageWindow(const json& info, const char* name) {
+    if (!info.is_object()) {
+        return std::nullopt;
+    }
+    const auto all = info.find("unifiedWindows");
+    if (all == info.end() || !all->is_object()) {
+        return std::nullopt;
+    }
+    const auto w = all->find(name);
+    if (w == all->end() || !w->is_object()) {
+        return std::nullopt;
+    }
+    return UsageWindow{str(*w, "status"), share(*w, "utilization"), number(*w, "resetsAt")};
+}
+
 std::string lower(std::string_view s) {
     std::string out(s);
     std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -285,7 +307,29 @@ StreamEvent parseStreamLine(std::string_view line) {
         e.rateLimit.status = str(info, "status");
         e.rateLimit.resetsAt = number(info, "resetsAt");
         e.rateLimit.rateLimitType = str(info, "rateLimitType");
-        e.rateLimit.utilization = number(info, "utilization");
+        e.rateLimit.utilization = share(info, "utilization");
+        e.rateLimit.fiveHour = usageWindow(info, "five_hour");
+        e.rateLimit.sevenDay = usageWindow(info, "seven_day");
+        // The named window: the event's own numbers and the window's fill each other in. A newer Claude Code gives the
+        // share only in the window, an older one only at the top.
+        const bool fiveNamed = e.rateLimit.rateLimitType == "five_hour";
+        if (fiveNamed || e.rateLimit.rateLimitType == "seven_day") {
+            std::optional<UsageWindow>& named = fiveNamed ? e.rateLimit.fiveHour : e.rateLimit.sevenDay;
+            if (!named) {
+                named = UsageWindow{};
+            }
+            if (!e.rateLimit.status.empty()) {
+                named->status = e.rateLimit.status;
+            }
+            if (!e.rateLimit.utilization) {
+                e.rateLimit.utilization = named->utilization;
+            }
+            named->utilization = e.rateLimit.utilization;
+            if (!e.rateLimit.resetsAt) {
+                e.rateLimit.resetsAt = named->resetsAt;
+            }
+            named->resetsAt = e.rateLimit.resetsAt;
+        }
     } else {
         e.kind = StreamKind::Other;
     }

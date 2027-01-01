@@ -65,11 +65,21 @@ struct StreamToolResult {
     nlohmann::json content; // as it came
 };
 
+// One window of an account's limit: the 5-hour or the weekly one.
+struct UsageWindow {
+    std::string status;                // "allowed", "allowed_warning", "rejected"; "" when not said
+    std::optional<double> utilization; // 0..1
+    std::optional<double> resetsAt;    // seconds since the epoch
+};
+
 struct RateLimitInfo {
     std::string status;        // "allowed", "allowed_warning", "rejected"
     std::optional<double> resetsAt; // seconds since the epoch, when given
     std::string rateLimitType; // "seven_day", "five_hour", ...
-    std::optional<double> utilization;
+    std::optional<double> utilization; // the named window's, 0..1
+    // Both windows, from `unifiedWindows` (Claude Code 2.1.357) or, for the named one, from the numbers above.
+    std::optional<UsageWindow> fiveHour;
+    std::optional<UsageWindow> sevenDay;
     nlohmann::json raw;        // `rate_limit_info` as it came, for the per-account usage file
     [[nodiscard]] bool rejected() const { return status == "rejected"; }
 };

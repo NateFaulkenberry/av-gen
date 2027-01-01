@@ -909,8 +909,8 @@ void DemoDriver::buildC2() {
                 } else if (!u.weekly.empty()) {
                     r.pass("10a", say);
                 } else if (!outcome->weeklyBefore && !outcome->weeklyAfter) {
-                    // Claude Code reports a seven-day utilisation in a rate_limit_event only when the account nears a
-                    // limit, so a real account far from one reports none and Studio rightly shows no share (ADR-2610).
+                    // A rate_limit_event carries the seven-day utilisation per window (`unifiedWindows`); an account or
+                    // a Claude Code that reports none gives no reading, and Studio rightly shows no share (ADR-2610).
                     r.skip("10a", say + " (the account reported no seven-day utilisation during the iteration)");
                 } else {
                     r.fail("10a", say + " (one reading was captured but no share is shown)");

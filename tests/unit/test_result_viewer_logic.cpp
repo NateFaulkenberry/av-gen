@@ -237,14 +237,14 @@ TEST_CASE("Modes: flip toggles A and B in place, swap exchanges them, showMoment
 TEST_CASE("Zoom keeps the point under the cursor, pan stays on the image, one transform serves both images",
           "[ui][create][viewer][zoom]") {
     const ViewRect pane{100.0f, 50.0f, 800.0f, 450.0f};
-    const float iw = 320.0f;
-    const float ih = 180.0f; // 16:9, fits exactly
+    const float iw = 1600.0f;
+    const float ih = 900.0f; // 16:9, shrunk to the pane exactly
     ViewTransform t;
     const ViewRect fit = imageRect(pane, iw, ih, t);
     CHECK(fit.x == Approx(100.0f));
     CHECK(fit.w == Approx(800.0f));
     // A 4:3 image letterboxes.
-    const ViewRect boxed = imageRect(pane, 400.0f, 300.0f, t);
+    const ViewRect boxed = imageRect(pane, 1600.0f, 1200.0f, t);
     CHECK(boxed.h == Approx(450.0f));
     CHECK(boxed.w == Approx(600.0f));
     CHECK(boxed.x == Approx(200.0f));
@@ -289,10 +289,29 @@ TEST_CASE("The notes' coordinates survive every zoom, and 1:1 shows source pixel
     const auto [cu, cv] = toImagePoint(image, -1.0e6f, 1.0e6f); // off the image clamps to its edge
     CHECK(cu == 0.0f);
     CHECK(cv == 1.0f);
-    // A 1920-wide source in a 640-wide pane: 1:1 is 3x.
-    const ViewTransform one = oneToOne(pane, 320.0f, 180.0f, 1920.0f);
+    // A 1920-wide source in a 640-wide pane: 1:1 is 3x, and 1.5x where a point is two screen pixels.
+    const ViewTransform one = oneToOne(pane, 1920.0f, 1080.0f, 1920.0f);
     CHECK(one.zoom == Approx(3.0f));
-    CHECK(imageRect(pane, 320.0f, 180.0f, one).w == Approx(1920.0f));
+    CHECK(imageRect(pane, 1920.0f, 1080.0f, one).w == Approx(1920.0f));
+    CHECK(oneToOne(pane, 1920.0f, 1080.0f, 1920.0f, 2.0f).zoom == Approx(1.5f));
+    // A small picture is shown at its own size; 1:1 on a 2x screen is half of that, and the wheel goes on from there.
+    CHECK(imageRect(pane, 160.0f, 90.0f, {}).w == Approx(160.0f));
+    const ViewTransform half = oneToOne(pane, 160.0f, 90.0f, 160.0f, 2.0f);
+    CHECK(half.zoom == Approx(0.5f));
+    CHECK(imageRect(pane, 160.0f, 90.0f, half).w == Approx(80.0f));
+    CHECK(zoomAt(half, pane, 160.0f, 90.0f, 320.0f, 180.0f, 1.2f).zoom == Approx(0.6f));
+    CHECK(zoomAt(half, pane, 160.0f, 90.0f, 320.0f, 180.0f, 0.5f).zoom == Approx(0.5f));
+}
+
+TEST_CASE("Compared results of one shape are laid out at the larger one's size", "[ui][create][viewer][fit]") {
+    const PictureSize small{160.0f, 90.0f};
+    const PictureSize large{1920.0f, 1080.0f};
+    CHECK(layoutSize(small, {}) == small);
+    CHECK(layoutSize(small, large) == large);
+    CHECK(layoutSize(large, small) == large);
+    CHECK(layoutSize({854.0f, 480.0f}, large) == large); // rounded sizes are one shape
+    CHECK(layoutSize(small, {90.0f, 160.0f}) == small);  // another shape: its own
+    CHECK(layoutSize({}, large) == kUnknownPicture);
 }
 
 TEST_CASE("Reopening: results from the journal's reviews and output.list are all present, #1 reads older version",

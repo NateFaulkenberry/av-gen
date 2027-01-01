@@ -707,7 +707,17 @@ std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane) {
         return std::nullopt;
     }
     const std::optional<claude::Usage> u = claude::usage(plane, {}, claude::activeAccount(*plane));
-    if (!u || !u->utilization || !u->rateLimitType.starts_with("seven_day")) {
+    if (!u) {
+        return std::nullopt;
+    }
+    if (u->sevenDay) { // the weekly window's own share, whichever window the report names
+        const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        if (u->sevenDay->resetsAt && *u->sevenDay->resetsAt <= now) {
+            return std::nullopt;
+        }
+        return u->sevenDay->utilization;
+    }
+    if (!u->rateLimitType.starts_with("seven_day")) {
         return std::nullopt;
     }
     return u->utilization;
