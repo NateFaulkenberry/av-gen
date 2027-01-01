@@ -247,7 +247,10 @@ inline void drawBolt(RibbonSink& sink, BoltParams params, int authored, std::uin
     const int asked = std::min(params.depth, authored);
     for (;;) {
         const BoltPath& path = boltCache().get(params, seed, index);
-        switch (appendBoltStrips(sink, path, placement, look, scratch)) {
+        // Detail past what the scene asked for may take half of the room that is left, so one close strike
+        // never starves the ones after it.
+        const std::uint32_t room = params.depth > authored ? sink.remaining() / 2 : sink.remaining();
+        switch (appendBoltStrips(sink, path, placement, look, scratch, room)) {
         case BoltFit::Written: (params.depth >= asked ? drawn : reduced) += 1; return;
         case BoltFit::CoreOnly: ++reduced; return;
         case BoltFit::Nothing: return;

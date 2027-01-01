@@ -346,7 +346,7 @@ void blendBolts(const BoltPath& a, const BoltPath& b, float f, BoltPath& out) {
     // Displacements from the chord, blended so their size holds: independent displacements lerped
     // shrink by sqrt((1-f)^2 + f^2), which is 0.71 half-way -- a visibly straighter arc mid-writhe.
     // Both sources lean at most 37 degrees per segment, so their plain blend does too; the size-holding
-    // scale is then capped so the result still does (it is a uniform scale of the lateral offsets,
+    // scale is then capped so the result leans at most 42 (it is a uniform scale of the lateral offsets,
     // which keeps the endpoints and the strictly increasing progress along the chord).
     float norm = 1.0f / std::sqrt((1.0f - f) * (1.0f - f) + f * f);
     float steepest = 0.0f;
@@ -355,8 +355,9 @@ void blendBolts(const BoltPath& a, const BoltPath& b, float f, BoltPath& out) {
         const glm::vec3 l1 = a.vertices[k + 1].position * (1.0f - f) + b.vertices[k + 1].position * f;
         steepest = std::max(steepest, glm::length(glm::vec2(l1.x - l0.x, l1.y - l0.y)) / std::max(l1.z - l0.z, 1e-9f));
     }
-    if (steepest * norm > kMaxLean) {
-        norm = std::max(kMaxLean / std::max(steepest, 1e-9f), 0.0f);
+    constexpr float kMaxBlendLean = 0.9f;
+    if (steepest * norm > kMaxBlendLean) {
+        norm = std::max(kMaxBlendLean / std::max(steepest, 1e-9f), 0.0f);
     }
     float s = 0.0f;
     glm::vec3 prev(0.0f);
@@ -659,7 +660,7 @@ void lobe(const BoltPath& path, const BoltPlacement& placement, const glm::mat3&
 } // namespace
 
 BoltFit appendBoltStrips(RibbonSink& sink, const BoltPath& path, const BoltPlacement& placement,
-                         const BoltLook& look, std::vector<RibbonLight>& scratch) {
+                         const BoltLook& look, std::vector<RibbonLight>& scratch, std::uint32_t room) {
     if (path.paths.empty() || !(placement.length() > 1e-4f) || !(look.opacity > 1e-4f) || look.reveal <= 0.0f) {
         return BoltFit::Nothing;
     }
@@ -700,7 +701,7 @@ BoltFit appendBoltStrips(RibbonSink& sink, const BoltPath& path, const BoltPlace
     const std::span<const RibbonLight> all(scratch);
     const std::span<const RibbonLight> core = all.first(corePieces);
     const std::span<const RibbonLight> glow = all.subspan(corePieces);
-    if (RibbonSink::lightVerticesFor(core.size()) + RibbonSink::lightVerticesFor(glow.size()) > sink.remaining()) {
+    if (RibbonSink::lightVerticesFor(core.size()) + RibbonSink::lightVerticesFor(glow.size()) > std::min(room, sink.remaining())) {
         return BoltFit::NoRoom;
     }
     if (sink.appendLight(core) != RibbonFit::Written) {

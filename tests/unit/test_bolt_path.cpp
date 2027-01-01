@@ -166,11 +166,13 @@ namespace {
 
 // The shape rules a bolt must obey to read as lightning rather than a random-walk scribble. Every
 // path (the channel and every branch) advances along its own start -> end chord at every vertex, and
-// no two consecutive segments turn by more than `kMaxTurnDegrees`. Returns the first violation.
+// no two consecutive segments turn by more than `maxTurnDegrees`. Returns the first violation.
+// A shape between two others may lean 42 degrees rather than 37, to keep its size (ADR-3462).
 constexpr float kMaxTurnDegrees = 75.0f;
+constexpr float kMaxBlendTurnDegrees = 84.5f;
 
-std::string shapeViolation(const world::BoltPath& path) {
-    const float cosCap = std::cos(glm::radians(kMaxTurnDegrees));
+std::string shapeViolation(const world::BoltPath& path, float maxTurnDegrees = kMaxTurnDegrees) {
+    const float cosCap = std::cos(glm::radians(maxTurnDegrees));
     for (std::size_t i = 0; i < path.paths.size(); ++i) {
         const std::span<const world::BoltVertex> vs = path.path(i);
         const glm::vec3 chord = vs.back().position - vs.front().position;
@@ -223,7 +225,7 @@ TEST_CASE("a bolt always advances towards its end and never turns sharply (no ba
             }
         }
     }
-    // An Arc's cross-fade between two shapes obeys the same rules at every instant of the blend.
+    // An Arc's cross-fade between two shapes obeys the same rules, with its own limit, at every instant of the blend.
     world::BoltParams arc;
     arc.depth = 6;
     arc.jaggedness = 0.3f;
@@ -237,7 +239,7 @@ TEST_CASE("a bolt always advances towards its end and never turns sharply (no ba
         world::generateBolt(arc, 11, k + 1, b);
         for (const float f : {0.25f, 0.5f, 0.75f}) {
             world::blendBolts(a, b, f, out);
-            const std::string bad = shapeViolation(out);
+            const std::string bad = shapeViolation(out, kMaxBlendTurnDegrees);
             INFO("arc step " << k << " blend " << f << ": " << bad);
             CHECK(bad.empty());
         }
@@ -400,19 +402,28 @@ TEST_CASE("an arc's cross-fade holds the displacement's size and ends on each sh
     for (std::size_t k = 0; k < b.vertices.size(); ++k) {
         CHECK(glm::length(out.vertices[k].position - b.vertices[k].position) < 1e-6f);
     }
-    const auto rms = [](const world::BoltPath& path) {
+    // How far from the chord, over many pairs: two shapes that happen to mirror each other do cancel
+    // half-way, whatever the blend.
+    const auto sideways = [](const world::BoltPath& path) {
         double sum = 0.0;
-        const std::size_t n = path.paths[0].count;
-        for (std::size_t k = 0; k < n; ++k) {
-            const glm::vec3 d = path.vertices[k].position - glm::vec3(0.0f, 0.0f, float(k) / float(n - 1));
-            sum += glm::dot(d, d);
+        for (const world::BoltVertex& v : path.path(0)) {
+            sum += static_cast<double>(v.position.x * v.position.x + v.position.y * v.position.y);
         }
-        return std::sqrt(sum / static_cast<double>(n));
+        return std::sqrt(sum / static_cast<double>(path.paths[0].count));
     };
-    world::blendBolts(a, b, 0.5f, out);
-    const double ends = 0.5 * (rms(a) + rms(b));
-    INFO("rms displacement: a " << rms(a) << ", b " << rms(b) << ", half-way " << rms(out));
-    CHECK(rms(out) > 0.8 * ends); // a plain lerp would be ~0.71 of it
+    for (const float jaggedness : {0.15f, 0.25f, 0.4f}) {
+        p.jaggedness = jaggedness;
+        double held = 0.0;
+        for (std::uint32_t pair = 0; pair < 200; ++pair) {
+            world::generateBolt(p, 5, 2 * pair + 1, a);
+            world::generateBolt(p, 5, 2 * pair + 2, b);
+            world::blendBolts(a, b, 0.5f, out);
+            held += sideways(out) / (0.5 * (sideways(a) + sideways(b))) / 200.0;
+        }
+        INFO("jaggedness " << jaggedness << ": half-way a pair keeps " << held << " of its size");
+        CHECK(held > 0.9); // a plain lerp keeps about 0.71
+        CHECK(held < 1.1);
+    }
 }
 
 // ---- the types ------------------------------------------------------------------------------------
@@ -515,7 +526,7 @@ TEST_CASE("a bolt type out of ribbon room is Dropped, and one whose flash lost i
           "[bolt]") {
     world::EffectContext ctx;
     ctx.seconds = 0.12;
-    ctx.cameraPosition = glm::vec3(0.0f, 20.0f, 80.0f);
+    ctx.cameraPosition = glm::vec3(0.0f, 20.0f, 4000.0f); // far, so coarse: strips run out before vertices do
     // 140 World-owned strikes: two strips each, so the 129th finds the 256 strips taken.
     std::vector<world::EffectInstance> effects;
     for (int i = 0; i < 140; ++i) {
@@ -524,7 +535,7 @@ TEST_CASE("a bolt type out of ribbon room is Dropped, and one whose flash lost i
         src.kind = world::SourceKind::World;
         src.position = glm::vec3(static_cast<float>(i) * 3.0f, 0.0f, 0.0f);
         e.wave.source = src;
-        e.values.setFloat("lightning/depth", 5.0f); // small, so strips run out before vertices do
+        e.values.setFloat("lightning/depth", 5.0f);
         e.values.setFloat("lightning/branchProbability", 0.0f);
         effects.push_back(e);
     }
@@ -778,8 +789,11 @@ world::EffectInstance storm(const char* style) {
 }
 
 Frame stormAt(const world::EffectInstance& e, double seconds) {
+    world::TriggerClock clock;
+    clock.setFrame(seconds);
     world::EffectContext ctx;
     ctx.seconds = seconds;
+    ctx.triggers = &clock;
     ctx.cameraPosition = glm::vec3(0.0f, 30.0f, 160.0f);
     return build({e}, ctx);
 }

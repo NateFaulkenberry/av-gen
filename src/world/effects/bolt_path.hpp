@@ -27,8 +27,7 @@
 //   * lowering `depth` (level of detail) is a PREFIX of the full refinement: the coarse vertices of a
 //     depth-4 bolt are exactly those of the depth-8 bolt with the same key, and its branches are among
 //     those of the finer one, which adds only twigs, so a bolt that shrinks on screen loses detail, not
-//     its shape. (While the
-//     vertex cap is not what limits the branches: when it binds, a finer bolt fits fewer of them.)
+//     its shape. (While the vertex cap is not what limits the branches: when it binds, a finer bolt fits fewer of them.)
 // The arithmetic is plain IEEE float (+, *, /, sqrt); no libm transcendental is on the path.
 //
 // **Limits.** At most `kBoltMaxVertices` (3072) vertices and `kBoltMaxBranches` branches per path; a
@@ -197,9 +196,10 @@ enum class BoltFit : std::uint8_t {
 
 // Writes `path`, placed, as the core strip then the glow strip (additive). When the vertex budget
 // has no room for both, nothing is written; the core goes first so that a strip budget running out
-// between the two loses the glow, not the bolt. `scratch` is the caller's, kept across frames.
+// between the two loses the glow, not the bolt. `room` is the most vertices it may take. `scratch` is the caller's, kept across frames.
 BoltFit appendBoltStrips(RibbonSink& sink, const BoltPath& path, const BoltPlacement& placement,
-                         const BoltLook& look, std::vector<RibbonLight>& scratch);
+                         const BoltLook& look, std::vector<RibbonLight>& scratch,
+                         std::uint32_t room = kRibbonVertexBudget);
 
 // Short straight streaks (sparks) as ONE additive strip, bridged like a bolt's branches. Each streak
 // is `tail -> head` with its own radiance and opacity. Returns false (writing nothing) when there is

@@ -23,10 +23,12 @@ nearly as bright as the channel. Measured on the generator at the default settin
 - **Shape.** A refinement kinks a stretch in proportion to the stretch's own length, so the channel turns about as much
   at every scale, as measured channels do (a mean of some 17 degrees per joint for joints of 5 to 100 m). A coarse
   refinement may use half of the lean limit (37 degrees), each finer one more, so there is always room for the next
-  kink. Kinks are uneven in size and place. A path still always advances, and turns less than 75 degrees at a joint.
+  kink. Kinks are uneven in size and place. A path still always advances, and turns less than 75 degrees at a joint
+  (84 while an Arc is half-way between two shapes, so that it keeps its size).
 - **Branches** leave 25 to 65 degrees wide and turn to follow the channel; a few long ones, many twigs, and branches of
   their own. They are hair-thin and dim and taper to nothing, and none passes the far end. The channel swells and thins.
 - **Detail follows the camera both ways.** Up to three more refinements for a strike that is close, fewer for a far one.
+  The extra detail takes at most half of the vertices that are left, so a close strike leaves room for others.
   A lower detail is still a prefix of a higher one.
 - **Lines of light.** A ribbon strip can now be a set of straight pieces whose kernel, `(1 - d^2)^2` inside a radius,
   the shader integrates along each piece in closed form. Integrals add, so pieces that meet at any angle make one even
@@ -49,3 +51,7 @@ Every parameter keeps its name. There is no switch back to the old look.
 - The cloud gives one distance per pixel, so a strike inside a cloud fades at that distance and not gradually.
 - A Trail, and a Discharge's sparks, are still ordinary strips and still covered by cloud behind them.
 - The strike lands at the Source's own height. It is not moved to the terrain.
+- **Cost**, at 1920x1080 on an M2 Max, Realtime and High, a strike lit in every frame, old and new run A B B A. The pass
+  over the clouds is 0.09 to 0.13 ms of GPU time, and only with clouds. The scene pass differed by less than the spread
+  between two runs of the same build (up to a few ms on a shared machine), close or far. On the CPU, drawing a close
+  strike is some 0.2 ms more per frame. A new strike's shape is made once, in under 1 ms.
