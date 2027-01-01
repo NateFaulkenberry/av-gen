@@ -49,7 +49,7 @@ struct Arrived {
         host.store = &s.rig.store;
         host.commands = &commands;
         host.drawWorkspace = [this](WorkspaceId id, ImGuiID dock, bool) {
-            return st::drawProjectWorkspace(*s.rig.controller, s.rig.store, s.ui, s.host, id, dock);
+            return st::drawProjectWorkspace(*s.rig.controller, s.rig.store, s.host, id, dock);
         };
         facts.fps = 60.0f;
         facts.playhead = "01:23.40";
