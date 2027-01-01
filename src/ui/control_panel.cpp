@@ -195,6 +195,9 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
     canvas_ = drawCanvasWindow(shownTexture, layout_.regionNode(DockRegion::Centre),
                                [&](const CanvasRect& rect, const PreviewFrame& frame) {
                                    previewFrame_ = frame;
+                                   if (worldPreparing && rect.valid()) {
+                                       drawWorldPreparing(rect);
+                                   }
                                    drawViewportEditor(engine, rect, frame);
                                },
                                placement, outside);
@@ -220,6 +223,17 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
     serviceLayoutStore();
 }
 
+// ADR-3452: over a canvas whose world is not ready. It covers the picture, which would be another scene's.
+void ControlPanel::drawWorldPreparing(const CanvasRect& image) {
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const char* note = "Loading";
+    const ImVec2 size = ImGui::CalcTextSize(note);
+    list->AddRectFilled(ImVec2(image.x, image.y), ImVec2(image.x + image.width, image.y + image.height),
+                        IM_COL32(0, 0, 0, 255));
+    list->AddText(ImVec2(image.x + (image.width - size.x) * 0.5f, image.y + (image.height - size.y) * 0.5f),
+                  IM_COL32(200, 200, 200, 255), note);
+}
+
 void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
                                      const std::function<bool(const CanvasRect&)>& overlay, const char* windowName) {
     const std::uint64_t shownTexture = projection.active ? 0 : canvasTexture;
@@ -243,6 +257,9 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
             }
             const CanvasRect image = frame.valid() ? frame.asCanvasRect(rect.hovered) : rect;
             const float aspect = image.width / std::max(image.height, 1.0f);
+            if (worldPreparing) {
+                drawWorldPreparing(image);
+            }
             // ADR-2751: Inspect's clean view draws and answers nothing of the editor (Edit's canvas is not Inspect's).
             const bool inspectCanvas = windowName != nullptr && std::string_view(windowName).find("inspect.canvas") != std::string_view::npos;
             if (!(editor.cleanView && inspectCanvas)) {

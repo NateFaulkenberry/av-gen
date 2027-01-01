@@ -12,6 +12,7 @@
 //   - hidden `[.substance-painter]`: the real Painter (windowed, under the gpu-lock) textures a generated sphere.
 
 #include "ai/art_lane.hpp"
+#include "ai/art_sandbox.hpp"
 #include "ai/designer_lane.hpp"
 #include "ai/agent_roles.hpp"
 #include "ai/painter_lane.hpp"
@@ -250,7 +251,11 @@ TEST_CASE("painter.texture end to end: the fixed steps in order, the shared name
     // The steps, in order, each with its arguments as data.
     CHECK(r.steps() == std::vector<std::string>{"ready", "create", "bake", "material", "export", "save", "close"});
     const json& steps = rec.at("steps");
-    CHECK(steps[1].at("args").at("mesh") == (r.project / "art/work/crate/crate.obj").string());
+    // Painter opens Studio's own copy, and saves beside it (ADR-3457).
+    const auto outside = [&](const json& path) { return path.get<std::string>().find(r.project.string()) == std::string::npos; };
+    CHECK(outside(steps[1].at("args").at("mesh")));
+    CHECK(steps[1].at("model").get<std::string>().find("usemtl crate_mat") != std::string::npos);
+    CHECK(outside(steps[5].at("args").at("spp")));
     CHECK(steps[1].at("args").at("size") == 256);
     CHECK(steps[3].at("args") .at("kind") == "smart");
     CHECK(steps[3].at("args").at("name") == "Copper Worn");
@@ -349,14 +354,15 @@ TEST_CASE("painter.list_materials and painter.texture also take the person's mat
     CHECK(smart.result.at("materials")[0].at("source") == "library");
     CHECK(smart.result.at("materials")[0].at("group") == "Forest");
 
-    // painter.texture takes it by name, or group/name, and Painter is told the library's own file.
+    // painter.texture takes it by name, or group/name, and Painter is given a copy of the library's file.
     const api::CallResult res = lane.call("painter.texture",
                                           json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"},
                                                {"material", "Forest/moss_dark"}, {"size", 256}},
                                           r.project, kNever);
     INFO(res.toWire().dump());
     REQUIRE(res.success);
-    CHECK(r.record().at("steps")[3].at("args").at("file") == (lib / "Forest" / "moss_dark.sbsar").string());
+    CHECK(r.record().at("steps")[3].at("args").at("file") != (lib / "Forest" / "moss_dark.sbsar").string());
+    CHECK(fs::path(r.record().at("steps")[3].at("args").at("file").get<std::string>()).filename() == "moss_dark.sbsar");
     lane.stop();
     // A name in both: the library's (a second job, so a record of its own).
     Rig again("library-dup");
@@ -368,7 +374,7 @@ TEST_CASE("painter.list_materials and painter.texture also take the person's mat
                                             json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate2"}, {"material", "rock_face"}},
                                             again.project, kNever);
     REQUIRE(dup.success);
-    CHECK(again.record().at("steps")[3].at("args").at("file") == (again.root / "Substance Library" / "Stone" / "rock_face.sbsar").string());
+    CHECK(again.record().at("steps")[3].at("material") == "mine");
     second.stop();
     // Nothing of the library was copied into the project.
     for (const std::string& f : artFiles(r.project)) {
@@ -387,6 +393,44 @@ TEST_CASE("painter.list_materials: a library folder that is missing lists the bu
     REQUIRE(res.success);
     CHECK(res.result.at("matched") == 1);
     CHECK(res.result.at("materials")[0].at("source") == "bundled");
+    lane.stop();
+}
+
+TEST_CASE("Painter is given no file that names another, and a job that wrote somewhere else is refused whole",
+          "[ai][art][painter][security][adr3457]") {
+    Rig r("closed");
+    writeFile(r.root / "private.mtl", "newmtl x\nmap_Kd /private/picture.png\n");
+    writeFile(r.project / "art/work/odd/odd.obj",
+              "mtllib ../../../../private.mtl\n" + sphereObj({"../../../../escaped", "plain"}));
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    const json args{{"mesh", "art/work/odd/odd.obj"}, {"asset", "odd"}};
+    const api::CallResult res = lane.call("painter.texture", args, r.project, kNever);
+    INFO(res.toWire().dump());
+    REQUIRE(res.success);
+    const std::string model = r.record().at("steps")[1].at("model");
+    CHECK(model.find("..") == std::string::npos);
+    CHECK(model.find("private") == std::string::npos);
+    CHECK(res.result.at("maps").size() == 2);
+    for (const auto& [set, maps] : res.result.at("maps").items()) {
+        CHECK(set.find_first_of("./\\") == std::string::npos);
+        CHECK(maps.contains("baseColor"));
+    }
+    for (const auto& e : fs::recursive_directory_iterator(r.root)) {
+        CHECK((e.path().filename().string().find("escaped") == std::string::npos || e.path().string().starts_with((r.project / "art").string())));
+    }
+    CHECK(fs::is_regular_file(r.project / "art/src/painter/odd.spp"));
+
+    const std::vector<std::string> before = artFiles(r.project);
+    ::setenv("AVGEN_FAKE_PAINTER_MODE", "stray-file", 1);
+    const api::CallResult stray =
+        lane.call("painter.texture", json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}}, r.project, kNever);
+    INFO(stray.toWire().dump());
+    REQUIRE_FALSE(stray.success);
+    CHECK(stray.error->message.find("outside the folder") != std::string::npos);
+    CHECK(stray.toWire().dump().find("elsewhere") == std::string::npos); // not named to the assistant
+    CHECK(artFiles(r.project) == before);
+    CHECK(r.nothingLeft());
     lane.stop();
 }
 
@@ -528,6 +572,10 @@ TEST_CASE("painter.texture refuses before Painter starts: a model outside the pr
     refusedWithoutStart(json{{"mesh", (r.root / "outside.obj").string()}, {"asset", "crate"}});
     refusedWithoutStart(json{{"mesh", "../outside.obj"}, {"asset", "crate"}});
     refusedWithoutStart(json{{"mesh", "art/out/crate.glb"}, {"asset", "crate"}}); // the art lane converts GLBs, not this
+    writeFile(r.project / "art/out/crate.fbx", "Kaydara FBX Binary  ");
+    refusedWithoutStart(json{{"mesh", "art/out/crate.fbx"}, {"asset", "crate"}}); // nor an FBX
+    writeFile(r.project / "art/out/not.obj", "Kaydara FBX Binary  ");
+    refusedWithoutStart(json{{"mesh", "art/out/not.obj"}, {"asset", "crate"}});
     refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "../x"}});
     refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {"smartMaterial", "Gold Leaf"}});
     refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {"material", "Copper Worn"}});
@@ -642,6 +690,11 @@ TEST_CASE("Painter on the art lane: offered while it can run, in the role text w
     REQUIRE_FALSE(glb.success);
     CHECK(glb.error->message.find("Blender") != std::string::npos);
     CHECK_FALSE(fs::exists(r.log));
+    writeFile(r.project / "art/out/crate.fbx", "fbx");
+    const api::CallResult fbx = lane.call("painter.texture", json{{"mesh", "art/out/crate.fbx"}, {"asset", "crate"}}, kNever, "art");
+    REQUIRE_FALSE(fbx.success);
+    CHECK(fbx.error->message.find("this FBX") != std::string::npos);
+    CHECK_FALSE(fs::exists(r.log));
 
     // And through the art lane an OBJ textures as on the Painter lane.
     const api::CallResult obj =
@@ -658,6 +711,44 @@ TEST_CASE("Painter on the art lane: offered while it can run, in the role text w
     CHECK_FALSE(lane.offers("painter.texture"));
     CHECK(artPrompt(off.apps).find("painter_texture") == std::string::npos);
     lane.stop();
+}
+
+#endif
+
+#ifdef AVGEN_FAKE_PAINTER
+
+TEST_CASE("Painter cannot open, change or add to the person's files, and its job still finishes", "[ai][art][painter][security][adr3457]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox here");
+    }
+    Rig r("wall");
+    const fs::path home = r.root / "home";
+    r.config.home = home;
+    const auto tried = [&](const fs::path& file) {
+        writeFile(file, "private made-up text");
+        ::setenv("AVGEN_FAKE_WALL_FILE", file.c_str(), 1);
+        fs::remove(r.log);
+        ai::PainterLane lane;
+        lane.configure(r.config);
+        const api::CallResult res = lane.call("painter.texture", json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}}, r.project, kNever);
+        ::unsetenv("AVGEN_FAKE_WALL_FILE");
+        INFO(res.toWire().dump());
+        CHECK(res.success);
+        lane.stop();
+        return r.record().value("wall", json::array({json()})).at(0);
+    };
+    const json closed{{"read", false}, {"write", false}, {"beside", false}};
+    const json open{{"read", true}, {"write", true}, {"beside", true}};
+    for (const char* file : {"Desktop/x.txt", "Documents/Taxes/x.txt", "x.txt", "Library/Mail/x.txt", "Library/Application Support/Other/x.txt"}) {
+        INFO(file);
+        CHECK(tried(home / file) == closed);
+        CHECK(readFile(home / file) == "private made-up text");
+    }
+    // What the application needs of the home stays open.
+    for (const char* file : {"Library/Application Support/Adobe/x.txt", "Documents/Adobe/x.txt", "Library/Preferences/x.plist"}) {
+        INFO(file);
+        CHECK(tried(home / file) == open);
+    }
 }
 
 #endif

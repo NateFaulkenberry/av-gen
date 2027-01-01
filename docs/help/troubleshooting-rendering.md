@@ -78,5 +78,5 @@ Three known reasons, all deliberate:
 1. **The quality tier** is whatever the process was started with, not `offline`.
 2. **Temporal passes** — ambient occlusion, exposure adaptation — have seen a different number of
    frames at a different frame rate. Frame 0 is identical; later frames are not.
-3. **Warm-up.** The first frames drawn with freshly compiled pipelines differ by a
+3. **Warm-up.** The first frames drawn after loading differ by a
    least-significant bit. AV Gen renders two throwaway frames first unless `AVGEN_NO_WARMUP` is set.

@@ -11,6 +11,7 @@
 #include <set>
 #include <system_error>
 
+#include <pwd.h>
 #include <unistd.h>
 
 namespace avgen::ai {
@@ -270,6 +271,70 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
         out += runMarkRule(sandbox.runMark);
     }
     return out;
+}
+
+Result<std::string> personalWallProfile(const PersonalWall& wall) {
+    fs::path given = wall.home;
+    if (given.empty()) {
+        const passwd* me = ::getpwuid(::getuid());
+        given = me != nullptr && me->pw_dir != nullptr ? fs::path(me->pw_dir) : fs::path{};
+    }
+    const auto home = resolved(given, "home");
+    const auto job = resolved(wall.job, "job");
+    if (!home) {
+        return std::unexpected(home.error());
+    }
+    if (!job) {
+        return std::unexpected(job.error());
+    }
+    if (within(*home, *job)) {
+        return fail("art sandbox: the job's folder '{}' holds the home folder", job->string());
+    }
+    std::string reads;
+    for (const fs::path& r : wall.readRoots) {
+        const auto p = resolved(r, "read");
+        if (!p) {
+            return std::unexpected(p.error());
+        }
+        if (within(*home, *p)) {
+            return fail("art sandbox: the read root '{}' holds the home folder", p->string());
+        }
+        reads += fmt::format(" (subpath {})", quoted(*p));
+    }
+    const fs::path library = *home / "Library";
+    const fs::path support = library / "Application Support";
+    const auto all = [](const std::vector<fs::path>& places) {
+        std::string out;
+        for (const fs::path& p : places) {
+            out += fmt::format(" (subpath {})", quoted(p));
+        }
+        return out;
+    };
+    constexpr const char* kTouch = "file-read-data file-write* file-link file-clone";
+    std::string out = "(version 1)\n"
+                      ";; AV Gen: an application as a normal launch, with the person's files closed (ADR-3457).\n"
+                      "(allow default)\n";
+    if (wall.denyNetwork) {
+        out += "(deny network-outbound (remote ip))\n";
+    }
+    // The last rule that matches counts.
+    out += fmt::format("(deny {}{})\n", kTouch, all({*home, "/Users", "/Volumes"}));
+    out += fmt::format("(allow {}{})\n", kTouch, all({library, *home / "Documents" / "Adobe", "/Users/Shared/Adobe"}));
+    out += fmt::format("(allow file-read-data (literal \"/Users\") (literal {}) (literal {}) (literal {}))\n", quoted(*home),
+                       quoted(*home / "Documents"), quoted(*home / ".CFUserTextEncoding"));
+    std::vector<fs::path> closed{support};
+    for (const char* name : {"Mail", "Messages", "Safari", "Cookies", "Calendars", "Reminders", "Photos", "Mobile Documents",
+                             "CloudStorage", "Containers", "Group Containers", "Google"}) {
+        closed.push_back(library / name);
+    }
+    out += fmt::format("(deny {}{})\n", kTouch, all(closed));
+    out += fmt::format("(allow {}{} (literal {}))\n", kTouch,
+                       all({support / "Adobe", support / "com.adobe.dunamis", support / "CrashReporter"}), quoted(support));
+    if (!reads.empty()) {
+        out += "(allow file-read-data" + reads + ")\n";
+    }
+    out += fmt::format("(allow {}{})\n", kTouch, all({*job}));
+    return out + runMarkRule(wall.runMark);
 }
 
 std::vector<std::string> sandboxedArgv(const fs::path& profile, const std::vector<std::string>& argv) {

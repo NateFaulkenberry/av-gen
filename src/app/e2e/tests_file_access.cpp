@@ -273,9 +273,6 @@ std::string lanternBin() {
     return {reinterpret_cast<const char*>(tri), sizeof tri};
 }
 
-// Closes Settings with its title bar's close button (a real click): Escape does not reach it once focus has moved to
-// a nested child, which left it over the next test's workspace.
-
 StepResult waitForSaved(Driver& d, const std::function<bool(const std::vector<std::string>&)>& ok, const std::string& what) {
     const auto now = savedFolders();
     if (ok(now)) {

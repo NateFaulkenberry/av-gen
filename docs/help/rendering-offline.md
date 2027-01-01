@@ -103,7 +103,7 @@ From the command line, `--queue <file>` runs a queue document headless.
 > and no temporal AA.
 
 **Renders are warmed up first.** Two throwaway frames are rendered before the real ones, because
-the first frames drawn with freshly compiled pipelines differ by a least-significant bit in
+the first frames drawn after loading differ by a least-significant bit in
 scattered pixels. Set `AVGEN_NO_WARMUP` to skip it and reproduce the difference.
 
 **Frame rate changes the result.** A 24 fps and a 48 fps render of the same second are not

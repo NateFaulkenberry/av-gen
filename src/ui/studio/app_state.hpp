@@ -32,7 +32,7 @@ namespace avgen::ui::studio {
 
 // What fills the window.
 enum class AppPhase : std::uint8_t {
-    Booting, // the compiling screen (Studio's own progress), or no session.info yet
+    Booting, // behind the splash (ADR-3454), or no session.info yet
     Home,    // no project: session.info.project.state == "none"
     Opening, // Studio is loading a project: the body is "Opening <name>: <stage>"
     Project, // a project (or a scratch session) is open

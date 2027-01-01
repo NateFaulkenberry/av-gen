@@ -26,6 +26,7 @@
 #include "api/jobs.hpp"
 #include "api/light_steps.hpp"
 #include "api/picture_change.hpp"
+#include "api/project_places.hpp"
 #include "api/renderers.hpp"
 #include "api/render_verdict.hpp"
 #include "api/session.hpp"
@@ -128,7 +129,7 @@ json jobRecordSchema(bool withTimedOut) {
                                 {"capture", "sequence", "inspect", "preview", "validate"})},
         {"state", schema::string("Where it is in its life",
                                  {"queued", "preparing", "running", "succeeded", "failed", "cancelled"})},
-        {"phase", schema::string("What it is doing now, in words (waiting for the GPU lock, compiling pipelines, "
+        {"phase", schema::string("What it is doing now, in words (waiting for the GPU lock, loading, "
                                  "playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the "
                                  "stage one of building scene, building acceleration, rendering (with its samples), "
                                  "denoising)")},
@@ -1068,6 +1069,13 @@ ToolResult outputsUnder(const fs::path& under, const fs::path& project, const st
     std::error_code ec;
     if (fs::is_regular_file(under, ec) && isManifestName(under.filename().string())) {
         manifests.push_back(under);
+    } else if (sharedPlace(under)) { // ADR-3457: what lies beside the project file, and the project's own folders
+        findManifests(under, 0, manifests);
+        for (const fs::path& place : projectPlaces(under)) {
+            if (place.filename() != "assets") {
+                findManifests(place, 5, manifests);
+            }
+        }
     } else {
         findManifests(under, 6, manifests);
     }
@@ -1542,7 +1550,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
     add(registry, "job.status", "Job status",
         "One job's record: its state (queued, preparing, running, succeeded, failed, cancelled), what it is doing now, "
         "its progress, the files written so far and, once it has ended, its result -- per-frame hashes, the sequence "
-        "hash, each file's sha256, timing (cold or warm device, pipeline compiles), whether it waited for the "
+        "hash, each file's sha256, timing (cold or warm device, pipelines created), whether it waited for the "
         "machine's GPU lock and for how long, and the warnings it logged.",
         schema::object({{"id", schema::string("The job id a render tool returned")}}, {"id"}), jobAnnotations(true),
         jobRecordSchema(false),

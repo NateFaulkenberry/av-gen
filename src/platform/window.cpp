@@ -2,6 +2,7 @@
 
 #include "platform/drop_route.hpp"
 #include "platform/launch_arguments.hpp"
+#include "platform/splash.hpp"
 
 #include "core/log.hpp"
 #include "platform/preferences_path.hpp"
@@ -38,6 +39,10 @@ std::filesystem::path cacheDirectory() {
 }
 
 namespace {
+void* cocoaWindow(SDL_Window* window) {
+    return SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+}
+
 // SDL's dialog callback may run on any thread; results are marshalled to the main thread by
 // pushing a user event and reading the stored results in pumpEvents().
 struct DialogState {
@@ -76,6 +81,11 @@ std::vector<Window*>& liveWindows() {
 }
 
 // The video subsystem is reference counted by SDL; windows and displays() share it.
+#ifdef __APPLE__
+// SDL's own first step of Cocoa video (SDL_cocoaevents.m, pinned SDL; safe to call again, which SDL_Init then does).
+extern "C" void Cocoa_RegisterApp(void);
+#endif
+
 bool initVideo() {
     // ADR-3353: SDL blocks the screen saver for as long as video is up unless told not to. A show blocks it
     // (platform::PowerPolicy); editing does not.
@@ -135,6 +145,27 @@ int indexForDisplayId(SDL_DisplayID target) {
 }
 } // namespace
 
+bool Window::startApp() {
+#ifdef __APPLE__
+    keepArgumentsFromBeingOpened(); // ADR-3412: before macOS finishes launching the program
+    // The events first: a double-clicked file is handed over while the program is registered.
+    if (!SDL_InitSubSystem(SDL_INIT_EVENTS)) {
+        log::warn("SDL events init failed: {}", SDL_GetError());
+        return false;
+    }
+    Cocoa_RegisterApp();
+#endif
+    return true;
+}
+
+bool Window::startVideo() { return initVideo(); }
+
+void Window::reveal() {
+    setClickThrough(cocoaWindow(window_), false);
+    SDL_SetWindowOpacity(window_, 1.0f);
+    SDL_RaiseWindow(window_);
+}
+
 Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
     if (!initVideo()) {
         return fail("SDL_Init failed: {}", SDL_GetError());
@@ -156,11 +187,17 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_BORDERLESS_BOOLEAN, desc.borderless);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_ALWAYS_ON_TOP_BOOLEAN, desc.alwaysOnTop);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, desc.fullscreen);
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, desc.concealed); // see through first
     window->window_ = SDL_CreateWindowWithProperties(props);
     SDL_DestroyProperties(props);
     if (window->window_ == nullptr) {
         quitVideo();
         return fail("SDL_CreateWindow failed: {}", SDL_GetError());
+    }
+    if (desc.concealed && window->window_ != nullptr) {
+        SDL_SetWindowOpacity(window->window_, 0.0f);
+        setClickThrough(cocoaWindow(window->window_), true);
+        SDL_ShowWindow(window->window_);
     }
     if (desc.minWidth > 0 && desc.minHeight > 0) {
         SDL_SetWindowMinimumSize(window->window_, static_cast<int>(desc.minWidth), static_cast<int>(desc.minHeight));
