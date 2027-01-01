@@ -16,7 +16,7 @@ Words and simple shapes are drawn over the finished picture, whatever the scene 
 Perform, on the projection and in renders, and look the same at every resolution.
 
 Ask the assistant, for example: *"Put NIGHT DRIVE at the bottom in Futura, small, and let it glow with
-the bass."* It can set the font, size, place, colour, opacity, outline, glow, shadow and blend, and the
+the bass."* It can set the font, size, place, color, opacity, outline, glow, shadow and blend, and the
 times between which the words show. Rectangles, ellipses and lines make frames, rules and plates.
 
 ## A logo or picture file
@@ -26,8 +26,8 @@ picture. A PNG keeps its transparency and a JPEG has none. Its shape stays that 
 opacity, tint and blend are set as for words. The file is copied into the project, so it goes along with Save As and when the
 project folder is zipped. If it goes missing, the panel says so, and Change... takes another file for the same layer.
 
-Colours are read as sRGB. A file in another colour space, such as Display P3, can look less saturated than in other
-apps, and the panel says when that is so: export it as sRGB for exact colours.
+Colors are read as sRGB. A file in another color space, such as Display P3, can look less saturated than in other
+apps, and the panel says when that is so: export it as sRGB for exact colors.
 
 ## Making them move
 

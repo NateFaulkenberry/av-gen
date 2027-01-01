@@ -985,7 +985,7 @@ void ControlPanel::drawPreviewControls(app::Engine& engine, const char*& wanted)
         gap();
         toggle("Thirds", preview.guides.thirds, "Lines at the thirds. Never in a render.");
         gap();
-        toggle("Centre", preview.guides.centreCross, "A cross in the middle. Never in a render.");
+        toggle("Center", preview.guides.centreCross, "A cross in the middle. Never in a render.");
         gap();
         menu("outside", fmt::format("Outside: {}", outsideFrameName(preview.outside)), "What the viewport looks like outside the frame. Never in a render.");
     }

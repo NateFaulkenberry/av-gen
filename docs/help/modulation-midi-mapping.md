@@ -108,7 +108,7 @@ shows:
 - the channel;
 - the message type and source;
 - what it moves;
-- its range and behaviour;
+- its range and behavior;
 - where it is kept;
 - its state;
 - a live activity light with the latest value.
@@ -258,7 +258,7 @@ What a rig mapping can drive in every scene:
 - **control channels**. They exist in every scene; whether a scene's routes use one is up to that scene;
 - **app actions**;
 - **the parameters AV Gen itself gives every scene**. Every live scene has these:
-  - the post chain (`post/...`: bloom, colour, lens effects and the rest);
+  - the post chain (`post/...`: bloom, color, lens effects and the rest);
   - the temporal effects (`temporal/...`: feedback, echo, mosh, slit-scan);
   - the camera's lens, exposure and focus (`camera/lens/...`, `camera/exposure/...`, `camera/focus/...`) and its orbit
     (`camera/distance`, `camera/height`, `camera/orbitSpeed`);
@@ -305,8 +305,8 @@ The **Monitor** page shows the most recent incoming MIDI. It keeps the last 512 
 - the type;
 - the number, with the note name for notes;
 - the raw value;
-- the value normalised to 0-1;
-- what the message means, for example *CC 74 92/127*, *Note On C4 vel 108*, *Pitch bend centre +18%* or
+- the value normalized to 0-1;
+- what the message means, for example *CC 74 92/127*, *Note On C4 vel 108*, *Pitch bend center +18%* or
   *NRPN 1234 8192/16383*;
 - how many mappings it moved.
 
@@ -327,7 +327,7 @@ Note names use **middle C = C4** (note 60), as macOS and Ableton Live do. Some d
 |---|---|---|
 | Control change (CC) | yes | 7-bit (0-127), absolute or relative |
 | Note on / off | yes | gate, toggle or trigger; velocity; a single note or a range; velocity 0 counts as note-off |
-| Pitch bend | yes | 14-bit; the centre is exactly the middle of the range |
+| Pitch bend | yes | 14-bit; the center is exactly the middle of the range |
 | Channel pressure | yes | |
 | Polyphonic key pressure | yes | per note or note range |
 | NRPN / RPN | yes | decoded from CC 99/98 (101/100) and 6/38/96/97; 7- or 14-bit |
@@ -345,7 +345,7 @@ carrying the parameter number, and treats them as one control:
 - The null RPN (127/127) deselects the parameter.
 - Data entry with nothing selected is an ordinary CC 6.
 
-The monitor lists the CCs that carry an NRPN greyed, marked *part of an NRPN or RPN*, next to the decoded message.
+The monitor lists the CCs that carry an NRPN grayed, marked *part of an NRPN or RPN*, next to the decoded message.
 
 AV Gen shows only the NRPN's **number**. Which synth parameter a number means differs from synth to synth, and AV Gen
 does not know it.
@@ -360,7 +360,7 @@ is changed. Open the Monitor and turn the knob:
   *Param Transmit*, *Knob Send*, *CC/NRPN Out* or *Local Control*. Set it to send CC or NRPN, check the MIDI channel,
   and check that MIDI out goes to the USB port or cable you are using. The synth's manual names the exact setting;
   AV Gen has no list of them.
-- **Rows appear, but greyed and marked as switched off**: tick the device on the Devices page.
+- **Rows appear, but grayed and marked as switched off**: tick the device on the Devices page.
 - **A mapping is marked *Hidden by*, *Replaced*, *For scene*, *Not in this scene* or *Device not
   connected***: the **State** column says why it does not apply.
 

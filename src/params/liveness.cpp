@@ -48,7 +48,7 @@ constexpr std::array<RuleInfo, 27> kRules{{
      "material/<program>/emissionIntensity where the program's emission comes only from its layers: key or "
      "route the layer's own material/<program>/layer/<i>/<name>/emissionIntensity instead (ADR-905)."},
     {"program-owns-emission", "route|track", "dead",
-     "A material's own emissive intensity, gain or colour on a surface whose program writes emission: the "
+     "A material's own emissive intensity, gain or color on a surface whose program writes emission: the "
      "program's output replaces it (ADR-179)."},
     {"program-not-uploaded", "route|track", "dead",
      "A parameter of a material program past the GPU table's eight slots: the program is never uploaded."},
@@ -58,7 +58,7 @@ constexpr std::array<RuleInfo, 27> kRules{{
      "multiplier on every kind of node, so it is live on any node that emits."},
     {"layer-emits-nothing", "route|track", "dead",
      "nodes/<terrain>/scatter/<layer>/emissionGain|hueOffset|emissiveFieldAmount on a scatter layer that emits "
-     "nothing (no emissive colour, no program that writes emission): the lane multiplies zero (ADR-926)."},
+     "nothing (no emissive color, no program that writes emission): the lane multiplies zero (ADR-926)."},
     {"no-field-named", "route|track", "dead",
      "A light-wave depth (a scatter layer's or a procedural node's emissiveFieldAmount) whose owner names no field, "
      "or a field the scene does not have: it multiplies nothing (ADR-926)."},

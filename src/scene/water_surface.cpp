@@ -10,7 +10,7 @@ using detail::StructHash;
 
 Result<void> WaterSettings::validate() const {
     if (!(shallow > 0.0f) || shallow > 10000.0f) {
-        return fail("water: shallow must be in (0, 10000] metres");
+        return fail("water: shallow must be in (0, 10000] meters");
     }
     if (roughness < 0.0f || roughness > 1.0f) {
         return fail("water: roughness must be in [0, 1]");
@@ -19,13 +19,13 @@ Result<void> WaterSettings::validate() const {
         return fail("water: emissiveIntensity must be in [0, 1000]");
     }
     if (!(clarity > 0.0f) || clarity > 1000.0f) {
-        return fail("water: clarity must be in (0, 1000] metres");
+        return fail("water: clarity must be in (0, 1000] meters");
     }
     if (maxOpacity < 0.0f || maxOpacity > 1.0f) {
         return fail("water: maxOpacity must be in [0, 1]");
     }
     if (edgeFade < 0.0f || edgeFade > 100.0f) {
-        return fail("water: edgeFade must be in [0, 100] metres");
+        return fail("water: edgeFade must be in [0, 100] meters");
     }
     if (fresnel < 0.0f || fresnel > 1.0f) {
         return fail("water: fresnel must be in [0, 1]");
@@ -40,7 +40,7 @@ Result<void> WaterSettings::validate() const {
         return fail("water: ripple must be in [0, 20]");
     }
     if (!(rippleScale > 0.0f) || rippleScale > 100.0f) {
-        return fail("water: rippleScale must be in (0, 100] cycles per metre");
+        return fail("water: rippleScale must be in (0, 100] cycles per meter");
     }
     if (rippleSpeed < 0.0f || rippleSpeed > 100.0f) {
         return fail("water: rippleSpeed must be in [0, 100]");
@@ -52,28 +52,28 @@ Result<void> WaterSettings::validate() const {
         return fail("water: foam must be in [0, 10]");
     }
     if (foamWidth < 0.0f || foamWidth > 100.0f) {
-        return fail("water: foamWidth must be in [0, 100] metres");
+        return fail("water: foamWidth must be in [0, 100] meters");
     }
     if (refraction < 0.0f || refraction > 20.0f) {
-        return fail("water: refraction must be in [0, 20] metres");
+        return fail("water: refraction must be in [0, 20] meters");
     }
     if (glow < 0.0f || glow > 100.0f) {
         return fail("water: glow must be in [0, 100]");
     }
     if (!(glowScale > 0.0f) || glowScale > 100.0f) {
-        return fail("water: glowScale must be in (0, 100] cycles per metre");
+        return fail("water: glowScale must be in (0, 100] cycles per meter");
     }
     if (glowCoverage < 0.0f || glowCoverage > 1.0f) {
         return fail("water: glowCoverage must be in [0, 1]");
     }
     if (glowDepth < 0.0f || glowDepth > 1000.0f) {
-        return fail("water: glowDepth must be in [0, 1000] metres");
+        return fail("water: glowDepth must be in [0, 1000] meters");
     }
     if (sparkle < 0.0f || sparkle > 100.0f) {
         return fail("water: sparkle must be in [0, 100]");
     }
     if (swell < 0.0f || swell > 100.0f) {
-        return fail("water: swell must be in [0, 100] metres");
+        return fail("water: swell must be in [0, 100] meters");
     }
     // ADR-985. Written as `!(inside)` so a NaN fails too.
     if (!(cascade >= 0.0f && cascade <= 10.0f)) {
@@ -81,13 +81,13 @@ Result<void> WaterSettings::validate() const {
     }
     // ADR-3182, ADR-3183. Written as `!(inside)` so a NaN fails too.
     if (!(flow >= 0.0f && flow <= 20.0f)) {
-        return fail("water: flow must be in [0, 20] metres per second");
+        return fail("water: flow must be in [0, 20] meters per second");
     }
     if (!(whitewater >= 0.0f && whitewater <= 4.0f)) {
         return fail("water: whitewater must be in [0, 4]");
     }
     if (!(wakeLength >= 0.5f && wakeLength <= 20.0f)) {
-        return fail("water: wakeLength must be in [0.5, 20] metres");
+        return fail("water: wakeLength must be in [0.5, 20] meters");
     }
     // ADR-3199
     if (!(splash >= 0.0f && splash <= 4.0f)) {
@@ -98,18 +98,18 @@ Result<void> WaterSettings::validate() const {
         return fail("water: tears must be in [0, 20]");
     }
     if (!(tearShear >= 0.0f && tearShear <= 8.0f)) {
-        return fail("water: tearShear must be in [0, 8] metres");
+        return fail("water: tearShear must be in [0, 8] meters");
     }
     if (!(tearCoverage >= 0.0f && tearCoverage <= 1.0f)) {
         return fail("water: tearCoverage must be in [0, 1]");
     }
     if (!(tearCell >= 0.05f && tearCell <= 50.0f)) {
-        return fail("water: tearCell must be in [0.05, 50] metres");
+        return fail("water: tearCell must be in [0.05, 50] meters");
     }
     // The seam field is sampled at the lattice's corners, so seams closer than two cells apart would be
     // sampled below their own frequency and break up into noise.
     if (!(tearSpacing >= 2.0f * tearCell && tearSpacing <= 2000.0f)) {
-        return fail("water: tearSpacing must be at least twice tearCell and at most 2000 metres");
+        return fail("water: tearSpacing must be at least twice tearCell and at most 2000 meters");
     }
     if (!(tearStretch >= 0.25f && tearStretch <= 20.0f)) {
         return fail("water: tearStretch must be in [0.25, 20]");
@@ -120,7 +120,7 @@ Result<void> WaterSettings::validate() const {
         return fail("water: tearDirection's angle must be within one turn either way (|radians| <= 6.2832)");
     }
     if (!(tearDrift >= -20.0f && tearDrift <= 20.0f)) {
-        return fail("water: tearDrift must be in [-20, 20] metres per second");
+        return fail("water: tearDrift must be in [-20, 20] meters per second");
     }
     if (!(tearWind >= 0.0f && tearWind <= 1.0f)) {
         return fail("water: tearWind must be in [0, 1]");
@@ -130,7 +130,7 @@ Result<void> WaterSettings::validate() const {
         return fail("water: ssr must be in [0, 1]");
     }
     if (!(ssrDistance >= 1.0f && ssrDistance <= 2000.0f)) {
-        return fail("water: ssrDistance must be in [1, 2000] metres");
+        return fail("water: ssrDistance must be in [1, 2000] meters");
     }
     if (!(ssrSteps >= 8.0f && ssrSteps <= 160.0f)) {
         return fail("water: ssrSteps must be in [8, 160]");
@@ -143,14 +143,14 @@ Result<void> WaterSettings::validate() const {
     }
     for (int i = 0; i < 3; ++i) {
         if (!(absorption[i] >= 0.0f && absorption[i] <= 100.0f)) {
-            return fail("water: absorption must be in [0, 100] per metre in each channel");
+            return fail("water: absorption must be in [0, 100] per meter in each channel");
         }
     }
     if (!(undulation >= 0.0f && undulation <= 20.0f)) {
         return fail("water: undulation must be in [0, 20]");
     }
     if (!(undulationScale > 0.0f && undulationScale <= 10.0f)) {
-        return fail("water: undulationScale must be in (0, 10] cycles per metre");
+        return fail("water: undulationScale must be in (0, 10] cycles per meter");
     }
     if (!(roughnessVariation >= 0.0f && roughnessVariation <= 1.0f)) {
         return fail("water: roughnessVariation must be in [0, 1]");
@@ -165,7 +165,7 @@ Result<void> WaterSettings::validate() const {
         return fail("water: tintPatches must be in [0, 1]");
     }
     if (!(tintPatchScale > 0.0f && tintPatchScale <= 10.0f)) {
-        return fail("water: tintPatchScale must be in (0, 10] cycles per metre");
+        return fail("water: tintPatchScale must be in (0, 10] cycles per meter");
     }
     // ADR-1643
     if (!(flowStreaks >= 0.0f && flowStreaks <= 20.0f)) {
@@ -175,7 +175,7 @@ Result<void> WaterSettings::validate() const {
         return fail("water: streakDensity must be in [0, 1]");
     }
     if (!(streakLength >= 0.5f && streakLength <= 200.0f)) {
-        return fail("water: streakLength must be in [0.5, 200] metres");
+        return fail("water: streakLength must be in [0.5, 200] meters");
     }
     if (!(streakLines >= 4.0f && streakLines <= 2000.0f)) {
         return fail("water: streakLines must be in [4, 2000]");
@@ -187,7 +187,7 @@ Result<void> WaterSettings::validate() const {
         return fail("water: streakHighlight must be in [0, 4]");
     }
     if (!(streakColorScale >= 0.001f && streakColorScale <= 10.0f)) {
-        return fail("water: streakColorScale must be in [0.001, 10] cycles per metre");
+        return fail("water: streakColorScale must be in [0.001, 10] cycles per meter");
     }
     // ADR-1650
     // ADR-2021

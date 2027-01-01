@@ -20,11 +20,11 @@ std::string denoiseVersion() {
 }
 
 Result<void> denoise(const DenoiseInput& in, std::vector<glm::vec3>& out) {
-    if (in.color == nullptr) return fail("pathtrace: denoise needs a colour buffer");
+    if (in.color == nullptr) return fail("pathtrace: denoise needs a color buffer");
     const std::size_t pixels = static_cast<std::size_t>(in.width) * in.height;
     if (pixels == 0) return fail("pathtrace: denoise needs a non-empty image");
     if (in.color->size() != pixels) {
-        return fail("pathtrace: denoise colour buffer is {} pixels but the image is {}x{}",
+        return fail("pathtrace: denoise color buffer is {} pixels but the image is {}x{}",
                     in.color->size(), in.width, in.height);
     }
     if (in.albedo != nullptr && in.albedo->size() != pixels) {

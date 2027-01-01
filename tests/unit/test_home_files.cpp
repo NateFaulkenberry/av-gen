@@ -43,7 +43,7 @@ std::uint8_t levelOf(const fs::path& file) {
 
 TEST_CASE("Home keeps a small picture of a project, made again only from another result", "[studio][home][home-files]") {
     const Place at;
-    const fs::path project = at.root / "Night Harbour" / "Night Harbour.json";
+    const fs::path project = at.root / "Night Harbor" / "Night Harbor.json";
     HomeFiles files(at.root / "pictures");
     CHECK_FALSE(files.picture(project).has_value());
     REQUIRE(files.waitIdle(kLong));

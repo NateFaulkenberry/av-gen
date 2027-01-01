@@ -537,7 +537,7 @@ constexpr EffectField kShared[] = {
                  "At 1 a gust front crossing the valley reaches this effect when it reaches\n"
                  "that place, and two effects subscribed to one field agree without anybody\n"
                  "typing the same number into both."),
-    colorField("groundColor", "Glow colour", GET(e.ground.color), SETC(e.ground.color))
+    colorField("groundColor", "Glow color", GET(e.ground.color), SETC(e.ground.color))
         .json("ground/color").main(),
 };
 
@@ -763,9 +763,9 @@ std::vector<RegistryFinding> checkRegistry() {
         const std::string subject = schema->key[0] != '\0' ? schema->key : "<unnamed>";
 
         if (schema->key[0] == '\0') {
-            say(subject, "key", "this kind has no serialisation key, so it cannot be written to a file");
+            say(subject, "key", "this kind has no serialization key, so it cannot be written to a file");
         } else if (!keys.insert(schema->key).second) {
-            say(subject, "key", "two kinds serialise under this key; a scene naming it loads as "
+            say(subject, "key", "two kinds serialize under this key; a scene naming it loads as "
                                 "whichever comes first");
         } else {
             const auto back = effectKindFromName(schema->key);
@@ -797,7 +797,7 @@ std::vector<RegistryFinding> checkRegistry() {
         }
         // ---- ADR-703: what a type must say about itself ----------------------------------------
         if (schema->description[0] == '\0') {
-            say(subject, "description", "no description, so the panel's help and the AI catalogue "
+            say(subject, "description", "no description, so the panel's help and the AI catalog "
                                         "have nothing to say about it");
         }
         if (schema->performance == PerformanceClass::Unset || schema->primaryCost == 0) {
@@ -885,7 +885,7 @@ std::vector<RegistryFinding> checkRegistry() {
                                               "clamps silently part-way along");
             }
             if (field.floorValue > field.ceilValue) {
-                say(subject, "range", where + " has a sanitise floor above its ceiling");
+                say(subject, "range", where + " has a sanitize floor above its ceiling");
             }
         }
 

@@ -13,7 +13,7 @@ const char* volumetricLightDeclineName(VolumetricLightDecline d) {
     case VolumetricLightDecline::Off: return "off";
     case VolumetricLightDecline::NoAir: return "no air (volumeDensity 0)";
     case VolumetricLightDecline::DensityField: return "the air names a density field, which the froxel grid does not carry";
-    case VolumetricLightDecline::ColorField: return "the air names a colour field, which the froxel grid does not carry";
+    case VolumetricLightDecline::ColorField: return "the air names a color field, which the froxel grid does not carry";
     }
     return "off";
 }

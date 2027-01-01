@@ -23,7 +23,7 @@ to hear the tempo. The beat is:
 
 Show setup and Perform have the same tempo beside **Tap** and **Beat 1 now**. Tap the beat to set the tempo; the first
 tap of a run is beat 1. **Beat 1 now** says that this instant is beat 1 of a bar. Both can be put on a pad or key. While
-a MIDI clock drives, the tempo and Tap are greyed and Beat 1 now moves the bar by whole beats.
+a MIDI clock drives, the tempo and Tap are grayed and Beat 1 now moves the bar by whole beats.
 
 There is nothing to switch on, and the `tempo source` choice does not apply while live. When a clock
 starts, stops or is unplugged the beat carries on from where it was: it is drawn onto the clock's
@@ -32,8 +32,8 @@ sending. MIDI Start is beat 1, and a song position with Continue is followed. Le
 
 ## Finding the beats of a song
 
-A loaded file is analysed as a whole. The analysis reads the
-**beat strength**: how fast each band's level rises, weighted towards the bass, where a kick or a bass
+A loaded file is analyzed as a whole. The analysis reads the
+**beat strength**: how fast each band's level rises, weighted toward the bass, where a kick or a bass
 note marks the beat.
 
 It first finds the tempo through the file: an estimate every second from the eight seconds around
@@ -76,7 +76,7 @@ seconds).
 ## The beat clock
 
 `audio.beat` fires with a new analysis frame, about 94 times a second. `beat.pulse` is the engine's
-clock: with a loaded file, the analysed beat grid read at the playhead (so a seek lands on the beat a
+clock: with a loaded file, the analyzed beat grid read at the playhead (so a seek lands on the beat a
 play reaches); while live, the live clock above, and `audio.beat`, `audio.beatPhase` and
 `audio.tempo` carry the same clock.
 

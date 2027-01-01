@@ -3727,7 +3727,7 @@ Result<ProceduralGeometry> ProceduralGeometry::fromJson(const json& root) {
         AVGEN_PROC_READ(g.emissiveFieldAmount, "emissiveFieldAmount", readFloat);
         AVGEN_PROC_READ(g.normalStep, "normalStep", readFloat);
         if (!(g.normalStep >= 0.0f) || !std::isfinite(g.normalStep)) {
-            return fail("'normalStep' must be >= 0 metres");
+            return fail("'normalStep' must be >= 0 meters");
         }
         AVGEN_PROC_READ(g.extraLane, "extraLane", readString);
     }
@@ -3926,8 +3926,8 @@ Result<ProceduralGeometry> ProceduralGeometry::fromJson(const json& root) {
                     if (!mj.is_object() || !mj.contains("width") || !mj.at("width").is_number() ||
                         (mj.contains("ratio") && !mj.at("ratio").is_number_integer()) ||
                         (mj.contains("pitch") && !mj.at("pitch").is_number())) {
-                        return fail("'distribution.generator.morph' must be {width (metres), ratio (integer), pitch "
-                                    "(metres)}");
+                        return fail("'distribution.generator.morph' must be {width (meters), ratio (integer), pitch "
+                                    "(meters)}");
                     }
                     for (const auto& [key, value] : mj.items()) {
                         if (key != "width" && key != "ratio" && key != "pitch") {

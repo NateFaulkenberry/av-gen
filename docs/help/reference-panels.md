@@ -45,7 +45,7 @@ walks, turns, pauses and chooses where to go, headed by what owns it.
   long it **stays at its post**, and how much it **hurries** toward or away from an event.
 
 The same controls are in **Inspect** (search for the character, or open **All values**) under **Characters**, one heading
-per character and behaviour.
+per character and behavior.
 
 ### Effects
 
@@ -82,7 +82,7 @@ its routes moving it. An aurora's **Advanced → Ribbons** turns its curtains in
 broad sheets that arch and swirl across the sky, with bright curving lower edges and rays rising from them.
 **Altitude** is how high the lower edges hang, **Fold size** how broad a swirl is, **Sheet width**, **Swirl** and
 **Edge variation** shape them, **Quality** is the number of planes marched (48 offline, 16-24 live) and **Fade
-distance** how far towards the horizon they reach. The colours, height, opacity, edge brightness, filaments,
+distance** how far toward the horizon they reach. The colors, height, opacity, edge brightness, filaments,
 speeds and audio all still apply. **Pulse** sends one front of light climbing the ribbons: at 1 it
 stands on the lower edges, and as it falls to 0 it rises a curtain height and fades. Route an envelope onto it (the
 kick); **Pulse brightness**, **Pulse widening** and **Pulse width** shape it. Live, the quality ladder marches fewer

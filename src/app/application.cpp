@@ -293,7 +293,7 @@ std::string usageText() {
            "                      scene-file edits reach them again\n"
            "  --list-audio-devices, --list-midi   enumerate inputs and exit (audio: id, channels per\n"
            "                      Core Audio stream, rate)\n"
-           "  --input-sources <n>  analyse channels 1..n of the --input device as stem.in<c>.*; overrides\n"
+           "  --input-sources <n>  analyze channels 1..n of the --input device as stem.in<c>.*; overrides\n"
            "                      the saved channel map; or named: <key>@<channel>[:<role>],... (role drums, bass,\n"
            "                      synth, vocal, other; e.g. drums@2:drums: channel 2 as stem.drums.*)\n"
            "  --input-meter <device> [s]  every input channel's peak once a second for s seconds (default\n"
@@ -427,7 +427,7 @@ std::string usageText() {
            "                      last two render at the project's output aspect ratio\n"
            "  --aov <list>        offline render only: write auxiliary passes beside the frames as\n"
            "                      scene-linear EXRs. normal (xyz + roughness in alpha), emission,\n"
-           "                      depth (metres), velocity, id, shadow (directional visibility of\n"
+           "                      depth (meters), velocity, id, shadow (directional visibility of\n"
            "                      lights 0/1/2, recomputed at full resolution; refused\n"
            "                      on a scene with no directional light). Comma separated.\n"
            "  --post-stages <dir> offline render only: write every intermediate the post chain\n"
@@ -480,7 +480,7 @@ std::string usageText() {
            "                      shadowCascadeSlices, shadowCasters, lights (each light's\n"
            "                      emitter, direction and the sphere of influence past which the\n"
            "                      froxel pass stops evaluating it), lightClusters (the froxel\n"
-           "                      grid, coloured by how many lights reach each occupied froxel).\n"
+           "                      grid, colored by how many lights reach each occupied froxel).\n"
            "                      Works in --render, where there is no panel to switch them on\n"
            "  --debug-target <t>  display an auxiliary render target: normal|roughness|velocity|\n"
            "                      emission|ids|occlusion|depth|linear depth|depth edges|\n"
@@ -513,7 +513,7 @@ std::string usageText() {
            "                      frames, so it perturbs the wall clock and the record says so\n"
            "  --headless          no window: offline mode, fixed-step clock, precomputed analysis\n"
            "  --fps <n>           offline frame rate (default 60)\n"
-           "  --size <w>x<h>      window size in points (default: open maximised)\n"
+           "  --size <w>x<h>      window size in points (default: open maximized)\n"
            "  --log <level>       trace|debug|info|warn|error\n"
            "  --help\n" +
            liveProfileUsage();
@@ -4823,7 +4823,7 @@ bool Application::installScriptedClaude() {
     ai::ClaudeSetup setup;
     setup.executable = fake;
     setup.configDir = aiScriptConfigDir_;
-    setup.account = "script";
+    setup.account = "Alex"; // a made-up name: pictures of the app show it
     setup.extraEnvironment = {{"AVGEN_FAKE_CLAUDE_SCRIPT", script.string()}};
     ai_->setClaude(std::move(setup));
     (void)ai_->setAssistant(ai::AssistantKind::Claude); // the script is a `claude`'s, whatever the person uses
@@ -4896,7 +4896,7 @@ int Application::runAiTask() {
         log::info("ai: changed {}", target);
     }
     log::info("ai: {} -- {} tool call(s), {} value(s) changed{}",
-              outcome.success ? "completed" : (outcome.cancelled ? "cancelled" : "failed"),
+              outcome.success ? "completed" : (outcome.cancelled ? "canceled" : "failed"),
               outcome.toolCalls, outcome.changedTargets.size(),
               outcome.rolledBack ? ", rolled back" : "");
     if (!outcome.summary.empty()) {
@@ -10956,7 +10956,7 @@ int Application::runLive() {
                    stderr);
         if (core::interactions().overlaps() > 0) {
             log::warn("latency: {} overlapping interaction(s) -- two were in flight at once, which "
-                      "the main thread's serialisation says cannot happen. The older record of each "
+                      "the main thread's serialization says cannot happen. The older record of each "
                       "pair was discarded rather than merged.",
                       core::interactions().overlaps());
         }

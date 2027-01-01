@@ -426,7 +426,7 @@ terms() {
     say "• It is not meant for production, paid work or a show you cannot afford to lose."
     say "• Projects made today may not open the same way in a later version."
     say "• Scenes can flash quickly. Take care if you or your audience are sensitive to flashing light."
-    say "• It comes as it is, without warranty (MIT licence)."
+    say "• It comes as it is, without warranty (MIT license)."
     gap
     say "The installer explains each tool and asks before it installs anything. It may ask for your"
     say "Mac password; macOS asks for that, and nothing shows while you type. You can stop with"
@@ -923,7 +923,7 @@ houdini_step() {
     step "Houdini Apprentice (optional, free)"
     say "The assistant can use Houdini for complex shapes: crystals, broken stone, simulations."
     say "Apprentice is SideFX's free edition. It is for ${B}non-commercial work only${R} and needs a free"
-    say "SideFX account. Its licence renews every month, online. It takes several GB."
+    say "SideFX account. Its license renews every month, online. It takes several GB."
     gap
     if [ $REHEARSE = 0 ] && [ -x "$HYTHON" ]; then good "Houdini"
     elif yes_no app_houdini "Set up Houdini Apprentice? SideFX's site opens; it only downloads after you sign in." no; then
@@ -938,8 +938,8 @@ houdini_step() {
         [ $REHEARSE = 1 ] || [ -x "$HYTHON" ] || { warn "Houdini is not in its usual place yet. AV Gen picks it up when it is."; return; }
     else say "Skipped."; return; fi
     if [ $REHEARSE = 0 ]; then
-        if job houdini-licence "Houdini's licence" "\"$HYTHON\" -c 'import hou; print(hou.licenseCategory())'"; then :; else
-            say "Open Houdini once and let it install the Apprentice licence, then run: bash install.sh check"
+        if job houdini-licence "Houdini's license" "\"$HYTHON\" -c 'import hou; print(hou.licenseCategory())'"; then :; else
+            say "Open Houdini once and let it install the Apprentice license, then run: bash install.sh check"
         fi
     fi
 }
@@ -990,7 +990,7 @@ extras() {
     [ $WAY = build ] && build_extras
     gap
     say "${B}Movement from video${R} (NVIDIA's GEM-X, about 9 GB) turns a video of a person into movement for a"
-    say "3D character. It runs on this Mac. It has licences from NVIDIA and Meta that you must read and"
+    say "3D character. It runs on this Mac. It has licenses from NVIDIA and Meta that you must read and"
     say "agree to yourself, so AV Gen installs it from its own window:"
     say "Settings > Filmed takes > Install."
     pause
@@ -1004,7 +1004,7 @@ build_extras() {
     say "${B}Denoiser${R} (Intel Open Image Denoise, free, about 51 MB) cleans up path-traced pictures."
     yes_no denoiser "Include it in the build?" yes
     gap
-    say "${B}Beat finder${R} (Beat This!, MIT licence) finds beats and bars in songs more accurately. AV Gen has"
+    say "${B}Beat finder${R} (Beat This!, MIT license) finds beats and bars in songs more accurately. AV Gen has"
     say "its own without it. It downloads PyTorch to prepare the model: a few GB, and it needs Apple's"
     say "full Xcode."
     if [ $REHEARSE = 1 ] || /usr/bin/xcrun --find coremlcompiler >/dev/null 2>&1; then
@@ -1232,7 +1232,7 @@ check_apps() {
         probe 0 "The Blender connector" "run bash install.sh again and say yes to it" connector_ok
     fi
     if wanted houdini && [ $REHEARSE = 0 ] && [ -x "$HYTHON" ]; then
-        probe 0 "Houdini has a licence" "open Houdini once and install the Apprentice licence" "$HYTHON" -c 'import hou; hou.licenseCategory()'
+        probe 0 "Houdini has a license" "open Houdini once and install the Apprentice license" "$HYTHON" -c 'import hou; hou.licenseCategory()'
     fi
 }
 
@@ -1403,7 +1403,7 @@ Make a simple live scene that runs smoothly on this Mac. No imported models, and
 Blender or Houdini.
 
 A night landscape of dark glass hills that fills the whole frame to the horizon, with soft mist
-between them and a sky of slow colour. The camera drifts forward gently and never stops.
+between them and a sky of slow color. The camera drifts forward gently and never stops.
 
 Live audio input:
 - Bass makes the hills glow from inside, slowly up and down.

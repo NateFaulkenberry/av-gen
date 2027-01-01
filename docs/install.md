@@ -61,7 +61,7 @@ each stop. It never waits for typing.
 | `@@FAIL reason` | 1 | Explain it and help. Logs are in `~/.avgen-install/log` |
 | `@@DONE` | 0 | Show the person the first-run steps, the first scene prompt and the tips |
 
-Never ask for a password in the chat, never sign in for the person, and never accept a licence or a risk
+Never ask for a password in the chat, never sign in for the person, and never accept a license or a risk
 for them. Do not get around a failed minimum requirement without their yes.
 
 ## Afterwards

@@ -180,8 +180,8 @@ if [ -e "$MODEL" ]; then
     pin="$(sed -n 's/.*kShippedWeightsSha256 = "\([0-9a-f]*\)".*/\1/p' "$ROOT/src/music/providers/beat_this_model.hpp")"
     [ "$(shasum -a 256 "$MODEL/BeatThis.mlmodelc/weights/weight.bin" | cut -d' ' -f1)" = "$pin" ] \
         || die "the Beat This! weights are not the ones the app accepts"
-    grep -q '^## Beat This! (model weights' "$RES/THIRD-PARTY.md" || die "THIRD-PARTY.md has no Beat This! licence"
-    echo "  ok: the Beat This! model, with its licence"
+    grep -q '^## Beat This! (model weights' "$RES/THIRD-PARTY.md" || die "THIRD-PARTY.md has no Beat This! license"
+    echo "  ok: the Beat This! model, with its license"
 elif [ "$REQUIRE_MUSIC" = 1 ]; then
     die "no Beat This! model in the app (tools/models/fetch_beat_this.py writes models/beat_this)"
 else

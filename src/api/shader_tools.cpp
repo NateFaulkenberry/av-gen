@@ -146,7 +146,7 @@ std::optional<ToolResult> readInputValues(const json& given, const shaders::Shad
                 numbers.push_back(c.get<double>());
             } else {
                 return refuse(ToolErrorCode::InvalidArguments, fmt::format("input '{}' takes numbers", key),
-                              "a number, true/false, or an array of numbers (a colour is [r, g, b, a])",
+                              "a number, true/false, or an array of numbers (a color is [r, g, b, a])",
                               json{{"field", "inputs." + key}});
             }
         }
@@ -225,7 +225,7 @@ ai::ToolAnnotations editAnnotations(const char* why) {
 constexpr const char* kContract =
     "A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, "
     "then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top "
-    "left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, "
+    "left; return linear HDR color). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, "
     "sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, "
     "onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; "
     "inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum "
@@ -240,10 +240,10 @@ constexpr const char* kContract =
     "times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger "
     "than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. "
     "Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the "
-    "scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world "
+    "scene) adds sceneDistance(uv) (meters from the camera), scenePosition(uv) (world position), sceneRay(uv) (world "
     "direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = "
     "distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin "
-    "metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. "
+    "meters in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. "
     "Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, "
     "and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never "
     "an average, so an edge has no false distances; do not blur or average distances yourself.";
@@ -263,7 +263,7 @@ std::optional<ToolResult> refuseBackgroundDepth(const std::string& name, shaders
 constexpr const char* kOverContract =
     " AN EFFECT ON WORDS or on a shape: a layer that declares one input {\"NAME\": \"words\", \"TYPE\": \"image\"} has the stage over "
     "and redraws one layer of overlay.list, which `images` names: {\"words\": \"title\"}. The texture `words` holds that layer "
-    "alone over the whole frame, sharp at the output's size, in display colours (0 to 1, not linear, no bloom) multiplied by "
+    "alone over the whole frame, sharp at the output's size, in display colors (0 to 1, not linear, no bloom) multiplied by "
     "their alpha, and 0 where it is empty; mainImage returns the same kind of value, drawn where the layer was in place of it. "
     "Move, repeat or cut it by reading at another uv; scale all four numbers to fade a part; add rgb with little alpha for a glow. "
     "Its opacity means how much of the effect: at 0 the layer shows as it is, at 1 the effect alone. Several on one layer apply in "
@@ -271,14 +271,14 @@ constexpr const char* kOverContract =
 
 constexpr const char* kSurfaceContract =
     " A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself "
-    "(skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: "
+    "(skin that ripples, facets that shift color, glowing veins). Its body defines fn surface(p: SurfacePoint, base: "
     "Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's "
     "own material at that point with its textures applied: change what you want and return it; the engine then lights it, "
     "with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, "
-    "opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own "
-    "space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface "
+    "opacity, occlusion and normal (world space). SurfacePoint has position (world, meters), local (the model's own "
+    "space: stays with it as it moves), normal, view (toward the camera), uv, distance and pixel (meters of surface "
     "under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a "
-    "height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world "
+    "height h in meters and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world "
     "space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; "
     "there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline "
     "does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and "
@@ -396,7 +396,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         tool.definition.description =
             std::string("Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a "
                         "look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly "
-                        "or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is "
+                        "or watercolor treatment, a glow pattern of your own, an effect driven by the music. `source` is "
                         "the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the "
                         "default: over the scene before tone mapping), late (after the trails and temporal effects) or "
                         "background (behind the scene, drawn where nothing else is). The static checks run at once: a "

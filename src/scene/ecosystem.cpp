@@ -127,7 +127,7 @@ Result<void> EmitterLayer::validate() const {
         }
     }
     if (!finite3(color) || !finite3(excitedColor)) {
-        return fail("ecosystem layer '{}': colours must be finite", name);
+        return fail("ecosystem layer '{}': colors must be finite", name);
     }
     if (intensity < 0.0f || excitedIntensity < 0.0f || size <= 0.0f || maxDistance <= 0.0f || nearFade < 0.0f ||
         breathRate < 0.0f ||
@@ -419,8 +419,8 @@ EcosystemParameters registerEcosystemParameters(params::ParameterSet& params, co
         std::string group = prefix + l.name;
         Reg r{params, layer, group};
         r.b("enabled", "on", l.enabled);
-        r.c("color", "colour at rest", l.color);
-        r.c("excitedColor", "colour when excited (fluorescence)", l.excitedColor);
+        r.c("color", "color at rest", l.color);
+        r.c("excitedColor", "color when excited (fluorescence)", l.excitedColor);
         r.f("intensity", "rest glow (x scene white)", l.intensity, 0.0f, 1000.0f, 0.0f, 4.0f);
         r.f("excitedIntensity", "glow at full response", l.excitedIntensity, 0.0f, 10000.0f, 0.0f, 40.0f);
         r.f("size", "point size (x template radius)", l.size, 0.01f, 100.0f, 0.1f, 4.0f);
@@ -437,7 +437,7 @@ EcosystemParameters registerEcosystemParameters(params::ParameterSet& params, co
         r.f("sparsity", "dark at rest", l.sparsity, 0.0f, 1.0f, 0.0f, 1.0f);
         r.f("maxDistance", "visible to (m)", l.maxDistance, 1.0f, 100000.0f, 10.0f, 2000.0f);
         r.f("nearFade", "fades out nearer than (m)", l.nearFade, 0.0f, 1000.0f, 0.0f, 20.0f);
-        r.f("iridescence", "diffraction (travelling spectrum)", l.iridescence, 0.0f, 1.0f, 0.0f, 1.0f);
+        r.f("iridescence", "diffraction (traveling spectrum)", l.iridescence, 0.0f, 1.0f, 0.0f, 1.0f);
         r.f("iridescenceScale", "spectral cycles along the organism", l.iridescenceScale, 0.0f, 100.0f, 0.0f, 8.0f);
         r.f("iridescenceSpeed", "spectrum travel (cycles/s)", l.iridescenceSpeed, -100.0f, 100.0f, -4.0f, 4.0f);
         r.f("bob", "drift (m)", l.bob, 0.0f, 100.0f, 0.0f, 4.0f);

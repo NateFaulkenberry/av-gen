@@ -27,7 +27,7 @@ week they ship, which is the one thing this Help system is not allowed to do.
 - Grouping
 - Undo and redo
 - Asset placement and the brush
-- The inspector's editing behaviour
+- The inspector's editing behavior
 
 ## What is safe to say today
 

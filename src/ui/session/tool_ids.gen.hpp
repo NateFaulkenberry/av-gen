@@ -9,13 +9,13 @@
 
 namespace avgen::ui::session::tool {
 
-// The API level of the catalogue this header was generated from (`api::kApiLevel` then).
+// The API level of the catalog this header was generated from (`api::kApiLevel` then).
 inline constexpr int kCatalogueApiLevel = 4;
 
 inline constexpr ToolId capability_list{.name = "capability.list", .domain = "capability", .execClass = ExecClass::Read, .readOnly = true, .since = 1};
 inline constexpr ToolId capability_list_tools{.name = "capability.list_tools", .domain = "capability", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId project_get_state{.name = "project.get_state", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
-inline constexpr ToolId project_create_snapshot{.name = "project.create_snapshot", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
+inline constexpr ToolId project_create_snapshot{.name = "project.create_snapshot", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "it serializes the whole document"};
 inline constexpr ToolId project_list_snapshots{.name = "project.list_snapshots", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .since = 1};
 inline constexpr ToolId project_restore_snapshot{.name = "project.restore_snapshot", .domain = "project", .execClass = ExecClass::Structural, .mutatesProject = true, .destructive = true, .undoable = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a structural edit rebuilds the scene, which stalls the live frame"};
 inline constexpr ToolId project_list{.name = "project.list", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
@@ -130,7 +130,7 @@ inline constexpr ToolId transaction_commit{.name = "transaction.commit", .domain
 inline constexpr ToolId transaction_rollback{.name = "transaction.rollback", .domain = "transaction", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId transaction_status{.name = "transaction.status", .domain = "transaction", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId project_changes{.name = "project.changes", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
-inline constexpr ToolId project_diff_saved{.name = "project.diff_saved", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
+inline constexpr ToolId project_diff_saved{.name = "project.diff_saved", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "it serializes the whole document"};
 inline constexpr ToolId transport_get_policy{.name = "transport.get_policy", .domain = "transport", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId transport_set_policy{.name = "transport.set_policy", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId transport_step{.name = "transport.step", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a step moves the show's own clock"};
@@ -195,8 +195,8 @@ inline constexpr ToolId timeline_fold{.name = "timeline.fold", .domain = "timeli
 inline constexpr ToolId timeline_organise{.name = "timeline.organise", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
 inline constexpr ToolId camera_check_route{.name = "camera.check_route", .domain = "camera", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "it walks every instance of the scene, which stalls the live frame"};
 inline constexpr ToolId camera_set_path{.name = "camera.set_path", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the camera the audience is watching"};
-inline constexpr ToolId document_get{.name = "document.get", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
-inline constexpr ToolId document_read{.name = "document.read", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
+inline constexpr ToolId document_get{.name = "document.get", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it serializes the whole document"};
+inline constexpr ToolId document_read{.name = "document.read", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it serializes the whole document"};
 inline constexpr ToolId document_schema{.name = "document.schema", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2};
 inline constexpr ToolId document_validate{.name = "document.validate", .domain = "document", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId document_patch{.name = "document.patch", .domain = "document", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a structural edit rebuilds the scene, which stalls the live frame"};
@@ -225,7 +225,7 @@ inline constexpr ToolId midi_add_key_mappings{.name = "midi.add_key_mappings", .
 inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
-// Every tool, in catalogue order.
+// Every tool, in catalog order.
 inline constexpr std::array<ToolId, 212> kAll{
     capability_list,
     capability_list_tools,

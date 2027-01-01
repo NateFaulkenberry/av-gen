@@ -84,7 +84,7 @@ TEST_CASE("Perform's controls are whole at every size", "[ui][perform][perform-l
         perform.host.setList = [&] {
             st::SetListView v;
             if (shot.showing) {
-                v.rows = {{.index = 0, .name = "Night Harbour", .current = true, .canCue = false}, {.index = 1, .name = "Glass Garden"},
+                v.rows = {{.index = 0, .name = "Night Harbor", .current = true, .canCue = false}, {.index = 1, .name = "Glass Garden"},
                           {.index = 2, .name = "Tidal", .status = "file not found", .tone = st::Tone::Warn, .canCue = false}};
                 v.canNext = true;
             }
@@ -99,7 +99,7 @@ TEST_CASE("Perform's controls are whole at every size", "[ui][perform][perform-l
             REQUIRE(engine.applyProjectBlocks({{"sources", nlohmann::json::parse(R"([{"kind": "macro", "name": "knobs",
                 "settings": {"knobs": [{"name": "flash", "default": 0}, {"name": "rain", "default": 1}, {"name": "look", "default": 0}]}}])")}}).has_value());
             REQUIRE(engine.applyProjectBlocks({{"performControls", nlohmann::json::parse(R"([
-                {"parameter": "macros/look", "label": "Look", "as": "choices", "choices": [{"name": "Harbour", "value": 0}, {"name": "Neon", "value": 0.5}]},
+                {"parameter": "macros/look", "label": "Look", "as": "choices", "choices": [{"name": "Harbor", "value": 0}, {"name": "Neon", "value": 0.5}]},
                 {"parameter": "post/bloom/intensity", "label": "Glow"},
                 {"parameter": "macros/rain", "label": "Rain", "as": "switch"},
                 {"parameter": "macros/flash", "label": "Flash", "as": "button"}])")}}).has_value());

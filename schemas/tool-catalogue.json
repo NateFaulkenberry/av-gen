@@ -248,7 +248,7 @@
         "expensive": false,
         "idempotent": true,
         "liveShow": "never",
-        "liveShowWhy": "it serialises the whole document",
+        "liveShowWhy": "it serializes the whole document",
         "mutatesProject": false,
         "mutatesSession": false,
         "permissions": [],
@@ -2114,7 +2114,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The entities in the scene: what each one drives, the behaviours it runs, how many reactions it carries, and the profile it was built from. Reactions are what a music field scales, so an entity with none is one a field cannot affect.",
+      "description": "The entities in the scene: what each one drives, the behaviors it runs, how many reactions it carries, and the profile it was built from. Reactions are what a music field scales, so an entity with none is one a field cannot affect.",
       "domain": "entity",
       "inputSchema": {
         "additionalProperties": false,
@@ -2226,7 +2226,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put a music influence field in the scene. It scales the depth of the reactions its governed entities already have, so the same `audio.bass -> emissiveGain` an author wrote becomes spatial: full strength at the centre, nothing at the edge, smooth between. Give it a `source` to make it follow a node or entity -- a character carrying the music with them -- and `tags` to say which entities it governs.",
+      "description": "Put a music influence field in the scene. It scales the depth of the reactions its governed entities already have, so the same `audio.bass -> emissiveGain` an author wrote becomes spatial: full strength at the center, nothing at the edge, smooth between. Give it a `source` to make it follow a node or entity -- a character carrying the music with them -- and `tags` to say which entities it governs.",
       "domain": "field",
       "inputSchema": {
         "additionalProperties": false,
@@ -2252,7 +2252,7 @@
             "type": "string"
           },
           "radius": {
-            "description": "Reach in metres (default 12)",
+            "description": "Reach in meters (default 12)",
             "type": "number"
           },
           "source": {
@@ -2411,7 +2411,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put an object in the scene: a glTF asset, an empty Group to parent things to, or a scatter (one model copied to many placements). `asset` is an asset://project/ id (what asset.import returns) or a path; a relative path resolves against the open project's folder, never the working directory. It is resolved against the folders this session may read, so a model that is not reachable is refused here rather than becoming a node that renders nothing. A scatter takes `points`, a placements file ({\"points\": [[px, py, pz, qx, qy, qz, qw, sx, sy, sz], ...]}, metres, Y up, at most 65536; what Houdini's avgen_export_points writes): the model is drawn once per placement as GPU instances, culled off screen, each of its materials over the same placements, and the placements are saved in the scene. Reports the node's world bounds, read back from the built node.",
+      "description": "Put an object in the scene: a glTF asset, an empty Group to parent things to, or a scatter (one model copied to many placements). `asset` is an asset://project/ id (what asset.import returns) or a path; a relative path resolves against the open project's folder, never the working directory. It is resolved against the folders this session may read, so a model that is not reachable is refused here rather than becoming a node that renders nothing. A scatter takes `points`, a placements file ({\"points\": [[px, py, pz, qx, qy, qz, qw, sx, sy, sz], ...]}, meters, Y up, at most 65536; what Houdini's avgen_export_points writes): the model is drawn once per placement as GPU instances, culled off screen, each of its materials over the same placements, and the placements are saved in the scene. Reports the node's world bounds, read back from the built node.",
       "domain": "scene",
       "inputSchema": {
         "additionalProperties": false,
@@ -3036,7 +3036,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Set a parameter's base value. Accepts a number for a scalar, or an array with one entry per component for a vector or colour. Values outside the parameter's hard range are clamped and the result says so. If a timeline track or a modulation route is overwriting this value every frame, the result says that too -- a set that is silently overridden looks exactly like a set that worked. To set several parameters, make one environment.set call with {values: {path: value}} (it takes any parameter path) instead of many of these.",
+      "description": "Set a parameter's base value. Accepts a number for a scalar, or an array with one entry per component for a vector or color. Values outside the parameter's hard range are clamped and the result says so. If a timeline track or a modulation route is overwriting this value every frame, the result says that too -- a set that is silently overridden looks exactly like a set that worked. To set several parameters, make one environment.set call with {values: {path: value}} (it takes any parameter path) instead of many of these.",
       "domain": "parameter",
       "inputSchema": {
         "additionalProperties": false,
@@ -3834,7 +3834,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Place the camera. Position and target are world-space metres; fovDegrees is the vertical field of view. The camera must be in free mode for an explicit pose to have any effect, so this switches it there and tells you it did. Pass mode explicitly to override.",
+      "description": "Place the camera. Position and target are world-space meters; fovDegrees is the vertical field of view. The camera must be in free mode for an explicit pose to have any effect, so this switches it there and tells you it did. Pass mode explicitly to override.",
       "domain": "camera",
       "inputSchema": {
         "additionalProperties": false,
@@ -4653,7 +4653,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Set several parameters in one call. This is how an atmosphere is changed (fog, sun and sky colour move together or the result looks wrong), and it takes any parameter path, not only the environment's. Each entry is a path and its new value. Unknown paths are reported rather than ignored.",
+      "description": "Set several parameters in one call. This is how an atmosphere is changed (fog, sun and sky color move together or the result looks wrong), and it takes any parameter path, not only the environment's. Each entry is a path and its new value. Unknown paths are reported rather than ignored.",
       "domain": "environment",
       "inputSchema": {
         "additionalProperties": false,
@@ -4763,7 +4763,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The material parameters this scene exposes: per-node emissive boost and roughness scale, and for procedural nodes the per-part tint, emissive colour, emissive gain, roughness and opacity; textureOverrides lists the maps material.set_textures gave a model's materials; for procedural nodes and SDF objects also material/thinFilm/* (oxide thickness in nm, 0 = off: about 25 straw, 48 bronze, 55 purple, 65 blue at ior 2.4) and material/anisotropy/* (strength -1..1, 0 = off; rotation in radians) (ADR-1143). Emissive colour is HDR -- values well above 1 are correct and are what makes something glow.",
+      "description": "The material parameters this scene exposes: per-node emissive boost and roughness scale, and for procedural nodes the per-part tint, emissive color, emissive gain, roughness and opacity; textureOverrides lists the maps material.set_textures gave a model's materials; for procedural nodes and SDF objects also material/thinFilm/* (oxide thickness in nm, 0 = off: about 25 straw, 48 bronze, 55 purple, 65 blue at ior 2.4) and material/anisotropy/* (strength -1..1, 0 = off; rotation in radians) (ADR-1143). Emissive color is HDR -- values well above 1 are correct and are what makes something glow.",
       "domain": "material",
       "inputSchema": {
         "additionalProperties": false,
@@ -5617,7 +5617,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Copy a stem (one part of the song: drums, bass, ...) into the open project's audio/ folder, record it in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it. Use it only when the person asked for this sound in this project, never to test a music link, a meter or anything else: if the project has no audio of its own, say there is nothing to test against.",
+      "description": "Copy a stem (one part of the song: drums, bass, ...) into the open project's audio/ folder, record it in assets/manifest.json, and analyze it beside the mix. A stem is analysis only -- never played or mixed -- and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and never changed by a relabel. `role` (default other) is the artist's statement of what the stem is, never inferred; role.<role>.* follows the first stem of each role. Importing the same bytes again reuses the project's copy. One undoable edit (assets.stems): a rollback or an undo takes the stem out of the list, and the copied file stays in the project's assets unless a rolled-back transaction made it and nothing names it. Use it only when the person asked for this sound in this project, never to test a music link, a meter or anything else: if the project has no audio of its own, say there is nothing to test against.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
@@ -5689,11 +5689,11 @@
             "additionalProperties": false,
             "properties": {
               "analysed": {
-                "description": "The stem was decoded and analysed; false publishes stem.<key>.active 0",
+                "description": "The stem was decoded and analyzed; false publishes stem.<key>.active 0",
                 "type": "boolean"
               },
               "channels": {
-                "description": "Channel count (analysed as mono; width needs two)",
+                "description": "Channel count (analyzed as mono; width needs two)",
                 "type": "integer"
               },
               "diagnostics": {
@@ -5740,7 +5740,7 @@
                 "type": "number"
               },
               "sampleRate": {
-                "description": "Hz, the file's own (stems are analysed at their own rate)",
+                "description": "Hz, the file's own (stems are analyzed at their own rate)",
                 "type": "integer"
               },
               "silent": {
@@ -5934,11 +5934,11 @@
                   "additionalProperties": false,
                   "properties": {
                     "analysed": {
-                      "description": "The stem was decoded and analysed; false publishes stem.<key>.active 0",
+                      "description": "The stem was decoded and analyzed; false publishes stem.<key>.active 0",
                       "type": "boolean"
                     },
                     "channels": {
-                      "description": "Channel count (analysed as mono; width needs two)",
+                      "description": "Channel count (analyzed as mono; width needs two)",
                       "type": "integer"
                     },
                     "diagnostics": {
@@ -5985,7 +5985,7 @@
                       "type": "number"
                     },
                     "sampleRate": {
-                      "description": "Hz, the file's own (stems are analysed at their own rate)",
+                      "description": "Hz, the file's own (stems are analyzed at their own rate)",
                       "type": "integer"
                     },
                     "silent": {
@@ -7873,7 +7873,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Record one thing in the picture that the person has said is right, in their own words. Only when they have said so: never on your own judgement, and never because a review passed it. It keeps a reviewer or an agent from reopening the thing on its own; it locks nothing, and the person's newest request always wins. The same thing again renews its entry. Undoing a request does not take an approval back; project.withdraw_approval does. The list is in project.get_state (`approved`) and in Studio's Overview, where the person can remove an entry.",
+      "description": "Record one thing in the picture that the person has said is right, in their own words. Only when they have said so: never on your own judgment, and never because a review passed it. It keeps a reviewer or an agent from reopening the thing on its own; it locks nothing, and the person's newest request always wins. The same thing again renews its entry. Undoing a request does not take an approval back; project.withdraw_approval does. The list is in project.get_state (`approved`) and in Studio's Overview, where the person can remove an entry.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -8621,7 +8621,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalogue (director.inspect_capabilities, \"reactive\"): routes at three levels -- the mix's attacks on small things, the beat and the bar on the heroes (each hero its own layer, timing and amplitude), the section on the world's light, fog, wind and colour -- with staggered delays and depth that follows the section. Returns the plan (its \"routes\" and \"sources\"), the music's layers, a summary and what was left alone and why. Changes nothing: edit the plan if the request asks for something else, then director.propose_plan it for the person's approval.",
+      "description": "The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalog (director.inspect_capabilities, \"reactive\"): routes at three levels -- the mix's attacks on small things, the beat and the bar on the heroes (each hero its own layer, timing and amplitude), the section on the world's light, fog, wind and color -- with staggered delays and depth that follows the section. Returns the plan (its \"routes\" and \"sources\"), the music's layers, a summary and what was left alone and why. Changes nothing: edit the plan if the request asks for something else, then director.propose_plan it for the person's approval.",
       "domain": "director",
       "inputSchema": {
         "additionalProperties": false,
@@ -9058,7 +9058,7 @@
         "type": "object"
       },
       "since": 4,
-      "title": "Analyse the song: sections, key, loudness"
+      "title": "Analyze the song: sections, key, loudness"
     },
     {
       "annotations": {
@@ -9101,10 +9101,10 @@
             "type": "number"
           },
           "key": {
-            "description": "{value, verdict, kind, source, confidence, alternatives, heardFrom, note, sections}; absent until analysed"
+            "description": "{value, verdict, kind, source, confidence, alternatives, heardFrom, note, sections}; absent until analyzed"
           },
           "loudness": {
-            "description": "{integratedLufs, shortTermMaxLufs, rangeLu, truePeakDbtp, kind, source}; absent until analysed"
+            "description": "{integratedLufs, shortTermMaxLufs, rangeLu, truePeakDbtp, kind, source}; absent until analyzed"
           },
           "sections": {
             "description": "In time order",
@@ -11031,7 +11031,7 @@
         "expensive": true,
         "idempotent": false,
         "liveShow": "never",
-        "liveShowWhy": "it serialises the whole document",
+        "liveShowWhy": "it serializes the whole document",
         "mutatesProject": false,
         "mutatesSession": false,
         "permissions": [],
@@ -11045,7 +11045,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Serialise the project and compare it with what was last saved or opened: the exact answer to \"would a save write anything different?\". Expensive (a full serialisation: up to hundreds of milliseconds on a large project), so ask only when it matters -- before closing. session.info's `revisions.dirty` is the cheap answer, and errs only towards dirty: a value edited and then set back. When nothing differs and the revisions said dirty, this clears it. A difference the revisions did not record is reported as `unrecorded` with its paths and left as it is.",
+      "description": "Serialize the project and compare it with what was last saved or opened: the exact answer to \"would a save write anything different?\". Expensive (a full serialization: up to hundreds of milliseconds on a large project), so ask only when it matters -- before closing. session.info's `revisions.dirty` is the cheap answer, and errs only toward dirty: a value edited and then set back. When nothing differs and the revisions said dirty, this clears it. A difference the revisions did not record is reported as `unrecorded` with its paths and left as it is.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -11584,7 +11584,7 @@
                             "type": "string"
                           },
                           "distance": {
-                            "description": "Horizontal radius of the circle, metres",
+                            "description": "Horizontal radius of the circle, meters",
                             "minimum": 0.001,
                             "type": "number"
                           },
@@ -11595,7 +11595,7 @@
                             "type": "number"
                           },
                           "height": {
-                            "description": "How far the eye is above (negative: below) the pivot, metres; default 0",
+                            "description": "How far the eye is above (negative: below) the pivot, meters; default 0",
                             "type": "number"
                           },
                           "laps": {
@@ -11604,7 +11604,7 @@
                             "type": "number"
                           },
                           "pivot": {
-                            "description": "The point the camera circles and looks at, in world metres (e.g. the tree's trunk base plus its height to the crown)",
+                            "description": "The point the camera circles and looks at, in world meters (e.g. the tree's trunk base plus its height to the crown)",
                             "items": {
                               "type": "number"
                             },
@@ -11826,7 +11826,7 @@
             "type": "boolean"
           },
           "renderer": {
-            "description": "raster (default): the GPU rasteriser. hybrid: traced-opaque mode -- the CPU path tracer draws the opaque surfaces and the raster draws everything else around them (sky, fog, blended surfaces, water, particles, post); render.coverage says what the trace drops. A hybrid frame takes minutes at production samples; job.status reports its trace stages and samples, and job.cancel stops it between sample batches. pathtrace (the tracer alone) is refused UNSUPPORTED: it is not a job renderer at this API level (avgen --pathtrace)",
+            "description": "raster (default): the GPU rasterizer. hybrid: traced-opaque mode -- the CPU path tracer draws the opaque surfaces and the raster draws everything else around them (sky, fog, blended surfaces, water, particles, post); render.coverage says what the trace drops. A hybrid frame takes minutes at production samples; job.status reports its trace stages and samples, and job.cancel stops it between sample batches. pathtrace (the tracer alone) is refused UNSUPPORTED: it is not a job renderer at this API level (avgen --pathtrace)",
             "enum": [
               "raster",
               "hybrid",
@@ -11879,7 +11879,7 @@
         "additionalProperties": true,
         "properties": {
           "camera": {
-            "description": "ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}"
+            "description": "ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalized}"
           },
           "end": {
             "description": "Range end, seconds (exclusive)",
@@ -12057,7 +12057,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase; where the project's colours follow the chord, `harmony` lists each chord it heard and the colours it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether anything still moves afterwards. It also draws: `bright` (the share near white at the loudest moment and with every key held, each against no keys), `flashing` (brightness jumps at 30 fps over 4 s round the loudest moment), `hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use performance.profile_scene to see what that moment costs. The open project, its history and every device are left alone. It takes about a minute at most: on a heavy project some keys or pictures are left out and named (`partial`, `notDrawn`), so read those before saying it was rehearsed. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.",
+      "description": "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbors that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase; where the project's colors follow the chord, `harmony` lists each chord it heard and the colors it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether anything still moves afterwards. It also draws: `bright` (the share near white at the loudest moment and with every key held, each against no keys), `flashing` (brightness jumps at 30 fps over 4 s round the loudest moment), `hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use performance.profile_scene to see what that moment costs. The open project, its history and every device are left alone. It takes about a minute at most: on a heavy project some keys or pictures are left out and named (`partial`, `notDrawn`), so read those before saying it was rehearsed. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.",
       "domain": "rehearsal",
       "inputSchema": {
         "additionalProperties": false,
@@ -12187,7 +12187,7 @@
         "additionalProperties": true,
         "properties": {
           "camera": {
-            "description": "ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}"
+            "description": "ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalized}"
           },
           "end": {
             "description": "Range end, seconds (exclusive)",
@@ -12402,7 +12402,7 @@
                             "type": "string"
                           },
                           "distance": {
-                            "description": "Horizontal radius of the circle, metres",
+                            "description": "Horizontal radius of the circle, meters",
                             "minimum": 0.001,
                             "type": "number"
                           },
@@ -12413,7 +12413,7 @@
                             "type": "number"
                           },
                           "height": {
-                            "description": "How far the eye is above (negative: below) the pivot, metres; default 0",
+                            "description": "How far the eye is above (negative: below) the pivot, meters; default 0",
                             "type": "number"
                           },
                           "laps": {
@@ -12422,7 +12422,7 @@
                             "type": "number"
                           },
                           "pivot": {
-                            "description": "The point the camera circles and looks at, in world metres (e.g. the tree's trunk base plus its height to the crown)",
+                            "description": "The point the camera circles and looks at, in world meters (e.g. the tree's trunk base plus its height to the crown)",
                             "items": {
                               "type": "number"
                             },
@@ -12660,7 +12660,7 @@
             "type": "string"
           },
           "renderer": {
-            "description": "raster (default): the GPU rasteriser. hybrid: traced-opaque mode -- the CPU path tracer draws the opaque surfaces and the raster draws everything else around them (sky, fog, blended surfaces, water, particles, post); render.coverage says what the trace drops. A hybrid frame takes minutes at production samples; job.status reports its trace stages and samples, and job.cancel stops it between sample batches. pathtrace (the tracer alone) is refused UNSUPPORTED: it is not a job renderer at this API level (avgen --pathtrace)",
+            "description": "raster (default): the GPU rasterizer. hybrid: traced-opaque mode -- the CPU path tracer draws the opaque surfaces and the raster draws everything else around them (sky, fog, blended surfaces, water, particles, post); render.coverage says what the trace drops. A hybrid frame takes minutes at production samples; job.status reports its trace stages and samples, and job.cancel stops it between sample batches. pathtrace (the tracer alone) is refused UNSUPPORTED: it is not a job renderer at this API level (avgen --pathtrace)",
             "enum": [
               "raster",
               "hybrid",
@@ -12713,7 +12713,7 @@
         "additionalProperties": true,
         "properties": {
           "camera": {
-            "description": "ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}"
+            "description": "ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalized}"
           },
           "end": {
             "description": "Range end, seconds (exclusive)",
@@ -12946,7 +12946,7 @@
             "description": "Who holds the lock while waitingForLock, as the lock says; else null"
           },
           "outputs": {
-            "description": "The files written, partial ones too when it failed or was cancelled",
+            "description": "The files written, partial ones too when it failed or was canceled",
             "items": {
               "description": "{path, frame?, bytes, sha256}"
             },
@@ -12997,7 +12997,7 @@
             "type": "object"
           },
           "request": {
-            "description": "The normalised request: time range, size, fps, format, history, output path"
+            "description": "The normalized request: time range, size, fps, format, history, output path"
           },
           "result": {
             "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), lightRepeats (how often the light repeats: {share, perSecond, start, end, over: [{start, end}], limit}. `share` is the most of the picture, in percent, that brightens and dims twice a second or more in any 2 s, `perSecond` how often; `over` is where the share is above `limit`, which reads as flashing however small each step is. Null for less than 2 s, under 10 frames a second, or EXR), pictureChange (how much of the picture changes, in percent of it: {oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are in order of how much moves in them, most first, with changes of the light taken off; camera movement counts. They are ranked within this render only: to compare moments, render one range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, previewReasons, missing (what a skipped preRoll left out of the picture), fullRender (for a Preview: the call that renders it in full, {tool, arguments}; else null), renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, drawnPlain: the models whose surface shader the trace could not run, by name (their own material was drawn), coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
@@ -13061,7 +13061,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Block until the job ends or `timeoutMs` passes (default 30000), then return its record, with `timedOut` true when it is still running. Time the job spends waiting for another process's machine GPU lock (phase \"waiting for the GPU lock\", `waitingForLock` true) does not count against `timeoutMs`: that wait has its own limit, AVGEN_GPU_LOCK_TIMEOUT, after which the job fails BUSY. It blocks only this caller: the session keeps answering other clients' calls and the job keeps rendering. A failed or cancelled job is a successful wait whose record says so.",
+      "description": "Block until the job ends or `timeoutMs` passes (default 30000), then return its record, with `timedOut` true when it is still running. Time the job spends waiting for another process's machine GPU lock (phase \"waiting for the GPU lock\", `waitingForLock` true) does not count against `timeoutMs`: that wait has its own limit, AVGEN_GPU_LOCK_TIMEOUT, after which the job fails BUSY. It blocks only this caller: the session keeps answering other clients' calls and the job keeps rendering. A failed or canceled job is a successful wait whose record says so.",
       "domain": "job",
       "inputSchema": {
         "additionalProperties": false,
@@ -13127,7 +13127,7 @@
             "description": "Who holds the lock while waitingForLock, as the lock says; else null"
           },
           "outputs": {
-            "description": "The files written, partial ones too when it failed or was cancelled",
+            "description": "The files written, partial ones too when it failed or was canceled",
             "items": {
               "description": "{path, frame?, bytes, sha256}"
             },
@@ -13178,7 +13178,7 @@
             "type": "object"
           },
           "request": {
-            "description": "The normalised request: time range, size, fps, format, history, output path"
+            "description": "The normalized request: time range, size, fps, format, history, output path"
           },
           "result": {
             "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), lightRepeats (how often the light repeats: {share, perSecond, start, end, over: [{start, end}], limit}. `share` is the most of the picture, in percent, that brightens and dims twice a second or more in any 2 s, `perSecond` how often; `over` is where the share is above `limit`, which reads as flashing however small each step is. Null for less than 2 s, under 10 frames a second, or EXR), pictureChange (how much of the picture changes, in percent of it: {oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are in order of how much moves in them, most first, with changes of the light taken off; camera movement counts. They are ranked within this render only: to compare moments, render one range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, previewReasons, missing (what a skipped preRoll left out of the picture), fullRender (for a Preview: the call that renders it in full, {tool, arguments}; else null), renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, drawnPlain: the models whose surface shader the trace could not run, by name (their own material was drawn), coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
@@ -13247,7 +13247,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Stop a job: a queued one never starts; a running one stops after the frame it is on, keeping (and listing) the frames already written -- a hybrid job's trace stops between sample batches and its frame is not written. Cancelling a job that has ended changes nothing and says so.",
+      "description": "Stop a job: a queued one never starts; a running one stops after the frame it is on, keeping (and listing) the frames already written -- a hybrid job's trace stops between sample batches and its frame is not written. Canceling a job that has ended changes nothing and says so.",
       "domain": "job",
       "inputSchema": {
         "additionalProperties": false,
@@ -13308,7 +13308,7 @@
             "description": "Who holds the lock while waitingForLock, as the lock says; else null"
           },
           "outputs": {
-            "description": "The files written, partial ones too when it failed or was cancelled",
+            "description": "The files written, partial ones too when it failed or was canceled",
             "items": {
               "description": "{path, frame?, bytes, sha256}"
             },
@@ -13359,7 +13359,7 @@
             "type": "object"
           },
           "request": {
-            "description": "The normalised request: time range, size, fps, format, history, output path"
+            "description": "The normalized request: time range, size, fps, format, history, output path"
           },
           "result": {
             "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), lightRepeats (how often the light repeats: {share, perSecond, start, end, over: [{start, end}], limit}. `share` is the most of the picture, in percent, that brightens and dims twice a second or more in any 2 s, `perSecond` how often; `over` is where the share is above `limit`, which reads as flashing however small each step is. Null for less than 2 s, under 10 frames a second, or EXR), pictureChange (how much of the picture changes, in percent of it: {oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are in order of how much moves in them, most first, with changes of the light taken off; camera movement counts. They are ranked within this render only: to compare moments, render one range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, previewReasons, missing (what a skipped preRoll left out of the picture), fullRender (for a Preview: the call that renders it in full, {tool, arguments}; else null), renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, drawnPlain: the models whose surface shader the trace could not run, by name (their own material was drawn), coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
@@ -13949,7 +13949,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "A small PNG thumbnail of a model, texture or environment, as a CPU job. Returns {job} at once; the finished job's result is {path, sha256, sourceSha256, width, height, bytes, cached, method}. The file is cached by the source's content hash (<project>/.avgen/previews/<sha256>-thumb-<w>x<h>-v<n>.png, or the session's scratch folder when the project cannot be written), so a second call for the same content is a lookup and a changed file never shows a stale picture. Images are downscaled (an HDR one tone-mapped); a model is drawn by a CPU software rasteriser over the engine's load of it (flat shading, base colours, one three-quarter view): no GPU, no device. asset.get's `preview` says whether a thumbnail is already cached.",
+      "description": "A small PNG thumbnail of a model, texture or environment, as a CPU job. Returns {job} at once; the finished job's result is {path, sha256, sourceSha256, width, height, bytes, cached, method}. The file is cached by the source's content hash (<project>/.avgen/previews/<sha256>-thumb-<w>x<h>-v<n>.png, or the session's scratch folder when the project cannot be written), so a second call for the same content is a lookup and a changed file never shows a stale picture. Images are downscaled (an HDR one tone-mapped); a model is drawn by a CPU software rasterizer over the engine's load of it (flat shading, base colors, one three-quarter view): no GPU, no device. asset.get's `preview` says whether a thumbnail is already cached.",
       "domain": "asset",
       "inputSchema": {
         "additionalProperties": false,
@@ -14115,21 +14115,21 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Download one model or animation file from the web into the open project's references/web/ folder, to adapt in Blender: a motion-capture .bvh, a .glb, a binary .fbx, or a .zip of them. Find it with web search and web fetch first; prefer CC0 or public-domain sources, never a site that needs a sign-in, never a paid store. Pass the file's own https URL (the download link, not the page), the page you found it on as `pageUrl`, and the licence the page gives it as `licence` (with `licenceUrl` and the licence's words as `licenceText` when the page has them). Saved as references/web/<name>.<glb|fbx|bvh> with <name>.source.json beside it, which keeps the URL, the URL after redirects, the page, the licence, when, the size and the sha256. A .zip is unpacked into references/web/<name>/, keeping only its GLB, FBX and BVH files that check out, their PNG and JPEG textures and text files; the note lists what was kept and left out. A CPU job: returns {job} at once; job.wait gives {path, relativePath, source, bytes, format, sha256, url, finalUrl, files?}. Only https, only public addresses, at most 5 redirects, at most 100 MB; the format is read from the bytes, never the name, and anything else (a web page, an ASCII FBX, a .gltf with outside files) is refused with nothing saved. A name already taken gets -2, -3: nothing is overwritten. Needs a saved project.",
+      "description": "Download one model or animation file from the web into the open project's references/web/ folder, to adapt in Blender: a motion-capture .bvh, a .glb, a binary .fbx, or a .zip of them. Find it with web search and web fetch first; prefer CC0 or public-domain sources, never a site that needs a sign-in, never a paid store. Pass the file's own https URL (the download link, not the page), the page you found it on as `pageUrl`, and the license the page gives it as `licence` (with `licenceUrl` and the license's words as `licenceText` when the page has them). Saved as references/web/<name>.<glb|fbx|bvh> with <name>.source.json beside it, which keeps the URL, the URL after redirects, the page, the license, when, the size and the sha256. A .zip is unpacked into references/web/<name>/, keeping only its GLB, FBX and BVH files that check out, their PNG and JPEG textures and text files; the note lists what was kept and left out. A CPU job: returns {job} at once; job.wait gives {path, relativePath, source, bytes, format, sha256, url, finalUrl, files?}. Only https, only public addresses, at most 5 redirects, at most 100 MB; the format is read from the bytes, never the name, and anything else (a web page, an ASCII FBX, a .gltf with outside files) is refused with nothing saved. A name already taken gets -2, -3: nothing is overwritten. Needs a saved project.",
       "domain": "reference",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "licence": {
-            "description": "The licence the page gives the file: \"CC0 1.0\", \"public domain\", \"CC BY 4.0\"",
+            "description": "The license the page gives the file: \"CC0 1.0\", \"public domain\", \"CC BY 4.0\"",
             "type": "string"
           },
           "licenceText": {
-            "description": "The licence's words as the page gives them (kept in the source note, at most 20,000 characters)",
+            "description": "The license's words as the page gives them (kept in the source note, at most 20,000 characters)",
             "type": "string"
           },
           "licenceUrl": {
-            "description": "Where the licence is stated (the page's licence link)",
+            "description": "Where the license is stated (the page's license link)",
             "type": "string"
           },
           "name": {
@@ -14213,13 +14213,13 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Download a CC0 PBR texture set (a moss, a forest floor, bark, rock) into the open project's references/textures/<name>/ folder: the fallback for when the person's material library and a Designer graph you could write do not fit. Only polyhaven.com, dl.polyhaven.org and ambientcg.com, from their own https download links, with no redirect to any other host. Pass one .zip (ambientCG: https://ambientcg.com/get?file=<Name>_2K-PNG.zip) or the set's image files one by one (Poly Haven, from its files API on dl.polyhaven.org: diff, nor_gl, arm or rough/ao/metal, disp). Prefer 2K, PNG, and the OpenGL normal map. Only PNG, JPEG and EXR images are kept (by their bytes); everything else in a zip is dropped and listed in `dropped`. Saved with references/textures/<name>.source.json (the URLs, the site, the licence you state, the date, what was kept and dropped) and shown to the person as a result card. The result maps the files to AV Gen's slots: `maps` {baseColor, normal, orm, height} (orm is Poly Haven's ARM; separate AO, roughness and metalness come as `ormFrom` to be packed), and `normal` says the convention: AV Gen reads OpenGL, a DirectX map is flagged with `flipGreen` and how to convert it. Use the height map with material.set_textures as `height` with a `heightDepth`. A CPU job: returns {job} at once; job.wait gives {path, relativePath, source, site, files, dropped, maps, ormFrom, normal, warnings}. At most 200 MB in all; https only, public addresses only, at most 5 redirects. A name already taken gets -2, -3. Needs a saved project and the session's network permission.",
+      "description": "Download a CC0 PBR texture set (a moss, a forest floor, bark, rock) into the open project's references/textures/<name>/ folder: the fallback for when the person's material library and a Designer graph you could write do not fit. Only polyhaven.com, dl.polyhaven.org and ambientcg.com, from their own https download links, with no redirect to any other host. Pass one .zip (ambientCG: https://ambientcg.com/get?file=<Name>_2K-PNG.zip) or the set's image files one by one (Poly Haven, from its files API on dl.polyhaven.org: diff, nor_gl, arm or rough/ao/metal, disp). Prefer 2K, PNG, and the OpenGL normal map. Only PNG, JPEG and EXR images are kept (by their bytes); everything else in a zip is dropped and listed in `dropped`. Saved with references/textures/<name>.source.json (the URLs, the site, the license you state, the date, what was kept and dropped) and shown to the person as a result card. The result maps the files to AV Gen's slots: `maps` {baseColor, normal, orm, height} (orm is Poly Haven's ARM; separate AO, roughness and metalness come as `ormFrom` to be packed), and `normal` says the convention: AV Gen reads OpenGL, a DirectX map is flagged with `flipGreen` and how to convert it. Use the height map with material.set_textures as `height` with a `heightDepth`. A CPU job: returns {job} at once; job.wait gives {path, relativePath, source, site, files, dropped, maps, ormFrom, normal, warnings}. At most 200 MB in all; https only, public addresses only, at most 5 redirects. A name already taken gets -2, -3. Needs a saved project and the session's network permission.",
       "domain": "reference",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "licence": {
-            "description": "The licence the site gives the set, as the page states it: \"CC0\"",
+            "description": "The license the site gives the set, as the page states it: \"CC0\"",
             "type": "string"
           },
           "name": {
@@ -14950,7 +14950,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Make a copy of the open project to give to someone: one item, Name.avgen, with the project, its scene and settings and every file they use, and the credits and licences of those files. Only when the person asks for it, never as a last step of other work. It is the project as it is now, changes that are not saved included; the project itself is not saved or changed. Always left out: chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the project does not use. Three things can be added, and all are off: turn one on ONLY when the person asked for that thing, as a recording can hold a voice and a source file can hold the names of folders on this Mac. Without `path` the copy goes beside the project as \"<Name> (shared).avgen\". It never replaces anything: a taken place is refused with a free name. One export runs at a time, the person's or yours. A job: job.wait gives {path, bytes, files, leftOut}; job.cancel stops it and leaves nothing. Tell the person where the copy is and what was left out.",
+      "description": "Make a copy of the open project to give to someone: one item, Name.avgen, with the project, its scene and settings and every file they use, and the credits and licenses of those files. Only when the person asks for it, never as a last step of other work. It is the project as it is now, changes that are not saved included; the project itself is not saved or changed. Always left out: chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the project does not use. Three things can be added, and all are off: turn one on ONLY when the person asked for that thing, as a recording can hold a voice and a source file can hold the names of folders on this Mac. Without `path` the copy goes beside the project as \"<Name> (shared).avgen\". It never replaces anything: a taken place is refused with a free name. One export runs at a time, the person's or yours. A job: job.wait gives {path, bytes, files, leftOut}; job.cancel stops it and leaves nothing. Tell the person where the copy is and what was left out.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -15580,12 +15580,12 @@
             "type": "number"
           },
           "cellHeight": {
-            "description": "navmesh voxel height, metres",
+            "description": "navmesh voxel height, meters",
             "minimum": 0.0,
             "type": "number"
           },
           "cellSize": {
-            "description": "navmesh voxel size, metres",
+            "description": "navmesh voxel size, meters",
             "minimum": 0.0,
             "type": "number"
           },
@@ -15651,7 +15651,7 @@
             "type": "number"
           },
           "height": {
-            "description": "Metres",
+            "description": "Meters",
             "minimum": 0.0,
             "type": "number"
           },
@@ -15676,7 +15676,7 @@
             "type": "array"
           },
           "thickness": {
-            "description": "Metres",
+            "description": "Meters",
             "minimum": 0.0,
             "type": "number"
           }
@@ -15767,7 +15767,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "A portal is a doorway the crowd takes turns through: two jambs (XZ), the metres either side within which agents are managed, the seconds one direction keeps the door, and the metres from the door a held agent waits. No index appends; an index replaces that portal (fields not given keep their values).",
+      "description": "A portal is a doorway the crowd takes turns through: two jambs (XZ), the meters either side within which agents are managed, the seconds one direction keeps the door, and the meters from the door a held agent waits. No index appends; an index replaces that portal (fields not given keep their values).",
       "domain": "nav",
       "inputSchema": {
         "additionalProperties": false,
@@ -15783,7 +15783,7 @@
             "type": "array"
           },
           "approach": {
-            "description": "Metres either side",
+            "description": "Meters either side",
             "minimum": 0.0,
             "type": "number"
           },
@@ -15798,7 +15798,7 @@
             "type": "array"
           },
           "holdBack": {
-            "description": "Metres from the door a held agent waits",
+            "description": "Meters from the door a held agent waits",
             "minimum": 0.0,
             "type": "number"
           },
@@ -15948,7 +15948,7 @@
             "description": "Where the route really ends, XZ"
           },
           "length": {
-            "description": "Metres",
+            "description": "Meters",
             "type": "number"
           },
           "ok": {
@@ -16181,7 +16181,7 @@
             "type": "object"
           },
           "maxNeighbours": {
-            "description": "Avoidance neighbours",
+            "description": "Avoidance neighbors",
             "maximum": 32.0,
             "minimum": 1.0,
             "type": "integer"
@@ -16196,12 +16196,12 @@
             "type": "string"
           },
           "neighbourDist": {
-            "description": "Metres",
+            "description": "Meters",
             "minimum": 0.5,
             "type": "number"
           },
           "radius": {
-            "description": "Body radius, metres",
+            "description": "Body radius, meters",
             "minimum": 0.05,
             "type": "number"
           },
@@ -16706,7 +16706,7 @@
             "type": "string"
           },
           "carry": {
-            "description": "For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the ground, gap in metres (under zero: into it), on}, release, when it was to fall or be thrown: {flies, why, passes: the second it is where it was thrown to, when that is in the air, lands: {at, place, on}, missed: metres from there, taken: by a hand, rests: {at, place}}}"
+            "description": "For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the ground, gap in meters (under zero: into it), on}, release, when it was to fall or be thrown: {flies, why, passes: the second it is where it was thrown to, when that is in the air, lands: {at, place, on}, missed: meters from there, taken: by a hand, rests: {at, place}}}"
           },
           "detail": {
             "description": "The answer in a sentence",
@@ -16717,7 +16717,7 @@
             "type": "boolean"
           },
           "gap": {
-            "description": "Metres from the ground at its nearest",
+            "description": "Meters from the ground at its nearest",
             "type": "number"
           },
           "job": {
@@ -16753,7 +16753,7 @@
             "type": "string"
           },
           "tolerance": {
-            "description": "Metres within which a foot counts as on the ground",
+            "description": "Meters within which a foot counts as on the ground",
             "type": "number"
           }
         },
@@ -16926,7 +16926,7 @@
                   "description": "Specks thrown up from where it was touched. look sets the rest; give any of the others to change it.",
                   "properties": {
                     "color": {
-                      "description": "Their colour, red green blue, 0 to 1",
+                      "description": "Their color, red green blue, 0 to 1",
                       "items": {
                         "description": "",
                         "maximum": 1.0,
@@ -16973,13 +16973,13 @@
                       "type": "string"
                     },
                     "size": {
-                      "description": "Metres across",
+                      "description": "Meters across",
                       "maximum": 1.0,
                       "minimum": 0.0020000000949949026,
                       "type": "number"
                     },
                     "speed": {
-                      "description": "Metres a second as they leave",
+                      "description": "Meters a second as they leave",
                       "maximum": 20.0,
                       "minimum": 0.0,
                       "type": "number"
@@ -16998,7 +16998,7 @@
                   "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock. It does not light the things near it.",
                   "properties": {
                     "color": {
-                      "description": "Its colour, red green blue, 0 to 1",
+                      "description": "Its color, red green blue, 0 to 1",
                       "items": {
                         "description": "",
                         "maximum": 1.0,
@@ -17016,7 +17016,7 @@
                       "type": "number"
                     },
                     "grow": {
-                      "description": "Metres it spreads by as it fades",
+                      "description": "Meters it spreads by as it fades",
                       "maximum": 10.0,
                       "minimum": 0.0,
                       "type": "number"
@@ -17028,7 +17028,7 @@
                       "type": "number"
                     },
                     "radius": {
-                      "description": "Metres",
+                      "description": "Meters",
                       "maximum": 10.0,
                       "minimum": 0.05000000074505806,
                       "type": "number"
@@ -17053,7 +17053,7 @@
                       "type": "array"
                     },
                     "depth": {
-                      "description": "Metres it is pressed in: 0.06 snow, 0.03 mud, 0.015 sand",
+                      "description": "Meters it is pressed in: 0.06 snow, 0.03 mud, 0.015 sand",
                       "maximum": 0.5,
                       "minimum": 0.0,
                       "type": "number"
@@ -17083,7 +17083,7 @@
                       "type": "number"
                     },
                     "rim": {
-                      "description": "Metres pushed up round it",
+                      "description": "Meters pushed up round it",
                       "maximum": 0.20000000298023224,
                       "minimum": 0.0,
                       "type": "number"
@@ -17105,13 +17105,13 @@
                       "type": "string"
                     },
                     "size": {
-                      "description": "Metres long, or wide for a trail; 0 as big as what made it",
+                      "description": "Meters long, or wide for a trail; 0 as big as what made it",
                       "maximum": 20.0,
                       "minimum": 0.0,
                       "type": "number"
                     },
                     "stain": {
-                      "description": "How much of the ground's own colour it takes the place of",
+                      "description": "How much of the ground's own color it takes the place of",
                       "maximum": 1.0,
                       "minimum": 0.0,
                       "type": "number"
@@ -17159,7 +17159,7 @@
                       "type": "number"
                     },
                     "radius": {
-                      "description": "Metres they reach",
+                      "description": "Meters they reach",
                       "maximum": 20.0,
                       "minimum": 0.20000000298023224,
                       "type": "number"
@@ -17907,7 +17907,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are counted, not listed. When the groups hold a lot, each comes with `counts` instead of `members`: pass `group` for one group's members, a page at a time (`nextOffset`).",
+      "description": "How the timeline's tracks are organized: every group in tree order with its id, name, parent, members, track count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are counted, not listed. When the groups hold a lot, each comes with `counts` instead of `members`: pass `group` for one group's members, a page at a time (`nextOffset`).",
       "domain": "timeline",
       "inputSchema": {
         "additionalProperties": false,
@@ -18163,7 +18163,7 @@
         "additionalProperties": false,
         "properties": {
           "color": {
-            "description": "A colour: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or \"none\"; absent: none (it wears its parent's)",
+            "description": "A color: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or \"none\"; absent: none (it wears its parent's)",
             "type": "string"
           },
           "groups": {
@@ -18499,13 +18499,13 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Give a group a colour, or none, as one undo step. Its tracks and the groups inside it wear it too, a shade lighter at each level. A colour says what belongs together; the name still says what a group is. A Claude role colours only groups an agent arranged.",
+      "description": "Give a group a color, or none, as one undo step. Its tracks and the groups inside it wear it too, a shade lighter at each level. A color says what belongs together; the name still says what a group is. A Claude role colors only groups an agent arranged.",
       "domain": "timeline",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "color": {
-            "description": "A colour: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or \"none\"",
+            "description": "A color: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or \"none\"",
             "type": "string"
           },
           "group": {
@@ -18580,7 +18580,7 @@
         "type": "object"
       },
       "since": 4,
-      "title": "Colour a group"
+      "title": "Color a group"
     },
     {
       "annotations": {
@@ -18771,7 +18771,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put tracks into clearly named groups in one step: an entry of its own in the undo history, \"Organised the timeline\". Pass `groups` for your own plan (a group with an existing name takes the tracks), or `auto` for the default rules: tracks named alike (alien_pop_0013, alien_pop_0014) go in a group named for them (\"Alien pop\"), groups sharing a first word nest under it, a lone track stays where it is. Parameter tracks go in a folded \"Parameters\" group, inside it by the part of the scene they animate (\"Camera\", \"Clouds\", \"Node motion\" > \"Walk A\"); routes go in a folded \"Routes\" group, inside it by source (\"Kick\", \"Bass\"). Empty groups an agent made are removed. A track in a group the owner arranged is never moved; a track the plan cannot place is listed in `skipped`.",
+      "description": "Put tracks into clearly named groups in one step: an entry of its own in the undo history, \"Organized the timeline\". Pass `groups` for your own plan (a group with an existing name takes the tracks), or `auto` for the default rules: tracks named alike (alien_pop_0013, alien_pop_0014) go in a group named for them (\"Alien pop\"), groups sharing a first word nest under it, a lone track stays where it is. Parameter tracks go in a folded \"Parameters\" group, inside it by the part of the scene they animate (\"Camera\", \"Clouds\", \"Node motion\" > \"Walk A\"); routes go in a folded \"Routes\" group, inside it by source (\"Kick\", \"Bass\"). Empty groups an agent made are removed. A track in a group the owner arranged is never moved; a track the plan cannot place is listed in `skipped`.",
       "domain": "timeline",
       "inputSchema": {
         "additionalProperties": false,
@@ -18786,7 +18786,7 @@
               "additionalProperties": false,
               "properties": {
                 "color": {
-                  "description": "A colour: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or \"none\"; for a group the plan makes. Absent: a new top-level group gets the colour fewest groups use, a nested one wears its parent's",
+                  "description": "A color: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or \"none\"; for a group the plan makes. Absent: a new top-level group gets the color fewest groups use, a nested one wears its parent's",
                   "type": "string"
                 },
                 "folded": {
@@ -18899,7 +18899,7 @@
         "type": "object"
       },
       "since": 4,
-      "title": "Organise the timeline"
+      "title": "Organize the timeline"
     },
     {
       "annotations": {
@@ -18923,7 +18923,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Fly the camera along its keyed move (the keys on camera/position, however they were made) between `from` and `to` and report where it comes within `radius` metres of a model, a scatter instance or the ground, where the eye is lower than `groundClearance` above the ground, and where something overhead leaves less than `headroomClearance`. A model is tested part by part, by its own surface: a tree's trunk, limbs and crown are separate and the space under a limb is free. The ground is the terrain and any wide, mostly flat model part (an imported ground mesh): the eye is measured above it, and it is never an obstacle for lying under the path. Nothing needs excluding for being large. Problems come as times: one per thing touched, in time order, with its kind (obstacle, ground, overhead), what it is and its part, the closest the eye got (negative is inside; for ground and overhead, the room in metres) and where. `minClearance` is the least room to anything, `minGround` the lowest the eye was above the ground and `minHeadroom` the least room under anything above it, so a route with no problems still says how tight it was. A swaying tree is tested where it rests, grown by how far it can travel at that height; a skinned character is one box in its pose at the check. The same scene and route always give the same answer. Mend a problem by moving a camera.set_path point or raising `radius` and checking again.",
+      "description": "Fly the camera along its keyed move (the keys on camera/position, however they were made) between `from` and `to` and report where it comes within `radius` meters of a model, a scatter instance or the ground, where the eye is lower than `groundClearance` above the ground, and where something overhead leaves less than `headroomClearance`. A model is tested part by part, by its own surface: a tree's trunk, limbs and crown are separate and the space under a limb is free. The ground is the terrain and any wide, mostly flat model part (an imported ground mesh): the eye is measured above it, and it is never an obstacle for lying under the path. Nothing needs excluding for being large. Problems come as times: one per thing touched, in time order, with its kind (obstacle, ground, overhead), what it is and its part, the closest the eye got (negative is inside; for ground and overhead, the room in meters) and where. `minClearance` is the least room to anything, `minGround` the lowest the eye was above the ground and `minHeadroom` the least room under anything above it, so a route with no problems still says how tight it was. A swaying tree is tested where it rests, grown by how far it can travel at that height; a skinned character is one box in its pose at the check. The same scene and route always give the same answer. Mend a problem by moving a camera.set_path point or raising `radius` and checking again.",
       "domain": "camera",
       "inputSchema": {
         "additionalProperties": false,
@@ -18934,13 +18934,13 @@
             "type": "number"
           },
           "groundClearance": {
-            "description": "Eye height above the ground that counts as a problem, metres (default: radius)",
+            "description": "Eye height above the ground that counts as a problem, meters (default: radius)",
             "maximum": 50.0,
             "minimum": 0.0,
             "type": "number"
           },
           "headroomClearance": {
-            "description": "Room under something overhead that counts as a problem, metres (default 0.5)",
+            "description": "Room under something overhead that counts as a problem, meters (default 0.5)",
             "maximum": 50.0,
             "minimum": 0.0,
             "type": "number"
@@ -18960,7 +18960,7 @@
             "type": "integer"
           },
           "radius": {
-            "description": "Clearance wanted around the eye, metres (default 0.3)",
+            "description": "Clearance wanted around the eye, meters (default 0.3)",
             "maximum": 50.0,
             "minimum": 0.0,
             "type": "number"
@@ -19045,7 +19045,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Build the camera's move from control points and write it as ordinary keys on camera/position and camera/target, so every other tool and render sees a keyed camera. The path is a smooth curve through the points. Each point has a `position`; optionally a `time` (when the camera arrives), a `hold` (seconds standing still there) and a `lookAt`. Points without a time are reached at the cruise `speed` (metres per second), evenly along the path (`constantSpeed`, the default) or one control span per equal share of time (constantSpeed false). `ease` ramps the speed at the path's ends and at holds. The camera looks where it travels: the aim is `lookAheadMetres` further along the path (default 8), until a point's `lookAt` turns it to that spot. This replaces any keys the camera had on position and target, switches the camera to free mode, and is refused while a cinematic sequence owns the camera. Check the result with camera.check_route.",
+      "description": "Build the camera's move from control points and write it as ordinary keys on camera/position and camera/target, so every other tool and render sees a keyed camera. The path is a smooth curve through the points. Each point has a `position`; optionally a `time` (when the camera arrives), a `hold` (seconds standing still there) and a `lookAt`. Points without a time are reached at the cruise `speed` (meters per second), evenly along the path (`constantSpeed`, the default) or one control span per equal share of time (constantSpeed false). `ease` ramps the speed at the path's ends and at holds. The camera looks where it travels: the aim is `lookAheadMetres` further along the path (default 8), until a point's `lookAt` turns it to that spot. This replaces any keys the camera had on position and target, switches the camera to free mode, and is refused while a cinematic sequence owns the camera. Check the result with camera.check_route.",
       "domain": "camera",
       "inputSchema": {
         "additionalProperties": false,
@@ -19129,7 +19129,7 @@
             "type": "array"
           },
           "speed": {
-            "description": "Cruise speed, metres per second (default 5)",
+            "description": "Cruise speed, meters per second (default 5)",
             "maximum": 500.0,
             "minimum": 0.01,
             "type": "number"
@@ -19192,7 +19192,7 @@
         "expensive": false,
         "idempotent": true,
         "liveShow": "never",
-        "liveShowWhy": "it serialises the whole document",
+        "liveShowWhy": "it serializes the whole document",
         "mutatesProject": false,
         "mutatesSession": false,
         "permissions": [],
@@ -19260,7 +19260,7 @@
         "expensive": false,
         "idempotent": true,
         "liveShow": "never",
-        "liveShowWhy": "it serialises the whole document",
+        "liveShowWhy": "it serializes the whole document",
         "mutatesProject": false,
         "mutatesSession": false,
         "permissions": [],
@@ -20183,7 +20183,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Point one material of a model in the scene at texture images in the project, so maps from Substance Designer or Painter apply without a re-export from Blender. `node` is a glTF node or a scatter of a model (scene.find_nodes), `material` one of the names its model gives its materials (scene.get_node lists them). `maps` takes baseColor (sRGB), normal, orm (packed: R occlusion, G roughness, B metallic) or the three single-channel maps occlusion, roughness and metallic (packed for you; one size), and emissive (sRGB). A slot you name takes the map as its whole value, replacing the model's own texture and its factor; a slot you leave out keeps what it had. `normalConvention` is opengl (default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most 8192 pixels a side. `height` is a height map, white high and black low: the surface is drawn with depth, its grooves hiding and shadowing each other up close, and `heightDepth` is how many metres its black sits below its white (default 0.02, at most 0.5; real depth of the grooves, whatever the tiling). Use it for surface detail such as bark, rock, cobbles and forest floor; it does not change the model's outline. `clear: true` puts the model's own material back. `dryRun` checks and reports and changes nothing. The edit is one undo step and saves with the project. On a scatter the maps apply to every instance; maps set on a model node also reach a scatter made from the same model file, unless the scatter has its own. A TERRAIN node takes the same call with `material` \"ground\" or \"rock\": the ground is drawn from these maps, triplanar in world space, ground everywhere and rock where the slope is steep (`slope` [low, high] on rock, default [0.28, 0.5]). Slots are baseColor, normal, orm and height (at most 4 maps across ground and rock, not counting height maps, e.g. ground colour+normal+ORM and rock colour, or both with colour+normal). `tileMetres` is one tile's size in metres (default 4), `antiTiling` 0..1 hides repetition (default 0.6). A terrain set's `height` map needs its baseColor too; with height maps, rock meets ground by height as well as slope (its high spots show first, ground fills the hollows) and the ground is drawn with depth up close. On rock, `cover` 0..1 lets rock show through flat ground where its height map stands above the ground's (default 0: slopes only; try 0.3 to 0.5 for stones in a forest floor), and `blendSoftness` 0.01..1 is how soft the edge is (default 0.15). This replaces the terrain's biome colours and groundGlow/groundMottle; clear: true on both sets brings them back.",
+      "description": "Point one material of a model in the scene at texture images in the project, so maps from Substance Designer or Painter apply without a re-export from Blender. `node` is a glTF node or a scatter of a model (scene.find_nodes), `material` one of the names its model gives its materials (scene.get_node lists them). `maps` takes baseColor (sRGB), normal, orm (packed: R occlusion, G roughness, B metallic) or the three single-channel maps occlusion, roughness and metallic (packed for you; one size), and emissive (sRGB). A slot you name takes the map as its whole value, replacing the model's own texture and its factor; a slot you leave out keeps what it had. `normalConvention` is opengl (default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most 8192 pixels a side. `height` is a height map, white high and black low: the surface is drawn with depth, its grooves hiding and shadowing each other up close, and `heightDepth` is how many meters its black sits below its white (default 0.02, at most 0.5; real depth of the grooves, whatever the tiling). Use it for surface detail such as bark, rock, cobbles and forest floor; it does not change the model's outline. `clear: true` puts the model's own material back. `dryRun` checks and reports and changes nothing. The edit is one undo step and saves with the project. On a scatter the maps apply to every instance; maps set on a model node also reach a scatter made from the same model file, unless the scatter has its own. A TERRAIN node takes the same call with `material` \"ground\" or \"rock\": the ground is drawn from these maps, triplanar in world space, ground everywhere and rock where the slope is steep (`slope` [low, high] on rock, default [0.28, 0.5]). Slots are baseColor, normal, orm and height (at most 4 maps across ground and rock, not counting height maps, e.g. ground color+normal+ORM and rock color, or both with color+normal). `tileMetres` is one tile's size in meters (default 4), `antiTiling` 0..1 hides repetition (default 0.6). A terrain set's `height` map needs its baseColor too; with height maps, rock meets ground by height as well as slope (its high spots show first, ground fills the hollows) and the ground is drawn with depth up close. On rock, `cover` 0..1 lets rock show through flat ground where its height map stands above the ground's (default 0: slopes only; try 0.3 to 0.5 for stones in a forest floor), and `blendSoftness` 0.01..1 is how soft the edge is (default 0.15). This replaces the terrain's biome colors and groundGlow/groundMottle; clear: true on both sets brings them back.",
       "domain": "material",
       "inputSchema": {
         "additionalProperties": false,
@@ -20206,7 +20206,7 @@
             "type": "boolean"
           },
           "heightDepth": {
-            "description": "Metres from the height map's white to its black (0 to 0.5, default 0.02)"
+            "description": "Meters from the height map's white to its black (0 to 0.5, default 0.02)"
           },
           "maps": {
             "additionalProperties": true,
@@ -20258,7 +20258,7 @@
             "description": "Terrain rock only: [low, high] steepness over which ground gives way to rock (default [0.28, 0.5])"
           },
           "tileMetres": {
-            "description": "Terrain: the size of one tile in metres (0.1 to 1000, default 4)"
+            "description": "Terrain: the size of one tile in meters (0.1 to 1000, default 4)"
           },
           "uvScale": {
             "description": "Tiles per UV unit: a number, or [u, v] (models)"
@@ -20301,7 +20301,7 @@
             "type": "boolean"
           },
           "heightDepth": {
-            "description": "Metres from the height map's white to its black, when it has one"
+            "description": "Meters from the height map's white to its black, when it has one"
           },
           "material": {
             "description": "The material",
@@ -20381,7 +20381,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put the engine's real water in the scene: a pond, a lake, or a stream that flows. Use this, never a flat box or plane with a glossy material: it has ripples, a shoreline that fades out where the surface meets the ground, colour that deepens with depth, and it reflects the trees and sky around it. Give the shape one of three ways. `outline`: the bank as [x, z] points in metres, in order round the water (3 to 500, a simple loop that does not cross itself; a natural pond is an irregular loop of 8 to 20 points). `ellipse`: {center: [x, z], size: [width, depth]} for a round pool. `path`: a centreline of [x, z] or [x, y, z] points with a `width` in metres, for a stream or river, given from upstream to downstream: it is smoothed into a bending channel and a bend tighter than the width is refused. A point may carry its own width as [x, y, z, width] for a stream that narrows and widens. y per point lets the surface step down along the run, and the height between points never rises before a drop. A path's water flows: ripples and foam travel down the channel at `flow` metres per second (default 0.5; 0.2 a lazy brook, 1 to 1.5 a lively stream, 2 and up a torrent; 0 still), faster where the path is steeper or the channel narrower, slower at the banks. `level` is the water's height in world metres (y), for an outline or an ellipse and for a path whose points have no y. Set it a little above the lowest part of the ground you want it to fill (0.1 to 0.4 m over the bed), and below the banks: where the ground rises through the surface the water ends, softly, so the outline only has to be roughly right and may run under the bank (make it wider than the visible pool by a metre or two). The ground must dip below the level there, or no water shows: shape the terrain or the model first, then lay the water in the hollow. An outline or an ellipse is still water. `look` picks the starting colours and ripples (pond: green-brown and calm; lake: clear and open; stream: clear, shallow, busy ripples), `reflections` how much of the world it mirrors (scene: the surrounding objects and sky, the default, about 2-3 ms a frame at 1080p for half a frame of water; sky: the sky alone, the cheapest). `water` overrides any of these settings: absorption, cascade, chop, clarity, deepColor, edgeFade, emissiveColor, emissiveIntensity, enabled, flow, foam, foamColor, foamWidth, fresnel, glow, glowColor, glowCoverage, glowDepth, glowScale, maxOpacity, reflectBlended, reflection, reflectionRays, reflectionTint, refraction, ripple, rippleScale, rippleSpeed, roughness, roughnessVariation, shallow, shallowColor, skyMirror, sparkle, sparkleColor, specular, splash, ssr, ssrBlur, ssrDistance, ssrEdgeFade, ssrGain, ssrSteps, ssrTint, swell, transmission, undulation, undulationScale, wakeLength, whitewater. Colours are linear [r, g, b]; clarity is metres of water the bed shows through; ripple and rippleScale (cycles per metre) are the surface's movement; fresnel 0.05-0.15 in daylight, 0.25-0.35 at night. Moving water makes its own foam (the stream look has it on): `whitewater` (0 none, 1 the stream look, up to 4) is the foam a current piles against rocks, posts and banks standing in it and trails behind them for `wakeLength` metres, and the froth on fast water; `cascade` whitens any reach steeper than about 20 degrees; `splash` (0 none, 1 the stream look, up to 4) is what a falls does where it lands: foam and rings spreading on the water at its foot, and spray, bigger for a taller drop. For a small falls, give the path two points close together (half a metre to a metre apart) with the second lower by the drop, over ground that steps down there too: the water pours down the face white, boils at its foot and throws up spray. Still water has no whitewater whatever it is set to. A scene draws at most 8 water surfaces in all. The tool writes the sheet into the project (assets/water/) as a model and adds a node for it at the surface's centre; change it later with scene.set_water, move it with scene.set_node_transform (its y is the level), delete it with scene.delete_node. The edit is one undo step and saves with the project. `dryRun` checks and reports and changes nothing.",
+      "description": "Put the engine's real water in the scene: a pond, a lake, or a stream that flows. Use this, never a flat box or plane with a glossy material: it has ripples, a shoreline that fades out where the surface meets the ground, color that deepens with depth, and it reflects the trees and sky around it. Give the shape one of three ways. `outline`: the bank as [x, z] points in meters, in order round the water (3 to 500, a simple loop that does not cross itself; a natural pond is an irregular loop of 8 to 20 points). `ellipse`: {center: [x, z], size: [width, depth]} for a round pool. `path`: a centerline of [x, z] or [x, y, z] points with a `width` in meters, for a stream or river, given from upstream to downstream: it is smoothed into a bending channel and a bend tighter than the width is refused. A point may carry its own width as [x, y, z, width] for a stream that narrows and widens. y per point lets the surface step down along the run, and the height between points never rises before a drop. A path's water flows: ripples and foam travel down the channel at `flow` meters per second (default 0.5; 0.2 a lazy brook, 1 to 1.5 a lively stream, 2 and up a torrent; 0 still), faster where the path is steeper or the channel narrower, slower at the banks. `level` is the water's height in world meters (y), for an outline or an ellipse and for a path whose points have no y. Set it a little above the lowest part of the ground you want it to fill (0.1 to 0.4 m over the bed), and below the banks: where the ground rises through the surface the water ends, softly, so the outline only has to be roughly right and may run under the bank (make it wider than the visible pool by a meter or two). The ground must dip below the level there, or no water shows: shape the terrain or the model first, then lay the water in the hollow. An outline or an ellipse is still water. `look` picks the starting colors and ripples (pond: green-brown and calm; lake: clear and open; stream: clear, shallow, busy ripples), `reflections` how much of the world it mirrors (scene: the surrounding objects and sky, the default, about 2-3 ms a frame at 1080p for half a frame of water; sky: the sky alone, the cheapest). `water` overrides any of these settings: absorption, cascade, chop, clarity, deepColor, edgeFade, emissiveColor, emissiveIntensity, enabled, flow, foam, foamColor, foamWidth, fresnel, glow, glowColor, glowCoverage, glowDepth, glowScale, maxOpacity, reflectBlended, reflection, reflectionRays, reflectionTint, refraction, ripple, rippleScale, rippleSpeed, roughness, roughnessVariation, shallow, shallowColor, skyMirror, sparkle, sparkleColor, specular, splash, ssr, ssrBlur, ssrDistance, ssrEdgeFade, ssrGain, ssrSteps, ssrTint, swell, transmission, undulation, undulationScale, wakeLength, whitewater. Colors are linear [r, g, b]; clarity is meters of water the bed shows through; ripple and rippleScale (cycles per meter) are the surface's movement; fresnel 0.05-0.15 in daylight, 0.25-0.35 at night. Moving water makes its own foam (the stream look has it on): `whitewater` (0 none, 1 the stream look, up to 4) is the foam a current piles against rocks, posts and banks standing in it and trails behind them for `wakeLength` meters, and the froth on fast water; `cascade` whitens any reach steeper than about 20 degrees; `splash` (0 none, 1 the stream look, up to 4) is what a falls does where it lands: foam and rings spreading on the water at its foot, and spray, bigger for a taller drop. For a small falls, give the path two points close together (half a meter to a meter apart) with the second lower by the drop, over ground that steps down there too: the water pours down the face white, boils at its foot and throws up spray. Still water has no whitewater whatever it is set to. A scene draws at most 8 water surfaces in all. The tool writes the sheet into the project (assets/water/) as a model and adds a node for it at the surface's center; change it later with scene.set_water, move it with scene.set_node_transform (its y is the level), delete it with scene.delete_node. The edit is one undo step and saves with the project. `dryRun` checks and reports and changes nothing.",
       "domain": "scene",
       "inputSchema": {
         "additionalProperties": false,
@@ -20421,19 +20421,19 @@
             "type": "object"
           },
           "flow": {
-            "description": "For a path: the current's ordinary speed, metres per second (default 0.5; 0 = still)",
+            "description": "For a path: the current's ordinary speed, meters per second (default 0.5; 0 = still)",
             "maximum": 20.0,
             "minimum": 0.0,
             "type": "number"
           },
           "level": {
-            "description": "The surface's height in world metres (y)",
+            "description": "The surface's height in world meters (y)",
             "maximum": 10000.0,
             "minimum": -10000.0,
             "type": "number"
           },
           "look": {
-            "description": "Starting colours and ripples (default pond)",
+            "description": "Starting colors and ripples (default pond)",
             "enum": [
               "pond",
               "lake",
@@ -20462,7 +20462,7 @@
             "type": "array"
           },
           "path": {
-            "description": "The stream's centreline, upstream first",
+            "description": "The stream's centerline, upstream first",
             "items": {
               "description": "[x, z], [x, y, z] or [x, y, z, width]"
             },
@@ -20482,7 +20482,7 @@
             "description": "Water settings that override the look (see the description for the keys)"
           },
           "width": {
-            "description": "For a path: the channel's width in metres (a point given as [x, y, z, width] has its own)",
+            "description": "For a path: the channel's width in meters (a point given as [x, y, z, width] has its own)",
             "maximum": 2000.0,
             "minimum": 0.1,
             "type": "number"
@@ -20507,7 +20507,7 @@
             "type": "string"
           },
           "bounds": {
-            "description": "{min, max}: the sheet's world extent in metres"
+            "description": "{min, max}: the sheet's world extent in meters"
           },
           "changed": {
             "description": "The scene was edited",
@@ -20518,7 +20518,7 @@
             "type": "boolean"
           },
           "flow": {
-            "description": "The current's ordinary speed, metres per second (0 = still)",
+            "description": "The current's ordinary speed, meters per second (0 = still)",
             "type": "number"
           },
           "level": {
@@ -20534,7 +20534,7 @@
             "type": "string"
           },
           "speeds": {
-            "description": "For a path: {ordinary, fastest, slowest} midstream speeds in metres per second along the run"
+            "description": "For a path: {ordinary, fastest, slowest} midstream speeds in meters per second along the run"
           },
           "triangles": {
             "description": "Triangles in the sheet",
@@ -20589,7 +20589,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Change the look of water made by scene.create_water, or of any glTF node's water material (scene.get_node shows a `water` entry on a material that is drawn as water). To turn an imported model's own water into the engine's, pass the node and `material`, the name of the model's water material: it starts from `look` (pond by default) in the model's own colour, roughness and clearness where the material states them (`fromModel` in the answer lists which), and anything you give goes over that. Then, only what you give changes: `flow` sets how fast the current runs, metres per second (0 still; a stream made from a path keeps its direction and its faster and slower reaches, all scaled together; a model's sheet runs downhill where it slopes; level water with no path drifts one way), `water` overrides settings one by one (a misspelt key is refused, with the near names), `look` starts over from pond, lake or stream, and `reflections` sets how much of the world it mirrors (scene or sky). `level` moves the whole surface to a new world height; the shape does not change (to reshape it, delete the node and create it again). `material` names the glTF material when the node has more than one water material (the water made by scene.create_water has one, \"Water\"). The edit is one undo step and saves with the project. `dryRun` checks and changes nothing.",
+      "description": "Change the look of water made by scene.create_water, or of any glTF node's water material (scene.get_node shows a `water` entry on a material that is drawn as water). To turn an imported model's own water into the engine's, pass the node and `material`, the name of the model's water material: it starts from `look` (pond by default) in the model's own color, roughness and clearness where the material states them (`fromModel` in the answer lists which), and anything you give goes over that. Then, only what you give changes: `flow` sets how fast the current runs, meters per second (0 still; a stream made from a path keeps its direction and its faster and slower reaches, all scaled together; a model's sheet runs downhill where it slopes; level water with no path drifts one way), `water` overrides settings one by one (a misspelled key is refused, with the near names), `look` starts over from pond, lake or stream, and `reflections` sets how much of the world it mirrors (scene or sky). `level` moves the whole surface to a new world height; the shape does not change (to reshape it, delete the node and create it again). `material` names the glTF material when the node has more than one water material (the water made by scene.create_water has one, \"Water\"). The edit is one undo step and saves with the project. `dryRun` checks and changes nothing.",
       "domain": "scene",
       "inputSchema": {
         "additionalProperties": false,
@@ -20599,7 +20599,7 @@
             "type": "boolean"
           },
           "flow": {
-            "description": "The current's ordinary speed, metres per second (0 = still)",
+            "description": "The current's ordinary speed, meters per second (0 = still)",
             "maximum": 20.0,
             "minimum": 0.0,
             "type": "number"
@@ -20727,7 +20727,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); audioWaveform (2048 x 1, the sound itself, about the last 43 ms, oldest first, -1..1: r = left, g = right, b = their mean; it starts on a rising zero crossing, so a drawn line stands still; 0 in silence); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). Every layer also has a fade, the parameter shader/<layer>/opacity (0 to 1, at first 1; layerOpacity if you declare an input called opacity): the engine applies it, so do not write one. INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. AN EFFECT ON WORDS or on a shape: a layer that declares one input {\"NAME\": \"words\", \"TYPE\": \"image\"} has the stage over and redraws one layer of overlay.list, which `images` names: {\"words\": \"title\"}. The texture `words` holds that layer alone over the whole frame, sharp at the output's size, in display colours (0 to 1, not linear, no bloom) multiplied by their alpha, and 0 where it is empty; mainImage returns the same kind of value, drawn where the layer was in place of it. Move, repeat or cut it by reading at another uv; scale all four numbers to fade a part; add rgb with little alpha for a glow. Its opacity means how much of the effect: at 0 the layer shows as it is, at 1 the effect alone. Several on one layer apply in order, each to what the one before made. DEPTH and the other stages do not go with it. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift colour, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, metres), local (the model's own space: stays with it as it moves), normal, view (towards the camera), uv, distance and pixel (metres of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in metres and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
+      "description": "Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolor treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR color). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); audioWaveform (2048 x 1, the sound itself, about the last 43 ms, oldest first, -1..1: r = left, g = right, b = their mean; it starts on a rising zero crossing, so a drawn line stands still; 0 in silence); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). Every layer also has a fade, the parameter shader/<layer>/opacity (0 to 1, at first 1; layerOpacity if you declare an input called opacity): the engine applies it, so do not write one. INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the scene) adds sceneDistance(uv) (meters from the camera), scenePosition(uv) (world position), sceneRay(uv) (world direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin meters in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never an average, so an edge has no false distances; do not blur or average distances yourself. AN EFFECT ON WORDS or on a shape: a layer that declares one input {\"NAME\": \"words\", \"TYPE\": \"image\"} has the stage over and redraws one layer of overlay.list, which `images` names: {\"words\": \"title\"}. The texture `words` holds that layer alone over the whole frame, sharp at the output's size, in display colors (0 to 1, not linear, no bloom) multiplied by their alpha, and 0 where it is empty; mainImage returns the same kind of value, drawn where the layer was in place of it. Move, repeat or cut it by reading at another uv; scale all four numbers to fade a part; add rgb with little alpha for a glow. Its opacity means how much of the effect: at 0 the layer shows as it is, at 1 the effect alone. Several on one layer apply in order, each to what the one before made. DEPTH and the other stages do not go with it. A SURFACE SHADER draws a model's surface instead of the picture: use it when the look belongs on the model itself (skin that ripples, facets that shift color, glowing veins). Its body defines fn surface(p: SurfacePoint, base: Surface) -> Surface in place of mainImage, its stage is surface, and `node` names the model. `base` is the model's own material at that point with its textures applied: change what you want and return it; the engine then lights it, with shadows, reflections, fog and bloom as for any material. Surface has color, roughness, metallic, emission, opacity, occlusion and normal (world space). SurfacePoint has position (world, meters), local (the model's own space: stays with it as it moves), normal, view (toward the camera), uv, distance and pixel (meters of surface under one pixel: fade detail finer than about two of them, or it shimmers). For a ripple or relief, work out a height h in meters and its slope, and return s.normal = surfaceBump(s.normal, gradient) with the gradient in world space, or surfaceBumpLocal(s.normal, gradient) when h is a function of p.local. sys and inputs are as in a layer; there are no textures to read, no PASSES, no DEPTH, no discard and no dpdx/fwidth. What it cannot do: the outline does not move (relief looks right up to about 1% of the model's size); animated characters, scattered copies and shapes made from primitives are refused for now; and a path-traced render draws the model's own material (its result names those models in trace.drawnPlain). At most 8 switched on in a scene.",
       "domain": "shader",
       "inputSchema": {
         "additionalProperties": false,
@@ -21317,7 +21317,7 @@
             "type": "number"
           },
           "glowColor": {
-            "description": "The glow's colour",
+            "description": "The glow's color",
             "items": {
               "description": "0 to 1",
               "maximum": 1.0,
@@ -21362,7 +21362,7 @@
             "type": "string"
           },
           "outlineColor": {
-            "description": "The outline's colour",
+            "description": "The outline's color",
             "items": {
               "description": "0 to 1",
               "maximum": 1.0,
@@ -21586,7 +21586,7 @@
             "type": "number"
           },
           "glowColor": {
-            "description": "The glow's colour",
+            "description": "The glow's color",
             "items": {
               "description": "0 to 1",
               "maximum": 1.0,
@@ -21671,7 +21671,7 @@
             "type": "number"
           },
           "strokeColor": {
-            "description": "The stroke's colour",
+            "description": "The stroke's color",
             "items": {
               "description": "0 to 1",
               "maximum": 1.0,
@@ -21763,7 +21763,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put a PNG with transparency (or a JPEG) over the finished picture: a logo, a wordmark, a badge. Its colours reach the screen as they are in the file. `size` is its height as a fraction of the picture's; its width follows the file's shape. `file` is one of the project's own files, by path or asset://project/ id: asset.import brings one in. `color` tints it, white leaving it alone. Works as overlay.text does: a new name makes one, a name made before changes it, its values are parameters, and a shader of the stage over can redraw it. One undo step.",
+      "description": "Put a PNG with transparency (or a JPEG) over the finished picture: a logo, a wordmark, a badge. Its colors reach the screen as they are in the file. `size` is its height as a fraction of the picture's; its width follows the file's shape. `file` is one of the project's own files, by path or asset://project/ id: asset.import brings one in. `color` tints it, white leaving it alone. Works as overlay.text does: a new name makes one, a name made before changes it, its values are parameters, and a shader of the stage over can redraw it. One undo step.",
       "domain": "overlay",
       "inputSchema": {
         "additionalProperties": false,

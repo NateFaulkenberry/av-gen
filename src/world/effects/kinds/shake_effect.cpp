@@ -30,7 +30,7 @@ constexpr EffectField kFields[] = {
         .tooltip("How hard it shakes, 0 to 1. The displacement grows with its square, so small values\n"
                  "stay subtle and 1 is violent. The default route adds the bass."),
     storedFloat("amplitude", "Distance", 0.15f, 0.0f, 20.0f, 0.0f, 1.0f).main().fmt("%.2f m")
-        .tooltip("The furthest the owner moves at full trauma, in metres."),
+        .tooltip("The furthest the owner moves at full trauma, in meters."),
     storedFloat("rotation", "Rotation", 2.5f, 0.0f, 45.0f, 0.0f, 15.0f).main().fmt("%.1f deg")
         .tooltip("The furthest it turns at full trauma, in degrees."),
     storedFloat("frequency", "Frequency", 9.0f, 0.1f, 60.0f, 0.5f, 30.0f).main().fmt("%.1f Hz").floorAt(0.1f)

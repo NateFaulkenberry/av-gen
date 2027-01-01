@@ -48,18 +48,18 @@ std::array<ResponseDesc, kDoCount> made() {
     }
     return {{
         {"glow", "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock. It does not light the things near it.",
-         {color("color", {0.25f, 1.0f, 0.8f}, "Its colour, red green blue, 0 to 1"),
+         {color("color", {0.25f, 1.0f, 0.8f}, "Its color, red green blue, 0 to 1"),
           number("intensity", 2.0f, 0.0f, 50.0f, "How bright: 1 is about as bright as a lit surface"),
-          number("radius", 0.6f, 0.05f, 10.0f, "Metres"),
-          number("grow", 0.25f, 0.0f, 10.0f, "Metres it spreads by as it fades"),
+          number("radius", 0.6f, 0.05f, 10.0f, "Meters"),
+          number("grow", 0.25f, 0.0f, 10.0f, "Meters it spreads by as it fades"),
           number("fade", 4.0f, 0.1f, 30.0f, "Seconds until it is dark again")},
          512, 1024},
         {"burst", "Specks thrown up from where it was touched. look sets the rest; give any of the others to change it.",
          {{"look", FieldKind::Choice, glm::vec3(0.0f), 0.0f, 0.0f, looks, "What they are"},
-          color("color", first.color, "Their colour, red green blue, 0 to 1"),
+          color("color", first.color, "Their color, red green blue, 0 to 1"),
           number("count", first.count, 1.0f, 200.0f, "Specks for a hard contact; a light one throws fewer"),
-          number("size", first.size, 0.002f, 1.0f, "Metres across"),
-          number("speed", first.speed, 0.0f, 20.0f, "Metres a second as they leave"),
+          number("size", first.size, 0.002f, 1.0f, "Meters across"),
+          number("speed", first.speed, 0.0f, 20.0f, "Meters a second as they leave"),
           number("life", first.life, 0.1f, 12.0f, "Seconds"),
           number("glow", first.glow, 0.0f, 50.0f, "Light of their own; 0 is lit by the scene"),
           number("spread", first.spread, 0.0f, 1.0f, "0 straight up, 1 every way"),
@@ -67,7 +67,7 @@ std::array<ResponseDesc, kDoCount> made() {
          64, 64},
         {"ripple", "Rings spread over the water from where it was touched. Only contacts with water make them.",
          {number("strength", 0.6f, 0.0f, 3.0f, "How high they stand"),
-          number("radius", 2.5f, 0.2f, 20.0f, "Metres they reach"),
+          number("radius", 2.5f, 0.2f, 20.0f, "Meters they reach"),
           number("life", 2.5f, 0.2f, 12.0f, "Seconds")},
          32, 32},
         {"signal", "Sends a signal that effects, routes and triggers can use, as they use a beat.",
@@ -94,12 +94,12 @@ std::array<ResponseDesc, kDoCount> made() {
          {{"shape", FieldKind::Choice, glm::vec3(0.0f), 0.0f, 0.0f, {"foot", "hoof", "round", "trail"},
            "foot a sole, hoof a cloven print, round a dent, trail a strip along the way a body went, whatever kind the rule names. "
            "What lands leaves a round dent"},
-          number("size", 0.0f, 0.0f, 20.0f, "Metres long, or wide for a trail; 0 as big as what made it"),
-          number("depth", 0.04f, 0.0f, 0.5f, "Metres it is pressed in: 0.06 snow, 0.03 mud, 0.015 sand"),
-          number("rim", 0.0f, 0.0f, 0.2f, "Metres pushed up round it"),
+          number("size", 0.0f, 0.0f, 20.0f, "Meters long, or wide for a trail; 0 as big as what made it"),
+          number("depth", 0.04f, 0.0f, 0.5f, "Meters it is pressed in: 0.06 snow, 0.03 mud, 0.015 sand"),
+          number("rim", 0.0f, 0.0f, 0.2f, "Meters pushed up round it"),
           number("wet", 0.0f, 0.0f, 1.0f, "How wet: darker and shinier"),
           color("color", {1.0f, 1.0f, 1.0f}, "Of its stain and its glow, red green blue, 0 to 1"),
-          number("stain", 0.0f, 0.0f, 1.0f, "How much of the ground's own colour it takes the place of"),
+          number("stain", 0.0f, 0.0f, 1.0f, "How much of the ground's own color it takes the place of"),
           number("glow", 0.0f, 0.0f, 20.0f, "How bright it shines: 1 is about as bright as a lit surface"),
           number("flatten", 0.0f, 0.0f, 1.0f, "How far grass is pressed down where it lies"),
           number("seconds", 0.0f, 0.0f, 3600.0f, "How long it lasts; 0 is the whole piece"),
@@ -224,14 +224,14 @@ Result<void> checkText(const Response& r, const std::string& where) {
         for (const char* begin : {"entities/", "crowds/"}) {
             if (r.text.starts_with(begin)) {
                 return fail("contacts: {}: a pulse cannot change how characters behave ('{}'), because what they touch follows from "
-                            "it. Pulse a colour, a light or a material",
+                            "it. Pulse a color, a light or a material",
                             where, r.text);
             }
         }
         for (const char* end : {"/position", "/rotation", "/scale"}) {
             if (r.text.ends_with(end)) {
                 return fail("contacts: {}: a pulse cannot move, turn or resize things, because contacts are worked out from where "
-                            "things are. Pulse a colour, a light or a material instead of '{}'",
+                            "things are. Pulse a color, a light or a material instead of '{}'",
                             where, r.text);
             }
         }

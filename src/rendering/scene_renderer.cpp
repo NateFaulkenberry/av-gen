@@ -817,7 +817,7 @@ Result<void> SceneRenderer::initPart3() {
 Result<void> SceneRenderer::initTail() {
     sdfs_->setMeshPipelines(litOpaqueCull_, litOpaqueNoCull_); // Mesh-mode objects draw as entities
     if (!initErrors_.clean()) {
-        return fail("renderer initialisation raised {} GPU error(s): {}", initErrors_.raised(),
+        return fail("renderer initialization raised {} GPU error(s): {}", initErrors_.raised(),
                     context_.lastError());
     }
     // Every subsystem's passes mark themselves on the one frame timeline, so the intervals
@@ -1898,7 +1898,7 @@ bool SceneRenderer::ensureTexturedLitPipelines() {
     auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, true);
     auto c = createLitPipeline(pbrModule_, LitVariant::Blend, nullptr, true);
     if (!a || !b || !c) {
-        log::warn("the textured lit pipelines failed ({}); entities whose program samples a texture draw it as colour 1 "
+        log::warn("the textured lit pipelines failed ({}); entities whose program samples a texture draw it as color 1 "
                   "(ADR-1642)",
                   (!a ? a : !b ? b : c).error().message);
         litTexturedFailed_ = true;
@@ -1923,7 +1923,7 @@ void SceneRenderer::warnUntexturedPaths(const scene::Scene& scene) {
     const auto check = [&](const std::string& surface, const scene::Material& material, const char* kind) {
         if (programSamplesTexture(material) && untexturedWarned_.insert(surface).second) {
             log::warn("{} '{}': material program '{}' samples a texture, which only entities (terrain, meshes) draw; "
-                      "here its texture ops read colour 1 and a flat normal (ADR-1642)",
+                      "here its texture ops read color 1 and a flat normal (ADR-1642)",
                       kind, surface, material.program);
         }
     };
@@ -2622,7 +2622,7 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
         {"nomultiscatter", [](QualitySettings& q) { q.multiScatter = false; },
          "multiScatter=false (single-scattering specular: the picture before ADR-1818)"},
         {"generallit", [](QualitySettings& q) { q.litGeneral = true; },
-         "litGeneral (the general lit shader, no specialised variant: what ADR-1815 buys)"},
+         "litGeneral (the general lit shader, no specialized variant: what ADR-1815 buys)"},
         {"aodepthnormals", [](QualitySettings& q) { q.aoDepthNormals = true; },
          "aoDepthNormals (GTAO normals from depth differences, no prepass normals: the picture before ADR-1813)"},
         {"interpreted", [](QualitySettings& q) { q.materialProgramsInterpreted = true; },
@@ -4122,7 +4122,7 @@ void SceneRenderer::uploadProgramTextures(const scene::Scene& scene) {
     auto l = gpu::uploadTextureArray(context_, linear, false, {128, 128, 255, 255}, "program-textures-linear");
     bool uploaded = s && l;
     if (!s || !l) {
-        log::warn("program textures not uploaded: {} -- texture ops read colour 1 and a flat normal (ADR-1642)",
+        log::warn("program textures not uploaded: {} -- texture ops read color 1 and a flat normal (ADR-1642)",
                   !s ? s.error().message : l.error().message);
         programTextureLayers_.clear();
         s = gpu::uploadTextureArray(context_, {}, true, {255, 255, 255, 255}, "program-textures-srgb");
@@ -4556,7 +4556,7 @@ void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder, const char* e
 Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::Scene& scene, const FrameTime& time,
                                    const gpu::TargetView& target, const ShaderFrameInputs* shaderInputs) {
     if (!initialised_) {
-        return fail("renderer not initialised");
+        return fail("renderer not initialized");
     }
     frameSubmissions_ = 0;
     // The Layers switches that hide a thing by not drawing it (resolved once: draftTreatment builds the declarations).
@@ -8015,9 +8015,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                   sh.cameraPosition.y, sh.cameraPosition.z);
         for (std::uint32_t v = 0; v < sh.views && v < kMaxShadowViews; ++v) {
             const ShadowViewReport& r = sh.view[v];
-            log::info("  view {} {}: depth {:.2f}..{:.2f} m, centre ({:.2f}, {:.2f}, {:.2f}), "
+            log::info("  view {} {}: depth {:.2f}..{:.2f} m, center ({:.2f}, {:.2f}, {:.2f}), "
                       "half-extent {:.2f} m, texel {:.4f} m, depth range {:.2f} m, "
-                      "bias {:.4f} m = {:.6f} normalised, normal offset {:.4f} m, "
+                      "bias {:.4f} m = {:.6f} normalized, normal offset {:.4f} m, "
                       "{} draws, {} culled",
                       r.index, r.cascade ? "cascade" : (r.cube ? "cube face" : "spot"), r.nearDepth,
                       r.farDepth, r.center.x, r.center.y, r.center.z, r.orthoRadius,

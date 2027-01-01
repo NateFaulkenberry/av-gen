@@ -590,7 +590,7 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
         }
     }
     if (!byMap.contains("baseColor")) {
-        return abandon(ToolErrorCode::Internal, "Sampler exported no base colour", "try the other method");
+        return abandon(ToolErrorCode::Internal, "Sampler exported no base color", "try the other method");
     }
     json maps = json::object();
     std::string normalNote;

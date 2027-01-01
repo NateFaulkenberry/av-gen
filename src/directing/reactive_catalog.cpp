@@ -418,7 +418,7 @@ std::optional<Candidate> classify(std::string_view path, const params::IParamete
         const bool emits = layerEmits(*comp, *layer);
         if (seg[4] == "emissionGain" || seg[4] == "hueOffset") {
             if (!emits) {
-                c.excluded = fmt::format("layer '{}' emits nothing: no emissive colour and no program that writes "
+                c.excluded = fmt::format("layer '{}' emits nothing: no emissive color and no program that writes "
                                          "emission, so its glow and hue lanes multiply zero",
                                          seg[3]);
                 return c;

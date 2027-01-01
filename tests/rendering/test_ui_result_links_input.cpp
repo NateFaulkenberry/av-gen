@@ -116,7 +116,7 @@ struct Studio {
                     "- For the second half I would keep the slow drift from the first pass, warm the horizon a little "
                     "and compare it with renders/looks/" + kLong + " before we decide.\n"
                     "- The longer one I dropped, after listening through the whole song twice with the lights turned down, "
-                    "the cold blue pass with the hard edged water and the flat grey "
+                    "the cold blue pass with the hard edged water and the flat gray "
                     "sky that did not suit the song at all.png" + ", is not coming back.");
         } else {
             message(orchestratorMessageId(it.id), "orchestrator",
@@ -140,7 +140,7 @@ struct Studio {
                        {"night_reed.png", true},
                        {"paper_moth.png", false},
                        {kLong, true},
-                       {"the cold blue pass with the hard edged water and the flat grey sky that did not suit the song "
+                       {"the cold blue pass with the hard edged water and the flat gray sky that did not suit the song "
                         "at all.png",
                         false}};
         } else {

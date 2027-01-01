@@ -103,7 +103,7 @@ GpuLight packLight(const scene::PunctualLight& light, int shadowView, bool casca
     };
     if (!finite3(light.position) || !finite3(light.color) || !std::isfinite(light.intensity) ||
         !std::isfinite(light.range)) {
-        log::warn("light '{}': non-finite state -- position ({}, {}, {}) colour ({}, {}, {}) "
+        log::warn("light '{}': non-finite state -- position ({}, {}, {}) color ({}, {}, {}) "
                   "intensity {} range {}; it is not uploaded",
                   light.name, light.position.x, light.position.y, light.position.z, light.color.r,
                   light.color.g, light.color.b, light.intensity, light.range);

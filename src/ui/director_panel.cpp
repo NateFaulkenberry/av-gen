@@ -266,7 +266,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
             }
             if (!flyby) {
                 bool coloured = row.beamColor.has_value();
-                if (kit::checkRow("Own beam", &coloured, "A colour of its own for the beam")) {
+                if (kit::checkRow("Own beam", &coloured, "A color of its own for the beam")) {
                     edit.beamColor = coloured ? std::optional<std::array<float, 3>>(std::array<float, 3>{1.0f, 0.3f, 0.2f})
                                               : std::optional<std::array<float, 3>>();
                     changed = true;
@@ -376,7 +376,7 @@ void DirectorPanel::draw(app::Engine& engine) {
     // A finished recording becomes the proposal, approved like any other (ADR-765).
     if (auto done = recording_.take()) {
         if (!*done && cancelledRecording_) {
-            status_ = "recording cancelled; the proposal is as it was";
+            status_ = "recording canceled; the proposal is as it was";
         } else if (!*done) {
             status_ = "recording failed: " + done->error().message;
         } else if (!task || task->id() != recordingTask_ || !awaiting) {
@@ -516,7 +516,7 @@ void DirectorPanel::draw(app::Engine& engine) {
         if (button("Cancel recording", actions.cancelRecording, buttons_.cancelRecording)) {
             recording_.cancel();
             cancelledRecording_ = true;
-            status_ = "cancelling the recording...";
+            status_ = "canceling the recording...";
         }
     }
     ImGui::SameLine();

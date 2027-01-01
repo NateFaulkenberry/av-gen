@@ -2,7 +2,7 @@
   "format": "avgen-lightrig",
   "version": 1,
   "name": "NocturneForest",
-  "description": "A dim cool overhead and almost nothing else. Built for scanned natural surfaces: any tint in the rig paints itself onto every rock in frame, so the colour is left to the organisms and the atmosphere.",
+  "description": "A dim cool overhead and almost nothing else. Built for scanned natural surfaces: any tint in the rig paints itself onto every rock in frame, so the color is left to the organisms and the atmosphere.",
   "keyIntensity": 0.55,
   "ambientIntensity": 0.05,
   "ambientColor": [0.30, 0.42, 0.62],

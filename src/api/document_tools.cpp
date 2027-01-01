@@ -2375,7 +2375,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                        return !job.cancelled();
                                    });
                                    if (report.is_null()) {
-                                       out.error = ai::ToolError{ToolErrorCode::Cancelled, "the validation was cancelled",
+                                       out.error = ai::ToolError{ToolErrorCode::Cancelled, "the validation was canceled",
                                                                  "submit it again", nullptr};
                                        return out;
                                    }

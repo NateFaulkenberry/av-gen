@@ -49,8 +49,8 @@ void addFilmedTakesTests(std::vector<TestDef>& out) {
     out.push_back(
         T("regress.filmed-takes-setup", "regress", "Settings > Filmed takes installs the reader only after a person agreed, and can be taken back")
             .screen("Settings > Filmed takes")
-            .component("the licences, the agreement, the folder, Install, Stop")
-            .expect("Install is there but cannot be pressed until the licences are agreed to; then it installs, says Installed, and "
+            .component("the licenses, the agreement, the folder, Install, Stop")
+            .expect("Install is there but cannot be pressed until the licenses are agreed to; then it installs, says Installed, and "
                     "settings.json names the folder; unticking the agreement takes it out of use")
             .tag("regress")
             .tag("real-input")
@@ -77,7 +77,7 @@ void addFilmedTakesTests(std::vector<TestDef>& out) {
                 }
                 return std::nullopt;
             })
-            .click("the agreement", exactly(kSettings, "I have read the licences and agree to them"))
+            .click("the agreement", exactly(kSettings, "I have read the licenses and agree to them"))
             .click("Install", exactly(kSettings, "Install"))
             .waitFor("the folder is saved", [](Driver&) { return savedAgents().value("filmReader", std::string{}) == readerPlace().string() && savedAgents().value("filmReaderAgreed", false); },
                      "settings.json to name the reader", 20.0)
@@ -85,7 +85,7 @@ void addFilmedTakesTests(std::vector<TestDef>& out) {
             .check("the tools can use it", [](Driver&) -> std::optional<std::string> {
                 return footage::readerFolder() == readerPlace() ? std::nullopt : std::optional<std::string>("the reader's folder is not in use");
             })
-            .click("the agreement, taken back", exactly(kSettings, "I have read the licences and agree to them"))
+            .click("the agreement, taken back", exactly(kSettings, "I have read the licenses and agree to them"))
             .waitFor("it is out of use", [](Driver&) { return !savedAgents().value("filmReaderAgreed", true) && footage::readerFolder().empty(); },
                      "the reader to be taken out of use", 5.0)
             .step("back to the real reader", [](Driver&) {

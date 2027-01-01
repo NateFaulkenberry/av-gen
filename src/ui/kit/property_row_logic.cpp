@@ -1,5 +1,6 @@
 #include "ui/kit/property_row_logic.hpp"
 
+#include "core/american.hpp"
 #include "ui/kit/tokens.hpp"
 
 #include <fmt/format.h>
@@ -179,12 +180,7 @@ std::string humaniseName(const std::string& name) {
         }
     }
     // One spelling in the panel, whatever the file's key says.
-    for (std::size_t at = out.find("olor"); at != std::string::npos; at = out.find("olor", at + 5)) {
-        const char after = at + 4 < out.size() ? out[at + 4] : ' ';
-        if (at > 0 && (out[at - 1] == 'c' || out[at - 1] == 'C') && (at == 1 || out[at - 2] == ' ') && (after == ' ' || after == 's')) {
-            out.insert(at + 3, "u");
-        }
-    }
+    out = americanName(out);
     if (!out.empty()) {
         out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
     }

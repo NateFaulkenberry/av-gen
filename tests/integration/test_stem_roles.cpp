@@ -440,7 +440,7 @@ TEST_CASE("stem set: a silent stem, another rate and a mono stem are said, not m
     // The mono drum stem beside the stereo mix: info on its stem, not a warning.
     REQUIRE_FALSE(c.perStem[0].empty());
     CHECK(c.perStem[0][0].severity == audio::StemSeverity::Info);
-    CHECK(c.perStem[0][0].message.find("analysed as mono (its width reads 0)") != std::string::npos);
+    CHECK(c.perStem[0][0].message.find("analyzed as mono (its width reads 0)") != std::string::npos);
     CHECK(c.gains[2] == 0.0f); // 44.1 kHz beside a 48 kHz mix: left out of the sum
 }
 

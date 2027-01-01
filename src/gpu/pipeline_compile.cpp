@@ -34,7 +34,7 @@ HookState& hookState() {
 
 std::string labelOf(wgpu::StringView label) {
     if (label.data == nullptr) {
-        return "(unlabelled)";
+        return "(unlabeled)";
     }
     return std::string(label.data, label.length == WGPU_STRLEN ? std::strlen(label.data) : label.length);
 }

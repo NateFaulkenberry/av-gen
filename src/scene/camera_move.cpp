@@ -162,7 +162,7 @@ Result<CameraMove> cameraMoveFromJson(const json& j) {
         }
         m.pivot = *p;
         if (!j.contains("distance")) {
-            return fail("camera move: an orbit needs a distance, the horizontal radius of the circle in metres");
+            return fail("camera move: an orbit needs a distance, the horizontal radius of the circle in meters");
         }
         auto distance = numberIn(j, "distance", 10.0f, 0.001f, kMaxDistance);
         auto height = numberIn(j, "height", 0.0f, -kMaxDistance, kMaxDistance);

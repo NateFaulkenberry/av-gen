@@ -109,7 +109,7 @@ MotionDatabaseInspection inspectMotionDatabase(const MotionDatabase& db, const M
         }
         for (const Provenance& p : pack->provenance) {
             out.provenance.push_back(fmt::format(
-                "{} ({}) licence {} -- {}, derived data {}, training {}", p.source,
+                "{} ({}) license {} -- {}, derived data {}, training {}", p.source,
                 p.sourceFile.empty() ? "-" : p.sourceFile, p.license.empty() ? "NONE" : p.license,
                 redistributionName(p.redistribution), p.derivedDataAllowed ? "allowed" : "not allowed",
                 p.trainingAllowed ? "allowed" : "not allowed"));

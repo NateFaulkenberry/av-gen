@@ -50,7 +50,7 @@ Five bands, with fixed edges:
 
 > [!WARNING]
 > **Band values are auto-gained, not absolute.** Each band is divided by a running peak that decays
-> over about four seconds. A sustained bass line drives `audio.bass` towards 1.0 and holds it
+> over about four seconds. A sustained bass line drives `audio.bass` toward 1.0 and holds it
 > there. The signal answers *"how loud is the low end relative to the recent loudest low end"*, not
 > *"how loud is the low end"*. The absolute level is computed internally but is not published as a
 > signal, so there is no way to get one through a route.
@@ -87,16 +87,16 @@ as readily as a kick does. In a project with a Sonic response, `response.low` fi
 (40 – 120 Hz: a kick and a bass note alike). Without one, route
 `audio.onset` for the timing and gate it against `audio.bass`, or to use `audio.bass` alone.
 
-**For brightness, use `audio.spectralCentroid`.** It is already normalised.
+**For brightness, use `audio.spectralCentroid`.** It is already normalized.
 
 **For "something changed", prefer `audio.onsetStrength` to `audio.spectralFlux`.** The threshold
-division self-normalises across loud and quiet passages.
+division self-normalizes across loud and quiet passages.
 
 **For structure rather than texture**, use the `music.*` events — `music.drop`, `music.build`,
 `music.impact`. They exist so that nobody has to hand-roll thresholds on `audio.rms`.
 
 > [!NOTE]
-> Onsets are stamped at the centre of the window that first sees the transient, so they lead the
+> Onsets are stamped at the center of the window that first sees the transient, so they lead the
 > physical hit by up to half a window — around 21 ms at 48 kHz. Visually early, never late.
 
 ## The Analysis panel
@@ -105,12 +105,12 @@ Top to bottom:
 
 1. A numeric line: `rms`, `peak`, `centroid` in **Hz**, `flux`, `onset`.
 2. A swatch that flashes on an onset and decays.
-3. **Bands** — five bars of the normalised band values, 0 to 1.
+3. **Bands** — five bars of the normalized band values, 0 to 1.
 4. A numeric line of the same five.
 5. **Band history** — the last 240 frames of all five.
 6. **Spectrum** — the log-compressed display spectrum on a logarithmic frequency axis from 20 Hz
    to Nyquist.
-7. **Waveform** — 200 ms of the decoded file centred on the play-head. **Blank for live input**,
+7. **Waveform** — 200 ms of the decoded file centered on the play-head. **Blank for live input**,
    because there is no decoded buffer to draw.
 
 The panel does not show BPM, beat phase or tempo confidence. Analysis cost is reported in the

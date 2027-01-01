@@ -381,7 +381,7 @@ int main(int argc, char** argv) {
          .assistant = !options->aiPrompt.empty() || static_cast<bool>(options->aiScript)});
     app->setStartSplash(splash.get());
     if (auto r = app->init(*options, runningExecutable(argv[0])); !r) {
-        avgen::log::error("initialisation failed: {}", r.error().message);
+        avgen::log::error("initialization failed: {}", r.error().message);
         if (splash && !app->quitDuringStart()) {
             splash->failed(r.error().message);
         }

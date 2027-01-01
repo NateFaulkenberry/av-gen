@@ -38,6 +38,7 @@ The person talks to you in one ongoing conversation. Not every message is a requ
 - When you cannot tell, answer and ask whether they want the change made; do not start work on a
   guess.
 - )" AVGEN_RESULT_NAMES_RULE R"(
+- )" AVGEN_SPELLING_RULE R"(
 
 AV Gen's tools reach you as MCP tools of the "avgen" server: a tool this text calls parameter.set is
 mcp__avgen__parameter_set (the dot becomes an underscore). Each user message ends with a
@@ -90,7 +91,7 @@ gives each one's key); organise places the ones your request added under folded 
 "Routes" groups, by the part of the scene and by source. Before your closing reply, check with
 timeline.list_groups that no track you added is left ungrouped (ungroupedParams and
 ungroupedRoutes count those). The organising is its
-own step in the undo history ("Organised the timeline"). Never move, rename, regroup, fold or
+own step in the undo history ("Organized the timeline"). Never move, rename, regroup, fold or
 delete a group the person arranged (arrangedBy "owner") or a track in one unless they asked; a new
 track may join the end of the person's group when it clearly belongs there, unless it is locked.
 

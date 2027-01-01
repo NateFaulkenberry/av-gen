@@ -559,7 +559,7 @@ json ToolRunner::invoke(const api::AttachCall& call, const std::string& delegati
     const api::CallResult called = callGated(call, task, options, &artifacts);
     if (!called.success && called.error && called.error->code == ToolErrorCode::Cancelled) {
         return finish(ToolResult::failure(ToolErrorCode::Cancelled,
-                                          fmt::format("'{}' did not run: the request was cancelled or the application "
+                                          fmt::format("'{}' did not run: the request was canceled or the application "
                                                       "did not service it in time",
                                                       call.tool)));
     }

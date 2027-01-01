@@ -91,7 +91,7 @@ CpuJobOutcome runCrop(const CropRequest& q, CpuJobContext& job) {
         return out;
     }
     if (job.cancelled()) {
-        out.error = failureOf(ToolErrorCode::Cancelled, "the crop was cancelled", "call picture.crop again");
+        out.error = failureOf(ToolErrorCode::Cancelled, "the crop was canceled", "call picture.crop again");
         return out;
     }
     const auto w = image->width;

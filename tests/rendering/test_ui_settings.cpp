@@ -422,7 +422,7 @@ TEST_CASE("Settings: filmed takes ask for a yes, and the notices are all in Priv
     s.picked = (s.root / "GEM-X").string();
     s.page.click("Choose...");
     CHECK(s.dead("Install")); // not agreed to
-    s.page.click("I have read the licences and agree to them");
+    s.page.click("I have read the licenses and agree to them");
     CHECK_FALSE(s.dead("Install"));
     CHECK_FALSE(s.dead("Use one I have"));
     CHECK(s.saved == 0); // a tick alone sets nothing up
@@ -431,7 +431,7 @@ TEST_CASE("Settings: filmed takes ask for a yes, and the notices are all in Priv
         CHECK(s.link.find(where) != std::string::npos);
     }
     s.app.claude.agents.filmReaderAgreed = true;
-    s.page.click("I have read the licences and agree to them"); // taken back
+    s.page.click("I have read the licenses and agree to them"); // taken back
     CHECK_FALSE(s.app.claude.agents.filmReaderAgreed);
     CHECK(s.saved == 1);
     s.page.click("Asks");
@@ -495,7 +495,7 @@ TEST_CASE("Settings: a setting is found by its old name and by other words for i
     for (const char* words : {"theme", "timeline track height", "save automatically", "autosave", "minutes", "update automatically", "check", "manual", "agents", "use claude",
                               "gemini", "sign in", "readable folders", "access", "downloads", "videos", "clean-up", "how much to keep", "disk space", "render scale",
                               "live quality", "target frame rate", "fps", "slow", "lowest scale", "anti-aliasing", "suspend", "blender", "blender-mcp", "substance designer",
-                              "painter", "material library", "filmed takes", "licences", "privacy", "password", "orchestrator", "reviewer", "agents at once", "claude path"}) {
+                              "painter", "material library", "filmed takes", "licenses", "privacy", "password", "orchestrator", "reviewer", "agents at once", "claude path"}) {
         INFO(words);
         s.find(words);
         CHECK_FALSE(s.page.shows("Nothing found"));

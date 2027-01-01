@@ -30,7 +30,7 @@ Each workspace keeps its own layout, so switching is instant and changes nothing
 (`Cmd+Shift+L`) is for a live show.
 
 **Go to Anything** (`Cmd+K`) finds a command, a workspace, a recent project or a Help topic. Start with `>` for
-commands only or `?` for Help only. A command that cannot run now is listed greyed, with the reason.
+commands only or `?` for Help only. A command that cannot run now is listed grayed, with the reason.
 
 ## Home
 
@@ -59,7 +59,7 @@ words. **Work without a project** opens Advanced with the built-in scene.
 
 ## The Advanced workspace's dockspace
 
-Panels live in four regions: **left**, **right**, **bottom** and the **centre**. The centre belongs
+Panels live in four regions: **left**, **right**, **bottom** and the **center**. The center belongs
 to the world and nothing else can be docked there. Panels can be dragged between regions, torn off
 to float, tabbed together and closed.
 

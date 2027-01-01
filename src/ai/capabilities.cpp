@@ -31,7 +31,7 @@ const std::vector<DomainCapability> kDomains = {
     {"environment", "Environment and atmosphere",
      "Sky, sun, fog, volumetrics, wind, ambient brightness and exposure.", true, {}},
     {"material", "Materials",
-     "Per-node emissive boost and roughness, and per-part tint, emissive colour, emissive gain, "
+     "Per-node emissive boost and roughness, and per-part tint, emissive color, emissive gain, "
      "roughness and opacity on procedural nodes. Emissive values are HDR and are not clamped.",
      true, {}},
     {"lighting", "Lighting",
@@ -74,8 +74,8 @@ const std::vector<DomainCapability> kDomains = {
     // ADR-2152 (C3): the old text said node creation and deletion were not exposed because a rollback
     // could not undo them. The scene domain has both now, and the rollback snapshot captures the
     // composition (ai::SnapshotStore::captureDocument), so what is left unexposed is the entities'.
-    {"entity", "Entities and their behaviour",
-     "Reading what each entity drives, its behaviours and reactions, and its profile.", true,
+    {"entity", "Entities and their behavior",
+     "Reading what each entity drives, its behaviors and reactions, and its profile.", true,
      "Adding, removing or re-profiling an entity is not exposed; scene nodes are created, deleted "
      "and parented in the scene domain."},
     {"terrain", "Terrain", {}, false,
@@ -84,8 +84,8 @@ const std::vector<DomainCapability> kDomains = {
     // ADR-3171: water bodies are placed with scene.create_water and changed with scene.set_water (scene domain).
     {"water", "Water",
      "Water bodies made with scene.create_water and changed with scene.set_water: still ponds and lakes from an outline "
-     "or an ellipse and a level, and streams and rivers from a centreline, which flow downstream at a speed you give, "
-     "faster on steeper and narrower reaches: ripples, a soft shoreline, depth colour and reflections of the scene "
+     "or an ellipse and a level, and streams and rivers from a centerline, which flow downstream at a speed you give, "
+     "faster on steeper and narrower reaches: ripples, a soft shoreline, depth color and reflections of the scene "
      "around it.",
      true,
      "Not exposed: routing a body's settings to a signal. Whatever water "
@@ -96,7 +96,7 @@ const std::vector<DomainCapability> kDomains = {
      "mapping (post), after the trails (late) or behind it (background), with time, audio bands, onsets, beat and bar "
      "phase, the audio spectrum and waveform, the scene image, the scene's depth (post and late) and feedback targets to read. A layer is checked on the GPU (compiled, "
      "timed, previewed) before it joins; its inputs are parameters, so routes and keys drive them. A shader can also draw a "
-     "model's surface (stage surface): colour, roughness, metalness, emission, opacity and fine relief, lit by the engine.",
+     "model's surface (stage surface): color, roughness, metalness, emission, opacity and fine relief, lit by the engine.",
      true,
      "Not exposed: a surface shader on an animated character, a scatter or a primitive, one that "
      "moves the outline, and compute shaders. A loop must "
@@ -124,7 +124,7 @@ const std::vector<DomainCapability> kDomains = {
      true, {}},
     {"director", "Direction", "Planning a piece: subjects and what they can do, reactivity, shots, events, and comparing results.", true, {}},
     {"sequence", "Shots and sections", "The piece's shots, section and cue markers, and text over the picture.", true, {}},
-    {"timeline", "Track groups", "Finding the timeline's tracks and grouping, naming, colouring and folding them.", true, {}},
+    {"timeline", "Track groups", "Finding the timeline's tracks and grouping, naming, coloring and folding them.", true, {}},
     {"field", "Influence fields", "Places in the scene that change how strongly what is in them reacts to the music.", true, {}},
     {"world", "Generated worlds", "Filling a terrain with plants and rocks from a named recipe.", true, {}},
     {"asset", "Assets", "Finding, inspecting, previewing and importing models, textures and audio.", true, {}},
@@ -267,7 +267,7 @@ nlohmann::json capabilityDocument(const ToolRegistry& registry, const app::Engin
     out["domains"] = std::move(domains);
     out["thisSession"] = std::move(present);
     out["transaction"] =
-        "AI changes run inside one transaction per task. A task that fails or is cancelled is rolled "
+        "AI changes run inside one transaction per task. A task that fails or is canceled is rolled "
         "back to a snapshot of the project taken before its first change. A task that succeeds is "
         "ONE entry on the editor's undo history, covering parameter values, the sequence, the "
         "camera collection and camera track, timeline keys, modulation routes and added nodes, so "

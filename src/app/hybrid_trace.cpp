@@ -127,7 +127,7 @@ Result<std::shared_ptr<const rendering::TracedFrame>> HybridFrameTracer::trace(c
         return std::unexpected(rendered.error());
     }
     if (cancel_.load(std::memory_order_acquire)) {
-        return fail("hybrid: the trace at {:.3f}s was cancelled", seconds);
+        return fail("hybrid: the trace at {:.3f}s was canceled", seconds);
     }
     if (interrupt_.load(std::memory_order_acquire)) {
         return fail("hybrid: the trace at {:.3f}s was interrupted", seconds);
@@ -189,7 +189,7 @@ Result<FrameHookStatus> HybridFrameTracer::frameHook(RenderJob& job, Engine& eng
         return FrameHookStatus::Ready;
     }
     if (cancel_.load(std::memory_order_acquire)) {
-        return fail("hybrid: cancelled");
+        return fail("hybrid: canceled");
     }
     // A new frame: nothing of the job's may still be running on the device while the CPU traces.
     if (auto r = job.settleGpu(); !r) {

@@ -123,7 +123,7 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
         render.update(ui::studio::Clock::now());
         render.form().output = ui::workspace::RenderOutputKind::Video;
         render.form().renderer = ui::workspace::RendererChoice::Hybrid;
-        render.setPath(shot.bad ? "/Volumes/No Such Drive/night-harbour.mp4" : "renders/night-harbour.mp4", true);
+        render.setPath(shot.bad ? "/Volumes/No Such Drive/night-harbor.mp4" : "renders/night-harbor.mp4", true);
         if (shot.running) {
             store.jobs.jobs.push_back(job(us::JobOrigin::Operator, "ended", "render.start", api::JobState::Succeeded, 13320, 13320));
             us::JobEntry failed = job(us::JobOrigin::Operator, "failed", "render.start", api::JobState::Failed);
@@ -145,18 +145,18 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
             render.form().output = ui::workspace::RenderOutputKind::Video;
             render.form().renderer = ui::workspace::RendererChoice::Hybrid;
         }
-        render.showOutputs({{"outputs", {file("ended", (fs::path(art("night-harbour-final")).replace_extension(".mp4")).string(), "2026-12-31T02:14:00Z", "sequence", true),
+        render.showOutputs({{"outputs", {file("ended", (fs::path(art("night-harbor-final")).replace_extension(".mp4")).string(), "2026-12-31T02:14:00Z", "sequence", true),
                                          file("f2", art("opening-still"), "2026-12-30T23:02:00Z", "capture", true),
                                          file("f3", art("chorus-frames/frame_000000"), "2026-12-30T03:40:00Z", "sequence", false, true, 480),
                                          file("f4", "/nonexistent/first-draft.mp4", "2026-12-28T10:00:00Z", "sequence", false, false)}}});
         if (shot.bad) {
-            store.session.project.folder = "/nonexistent/Night Harbour";
+            store.session.project.folder = "/nonexistent/Night Harbor";
             render.renderNow();
         }
         page.body = [&] {
             if (images) {
                 images->pump();
-                const ui::kit::ImageCache::Image live = images->get(art("night-harbour-final"), "live");
+                const ui::kit::ImageCache::Image live = images->get(art("night-harbor-final"), "live");
                 frame.texture = live.texture;
                 frame.u1 = live.u1;
                 frame.v1 = live.v1;
@@ -240,7 +240,7 @@ TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look]
             r.known = true;
             if (!shot.fresh) {
                 r.count = 12;
-                for (const char* one : {"night-harbour", "slow-tide", "radio-silence", "paper-birds", "glass-garden"}) {
+                for (const char* one : {"night-harbor", "slow-tide", "radio-silence", "paper-birds", "glass-garden"}) {
                     r.latest.push_back({.job = one, .name = std::string(one) + "-final", .what = "Video, yesterday 21:14", .picture = art(one), .version = "1"});
                 }
             }
@@ -269,13 +269,13 @@ TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look]
             }
             json more{{"routes", routes}, {"timeline", {{"enabled", true}, {"tracks", tracks}}},
                       {"creativeDirection",
-                       {{"world", {{"text", "A working harbour at night, cranes and wet stone, seen from the water."}, {"status", "yours"}}},
+                       {{"world", {{"text", "A working harbor at night, cranes and wet stone, seen from the water."}, {"status", "yours"}}},
                         {"mood", {{"text", "Lonely at first, then the lamps come on one by one."}, {"status", "yours"}}},
                         {"look", {{"text", "Deep blue and sodium orange. Long reflections, light fog."}, {"status", "draft"}}},
                         {"movement", {{"text", "Slow drift past the piers. The lamps answer the beat."}, {"status", "draft"}}}}},
-                      {"approved", json::array({{{"id", "a1"}, {"thing", "The lamp colour"}, {"words", "Yes, keep that orange."}, {"at", "2026-12-30T10:00:00Z"}},
+                      {"approved", json::array({{{"id", "a1"}, {"thing", "The lamp color"}, {"words", "Yes, keep that orange."}, {"at", "2026-12-30T10:00:00Z"}},
                                                 {{"id", "a2"}, {"thing", "The opening shot"}, {"words", "Love this, don't touch it."}, {"at", "2026-12-30T10:00:00Z"}}})}};
-            const fs::path song = (shot.wrong ? s.rig.root / "Music" : s.rig.projects / "Night Harbour.avgen" / "audio") / "Night Harbour.wav";
+            const fs::path song = (shot.wrong ? s.rig.root / "Music" : s.rig.projects / "Night Harbor.avgen" / "audio") / "Night Harbor.wav";
             if (shot.wrong) {
                 testui::writeWav(song, 220.0);
             }
@@ -286,7 +286,7 @@ TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look]
                                                        {{"key", "lamp"}, {"label", "Lamp"}, {"role", "other"}, {"file", (s.rig.root / "Downloads" / "lamp.wav").string()}}});
                 more["assets"]["environment"] = "assets/skies/dusk.hdr";
             }
-            s.project("Night Harbour", more, {{"format", "avgen-scene"}, {"version", 1}, {"name", "harbour"}, {"nodes", nodes}, {"lights", lights}},
+            s.project("Night Harbor", more, {{"format", "avgen-scene"}, {"version", 1}, {"name", "harbor"}, {"nodes", nodes}, {"lights", lights}},
                       [&](const fs::path&) {
                           if (!shot.wrong) { // in the package, which is there only once the project is made
                               testui::writeWav(song, 220.0);
@@ -335,7 +335,7 @@ TEST_CASE("Home is whole at every size", "[ui][studio][home][pages-look][home-lo
         const char* picture;
         std::int64_t hours;
     };
-    const std::array<One, 10> all{{{"Night Harbour", "night-harbour", 2}, {"Slow Tide", "slow-tide", 26}, {"Glass Garden", "glass-garden", 50},
+    const std::array<One, 10> all{{{"Night Harbor", "night-harbor", 2}, {"Slow Tide", "slow-tide", 26}, {"Glass Garden", "glass-garden", 50},
                                    {"Paper Birds", "paper-birds", 98}, {"Old Sketch", nullptr, 24 * 15}, {"First Light", "first-light", 24 * 31},
                                    {"Red Dunes", "red-dunes", 24 * 38}, {"Radio Silence", "radio-silence", 24 * 44}, {"Small Hours", "", 24 * 51},
                                    {"Long Exposure", "long-exposure", 24 * 60}}};

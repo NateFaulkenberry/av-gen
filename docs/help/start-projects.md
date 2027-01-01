@@ -117,7 +117,7 @@ The file dialogs filter as follows. Audio: `wav`, `flac`, `mp3`, `ogg`, `aif`, `
 `glb`, `gltf`. Environments: `hdr`. Shaders: `wgsl`, `isf`. Every dialog also offers **All files**.
 
 > [!WARNING]
-> The environment loader accepts Radiance `.hdr` only. An `.exr` file is recognised by the asset
+> The environment loader accepts Radiance `.hdr` only. An `.exr` file is recognized by the asset
 > browser as an environment but will be refused by the loader with *"is not an HDR (Radiance .hdr)
 > image"*.
 

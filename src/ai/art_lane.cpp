@@ -50,7 +50,7 @@ constexpr std::size_t kResultCap = 4u << 20; // a run's result file, read at mos
 constexpr std::size_t kLogCap = 64u << 10;   // Blender's output: the last this many bytes are kept
 constexpr const char* kRunDescription =
     "Run a Python script in a fresh headless Blender (no window ever opens) inside AV Gen's sandbox. The script runs with "
-    "`bpy`, `bmesh` and `mathutils` already imported (with Vector, Matrix, Euler, Quaternion); assign a JSON-serialisable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
+    "`bpy`, `bmesh` and `mathutils` already imported (with Vector, Matrix, Euler, Quaternion); assign a JSON-serializable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
     "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part), working files in AVGEN_WORK (art/work/), throwaway files (bakes, test renders, trial maps) in AVGEN_SCRATCH (removed when the run ends; "
     "so is any new art/work folder named trial*, scratch*, tmp* or temp*), and small preview PNGs in "
     "AVGEN_PREVIEW (art/preview/): each one is a card the person can open and note in Create, so call "
@@ -70,18 +70,18 @@ constexpr const char* kRunDescription =
 
 constexpr const char* kHoudiniRunDescription =
     "Run a Python script in a windowless Houdini (hython, the `hou` module) inside AV Gen's sandbox: procedural "
-    "modelling with SOPs (terrain, rocks, scattering, fracture, growth, VEX). Your runs share one Houdini: the scene and "
+    "modeling with SOPs (terrain, rocks, scattering, fracture, growth, VEX). Your runs share one Houdini: the scene and "
     "your script's variables last from one run to the next until your work on the request ends, so build a network over "
     "several runs and inspect it as you go. The result's `session.started` is true when a run began in a new, empty "
     "Houdini (the first run, `fresh`, or after a run was stopped). `hipFile` loads a .hip file under the project, "
     "replacing the scene. When a run makes an "
     "asset, Studio keeps its editable source in art/src/houdini: the script as <asset>.py, the source of truth, and the "
-    "scene Houdini saved at the end as <asset>.hipnc (.hiplc or .hip, as the licence writes); name the asset with "
+    "scene Houdini saved at the end as <asset>.hipnc (.hiplc or .hip, as the license writes); name the asset with "
     "`asset`. Never write sources into art/out. Open that file with `hipFile` to revise the asset. Assign a "
-    "JSON-serialisable dict to `result` to return data. It can write ONLY under "
+    "JSON-serializable dict to `result` to return data. It can write ONLY under "
     "the project's art/ folder. Helpers: avgen_export_obj(node, asset) writes art/work/<asset>/<asset>.obj and a "
-    "handoff.json; avgen_export_glb(node, asset) writes art/out/<asset>.glb when the licence allows it; avgen_preview(node, "
-    "asset) renders a small Karma CPU preview into art/preview/. AVGEN_CAPABILITIES says what this licence allows: when "
+    "handoff.json; avgen_export_glb(node, asset) writes art/out/<asset>.glb when the license allows it; avgen_preview(node, "
+    "asset) renders a small Karma CPU preview into art/preview/. AVGEN_CAPABILITIES says what this license allows: when "
     "gltfExport is false (Houdini Apprentice), export OBJ and make the GLB in Blender with blender.run. CPU only, no GPU "
     "and no OpenCL nodes; no network. The result lists the files the run produced and the source it kept. A run is cut "
     "off when a show starts.";
@@ -131,7 +131,7 @@ if "result" in globals():
         return _path + " is a " + type(_v).__name__
     _avgen_why = _avgen_bad(result, "result")
     if _avgen_why:
-        raise TypeError("`result` must be JSON-serialisable (dict, list, str, number, bool or None): " + _avgen_why +
+        raise TypeError("`result` must be JSON-serializable (dict, list, str, number, bool or None): " + _avgen_why +
                         "; turn it into one of those (a name, a number, a list) before returning it")
     if not isinstance(result, dict):
         result = {"_avgen_value": result}
@@ -718,7 +718,7 @@ const std::vector<ArtToolSpec>& artToolSpecs() {
     using A = ArtToolSpec::Args;
     static const std::vector<ArtToolSpec> specs{
         {"blender", "blender.run", "", "Run a script in headless Blender", kRunDescription, A::Run, false, true},
-        {"blender", "blender.summary", "get_blendfile_summary_datablocks_for_cli", "Summarise a .blend file",
+        {"blender", "blender.summary", "get_blendfile_summary_datablocks_for_cli", "Summarize a .blend file",
          "Data-block counts, the active workspace and the render engine of a .blend file in the project, read by a "
          "headless Blender.",
          A::BlendFile, true, true},
@@ -732,7 +732,7 @@ const std::vector<ArtToolSpec>& artToolSpecs() {
         {"blender", "blender.path_info", "get_blendfile_summary_path_info_for_cli", "A .blend file's path info",
          "A .blend file's path, save state, age and backups.", A::BlendFile, true, true},
         {"blender", "blender.usage_guess", "get_blendfile_summary_usage_guess_for_cli", "Guess what a .blend file is for",
-         "The likely uses of a .blend file in the project (modelling, animation, rendering ...), scored.", A::BlendFile,
+         "The likely uses of a .blend file in the project (modeling, animation, rendering ...), scored.", A::BlendFile,
          true, true},
         {"blender", "blender.search_api_docs", "search_api_docs", "Search Blender's Python API docs",
          "Full-text search over the bundled Blender Python API reference.", A::Search, true, false},

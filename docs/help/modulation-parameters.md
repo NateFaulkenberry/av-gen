@@ -13,7 +13,7 @@ parameters: audio/inputGain, post/bloom/intensity, scene/brightness
 
 # Parameters
 
-**For a beginner:** a parameter is a value you can change — a brightness, a colour, a radius — that
+**For a beginner:** a parameter is a value you can change — a brightness, a color, a radius — that
 can also be changed over time or controlled by something else.
 
 **For reference:** a parameter is a typed value with a unique path, a default, a hard range, a soft
@@ -56,7 +56,7 @@ them are per-node and per-material and are created when the scene loads.
 | Int | integer slider |
 | Bool | checkbox |
 | Vec2, Vec3, Vec4 | multi-component slider |
-| Color | colour picker (a vec3 or vec4 flagged as a colour) |
+| Color | color picker (a vec3 or vec4 flagged as a color) |
 
 ## Base and final
 

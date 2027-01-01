@@ -2,11 +2,11 @@
 id: modulation/recipes
 title: Modulation Recipes
 category: Modulation
-summary: Worked examples — bass-reactive glow, a beat-synchronised camera, and a gated hit.
+summary: Worked examples — bass-reactive glow, a beat-synchronized camera, and a gated hit.
 order: 33
 audience: beginner
 tags: recipes, examples, tutorial, glow, camera, kick
-keywords: how do i make something glow with the bass; beat synchronised camera; make it pulse on the kick; audio reactive example; worked example
+keywords: how do i make something glow with the bass; beat synchronized camera; make it pulse on the kick; audio reactive example; worked example
 related: modulation/overview, modulation/routes, audio/analysis, rendering/emission-and-bloom
 features: panel.modulation
 ---
@@ -37,7 +37,7 @@ To make the glow *bloom* as well as brighten, `post/bloom/intensity` and `post/b
 control how much brightness spills. A route from `audio.rms` to `post/bloom/intensity` already
 exists by default.
 
-## 2. Beat-synchronised camera movement
+## 2. Beat-synchronized camera movement
 
 **Goal:** the camera breathes in time.
 

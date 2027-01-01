@@ -450,7 +450,7 @@ TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and 
     REQUIRE(engine.applyProjectBlocks({{"performControls", json::parse(R"([
         {"parameter": "macros/next", "label": "Next look", "as": "button"},
         {"parameter": "macros/hold", "label": "Hold looks", "as": "switch"},
-        {"parameter": "macros/set", "label": "Colours", "as": "choices", "choices": [{"name": "Dusk", "value": 0}, {"name": "Neon", "value": 0.5}]},
+        {"parameter": "macros/set", "label": "Colors", "as": "choices", "choices": [{"name": "Dusk", "value": 0}, {"name": "Neon", "value": 0.5}]},
         {"parameter": "post/bloom/intensity", "label": "Glow"}])")}}).has_value());
     page.port.quiet = true;
     st::ShowRides rides;
@@ -496,7 +496,7 @@ TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and 
     const auto moved = rides.changes(page.port);
     REQUIRE(moved.size() == 3);
     CHECK(moved[0].text == "Hold looks: off to on");
-    CHECK(moved[1].text == "Colours: Dusk to Neon");
+    CHECK(moved[1].text == "Colors: Dusk to Neon");
     CHECK(moved[2].label == "Glow");
     rides.putBack(page.port);
     CHECK(value("macros/hold") == 0.0f);

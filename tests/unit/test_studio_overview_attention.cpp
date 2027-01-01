@@ -97,8 +97,8 @@ TEST_CASE("Overview puts a Fix on the line a repair answers, and on no other", "
 TEST_CASE("Overview says in plain words what the project holds, and that a new one holds nothing", "[studio][overview]") {
     AppState state;
     state.phase = AppPhase::Project;
-    state.name = "Night Harbour";
-    state.file = "/home/someone/Documents/AV Gen/Night Harbour/Night Harbour.json";
+    state.name = "Night Harbor";
+    state.file = "/home/someone/Documents/AV Gen/Night Harbor/Night Harbor.json";
     state.dirty = true;
     state.hasComposition = true;
     const json full{{"nodeCount", 48}, {"hasAudio", true}, {"modulationRoutes", 1}, {"lights", 5}, {"timelineTracks", 6}};

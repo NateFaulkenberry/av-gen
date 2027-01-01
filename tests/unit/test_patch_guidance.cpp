@@ -164,8 +164,8 @@ TEST_CASE("Owner case 5: a lobe without c and r is a loader refusal with the lob
     CHECK(f.at("code") == "scene.parse");
     CHECK(f.at("pointer") == "/clouds/lobes");
     const std::string m = f.at("message").get<std::string>();
-    CHECK(m.starts_with("clouds: a lobe needs 'c' (centre) and 'r' (radius)."));
-    CHECK(f.at("shape").get<std::string>().find("`c` (centre, [x, y, z] in metres) and `r`") != std::string::npos);
+    CHECK(m.starts_with("clouds: a lobe needs 'c' (center) and 'r' (radius)."));
+    CHECK(f.at("shape").get<std::string>().find("`c` (center, [x, y, z] in meters) and `r`") != std::string::npos);
     // The example is the whole block, so it applies where the refused patch was going.
     CHECK(f.at("example").at("pointer") == "/clouds");
     REQUIRE(rig.patch(f.at("example").at("pointer").get<std::string>(), f.at("example").at("value")).success);

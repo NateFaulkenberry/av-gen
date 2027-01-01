@@ -20,7 +20,7 @@ shortcuts: studio.settings, file.new-project, file.open-project, file.save-proje
 ## Studio
 
 These are Studio's commands. Each is the same command its menu item runs, so a key shown in a menu is always a key
-that works, and a command that cannot run now (nothing to undo, no project open) is greyed in the menu with the
+that works, and a command that cannot run now (nothing to undo, no project open) is grayed in the menu with the
 reason, whichever way you reach it.
 
 | Keys | Does |

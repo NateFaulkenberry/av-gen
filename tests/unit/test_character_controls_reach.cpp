@@ -86,8 +86,8 @@ TEST_CASE("UI reach: every walk, turn, pause and pace control is named and found
          "counts as arrived within (m)"},
         {"cow", "entity/cow/wander/pauseMax", "longest pause between walks (s)", "cow/wander", "wander",
          "longest pause between walks (s)"},
-        {"cow", "entity/cow/wander/speed", "walking speed (metres a second)", "cow/wander", "wander",
-         "walking speed (metres a second)"},
+        {"cow", "entity/cow/wander/speed", "walking speed (meters a second)", "cow/wander", "wander",
+         "walking speed (meters a second)"},
         // ADR-908: how it turns.
         {"cow", "entity/cow/wander/turnRadius", "turn radius (m, 0 = from speed and turn rate)", "cow/wander",
          "wander", "turn radius (m, 0 = from speed and turn rate)"},

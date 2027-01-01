@@ -1471,7 +1471,7 @@ void addProjectTests(std::vector<TestDef>& out) {
         t.home()
             .screen("Home > New project...")
             .component("Save, toasts")
-            .expect("pressing Cmd+S while a long song is being imported and analysed raises a toast naming what is busy")
+            .expect("pressing Cmd+S while a long song is being imported and analyzed raises a toast naming what is busy")
             .tag("real-input")
             .step("Home", atHome, 20.0);
         fillNewProject(t, "Import Show");

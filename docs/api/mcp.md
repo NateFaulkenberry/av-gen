@@ -32,7 +32,7 @@ The server speaks `2025-11-25` and only that, the newest revision that opens wit
 | `initialize` | request | Must be the first request. Takes `{protocolVersion, capabilities, clientInfo}`; answers `{protocolVersion, capabilities: {tools: {listChanged: false}, logging: {}}, serverInfo, instructions, _meta}`. `protocolVersion` is always the pinned revision: the client's when it asked for that one, else the pinned one, for the client to accept or disconnect. `_meta["avgen/server"]` is what `avgen serve`'s `initialize` answers (the API level, the versions, the session and its permissions). A second `initialize` is refused. |
 | `notifications/initialized` | notification | The client is ready. Requests sent before it are still answered (the server is lenient), and the server sends no notification it was not asked for before it. |
 | `ping` | request | Answers `{}`. Allowed at any time, also before `initialize`. |
-| `tools/list` | request | Every tool, in one page (no `nextCursor`; a `cursor` is refused `-32602`). Each is the catalogue entry shaped as an MCP Tool: `name` is its `mcpName`, `annotations` carry `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` (true only for a tool that reaches the web), and `_meta` names the canonical tool and its availability in this session. |
+| `tools/list` | request | Every tool, in one page (no `nextCursor`; a `cursor` is refused `-32602`). Each is the catalog entry shaped as an MCP Tool: `name` is its `mcpName`, `annotations` carry `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` (true only for a tool that reaches the web), and `_meta` names the canonical tool and its availability in this session. |
 | `tools/call` | request | Takes `{name, arguments?, _meta?}`. `name` is looked up in the name table (an unknown one is `-32602`), then the tool runs through `Session::call`, as for every client. Answers `CallToolResult {content, structuredContent, isError}`. `_meta` may carry `progressToken`, `avgen/transaction` (join the open explicit transaction), `avgen/irreversible` (`true`, `"accept"` or `"refuse"`) and `avgen/dryRun`. |
 | `logging/setLevel` | request | Takes `{level}` (`debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`): which of the engine's log lines reach the client as `notifications/message`. The default is `warning`. |
 | `notifications/cancelled` | notification | Accepted and ignored: a call runs to its end (the server does not support cancellation; `job.cancel` stops a render job). |
@@ -61,7 +61,7 @@ MCP has no field for them, so they ride in `tools/call`'s `_meta`: `{"avgen/tran
 
 ## The name table
 
-MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `domain.verb`. Each tool's `mcpName` is generated into the catalogue, and `tools/call` maps it back through this table, never by reversing the string.
+MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `domain.verb`. Each tool's `mcpName` is generated into the catalog, and `tools/call` maps it back through this table, never by reversing the string.
 
 | MCP name | Tool | readOnly | destructive | idempotent |
 |---|---|---|---|---|

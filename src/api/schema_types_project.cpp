@@ -63,7 +63,7 @@ void rootEntries(std::vector<TypingEntry>& e) {
         add(e, std::string("/") + key, untyped());
     }
     add(e, "/palette",
-        untyped("Named sets of colours and the parameters they colour (ADR-1043): {states: [{name, colors: {role: [r, g, b]}}], "
+        untyped("Named sets of colors and the parameters they color (ADR-1043): {states: [{name, colors: {role: [r, g, b]}}], "
                 "bindings: [{role, target}], selector: {select, transition, hold, lock, advance}}. With `selector` the state is chosen "
                 "whole by palette/select (a number from 0) and fades over palette/transition seconds; a route may move it."));
     add(e, "/performControls",
@@ -99,7 +99,7 @@ void rootEntries(std::vector<TypingEntry>& e) {
                                              {"release", described(json{{"x-avgen-untyped", true}},
                                                                    "With carry: what the thing does once let go. fall: it leaves with the hand's speed, falls, bounces a little and "
                                                                    "comes to rest. Or an object: to ([x, y, z] in the scene, where a throw first comes down; without it, it falls), height "
-                                                                   "(metres a throw rises over the hand), bounce (0 to 1, default 0.25), spin (turns a second, forwards). Only against what "
+                                                                   "(meters a throw rises over the hand), bounce (0 to 1, default 0.25), spin (turns a second, forwards). Only against what "
                                                                    "stays where it is; in water it sinks.")}}),
                                        "Contacts the clip was made to make, in the clip's own seconds. performance.actor writes "
                                        "them, on one of the two actors.")}}),

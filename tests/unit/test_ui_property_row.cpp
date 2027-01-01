@@ -82,7 +82,7 @@ TEST_CASE("A parameter row says base, modulated, key, routes, reset and the over
     CHECK(g->modulated.empty());
     CHECK(kit::rowView(*g).label == "Fog density");
     CHECK_FALSE(kit::parseRowFacts(json{{"path", "x"}}).has_value());
-    CHECK(kit::humaniseName("fogColor") == "Fog colour");
+    CHECK(kit::humaniseName("fogColor") == "Fog color");
     CHECK(kit::humaniseName("colorize") == "Colorize");
     CHECK(kit::formatRowValues({0.5f, 0.25f, 1.0f}) == "(0.5, 0.25, 1)");
 }

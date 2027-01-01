@@ -435,13 +435,13 @@ TimeResolution resolveTime(const TimeRef& ref, const MusicalContext& ctx, std::s
         } else if (ctx.tempoBpm > 0.0) {
             seconds = ctx.firstBeatSeconds + (static_cast<double>(signedIndex) * 60.0 / ctx.tempoBpm);
             Issue& i = issue(Severity::Warning, IssueCode::UnresolvableTime,
-                             fmt::format("placed on a constant {:.2f} BPM grid: the analysed beat grid {}", ctx.tempoBpm,
+                             fmt::format("placed on a constant {:.2f} BPM grid: the analyzed beat grid {}", ctx.tempoBpm,
                                          ctx.beatTimes.empty() ? "is missing" : "ends before this bar"));
             i.details = {{"tempoBpm", ctx.tempoBpm}, {"analysedBeats", ctx.beatTimes.size()}};
         } else {
             Issue& i = issue(Severity::Error, IssueCode::UnresolvableTime,
                              "this piece has no beat grid and no tempo, so bars cannot be placed");
-            i.suggestions = {"analyse the audio", "give the time in seconds"};
+            i.suggestions = {"analyze the audio", "give the time in seconds"};
             return out;
         }
         break;
@@ -459,7 +459,7 @@ TimeResolution resolveTime(const TimeRef& ref, const MusicalContext& ctx, std::s
         }
         if (ctx.sections.empty()) {
             Issue& i = issue(Severity::Error, IssueCode::UnresolvableTime, "this piece has no sections to place a time by");
-            i.suggestions = {"analyse the song structure", "give the time in seconds"};
+            i.suggestions = {"analyze the song structure", "give the time in seconds"};
             return out;
         }
         if (runs.empty()) {
@@ -560,7 +560,7 @@ TimeResolution resolveTime(const TimeRef& ref, const MusicalContext& ctx, std::s
                          fmt::format("'{}' was timed by watching the film with audio off; if audio drives it, a render "
                                      "may see it at another moment",
                                      chosen->name));
-        w.suggestions = {"record the characters involved to fix their behaviour"};
+        w.suggestions = {"record the characters involved to fix their behavior"};
         break;
     }
     }

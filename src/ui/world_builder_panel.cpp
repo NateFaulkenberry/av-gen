@@ -69,7 +69,7 @@ void WorldBuilderPanel::draw(app::Engine& engine, app::JobSystem& jobs, app::Wor
         }
         if (auto lib = resolveLibrary()) {
             libraryCount_ = lib->size();
-            libraryLabel_ = lib->license().empty() ? std::string("unknown licence") : lib->license();
+            libraryLabel_ = lib->license().empty() ? std::string("unknown license") : lib->license();
             library_ = std::move(*lib);
         }
     }

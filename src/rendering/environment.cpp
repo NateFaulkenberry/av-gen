@@ -336,7 +336,7 @@ std::uint64_t environmentBuildCount() noexcept {
 Result<IblResources> EnvironmentProcessor::process(const scene::TextureData& equirect,
                                                    const EnvironmentSettings& settings) {
     if (!initialised_) {
-        return fail("environment processor not initialised");
+        return fail("environment processor not initialized");
     }
     const auto start = std::chrono::steady_clock::now();
     gEnvironmentBuilds.fetch_add(1, std::memory_order_relaxed);
@@ -443,7 +443,7 @@ Result<void> EnvironmentProcessor::recordSky(SkyJob& job, const scene::SkyRuntim
 Result<IblResources> EnvironmentProcessor::processSky(const scene::SkyRuntime& sky,
                                                       const EnvironmentSettings& settings) {
     if (!initialised_) {
-        return fail("environment processor not initialised");
+        return fail("environment processor not initialized");
     }
     const auto start = std::chrono::steady_clock::now();
     gEnvironmentBuilds.fetch_add(1, std::memory_order_relaxed);
@@ -469,7 +469,7 @@ Result<IblResources> EnvironmentProcessor::processSky(const scene::SkyRuntime& s
 Result<void> EnvironmentProcessor::beginSky(SkyJob& job, const scene::SkyRuntime& sky,
                                             const EnvironmentSettings& settings) {
     if (!initialised_) {
-        return fail("environment processor not initialised");
+        return fail("environment processor not initialized");
     }
     gEnvironmentBuilds.fetch_add(1, std::memory_order_relaxed);
     return recordSky(job, sky, settings);

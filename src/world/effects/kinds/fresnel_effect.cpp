@@ -28,14 +28,14 @@ constexpr float kPower = 3.0f;
 constexpr float kBias = 0.0f;
 
 constexpr EffectField kFields[] = {
-    storedColor("color", "Colour", kColor).main(),
+    storedColor("color", "Color", kColor).main(),
     storedFloat("scale", "Strength", kScale, 0.0f, 200.0f, 0.0f, 20.0f).main().floorAt(0.0f)
         .tooltip("How bright the edge is where the surface turns fully away from the camera."),
     storedFloat("power", "Tightness", kPower, 0.25f, 16.0f, 0.5f, 8.0f).main().floorAt(0.05f)
         .tooltip("How close to the outline the light sits. Low is a wide soft sheen, high a\n"
                  "thin line."),
     storedFloat("bias", "Base", kBias, 0.0f, 50.0f, 0.0f, 2.0f).floorAt(0.0f)
-        .tooltip("Light added evenly across the face as well, in the same colour."),
+        .tooltip("Light added evenly across the face as well, in the same color."),
 };
 
 void set(E& e, glm::vec3 color, float scale, float power, float bias) {
@@ -97,12 +97,12 @@ EffectSchema buildSchema() {
     s.key = "fresnel";
     s.enumName = "Fresnel";
     s.displayName = "Fresnel";
-    s.description = "A soft coloured light along the entity's silhouette, strongest where its surface turns "
+    s.description = "A soft colored light along the entity's silhouette, strongest where its surface turns "
                     "away from the camera, and consistent as the camera moves. Blooms as light.";
     s.performance = PerformanceClass::VeryLow;
     s.primaryCost = CostFragment;
     s.addLabel = "Fresnel";
-    s.addTip = "A coloured edge light that follows this entity's outline from any angle.";
+    s.addTip = "A colored edge light that follows this entity's outline from any angle.";
     s.targets = targetBit(EffectTarget::Entity);
     s.category = EffectCategory::Lighting;
     s.stage = RenderStage::Material;
