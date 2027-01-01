@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the two Glowmere firefly material programs from one op list.
 
-    python3 tools/make_glowmere_fireflies_materials.py examples/materials
+    python3 tools/make_glowmere_fireflies_materials.py tests/fixtures/materials
 
 Why two files and not one. `localPosition` is in the asset's own units, and the eight tree assets
 disagree about what a unit is (0.35 to 1.10 m) and about where their leaves start (2.1 to 5.8
@@ -74,7 +74,7 @@ def ops(freq, lo, hi, s):
     op("constant", 7, constant=[0.75, 1.0, 0.35, 1.0])
     op("mixBy", 7, srcA=6, srcB=7, srcC=1)
     return o
-out_dir = sys.argv[1] if len(sys.argv) > 1 else "examples/materials"
+out_dir = sys.argv[1] if len(sys.argv) > 1 else "tests/fixtures/materials"
 for fam, (name, freq, lo, hi, s) in FAM.items():
     prog = {
       "name": name,

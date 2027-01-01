@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Writes the "Night Shift" music-video project (ADR-089) and its lyric file.
 
-    examples/city/night-shift.json   the project: look, audio routes and the sequence
-    examples/city/night-shift.lrc    the lyrics, in the format lyric sites hand out
+    tests/fixtures/city/night-shift.json   the project: look, audio routes and the sequence
+    tests/fixtures/city/night-shift.lrc    the lyrics, in the format lyric sites hand out
 
 This is the proof-of-concept the sequencer exists for: five shots cut to a song's own sections, a
 character who walks through two districts, a camera that follows and then reveals, lyrics that
@@ -17,7 +17,7 @@ those vectors by hand is how a camera ends up inside a building.
 The resulting file is an ordinary project. Open it, drag a shot, press play; nothing about it needs
 this script again.
 
-Usage: make_city_project.py [--out examples/city]
+Usage: make_city_project.py [--out tests/fixtures/city]
 """
 import argparse
 import json
@@ -477,7 +477,7 @@ def project():
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", default="examples/city")
+    parser.add_argument("--out", default="tests/fixtures/city")
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)
 

@@ -132,7 +132,7 @@ def capture(a):
     # ADR-2233: lab cases. One frame per runnable case through `--lab-case` (its fixture, time, size, tier and camera),
     # stored under `lab-<key>/case-<n>.png` and compared exactly like a scene's frames.
     for key in (a.labs.split(",") if a.labs else []):
-        cases_file = os.path.join(ROOT, "examples", "labs", key, "cases.json")
+        cases_file = os.path.join(ROOT, "tests/fixtures", "labs", key, "cases.json")
         if not os.path.exists(cases_file):
             print("-- lab %s SKIPPED: no %s" % (key, cases_file))
             failed.append("lab-" + key)

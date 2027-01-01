@@ -27,8 +27,8 @@ import math
 import os
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SOURCE_DIR = os.path.join(REPO, "examples", "treeisland")
-OUT_DIR = os.path.join(REPO, "examples", "assetlod")
+SOURCE_DIR = os.path.join(REPO, "tests/fixtures", "treeisland")
+OUT_DIR = os.path.join(REPO, "tests/fixtures", "assetlod")
 SOURCE_PROJECT = "tree-of-life-floating-island.json"
 SOURCE_SCENE = "tree-of-life-floating-island.scene.json"
 

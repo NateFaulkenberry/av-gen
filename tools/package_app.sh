@@ -192,7 +192,7 @@ if [ ! -x "$APP/Contents/MacOS/avgen_apple_music" ]; then
     echo "  note: no Apple music helper in this app; song analysis uses the engine's own sections and key"
 fi
 nshaders="$(find "$RES/shaders" -name '*.wgsl' | wc -l | tr -d ' ')"
-nsrc="$(find "$ROOT/shaders" -name '*.wgsl' -not -path "$ROOT/shaders/examples/*" | wc -l | tr -d ' ')"
+nsrc="$(find "$ROOT/shaders" -name '*.wgsl' -not -path "$ROOT/tests/fixtures/shader-layers/*" | wc -l | tr -d ' ')"
 [ "$nshaders" = "$nsrc" ] || die "the app has $nshaders shaders; shaders/ has $nsrc"
 nlooks="$(find "$RES/looks" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
 ntracked="$(git -C "$ROOT" ls-files 'resources/looks/*.json' | wc -l | tr -d ' ')"

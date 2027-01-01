@@ -33,7 +33,7 @@ What it does, per file:
 
 Idempotent: a file with no old keys and no old paths is left byte-for-byte alone.
 
-    tools/migrate_effects.py [--check] [paths...]     (default: every .json under examples/ and assets/)
+    tools/migrate_effects.py [--check] [paths...]     (default: every .json under tests/fixtures/ and assets/)
 """
 
 from __future__ import annotations
@@ -428,7 +428,7 @@ def main():
     paths = args.paths
     if not paths:
         paths = []
-        for base in ("examples", "assets"):
+        for base in ("tests/fixtures", "assets"):
             for dirpath, _, files in os.walk(os.path.join(ROOT, base)):
                 for f in files:
                     if f.endswith(".json"):

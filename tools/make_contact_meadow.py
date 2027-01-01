@@ -2,7 +2,7 @@
 """The contact lab's two places, each a GLB as a modelling program would export it with the scene and project that use it:
 a meadow whose plants bend, and a moss floor at night that lights up underfoot, with a pool, mushrooms and a crowd. Everything else is in the repository already (Kenney and Quaternius, CC0).
 
-    python3 tools/make_contact_meadow.py      writes assets/contact-lab/ and examples/labs/contact/
+    python3 tools/make_contact_meadow.py      writes assets/contact-lab/ and tests/fixtures/labs/contact/
 """
 import json
 import math
@@ -256,7 +256,7 @@ def main():
     write_glb(ROOT / "assets/contact-lab/moss-floor.glb",
               [("Moss_Floor", "Moss", (0.06, 0.12, 0.05), *floor["Moss"]), ("Pool_Bed", "Mud", (0.06, 0.12, 0.05), *floor["Mud"]),
                ("Pool_Surface", "Pool", (0.02, 0.05, 0.06), *floor["Pool"])])
-    lab = ROOT / "examples/labs/contact"
+    lab = ROOT / "tests/fixtures/labs/contact"
     lab.mkdir(parents=True, exist_ok=True)
     (lab / "contact-meadow.scene.json").write_text(json.dumps(scene(), indent=1) + "\n")
     (lab / "contact-moss.scene.json").write_text(json.dumps(night_scene(), indent=1) + "\n")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Phase C §67: generate the multi-character motion-matching scenes (10, 50 and 100 matched aliens).
 
-Each scene is the ADR-623 match lab (examples/labs/motionmatch/alien-match-lab.scene.json) with its
+Each scene is the ADR-623 match lab (tests/fixtures/labs/motionmatch/alien-match-lab.scene.json) with its
 two aliens replaced by N matched scouts on a grid in the same valley. Every scout wanders on its own
 seed, and they all share one database: the composition builds it once per skeleton and config
 (ADR-650).
@@ -14,7 +14,7 @@ import json
 import math
 import pathlib
 
-HERE = pathlib.Path(__file__).resolve().parent.parent / "examples" / "labs" / "motionmatch"
+HERE = pathlib.Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "labs" / "motionmatch"
 CENTRE = (-184.96, -161.0)
 SPACING = 5.0
 

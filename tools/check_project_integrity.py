@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report three things about `examples/` that nothing else reports.
+"""Report three things about `tests/fixtures/` that nothing else reports.
 
 `refresh_scene_fingerprint.py` stamps; it never tells you a fingerprint has drifted, and it defaults
 to a single scene, so "1 fingerprint(s) refreshed" is compatible with three projects staying stale.
@@ -19,7 +19,7 @@ Read-only. Exits non-zero if anything is wrong, so it can gate a commit.
 
     python3 tools/check_project_integrity.py [REPO_ROOT]
 
-REPO_ROOT (default: this repository) is the folder whose `examples/` is read; the tests point it at a small one.
+REPO_ROOT (default: this repository) is the folder whose `tests/fixtures/` is read; the tests point it at a small one.
 """
 import glob, hashlib, json, os, sys
 
@@ -27,9 +27,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def projects():
-    """Every project document under examples/, paired with its path. Scenes and the index are not
+    """Every project document under tests/fixtures/, paired with its path. Scenes and the index are not
     projects; a file that will not parse is reported rather than skipped silently."""
-    for path in sorted(glob.glob(os.path.join(REPO, 'examples', '**', '*.json'), recursive=True)):
+    for path in sorted(glob.glob(os.path.join(REPO, 'tests', 'fixtures', '**', '*.json'), recursive=True)):
         if path.endswith('.scene.json') or os.path.basename(path) == 'index.json':
             continue
         try:
@@ -37,7 +37,7 @@ def projects():
         except Exception as exc:
             yield path, exc
             continue
-        # A project is a JSON object whose `assets` (when it has any) is an object too: the kit manifests under examples/
+        # A project is a JSON object whose `assets` (when it has any) is an object too: the kit manifests under tests/fixtures/
         # are objects with an `assets` LIST, and the index files are lists; neither is a project.
         if isinstance(doc, dict) and isinstance(doc.get('assets', {}), dict):
             yield path, doc

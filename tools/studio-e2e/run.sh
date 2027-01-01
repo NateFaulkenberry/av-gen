@@ -121,7 +121,7 @@ if selects home; then
 fi
 if selects handed; then
   mkdir -p "$OUT/Handed.avgen"
-  cp "$ROOT/examples/audio-response-lab/audio-response-lab.json" "$ROOT/examples/audio-response-lab/audio-response-lab.scene.json" "$OUT/Handed.avgen/"
+  cp "$ROOT/tests/fixtures/response-board/audio-response-lab.json" "$ROOT/tests/fixtures/response-board/audio-response-lab.scene.json" "$OUT/Handed.avgen/"
   AVGEN_E2E_OPEN="$OUT/Handed.avgen" run_group handed || FAILED=1
 fi
 if selects project; then
@@ -137,7 +137,7 @@ if selects project; then
     if [ -f "$AVGEN_E2E_PROJECT" ]; then PROJ_JSON="$P/$(basename "$AVGEN_E2E_PROJECT")"
     else PROJ_JSON="$(ls "$P"/*.json | grep -v '\.scene\.json$' | grep -v '\.views\.json$' | head -1)"; fi
   else
-    cp "$ROOT/examples/audio-response-lab/audio-response-lab.json" "$ROOT/examples/audio-response-lab/audio-response-lab.scene.json" "$P/"
+    cp "$ROOT/tests/fixtures/response-board/audio-response-lab.json" "$ROOT/tests/fixtures/response-board/audio-response-lab.scene.json" "$P/"
     PROJ_JSON="$P/audio-response-lab.json"
   fi
   # One stem kept OUTSIDE the project (a generated tone, never a real asset): Overview lists it with Import.

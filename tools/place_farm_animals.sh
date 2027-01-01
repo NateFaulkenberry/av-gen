@@ -9,7 +9,7 @@
 #   tools/place_farm_animals.sh [scene.json] [--seed N]
 set -e
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-SCENE="${1:-$REPO/examples/world/glowmere-valley-2.scene.json}"
+SCENE="${1:-$REPO/tests/fixtures/landscape/glowmere-valley-2.scene.json}"
 shift 2>/dev/null || true
 FRAGMENT="${TMPDIR:-/tmp}/avgen-farm-fragment.json"
 "$REPO/build/release/tools/avgen_place_farm_animals" "$SCENE" --emit "$FRAGMENT" "$@"

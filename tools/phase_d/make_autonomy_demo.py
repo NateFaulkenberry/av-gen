@@ -1,11 +1,11 @@
-# Generates examples/labs/character/autonomy-demo.scene.json (Phase D Success Demonstration fixture).
+# Generates tests/fixtures/labs/character/autonomy-demo.scene.json (Phase D Success Demonstration fixture).
 import json, copy, sys
 import os
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..') + '/'
-base = json.load(open(root + 'examples/labs/character/river-crossing.scene.json'))
-glow = json.load(open(root + 'examples/world/glowmere-valley-2-multicam.scene.json'))
+base = json.load(open(root + 'tests/fixtures/labs/character/river-crossing.scene.json'))
+glow = json.load(open(root + 'tests/fixtures/landscape/glowmere-valley-2-multicam.scene.json'))
 rook_anim = next(n for n in glow['nodes'] if n['name'] == 'rook')['animation']
-hero_t = json.load(open(root + 'examples/labs/character/guard-post.scene.json'))['heroes'][0]
+hero_t = json.load(open(root + 'tests/fixtures/labs/character/guard-post.scene.json'))['heroes'][0]
 
 def hero(name, pos, radius, height):
     h = copy.deepcopy(hero_t); h['name'] = name; h['position'] = pos; h['radius'] = radius; h['height'] = height
@@ -90,5 +90,5 @@ d['entities'] = [
      'actions': [{'kind': 'wait', 'duration': 150.0}, {'kind': 'set', 'onComplete': 'beam'}, {'kind': 'wait', 'duration': 5.0}, {'kind': 'set', 'onComplete': 'beam'}]},
 ]
 d['worldEvents'] = [{'name': 'inspected', 'radius': 0.0, 'magnitude': 0.0}, {'name': 'crack', 'radius': 80.0, 'magnitude': 1.0}, {'name': 'bloom', 'radius': 45.0, 'magnitude': 0.8}, {'name': 'beam', 'radius': 70.0, 'magnitude': 0.7}]
-json.dump(d, open(root + 'examples/labs/character/autonomy-demo.scene.json', 'w'), indent=1)
+json.dump(d, open(root + 'tests/fixtures/labs/character/autonomy-demo.scene.json', 'w'), indent=1)
 print('ok')

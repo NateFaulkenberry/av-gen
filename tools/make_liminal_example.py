@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates examples/liminal/ -- the engineering example of the Liminal POC (ADR-1040 to 1044).
+"""Generates tests/fixtures/rooms/ -- the engineering example of the Liminal POC (ADR-1040 to 1044).
 
 About 48 s that exercise every piece the art direction builds on. It is a test bed, not a look: the art
 direction replaces the palette, the light and the air.
@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from liminal_sdf import (box, breathing, corridor, doorway, landing, opening, room, screw, screw_apply,  # noqa: E402
                          sdf_node, slab, stairway, surface, translate, tremble, union)
 
-OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "liminal")
+OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests/fixtures", "liminal")
 
 PLASTER, FLOOR, ACCENT, LAMP = 0, 1, 2, 3  # the world's surfaces
 

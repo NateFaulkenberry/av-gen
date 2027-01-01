@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the Audio Response Lab's project and scene (examples/audio-response-lab/, ADR-1720).
+"""Writes the Audio Response Lab's project and scene (tests/fixtures/response-board/, ADR-1720).
 
     python3 tools/audio_lab/make_lab_scene.py            # rewrites both files from this script
 
@@ -28,7 +28,7 @@ import math
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-OUT = REPO / "examples" / "audio-response-lab"
+OUT = REPO / "tests" / "fixtures" / "response-board"
 
 FONT = {"family": "Helvetica Neue", "weight": 0.5, "italic": False}
 DIM = 0.10       # the baseline glow of every indicator's frame

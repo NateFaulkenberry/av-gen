@@ -40,10 +40,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lab  # noqa: E402
 
 SCENES = {
-    "event-horizon": lab.REPO / "examples" / "sonic-vfx" / "event-horizon.json",
-    "rainbow-world": lab.REPO / "examples" / "rainbow-world" / "rainbow-world.json",
+    "event-horizon": lab.REPO / "tests" / "fixtures" / "live-effects" / "event-horizon.json",
+    "rainbow-world": lab.REPO / "tests" / "fixtures" / "painted-sky" / "rainbow-world.json",
     # the beat clock pass: a live scene with a dozen beat.* routes
-    "sacred-flight": lab.REPO / "examples" / "sonic-abstract" / "sacred-flight.json",
+    "sacred-flight": lab.REPO / "tests" / "fixtures" / "live-stages" / "sacred-flight.json",
 }
 TRANSIENT = ("response.low", "response.onset", "response.note")
 LEVEL = ("response.bass", "response.level", "response.sustain", "response.mid", "response.high",

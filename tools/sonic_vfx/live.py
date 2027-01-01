@@ -95,7 +95,7 @@ def main():
                     help="measure the live frame rate only (the capture re-renders every 2nd frame and costs time)")
     ap.add_argument("--probe", default="", help="a probe binary other than the pin's (e.g. one with a longer recording)")
     ap.add_argument("--abstract", action="store_true",
-                    help="a Sonic Abstract prototype (examples/sonic-abstract/; review media in 28-sonic-abstract)")
+                    help="a Sonic Abstract prototype (tests/fixtures/live-stages/; review media in 28-sonic-abstract)")
     a = ap.parse_args()
     if a.abstract and a.out == ap.get_default("out"):
         a.out = os.path.expanduser("~/Desktop/av-gen-review/28-sonic-abstract/live")
@@ -116,7 +116,7 @@ def main():
         f.write("export AVGEN_SHADER_DIR=%s/shaders\n" % b)
         # the switcher's sets come from the examples index; a pinned binary would otherwise find the index of the
         # commit it was built from (its AVGEN_SOURCE_DIR), not this tree's (ADR-1074)
-        f.write("export AVGEN_EXAMPLES_DIR=%s\n" % os.path.join(REPO, "examples"))
+        f.write("export AVGEN_EXAMPLES_DIR=%s\n" % os.path.join(REPO, "tests/fixtures"))
         # The editor first, listening to every MIDI source: a source that appears later connects on arrival only
         # without a name filter (with one, a source missing at start-up is never retried). Then the probe, whose
         # virtual source appears and connects, with a lead-in while the editor finishes starting.

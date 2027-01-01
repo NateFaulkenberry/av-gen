@@ -27,7 +27,7 @@ SCENES = [
 
 # SONIC ABSTRACT (04-brief-abstract-direction.md, docs/prototypes/sonic-garden/ABSTRACT-PLAN.md): the abstract
 # direction's nine prototypes (as amended by briefs 05-08), each a distinct visual language. Their own project (the owner's decision, 2026-10-02):
-# examples/sonic-abstract/, the index category "Sonic Abstract", built by tools/sonic_vfx/abstract.py `build`. Numbered
+# tests/fixtures/live-stages/, the index category "Sonic Abstract", built by tools/sonic_vfx/abstract.py `build`. Numbered
 # as the owner's brief numbers its directions.
 ABSTRACT = [
     "sacred_flight",            # 1 Sacred Geometry Flight: The Golden Passage (05-brief-direction-correction.md)

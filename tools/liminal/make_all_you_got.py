@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates examples/liminal/all-you-got{,.scene,.rig}.json -- the directed music video for the owner's
+"""Generates tests/fixtures/rooms/all-you-got{,.scene,.rig}.json -- the directed music video for the owner's
 song *All You Got* (docs/prototypes/liminal-space/DIRECTOR-PLAN.md), on the engineer's Liminal
 infrastructure (ADR-1040 to 1044).
 
@@ -38,7 +38,7 @@ from liminal_sdf import box, breathing, landing, screw, sdf_node, slab, stairway
 from liminal_sdf import difference as _difference  # noqa: E402
 from liminal_sdf import union as _union  # noqa: E402
 
-OUT = os.path.join(ROOT, "examples", "liminal")
+OUT = os.path.join(ROOT, "tests/fixtures", "liminal")
 SECTIONS = os.path.join(HERE, "all-you-got.sections.json")
 
 

@@ -34,7 +34,7 @@ from pathlib import Path
 # list removes it from the frame. See tools/make_fog_arms.py for the whole record.
 
 HERE = Path(__file__).resolve().parent.parent
-EX = HERE / "examples" / "treeisland"
+EX = HERE / "tests" / "fixtures" / "island-tree"
 PROJECT = EX / "tree-of-life-floating-island.json"
 
 WIDTH, HEIGHT = 1280, 720

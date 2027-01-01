@@ -7,8 +7,8 @@ duplicated, and which references point at nothing. Optionally folds in the engin
 counters from an `avgen --bench-json` record (triangles, draws, visible instances, shaded lights),
 because a static file cannot say how many triangles a glTF holds or what a camera sees.
 
-    python3 tools/scene_complexity_report.py examples/world/glowmere-valley-2-multicam.json \
-        examples/world/_qa-gv3-r7b.json --json out.json --markdown out.md \
+    python3 tools/scene_complexity_report.py tests/fixtures/landscape/glowmere-valley-2-multicam.json \
+        tests/fixtures/landscape/_qa-gv3-r7b.json --json out.json --markdown out.md \
         [--bench NAME=bench.json ...]
 
 Output: one JSON object keyed by project name, and a markdown table with one column per project.

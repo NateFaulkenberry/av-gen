@@ -14,7 +14,7 @@ Two material regions: `porcelain` (the shell) and `mouth_interior` (near black),
 contour. Quad topology, no decimation: the ring and segment counts set the triangles. Deterministic.
 
     /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P tools/talking_heads/make_bust.py -- \
-        --out examples/sonic-abstract/meshes [--previews ~/Desktop/av-gen-review/talking-heads/bust] [--samples 48]
+        --out tests/fixtures/live-stages/meshes [--previews ~/Desktop/av-gen-review/talking-heads/bust] [--samples 48]
 
 Writes to --out:
 - th-body.glb, th-neck.glb, th-head.glb: the three articulated pieces (see "the articulation" below); the head's

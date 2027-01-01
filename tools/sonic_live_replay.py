@@ -10,7 +10,7 @@ this turns that recording into a file project:
 
   - <out-dir>/<name>.mid: the probe's notes, timed from the recording's first sample (the probe logs both on the
     host clock);
-  - <out-dir>/<name>.json: the live project (default examples/sonic-garden/sonic-live.json) with the probe's audio
+  - <out-dir>/<name>.json: the live project (default tests/fixtures/live-garden/sonic-live.json) with the probe's audio
     and notes as its files and `sonic.live` off, the scene path made absolute;
   - with --trace, <out-dir>/<name>.trace.csv from `avgen --sonic-trace` (no GPU), every sonic, notes, timbre and
     visual signal per frame.
@@ -40,7 +40,7 @@ import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LIVE = os.path.join(REPO, "examples", "sonic-garden", "sonic-live.json")
+LIVE = os.path.join(REPO, "tests/fixtures", "sonic-garden", "sonic-live.json")
 AVGEN = os.path.join(REPO, "build", "release", "src", "avgen")
 PPQ = 960
 TEMPO_US = 500000  # 120 BPM: one tick is 0.52 ms

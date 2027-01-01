@@ -5,7 +5,7 @@
     python3 tools/liminal/preview3.py rooms        # the pass 3 house, a few views a room
 
 Then, through the GPU lock, with the pinned engine:
-    tools/gpu-lock.sh $S/liminal3/avgen.sh --headless --project examples/liminal/all-you-got-pass3-<what>.json \\
+    tools/gpu-lock.sh $S/liminal3/avgen.sh --headless --project tests/fixtures/rooms/all-you-got-pass3-<what>.json \\
         --render <dir> --format png --range 0.5:<n> --size 960x540 --fps 1
 """
 
@@ -26,7 +26,7 @@ import tableaux3 as TB  # noqa: E402
 import world3 as W  # noqa: E402
 from film2 import Film  # noqa: E402
 
-OUT = os.path.join(ROOT, "examples", "liminal")
+OUT = os.path.join(ROOT, "tests/fixtures", "liminal")
 GRID = P2.GRID
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the A/B arms that price the multicam's modernisation (ADR-344), into examples/world/.
+"""Write the A/B arms that price the multicam's modernisation (ADR-344), into tests/fixtures/landscape/.
 
 The arms are *data*, not code: every one of them is the same engine binary reading a different
 `glowmere-valley-2-multicam` project, so a difference between two of them cannot be a compiler
@@ -40,9 +40,9 @@ import subprocess
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-WORLD = REPO / "examples" / "world"
-PROJ = "examples/world/glowmere-valley-2-multicam.json"
-SCENE = "examples/world/glowmere-valley-2-multicam.scene.json"
+WORLD = REPO / "tests" / "fixtures" / "landscape"
+PROJ = "tests/fixtures/landscape/glowmere-valley-2-multicam.json"
+SCENE = "tests/fixtures/landscape/glowmere-valley-2-multicam.scene.json"
 PREFIX = "_mcperf-"
 
 HISTORY = [

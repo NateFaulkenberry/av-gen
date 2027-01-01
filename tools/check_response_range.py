@@ -93,12 +93,12 @@ def attenuate(src: Path, dst: Path, gain_db: float) -> None:
 
 
 def trace(avgen: Path, audio: Path, work: Path, name: str, response: dict) -> dict[str, list[float]]:
-    base = json.loads((ROOT / "examples/sonic-garden/sonic-live.json").read_text())
+    base = json.loads((ROOT / "tests/fixtures/live-garden/sonic-live.json").read_text())
     sonic = base["sonic"]
     sonic["response"] = response
     project = {
         "format": "avgen-project", "version": 4, "app": {"name": f"response range {name}"},
-        "assets": {"scene": {"kind": "composition", "path": str(ROOT / "examples/sonic-garden/sonic-live.scene.json")},
+        "assets": {"scene": {"kind": "composition", "path": str(ROOT / "tests/fixtures/live-garden/sonic-live.scene.json")},
                    "audio": {"path": str(audio)}},
         "sonic": sonic, "render": {"width": 640, "height": 360, "fps": 30},
     }

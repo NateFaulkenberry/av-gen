@@ -27,7 +27,7 @@ Dependencies: python3, numpy, ffmpeg (all already used by the repository's tools
 
   python3 tools/liminal_critic.py temporal --video render.mp4 --audio assets/audio/all-you-got.wav \\
       --sections tools/liminal/all-you-got.sections.json --out /tmp/critique
-  python3 tools/liminal_critic.py inputs --project examples/liminal/liminal.json \\
+  python3 tools/liminal_critic.py inputs --project tests/fixtures/rooms/liminal.json \\
       --sections tools/liminal/all-you-got.sections.json --video render.mp4 --out /tmp/critic-inputs
 """
 

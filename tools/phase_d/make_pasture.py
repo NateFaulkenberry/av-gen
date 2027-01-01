@@ -1,9 +1,9 @@
-# Generates examples/labs/character/pasture.scene.json: Phase D §77's second creature in a new world.
+# Generates tests/fixtures/labs/character/pasture.scene.json: Phase D §77's second creature in a new world.
 # No alien, no mushroom, no saucer, no Glowmere word: cows, grass, a hay bale, and a dog that barks.
 import json, copy
 import os
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..') + '/'
-base = json.load(open(root + 'examples/labs/character/guard-post.scene.json'))
+base = json.load(open(root + 'tests/fixtures/labs/character/guard-post.scene.json'))
 hero_t = base['heroes'][0]
 def hero(name, pos, r):
     h = copy.deepcopy(hero_t); h['name'] = name; h['position'] = pos; h['radius'] = r; return h
@@ -51,5 +51,5 @@ d['entities'] = [
      'actions': [{'kind': 'wait', 'duration': 40.0}, {'kind': 'set', 'onComplete': 'bark'}]},
 ]
 d['worldEvents'] = [{'name': 'bark', 'radius': 80.0, 'magnitude': 1.0}]
-json.dump(d, open(root + 'examples/labs/character/pasture.scene.json', 'w'), indent=1)
+json.dump(d, open(root + 'tests/fixtures/labs/character/pasture.scene.json', 'w'), indent=1)
 print('ok')

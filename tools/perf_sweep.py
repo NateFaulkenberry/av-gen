@@ -13,9 +13,9 @@ printed for the start second is recorded next to the shot it was meant to be, an
 error count and load errors are recorded. Read them.
 
     # every shot of a project's cut, 3 repeats
-    python3 tools/perf_sweep.py shots examples/world/_qa-gv3-r7b.json --size 640x360 --reps 3 --out sweep.json
+    python3 tools/perf_sweep.py shots tests/fixtures/landscape/_qa-gv3-r7b.json --size 640x360 --reps 3 --out sweep.json
     # named points (project@second), several arms (binary and/or extra args)
-    python3 tools/perf_sweep.py points "gv3=examples/world/_qa-gv3-r7b.json@120" \
+    python3 tools/perf_sweep.py points "gv3=tests/fixtures/landscape/_qa-gv3-r7b.json@120" \
         --arm base=build/release/src/avgen --arm nowater="build/release/src/avgen --disable water" --out ab.json
     # summarise a result file as a markdown table
     python3 tools/perf_sweep.py report sweep.json

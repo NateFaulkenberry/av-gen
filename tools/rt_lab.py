@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Ray Tracing Lab's runner (ADR-2257). Renders each case of examples/labs/raytracing/cases.json through the
+"""The Ray Tracing Lab's runner (ADR-2257). Renders each case of tests/fixtures/labs/raytracing/cases.json through the
 three renderers and checks what the case expects.
 
     tools/rt_lab.py run   --out <dir> [--cases 1,2,16] [--avgen build/release/src/avgen]
@@ -28,7 +28,7 @@ import zlib
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LAB = os.path.join(ROOT, 'examples', 'labs', 'raytracing')
+LAB = os.path.join(ROOT, 'tests', 'fixtures', 'labs', 'raytracing')
 PICK_BITS = 14
 PROCEDURAL = 1 << PICK_BITS  # scene::PickSpace::Procedural
 

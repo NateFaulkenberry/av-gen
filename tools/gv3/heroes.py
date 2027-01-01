@@ -14,7 +14,7 @@ byte, and the eleventh and twelfth are the two morphologies farthest from all te
   sail   #707  a thin flat plate tilted 16 degrees on a curved stem, one lobe, its light UNDER the cap
                (structure 1): a leaning sail that glows from beneath
 
-Both are recorded in `examples/organisms/glowmere2-heroes.json` (entries 11 and 12). Each is built exactly as
+Both are recorded in `tests/fixtures/organisms/glowmere2-heroes.json` (entries 11 and 12). Each is built exactly as
 Glowmere Valley 2 built its ten (`tools/make_glowmere_valley_2.py`, Phase 5): four generated parts (cap, under,
 stem, gills) from the 18 recorded values, GV2's materials for a cool hero (the elder keeps the one warm light),
 a spore-fall parented to the cap at the mesh-derived gill anchor, and a hero record pointing at the crown. The
@@ -43,7 +43,7 @@ import math
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-RECORD = ROOT / "examples" / "organisms" / "glowmere2-heroes.json"
+RECORD = ROOT / "tests" / "fixtures" / "organisms" / "glowmere2-heroes.json"
 
 # GV2's palette and its order of the 18 generator values (make_glowmere_valley_2.py, Phase 5).
 PALETTE = {

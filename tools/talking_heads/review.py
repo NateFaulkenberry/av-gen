@@ -9,7 +9,7 @@ ADR-1025), with or without the Feline stems, every render through tools/gpu-lock
     python3 tools/talking_heads/review.py clip   --range 68:80 --only mouth --out F.mp4   # one feature isolated
     python3 tools/talking_heads/review.py bench  --range 60: --frames 360 --out F.json [--wav ...] [--stems]
 
-`--project` (default examples/sonic-abstract/talking-heads.json) points at a look-development build. `AVGEN` names the
+`--project` (default tests/fixtures/live-stages/talking-heads.json) points at a look-development build. `AVGEN` names the
 engine (default build/release/src/avgen of this tree).
 """
 import argparse
@@ -198,7 +198,7 @@ def run(args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["still", "clip", "silent", "bench"])
-    ap.add_argument("--project", default=os.path.join(REPO, "examples", "sonic-abstract", "talking-heads.json"))
+    ap.add_argument("--project", default=os.path.join(REPO, "tests/fixtures", "sonic-abstract", "talking-heads.json"))
     ap.add_argument("--wav", default="feline")
     ap.add_argument("--stems", action="store_true")
     ap.add_argument("--close", action="store_true", help="a static close camera on the face")

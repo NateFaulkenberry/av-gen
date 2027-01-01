@@ -13,7 +13,7 @@
 // because it is the same `drawViewportOverlay` call with the same `WorldEditor` -- nothing here
 // reimplements any part of the overlay, and the moment it did it would start lying.
 //
-//   avgen_overlay_shot --scene examples/world/glowmere-stylized.scene.json \
+//   avgen_overlay_shot --scene tests/fixtures/landscape/glowmere-stylized.scene.json \
 //                      --select wanderer --seconds 20 --nav-grid --out shot.png
 //
 // `--background` composites it over a frame `avgen --capture` rendered from the same camera, which

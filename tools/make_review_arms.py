@@ -17,7 +17,7 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-WORLD = ROOT / "examples" / "world"
+WORLD = ROOT / "tests" / "fixtures" / "landscape"
 FILM = WORLD / "glowmere-valley-2-multicam.json"
 ALIENS = ("rook", "tide", "sage", "ember", "vane")
 

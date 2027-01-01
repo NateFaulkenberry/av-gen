@@ -17,7 +17,7 @@ ordinary parameters. Point the same three fields at a different world and the sa
 
     python3 tools/make_multicam_demo.py
 
-writes `examples/world/glowmere-valley-2-multicam.scene.json` and `.json` beside the originals and
+writes `tests/fixtures/landscape/glowmere-valley-2-multicam.scene.json` and `.json` beside the originals and
 leaves the originals untouched.
 
 **This generator no longer reproduces the checked-in demo, and by ADR-344 it is further away than
@@ -42,8 +42,8 @@ tree port, the cast and the bake afterwards.
 **If you only want to re-cut the camera, do not run this.** Correct the six moving heroes'
 `position` entries to their scene nodes, then
 
-    avgen --headless --frames 2 --project examples/world/glowmere-valley-2-multicam.json \
-          --direct --save-project examples/world/glowmere-valley-2-multicam.json
+    avgen --headless --frames 2 --project tests/fixtures/landscape/glowmere-valley-2-multicam.json \
+          --direct --save-project tests/fixtures/landscape/glowmere-valley-2-multicam.json
 
 and then correct them *again*, because the save re-photographs them from the end of the director's
 forward simulation. ADR-344 §4 has the measurement and the reason.
@@ -56,7 +56,7 @@ import json
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-WORLD = ROOT / "examples" / "world"
+WORLD = ROOT / "tests" / "fixtures" / "landscape"
 SRC_SCENE = WORLD / "glowmere-valley-2.scene.json"
 SRC_PROJECT = WORLD / "glowmere-valley-2.json"
 OUT_SCENE = WORLD / "glowmere-valley-2-multicam.scene.json"

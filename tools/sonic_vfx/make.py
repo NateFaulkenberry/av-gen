@@ -5,7 +5,7 @@
     python3 -m tools.sonic_vfx.make event_horizon   # one scene (no index change)
     python3 -m tools.sonic_vfx.make --out <dir>     # write elsewhere (look development)
 
-Writes examples/sonic-vfx/<id>.json and <id>.scene.json per scene. SONIC_VFX_ENGINE=legacy builds against the
+Writes tests/fixtures/live-effects/<id>.json and <id>.scene.json per scene. SONIC_VFX_ENGINE=legacy builds against the
 first pin's signals (no response model); see signals.py.
 """
 import argparse
@@ -39,7 +39,7 @@ def main():
     if not a.scenes and not a.no_index and a.out == kit.OUT_DIR:
         mods = [importlib.import_module("tools.sonic_vfx.scenes." + n) for n in SCENES]
         kit.write_index([m.build() for m in mods])
-        print("examples/index.json: the Sonic VFX category lists", len(mods), "scenes")
+        print("Sonic VFX:", len(mods), "scenes")
     print("signals:", signals.ENGINE)
 
 

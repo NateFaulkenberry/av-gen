@@ -43,7 +43,7 @@ def material(cls):
             sys.exit("missing %s: run python3 tools/sonic_vfx/abstract.py music" % wav)
         return wav, None
     wav = os.path.join(REPO, "assets", "audio", "sonic-vfx-%s.wav" % cls)
-    mid = None if cls in DRUM_ONLY else os.path.join(REPO, "examples", "sonic-vfx", "test", "%s.mid" % cls)
+    mid = None if cls in DRUM_ONLY else os.path.join(REPO, "tests/fixtures", "sonic-vfx", "test", "%s.mid" % cls)
     if not os.path.exists(wav):
         sys.exit("missing %s: run python3 tools/sonic_vfx/make_test_material.py" % wav)
     return wav, mid
@@ -56,7 +56,7 @@ def duration(wav):
 
 
 def variant(scene, cls, workdir, project_dir=None):
-    project = os.path.join(project_dir or kit.OUT_DIR, scene + ".json")  # kit.OUT_DIR: examples/sonic-vfx
+    project = os.path.join(project_dir or kit.OUT_DIR, scene + ".json")  # kit.OUT_DIR: tests/fixtures/live-effects
     wav, mid = material(cls)
     out = os.path.join(workdir, "%s--%s.json" % (scene, cls))
     make_variant(project, wav, mid, out)

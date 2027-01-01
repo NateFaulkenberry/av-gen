@@ -29,7 +29,7 @@
 // Deterministic: a seeded PCG32 over a fixed candidate sequence. The same seed writes the same
 // scene file, which is what makes the fingerprint test's job possible at all.
 //
-//   avgen_place_farm_animals examples/world/glowmere-valley-2.scene.json \
+//   avgen_place_farm_animals tests/fixtures/landscape/glowmere-valley-2.scene.json \
 //       --emit /tmp/farm.json && tools/splice_farm_animals.py /tmp/farm.json
 
 #include "assets/asset_registry.hpp"

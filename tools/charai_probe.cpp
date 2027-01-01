@@ -874,7 +874,7 @@ void determinism(const entity::Navigator& nav, double target) {
 
 int main(int argc, char** argv) {
     const fs::path scenePath =
-        argc > 1 ? fs::path(argv[1]) : fs::path("examples/world/glowmere-valley-2.scene.json");
+        argc > 1 ? fs::path(argv[1]) : fs::path("tests/fixtures/landscape/glowmere-valley-2.scene.json");
     const int frames = argc > 2 ? std::atoi(argv[2]) : 120;
     const int repeats = argc > 3 ? std::atoi(argv[3]) : 3;
     // Which sections to run, as letters: g grid, n navigation decomposition, a grid-vs-world

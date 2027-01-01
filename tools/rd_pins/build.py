@@ -2,7 +2,7 @@
 """RD PINS: the generator (docs/prototypes/generative-rd/C-scene-plan.md; the art pass:
 docs/prototypes/generative-pass/01-plan.md).
 
-    python3 tools/rd_pins/build.py                                  # writes examples/rd-pins/ + its index entry
+    python3 tools/rd_pins/build.py                                  # writes tests/fixtures/pin-field/ + its index entry
     python3 tools/rd_pins/build.py --variant --out <v.json> [--wav <w>] [--set path=json] [--camera ...]
 
 A bowl of pins in the dark: a living, illuminated topographic interference field. A Gray-Scott plane (ADR-1451) grows a
@@ -40,7 +40,7 @@ from tools.generative_rd.common import R, hexrgb  # noqa: E402
 
 ID = "rd-pins"
 TITLE = "RD Pins"
-OUT = os.path.join(REPO, "examples", "rd-pins")
+OUT = os.path.join(REPO, "tests/fixtures", "rd-pins")
 PIN = os.environ.get("RP_PIN", "box")  # round pins cost 2.2x and look the same at this distance (plan, Q2)
 RES = bool(os.environ.get("RP_RES"))
 FLOOR = os.environ.get("RP_FLOOR", "0") != "0"   # off: the pins heave now, and a floor carrying the pattern
@@ -563,7 +563,7 @@ def main():
     pp, sp = common.write_example(s, OUT)
     print(pp)
     cc = common.describe_ccs(MIDI_CC, "notes 36-38 hold seeds")
-    common.index_entry(TITLE, "rd-pins/rd-pins.json",
+    common.index_entry(TITLE, "pin-field/rd-pins.json",
                        "Play live audio (any mix) and, optionally, a MIDI controller: " + cc + ". " + DESIGN["thesis"]
                        + " See docs/prototypes/generative-rd/C-scene-plan.md and docs/prototypes/generative-pass/.", live=True, category="Generative")
     if a.variant:

@@ -11,7 +11,7 @@ Writes:
   assets/audio/sonic-{pad,bell,bass,perc}.wav    the §34 phrase through each sound (gitignored; regenerate)
   assets/audio/sonic-context-{pad,bell}.wav       §35: sustained, then arpeggio, then dense chords
   assets/audio/sonic-morph.wav                    §36: one phrase looped; clean -> bright -> resonant -> distorted -> noisy
-  examples/sonic-garden/notes/{phrase,context,morph}.mid   the note events each file played (tracked)
+  tests/fixtures/live-garden/notes/{phrase,context,morph}.mid   the note events each file played (tracked)
 
 Stereo 16-bit 48 kHz. Needs numpy.
 """
@@ -308,7 +308,7 @@ def write_midi(path, notes, ppq=480):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--audio-dir", default=os.path.join(REPO, "assets", "audio"))
-    parser.add_argument("--notes-dir", default=os.path.join(REPO, "examples", "sonic-garden", "notes"))
+    parser.add_argument("--notes-dir", default=os.path.join(REPO, "tests/fixtures", "sonic-garden", "notes"))
     args = parser.parse_args()
 
     report = {}

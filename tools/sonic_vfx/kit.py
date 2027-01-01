@@ -2,11 +2,11 @@
 
 Every scene in `tools/sonic_vfx/scenes/` builds one `Scene` with this kit and writes two files beside each other:
 
-    examples/sonic-vfx/<id>.json        the project: `sonic.live`, the interpret mappings, the routes, the effects,
+    tests/fixtures/live-effects/<id>.json        the project: `sonic.live`, the interpret mappings, the routes, the effects,
                                         the post and camera parameters, the camera's drift, and the scene's design
                                         record (`sonicScene`: thesis, composition layers, palette, motion tiers,
                                         modulation vocabulary) for the evaluator and for a person reading it
-    examples/sonic-vfx/<id>.scene.json  what is in the world: nodes (procedural, sdf, particles, text), lights,
+    tests/fixtures/live-effects/<id>.scene.json  what is in the world: nodes (procedural, sdf, particles, text), lights,
                                         material programs, entities, the environment, composition data (ADR-038)
 
 Nothing here reads a file analysis: every scene runs on the live bus (signals.py), so it plays the same from a
@@ -26,13 +26,13 @@ import zlib
 from .signals import S
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT_DIR = os.path.join(REPO, "examples", "sonic-vfx")
+OUT_DIR = os.path.join(REPO, "tests", "fixtures", "live-effects")
 # The abstract direction (04-brief-abstract-direction.md, amended by 05-08): its nine prototypes are their own project,
 # "Sonic Abstract" (the owner's decision, 2026-10-02), in their own folder and index category; Sonic Garden and the
 # Sonic VFX set are untouched.
-ABSTRACT_DIR = os.path.join(REPO, "examples", "sonic-abstract")
+ABSTRACT_DIR = os.path.join(REPO, "tests", "fixtures", "live-stages")
 ABSTRACT_CATEGORY = "Sonic Abstract"
-GARDEN_LIVE = os.path.join(REPO, "examples", "sonic-garden", "sonic-live.json")
+GARDEN_LIVE = os.path.join(REPO, "tests", "fixtures", "live-garden", "sonic-live.json")
 
 
 # ================================================================================================ colour
@@ -360,7 +360,7 @@ def sd_count(node):
 
 
 # ================================================================================================ assets
-# Scene files live in examples/sonic-vfx/, two levels below the repo root. The asset folders are gitignored (CC0
+# Scene files live in tests/fixtures/live-effects/, two levels below the repo root. The asset folders are gitignored (CC0
 # downloads, restorable with tools/fetch_polyhaven.py and the Quaternius pack); a scene that names one loads without it
 # and simply lacks that node (the CPU suite's "every example loads" case runs without assets).
 ASSETS = "../../assets/"
@@ -1029,7 +1029,7 @@ class Scene:
         sp = os.path.join(out_dir, self.id + ".scene.json")
         pp = os.path.join(out_dir, self.id + ".json")
         doc = self.scene_doc()
-        # Asset paths are written relative to examples/sonic-vfx/ (ASSETS); rewrite them for the folder actually
+        # Asset paths are written relative to tests/fixtures/live-effects/ (ASSETS); rewrite them for the folder actually
         # written (relative inside the repository, absolute for look development elsewhere).
         out_abs = os.path.abspath(out_dir)
         assets_abs = os.path.join(REPO, "assets")
@@ -1081,6 +1081,8 @@ def upsert_index_entry(entry):
     """One scene's own Examples-menu entry (examples/index.json), replaced in place by name, or added after the last
     entry of its category. For a scene that writes its entry itself (its description names its MIDI map)."""
     path = os.path.join(REPO, "examples", "index.json")
+    if not os.path.exists(path):  # no menu index is kept in the repository
+        return
     with open(path) as f:
         idx = json.load(f)
     ex = idx["examples"]
@@ -1100,6 +1102,8 @@ def write_index(scenes, category="Sonic VFX", out_dir=OUT_DIR, prefix=None, doc=
     """Lists every scene in the Examples menu (examples/index.json), replacing this category's entries (and only
     them). "Sonic VFX" is the live switcher's category (ADR-1063); "Sonic Abstract" is the abstract project's."""
     path = os.path.join(REPO, "examples", "index.json")
+    if not os.path.exists(path):  # no menu index is kept in the repository
+        return
     with open(path) as f:
         idx = json.load(f)
     examples = os.path.join(REPO, "examples")
