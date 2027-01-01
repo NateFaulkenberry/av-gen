@@ -231,6 +231,11 @@ bool slider(const char* id, float* value, float low, float high, const char* for
 // A number in its field, to drag or to type; `width` 0: a field's usual one, -1: the rest of the row. `speed` 0: by the range.
 bool number(const char* id, float* value, float low, float high, const char* format, float width = 0.0f, float speed = 0.0f);
 bool number(const char* id, int* value, int low, int high, const char* format = "%d", float width = 0.0f);
+// A number in its field, to type only: in the middle of the field as every number is, until it is being typed.
+bool typed(const char* id, int* value, ImGuiInputTextFlags flags = 0);
+// Two of them side by side: a width and a height.
+bool typedPair(const char* label, int* values);
+bool typed(const char* id, double* value, const char* format, ImGuiInputTextFlags flags = 0);
 // Two to four of them side by side, over the row.
 bool numbers(const char* id, float* values, int count, float low, float high, const char* format, float speed);
 // A colour: its code and a square of it that opens the picker. `alpha`: four parts.

@@ -1252,7 +1252,7 @@ void drawOverviewBar(ProjectController& c, StudioStore& store, const OverviewMod
                       .icon = saves ? kit::icon::kSave : kit::icon::kCreate,
                       .gate = gateOf(it->enabled && (saves || !c.busy()), it->enabled ? std::string("Busy") : it->reason),
                       .wordless = saves,
-                      .refused = saves ? &refused : nullptr};
+                      .refused = saves && !m.saved ? &refused : nullptr};
         ++n;
     }
     const std::string summary = m.location.empty() ? m.state : m.state.empty() ? m.location : m.location + ", " + m.state;

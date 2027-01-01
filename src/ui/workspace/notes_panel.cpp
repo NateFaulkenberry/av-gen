@@ -489,7 +489,7 @@ void NotesController::drawListField() {
         ImGui::SameLine(0.0f, gap);
         ImGui::SetNextItemWidth(number);
         const kit::MonoScope mono;
-        const bool changed = ImGui::InputDouble(id, &value, 0.0, 0.0, "%.2f");
+        const bool changed = kit::typed(id, &value, "%.2f");
         active = active || ImGui::IsItemActive();
         deactivated = deactivated || ImGui::IsItemDeactivated();
         if (ImGui::IsItemHovered()) {

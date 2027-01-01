@@ -17,6 +17,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -821,4 +822,50 @@ TEST_CASE("Page parts: pictures", "[.page-kit-look]") {
         shot(("3-form" + tail).c_str(), light, ImVec2(1100.0f, 660.0f), form);
     }
     shot("4-narrow", false, ImVec2(320.0f, 900.0f), examplePage);
+}
+
+TEST_CASE("A number to type stands in the middle of its field, and a click and the keys change it", "[ui][page-kit][real-input]") {
+    Page page(ImVec2(400.0f, 200.0f));
+    int count = 1280;
+    double seconds = 1.5;
+    int size[2] = {1920, 1080};
+    Box a, b;
+    ImGuiWindow* w = nullptr;
+    page.body = [&] {
+        ImGui::SetCursorPos(ImVec2(20.0f, 20.0f));
+        ImGui::SetNextItemWidth(120.0f);
+        (void)kit::typed("##count", &count);
+        a.take();
+        ImGui::SetCursorPos(ImVec2(20.0f, 60.0f));
+        ImGui::SetNextItemWidth(120.0f);
+        (void)kit::typed("##seconds", &seconds, "%.2f s");
+        b.take();
+        ImGui::SetCursorPos(ImVec2(20.0f, 100.0f));
+        ImGui::SetNextItemWidth(160.0f);
+        (void)kit::typedPair("##size", size);
+        w = ImGui::GetCurrentWindow();
+    };
+    page.frames(3);
+    const ImU32 ink = palette().text;
+    for (const Box& box : {a, b}) {
+        ImRect words(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
+        for (const ImDrawVert& v : w->DrawList->VtxBuffer) {
+            if (v.col == ink && v.pos.y > box.min.y && v.pos.y < box.max.y) {
+                words.Add(v.pos);
+            }
+        }
+        REQUIRE(words.Min.x < words.Max.x);
+        CHECK_THAT(words.GetCenter().x, WithinAbs((box.min.x + box.max.x) * 0.5f, 3.0)); // a letter has a little room of its own
+    }
+    page.click(ImVec2((a.min.x + a.max.x) * 0.5f, (a.min.y + a.max.y) * 0.5f));
+    for (int i = 0; i < 6; ++i) {
+        page.key(ImGuiKey_End);
+        page.key(ImGuiKey_Backspace);
+    }
+    ImGui::GetIO().AddInputCharactersUTF8("64");
+    page.frames(2);
+    page.key(ImGuiKey_Enter);
+    CHECK(count == 64);
+    CHECK(seconds == 1.5);
+    CHECK(size[1] == 1080);
 }

@@ -5,6 +5,7 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/page_parts.hpp"
 #include "ui/kit/sized_columns.hpp"
 #include "ui/kit/tokens.hpp"
@@ -336,7 +337,7 @@ bool offTip(const session::Gate& gate) {
 bool numberOf(const char* id, int& mine, int project) {
     int shown = mine > 0 ? mine : project;
     const kit::MonoScope mono;
-    if (!ImGui::InputInt(id, &shown, 0, 0)) {
+    if (!kit::typed(id, &shown)) {
         return false;
     }
     mine = shown <= 0 || shown == project ? 0 : shown;
@@ -550,7 +551,7 @@ void RenderWorkspace::drawWhat(const ProjectRenderFacts& f) {
             kit::fieldRow("Sound offset", 90.0f);
             {
                 const kit::MonoScope mono;
-                ImGui::InputDouble("##takeoffset", &form_.takeOffsetMs, 0.0, 0.0, "%.0f ms");
+                kit::typed("##takeoffset", &form_.takeOffsetMs, "%.0f ms");
             }
             kit::rowTip("Moves the take's sound earlier");
         } else {
@@ -572,7 +573,7 @@ void RenderWorkspace::drawWhat(const ProjectRenderFacts& f) {
                 {
                     const kit::MonoScope mono;
                     ImGui::SetNextItemWidth(fieldW);
-                    ImGui::InputDouble("##start", &form_.start, 0.0, 0.0, "%.2f s");
+                    kit::typed("##start", &form_.start, "%.2f s");
                 }
                 if (ImGui::IsItemHovered()) {
                     ui::tooltip("From, in seconds");
@@ -583,7 +584,7 @@ void RenderWorkspace::drawWhat(const ProjectRenderFacts& f) {
                 {
                     const kit::MonoScope mono;
                     ImGui::SetNextItemWidth(fieldW);
-                    ImGui::InputDouble("##end", &form_.end, 0.0, 0.0, "%.2f s");
+                    kit::typed("##end", &form_.end, "%.2f s");
                 }
                 if (ImGui::IsItemHovered()) {
                     ui::tooltip("To, in seconds. That moment itself is not in it.");
@@ -618,7 +619,7 @@ void RenderWorkspace::drawWhat(const ProjectRenderFacts& f) {
         kit::fieldRow("Frame rate", fpsW);
         {
             const kit::MonoScope mono;
-            if (ImGui::InputDouble("##fps", &fps, 0.0, 0.0, "%g fps")) {
+            if (kit::typed("##fps", &fps, "%g fps")) {
                 form_.fps = fps <= 0.0 || std::abs(fps - f.fps) < 1e-6 ? 0.0 : fps;
             }
         }

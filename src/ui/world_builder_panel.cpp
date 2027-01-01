@@ -117,7 +117,7 @@ void WorldBuilderPanel::drawRecipe() {
         }
         (void)kit::fieldRow("Seed", 90.0f);
         int seed = static_cast<int>(recipe.seed);
-        if (ImGui::InputInt("##seed", &seed, 0, 0)) {
+        if (kit::typed("##seed", &seed)) {
             recipe.seed = static_cast<std::uint32_t>(std::max(seed, 0));
         }
         ImGui::SameLine();

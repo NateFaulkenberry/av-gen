@@ -1126,7 +1126,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
     };
     const auto port = [](const char* id, std::uint16_t& at) {
         int n = at;
-        if (ImGui::InputInt(id, &n, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (kit::typed(id, &n, ImGuiInputTextFlags_EnterReturnsTrue)) {
             at = static_cast<std::uint16_t>(std::clamp(n, 0, 65535));
             return true;
         }
@@ -1266,7 +1266,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
                     }
                     (void)kit::fieldRow("Which number", 60.0f);
                     int n = b.argIndex + 1;
-                    if (ImGui::InputInt("##arg", &n, 0, 0)) {
+                    if (kit::typed("##arg", &n)) {
                         b.argIndex = std::clamp(n - 1, 0, 15);
                     }
                     kit::rowTip("When a message holds more than one");

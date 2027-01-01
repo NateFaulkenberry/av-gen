@@ -838,7 +838,7 @@ bool ControlPanel::drawOutputResolutionControls(app::RenderSettings& output) {
 
     int custom[2] = {static_cast<int>(pendingOutputWidth_), static_cast<int>(pendingOutputHeight_)};
     ImGui::SetNextItemWidth(150.0f);
-    const bool edited = ImGui::InputInt2("Its own size", custom);
+    const bool edited = kit::typedPair("Its own size", custom);
     const bool commit = edited && ImGui::IsItemDeactivatedAfterEdit();
     if (edited) {
         pendingOutputWidth_ = static_cast<std::uint32_t>(std::max(0, custom[0]));

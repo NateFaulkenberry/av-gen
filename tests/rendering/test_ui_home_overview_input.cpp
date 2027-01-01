@@ -132,6 +132,11 @@ TEST_CASE("Overview: Save says why it cannot, and saves when it can", "[ui][stud
     s.page.click("###save");
     REQUIRE(s.until([&] { return !s.rig.controller->appState().dirty; }));
     CHECK_FALSE(s.page.shows("unsaved changes"));
+    s.page.frames(2);
+    CHECK(s.page.find("###save")->disabled); // there, with nothing to do, and pressing it is no mistake
+    const std::size_t after = s.rig.store.notifications.history.size();
+    s.page.click("###save");
+    CHECK(s.rig.store.notifications.history.size() == after);
     s.page.click("###describe");
     CHECK(s.rig.store.workspace.current == WorkspaceId::Create);
 }

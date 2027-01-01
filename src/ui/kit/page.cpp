@@ -12,9 +12,11 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -874,6 +876,73 @@ bool number(const char* id, int* value, int low, int high, const char* format, f
     ImGui::SetNextItemWidth(width > 0.0f ? width : width < 0.0f ? ImGui::CalcItemWidth() : metrics().numberField);
     return ImGui::DragInt(id, value, std::max(0.05f, static_cast<float>(std::min(high - low, 3000)) / 300.0f), low, high, format,
                           ImGuiSliderFlags_AlwaysClamp);
+}
+
+namespace {
+
+template <typename Field>
+bool inTheMiddle(const char* id, const Field& field) {
+    const MonoScope mono;
+    const bool typing = ImGui::GetActiveID() == ImGui::GetID(id);
+    if (!typing) { // the field's own words start at its left: they are drawn here instead
+        ImGui::PushStyleColor(ImGuiCol_Text, 0);
+    }
+    const auto [changed, text] = field();
+    if (!typing) {
+        ImGui::PopStyleColor();
+        if (!ImGui::IsItemActive()) {
+            const ImVec2 a = ImGui::GetItemRectMin();
+            const ImVec2 b = ImGui::GetItemRectMax();
+            const float pad = ImGui::GetStyle().FramePadding.x;
+            const float wide = ImGui::CalcTextSize(text.c_str()).x;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->PushClipRect(ImVec2(a.x + 2.0f, a.y), ImVec2(b.x - 2.0f, b.y), true);
+            textAt(dl, std::max(a.x + std::min(pad, 4.0f), std::round((a.x + b.x - wide) * 0.5f)), (a.y + b.y) * 0.5f, text, ImGui::GetColorU32(ImGuiCol_Text));
+            dl->PopClipRect();
+        }
+    }
+    return changed;
+}
+
+} // namespace
+
+bool typed(const char* id, int* value, ImGuiInputTextFlags flags) {
+    return inTheMiddle(id, [&] {
+        const bool changed = ImGui::InputInt(id, value, 0, 0, flags);
+        return std::pair{changed, std::to_string(*value)};
+    });
+}
+
+bool typedPair(const char* label, int* values) {
+    bool changed = false;
+    ImGui::BeginGroup();
+    ImGui::PushID(label);
+    ImGui::PushMultiItemsWidths(2, ImGui::CalcItemWidth());
+    for (int i = 0; i < 2; ++i) {
+        ImGui::PushID(i);
+        if (i > 0) {
+            ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        }
+        changed = typed("", &values[i]) || changed;
+        ImGui::PopID();
+        ImGui::PopItemWidth();
+    }
+    ImGui::PopID();
+    if (const std::string_view words = shownPart(label); !words.empty()) {
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        ImGui::TextUnformatted(words.data(), words.data() + words.size());
+    }
+    ImGui::EndGroup();
+    return changed;
+}
+
+bool typed(const char* id, double* value, const char* format, ImGuiInputTextFlags flags) {
+    return inTheMiddle(id, [&] {
+        const bool changed = ImGui::InputDouble(id, value, 0.0, 0.0, format, flags);
+        std::array<char, 64> text{};
+        ImFormatString(text.data(), text.size(), format, *value);
+        return std::pair{changed, std::string(text.data())};
+    });
 }
 
 bool numbers(const char* id, float* values, int count, float low, float high, const char* format, float speed) {

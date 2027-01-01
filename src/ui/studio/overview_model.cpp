@@ -276,7 +276,8 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
     if (!manualOnly) {
         m.next.push_back({"describe", m.fresh ? "Describe your world..." : "Describe a change...", true, {}});
     }
-    m.next.push_back({"save", "Save", state.save.enabled, state.save.reason});
+    m.saved = state.save.enabled && !state.dirty;
+    m.next.push_back({"save", "Save", state.save.enabled && !m.saved, m.saved ? std::string("Everything is saved") : state.save.reason});
     m.next.push_back({"check", "Check this project", state.phase == AppPhase::Project && !state.scratch,
                       state.scratch ? std::string("Save it as a project first") : std::string{}});
     m.next.push_back({"import", "Import into the project...", state.import.enabled, state.import.reason});

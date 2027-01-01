@@ -974,7 +974,7 @@ void MidiPanel::drawEditor(app::Engine& engine) {
                 kit::muted(text);
             };
             (void)kit::fieldRow(wide ? "Parameter" : note ? "Note" : "Number", 90.0f);
-            if (ImGui::InputInt("##number", &number, 0)) {
+            if (kit::typed("##number", &number)) {
                 edit.number = std::clamp(number, -1, wide ? 16383 : 127);
                 changed = true;
             }
@@ -983,7 +983,7 @@ void MidiPanel::drawEditor(app::Engine& engine) {
                 beside(edit.number < 0 ? "Any" : control::midiNoteName(edit.number));
                 int high = edit.numberHigh;
                 (void)kit::fieldRow("Up to", 90.0f);
-                if (ImGui::InputInt("##to note", &high, 0)) {
+                if (kit::typed("##to note", &high)) {
                     edit.numberHigh = std::clamp(high, -1, 127);
                     changed = true;
                 }
@@ -1020,7 +1020,7 @@ void MidiPanel::drawEditor(app::Engine& engine) {
                 param != nullptr && param->componentCount() > 1) {
                 int component = edit.target.component;
                 (void)kit::fieldRow("Part", 90.0f);
-                if (ImGui::InputInt("##Component", &component, 0)) {
+                if (kit::typed("##Component", &component)) {
                     edit.target.component = std::clamp(component, -1, static_cast<int>(param->componentCount()) - 1);
                     changed = true;
                 }

@@ -458,7 +458,7 @@ void ControlPanel::drawLiveOsc(app::Engine& engine, bool locked) {
         kit::fieldRow("Port", 96.0f);
         {
             kit::MonoScope mono;
-            if (ImGui::InputInt("##osc-port", &port, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) {
+            if (kit::typed("##osc-port", &port, ImGuiInputTextFlags_EnterReturnsTrue)) {
                 map.oscPort = static_cast<std::uint16_t>(std::clamp(port, 0, 65535));
                 ioChanged = true;
             }

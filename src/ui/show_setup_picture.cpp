@@ -306,13 +306,10 @@ bool ControlPanel::drawOutput(app::Output& out, const std::vector<platform::Disp
         std::array<int, 2> size{static_cast<int>(d.width), static_cast<int>(d.height)};
         kit::fieldRow("Size", 144.0f);
         ImGui::BeginDisabled(d.fullscreen);
-        {
-            kit::MonoScope mono;
-            if (ImGui::InputInt2("##size", size.data())) {
-                d.width = static_cast<std::uint32_t>(std::clamp(size[0], 16, 16384));
-                d.height = static_cast<std::uint32_t>(std::clamp(size[1], 16, 16384));
-                changed = true;
-            }
+        if (kit::typedPair("##size", size.data())) {
+            d.width = static_cast<std::uint32_t>(std::clamp(size[0], 16, 16384));
+            d.height = static_cast<std::uint32_t>(std::clamp(size[1], 16, 16384));
+            changed = true;
         }
         ImGui::EndDisabled();
         // Crop, corners, blending and colour apply at once: the window stays open.

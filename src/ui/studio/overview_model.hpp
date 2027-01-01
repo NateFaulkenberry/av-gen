@@ -88,6 +88,7 @@ struct OverviewModel {
     std::string location; // the folder it is in, ~ for home
     std::string state;    // "unsaved changes", "saving...", "moved", "read-only"; empty when it is saved
     bool fresh = false;   // nothing in it yet
+    bool saved = false;   // it has nothing to save
     std::vector<OverviewFact> facts;     // empty while the project is read
     std::vector<AttentionRow> attention; // what the asset report and the open said, then the project's own warnings
     // Files the project uses from outside its folder (owner, 2026-12-14), each with Import. Never a warning. Files under

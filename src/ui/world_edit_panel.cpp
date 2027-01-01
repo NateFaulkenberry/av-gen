@@ -281,7 +281,7 @@ void WorldEditPanel::drawBrush(WorldEditor& editor) {
                 kit::checkRow("Lie on slopes", &brush.alignToNormal, "They lean with the ground: right for rocks, wrong for what grows up");
                 int seed = static_cast<int>(brush.seed);
                 (void)kit::fieldRow("Seed", 90.0f);
-                if (ImGui::InputInt("##seed", &seed, 0, 0)) {
+                if (kit::typed("##seed", &seed)) {
                     brush.seed = static_cast<std::uint32_t>(std::max(seed, 0));
                 }
                 kit::rowTip("0 is new with every stroke. Any other lays them out the same each time.");

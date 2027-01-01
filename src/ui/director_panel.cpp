@@ -214,7 +214,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
             }
             (void)kit::fieldRow("At", 120.0f);
             double seconds = row.seconds.value_or(0.0);
-            if (ImGui::InputDouble("##at", &seconds, 0.0, 0.0, "%.3f s")) {
+            if (kit::typed("##at", &seconds, "%.3f s")) {
                 row.seconds = seconds;
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) {
