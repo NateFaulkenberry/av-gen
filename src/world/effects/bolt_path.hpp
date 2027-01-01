@@ -178,6 +178,7 @@ struct BoltLook {
     float reveal = 1e30f;   // arc-length cutoff, canonical units: only s <= reveal is drawn (a leader)
     float tip = 0.0f;       // how much brighter than the rest a growing channel's last stretch is
     float fadeIn = 0.0f;    // the fraction of the chord over which the channel comes out of nothing (cloud)
+    float fadeOut = 0.0f;   // the fraction of the chord over which it thins to nothing at its end
     float beads = 0.0f;     // 0 = an even channel, 1 = broken into beads (a channel going cold)
     std::uint64_t beadSeed = 0;
     std::span<const BoltLamp> lamps; // drawn with the glow

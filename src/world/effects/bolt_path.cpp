@@ -609,6 +609,11 @@ void lobe(const BoltPath& path, const BoltPlacement& placement, const glm::mat3&
                 g *= x * x * (3.0f - 2.0f * x);
                 p.radius *= 0.35f + 0.65f * x;
             }
+            if (look.fadeOut > 0.0f) {
+                const float x = std::clamp((1.0f - v.position.z) / look.fadeOut, 0.0f, 1.0f);
+                g *= 0.1f + 0.9f * x;
+                p.radius *= 0.12f + 0.88f * x;
+            }
             if (look.tip > 0.0f) {
                 const float x = std::clamp(1.0f - (look.reveal - v.s) / 0.05f, 0.0f, 1.0f);
                 g *= 1.0f + look.tip * x * x;

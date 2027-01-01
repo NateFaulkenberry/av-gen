@@ -162,6 +162,7 @@ EffectStatus emit(const E& e, const EffectContext& ctx, const HistoryBank&, Ribb
                 look.opacity = envelope;
                 look.eye = ctx.cameraPosition;
                 look.hasEye = true;
+                look.fadeOut = 0.45f; // a tendril ends in the air, in nothing
                 // The bolts leap out over the first 40 ms.
                 look.reveal = path.maxS * std::clamp(age / 0.04f, 0.02f, 1.0f) + (age >= 0.04f ? 1e29f : 0.0f);
                 drawBolt(sink, p, params.depth, seed, (event * 8u) + kk, placement, look, light, drawn, reduced, refused);
