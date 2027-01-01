@@ -1579,6 +1579,82 @@ TEST_CASE("The viewer always shows Final or Preview, in one place", "[ui][verdic
     CHECK(r.viewer.panes().front().labelRect.y == quick.labelRect.y);
 }
 
+namespace {
+
+// The glyph drawn in the swap button this frame: the box of the one textured quad whose middle is on it.
+ViewRect swapMark(const ViewRect& button) {
+    ViewRect found;
+    int count = 0;
+    for (const ImDrawList* dl : ImGui::GetDrawData()->CmdLists) {
+        const ImVector<ImDrawVert>& v = dl->VtxBuffer;
+        for (int i = 0; i + 3 < v.Size; ++i) { // a glyph is four corners, clockwise, each with its own place in the atlas
+            const ImVec2 lo = v[i].pos;
+            const ImVec2 hi = v[i + 2].pos;
+            const bool glyph = v[i + 1].pos.y == lo.y && v[i + 1].pos.x == hi.x && v[i + 3].pos.x == lo.x &&
+                               v[i + 3].pos.y == hi.y && v[i].uv.x < v[i + 2].uv.x && v[i].uv.y < v[i + 2].uv.y &&
+                               v[i + 1].uv.x == v[i + 2].uv.x && v[i + 3].uv.x == v[i].uv.x;
+            const float x = (lo.x + hi.x) * 0.5f;
+            const float y = (lo.y + hi.y) * 0.5f;
+            if (glyph && x > button.x && x < button.x + button.w && y > button.y && y < button.y + button.h) {
+                found = {lo.x, lo.y, hi.x - lo.x, hi.y - lo.y};
+                ++count;
+            }
+        }
+    }
+    CHECK(count == 1);
+    return found;
+}
+
+} // namespace
+
+TEST_CASE("The swap button's arrows sit in its middle, as far from A as from B, and a click swaps them",
+          "[ui][result-viewer][real-input]") {
+    ArrivalRig r;
+    applyTheme(app::AppearanceTheme::Dark);
+    r.viewer.state().a = "job-first";
+    r.viewer.state().b = "job-second";
+    r.viewer.state().picked = true;
+    r.viewer.state().mode = ViewMode::SideBySide;
+    const auto right = [](const ViewRect& q) { return q.x + q.w; };
+
+    for (const float scale : {1.0f, 2.0f}) {
+        for (const float width : {1280.0f, 700.0f, 420.0f, 300.0f, 230.0f}) { // one line, then the pair on its own, then narrow
+            INFO("scale " << scale << ", width " << width);
+            ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+            ImGui::GetIO().DisplaySize = ImVec2(width, 800.0f);
+            r.h.frames(3);
+            const CompareRects c = r.viewer.compareRects();
+            REQUIRE(c.swap.w > 0.0f);
+            const ViewRect mark = swapMark(c.swap);
+            REQUIRE(mark.w > 0.0f);
+            CHECK(mark.x >= c.swap.x);
+            CHECK(mark.y >= c.swap.y);
+            CHECK(right(mark) <= right(c.swap));
+            CHECK(mark.y + mark.h <= c.swap.y + c.swap.h);
+            CHECK(std::abs(mark.x + mark.w * 0.5f - (c.swap.x + c.swap.w * 0.5f)) <= 0.5f);
+            CHECK(std::abs(mark.y + mark.h * 0.5f - (c.swap.y + c.swap.h * 0.5f)) <= 0.5f);
+            const float before = c.swap.x - right(c.a);
+            const float after = c.b.x - right(c.swap);
+            CHECK(std::abs(before - after) < 0.01f);
+            CHECK(before >= 6.0f);
+            CHECK(c.a.y == c.b.y);
+            CHECK(right(c.b) <= width);
+            CHECK((c.zoom.x >= right(c.b) || c.zoom.y >= c.b.y + c.b.h)); // beside the pair or under it
+        }
+    }
+
+    const ViewRect swap = r.viewer.compareRects().swap;
+    const ImVec2 middle(swap.x + swap.w * 0.5f, swap.y + swap.h * 0.5f);
+    r.h.click(middle);
+    CHECK(r.viewer.state().a == "job-second");
+    CHECK(r.viewer.state().b == "job-first");
+    r.viewer.state().b.clear(); // nothing to swap with
+    r.h.frames(2);
+    r.h.click(middle);
+    CHECK(r.viewer.state().a == "job-second");
+    CHECK(r.viewer.state().b.empty());
+}
+
 TEST_CASE("Results arriving: a note being written stays on its picture", "[ui][notes][arrival][real-input]") {
     ArrivalRig r;
     r.box(0.2f, 0.2f, 0.6f, 0.6f);

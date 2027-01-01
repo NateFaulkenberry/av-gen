@@ -1,7 +1,9 @@
 #include "ui/workspace/result_viewer.hpp"
 
 #include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_compose_logic.hpp"
@@ -25,6 +27,39 @@ ImU32 withAlpha(ImU32 c, float a) {
     ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
     v.w *= a;
     return ImGui::ColorConvertFloat4ToU32(v);
+}
+
+ViewRect lastItem() {
+    const ImVec2 lo = ImGui::GetItemRectMin();
+    const ImVec2 hi = ImGui::GetItemRectMax();
+    return {lo.x, lo.y, hi.x - lo.x, hi.y - lo.y};
+}
+
+// A square button that is only its icon: no box at rest. The icon's drawn shape is put in the middle, not its text cell:
+// Lucide's arrows do not fill theirs.
+bool bareIcon(const char* id, const char* glyph, float side) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(side, side), ImGuiButtonFlags_EnableNav);
+    const Palette& p = palette();
+    ImDrawList& dl = *ImGui::GetWindowDrawList();
+    const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive(); // never while disabled
+    if (hot) {
+        dl.AddRectFilled(at, ImVec2(at.x + side, at.y + side), ImGui::IsItemActive() ? p.active : p.hover, kit::metrics().radiusFrame);
+    }
+    const int first = dl.VtxBuffer.Size;
+    dl.AddText(at, ImGui::GetColorU32(hot ? p.text : p.textMuted), glyph);
+    if (dl.VtxBuffer.Size == first + 4) { // on the screen's pixels, so the strokes stay sharp
+        const ImVec2 lo = dl.VtxBuffer[first].pos;
+        const ImVec2 hi = dl.VtxBuffer[first + 2].pos;
+        const float pixel = 1.0f / std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
+        const float dx = std::round((at.x + side * 0.5f - (lo.x + hi.x) * 0.5f) / pixel) * pixel;
+        const float dy = std::round((at.y + side * 0.5f - (lo.y + hi.y) * 0.5f) / pixel) * pixel;
+        for (int i = first; i < first + 4; ++i) {
+            dl.VtxBuffer[i].pos.x += dx;
+            dl.VtxBuffer[i].pos.y += dy;
+        }
+    }
+    return pressed;
 }
 
 std::string shortHash(const std::string& sha) { return sha.size() > 8 ? sha.substr(0, 8) : sha; }
@@ -213,31 +248,37 @@ void ResultViewer::drawControls(const std::vector<ResultGroup>& groups) {
     }
     const float zoomW = ImGui::CalcTextSize("1000%").x + ImGui::GetStyle().FramePadding.x * 2.0f;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    compareRects_ = {};
     if (state_.mode != ViewMode::Single) {
         // Comparing: the pair, sharing what is left of the row (the zoom keeps its place at the right). When the row has
         // no room for two readable pickers they go to the next line.
         const float swapW = ImGui::GetFrameHeight();
+        const float gap = kit::metrics().gapGroup; // on both sides of the swap button
+        const float between = swapW + gap * 2.0f;
         const float lineEnd = ImGui::GetCurrentWindow()->WorkRect.Max.x;
-        float room = lineEnd - ImGui::GetItemRectMax().x - spacing - zoomW - reserveRight - swapW - spacing * 2.0f - 4.0f;
+        float room = lineEnd - ImGui::GetItemRectMax().x - spacing - zoomW - reserveRight - between - spacing * 2.0f;
         if (room >= 2.0f * 96.0f) {
             ImGui::SameLine();
         } else {
-            room = ImGui::GetContentRegionAvail().x - zoomW - reserveRight - swapW - spacing * 2.0f - 4.0f;
+            room = ImGui::GetContentRegionAvail().x - zoomW - reserveRight - between - spacing * 2.0f;
         }
         const float each = std::clamp(room * 0.5f, 60.0f, 190.0f);
         picker("##a", 'A', groups, state_.a, each);
-        ImGui::SameLine(0.0f, 2.0f);
+        compareRects_.a = lastItem();
+        ImGui::SameLine(0.0f, gap);
         const bool hasB = !state_.b.empty() && !state_.a.empty();
         ImGui::BeginDisabled(!hasB);
-        if (ImGui::Button("\xe2\x86\x94", ImVec2(swapW, 0.0f))) { // a left-right arrow (in the interface face)
+        if (bareIcon("##swap", kit::icon::kSwap, swapW)) {
             swapAB(state_);
         }
         ImGui::EndDisabled();
+        compareRects_.swap = lastItem();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip("Swap A and B");
         }
-        ImGui::SameLine(0.0f, 2.0f);
+        ImGui::SameLine(0.0f, gap);
         picker("##b", 'B', groups, state_.b, each);
+        compareRects_.b = lastItem();
     }
     // The zoom: a reading that is also the button for Fit and 1:1 (F and 1 on the picture).
     const std::string zoom = fmt::format("{:.0f}%###zoom", state_.view.zoom * 100.0f);
@@ -245,6 +286,7 @@ void ResultViewer::drawControls(const std::vector<ResultGroup>& groups) {
     if (ImGui::Button(zoom.c_str(), ImVec2(zoomW, 0.0f))) {
         ImGui::OpenPopup("##zoom-menu");
     }
+    compareRects_.zoom = lastItem();
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Zoom. The wheel zooms at the pointer, a drag pans; F fits and 1 is 1:1.");
     }

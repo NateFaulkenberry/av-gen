@@ -78,6 +78,11 @@ struct TransportRects {
     ViewRect back, play, forward, speaker, scrub;
 };
 
+// Where the comparing controls were drawn (w == 0 while one result is shown), for the same readers.
+struct CompareRects {
+    ViewRect a, swap, b, zoom;
+};
+
 class ResultViewer {
 public:
     kit::ImageCache* images = nullptr; // the viewer's cache; null: the pictures stay placeholders
@@ -134,6 +139,7 @@ public:
     // A clip is shown and its keys (Space, Left, Right) are the viewer's now (the app's transport leaves them).
     [[nodiscard]] bool clipKeys() const { return clipKeys_; }
     [[nodiscard]] const TransportRects& transportRects() const { return transportRects_; }
+    [[nodiscard]] const CompareRects& compareRects() const { return compareRects_; }
     // Shows `job` as A and puts its playhead on `frame` (the notes' go-to). Applied once the clip has opened.
     void seekClip(const std::string& job, std::uint64_t frame);
 
@@ -176,6 +182,7 @@ private:
     bool hushing_ = false;        // the clip's sound has the speakers
     bool songWasPlaying_ = false; // at the last `draw`
     TransportRects transportRects_;
+    CompareRects compareRects_;
     bool scrubbing_ = false;
     bool scrubResume_ = false;
     bool hovered_ = false;
