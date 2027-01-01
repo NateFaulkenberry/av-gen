@@ -94,7 +94,7 @@ void numberBox(ImVec2 a, float width, const studio::MonitorNumber& n, const std:
     box(a, b);
     const float x = a.x + 13.0f;
     const float right = b.x - 10.0f;
-    ImGui::PushFont(kit::strongFont(), 21.0f);
+    ImGui::PushFont(kit::strongFont(), kit::metrics().fontFigure);
     (void)wordsAt(x, a.y + 22.0f, n.value, toneColour(n.tone), right - x);
     ImGui::PopFont();
     const float midY = a.y + 44.0f;

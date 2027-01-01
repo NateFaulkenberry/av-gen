@@ -54,7 +54,7 @@ void tile(float width, const std::string& number, const char* words, const std::
     dl->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), ImGui::GetColorU32(p.card), kit::metrics().radiusCard);
     dl->AddRect(at, ImVec2(at.x + size.x, at.y + size.y), ImGui::GetColorU32(p.line), kit::metrics().radiusCard);
     {
-        ImGui::PushFont(kit::strongFont(), 16.0f);
+        ImGui::PushFont(kit::strongFont(), kit::metrics().fontTitle);
         kit::textAt(dl, at.x + 11.0f, at.y + 19.0f, number, ImGui::GetColorU32(kit::toneColour(tone)));
         ImGui::PopFont();
     }
