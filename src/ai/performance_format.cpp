@@ -171,7 +171,7 @@ bool parallel(const json& a, const json& b) {
 json hand(Reader& r, const json& h, const std::string& where, const std::map<std::string, std::pair<double, double>>* meets) {
     json out = json::object();
     if (h.is_object() && h.contains("meet")) {
-        if (r.object(h, where, {"meet", "back", "elbow"})) {
+        if (r.object(h, where, {"meet", "back", "elbow", "flat"})) {
             const std::string name = h["meet"].is_string() ? h["meet"].get<std::string>() : std::string{};
             if (meets == nullptr || !meets->contains(name)) {
                 r.problem(where + ".meet", fmt::format("'{}' is not a meeting this hand is in", shortText(name, 60)));
@@ -180,17 +180,24 @@ json hand(Reader& r, const json& h, const std::string& where, const std::map<std
             out["meet"] = name;
             r.numberInto(out, h, "back", where, 0.0, 2.0);
             r.directionInto(out, h, "elbow", where);
+            r.flagInto(out, h, "flat", where);
         }
         return out;
     }
     const bool on = h.is_object() && h.contains("on");
-    if (!r.object(h, where, on ? std::vector<std::string>{"on", "fingers", "palm", "elbow", "side"}
-                               : std::vector<std::string>{"at", "place", "anchor", "fingers", "palm", "elbow"})) {
+    if (!r.object(h, where, on ? std::vector<std::string>{"on", "fingers", "palm", "elbow", "side", "along", "flat"}
+                               : std::vector<std::string>{"at", "place", "anchor", "fingers", "palm", "elbow", "flat"})) {
         return out;
     }
     if (on) {
         r.wordInto(out, h, "on", where, performanceHandSpots());
         r.wordInto(out, h, "side", where, {"L", "R"});
+        if (h.contains("along")) {
+            if (h["on"] != "thigh" && h["on"] != "knee") {
+                r.problem(where + ".along", "is how far up the thigh a hand lies, for `on` \"thigh\" or \"knee\"");
+            }
+            r.numberInto(out, h, "along", where, 0.0, 1.0);
+        }
     } else {
         std::vector<std::string> landmarks = kLandmarks;
         for (const std::string& l : kLandmarks) {
@@ -207,6 +214,7 @@ json hand(Reader& r, const json& h, const std::string& where, const std::map<std
     r.directionInto(out, h, "fingers", where);
     r.directionInto(out, h, "palm", where);
     r.directionInto(out, h, "elbow", where);
+    r.flagInto(out, h, "flat", where);
     if (!on && out.contains("fingers") != out.contains("palm")) {
         r.problem(where, "gives `fingers` without `palm`, or `palm` without `fingers`; a hand's turn needs both");
     } else if (out.contains("fingers") && out.contains("palm") && parallel(out["fingers"], out["palm"])) {
@@ -245,7 +253,7 @@ void bothSides(Reader& r, json& to, const json& from, const char* key, const std
 json pose(Reader& r, const json& p, const std::string& where, double seconds, double& last, const PerformanceRules& rules) {
     json out = json::object();
     if (!r.object(p, where, {"at", "say", "takes", "lead", "strike", "hips", "hips_turn", "spine", "head", "shoulders", "weight", "hands",
-                             "curl", "feet", "look", "face", "face_takes"})) {
+                             "curl", "feet", "look", "face", "face_takes", "body"})) {
         return out;
     }
     if (!p.contains("at")) {
@@ -271,6 +279,7 @@ json pose(Reader& r, const json& p, const std::string& where, double seconds, do
     r.numbersInto(out, p, "spine", where, 3, -120.0, 120.0);
     r.numbersInto(out, p, "head", where, 3, -100.0, 100.0);
     r.numberInto(out, p, "weight", where, -1.0, 1.0);
+    r.numberInto(out, p, "body", where, 0.0, 1.0);
     if (p.contains("shoulders") && p["shoulders"].is_object()) {
         bothSides(r, out, p, "shoulders", where, [&](const json& v, const std::string& w) {
             return r.numbers(v, w, 2, -60.0, 60.0).value_or(json::array({0, 0}));
@@ -670,9 +679,10 @@ CheckedPerformance checkPerformance(const json& given, const PerformanceRules& r
     r.flagInto(out, given, "loop", "the performance");
     r.flagInto(out, given, "clear", "the performance");
     if (const auto it = given.find("style");
-        it != given.end() && r.object(*it, "style", {"size", "spine_lag", "head_lag", "hand_lag", "laugh"})) {
+        it != given.end() && r.object(*it, "style", {"size", "spine_lag", "head_lag", "hand_lag", "laugh", "body"})) {
         json style = json::object();
         r.numberInto(style, *it, "size", "style", 0.2, 2.0);
+        r.numberInto(style, *it, "body", "style", 0.0, 1.0);
         for (const char* k : {"spine_lag", "head_lag", "hand_lag"}) {
             r.numberInto(style, *it, k, "style", 0.0, 0.4);
         }
