@@ -7,7 +7,9 @@
 #include "support/temp_dir.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/image_cache.hpp"
+#include "ui/kit/image_cache_gpu.hpp"
 #include "ui/theme.hpp"
+#include "ui/workspace/notes_panel.hpp"
 #include "ui/workspace/result_card.hpp"
 #include "ui/workspace/result_viewer.hpp"
 
