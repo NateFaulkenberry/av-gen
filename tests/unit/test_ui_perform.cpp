@@ -794,11 +794,12 @@ TEST_CASE("The monitor says how even the pictures are, which dropped frames do n
     auto in = frameIn(33.3);
     in.rung.paced = true;
     m.update(in, 0.1);
-    CHECK(m.view().even.under == "even: no picture has been timed yet");
+    CHECK(m.view().even.under == "even: not timed yet");
     CHECK(m.view().even.tone == st::Tone::Off);
     in.pictures.handover.covered = true;
     m.update(in, 0.2);
-    CHECK(m.view().even.under == "even: the window is covered or hidden, so its pictures are not shown");
+    CHECK(m.view().even.under == "even: window covered"); // fits its box at the smallest window
+    CHECK(m.view().evenWhy == "the window is covered or hidden, so its pictures are not shown");
     CHECK(m.view().even.tone == st::Tone::Warn);
     in.pictures.handover.covered = false;
     CHECK(m.view().unevenText.empty());

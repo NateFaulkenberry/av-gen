@@ -125,9 +125,9 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
     kit::Heading state;
     if (in.available) {
         const double spare = budget - in.medianFrameMs;
-        state = spare >= 0.0 ? kit::Heading{.text = fmt::format("{:.1f} ms a frame, {:.1f} ms spare", budget, spare)}
-                             : kit::Heading{.text = fmt::format("{:.1f} ms a frame, over by {:.1f} ms", budget, -spare), .tone = kit::Tone::Warning};
-        state.tooltip = fmt::format("For {:.0f} frames a second. A frame takes {} now.", in.targetFps, ms(in.medianFrameMs));
+        state = spare >= 0.0 ? kit::Heading{.text = fmt::format("{:.1f} ms spare", spare)}
+                             : kit::Heading{.text = fmt::format("Over by {:.1f} ms", -spare), .tone = kit::Tone::Warning};
+        state.tooltip = fmt::format("For {:.0f} frames a second a frame may take {}. It takes {} now.", in.targetFps, ms(budget), ms(in.medianFrameMs));
     }
     const std::string title = fmt::format("Last {:.0f} seconds", perfGraphSeconds_);
     if (!kit::beginCard({.id = "Last seconds", .title = title, .state = state})) {
