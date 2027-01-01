@@ -194,7 +194,8 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
             page.frame();
         }
         CHECK(page.cut() == "");
-        if (const ui::e2e::Item* files = page.find("Finished files")) { // in sight, so every word of its rows is
+        // With a picture the words are drawn by the GPU and not written down.
+        if (const ui::e2e::Item* files = kOut == nullptr ? page.find("Finished files") : nullptr) {
             CAPTURE(files->rect.x1 - files->rect.x0);
             CHECK((shot.size.x < 900.0f || page.shows("older version")));
             CHECK((shot.size.x < 900.0f || page.shows("File missing")));
