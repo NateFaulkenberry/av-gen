@@ -167,6 +167,7 @@ ImU32 sectionColour(avgen::song::SectionCategory c, bool selected, bool hovered)
     case avgen::song::SectionCategory::Cinematic:  base = pal.success; break;
     case avgen::song::SectionCategory::Custom:     base = pal.accentMuted; break;
     }
+    base = avgen::ui::mixColour(pal.panel, base, 0.55f); // the name on it has to be easy to read
     return avgen::ui::interactionFill(base, hovered, selected, false);
 }
 
@@ -1251,11 +1252,6 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         if (playing) {
             draw->AddRectFilled(a, b, pal.playing, 3.0f);
         }
-        if (b.x - a.x > 24.0f) {
-            draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-            kit::textAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, shot.name, pal.text);
-            draw->PopClipRect();
-        }
         // A fade is drawn where it happens, so a dip to black is visible without opening anything.
         if (shot.in.kind == seq::TransitionKind::FadeIn && shot.in.seconds > 0.0) {
             draw->AddRectFilled(a, ImVec2(toX(shot.startSeconds + shot.in.seconds), b.y),
@@ -1264,6 +1260,11 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         if (shot.out.kind == seq::TransitionKind::FadeOut && shot.out.seconds > 0.0) {
             draw->AddRectFilled(ImVec2(toX(shot.endSeconds() - shot.out.seconds), a.y), b,
                                 IM_COL32(0, 0, 0, 140), 3.0f);
+        }
+        if (b.x - a.x > 24.0f) {
+            draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
+            kit::textAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, shot.name, pal.text);
+            draw->PopClipRect();
         }
         drawEdgeGrip(draw, a, b, zone, dragging ? drag_ : Drag::None, true);
         if (const ImU32 outline = interactionOutline(over, isSelected, dragging); outline != 0) {
@@ -3570,7 +3571,7 @@ void SequencePanel::drawAudioClips(app::Engine& engine) {
         const bool chosen = audioSelected_ == static_cast<int>(i);
         const std::array<kit::RowMark, 1> marks{{{"##remove", kit::icon::kTrash, "Remove this file from the piece"}}};
         const int pressed = kit::listRow("##clip", {.name = name, .detail = missing ? "Missing" : !clip.enabled ? "Off" : "", .chosen = chosen, .first = i == 0,
-                                                    .tone = missing ? kit::Tone::Warning : kit::Tone::Plain}, marks);
+                                                    .detailTone = missing ? kit::Tone::Warning : kit::Tone::Muted}, marks);
         if (pressed == kit::kRowPressed) {
             audioSelected_ = static_cast<int>(i);
         } else if (pressed == 0) {

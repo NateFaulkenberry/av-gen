@@ -134,7 +134,7 @@ void ShowSetupWorkspace::drawSetList(bool locked) {
             const int pressed = kit::listRow(std::to_string(row.index).c_str(),
                                              {.name = row.name, .number = row.index + 1, .detail = row.status,
                                               .first = row.index == 0,
-                                              .tone = row.tone == studio::Tone::Warn ? kit::Tone::Warning : kit::Tone::Plain},
+                                              .detailTone = row.tone == studio::Tone::Warn ? kit::Tone::Warning : kit::Tone::Muted},
                                              marks);
             if (pressed == 0 || pressed == 1) {
                 moved = row.index;

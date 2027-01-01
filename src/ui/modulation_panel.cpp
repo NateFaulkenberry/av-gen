@@ -1316,6 +1316,10 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
     static constexpr float kShares[] = {1.0f, 1.0f, 1.0f};
     if (kit::beginColumns("control", std::span(kShares, static_cast<std::size_t>(across)))) {
         oscIn();
+        if (across == 2) { // OSC beside the rest, so that both columns are about as long
+            oscOut();
+            learn();
+        }
         if (across > 1) {
             kit::nextColumn();
         }
@@ -1324,8 +1328,10 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
         if (across > 2) {
             kit::nextColumn();
         }
-        oscOut();
-        learn();
+        if (across != 2) {
+            oscOut();
+            learn();
+        }
         kit::endColumns();
     }
     controls();

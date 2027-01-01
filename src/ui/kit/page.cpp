@@ -12,8 +12,10 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
-#include <limits>
 #include <cmath>
+#include <limits>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace avgen::ui::kit {
@@ -603,6 +605,8 @@ struct CardFrame {
     float head = 0.0f; // from its top to its first row
     bool open = false;
     float closedPart = -1.0f; // where a folded part of it ended
+    float readings = 0.0f;    // what readingStrength was before it
+    int locks = 0;            // how deep BeginDisabled went with its own lock; 0: it has none
     ImDrawListSplitter split;
 };
 // The cards being drawn now (one UI thread). The splitters are kept from frame to frame: their buffers are reused.
@@ -716,7 +720,9 @@ bool beginCard(const Card& card) {
     ImGui::SetCursorScreenPos(ImVec2(inside.x, f.at.y + head));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, 0); // a list that scrolls in it has the card behind it
     ImGui::BeginGroup();
+    f.readings = readingStrength(card.locked ? ImGui::GetStyle().Alpha : 0.0f);
     ImGui::BeginDisabled(card.locked);
+    f.locks = card.locked ? GImGui->DisabledStackSize : 0;
     return true;
 }
 
@@ -728,6 +734,7 @@ void endCard() {
     float bottom = f.at.y + (f.open ? 0.0f : m.cardHead);
     if (f.open) {
         ImGui::EndDisabled();
+        (void)readingStrength(f.readings);
         ImGui::EndGroup();
         ImGui::PopStyleColor();
         const float last = ImGui::GetItemRectMax().y;
@@ -755,7 +762,15 @@ bool cardPart(const char* id, std::string_view title, const Heading& state, bool
     const float y = at.y + 4.0f;
     const float markRoom = mark != nullptr ? m.valueAction + 4.0f : 0.0f;
     ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, y), ImVec2(at.x + width, y), ink(palette().line));
+    // It opens in a locked card too: looking changes nothing.
+    const bool opens = g_cardDepth > 0 && cards()[g_cardDepth - 1].locks > 0 && cards()[g_cardDepth - 1].locks == GImGui->DisabledStackSize;
+    if (opens) {
+        ImGui::EndDisabled();
+    }
     const bool open = heading(id, title, state, true, startsOpen, false, false, ImVec2(at.x, y), width - markRoom, m.partHead);
+    if (opens) {
+        ImGui::BeginDisabled();
+    }
     if (mark != nullptr) {
         ImGui::SetCursorScreenPos(ImVec2(at.x + width - m.valueAction, y + (m.partHead - m.valueAction) * 0.5f));
         if (iconButton(mark->id, mark->glyph, mark->tooltip, mark->gate, palette().textMuted) && marked != nullptr) {
@@ -773,6 +788,7 @@ bool cardPart(const char* id, std::string_view title, const Heading& state, bool
 }
 
 void cardNote(Tone tone, std::string_view text) {
+    const ReadingScope reading;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float lead = kMark + kInner;
     const char* mark = tone == Tone::Good                           ? icon::kSuccess
@@ -1008,6 +1024,7 @@ bool stops(const char* id, int* value, std::span<const char* const> names) {
 }
 
 void meter(float fraction, std::string_view number, ImU32 colour) {
+    const ReadingScope reading;
     const Metrics& m = metrics();
     const Palette& p = palette();
     const float width = ImGui::CalcItemWidth();
@@ -1074,6 +1091,7 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
             out = kRowTicked;
         }
     }
+    std::optional<ReadingScope> reading(std::in_place);
     if (row.icon != nullptr) {
         markAt(dl, ImVec2(x + kMark * 0.5f, midY), row.icon, ink(p.textMuted));
         x += kMark + 8.0f;
@@ -1085,12 +1103,19 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     }
     float right = at.x + body - (markRoom > 0.0f ? 6.0f : 0.0f);
     if (!row.detail.empty() && right - x > 120.0f) {
+        const bool alarm = row.detailTone == Tone::Warning || row.detailTone == Tone::Bad;
+        const ImU32 colour = ink(toneColour(row.detailTone == Tone::Plain ? Tone::Muted : row.detailTone));
         const std::string shown = ellipsize(row.detail, std::max(1.0f, (right - x) * 0.6f), textWidth);
         right -= textWidth(shown);
-        textAt(dl, right, midY, shown, ink(p.textMuted));
+        textAt(dl, right, midY, shown, colour);
+        if (alarm) {
+            right -= kMark + 6.0f;
+            markAt(dl, ImVec2(right + kMark * 0.5f, midY), icon::kWarning, colour, 14.0f);
+        }
         right -= 8.0f;
     }
     textAt(dl, x, midY, ellipsize(row.name, std::max(1.0f, right - x), textWidth), ink(toneColour(row.tone)));
+    reading.reset(); // its buttons are as faint as the card's lock makes them
     float markX = at.x + body + gapX;
     for (std::size_t i = 0; i < marks.size(); ++i) {
         const RowMark& k = marks[i];
