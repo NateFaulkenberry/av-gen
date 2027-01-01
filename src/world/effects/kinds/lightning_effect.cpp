@@ -266,7 +266,7 @@ BoltParams shapeOf(const E& e) {
 constexpr std::size_t kMaxLamps = 5;
 
 // The light at a strike's two ends, as photographs have it: a strike from the sky lights the cloud it
-// leaves from inside, a bright lens low in a wider dim patch, and where it lands there is a small bright
+// leaves from inside, a soft bright patch low in a wider dim one, and where it lands there is a small bright
 // bloom with a little lit air round it. Sized by the strike, and a little different each time.
 std::size_t strikeLamps(const E& e, const BoltPlacement& p, std::uint64_t seed, std::uint32_t index, float gain,
                         const BoltLook& look, std::array<BoltLamp, kMaxLamps>& out) {
@@ -288,9 +288,9 @@ std::size_t strikeLamps(const E& e, const BoltPlacement& p, std::uint64_t seed, 
     if (!e.wave.hasTarget) {
         const glm::vec3 top = p.start + (p.end - p.start) * 0.025f;
         const float up = 0.03f * size;
-        add(top, 0.10f * vary(1u), 0.10f * vary(2u), 0.035f, 0.45f);
-        add(top, 0.08f * vary(3u), 0.10f * vary(4u), 0.09f, 0.2f);
-        add(top + glm::vec3(0.0f, up, 0.0f), 0.22f * vary(5u), 0.18f * vary(6u), 0.22f, 0.06f);
+        add(top, 0.05f * vary(1u), 0.05f * vary(2u), 0.055f, 0.24f);
+        add(top, 0.08f * vary(3u), 0.10f * vary(4u), 0.11f, 0.15f);
+        add(top + glm::vec3(0.0f, up, 0.0f), 0.22f * vary(5u), 0.18f * vary(6u), 0.24f, 0.07f);
     }
     add(p.end, 0.006f * vary(7u), 0.006f * vary(8u), 0.011f, 1.2f);
     add(p.end, 0.02f * vary(9u), 0.02f * vary(10u), 0.04f, 0.14f);
