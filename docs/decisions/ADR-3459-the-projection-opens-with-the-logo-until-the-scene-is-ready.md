@@ -27,6 +27,10 @@ compiles and other work; with it, none of 3,600. It is kept from harming the aud
 asked for, a machine that needs more gets every second picture, above 5K the blocks are drawn at half size and shown
 twice as large, and the thread ends with the layer.
 
+On a Mac's own 5120x2880 screen at 60 Hz, full screen for 50 s beside 559 compiles, GPU passes of up to 78 ms and a main
+thread held up to 4 s: 7 of 3,004 pictures were late, never by more than one refresh (longest gap 33.3 ms), the longest
+drawing took 4.2 ms, and the audio stand-in missed none of 18,761 blocks. That was the layer in a test program, not AV Gen.
+
 What it costs the audio, measured with a stand-in (a real-time thread with 2.7 ms blocks, beside compiles and heavy GPU
 passes at 4K): on a Mac, none of 11,257 blocks missed with the logo and none of 11,252 without. In a virtual Mac on a
 busy host, 50 and 51 % missed with it and 45 and 46 % without: that machine cannot hold such a thread either way, and two
