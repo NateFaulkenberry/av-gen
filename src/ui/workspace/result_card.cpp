@@ -158,7 +158,7 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
         const ImVec2 lo(t0.x + 6.0f, bottom - sz.y - 6.0f);
         const ImVec2 hi(lo.x + sz.x + 14.0f, bottom);
         dl->AddRectFilled(lo, hi, withAlpha(p.ground, 0.92f), 3.0f);
-        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(lo.x + 7.0f, lo.y + 3.0f), card.isFinal.value_or(false) ? p.text : p.draft,
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(lo.x + 7.0f, lo.y + 3.0f), card.isFinal.value_or(false) ? p.text : p.warning,
                     label.c_str(), nullptr, room + 1.0f);
         if (env.labelsDrawn != nullptr) {
             (*env.labelsDrawn)[card.job] = {label, lo.x, lo.y, hi.x, hi.y};

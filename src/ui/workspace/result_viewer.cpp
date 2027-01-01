@@ -415,7 +415,7 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
                                   effectiveMode(state_) == ViewMode::Single ? char(0) : role);
     if (info.label = finalLabel(*card); !info.label.empty()) { // ADR-3448: always here, over any picture
         const std::string shown = fitLine(info.label, std::max(info.pane.w - 28.0f, 40.0f));
-        info.labelRect = caption(dl, area, shown, card->isFinal.value_or(false) ? p.text : p.draft, true, right, 10.0f,
+        info.labelRect = caption(dl, area, shown, card->isFinal.value_or(false) ? p.text : p.warning, true, right, 10.0f,
                                  name.h + 5.0f);
     }
     // Its size, speed and history are in the picture's menu (the right button).
