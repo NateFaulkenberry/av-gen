@@ -64,18 +64,24 @@ void markAt(ImDrawList* dl, ImVec2 middle, const char* glyph, ImU32 colour, floa
     const int first = dl->VtxBuffer.Size;
     dl->AddText(at, colour, glyph);
     // The icon font gives every glyph a box that starts at the baseline's left end, whatever the glyph's ink: that corner is
-    // the corner of the square the icon was drawn in, one font size wide, and the square's middle is the icon's. Moved by
-    // half points, which are a Retina screen's pixels.
+    // the corner of the square the icon was drawn in, one font size wide, and the square's middle is the icon's. The font's
+    // pixels are finer across than the screen's, and smoothing them moves the drawing right by half of one. Moved by whole
+    // screen pixels, so the strokes stay sharp.
     if (dl->VtxBuffer.Size > first) {
         float left = dl->VtxBuffer[first].pos.x;
         float bottom = dl->VtxBuffer[first].pos.y;
+        const ImDrawVert& a = dl->VtxBuffer[first];
+        const ImDrawVert& b = dl->VtxBuffer[first + 2];
+        const float texels = (b.uv.x - a.uv.x) * static_cast<float>(ImGui::GetIO().Fonts->TexData->Width);
         for (int i = first; i < dl->VtxBuffer.Size; ++i) {
             left = std::min(left, dl->VtxBuffer[i].pos.x);
             bottom = std::max(bottom, dl->VtxBuffer[i].pos.y);
         }
         const float half = ImGui::GetFontSize() * 0.5f;
-        const float dx = std::round((middle.x - (left + half)) * 2.0f) * 0.5f;
-        const float dy = std::round((middle.y - (bottom - half)) * 2.0f) * 0.5f;
+        const float smoothed = texels > 0.0f ? (b.pos.x - a.pos.x) / texels * 0.5f : 0.0f;
+        const float pixel = 1.0f / std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
+        const float dx = std::round((middle.x - (left + half + smoothed)) / pixel) * pixel;
+        const float dy = std::round((middle.y - (bottom - half)) / pixel) * pixel;
         for (int i = first; i < dl->VtxBuffer.Size; ++i) {
             dl->VtxBuffer[i].pos.x += dx;
             dl->VtxBuffer[i].pos.y += dy;

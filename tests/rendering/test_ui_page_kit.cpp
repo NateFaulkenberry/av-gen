@@ -111,32 +111,42 @@ struct Box {
     [[nodiscard]] float height() const { return max.y - min.y; }
 };
 
-// The middle, up and down, of the ink drawn on `dl` since vertex `from`: read from the font's own pixels, as a glyph's box
-// says nothing of where its ink is.
-float drawnMiddle(const ImDrawList* dl, int from) {
+// The box of the ink drawn on `dl` since vertex `from`: read from the font's own pixels, as a glyph's box says nothing of
+// where its ink is. Only glyphs count (a filled shape's corners share one texel).
+Box drawnInk(const ImDrawList* dl, int from) {
     const ImTextureData* tex = ImGui::GetIO().Fonts->TexData;
-    float lo = 1e9f;
-    float hi = -1e9f;
-    for (int v = from; v + 3 < dl->VtxBuffer.Size; v += 4) { // one glyph: its corners, clockwise from the top left
+    Box ink{ImVec2(1e9f, 1e9f), ImVec2(-1e9f, -1e9f)};
+    for (int i = 0; i + 5 < dl->IdxBuffer.Size; i += 3) { // a glyph's first triangle: its corners 0, 1 and 2
+        const int v = dl->IdxBuffer[i];
+        if (v < from || dl->IdxBuffer[i + 1] != v + 1 || dl->IdxBuffer[i + 2] != v + 2) {
+            continue;
+        }
         const ImDrawVert& a = dl->VtxBuffer[v];
         const ImDrawVert& b = dl->VtxBuffer[v + 2];
         const int x0 = static_cast<int>(std::lround(a.uv.x * static_cast<float>(tex->Width)));
         const int x1 = static_cast<int>(std::lround(b.uv.x * static_cast<float>(tex->Width)));
         const int y0 = static_cast<int>(std::lround(a.uv.y * static_cast<float>(tex->Height)));
         const int y1 = static_cast<int>(std::lround(b.uv.y * static_cast<float>(tex->Height)));
+        if (x1 - x0 < 3 || y1 - y0 < 3) {
+            continue;
+        }
+        const float sx = (b.pos.x - a.pos.x) / static_cast<float>(x1 - x0);
+        const float sy = (b.pos.y - a.pos.y) / static_cast<float>(y1 - y0);
         for (int y = y0; y < y1; ++y) {
             for (int x = x0; x < x1; ++x) {
                 const unsigned char* pixel = tex->Pixels + (x + y * tex->Width) * tex->BytesPerPixel;
                 if (pixel[tex->BytesPerPixel - 1] > 60) { // its alpha
-                    const float step = (b.pos.y - a.pos.y) / static_cast<float>(y1 - y0);
-                    lo = std::min(lo, a.pos.y + static_cast<float>(y - y0) * step);
-                    hi = std::max(hi, a.pos.y + static_cast<float>(y - y0 + 1) * step);
+                    ink.min.x = std::min(ink.min.x, a.pos.x + static_cast<float>(x - x0) * sx);
+                    ink.max.x = std::max(ink.max.x, a.pos.x + static_cast<float>(x - x0 + 1) * sx);
+                    ink.min.y = std::min(ink.min.y, a.pos.y + static_cast<float>(y - y0) * sy);
+                    ink.max.y = std::max(ink.max.y, a.pos.y + static_cast<float>(y - y0 + 1) * sy);
                 }
             }
         }
     }
-    return (lo + hi) * 0.5f;
+    return ink;
 }
+float drawnMiddle(const ImDrawList* dl, int from) { return drawnInk(dl, from).mid().y; }
 
 } // namespace
 
@@ -160,6 +170,49 @@ TEST_CASE("Page parts: a mark and the words beside it share one middle line", "[
     CHECK_THAT(words, WithinAbs(100.0, 0.76));
     for (const float m : marks) {
         CHECK_THAT(m, WithinAbs(words, 0.76));
+    }
+}
+
+TEST_CASE("Page parts: an icon's strokes are in the middle of its button", "[ui][kit][page]") {
+    // Icons whose drawing has its middle in the middle of the square it was made in.
+    const char* const glyphs[] = {kit::icon::kClose, kit::icon::kPerform, kit::icon::kInfo, kit::icon::kGpu, kit::icon::kStop, kit::icon::kDot};
+    for (const float scale : {1.0f, 2.0f}) {
+        Page page;
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+        std::vector<std::pair<std::string, ImVec2>> off;
+        page.body = [&] {
+            off.clear();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const auto measure = [&](const std::string& what, const auto& draw) {
+                const int from = dl->VtxBuffer.Size;
+                draw();
+                Box box;
+                box.take();
+                ImGui::SameLine();
+                const ImVec2 ink = drawnInk(dl, from).mid();
+                off.emplace_back(what, ImVec2(ink.x - box.mid().x, ink.y - box.mid().y));
+            };
+            for (std::size_t i = 0; i < std::size(glyphs); ++i) {
+                ImGui::SetCursorPos(ImVec2(20.0f, 20.0f + 60.0f * static_cast<float>(i)));
+                ImGui::PushID(static_cast<int>(i));
+                measure("icon button " + std::to_string(i), [&] { kit::iconButton("##b", glyphs[i], "Close", session::Gate::ok()); });
+                measure("small icon button " + std::to_string(i), [&] { kit::iconButton("##s", glyphs[i], "Close", session::Gate::ok(), 0, ImVec2(22.0f, 22.0f)); });
+                for (const kit::ButtonSize size : {kit::ButtonSize::Row, kit::ButtonSize::Page, kit::ButtonSize::Bar, kit::ButtonSize::Foot}) {
+                    ImGui::PushID(static_cast<int>(size));
+                    measure("button " + std::to_string(i) + " size " + std::to_string(static_cast<int>(size)),
+                            [&] { kit::button("##w", {.size = size, .icon = glyphs[i], .wordless = true}); });
+                    ImGui::PopID();
+                }
+                ImGui::PopID();
+            }
+        };
+        page.frames(3);
+        REQUIRE(off.size() == std::size(glyphs) * 6);
+        for (const auto& [what, by] : off) {
+            INFO(what << " at " << scale << "x: " << by.x << ", " << by.y);
+            CHECK(std::abs(by.x) <= 0.51f / scale);
+            CHECK(std::abs(by.y) <= 0.51f / scale);
+        }
     }
 }
 
