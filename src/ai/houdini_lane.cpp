@@ -1569,6 +1569,7 @@ Result<std::string> houdiniProfile(const HoudiniConfig& c, const fs::path& scrat
     box.art = project / "art";
     box.scratch = scratch;
     box.readRoots = {root, control};
+    box.names = {c.hython};
     box.runMark = mark;
     // Only these run: hython (and the interpreter it is), husk for Karma previews, and the shell the Karma ROP starts husk
     // with (macOS's /bin/sh runs /bin/bash). Not the GUI applications, the licence tools or hserver.

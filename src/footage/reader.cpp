@@ -423,6 +423,7 @@ std::expected<ReadMotion, ReadFailure> readClip(const Reader& reader, const Read
     const fs::path interpreter = fs::weakly_canonical(reader.python, ec);
     box.readRoots = {reader.weights, reader.body, environment};
     box.executables = {interpreter.parent_path().parent_path()};
+    box.names = {reader.python};
     box.denyGpu = true;
     box.runMark = ai::newRunMark();
     auto profile = ai::artSandboxProfile(box);

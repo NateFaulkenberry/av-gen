@@ -373,11 +373,12 @@ TEST_CASE("What goes to Anthropic, and what Claude can do, claim what was checke
         CHECK_FALSE(has(sent, never));
     }
     const std::string can = joined(ui::anthropic::abilitiesText());
-    for (const char* part : {"Documents/AV Gen", "Downloads", "Readable folders", "web", "download", "mistakes", "allowance"}) {
+    for (const char* part : {"Documents/AV Gen", "Readable folders", "web", "download", "mistakes", "allowance"}) {
         INFO(part);
         CHECK(has(can, part));
     }
     CHECK_FALSE(has(can, "ADR"));
+    CHECK_FALSE(has(can, "Downloads")); // ADR-3449
     CHECK(std::string(ui::anthropic::kPrivacyUrl) == "https://claude.ai/settings/data-privacy-controls");
     CHECK(std::string(ui::anthropic::kConsumerTermsUrl) == "https://www.anthropic.com/legal/consumer-terms");
     CHECK(std::string(ui::anthropic::kCommercialTermsUrl) == "https://www.anthropic.com/legal/commercial-terms");

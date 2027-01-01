@@ -74,11 +74,22 @@ struct FileAccessEnv {
 struct ReadAccess {
     std::vector<std::filesystem::path> folders; // resolved, each once, in the setting's order
     std::vector<std::string> denied;            // deniedReadPaths
+    std::vector<std::filesystem::path> shared;  // sharedFolders
     std::vector<std::string> refused;           // "<entry>: why", for the log
 };
 // The setting's entries, each checked. When a closed place cannot be written as a rule, `folders` is empty (and
 // `refused` says why): a deny that might not match must not sit beside an allow.
 [[nodiscard]] ReadAccess resolveReadAccess(const std::vector<std::string>& entries, const FileAccessEnv& env);
+
+// Folders that hold far more than one project: the disk's own, the home folder, and the ones macOS makes in it (Desktop,
+// Downloads, Documents, ...). The open project's folder is an assistant's to read and write, so a project file lying loose
+// in one of these would hand over all of it (ADR-3449).
+[[nodiscard]] std::vector<std::filesystem::path> sharedFolders(const FileAccessEnv& env);
+// `folder` is one of `shared`, holds one, or is the top of another disk: too much to be a project's folder. By name and by
+// identity (letter case, a link). Only looks at the folder's entry, never into it.
+[[nodiscard]] bool tooWideForAgents(const std::filesystem::path& folder, const std::vector<std::filesystem::path>& shared);
+// The person's words for it, in the message box and when a request is refused.
+inline constexpr const char* kProjectNeedsFolder = "The agents can't work here: this project needs a folder of its own.";
 
 // A default entry (as written, one of kDefaultReadableFolders) whose folder is not there on this machine: skipped at
 // launch without a refusal, a log line or a warning row in Settings, because most people have no such folder. An entry

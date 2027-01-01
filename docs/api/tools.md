@@ -2002,7 +2002,7 @@ Output: not yet described (listed in `schemas/tools-without-output-schema.json`)
 
 MCP name `project_list`. Class `read`. Permissions: `read`. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import a model from it), not to open or save. Use this before opening one rather than guessing a name.
+Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents read (Readable folders in Settings), by name: a folder holding <name>/<name>.json. `writable` says which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import a model from it), not to open or save. Use this before opening one rather than guessing a name.
 
 Input: none.
 

@@ -10,6 +10,7 @@
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
 #include "api/gltf_sidecars.hpp"
+#include "api/named_files.hpp"
 #include "api/jobs.hpp"
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
@@ -1223,6 +1224,11 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
                                          fmt::format("'{}' names no project file", given),
                                          "pass a project name, a .json path or a folder", json{{"field", "path"}}});
     }
+    if (!forWriting) {
+        if (auto refused = api::refusedProjectFile(*resolved, ctx.paths())) {
+            return std::unexpected(std::move(*refused));
+        }
+    }
     return ProjectTarget{*resolved, app::package::shownName(*resolved)};
 }
 
@@ -2006,7 +2012,7 @@ void registerParameterTools(ToolRegistry& registry) {
     // session's PathPolicy and held to its roots, so a wrong answer is refused rather than written.
     addContract(registry, "project.list", "List projects",
         "Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents "
-        "read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says "
+        "read (Readable folders in Settings), by name: a folder holding <name>/<name>.json. `writable` says "
         "which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import "
         "a model from it), not to open or save. Use this before opening one rather than guessing a name.",
         noArgs(), needs(readOnly(), {"read"}),
@@ -2681,6 +2687,9 @@ void registerParameterTools(ToolRegistry& registry) {
                                            fmt::format("no recipe called '{}'", name),
                                            "world.list_recipes reports what is reachable");
             }
+            if (auto refused = api::refusedRecipeFiles(file, ctx.paths())) {
+                return ToolResult::failure(std::move(*refused));
+            }
             auto world = app::composeFromRecipeFile(file);
             if (!world) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, world.error().message);
@@ -2735,12 +2744,12 @@ void registerParameterTools(ToolRegistry& registry) {
     // an arbitrary-file-read primitive handed to a language model.
     // ADR-2156: the catalogue walks the read roots and, when the session may read it, the open project's
     // folder -- write roots are readable, and a project in one has assets an agent must be able to list.
-    // ADR-3442: `ownOnly` stays in that folder. The other roots hold the person's Desktop and Downloads, and macOS asks
-    // about each as soon as it is listed.
+    // ADR-3442: `ownOnly` stays in that folder. Another root may be one macOS asks about as soon as it is listed (the
+    // person's own session reads the Desktop and Downloads).
     const auto catalogFor = [](const ToolContext& ctx, bool* cut, bool ownOnly = false) {
         std::vector<std::filesystem::path> roots;
         if (!ownOnly) {
-            roots = ctx.paths().readRoots();
+            roots = ctx.paths().permissions().readRoots;
         }
         const std::filesystem::path folder = ctx.paths().projectFolder();
         if (!folder.empty() && ctx.paths().forRead(folder.string())) {
@@ -4219,6 +4228,9 @@ void registerParameterTools(ToolRegistry& registry) {
                 auto resolved = keepInProject(ctx, *readable, "models");
                 if (!resolved) {
                     return ToolResult::failure(resolved.error());
+                }
+                if (auto refused = api::refusedModelFiles(*resolved, ctx.paths())) {
+                    return ToolResult::failure(std::move(*refused));
                 }
                 // ADR-2156: the node keeps the id when the engine's registry (anchored to the scene file's folder)
                 // reads it back as this file -- true for every project project.create made, and what keeps the

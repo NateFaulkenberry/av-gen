@@ -1959,6 +1959,7 @@ Result<std::string> DesignerLane::profileFor(const fs::path& project, const std:
     for (const char* tool : {"sbsrender", "sbscooker", "substance3d_baker"}) {
         box.executables.push_back(resolvedPath(designerTool(app, tool)));
     }
+    box.names = {c.app};
     box.runMark = runMark;
     box.denyGpu = true; // the renderer runs on its CPU engine and the baker with --cpu; the GPU belongs to the show
     for (const fs::path& a : adobeFolders(home)) {

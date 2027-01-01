@@ -349,7 +349,7 @@ Result<std::unique_ptr<Session>> Session::create(SessionOptions options, Host& h
     if (options.client.kind == ClientKind::StudioAgent) {
         options.permissions.liveControl = false;
     }
-    for (const auto* roots : {&options.permissions.readRoots, &options.permissions.writeRoots, &options.permissions.settingsReadRoots}) {
+    for (const auto* roots : {&options.permissions.readRoots, &options.permissions.writeRoots}) {
         for (const fs::path& root : *roots) {
             if (root.empty() || root.is_relative()) {
                 return fail("session root '{}' is not an absolute path: a root must not depend on the working "

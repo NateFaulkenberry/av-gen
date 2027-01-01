@@ -741,6 +741,13 @@ void SettingsPanel::drawClaudeFolders() {
         }
         ImGui::PopID();
     }
+    // The one other folder of the person's the agents take from (ADR-3449). It is set, changed and cleared in its own field.
+    if (const std::string& library = settings->claude.agents.materialLibrary; !library.empty()) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(library.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("Material library");
+    }
     if (folders.size() < cl::kReadableFoldersMax && ImGui::Button("Add folder...") && pickFolder) {
         pickFolder([this](std::string chosen) {
             if (chosen.empty() || settings == nullptr) {

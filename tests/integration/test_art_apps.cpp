@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <pwd.h>
 #include <spawn.h>
@@ -73,7 +74,14 @@ int runUnder(const fs::path& profile, const std::vector<std::string>& argv) {
     }
     raw.push_back(nullptr);
     pid_t pid = -1;
-    if (::posix_spawn(&pid, raw[0], nullptr, nullptr, raw.data(), environ) != 0) {
+    // Not this process's own output: that may be a file of the person's, which the run may not even look at.
+    posix_spawn_file_actions_t files;
+    ::posix_spawn_file_actions_init(&files);
+    ::posix_spawn_file_actions_addopen(&files, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    ::posix_spawn_file_actions_addopen(&files, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    const int spawned = ::posix_spawn(&pid, raw[0], &files, nullptr, raw.data(), environ);
+    ::posix_spawn_file_actions_destroy(&files);
+    if (spawned != 0) {
         return -1;
     }
     int status = 0;

@@ -470,7 +470,8 @@ TEST_CASE("A saved list of readable folders that names the Desktop is loaded and
 
 TEST_CASE("The orchestrator says which setting to change for a file it may not read", "[ai][file-access]") {
     const std::string role = ai::claudeRoleText();
-    CHECK(role.find("Settings > Claude > Readable folders") != std::string::npos);
+    CHECK(role.find("under Readable folders in Settings") != std::string::npos);
+    CHECK(role.find("Documents/AV Gen") != std::string::npos);
     CHECK(role.find("Add folder...") != std::string::npos);
 }
 

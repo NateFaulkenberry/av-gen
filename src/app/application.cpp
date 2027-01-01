@@ -5267,40 +5267,12 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         {
             api::SessionOptions session = ai::studioSessionOptions();
             session.policy = api::HostPolicy::Live;
-            // What the assistant may *read*: Downloads, the Desktop only while the person lists it, and (by the session's
-            // rule) the open project's own folder. Reading is bounded separately from writing and more widely, but it is still bounded -- without a
-            // list, an import tool is an arbitrary-file-read primitive handed to a language model. The app's own
-            // examples and its source tree's assets/ are NOT among them (the owner's decision of 2026-12-19, ADR-3101
-            // amendment): agents are offered nothing that ships with the app, in a listing, a search or a read. The
-            // engine still loads whatever an open scene references; the person's own session keeps them.
+            // What an assistant may read: the open project's own folder (the session's rule) and the folders the person
+            // lists under Readable folders, asked for at each call (ADR-3192). No folder is given to it here: not Downloads,
+            // not the Desktop, nor the app's own examples and its source tree's assets/ (ADR-3449). The engine still loads
+            // whatever an open scene references.
             autosaveAppContent_ = appContentFolders(executablePath);
-            std::vector<std::filesystem::path> appContent = appContentFolders(executablePath);
-            std::vector<std::filesystem::path> roots;
-            std::filesystem::path desktop;
-            // Where a person keeps the file they are about to point at. Deliberate and narrow: Downloads and
-            // (see below) the Desktop, read only, and nothing else of the home directory. The session's PathPolicy resolves `..` and
-            // symlinks before deciding a path is inside one, so a name cannot climb out of them.
-            if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
-                const std::filesystem::path homeDir(home);
-                for (const char* folder : {"Desktop", "Downloads"}) {
-                    std::error_code folderEc;
-                    const std::filesystem::path candidate = homeDir / folder;
-                    if (std::filesystem::is_directory(candidate, folderEc)) {
-                        roots.push_back(candidate);
-                    }
-                }
-                desktop = (homeDir / "Desktop").lexically_normal();
-            }
-            for (std::filesystem::path& root : roots) {
-                std::error_code absEc;
-                root = std::filesystem::absolute(root, absEc).lexically_normal();
-            }
-            // The Desktop is the assistant's only while Settings > Claude > Readable folders covers it (ADR-3192). The
-            // other folders listed there reach only the tools that look at a file or copy it into the project.
-            for (const std::filesystem::path& root : roots) {
-                (root == desktop ? session.permissions.settingsReadRoots : session.permissions.readRoots).push_back(root);
-            }
-            log::info("ai: {} content root(s) readable", roots.size());
+            const std::vector<std::filesystem::path> appContent = autosaveAppContent_;
             // ADR-2660: no projects folder for the assistant either. It works in the open project (the
             // openProjectFolder rule); a project is made by the person, in the folder they choose. A bare-name
             // project.create from it is refused with what to pass instead (api::noRootsRefusal), never written into a
@@ -5309,9 +5281,18 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             if (ai_ != nullptr) {
                 ai_->setAppContentFolders(appContent); // closed to Claude Code's Read, Glob and Grep too
             }
-            // The person's own session reads the app's examples and assets as before.
+            // The person's own session: the app's examples and assets, and the two places a person keeps the file they are
+            // about to point at. What they pick themselves, from anywhere, is added as they pick it.
             std::vector<std::filesystem::path> operatorRoots = appContent;
-            operatorRoots.insert(operatorRoots.end(), roots.begin(), roots.end());
+            if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
+                for (const char* folder : {"Desktop", "Downloads"}) {
+                    std::error_code ec;
+                    const std::filesystem::path candidate = std::filesystem::absolute(std::filesystem::path(home) / folder, ec).lexically_normal();
+                    if (!ec && std::filesystem::is_directory(candidate, ec)) {
+                        operatorRoots.push_back(candidate);
+                    }
+                }
+            }
             initOperatorSession(operatorRoots);
         }
         // Owner decision 3: while a show runs, a client other than the editor's own assistant is refused
@@ -6175,13 +6156,15 @@ ui::workspace::AgentAccess Application::agentAccess() {
     const std::string& folder = store_->session.project.folder;
     if (folder != accessFolder_) {
         accessFolder_ = folder;
-        accessFolderClosed_ = ui::workspace::folderClosedToAgents(
-            folder, ai::currentFileAccessEnv(platform::preferencesDirectory()));
+        const ai::FileAccessEnv env = ai::currentFileAccessEnv(platform::preferencesDirectory());
+        accessFolderClosed_ = ui::workspace::folderClosedToAgents(folder, env);
+        accessFolderTooWide_ = ai::tooWideForAgents(folder, ai::sharedFolders(env));
     }
     ui::workspace::ProjectAccessFacts facts;
     facts.gone = state.gone;
     facts.followsWhen = projectUi_->followsWhen();
     facts.closed = accessFolderClosed_;
+    facts.tooWide = accessFolderTooWide_;
     facts.readOnly = state.readOnly;
     ui::workspace::AgentAccess access = ui::workspace::agentAccessFor(facts);
     if (!access.blocked.empty() || state.externalCount.value_or(0) == 0) {

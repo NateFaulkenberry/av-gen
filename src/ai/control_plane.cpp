@@ -476,6 +476,9 @@ Result<void> ControlPlane::ensureGemini() {
         cfg.maxConcurrentAgents = std::clamp(geminiSetup_.agents.maxConcurrent, 1, kGeminiAgentsAtOnceMax);
         cfg.skillsDir = pluginDir_.empty() ? fs::path{} : pluginDir_ / "skills";
         ReadAccess access = readAccessLocked();
+        if (!project_.empty() && tooWideForAgents(project_, access.shared)) {
+            return fail("{}", kProjectNeedsFolder);
+        }
         for (const std::string& why : access.refused) {
             log::warn("ai: the assistant may not read {}", why);
         }
@@ -568,6 +571,9 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.maxConcurrentAgents = agentPlan_.maxConcurrent;
         // ADR-3085: checked now, at each launch: a folder made, removed or re-linked since the setting changed is seen.
         ReadAccess access = readAccessLocked();
+        if (!project_.empty() && tooWideForAgents(project_, access.shared)) {
+            return fail("{}", kProjectNeedsFolder);
+        }
         for (const std::string& why : access.refused) {
             log::warn("ai: the assistant may not read {}", why);
         }
