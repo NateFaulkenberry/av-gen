@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="resources/logo/av-gen-dark.svg">
+    <img alt="AV Gen" src="resources/logo/av-gen-light.svg" width="480">
+  </picture>
+</p>
+
 # av-gen
 
 A native C++ real-time GPU audiovisual engine. Not a waveform visualizer: the goal is a small
