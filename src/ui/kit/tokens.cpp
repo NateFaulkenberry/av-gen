@@ -37,7 +37,7 @@ PaletteTokens darkTokens() {
     p.performBar = p.topBar;
     p.card = c(24, 28, 35);
     p.line = c(38, 44, 55);
-    p.divider = c(66, 74, 90);
+    p.divider = c(36, 42, 52);
     p.menuLine = p.divider;
     p.track = c(46, 53, 66);
     p.scroll = p.raised;
@@ -90,7 +90,7 @@ PaletteTokens lightTokens() {
     p.performBar = p.ground;
     p.card = c(250, 251, 253);
     p.line = c(215, 220, 228);
-    p.divider = c(130, 139, 154);
+    p.divider = c(218, 223, 230);
     p.menuLine = c(0, 0, 0, 0);
     p.track = c(215, 220, 228);
     p.scroll = c(178, 185, 197); // a white one would vanish beside the white cards
@@ -187,16 +187,17 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"playhead on lane", p.playhead, p.lane, 3.0},
         {"focus ring on panel", p.focus, p.panel, 3.0},
     };
-    if (p.menuLine.a != 0) { // seen from both sides (the owner chose how strong)
-        r.push_back({"the line under the menus, on the menus' row", p.menuLine, p.ground, 2.0});
-        r.push_back({"the line under the menus, on the top bar", p.menuLine, p.topBar, 1.7});
+    // A divider is quiet (the owner, 1 Jan 2027): to be found beside the page, and hardly more than a card's outline. Where
+    // two sides have colors of their own, as the light footer and page, those part them and the line need not.
+    r.push_back({"a divider on the page", p.divider, p.panel, 1.15});
+    if (p.menuLine.a != 0) {
+        r.push_back({"the line under the menus, on their row", p.menuLine, p.ground, 1.2});
+        r.push_back({"a divider on the footer", p.divider, p.ground, 1.2});
         r.push_back({"the top bar beside the page", p.topBar, p.panel, 1.1});
-        r.push_back({"a divider on the page", p.divider, p.panel, 1.9});
-        r.push_back({"a divider on the footer", p.divider, p.ground, 2.0});
     } else {
-        r.push_back({"a divider on the page", p.divider, p.panel, 2.7});
-        r.push_back({"a divider on the footer", p.divider, p.ground, 2.5});
-        r.push_back({"a divider on the top bar", p.divider, p.topBar, 2.7});
+        r.push_back({"a divider on the top bar", p.divider, p.topBar, 1.25});
+        r.push_back({"the footer beside the page", p.ground, p.panel, 1.1});
+        r.push_back({"the menus' row beside the top bar", p.ground, p.topBar, 1.2});
     }
     for (const auto& [name, role] : {std::pair{"accent", p.accent}, std::pair{"warning", p.warning},
                                      std::pair{"error", p.error}, std::pair{"success", p.success},

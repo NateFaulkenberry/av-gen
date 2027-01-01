@@ -91,10 +91,13 @@ TEST_CASE("A page's heading and a pop-up's heading end in the divider", "[ui][di
     }
 }
 
-TEST_CASE("The divider is a color of its own: not a card's line, not a field's border", "[ui][dividers]") {
+TEST_CASE("The divider is quiet: hardly more than a card's outline, and far less than a field's border", "[ui][dividers]") {
     for (const kit::PaletteTokens& t : {kit::darkTokens(), kit::lightTokens()}) {
-        CHECK(t.divider != t.line);
-        CHECK(t.divider != t.border);
+        for (const kit::Rgba beside : {t.panel, t.ground, t.topBar}) {
+            CHECK(kit::contrast(t.divider, beside) <= kit::contrast(t.line, beside) * 1.1);
+            CHECK(kit::contrast(t.divider, beside) < kit::contrast(t.border, beside) * 0.8);
+        }
+        CHECK(kit::contrast(t.divider, t.panel) >= 1.15);
         CHECK(t.divider.a == 255);
     }
 }

@@ -253,7 +253,7 @@ int linesUnder(const ImGuiWindow* w, ImU32 color) {
     return lines;
 }
 
-TEST_CASE("The menus and the top bar: in dark a line that is plain to see parts them, and the same one is under the bar and over the footer",
+TEST_CASE("The menus and the top bar: in dark a line parts them, and the same one is under the bar and over the footer",
           "[ui][shell][bars]") {
     for (const ImVec2 size : {ImVec2(1440, 900), ImVec2(1120, 640)}) {
         for (const app::AppearanceTheme theme : {app::AppearanceTheme::Dark, app::AppearanceTheme::Light}) {
@@ -272,7 +272,7 @@ TEST_CASE("The menus and the top bar: in dark a line that is plain to see parts 
             CHECK(testui::dividers(foot, palette().divider).across == std::vector<float>{foot->Pos.y});
             const kit::PaletteTokens t = dark ? kit::darkTokens() : kit::lightTokens();
             if (dark) {
-                CHECK(kit::contrast(t.menuLine, t.ground) >= 2.0);
+                CHECK(kit::contrast(t.menuLine, t.ground) >= 1.2);
                 CHECK(kit::contrast(t.topBar, t.ground) >= 1.15); // the bar is lighter than the menus over it ...
                 CHECK(kit::contrast(t.topBar, t.panel) >= 1.1);   // ... and than the page under it
                 CHECK(t.bar == t.ground);                          // the bars over the picture are not
