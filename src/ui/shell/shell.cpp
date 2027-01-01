@@ -160,8 +160,8 @@ void pushSettingsLook(ImGuiCond when) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, kit::metrics().radiusDialog);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, kit::metrics().radiusDialog);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, palette().dialog);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, palette().dialog);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, palette().panel);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, palette().panel);
 }
 void popSettingsLook() {
     ImGui::PopStyleColor(2);

@@ -121,7 +121,9 @@ void GraphEditor::draw(graph::Graph* graph) {
     ImGui::EndChild();
     ImGui::SameLine(0.0f, kit::metrics().cardGap);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
     ImGui::BeginChild("inspector", ImVec2(0, 0));
+    ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     drawNodeInspector(*graph);
     ImGui::EndChild();

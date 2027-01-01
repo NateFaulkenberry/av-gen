@@ -527,6 +527,7 @@ struct CardFrame {
     float width = 0.0f;
     float workMax = 0.0f;
     float contentMax = 0.0f;
+    float head = 0.0f; // from its top to its first row
     bool open = false;
     float closedPart = -1.0f; // where a folded part of it ended
     ImDrawListSplitter split;
@@ -629,6 +630,7 @@ bool beginCard(const Card& card) {
     const ImVec2 inside(f.at.x + m.cardPad, f.at.y);
     const float width = f.width - 2.0f * m.cardPad;
     const float head = card.title.empty() && !card.folds ? 10.0f : m.cardHead; // no heading: the rows' own room
+    f.head = head;
     f.open = heading(card.id, card.title, card.state, card.folds, card.startsOpen, card.locked, true, inside, width, head);
     if (!f.open) {
         return false;
@@ -656,7 +658,7 @@ void endCard() {
         ImGui::EndGroup();
         ImGui::PopStyleColor();
         const float last = ImGui::GetItemRectMax().y;
-        const bool empty = last - f.at.y <= m.cardHead + 0.5f; // a heading alone, as tall as one that is closed
+        const bool empty = last - f.at.y <= f.head + 0.5f; // a heading alone, as tall as one that is closed
         bottom = std::max(bottom, last + (empty ? 0.0f : std::abs(last - f.closedPart) < 1.0f ? 2.0f : 12.0f)); // a folded part has room of its own
         ImGui::PopStyleVar(2);
         ImGui::PopID();
@@ -1053,6 +1055,10 @@ void headersRow() {
     ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
     ImGui::TableHeadersRow();
     ImGui::PopStyleColor(2);
+    // No lines between the names, but while the pointer is on a column's edge or moves it.
+    if (ImGuiTable* table = ImGui::GetCurrentTable(); table->HoveredColumnBorder == -1 && table->ResizedColumn == -1) {
+        table->Flags &= ~ImGuiTableFlags_BordersInnerV;
+    }
 }
 
 } // namespace avgen::ui::kit
