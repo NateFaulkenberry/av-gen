@@ -2,6 +2,8 @@
 
 #include "imgui_hooks/e2e_hooks.hpp"
 
+#include <algorithm>
+
 namespace avgen::ui::e2e {
 
 ItemRegistry& ItemRegistry::get() {
@@ -100,6 +102,8 @@ std::vector<const Item*> ItemRegistry::findAll(const Query& q) const {
         }
         out.push_back(&it);
     }
+    // A window is an item too, under its title: a dialog called "Go live" comes after its button of that name.
+    std::stable_partition(out.begin(), out.end(), [](const Item* it) { return it->id != it->windowId; });
     return out;
 }
 
