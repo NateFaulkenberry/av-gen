@@ -147,8 +147,9 @@ ImGuiID dockSpace(ImGuiID id, const ImVec2& size, ImGuiDockNodeFlags flags) {
     style.WindowMenuButtonPosition = ImGuiDir_Right;
     // One ground under all the tabs, used or not: the open tab and its line say which group has the keyboard.
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImGui::GetStyleColorVec4(ImGuiCol_TitleBg));
+    ImGui::PushStyleColor(ImGuiCol_Separator, palette().divider); // between the groups; a menu's lines keep theirs
     const ImGuiID out = ImGui::DockSpace(id, size, flags);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     style.WindowMenuButtonPosition = before;
     fitNode(ImGui::DockBuilderGetNode(id), true);
     drawMenuMark(ImGui::DockBuilderGetNode(id));

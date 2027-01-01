@@ -45,6 +45,10 @@ void textAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 co
 void captionAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour);
 [[nodiscard]] float captionWidth(std::string_view text);
 
+// The line that parts two panels, columns or bars, from `from`, one point thick and on whole points. Lines between rows
+// and round cards are `Palette::line`. `colour` 0: the divider's own.
+void divider(ImDrawList* dl, ImVec2 from, float length, bool upright = false, ImU32 colour = 0);
+
 // The thin upright line between two things on a bar, from `x` to a point after it, its middle on `midY`.
 void barLine(ImDrawList* dl, float x, float midY);
 

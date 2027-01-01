@@ -377,7 +377,7 @@ void PerformWorkspace::drawHeader() {
     const bool projecting = host.projecting && host.projecting();
     const float line = projecting ? 3.0f : 1.0f;
     dl->AddRectFilled(at, ImVec2(at.x + width, at.y + kHeader), p.performBar);
-    dl->AddRectFilled(ImVec2(at.x, at.y + kHeader - line), ImVec2(at.x + width, at.y + kHeader), projecting ? p.live : p.line);
+    dl->AddRectFilled(ImVec2(at.x, at.y + kHeader - line), ImVec2(at.x + width, at.y + kHeader), projecting ? p.live : p.divider);
     const float high = kit::metrics().barButton;
     const float y = 9.0f;
     const float midY = at.y + y + high * 0.5f;

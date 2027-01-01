@@ -118,7 +118,12 @@ void ImGuiLayer::newFrame() {
     if (afterBackendFrame) {
         afterBackendFrame();
     }
+    // The groups of a floating window are drawn in here, and their dividers are the page's (kit::dockSpace has the rest).
+    ImVec4& separator = ImGui::GetStyle().Colors[ImGuiCol_Separator];
+    const ImVec4 inMenus = separator;
+    separator = ImGui::ColorConvertU32ToFloat4(ui::palette().divider);
     ImGui::NewFrame();
+    separator = inMenus;
 }
 
 void ImGuiLayer::render(wgpu::CommandEncoder& encoder, const gpu::TargetView& target) {

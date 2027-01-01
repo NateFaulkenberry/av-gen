@@ -903,7 +903,7 @@ void NotesController::drawList(float height) {
     const float width = ImGui::GetContentRegionAvail().x;
     const std::vector<const Note*> rows = shown();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddLine(ImVec2(ImGui::GetWindowPos().x, at.y), ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), at.y), p.line); // from one side of the column to the other
+    kit::divider(dl, ImVec2(ImGui::GetWindowPos().x, at.y), ImGui::GetWindowWidth()); // from one side of the column to the other
     const float midY = at.y + kListHead * 0.5f;
     float x = at.x;
     {

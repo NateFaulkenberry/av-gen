@@ -369,7 +369,8 @@ void SettingsPanel::draw(app::Engine& engine) {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         const ImVec2 end = ImGui::GetItemRectMax();
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(end.x, ImGui::GetItemRectMin().y), end, palette().line);
+        const float from = ImGui::GetItemRectMin().y;
+        kit::divider(ImGui::GetWindowDrawList(), ImVec2(end.x, from), end.y - from, true);
         ImGui::SameLine(0.0f, 1.0f);
     }
     if (toTop_) {

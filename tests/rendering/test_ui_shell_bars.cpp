@@ -1,6 +1,7 @@
 // The top bar and the footer, with REAL ImGui mouse input through StudioShell::draw. No window, no GPU.
 // `[.shell-bars-look]` (hidden) draws them into pictures: AVGEN_LOOK_DIR=<folder>.
 
+#include "rendering/ui_lines.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
@@ -252,7 +253,7 @@ int linesUnder(const ImGuiWindow* w, ImU32 color) {
     return lines;
 }
 
-TEST_CASE("The menus and the top bar: in dark a line that is plain to see parts them, and a quiet one is under the bar",
+TEST_CASE("The menus and the top bar: in dark a line that is plain to see parts them, and the same one is under the bar and over the footer",
           "[ui][shell][bars]") {
     for (const ImVec2 size : {ImVec2(1440, 900), ImVec2(1120, 640)}) {
         for (const app::AppearanceTheme theme : {app::AppearanceTheme::Dark, app::AppearanceTheme::Light}) {
@@ -266,14 +267,16 @@ TEST_CASE("The menus and the top bar: in dark a line that is plain to see parts 
             CHECK(menus->Size.y == ImGui::GetFrameHeight());   // and the row is no taller for its line
             CHECK(linesUnder(menus, palette().menuLine) == (dark ? 1 : 0));
             CHECK((palette().menuLine >> IM_COL32_A_SHIFT) == (dark ? 255u : 0u));
-            CHECK(linesUnder(top, palette().barLine) == 1);
+            CHECK(linesUnder(top, palette().divider) == 1);
+            const ImGuiWindow* foot = b.bar(kFoot);
+            CHECK(testui::dividers(foot, palette().divider).across == std::vector<float>{foot->Pos.y});
             const kit::PaletteTokens t = dark ? kit::darkTokens() : kit::lightTokens();
             if (dark) {
                 CHECK(kit::contrast(t.menuLine, t.ground) >= 2.0);
                 CHECK(kit::contrast(t.topBar, t.ground) >= 1.15); // the bar is lighter than the menus over it ...
                 CHECK(kit::contrast(t.topBar, t.panel) >= 1.1);   // ... and than the page under it
                 CHECK(t.bar == t.ground);                          // the bars over the picture are not
-                CHECK(kit::contrast(t.barLine, t.topBar) < kit::contrast(t.menuLine, t.topBar) * 0.7); // one strong line
+                CHECK(t.menuLine == t.divider); // one line, wherever something ends
             }
         }
     }

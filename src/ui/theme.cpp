@@ -69,7 +69,7 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.card = col(t.card);
     p.line = col(t.line);
     p.menuLine = col(t.menuLine);
-    p.barLine = col(t.barLine);
+    p.divider = col(t.divider);
     p.track = col(t.track);
     p.scroll = col(t.scroll);
     p.dialog = col(t.dialog);

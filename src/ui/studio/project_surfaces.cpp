@@ -267,7 +267,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
     if (kit::button(kNew, newLook, makes)) {
         openNewProjectSheet(ui);
     }
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(corner.x, corner.y + headH), ImVec2(corner.x + width, corner.y + headH), p.line);
+    kit::divider(ImGui::GetWindowDrawList(), ImVec2(corner.x, corner.y + headH), width);
     ImGui::SetCursorPos(ImVec2(0.0f, headH + 1.0f));
     closedNotice();
 

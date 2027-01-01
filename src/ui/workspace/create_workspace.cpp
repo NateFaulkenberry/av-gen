@@ -2898,7 +2898,6 @@ void CreateWorkspace::drawDetails(ImGuiID dockspace) {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoTitleBar;
-    const Palette& p = palette();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg)); // the page's ground
@@ -2911,7 +2910,7 @@ void CreateWorkspace::drawDetails(ImGuiID dockspace) {
     }
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
     const ImVec2 corner = ImGui::GetWindowPos();
-    ImGui::GetWindowDrawList()->AddLine(corner, ImVec2(corner.x, corner.y + ImGui::GetWindowHeight()), p.borderStrong);
+    kit::divider(ImGui::GetWindowDrawList(), corner, ImGui::GetWindowHeight(), true);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 10.0f));
     const bool open = quietChild("details-body", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();

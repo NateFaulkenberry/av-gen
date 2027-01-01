@@ -45,8 +45,9 @@ struct PaletteTokens {
     Rgba bar;        // a bar of buttons over the picture
     Rgba topBar;     // the bar with the project's name and the pages
     Rgba performBar; // the bar at the top of Perform, which has no menus over it
-    Rgba menuLine; // under the row of menus where it has the top bar's own color; clear where the two colors part them
-    Rgba card, line, barLine, track, dialog, dialogCard, picked, onPicked;
+    Rgba divider;  // between panels, columns and bars, everywhere: the one line for all of them
+    Rgba menuLine; // the same under the row of menus where it has the top bar's own color; clear where the two colors part them
+    Rgba card, line, track, dialog, dialogCard, picked, onPicked;
     Rgba scroll; // a scroll bar's handle
     Rgba danger; // the fill of a button that does what can't be undone
     Rgba accent, accentMuted, processing, warning, error, success;

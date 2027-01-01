@@ -121,6 +121,12 @@ void captionAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32
     ImGui::PopFont();
 }
 
+void divider(ImDrawList* dl, ImVec2 from, float length, bool upright, ImU32 colour) {
+    const ImVec2 a(std::round(from.x), std::round(from.y));
+    const ImVec2 b = upright ? ImVec2(a.x + 1.0f, std::round(from.y + length)) : ImVec2(std::round(from.x + length), a.y + 1.0f);
+    dl->AddRectFilled(a, b, colour != 0 ? colour : palette().divider);
+}
+
 void barLine(ImDrawList* dl, float x, float midY) {
     constexpr float kTall = 12.0f;
     dl->AddRectFilled(ImVec2(x, midY - kTall * 0.5f), ImVec2(x + 1.0f, midY + kTall * 0.5f), palette().border);
@@ -498,7 +504,7 @@ int barOf(const char* id, std::string_view title, std::string_view summary, cons
         midY += from < actions.size() ? m.pageButton + m.gapGroup : 0.0f;
     }
     const float bottom = midY + m.pageButton * 0.5f + m.pageBarPad;
-    dl->AddLine(ImVec2(e.left, bottom), ImVec2(e.right, bottom), p.line);
+    divider(dl, ImVec2(e.left, bottom), e.right - e.left);
     ImGui::PopID();
     nextAt(bottom + 1.0f);
     return stopped ? kRunStopped : pressed;
@@ -562,7 +568,7 @@ bool windowHeader(const char* title) {
     const float side = m.pageButton;
     ImGui::SetCursorScreenPos(ImVec2(e.right - 14.0f - side, midY - side * 0.5f));
     const bool close = iconButton("Close", icon::kClose, "Close", session::Gate::ok(), palette().textMuted, ImVec2(side, side));
-    dl->AddLine(ImVec2(e.left, top + 47.5f), ImVec2(e.right, top + 47.5f), palette().line);
+    divider(dl, ImVec2(e.left, top + 47.0f), e.right - e.left);
     ImGui::SetCursorScreenPos(ImVec2(e.left, top + 48.0f));
     return close;
 }

@@ -1,0 +1,100 @@
+// One line parts panels, columns and bars, wherever it is drawn, dark and light (the owner, 1 Jan 2027). The top bar and the
+// footer are in test_ui_shell_bars.cpp, Render's columns in test_ui_sized_columns.cpp. No window, no GPU.
+
+#include "rendering/ui_lines.hpp"
+#include "rendering/ui_page.hpp"
+#include "ui/kit/dock_tabs.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/tokens.hpp"
+
+using namespace avgen;
+using namespace avgen::ui;
+
+namespace {
+
+constexpr app::AppearanceTheme kThemes[] = {app::AppearanceTheme::Dark, app::AppearanceTheme::Light};
+
+void screen(const char* name) {
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking);
+    ImGui::PopStyleVar(2);
+}
+
+} // namespace
+
+TEST_CASE("Docked panels are parted by the divider, and a menu's lines keep their own color", "[ui][dividers]") {
+    for (const app::AppearanceTheme theme : kThemes) {
+        CAPTURE(theme == app::AppearanceTheme::Light);
+        testui::Page page(ImVec2(900.0f, 600.0f));
+        applyTheme(theme);
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        ImGuiID dock = 0;
+        ImVec4 inMenus;
+        page.body = [&] {
+            screen("Host");
+            if (dock == 0) {
+                dock = ImGui::GetID("dock");
+                ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
+                ImGui::DockBuilderSetNodeSize(dock, ImVec2(900.0f, 600.0f));
+                ImGuiID right = 0;
+                ImGuiID left = 0;
+                ImGuiID bottom = 0;
+                ImGui::DockBuilderSplitNode(dock, ImGuiDir_Left, 0.4f, &left, &right);
+                ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.4f, &bottom, &right);
+                ImGui::DockBuilderDockWindow("Left", left);
+                ImGui::DockBuilderDockWindow("Right", right);
+                ImGui::DockBuilderDockWindow("Under", bottom);
+                ImGui::DockBuilderFinish(dock);
+            }
+            (void)kit::dockSpace(dock, ImVec2(0.0f, 0.0f));
+            inMenus = ImGui::GetStyleColorVec4(ImGuiCol_Separator);
+            ImGui::End();
+            for (const char* name : {"Left", "Right", "Under"}) {
+                ImGui::Begin(name);
+                ImGui::End();
+            }
+        };
+        page.frames(4);
+        const testui::Dividers seen = testui::dividers(nullptr, palette().divider);
+        CHECK(seen.upright.size() == 1);
+        CHECK(seen.across.size() == 1);
+        CHECK(ImGui::ColorConvertFloat4ToU32(inMenus) == palette().border);
+    }
+}
+
+TEST_CASE("A page's heading and a pop-up's heading end in the divider", "[ui][dividers]") {
+    for (const app::AppearanceTheme theme : kThemes) {
+        CAPTURE(theme == app::AppearanceTheme::Light);
+        testui::Page page(ImVec2(900.0f, 600.0f));
+        applyTheme(theme);
+        bool popup = false;
+        page.body = [&] {
+            screen("Page");
+            if (popup) {
+                (void)kit::windowHeader("Settings");
+            } else {
+                (void)kit::pageBar("##bar", "Render", "Nothing is rendering");
+            }
+            ImGui::End();
+        };
+        for (const bool which : {false, true}) {
+            popup = which;
+            CAPTURE(popup);
+            page.frames(3);
+            const testui::Dividers seen = testui::dividers(nullptr, palette().divider);
+            CHECK(seen.across.size() == 1);
+            CHECK(seen.upright.empty());
+        }
+    }
+}
+
+TEST_CASE("The divider is a color of its own: not a card's line, not a field's border", "[ui][dividers]") {
+    for (const kit::PaletteTokens& t : {kit::darkTokens(), kit::lightTokens()}) {
+        CHECK(t.divider != t.line);
+        CHECK(t.divider != t.border);
+        CHECK(t.divider.a == 255);
+    }
+}

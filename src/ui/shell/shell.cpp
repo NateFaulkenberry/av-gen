@@ -371,7 +371,7 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     const float top = midY - m.barButton * 0.5f;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // A filled point, not a line: a line is drawn round its middle, and half of it was lost in the bar.
-    dl->AddRectFilled(ImVec2(bar.x, bar.y + m.projectBarHeight - 1.0f), ImVec2(barRight, bar.y + m.projectBarHeight), p.barLine);
+    kit::divider(dl, ImVec2(bar.x, bar.y + m.projectBarHeight - 1.0f), barRight - bar.x);
 
     // What is in the bar, measured first: the tabs are in the middle when there is room, and lose their words when not.
     const WorkspaceContext ctx = contextOf(store);
@@ -660,7 +660,7 @@ void StudioShell::drawBannerStrip(ShellHost& host) {
     if (open) {
         const ImVec2 corner = ImGui::GetWindowPos();
         const float bottom = corner.y + ImGui::GetWindowHeight() - 1.0f;
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(corner.x, bottom), ImVec2(corner.x + ImGui::GetWindowWidth(), bottom), p.line);
+        kit::divider(ImGui::GetWindowDrawList(), ImVec2(corner.x, bottom), ImGui::GetWindowWidth());
         for (std::size_t i = 0; i < host.banners.size(); ++i) {
             const ShellBanner& b = host.banners[i];
             ImGui::PushID(static_cast<int>(i));
@@ -711,7 +711,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     }
     {
         const ImVec2 at = ImGui::GetWindowPos();
-        ImGui::GetWindowDrawList()->AddLine(at, ImVec2(at.x + ImGui::GetWindowWidth(), at.y), p.line);
+        kit::divider(ImGui::GetWindowDrawList(), at, ImGui::GetWindowWidth());
     }
     centreLine(m.statusBarHeight);
 

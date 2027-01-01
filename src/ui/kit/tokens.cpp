@@ -37,8 +37,8 @@ PaletteTokens darkTokens() {
     p.performBar = p.topBar;
     p.card = c(24, 28, 35);
     p.line = c(38, 44, 55);
-    p.barLine = p.line; // the strong line is above the bar, under the menus
-    p.menuLine = c(66, 74, 90);
+    p.divider = c(66, 74, 90);
+    p.menuLine = p.divider;
     p.track = c(46, 53, 66);
     p.scroll = p.raised;
     p.dialog = c(25, 29, 37);
@@ -90,8 +90,8 @@ PaletteTokens lightTokens() {
     p.performBar = p.ground;
     p.card = c(250, 251, 253);
     p.line = c(215, 220, 228);
-    p.barLine = c(206, 212, 221);
-    p.menuLine = c(206, 212, 221, 0);
+    p.divider = c(130, 139, 154);
+    p.menuLine = c(0, 0, 0, 0);
     p.track = c(215, 220, 228);
     p.scroll = c(178, 185, 197); // a white one would vanish beside the white cards
     p.dialog = c(240, 242, 245);
@@ -191,9 +191,12 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         r.push_back({"the line under the menus, on the menus' row", p.menuLine, p.ground, 2.0});
         r.push_back({"the line under the menus, on the top bar", p.menuLine, p.topBar, 1.7});
         r.push_back({"the top bar beside the page", p.topBar, p.panel, 1.1});
-        r.push_back({"the line under the top bar, on the page", p.barLine, p.panel, 1.25}); // the page is the darker side
+        r.push_back({"a divider on the page", p.divider, p.panel, 1.9});
+        r.push_back({"a divider on the footer", p.divider, p.ground, 2.0});
     } else {
-        r.push_back({"the line under the top bar", p.barLine, p.topBar, 1.4});
+        r.push_back({"a divider on the page", p.divider, p.panel, 2.7});
+        r.push_back({"a divider on the footer", p.divider, p.ground, 2.5});
+        r.push_back({"a divider on the top bar", p.divider, p.topBar, 2.7});
     }
     for (const auto& [name, role] : {std::pair{"accent", p.accent}, std::pair{"warning", p.warning},
                                      std::pair{"error", p.error}, std::pair{"success", p.success},
